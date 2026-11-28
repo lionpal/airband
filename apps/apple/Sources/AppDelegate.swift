@@ -18,6 +18,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ = RadioModel.shared
         ModelTransfers.shared.open()
     }
+    /// A notification arrived and the system gave the app a moment behind the lock screen: every computer is asked
+    /// for its chat, so it is current when he opens the app. The system decides whether this runs at all (never
+    /// for an app he swiped away, seldom in Low Power Mode), so nothing depends on it: a notification he taps
+    /// shows its message from its own words, and the chat is asked for again as the app comes forward.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        // in front of him the chat is being followed already
+        guard application.applicationState != .active else { return completionHandler(.noData) }
+        let model = RadioModel.shared
+        DispatchQueue.global(qos: .utility).async {
+            // the system allows about thirty seconds; what has not answered by twenty is left for when he opens it
+            let caught = model.desk.catchUp(seconds: 20)
+            DispatchQueue.main.async { completionHandler(caught ? .newData : .failed) }
+        }
+    }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         RadioModel.shared.pushAddress(deviceToken.map { String(format: "%02x", $0) }.joined())
     }

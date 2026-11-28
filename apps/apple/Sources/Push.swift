@@ -63,8 +63,10 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         case UNNotificationDefaultActionIdentifier:
             // a tap on the notification itself: open on that message, once the chat has caught up to it
             let (station, message, rev) = (info["station"] as? String ?? "", info["message"] as? String ?? "", (info["rev"] as? NSNumber)?.uint64Value ?? 0)
+            // who it is from and what it says, as the notification showed them: the chat shows these until it has the message
+            let (from, words) = (info["from"] as? String ?? "", info["words"] as? String ?? "")
             DispatchQueue.main.async {
-                if !message.isEmpty { RadioModel.shared.openMessage(station: station, message: message, rev: rev, room: room, agent: agent) }
+                if !message.isEmpty { RadioModel.shared.openMessage(station: station, message: message, rev: rev, room: room, agent: agent, from: from, words: words) }
                 done()
             }
             return

@@ -201,11 +201,11 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         refresh()
     }
 
-    /// He tapped a notification: the chat is followed up to it, then it is shown on its agent and marked
-    /// (`view.opening` says where it stands).
-    func openMessage(station: String, message: String, rev: UInt64, room: String, agent: String) {
+    /// He tapped a notification: its message is shown on its agent and marked, in the notification's words
+    /// (`from`, `words`) until the chat has been followed up to it (`view.opening` says where it stands).
+    func openMessage(station: String, message: String, rev: UInt64, room: String, agent: String, from: String, words: String) {
         replyingTo = nil
-        desk.openMessage(station: station, message: message, rev: rev, room: room, agent: agent)
+        desk.openMessage(station: station, message: message, rev: rev, room: room, agent: agent, from: from, words: words)
         refresh()
     }
     /// Done with the message opened from a notification.

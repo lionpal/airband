@@ -330,7 +330,7 @@ final class PhonePushTests: XCTestCase {
         // he taps the question's notification: the chat is followed to it, then it is there, in its words
         let info = asked.userInfo
         let (station, message, rev) = (try XCTUnwrap(info["station"] as? String), try XCTUnwrap(info["message"] as? String), try XCTUnwrap((info["rev"] as? NSNumber)?.uint64Value))
-        phone.desk.openMessage(station: station, message: message, rev: rev, room: info["room"] as? String ?? "", agent: info["agent"] as? String ?? "")
+        phone.desk.openMessage(station: station, message: message, rev: rev, room: info["room"] as? String ?? "", agent: info["agent"] as? String ?? "", from: "", words: "")
         let view = try phone.until("the message opened from its notification is in the chat", seconds: 60) { $0.opening?.state == .here ? $0 : nil }
         XCTAssertEqual(view.opening?.message, message)
         let line = try XCTUnwrap(view.feed.first { $0.id == message }, "it is in the feed shown")
@@ -355,7 +355,7 @@ final class PhonePushTests: XCTestCase {
         let woke = try XCTUnwrap(tower.next(after: pushedBefore, to: address, within: 60, shown) { if case .opened(let n) = opening($0, pairing) { n.message == reminded.first.id } else { false } }, "the question woke the phone")
         let (remindShown, _) = try deliver(woke)
         let to = remindShown.userInfo
-        phone.desk.openMessage(station: try XCTUnwrap(to["station"] as? String), message: reminded.first.id, rev: try XCTUnwrap((to["rev"] as? NSNumber)?.uint64Value), room: to["room"] as? String ?? "", agent: to["agent"] as? String ?? "")
+        phone.desk.openMessage(station: try XCTUnwrap(to["station"] as? String), message: reminded.first.id, rev: try XCTUnwrap((to["rev"] as? NSNumber)?.uint64Value), room: to["room"] as? String ?? "", agent: to["agent"] as? String ?? "", from: "", words: "")
         let remindView = try phone.until("the question is in the chat", seconds: 60) { v in v.opening?.message == reminded.first.id && v.opening?.state == .here ? v : nil }
         let remindLine = try XCTUnwrap(remindView.feed.first { $0.id == reminded.first.id })
         XCTAssertEqual(remindLine.text, remindShown.body, "the chat says what the notification said")

@@ -121,7 +121,9 @@ fn apple_body(ask: &PushRequest, now: u64) -> (String, u64) {
     } else {
         "New message"
     };
-    let mut aps = serde_json::json!({ "alert": { "title": "airband", "body": body }, "mutable-content": 1 });
+    // `content-available` asks the system to give the app a moment behind the lock screen as well, to fetch the
+    // chat, so it is current when he opens it. The system may not: nothing the phone shows depends on it.
+    let mut aps = serde_json::json!({ "alert": { "title": "airband", "body": body }, "mutable-content": 1, "content-available": 1 });
     if ask.quiet {
         // shown, if the phone cannot open it, without lighting the screen or a sound
         aps["interruption-level"] = "passive".into();

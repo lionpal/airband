@@ -44,7 +44,7 @@ enum Opening {
         content.body = note.body
         content.threadIdentifier = note.thread
         // added to what came, not in place of it: the system needs its own part of a notification left alone
-        content.userInfo.merge(["station": note.station, "message": note.message, "rev": NSNumber(value: note.rev), "tag": note.tag, "room": note.room, "agent": note.agent, "options": note.options]) { _, mine in mine }
+        content.userInfo.merge(["station": note.station, "message": note.message, "rev": NSNumber(value: note.rev), "tag": note.tag, "room": note.room, "agent": note.agent, "options": note.options, "from": note.title, "words": note.body]) { _, mine in mine }
         content.categoryIdentifier = NoticeButtons.name(for: note.buttons, options: note.options)
         // how hard it breaks in on him, as the core decided from what the notification is
         switch note.level {

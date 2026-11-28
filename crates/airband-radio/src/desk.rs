@@ -537,6 +537,23 @@ impl Desk {
         };
         self.reconnect_these(stale);
     }
+    /// The phone was woken behind the lock screen because something was said (a notification's arrival): ask
+    /// every computer afresh and wait, for `seconds` at most, until each has answered once, so the chat is
+    /// current when he opens the app. Whether all of them did. The chat is not in front of him, and the towers
+    /// are told so: nothing fetched this way counts as seen. Blocks: call it off the main thread.
+    pub fn catch_up(&self, seconds: u32) -> bool {
+        let began = std::time::Instant::now();
+        self.reconnect();
+        let all_answered = || self.shared.state.lock().unwrap().computers.iter().all(|s| s.answered_at.is_some_and(|t| t >= began));
+        // a timer standing in for a fact: the system gives a woken app a few seconds and does not say how many are left
+        while !all_answered() {
+            if began.elapsed() >= Duration::from_secs(seconds.into()) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        true
+    }
     /// He asked for it: ask every computer afresh, now, whatever was last heard from them.
     pub fn reconnect(&self) {
         let all: Vec<StationId> = self.shared.state.lock().unwrap().computers.iter().map(|s| s.id()).collect();

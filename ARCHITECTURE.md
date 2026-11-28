@@ -322,7 +322,11 @@ the relay hands it to the push service, so neither can read it. One line, one no
 kept under the line's tag: when the line stops being news (its place in the reading queue ends for any reason, the
 one change `Inner::set_aloud`, or he has it on screen on another device) the phone is sent a sealed withdrawal
 under the same tag and the notification is removed (`push::withdraw_ended`). Opened from a notification, the app
-follows the chat to the line's change count and then shows it (`Desk::open_message`, `DeskView::opening`). On the iPhone a notification extension (`apps/apple/Notify`) opens it with the
+shows the line at once in the notification's words and asks that computer for its chat afresh; the chat's own line
+takes its place when the chat reaches the line's change count, and a computer that is not answering is said to be
+(`Desk::open_message`, `DeskView::opening`). Each push also asks iOS to give the app a moment behind the lock
+screen (`content-available`), in which it fetches every computer's chat (`Desk::catch_up`); iOS may not, so nothing
+depends on it. On the iPhone a notification extension (`apps/apple/Notify`) opens it with the
 radio core. An answer given there is sent in the background (`Desk.answer_now`), or kept and sent later. The app
 and the extension share a folder (the App Group `group.dev.airband`) for what both keep that is no secret, through
 the core (`airband-radio/src/shared.rs`): each team's colour, and the sets of a question's answer buttons, newest

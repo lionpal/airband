@@ -157,6 +157,8 @@ impl Desk {
         let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| !m.fyi && here(m)).cloned().map(|m| ChatMessage { open: state.is_open(&m.id), ..m }).collect();
         let extra = feed.len().saturating_sub(FEED_SHOWN);
         feed.drain(..extra);
+        // the message he opened from its notification, in the notification's words until the chat has it
+        feed.extend(state.opening.as_ref().and_then(|o| stand_in(&state, &all, o)));
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);
         let stoppable = rooms.iter().filter(|r| room.as_ref().is_none_or(|x| r.id == *x)).flat_map(|r| r.members.iter()).filter(|m| m.can_stop && agent.as_ref().is_none_or(|a| m.id == *a)).cloned().collect();
         // the same quick messages from every computer, each once

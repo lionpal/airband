@@ -1,5 +1,6 @@
-//! Opened from a notification: the app follows that computer's chat at least as far as the notification, then
-//! shows the message it was about, or says why it cannot.
+//! Opened from a notification: the message it was about is shown at once, in the words the notification had,
+//! while the app follows that computer's chat up to it; then the chat's own line takes its place, or the app
+//! says why there is none. He is never left waiting on a computer that is not answering.
 use super::*;
 
 /// The message he opened the app from a notification for, until he looks somewhere else.
@@ -9,6 +10,15 @@ pub(crate) struct Opening {
     message: String,
     /// The message's change count when the notification was sent.
     rev: u64,
+    /// Where the notification said it belongs: its team's room and its agent, either empty when it had none.
+    room: String,
+    agent: String,
+    /// Who it is from and what it says, as the notification showed them: what stands in for the chat's line
+    /// until the chat has it. Empty when the host had no words to hand over.
+    from: String,
+    words: String,
+    /// When he opened it, in milliseconds since 1970: where its stand-in sits in the chat.
+    at: u64,
 }
 
 /// Where opening a message from a notification stands.
@@ -22,9 +32,11 @@ pub struct DeskOpening {
 /// Where opening a message from a notification stands.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum OpeningState {
-    /// This phone's copy of that computer's chat is older than the notification: it is being followed up to it.
+    /// This phone's copy of that computer's chat is older than the notification and the notification's words
+    /// were not handed over: it is being followed up to it, and its computer is answering or not yet tried.
     CatchingUp,
-    /// It is in the feed: scroll to it and mark it.
+    /// It is in the feed, as the chat has it or in the notification's words until it does: scroll to it and
+    /// mark it.
     Here,
     /// It is not in the chat, and why, in words for him.
     Gone { why: OpeningGone, said: String },
@@ -37,42 +49,118 @@ pub enum OpeningGone {
     NotPaired,
     /// The chat has been followed past the notification and does not hold it: the computer has let it go.
     NotKept,
+    /// Its computer is not answering, and there are no words of the notification's to show meanwhile. It is
+    /// shown when the computer is back.
+    OutOfReach,
 }
 
 impl OpeningGone {
-    fn said(self) -> String {
+    /// In words for him. `computer` is what the computer it came from is called.
+    fn said(self, computer: &str) -> String {
         match self {
             OpeningGone::NotPaired => UNPAIRED.into(),
             OpeningGone::NotKept => "That message is no longer in the chat.".into(),
+            OpeningGone::OutOfReach if computer.trim().is_empty() => "Can\u{2019}t reach your computer. The message shows when it is back.".into(),
+            OpeningGone::OutOfReach => format!("Can\u{2019}t reach {computer}. The message shows when it is back."),
         }
     }
+}
+
+/// Is the chat still to reach the notification, with the message not in it yet?
+fn behind(state: &State, all: &[ChatMessage], o: &Opening) -> bool {
+    let held = all.iter().any(|m| m.id == o.message && (m.station.is_empty() || m.station == o.station.as_str()));
+    !held && state.computer(&o.station).is_some_and(|c| c.radio.followed_to() < o.rev)
+}
+
+/// The message in the notification's words, to show until the chat has its own line for it: nothing once it
+/// does, or once the chat has been followed past the notification, or when no words were handed over. A plain
+/// line: its answers are offered by the chat's own, which is the one that knows whether they still stand.
+pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Option<ChatMessage> {
+    if o.words.trim().is_empty() || !behind(state, all, o) {
+        return None;
+    }
+    let several = state.computers.len() > 1;
+    let agent = state.everyone().into_iter().find(|a| a.id == o.agent);
+    let room = agent.map_or_else(|| o.room.clone(), |a| a.room.clone());
+    Some(ChatMessage {
+        seq: u64::MAX,
+        id: o.message.clone(),
+        at: o.at,
+        from: if o.from.is_empty() { agent.map(|a| a.callsign.clone()).unwrap_or_default() } else { o.from.clone() },
+        his: false,
+        group: agent.map(|a| a.group.clone()).unwrap_or_default(),
+        team: agent.map(|a| a.team.clone()).unwrap_or_default(),
+        colour: state.colours.of(&room),
+        room,
+        to: Vec::new(),
+        to_agents: Vec::new(),
+        needs_you: false,
+        fyi: false,
+        stalled: false,
+        unjudged: String::new(),
+        text: o.words.clone(),
+        long: false,
+        queued: false,
+        seen: 0,
+        options: Vec::new(),
+        recommended: None,
+        permission: false,
+        pictures: Vec::new(),
+        links: Vec::new(),
+        agent: Some(o.agent.clone()).filter(|a| !a.is_empty()),
+        station: if several { o.station.to_string() } else { String::new() },
+        computer: if several { state.computer_name(&o.station) } else { String::new() },
+        open: false,
+        badge: agent.map(|a| a.badge.clone()).unwrap_or_default(),
+        read: None,
+        own_session: false,
+        answer_apart: false,
+        not_read: String::new(),
+        news: false,
+    })
 }
 
 /// Where opening stands, from what the phone holds: the computers paired, how far each one's chat has been
 /// followed, and the messages it holds.
 pub(super) fn opening_state(state: &State, all: &[ChatMessage], o: &Opening) -> DeskOpening {
-    let gone = |why: OpeningGone| OpeningState::Gone { why, said: why.said() };
-    let state = match state.computer(&o.station) {
+    let gone = |why: OpeningGone| OpeningState::Gone { why, said: why.said(&state.computer_name(&o.station)) };
+    let now = match state.computer(&o.station) {
         None => gone(OpeningGone::NotPaired),
-        Some(c) if c.radio.followed_to() < o.rev => OpeningState::CatchingUp,
+        // the chat has it, however far it has been followed: he does not wait for more than the message
         Some(_) if all.iter().any(|m| m.id == o.message && (m.station.is_empty() || m.station == o.station.as_str())) => OpeningState::Here,
-        Some(_) => gone(OpeningGone::NotKept),
+        Some(c) if c.radio.followed_to() >= o.rev => gone(OpeningGone::NotKept),
+        // still behind it: shown in the notification's words meanwhile
+        Some(_) if !o.words.trim().is_empty() => OpeningState::Here,
+        // nothing to show meanwhile: a computer that is not answering is said to be, and he is not left waiting
+        Some(c) if c.tried && !c.online => gone(OpeningGone::OutOfReach),
+        Some(_) => OpeningState::CatchingUp,
     };
-    DeskOpening { message: o.message.clone(), state }
+    DeskOpening { message: o.message.clone(), state: now }
 }
 
 #[uniffi::export]
 impl Desk {
     /// He opened the app from the notification for `message` (as [`OpenedNotice`] gave it: its computer, its
-    /// change count, and its team and agent). What he looks at becomes that agent, and [`DeskView::opening`]
-    /// says where the message stands until he looks somewhere else ([`Desk::look`]) or lets it go
-    /// ([`Desk::close_opening`]).
-    pub fn open_message(&self, station: String, message: String, rev: u64, room: String, agent: String) {
-        {
+    /// change count, its team and agent, and who it is from and what it says, `from` and `words`). What he
+    /// looks at becomes that agent, and [`DeskView::opening`] says where the message stands until he looks
+    /// somewhere else ([`Desk::look`]) or lets it go ([`Desk::close_opening`]). Until the chat has the
+    /// message it is in the feed in the notification's words. A chat that is behind the notification is asked
+    /// for afresh, now: the request that was open when the app went away is dead and says so only much later.
+    #[expect(clippy::too_many_arguments, reason = "what one notification carries, as the host has it")]
+    pub fn open_message(&self, station: String, message: String, rev: u64, room: String, agent: String, from: String, words: String) {
+        let station = StationId::new(station);
+        let ask = {
             let mut state = self.shared.state.lock().unwrap();
             let made = state.focus.made.clone();
-            state.focus = Focus { room: Some(room).filter(|r| !r.is_empty()), agent: Some(agent).filter(|a| !a.is_empty()), made };
-            state.opening = Some(Opening { station: StationId::new(station), message, rev });
+            state.focus = Focus { room: Some(room.clone()).filter(|r| !r.is_empty()), agent: Some(agent.clone()).filter(|a| !a.is_empty()), made };
+            let opening = Opening { station: station.clone(), message, rev, room, agent, from, words, at: airband_core::clock::now_ms() };
+            let all = state.merged();
+            let ask = behind(&state, &all, &opening);
+            state.opening = Some(opening);
+            ask
+        };
+        if ask {
+            self.reconnect_these(vec![station]);
         }
         self.shared.host.changed();
     }
