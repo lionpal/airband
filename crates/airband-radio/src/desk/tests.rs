@@ -1419,6 +1419,59 @@ fn the_box_offers_the_commands_of_the_agent_it_is_for_that_run_from_here_narrowe
     assert_eq!(desk.commands_title(Some("shop 1".into())), tool.commands.term);
 }
 
+#[test]
+fn a_letter_typed_into_a_message_draws_nothing_again_and_only_a_change_to_the_list_above_the_box_does() {
+    /// Counts how many times the screen was told to draw again.
+    struct Drawn(std::sync::atomic::AtomicUsize);
+    impl DeskHost for Drawn {
+        fn secret(&self, _: String) -> Option<String> {
+            None
+        }
+        fn keep_secret(&self, _: String, _: Option<String>) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn record_start(&self, _: u32) -> bool {
+            false
+        }
+        fn record_read(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn record_stop(&self) {}
+        fn changed(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn status(&self, _: RadioStatus) {}
+        fn note(&self, _: String) {}
+        fn hearing(&self, _: String) {}
+        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
+        fn watching(&self) -> bool {
+            true
+        }
+        fn device(&self) -> HostDevice {
+            HostDevice::default()
+        }
+        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+            None
+        }
+    }
+    let host = Arc::new(Drawn(std::sync::atomic::AtomicUsize::new(0)));
+    let desk = Desk::through("", host.clone(), |_| Arc::default());
+    let drawn = || host.0.load(std::sync::atomic::Ordering::SeqCst);
+    // his words go to no one agent, so no list is asked for behind this
+    let before = drawn();
+    for text in ["h", "he", "hel", "hello", "hello there"] {
+        desk.typing(text.into(), None);
+    }
+    assert_eq!(drawn(), before, "a message being typed changes nothing on screen");
+    // the list opens: drawn once, and not again for the same list
+    desk.typing("/".into(), None);
+    assert_eq!(drawn(), before + 1, "the list opened");
+    desk.typing("/r".into(), None);
+    assert_eq!(drawn(), before + 1, "the same line in place of a list");
+    // past the name it closes: drawn once more
+    desk.typing("/review main".into(), None);
+    assert_eq!(drawn(), before + 2, "the list closed");
+}
+
 /// A phone whose engine for its listening model gives back "ship it" for anything, and says nothing of steps.
 struct Readied;
 impl DeskHost for Readied {

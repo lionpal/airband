@@ -115,8 +115,14 @@ impl Desk {
     /// the roster does. While the box holds `/` and the start of a name, the view offers that agent's commands
     /// ([`DeskView::commands`]); its list is fetched before then, as soon as his words would go to it.
     pub fn typing(&self, text: String, agent: Option<String>) {
+        // The list above the box is the only thing on screen that goes by what the box holds. The host is told
+        // only when that list is different: a letter typed into a message draws nothing again.
+        let before = view(&self.shared.state.lock().unwrap());
         box_now(&self.shared, text, agent);
-        self.shared.host.changed();
+        let after = view(&self.shared.state.lock().unwrap());
+        if before != after {
+            self.shared.host.changed();
+        }
     }
     /// What the commands of the agent his words would go to are called, for the way into the list beside the
     /// box: that agent's tool's word for them, or a word for any tool's when they would not go to one agent.
