@@ -120,6 +120,9 @@ pub(crate) struct Computer {
     tried: bool,
     /// When it last answered, and how many times in a row it has not since.
     answered_at: Option<std::time::Instant>,
+    /// The same moment by the clock on the wall. The other clock stands still while the phone sleeps, so an
+    /// hour in his pocket is a few seconds by it; this one says how long ago it really was.
+    answered_wall: Option<std::time::SystemTime>,
     fails: u32,
     failing_since: Option<std::time::Instant>,
     /// What reads the agents' messages there, by name.
@@ -475,6 +478,7 @@ impl Desk {
                 refused: None,
                 tried: false,
                 answered_at: None,
+                answered_wall: None,
                 fails: 0,
                 failing_since: None,
                 reads: String::new(),
@@ -533,7 +537,8 @@ impl Desk {
     pub fn wake(&self) {
         let stale: Vec<StationId> = {
             let state = self.shared.state.lock().unwrap();
-            state.computers.iter().filter(|s| s.answered_at.is_none_or(|t| t.elapsed() > DEAD_LINE)).map(|s| s.id()).collect()
+            // by the clock on the wall: the phone slept while the app was away, and the other clock did not count it
+            state.computers.iter().filter(|s| s.answered_wall.is_none_or(|t| t.elapsed().map_or(true, |gone| gone > DEAD_LINE))).map(|s| s.id()).collect()
         };
         self.reconnect_these(stale);
     }

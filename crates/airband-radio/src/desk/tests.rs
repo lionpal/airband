@@ -50,6 +50,7 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
         online: true,
         tried: true,
         answered_at: None,
+        answered_wall: None,
         fails: 0,
         failing_since: None,
         reads: String::new(),

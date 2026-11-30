@@ -286,6 +286,7 @@ fn reached_without_rounds(desk: &Desk, link: &str) -> (StationId, u64) {
         refused: None,
         tried: true,
         answered_at: Some(std::time::Instant::now()),
+        answered_wall: Some(std::time::SystemTime::now()),
         fails: 0,
         failing_since: None,
         reads: String::new(),

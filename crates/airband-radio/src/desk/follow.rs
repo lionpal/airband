@@ -95,6 +95,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             computer.fails = 0;
             computer.failing_since = None;
             computer.answered_at = Some(std::time::Instant::now());
+            computer.answered_wall = Some(std::time::SystemTime::now());
             computer.refused = None;
             round.reached = !computer.online || computer.reads != feed.reads || computer.reads_failed != feed.reads_failed;
             computer.online = true;
