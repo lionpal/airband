@@ -1,0 +1,41 @@
+name: First run
+# airband put on a computer it has never been on, a phone paired, and airband taken out again, on fresh machines:
+# with the build of this commit, and with the install line people paste (what is published now).
+on:
+  push:
+    paths: ['crates/airband-cli/**', 'site/install.sh', 'tools/e2e-first-run.sh', '.github/workflows/first-run.yml']
+  workflow_dispatch:
+    inputs:
+      published: { description: 'Also run the published install line', type: boolean, default: false }
+permissions: { contents: read }
+jobs:
+  built:
+    name: This commit on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p airband-cli
+      - run: tools/e2e-first-run.sh "$PWD/target/release/airband"
+  published:
+    name: The install line on ${{ matrix.os }}
+    if: inputs.published
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      # what it prints holds a pairing link: kept out of the log
+      - name: Paste the line
+        run: |
+          curl -fsSL https://airband.dev/install.sh | sh -s -- --no-relay > "$RUNNER_TEMP/said" 2>&1 || { sed 's#airband://[^ ]*#<link>#g' "$RUNNER_TEMP/said" | tail -20; exit 1; }
+          grep -q 'airband is running, and starts again' "$RUNNER_TEMP/said"
+          grep -q '^airband://' "$RUNNER_TEMP/said"
+          "$HOME/.airband/bin/airband" status | head -1
+          "$HOME/.airband/bin/airband" uninstall

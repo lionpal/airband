@@ -42,6 +42,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if step == 0 {
                         headline(Headline.tools)
+                        Text("airband runs on your Mac or Linux computer. Which agent do you use there?").font(.system(size: 16)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
                         ToolsPicker(single: true)
                     } else if step <= jobs.count {
                         let job = jobs[step - 1]

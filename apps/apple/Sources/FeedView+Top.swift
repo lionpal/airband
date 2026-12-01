@@ -176,6 +176,8 @@ extension FeedView {
             .buttonStyle(.plain)
             Button("Paste a link instead") { model.pairPasted() }
                 .font(.system(size: 15)).foregroundStyle(Palette.quiet).frame(minHeight: 44)
+            Button("Try the demo") { model.tryDemo() }
+                .font(.system(size: 15)).foregroundStyle(Palette.quiet).frame(minHeight: 44)
             if let problem = model.problem { Text(problem).font(.footnote).foregroundStyle(.red) }
             Spacer()
         }
