@@ -1330,6 +1330,7 @@ impl RadioHost for HeldOpen {
     fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn record_start(&self, _: u32) -> bool {
         *self.open.lock().unwrap() = true;
+        self.let_go.notify_all();
         true
     }
     fn record_read(&self) -> Vec<u8> {
@@ -1368,6 +1369,9 @@ fn hearing_him_however_long_it_takes_never_holds_up_the_radios_other_work() {
     radio.dictate(crate::takes::Aim::default(), Box::new(move |l| heard.send(matches!(l, Listened::Nothing)).unwrap()));
     // he is talking: the microphone is open and stays open
     assert_eq!(host.until(1), vec![RadioStatus::Listening]);
+    // (the status is said just before it opens)
+    let opened = host.let_go.wait_timeout_while(host.open.lock().unwrap(), Duration::from_secs(10), |open| !*open).unwrap().1;
+    assert!(!opened.timed_out());
     // meanwhile the radio's other work goes on: something arrives to be read, and is dealt with at once
     let t: airband_core::radio::Transmission = serde_json::from_value(serde_json::json!({ "id": "t1", "callsign": "a", "kind": "report", "say": "done" })).unwrap();
     radio.jobs.lock().unwrap().send(Job::Transmission(t)).unwrap();
