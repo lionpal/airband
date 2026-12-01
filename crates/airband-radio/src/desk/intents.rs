@@ -175,6 +175,7 @@ pub(super) fn lines<T>(intent: &Intent<T>, state: &State) -> Vec<DeskReachLine> 
     state
         .computers
         .iter()
+        .filter(|c| !c.is_demo())
         .filter_map(|c| {
             let id = c.id();
             let state_now = match intent.per.get(&id) {

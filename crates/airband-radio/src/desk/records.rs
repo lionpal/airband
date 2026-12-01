@@ -87,6 +87,8 @@ pub struct NewAgentDefaults {
 pub struct DeskView {
     /// At least one computer is paired.
     pub paired: bool,
+    /// What is paired is the pretend computer he is trying the app with, and none of his own.
+    pub demo: bool,
     /// At least one of them can be reached.
     pub online: bool,
     /// None has answered yet and at least one is still being tried for the first time: show that it is

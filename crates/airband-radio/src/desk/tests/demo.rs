@@ -1,0 +1,237 @@
+//! The demo, as the app uses it: opened, read, answered, spoken to and left, through the desk and the outbox any
+//! computer's chat goes through.
+use super::fake::FakeTower;
+use super::*;
+use airband_core::radio::{Feed, wire::at};
+
+fn host() -> Arc<dyn DeskHost> {
+    Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)))
+}
+fn temp(name: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("airband-demo-{name}-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.display().to_string()
+}
+/// A desk with no computers, as the app opens it on this folder.
+fn opened(dir: &str) -> Desk {
+    let desk = Desk::alone(dir, host());
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.demo = KeptDemo::open(dir);
+        state.read = ReadMarks::load(dir);
+        state.colours = colours::Colours::open(dir, 6);
+    }
+    desk
+}
+/// What the desk shows once this is so of it.
+fn until(desk: &Desk, what: &str, fact: impl Fn(&DeskView) -> bool) -> DeskView {
+    for _ in 0..500 {
+        desk.shown();
+        let view = desk.view();
+        if fact(&view) {
+            return view;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never: {what}. The chat: {:?}, waiting {:?}", desk.view().feed.iter().map(|m| m.text.clone()).collect::<Vec<_>>(), desk.view().sending.len());
+}
+/// The demo opened on it, once its chat is here.
+fn in_demo(desk: &Desk) -> DeskView {
+    desk.open_demo();
+    until(desk, "the demo's chat", |v| v.online && v.feed.len() == 4)
+}
+fn radio(desk: &Desk) -> Arc<Radio> {
+    desk.shared.state.lock().unwrap().computers.iter().find(|c| c.is_demo()).map(|c| c.radio.clone()).unwrap()
+}
+/// How many times a line of his reads this, in the chat and on its way to it.
+fn times(v: &DeskView, text: &str) -> usize {
+    v.feed.iter().filter(|m| m.his && m.text == text).count() + v.sending.iter().filter(|o| o.text == text).count()
+}
+/// The lines agents said after his line that reads this.
+fn after(v: &DeskView, text: &str) -> Vec<String> {
+    let his = v.feed.iter().position(|m| m.his && m.text == text).unwrap();
+    v.feed[his + 1..].iter().take_while(|m| !m.his).map(|m| m.text.clone()).collect()
+}
+fn went(desk: &Desk, text: &str) -> DeskView {
+    until(desk, text, |v| v.sending.is_empty() && times(v, text) > 0 && !after(v, text).is_empty())
+}
+
+#[test]
+fn the_demo_is_read_answered_spoken_to_and_left_and_each_line_of_his_is_there_once() {
+    let dir = temp("whole");
+    let desk = opened(&dir);
+    assert!(!desk.view().paired);
+    let v = in_demo(&desk);
+    // a computer that says it is a demo, with its agents, their report, a question and a request for leave
+    assert!(v.paired && v.demo && !v.near && v.main_computer.as_deref() == Some("demo"), "{:?}", v.stations);
+    assert_eq!(v.stations.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Demo computer"]);
+    assert!(v.rooms.len() == 2 && v.rooms.iter().all(|r| r.name.starts_with("demo ") && r.colour.is_some()));
+    assert!(v.rooms.iter().flat_map(|r| &r.members).all(|m| m.tool_name.is_empty() && m.model.is_empty()));
+    let question = v.feed.iter().find(|m| m.open && !m.permission).unwrap().clone();
+    let leave = v.feed.iter().find(|m| m.open && m.permission).unwrap().clone();
+    assert_eq!((question.options.len(), leave.options.clone()), (2, vec!["Allow".to_string(), "Deny".to_string()]));
+    // a report opens whole
+    let report = v.feed.iter().find(|m| m.long).unwrap();
+    assert!(desk.full(report.id.clone()).unwrap().contains("The receipt shows it on its own line."));
+
+    desk.tap(leave.id.clone(), Tapped::Allow);
+    let v = went(&desk, "Allow");
+    assert_eq!((times(&v, "Allow"), after(&v, "Allow")), (1, vec!["Allowed. This is a demo, so nothing was run or deleted.".to_string()]));
+    assert!(v.feed.iter().all(|m| m.id != leave.id || !m.open));
+
+    desk.tap(question.id.clone(), Tapped::Option { index: 1 });
+    let v = went(&desk, "Keep both");
+    assert_eq!((times(&v, "Keep both"), after(&v, "Keep both").len()), (1, 1));
+    assert!(after(&v, "Keep both")[0].contains("This is a demo"));
+    until(&desk, "nobody waits on him", |v| v.rooms.iter().flat_map(|r| &r.members).all(|m| m.state != AgentState::Asking));
+
+    // words to the agent he is looking at
+    assert_eq!(desk.send("How is it going?".into(), None, None, Some("demo-shop-1".into())), None);
+    let v = went(&desk, "How is it going?");
+    assert_eq!((times(&v, "How is it going?"), after(&v, "How is it going?").len()), (1, 1));
+    assert!(after(&v, "How is it going?")[0].contains("This is a demo"));
+    // words with nothing to say who they are for: nothing is read into them, and he is asked
+    assert_eq!(desk.send("demo shop two, stop".into(), None, None, None), None);
+    let v = until(&desk, "who is it for", |v| v.asking.is_some());
+    assert_eq!(v.asking.map(|a| a.choices.len()), Some(4));
+    desk.choose("demo-site-1".into());
+    let v = went(&desk, "demo shop two, stop");
+    assert_eq!((times(&v, "demo shop two, stop"), after(&v, "demo shop two, stop").len()), (1, 1));
+    // a tag names one
+    desk.send("@demoshop2 thanks".into(), None, None, None);
+    let v = went(&desk, "@demoshop2 thanks");
+    assert_eq!((times(&v, "@demoshop2 thanks"), after(&v, "@demoshop2 thanks").len()), (1, 1));
+    // words he said aloud go the same way, under the id of their recording, which then goes
+    let rec = desk.shared.senses.takes.begin(crate::takes::Aim::default());
+    let take = rec.id.clone();
+    desk.shared.senses.takes.ended(rec, crate::ears::Got::Words(Some("spoken words".into())));
+    let back = send::deliver(&desk.shared, "spoken words".into(), None, None, None, Some("demo-site-1".into()), Some(take.clone()));
+    assert_eq!(back, None);
+    let v = went(&desk, "spoken words");
+    assert_eq!((times(&v, "spoken words"), after(&v, "spoken words").len(), v.takes.len()), (1, 1, 0));
+    assert!(v.feed.iter().any(|m| m.id == take) && desk.shared.senses.takes.all().is_empty());
+    // every line of his is in the chat once, by id
+    let mut ids: Vec<&String> = v.feed.iter().map(|m| &m.id).collect();
+    ids.sort();
+    let all = ids.len();
+    ids.dedup();
+    assert_eq!(ids.len(), all);
+
+    // nothing of it went over a network: the link has no way to one, and the demo gave no address to try
+    let link = &radio(&desk).link;
+    assert!(link.off_network() && !link.by_relay() && !link.untried());
+    assert!(link.trail().iter().all(|l| l.contains(" direct")), "{:?}", link.trail());
+
+    desk.leave_demo();
+    let v = desk.view();
+    assert!(!v.paired && !v.demo && v.feed.is_empty() && v.stations.is_empty() && v.focus == DeskFocus::default());
+    // and nothing of it is left on the device
+    let marks = ReadMarks::load(&dir).marks;
+    assert!(marks.upto.keys().all(|a| !a.starts_with("demo")), "{:?}", marks.upto);
+    assert!(desk.shared.state.lock().unwrap().colours.all().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_demo_is_there_again_after_the_app_closes_until_it_is_left() {
+    let dir = temp("again");
+    let desk = opened(&dir);
+    in_demo(&desk);
+    desk.stop();
+    // opened again with no computer paired: there, from its beginning
+    let desk = opened(&dir);
+    assert!(desk.set_links(Vec::new()).links.is_empty());
+    let v = until(&desk, "the demo's chat", |v| v.online && v.feed.len() == 4);
+    assert!(v.demo);
+    // a connection made afresh is to the same demo
+    desk.send("hello".into(), None, None, Some("demo-shop-1".into()));
+    went(&desk, "hello");
+    desk.reconnect();
+    let v = until(&desk, "asked afresh", |v| v.online);
+    assert_eq!(times(&v, "hello"), 1);
+    desk.leave_demo();
+    let desk = opened(&dir);
+    desk.set_links(Vec::new());
+    assert!(!desk.view().paired);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_demo_goes_when_a_computer_is_paired_and_is_told_nothing_about_this_phone() {
+    let link = "airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t&name=studio".to_string();
+    let dir = temp("paired");
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::Feed>(&Feed { station: "studio".into(), ..Feed::default() });
+    tower.answers::<at::Push>(&Default::default());
+    let real = tower.clone();
+    let desk = Desk::through(&dir, host(), move |_| real.clone());
+    desk.shared.state.lock().unwrap().demo = KeptDemo::open(&dir);
+    in_demo(&desk);
+    desk.set_push(PushService::Apns, "where-to-wake-it".into());
+    desk.set_tools(vec!["some-tool".into()]);
+    desk.set_summary_brief("Short.".into()).unwrap();
+    // what a round tells a computer it is owed: none of it is owed the demo, sent to it, or shown as owed
+    let (id, epoch) = { let state = desk.shared.state.lock().unwrap(); (state.computers[0].id(), state.computers[0].epoch) };
+    tell::tell_owed(&desk.shared, &radio(&desk), &id, epoch);
+    {
+        let state = desk.shared.state.lock().unwrap();
+        let told = &state.intents.now;
+        assert!(told.push.as_ref().is_some_and(|i| i.per.is_empty()) && told.tools.as_ref().is_some_and(|i| i.per.is_empty()) && told.brief.as_ref().is_some_and(|i| i.per.is_empty()), "{told:?}");
+    }
+    assert!(desk.view().intents.is_empty());
+    // a link that is not one changes nothing
+    assert!(desk.set_links(vec!["nonsense".into()]).unread.is_some());
+    assert!(desk.view().demo);
+    // a computer of his: the demo goes, and it is told where this phone is
+    assert_eq!(desk.set_links(vec![link.clone()]).links, vec![link]);
+    let v = until(&desk, "his computer", |v| v.online && !v.demo);
+    assert_eq!(v.stations.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["studio"]);
+    until(&desk, "his computer is told where this phone is", |_| tower.asked_on::<at::Push>() > 0);
+    // and with one paired the demo does not open, now or when it is gone again
+    desk.open_demo();
+    assert!(!desk.view().demo);
+    desk.set_links(Vec::new());
+    assert!(!desk.view().paired);
+    desk.stop();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn what_is_answered_on_the_demo_twice_is_answered_once_and_what_it_cannot_do_it_says() {
+    let desk = Desk::alone("", host());
+    let v = in_demo(&desk);
+    let leave = v.feed.iter().find(|m| m.permission).unwrap().id.clone();
+    let link = radio(&desk).link.clone();
+    let say = |u: &Utterance| link.call::<at::Utterance>(None, &Default::default(), u).unwrap();
+    let no = Utterance { id: "u1".into(), text: "Deny".into(), re: Some(leave.clone()), act: Some(Act::Verdict { allow: false }), ..Default::default() };
+    say(&no);
+    say(&no);
+    // another answer to a request that is over does nothing
+    let again = Utterance { id: "u2".into(), act: Some(Act::Verdict { allow: true }), ..Utterance { text: "Allow".into(), re: Some(leave), ..Default::default() } };
+    assert!(matches!(say(&again), airband_core::radio::Outcome::Answered { reply } if reply.request_over));
+    let v = went(&desk, "Deny");
+    assert_eq!((times(&v, "Deny"), times(&v, "Allow"), after(&v, "Deny").len()), (1, 0, 1));
+    // what only a real computer does is refused in words that say so
+    assert!(matches!(radio(&desk).recent(), Err(RadioError::Told { reason }) if reason.starts_with("This is a demo.")));
+    desk.leave_demo();
+}
+
+#[test]
+fn what_answers_him_is_handed_to_be_read_aloud_until_it_is_heard() {
+    let tower = crate::demo::DemoTower::open();
+    let link = crate::link::Link::through(tower.clone(), crate::link::Trail::open(None));
+    let said = Utterance { id: "u1".into(), text: "hello".into(), to: vec!["demo-shop-1".into()], ..Default::default() };
+    let say = || link.call::<at::Utterance>(None, &Default::default(), &said).unwrap();
+    say();
+    say();
+    let t = link.next(false, "").unwrap().unwrap();
+    assert!(t.agent == "demo-shop-1" && t.say.starts_with("Demo shop one. ") && t.say.contains("This is a demo"), "{}", t.say);
+    // lost on the way: handed again
+    assert_eq!(link.next(false, "").unwrap().map(|again| again.id), Some(t.id.clone()));
+    link.call::<at::Heard>(None, &Default::default(), &Heard { id: t.id }).unwrap();
+    assert_eq!(link.call::<at::Ready>(None, &Default::default(), &Default::default()).unwrap().waiting, 0);
+    // left: whatever waits on it ends, and nothing more is answered
+    let waiting = thread::spawn(move || link.next(false, ""));
+    tower.leave();
+    assert!(waiting.join().unwrap().is_err());
+}

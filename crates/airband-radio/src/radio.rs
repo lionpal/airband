@@ -115,14 +115,25 @@ impl Radio {
     /// him on this computer's behalf ([`Kept`]).
     /// `transport`, when given, carries every request in place of the network ([`crate::link::Transport`]).
     pub(crate) fn start_with(link: String, host: Arc<dyn RadioHost>, senses: Arc<Senses>, kept: Kept, transport: Option<Arc<dyn crate::link::Transport>>) -> Result<Arc<Self>, RadioError> {
-        let Kept { session, store, trail } = kept;
+        let store = &kept.store;
         let me = store.saved.lock().unwrap().radio.clone();
         let me = if me.is_empty() { store.change(|s| { s.radio = format!("radio-{}", random_hex(4)); s.radio.clone() }) } else { me };
-        let link = Pairing::parse(&link).map_err(|e| e.to_string()).and_then(|p| Link::new(p, &me, trail)).map_err(|reason| RadioError::BadLink { reason })?;
+        // a link that is not a pairing link is refused whatever carries the requests
+        let link = Pairing::parse(&link).map_err(|e| e.to_string()).and_then(|p| Link::new(p, &me, kept.trail.clone())).map_err(|reason| RadioError::BadLink { reason })?;
         let link = match transport {
-            Some(transport) => link.through(transport),
+            Some(transport) => Link::through(transport, kept.trail.clone()),
             None => link,
         };
+        Ok(Self::start_on(link, host, senses, kept))
+    }
+
+    /// The same, to the demo's own computer: no pairing and no network.
+    pub(crate) fn start_demo(demo: Arc<crate::demo::DemoTower>, host: Arc<dyn RadioHost>, senses: Arc<Senses>, kept: Kept) -> Arc<Self> {
+        Self::start_on(Link::through(demo, kept.trail.clone()), host, senses, kept)
+    }
+
+    fn start_on(link: Link, host: Arc<dyn RadioHost>, senses: Arc<Senses>, kept: Kept) -> Arc<Self> {
+        let Kept { session, store, trail: _ } = kept;
         if store.saved.lock().unwrap().relay_knew {
             link.relay_knew_before();
         }
@@ -150,7 +161,7 @@ impl Radio {
             let (link, session, store, host, stop, wake, senses) = (link.clone(), session.clone(), store.clone(), host.clone(), stop.clone(), wake.clone(), senses.clone());
             thread::spawn(move || deliver_outbox(link, session, store, host, stop, wake, senses));
         }
-        Ok(Arc::new(Radio { jobs: Mutex::new(tx), dictations: Mutex::new(said), stop, calling, link, session, store, host, wake, senses, roster: std::sync::atomic::AtomicU64::new(0), reading: std::sync::atomic::AtomicU64::new(0) }))
+        Arc::new(Radio { jobs: Mutex::new(tx), dictations: Mutex::new(said), stop, calling, link, session, store, host, wake, senses, roster: std::sync::atomic::AtomicU64::new(0), reading: std::sync::atomic::AtomicU64::new(0) })
     }
 
     /// What this radio keeps for him that outlasts it: the next radio started for this computer takes it over.

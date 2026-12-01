@@ -14,7 +14,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(paired: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, canPoke: false, quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", noWayIn: nil)
+    @Published var view = DeskView(paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, canPoke: false, quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", noWayIn: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -180,6 +180,16 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     func forgetAll() {
         guard linksRead else { problem = RadioModel.linksUnread; return }
         connect([])
+    }
+
+    /// Try the app with the pretend computer the core has.
+    func tryDemo() {
+        desk.openDemo()
+        refresh()
+    }
+    func leaveDemo() {
+        desk.leaveDemo()
+        refresh()
     }
 
     /// Where this phone can be woken, as Apple gave it: every paired computer is told.

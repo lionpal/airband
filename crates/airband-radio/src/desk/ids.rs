@@ -17,6 +17,29 @@ fn station_key(link: &str) -> Option<String> {
 pub(crate) fn station_id(link: &str) -> StationId {
     StationId::new(station_key(link).unwrap_or_else(|| airband_core::relay::token_hash(link)))
 }
+/// How a computer came to be in his list.
+#[derive(Clone)]
+pub(crate) enum Origin {
+    /// He paired it, with this link.
+    Paired(String),
+    /// It is the pretend one he is trying the app with.
+    Demo(Arc<crate::demo::DemoTower>),
+}
+impl Origin {
+    pub(crate) fn id(&self) -> StationId {
+        match self {
+            Origin::Paired(link) => station_id(link),
+            Origin::Demo(_) => StationId::new(crate::demo::STATION),
+        }
+    }
+    /// The link it is paired by. The demo has none.
+    pub(crate) fn link(&self) -> Option<&str> {
+        match self {
+            Origin::Paired(link) => Some(link),
+            Origin::Demo(_) => None,
+        }
+    }
+}
 /// A room on his screen: one team on one computer, as one id. Only ever compared whole.
 pub(crate) fn room_id(station: &StationId, team: &str) -> String {
     if team.is_empty() { String::new() } else { format!("{station}/{team}") }
