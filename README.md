@@ -89,8 +89,8 @@ cargo build --release -p airband-cli
 target/release/airband setup     # copies the binary to ~/.airband/bin first
 ```
 
-The iPhone app is in TestFlight. Ask for an invite at [airband.dev](https://airband.dev), or build it yourself
-with `scripts/build-apple.sh` and Xcode.
+The iPhone and iPad app is [on the App Store](https://apps.apple.com/app/id6836560813). You can also build it
+yourself with `scripts/build-apple.sh` and Xcode.
 
 ## Keys
 

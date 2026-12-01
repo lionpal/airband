@@ -63,16 +63,8 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .src + .src { margin-top: 22px; margin-bottom: 10px; color: var(--ink); }
 .src { margin: 12px 0 18px; font-size: 15px; color: var(--quiet); }
 .src a { color: var(--ink); }
-.join { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: 100%; }
-.join input { flex: 1 1 220px; min-width: 0; height: 54px; padding: 0 18px; border-radius: 16px; border: 1px solid #2A2C2D; background: var(--field); color: var(--ink); font: 17px var(--sans); }
-.join input::placeholder { color: var(--dim); }
-.join button { height: 54px; padding: 0 24px; border: 1px solid #2A2C2D; border-radius: 16px; background: var(--field); color: var(--ink); font: 600 17px var(--sans); cursor: pointer; white-space: nowrap; }
-.join button:disabled { opacity: 0.6; cursor: default; }
-.join input:focus-visible, .join button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
-.join p { flex-basis: 100%; margin: 0; min-height: 20px; font-size: 15px; color: var(--quiet); }
-.join.done input, .join.done button { display: none; }
-.join.done p { font-size: 18px; font-weight: 600; color: var(--ink); }
-.hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.store { display: inline-flex; align-items: center; height: 54px; padding: 0 24px; border: 1px solid #2A2C2D; border-radius: 16px; background: var(--field); color: var(--ink); font: 600 17px var(--sans); text-decoration: none; white-space: nowrap; }
+.store:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .foot { margin-top: 64px; font-size: 13px; line-height: 1.6; color: var(--dim); }
 
 /* ---- the scene ---- */
@@ -417,15 +409,8 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
       <code id="cmd">curl -fsSL https://airband.dev/install.sh | sh</code>
       <button type="button" id="copy">Copy</button>
     </div>
-    <p class="step"><b>2</b> On your iPhone. The app is in TestFlight. Leave your email and we'll send you an invite.</p>
-    <form class="join" id="join" novalidate>
-      <label class="hide" for="email">Your email</label>
-      <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com">
-      <!-- not for people: a form-filling robot fills this in, and is ignored for it -->
-      <input class="hide" id="company" name="company" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
-      <button type="submit" id="joinbtn">Ask for an invite</button>
-      <p id="joinmsg" role="status" aria-live="polite"></p>
-    </form>
+    <p class="step"><b>2</b> On your iPhone or iPad</p>
+    <a class="store" href="https://apps.apple.com/app/id6836560813">Get it on the App Store</a>
     <p class="step"><b>3</b> Scan the code your computer shows. Your agents appear as you start them.</p>
     <p class="src">Made by Lionpal. The code is <a href="https://github.com/lionpal/airband">on GitHub</a>.</p>
   </div>
@@ -586,37 +571,12 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 </div>
 
 <script>
-// The waiting list. The address goes to airband's own server and nowhere else.
 (function () {
   document.getElementById("copy").addEventListener("click", (e) => {
     navigator.clipboard?.writeText(document.getElementById("cmd").textContent).then(() => {
       e.target.textContent = "Copied";
       setTimeout(() => { e.target.textContent = "Copy"; }, 1600);
     });
-  });
-  const KEPT = "Thanks. We'll email you when there's a spot.";
-  const form = document.getElementById("join"), input = document.getElementById("email"), button = document.getElementById("joinbtn"), msg = document.getElementById("joinmsg");
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const email = input.value.trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      msg.textContent = "That does not look like an email address.";
-      input.focus();
-      return;
-    }
-    button.disabled = true;
-    msg.textContent = "";
-    try {
-      const res = await fetch("https://relay.airband.dev/v1/waitlist", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, company: document.getElementById("company").value }) });
-      const out = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(out.message || "");
-      form.classList.add("done");
-      // kept, and nothing sent: Charles chooses who gets an invite
-      msg.textContent = KEPT;
-    } catch (err) {
-      button.disabled = false;
-      msg.textContent = err.message || "Could not sign you up just now. Try again in a minute.";
-    }
   });
 })();
 </script>

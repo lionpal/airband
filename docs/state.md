@@ -61,7 +61,7 @@ The real tower was reached through the hosted relay from the terminal client.
 
 ## The phone
 
-The iPhone app is in TestFlight. One-tap answers, reminders (with the interval shortened), an inbox merged from
+The iPhone and iPad app is on the App Store. One-tap answers, reminders (with the interval shortened), an inbox merged from
 two towers, the permission card, the Accounts page and what each agent is doing were seen in the simulator.
 Nothing on this page records its audio, CarPlay or background behaviour on a phone. Android: no Kotlin app.
 
