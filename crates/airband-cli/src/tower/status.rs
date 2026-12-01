@@ -15,6 +15,8 @@ pub(crate) struct Status {
     /// The radios on a call, each by the name its pairing was given (a radio that came with the tower's own token
     /// is named by what it said it is called).
     pub(crate) radios: Vec<String>,
+    /// Every pairing, by its name, and whether a radio has reached the tower with it.
+    pub(crate) paired: Vec<Paired>,
     /// How many things he said are being worked out right now.
     pub(crate) answering: usize,
     /// Where a new agent can be started, by name, with the folder.
@@ -30,6 +32,12 @@ pub(crate) struct Status {
     /// whenever it is needed until it is found.
     #[serde(default)]
     pub(crate) unfound: Vec<crate::programs::Program>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Paired {
+    pub(crate) name: String,
+    pub(crate) reached: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,6 +77,7 @@ impl Status {
             phone: inner.connected(),
             held: inner.calls.values().any(|c| c.held),
             radios: inner.calls.iter().filter(|(_, c)| c.connected()).map(|(id, _)| super::push::radio_name(&cfg, id)).collect(),
+            paired: cfg.pairings.iter().map(|p| Paired { name: p.name.clone(), reached: app.reached.has(p) }).collect(),
             answering: inner.answering.len(),
             projects: inner.launchable().into_iter().map(|p| (p.name, p.folder)).collect(),
             kept: app.store.counts().map(|(messages, events)| Kept { messages, events }),
@@ -83,6 +92,21 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pairing_is_in_use_only_once_a_radio_has_reached_the_tower_with_it() {
+        let app = super::super::http::tests::app("status-reached");
+        let pairing = config::PairedRadio { name: "phone".into(), secret: "cd".repeat(32) };
+        app.settings.change(|cfg| cfg.pairings.push(pairing.clone())).unwrap();
+        let reached = || Status::of(&app).paired.iter().map(|p| p.reached).collect::<Vec<_>>();
+        assert_eq!(reached(), [false], "its code was shown, and nothing came");
+        app.reached.by("another radio");
+        assert_eq!(reached(), [false]);
+        app.reached.by(&super::super::push::channel_of(&pairing).unwrap());
+        assert_eq!(reached(), [true]);
+        // and it is still known to a tower started again on the same database
+        assert!(super::super::reached::Reached::load(&app.store).unwrap().has(&pairing));
+    }
 
     #[test]
     fn a_radio_on_a_call_is_shown_by_its_pairings_name_not_its_channel() {

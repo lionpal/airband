@@ -150,13 +150,7 @@ pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
     }
     println!("\nSaved. Starting airband with these.");
     crate::install::install()?;
-    if cfg.pairings.is_empty() {
-        println!("\nNow your phone: open airband on it and scan this.");
-        crate::commands::pair(config::load(), "phone")?;
-    } else {
-        println!("\nYour phone is already paired. To pair another:  airband pair <a name for it>");
-    }
-    Ok(())
+    crate::commands::first_phone()
 }
 
 /// What each kept key is used for, by name.

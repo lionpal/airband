@@ -5,6 +5,12 @@
 /// The service manager that keeps the tower running (macOS).
 #[cfg(target_os = "macos")]
 pub(crate) const LAUNCHCTL: &str = "/bin/launchctl";
+/// The service manager that keeps the tower running, and the one that keeps an account's services going when it
+/// has no session (Linux).
+#[cfg(target_os = "linux")]
+pub(crate) const SYSTEMCTL: &str = "/usr/bin/systemctl";
+#[cfg(target_os = "linux")]
+pub(crate) const LOGINCTL: &str = "/usr/bin/loginctl";
 /// Process status: when a process started, to tell a process from a later one given the same number.
 pub(crate) const PS: &str = "/bin/ps";
 /// Unpacks a downloaded model.

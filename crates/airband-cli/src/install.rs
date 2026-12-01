@@ -33,7 +33,7 @@ pub(crate) fn install() -> Result<(), String> {
     let cfg = config::load();
     // the PATH the tower is started with, and every program it is set up to run found on it, before anything is
     // put in place: a program it could not find would fail each time it is needed, for as long as it runs
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let path = {
         let shell = crate::programs::login_shell()?;
         let path = crate::programs::login_path(&shell, &config::home())?;
@@ -43,8 +43,11 @@ pub(crate) fn install() -> Result<(), String> {
         }
         path.into_string().map_err(|_| "Your PATH has a folder whose name is not text, which airband cannot write down.".to_string())?
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     let _ = &cfg;
+    // where nothing can keep it running, that is said before anything is put in place
+    #[cfg(target_os = "linux")]
+    service_manager()?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let real = airband_io::files::real_path(&me).unwrap_or_else(|_| me.clone());
     // a package manager's copy is used where it is, so its updates change what the hooks and the tower run
@@ -70,9 +73,9 @@ pub(crate) fn install() -> Result<(), String> {
     for line in crate::adapters::install(&exe)? {
         println!("{line}");
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     return start_at_login(&exe, &path);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     start_at_login(&exe)
 }
 
@@ -124,10 +127,65 @@ fn start_at_login(exe: &std::path::Path, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
-fn start_at_login(exe: &std::path::Path) -> Result<(), String> {
-    println!("airband cannot set itself to start at login on this computer yet. Start it yourself:  \"{}\" run", exe.display());
+#[cfg(target_os = "linux")]
+const UNIT: &str = "airband.service";
+#[cfg(target_os = "linux")]
+fn unit_path() -> PathBuf {
+    let own = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    own.unwrap_or_else(|| config::home().join(".config")).join("systemd/user").join(UNIT)
+}
+/// Run systemd's control for this account's own services. What it said is the reason when it would not.
+#[cfg(target_os = "linux")]
+fn systemctl(args: &[&str]) -> Result<(), String> {
+    let mut cmd = airband_io::child::command(crate::platform::SYSTEMCTL);
+    // over ssh or su the session may not name the folder the account's manager listens in: it is always this one
+    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        cmd.env("XDG_RUNTIME_DIR", format!("/run/user/{}", unsafe { libc::getuid() }));
+    }
+    let out = cmd.arg("--user").args(args).output().map_err(|e| format!("{} could not be run: {e}", crate::platform::SYSTEMCTL))?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+}
+/// Is there a manager of this account's own services to keep the tower running?
+#[cfg(target_os = "linux")]
+fn service_manager() -> Result<(), String> {
+    systemctl(&["show-environment"]).map_err(|why| {
+        let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "airband".into());
+        format!("airband was not installed, and nothing was changed. It is kept running by systemd for your account, which did not answer here: {why}\nLog in as yourself (not with su or sudo) and try again, or keep it running yourself:  \"{me}\" run")
+    })
+}
+/// A value as a systemd unit takes it between double quotes, with none of it read as anything but itself.
+#[cfg(target_os = "linux")]
+fn unit_text(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%")
+}
+#[cfg(target_os = "linux")]
+fn unit(exe: &Path, path: &str, log: &Path) -> String {
+    // in a command a `$` starts a variable; in a setting of the environment it does not
+    let exe = unit_text(&exe.display().to_string()).replace('$', "$$");
+    let log = log.display().to_string().replace('%', "%%");
+    format!("[Unit]\nDescription=airband\n\n[Service]\nExecStart=\"{exe}\" run\nEnvironment=\"PATH={}\"\nRestart=always\nRestartSec=2\nStandardOutput=append:{log}\nStandardError=append:{log}\n\n[Install]\nWantedBy=default.target\n", unit_text(path))
+}
+#[cfg(target_os = "linux")]
+fn start_at_login(exe: &Path, path: &str) -> Result<(), String> {
+    let log = config::dir().join("airband.log");
+    airband_io::files::make_folder(unit_path().parent().unwrap()).map_err(|e| e.to_string())?;
+    airband_io::files::write_atomic(&unit_path(), unit(exe, path, &log)).map_err(|e| e.to_string())?;
+    let cannot = |why: String| format!("airband could not be set to start at login: {why}");
+    systemctl(&["daemon-reload"]).map_err(cannot)?;
+    systemctl(&["enable", UNIT]).map_err(cannot)?;
+    systemctl(&["restart", UNIT]).map_err(cannot)?;
+    // a server is logged out of: without this, systemd stops the account's services when its last session ends
+    let lingers = airband_io::child::command(crate::platform::LOGINCTL).arg("enable-linger").output().is_ok_and(|o| o.status.success());
+    println!("airband is running, and starts again {}. Its log: {}", if lingers { "with this computer" } else { "when you log in" }, log.display());
+    if !lingers {
+        println!("It stops when you log out. To keep it running:  sudo loginctl enable-linger $USER");
+    }
     Ok(())
+}
+
+#[cfg(not(unix))]
+fn start_at_login(exe: &std::path::Path) -> Result<(), String> {
+    Err(format!("airband cannot start itself on this computer yet. Start it and leave it open:  \"{}\" run\nThen, in another window:  airband pair", exe.display()))
 }
 
 pub(crate) fn uninstall() -> Result<(), String> {
@@ -140,6 +198,12 @@ pub(crate) fn uninstall() -> Result<(), String> {
         airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootout", &service]).output().map_err(|e| format!("could not run launchctl: {e}"))?;
         let loaded = airband_io::child::command(crate::platform::LAUNCHCTL).args(["print", &service]).output().is_ok_and(|o| o.status.success());
         stopped(loaded, airband_io::files::remove(&plist_path()))?;
+    }
+    #[cfg(target_os = "linux")]
+    if unit_path().exists() {
+        systemctl(&["disable", "--now", UNIT]).map_err(|why| format!("airband could not be stopped: {why}"))?;
+        airband_io::files::remove(&unit_path()).map_err(|e| format!("airband is stopped, but its start-at-login file could not be removed ({e}): {}", unit_path().display()))?;
+        systemctl(&["daemon-reload"])?;
     }
     println!("airband is stopped and will not start at login. Your coding tools no longer report to it.");
     Ok(())
@@ -173,6 +237,16 @@ mod tests {
         assert!(!installer.lasting.is_empty() && !installer.install.is_empty());
         let lasting = Path::new("/pm/opt/airband");
         assert_eq!(in_lasting(&installer, lasting, Path::new("/pm/Cellar/airband/0.1.1/bin/airband")), lasting.join(&installer.bin).join("airband"));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod unit_tests {
+    #[test]
+    fn a_folder_with_marks_in_it_is_written_as_itself() {
+        let unit = super::unit(std::path::Path::new("/home/a b/100%/$x/airband"), "/usr/bin:/home/\"q\"", std::path::Path::new("/home/a b/log"));
+        assert!(unit.contains("ExecStart=\"/home/a b/100%%/$$x/airband\" run\n"), "{unit}");
+        assert!(unit.contains("Environment=\"PATH=/usr/bin:/home/\\\"q\\\"\"\n"), "{unit}");
     }
 }
 

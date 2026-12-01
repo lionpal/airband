@@ -131,16 +131,7 @@ fn main() {
         Some("install") => install::install(),
         // what a new computer runs: start the tower, keep it running, and show the code a phone scans. What
         // reads, speaks and listens is chosen on the phone.
-        Some("start") => install::install().and_then(|()| {
-            let cfg = config::load();
-            if cfg.pairings.is_empty() {
-                println!("\nOpen airband on your phone and scan this.");
-                commands::pair(cfg, "phone")
-            } else {
-                println!("\nA phone is already paired. To pair another:  airband pair <a name for it>");
-                Ok(())
-            }
-        }),
+        Some("start") => install::install().and_then(|()| commands::first_phone()),
         Some("uninstall") => install::uninstall(),
         Some("status") => {
             commands::status(&config::load());

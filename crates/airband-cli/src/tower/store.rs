@@ -208,6 +208,15 @@ impl Store {
         Self::warn("saving which notifications are on a phone", db.execute(KEEP_UNDER, params!["notified", serde_json::to_string(shown).unwrap()]));
     }
 
+    /// The radios that have reached this tower, by their channel.
+    pub(super) fn reached(&self) -> Result<std::collections::BTreeSet<String>, String> {
+        Self::kept(&self.db.lock().unwrap(), "reached")
+    }
+    pub(super) fn save_reached(&self, radios: &std::collections::BTreeSet<String>) {
+        let db = self.db.lock().unwrap();
+        Self::warn("saving which phones have connected", db.execute(KEEP_UNDER, params!["reached", serde_json::to_string(radios).unwrap()]));
+    }
+
     /// Write new messages, and messages whose short or fuller version has just been made.
     #[cfg(test)]
     pub(super) fn put_messages(&self, entries: &[Entry]) {

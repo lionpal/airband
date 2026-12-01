@@ -48,13 +48,15 @@ It is one Rust program and uses about 6 MB of memory.
 
 ## Install
 
-You need a Mac or Linux computer with Claude Code, Codex, OpenCode or Antigravity CLI, and an iPhone. With [Homebrew](https://brew.sh), on macOS or Linux:
+You need a Mac or Linux computer with Claude Code, Codex, OpenCode or Antigravity CLI, and an iPhone. On macOS or Linux:
 
 ```sh
-brew install lionpal/airband/airband && airband start
+curl -fsSL https://airband.dev/install.sh | sh
 ```
 
-`airband start` connects the coding tools it finds, starts airband at login (macOS) and shows a QR code for your phone's
+Or with [Homebrew](https://brew.sh): `brew install lionpal/airband/airband && airband start`.
+
+`airband start` connects the coding tools it finds, starts airband at login (macOS, and Linux with systemd) and shows a QR code for your phone's
 camera. What writes the summaries, what speaks and what listens are chosen in the app, on first run and later
 under Settings.
 

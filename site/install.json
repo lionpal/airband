@@ -1,4 +1,4 @@
 {
-  "start": "airband start",
-  "start_without_relay": "airband relay off && airband start"
+  "start": "curl -fsSL https://airband.dev/install.sh | sh",
+  "start_without_relay": "curl -fsSL https://airband.dev/install.sh | sh -s -- --no-relay"
 }

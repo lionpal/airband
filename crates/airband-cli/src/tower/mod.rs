@@ -62,6 +62,7 @@ mod links;
 mod pictures;
 mod pump;
 mod push;
+mod reached;
 mod relay_link;
 mod route;
 mod sessions;
@@ -185,6 +186,8 @@ pub(crate) struct App {
     commands: commands::Kept,
     /// Where each paired phone can be woken with a notification.
     push: push::Wake,
+    /// Which paired radios have reached it.
+    reached: reached::Reached,
     /// Every pairing being served, by its channel.
     served: relay_link::Served,
     /// Held when a held agent's holder is started again, so two deliveries to one whose holder has gone never

@@ -183,6 +183,43 @@ pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The last step of `airband start` and `airband setup`: with no phone that has ever connected, show the code and
+/// wait until one does, so he is told it worked. A code shown before and never used is shown again.
+pub(crate) fn first_phone() -> Result<(), String> {
+    let here = || crate::adapters::TowerHere::here(&config::load(), std::time::Duration::from_secs(5)).status();
+    // the tower was only just started: until it answers there is nothing a phone could reach
+    let mut status = here();
+    for _ in 0..40 {
+        if status.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        status = here();
+    }
+    let Some(status) = status else {
+        return Err(format!("airband was started and does not answer. Its log: {}", config::dir().join("airband.log").display()));
+    };
+    if status.paired.iter().any(|p| p.reached) {
+        println!("\nA phone is already paired. To pair another:  airband pair <a name for it>");
+        return Ok(());
+    }
+    // the code of the pairing that waits for its phone, when there is one
+    let name = status.paired.first().map_or("phone".to_string(), |p| p.name.clone());
+    println!("\nOpen airband on your phone and scan this.");
+    pair(config::load(), &name)?;
+    if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        return Ok(());
+    }
+    println!("\nWaiting for your phone. Ctrl-C stops waiting; airband keeps running.");
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if here().is_some_and(|s| s.paired.iter().any(|p| p.reached)) {
+            println!("Your phone is connected.");
+            return Ok(());
+        }
+    }
+}
+
 pub(crate) fn unpair(cfg: Config, name: Option<&str>) -> Result<(), String> {
     let name = name.ok_or_else(|| format!("which one? paired: {}", cfg.pairings.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")))?;
     let gone = config::change(|now| {
@@ -247,7 +284,10 @@ pub(crate) fn status(cfg: &Config) {
         println!("airband is not running, or is a version that says how it stands another way.");
         return;
     };
-    println!("airband is running. Phone {}{}.", if status.phone { "connected" } else { "not connected" }, if status.held { " (standing by)" } else { "" });
+    println!("airband is running.{}", if status.phone { format!(" On a call{}.", if status.held { " (standing by)" } else { "" }) } else { String::new() });
+    for p in &status.paired {
+        println!("  paired: {}{}", p.name, if p.reached { "" } else { ", which has not connected yet. Show its code again with  airband pair" });
+    }
     // what it is set up to run and cannot find: each fails every time it is needed
     for p in &status.unfound {
         println!("  cannot find {}. Install it, or add its folder to PATH in your shell's startup files, then run `airband install` again.", p.words());

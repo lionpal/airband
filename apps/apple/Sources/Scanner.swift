@@ -52,8 +52,15 @@ struct ScanSheet: View {
                 }
                 .ignoresSafeArea()
             } else if allowed != nil {
-                Text("airband can\u{2019}t use the camera. Allow it in Settings, or paste the link.")
-                    .font(.system(size: 17)).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center).padding(40)
+                VStack(spacing: 18) {
+                    Text(allowed == true ? "airband can\u{2019}t use the camera here. Paste the link instead." : "airband can\u{2019}t use the camera. Allow it in Settings, or paste the link.")
+                        .font(.system(size: 17)).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
+                    if allowed == false {
+                        Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
+                            .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    }
+                }
+                .padding(40)
             }
         }
         .overlay(alignment: .top) {
