@@ -44,7 +44,7 @@ Messages between the two are end-to-end encrypted. On the same network the phone
 directly. Anywhere else it goes through airband's relay, which cannot read them. You can turn the relay off
 and pair the phone directly with your computer.
 
-It is one Rust program and uses about 6 MB of memory.
+It is one Rust program and uses about 15 MB of memory.
 
 ## Install
 
