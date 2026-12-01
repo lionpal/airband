@@ -43,7 +43,7 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
     radio.stop();
     let mut station = Computer {
         refused: None,
-        link,
+        origin: Origin::Paired(link),
         radio,
         name: name.into(),
         model: String::new(),
@@ -268,7 +268,7 @@ fn the_connection_record_he_can_copy_holds_nothing_said_and_nothing_secret() {
     radio.seen(vec!["m-private-id".into()]);
     let mut state = State { computers: vec![station("mini", 1, &[], vec![msg("an agent's own words", 1, "shop two", "shop", false)])], ..State::default() };
     state.computers[0].radio = radio.clone();
-    state.computers[0].link = link;
+    state.computers[0].origin = Origin::Paired(link);
     let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None }), data_dir: dir.display().to_string() };
     let record = desk.diagnostics(None);
     // what is in it: which computer, each try, the way it went and how it ended, and what was told in passing and lost
@@ -802,7 +802,7 @@ fn what_he_sent_that_has_not_gone_is_still_shown_after_the_app_opens_again() {
 fn files_on_a_computer_he_unpaired_are_not_sent_with_words_to_the_one_now_in_its_place() {
     let state = two();
     let mini = state.computers[0].id();
-    let macbook_link = state.computers[1].link.clone();
+    let macbook_link = state.computers[1].origin.link().unwrap().to_string();
     let desk = desk_of(state);
     desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None }, station: mini, dropped: Arc::default(), file_path: String::new(), name: "a.png".into() });
     // he unpairs the first computer: the second is now the only one
@@ -1068,6 +1068,7 @@ fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
     assert_eq!(laptop.problem.as_deref(), Some("Could not read it."));
 }
 
+mod demo;
 mod fake;
 mod intents;
 mod kept_files;

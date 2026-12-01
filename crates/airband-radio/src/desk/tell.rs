@@ -97,7 +97,10 @@ pub(super) fn tell_owed(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Stat
 /// twice; [`settle`] lets it go.
 pub(super) fn owed<T: Clone>(shared: &Shared, kind: IntentKind, station: &StationId, epoch: u64, slot: fn(&Intents) -> &Option<Intent<T>>) -> Option<(u64, T)> {
     let mut state = shared.state.lock().unwrap();
-    state.live(station, epoch)?;
+    // the demo is told nothing about this device
+    if state.live(station, epoch)?.is_demo() {
+        return None;
+    }
     if state.telling.iter().any(|(k, s)| *k == kind && s == station) {
         return None;
     }

@@ -2,8 +2,8 @@
 //! network. Each endpoint is scripted with what the real tower would answer, as core's own types; anything
 //! not scripted is a computer that does not answer.
 use super::*;
-use crate::link::{LinkError, Method, Transport, Way};
-use airband_core::radio::wire::{Endpoint, Refusal};
+use crate::link::{Asked, LinkError, Transport, Way};
+use airband_core::radio::wire::{Endpoint, Refusal, query_of};
 use serde_json::Value;
 
 /// What one endpoint is scripted to answer: a status and a body.
@@ -53,7 +53,11 @@ fn fits(pattern: &str, path: &str) -> bool {
 }
 
 impl Transport for FakeTower {
-    fn exchange(&self, method: Method, path: &str, _: Option<Value>) -> Result<(u16, Value), LinkError> {
+    fn exchange(&self, asked: Asked) -> Result<(u16, Value), LinkError> {
+        let method = asked.method;
+        let path = asked.id.map_or_else(|| asked.endpoint.to_string(), |id| asked.endpoint.replace("{id}", &airband_core::encode::address_part(id)));
+        let query = query_of(&asked.query);
+        let path = &if query.is_empty() { path } else { format!("{path}?{query}") };
         if self.away.load(std::sync::atomic::Ordering::SeqCst) {
             thread::sleep(Duration::from_millis(20));
             return Err(LinkError::Unreachable(Way::Paired));

@@ -1,0 +1,412 @@
+//! The demo's computer: one that is not there. It answers the radio protocol from a script (`demo/script.json`)
+//! inside the app, so someone with no computer paired can try the app, through the same desk, outbox and chat as
+//! a real one. Nothing he says is read: each thing he can do has its line in the script, and every line that
+//! answers him says that this is a demo. It reaches no network and keeps nothing.
+use crate::link::{Asked, LinkError, Transport, Way};
+use airband_core::clock::now_ms;
+use airband_core::ids::{AgentId, TeamId};
+use airband_core::radio::wire::{self, Done, Endpoint, Refusal, at};
+use airband_core::radio::{Act, AgentState, Feed, Form, Kind, Message, Missed, NotReachable, Outcome, Part, Reach, Reply, RosterEntry, Transmission, Undelivered, Utterance};
+use airband_core::routing::{Callsign, parse_utterance};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Condvar, Mutex};
+
+/// What the demo's computer is known by on this device. A paired one is known by a hash or a relay channel.
+pub(crate) const STATION: &str = "demo";
+
+/// What the roster says these agents run in. The catalogue lists no such tool, so none is named.
+const HARNESS: &str = "demo";
+
+/// What happens in the demo, as `script.json` has it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Script {
+    computer: String,
+    agents: Vec<Agent>,
+    lines: Vec<Line>,
+    /// What an agent answers to any words of his.
+    reply: String,
+    /// What he is told when the question he answers was answered before.
+    over: String,
+    /// What he is asked when nothing says who his words are for.
+    which: String,
+    /// What he is told when he asks for something only a real computer does.
+    cannot: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Agent {
+    id: AgentId,
+    team: TeamId,
+    project: String,
+    number: String,
+    /// What it is at work on, until he stops it. Nothing for one that is not working.
+    #[serde(default)]
+    doing: Option<String>,
+}
+
+impl Agent {
+    fn callsign(&self) -> Callsign {
+        Callsign { project: self.project.clone(), number: self.number.clone(), named: false }
+    }
+}
+
+/// Something an agent has said by the time the demo opens.
+#[derive(Deserialize)]
+struct Line {
+    id: String,
+    agent: AgentId,
+    minutes_ago: u64,
+    text: String,
+    /// All of it, when `text` is the short of it.
+    #[serde(default)]
+    whole: Option<String>,
+    #[serde(flatten)]
+    is: Is,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+enum Is {
+    Report,
+    Question { options: Vec<Answer> },
+    Permission { allow: String, deny: String },
+}
+
+/// An answer he can tap, and what its agent then says.
+#[derive(Deserialize)]
+struct Answer {
+    label: String,
+    reply: String,
+}
+
+fn script() -> Script {
+    serde_json::from_str(include_str!("demo/script.json")).expect("the demo's script reads")
+}
+
+pub(crate) struct DemoTower {
+    script: Script,
+    chat: Mutex<Chat>,
+    moved: Condvar,
+}
+
+#[derive(Default)]
+struct Chat {
+    lines: Vec<Message>,
+    /// The change count: of the lines, and of the roster.
+    rev: u64,
+    /// The agents he stopped.
+    stopped: Vec<AgentId>,
+    /// What came of each thing he said, by its id: said again, it is answered the same.
+    outcomes: HashMap<String, Outcome>,
+    /// What is still to be read out to him while he has reading aloud on.
+    to_read: VecDeque<Transmission>,
+    /// What his radio was handed and is not yet done with.
+    handed: Option<Transmission>,
+    /// He left the demo.
+    left: bool,
+}
+
+impl Chat {
+    fn changed(&mut self) -> u64 {
+        self.rev += 1;
+        self.rev
+    }
+    fn open(&self, id: &str) -> bool {
+        self.lines.iter().any(|m| m.id == id && m.open)
+    }
+    /// It no longer waits on him.
+    fn close(&mut self, id: &str) {
+        let rev = self.changed();
+        for m in self.lines.iter_mut().filter(|m| m.id == id && m.open) {
+            m.open = false;
+            m.rev = rev;
+            if m.permission {
+                m.options.clear();
+            }
+        }
+    }
+    fn add(&mut self, line: Message) {
+        let rev = self.changed();
+        let seq = self.lines.len() as u64 + 1;
+        self.lines.push(Message { seq, rev, ..line });
+    }
+    /// What his radio is to be handed, when it last got `have`: what it was handed and never got, or the next.
+    fn to_hand(&self, have: Option<&str>) -> Option<&Transmission> {
+        match &self.handed {
+            Some(t) => Some(t).filter(|t| have != Some(t.id.as_str())),
+            None => self.to_read.front(),
+        }
+    }
+}
+
+/// A line with nothing in it but its words and whose it is.
+fn line(id: String, at: u64, text: String) -> Message {
+    Message { seq: 0, id, at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, queued: false, seen: None, cancelled: false, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
+}
+
+impl DemoTower {
+    /// The demo from its beginning.
+    pub(crate) fn open() -> Arc<DemoTower> {
+        let script = script();
+        let mut chat = Chat::default();
+        let now = now_ms();
+        for l in &script.lines {
+            let agent = script.agents.iter().find(|a| a.id == l.agent).expect("a line in the script is said by an agent in it");
+            let said = said(agent, l.id.clone(), now.saturating_sub(l.minutes_ago * 60_000), l.text.clone());
+            let long = l.whole.is_some();
+            chat.add(match &l.is {
+                Is::Report => Message { long, ..said },
+                Is::Question { options } => Message { long, kind: Some(Kind::NeedsYou), open: true, options: options.iter().map(|o| o.label.clone()).collect(), ..said },
+                Is::Permission { .. } => Message { long, kind: Some(Kind::NeedsYou), open: true, permission: true, options: vec![airband_core::radio::ALLOW.into(), airband_core::radio::DENY.into()], ..said },
+            });
+        }
+        Arc::new(DemoTower { script, chat: Mutex::new(chat), moved: Condvar::new() })
+    }
+    /// What the computer is called.
+    pub(crate) fn name(&self) -> &str {
+        &self.script.computer
+    }
+    /// He left the demo: whatever waits on it ends, and it answers nothing more.
+    pub(crate) fn leave(&self) {
+        self.chat.lock().unwrap().left = true;
+        self.moved.notify_all();
+    }
+
+    fn roster(&self, chat: &Chat) -> Vec<RosterEntry> {
+        self.script
+            .agents
+            .iter()
+            .map(|a| {
+                let asking = chat.lines.iter().any(|m| m.open && m.agent.as_deref() == Some(a.id.as_str()));
+                let doing = a.doing.clone().filter(|_| !asking && !chat.stopped.contains(&a.id));
+                let state = match (asking, &doing) {
+                    (true, _) => AgentState::Asking,
+                    (false, Some(_)) => AgentState::Working,
+                    (false, None) => AgentState::Idle,
+                };
+                RosterEntry { id: a.id.to_string(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0 }
+            })
+            .collect()
+    }
+
+    /// The chat, once there is something new in it, or as it is when the wait is over.
+    fn feed(&self, ask: &wire::FeedQuery) -> Feed {
+        let chat = self.chat.lock().unwrap();
+        let nothing_new = |c: &mut Chat| !c.left && ask.since.is_some_and(|since| c.rev == since) && ask.roster == Some(c.rev);
+        let (chat, _) = self.moved.wait_timeout_while(chat, ask.wait_for(), nothing_new).unwrap();
+        let messages = chat.lines.iter().filter(|m| ask.since.map_or(m.seq > ask.after, |since| m.rev > since)).cloned().collect();
+        Feed {
+            schema: airband_core::radio::SCHEMA.into(),
+            rev: chat.rev,
+            roster_rev: chat.rev,
+            messages,
+            roster: self.roster(&chat),
+            seq: chat.lines.len() as u64,
+            quick: airband_core::radio::quick_defaults(),
+            station: self.script.computer.clone(),
+            open: chat.lines.iter().filter(|m| m.open).map(|m| m.id.clone()).collect(),
+            ..Feed::default()
+        }
+    }
+
+    /// The next thing to read out to him, or nothing when the wait is over.
+    fn next(&self, ask: &wire::NextQuery) -> Option<Transmission> {
+        let mut chat = self.chat.lock().unwrap();
+        // what was said before he turned reading aloud on is in the chat
+        if ask.joined {
+            chat.to_read.clear();
+            chat.handed = None;
+        }
+        let have = ask.have.as_deref();
+        let (mut chat, _) = self.moved.wait_timeout_while(chat, airband_core::HOLD, |c| !c.left && c.to_hand(have).is_none()).unwrap();
+        let t = chat.to_hand(have)?.clone();
+        chat.to_read.retain(|r| r.id != t.id);
+        chat.handed = Some(t.clone());
+        Some(t)
+    }
+
+    /// Something he said or tapped.
+    fn utterance(&self, u: &Utterance) -> Outcome {
+        let mut chat = self.chat.lock().unwrap();
+        if let Some(before) = chat.outcomes.get(&u.id) {
+            return before.clone();
+        }
+        let outcome = Outcome::Answered { reply: self.did(&mut chat, u) };
+        chat.outcomes.insert(u.id.clone(), outcome.clone());
+        outcome
+    }
+
+    fn did(&self, chat: &mut Chat, u: &Utterance) -> Reply {
+        // the scripted line he acts on, while it still waits on him
+        let re = u.re.as_deref();
+        let waiting = self.script.lines.iter().find(|l| Some(l.id.as_str()) == re && chat.open(&l.id));
+        match &u.act {
+            Some(Act::Verdict { allow }) => match waiting.map(|l| (l, &l.is)) {
+                Some((l, Is::Permission { allow: allowed, deny })) => self.answered(chat, l, u, if *allow { allowed } else { deny }),
+                _ => Reply { say: self.script.over.clone(), request_over: true, ..Reply::default() },
+            },
+            Some(Act::Option { index }) => match waiting.map(|l| (l, &l.is)) {
+                Some((l, Is::Question { options })) if (*index as usize) < options.len() => self.answered(chat, l, u, &options[*index as usize].reply),
+                _ => told(&self.script.over),
+            },
+            Some(Act::Control { .. } | Act::Launch(_)) => told(&self.script.cannot),
+            None => self.words(chat, u, waiting),
+        }
+    }
+
+    /// He answered a scripted line with a button: it waits on him no more, and its agent says this.
+    fn answered(&self, chat: &mut Chat, l: &Line, u: &Utterance, reply: &str) -> Reply {
+        chat.close(&l.id);
+        let to: Vec<&Agent> = self.script.agents.iter().filter(|a| a.id == l.agent).collect();
+        self.went(chat, u, &to, reply)
+    }
+
+    /// Words of his, to whoever his own picks say they are for. Nothing is read in them: when no pick says, and
+    /// it could be more than one agent, he is asked.
+    fn words(&self, chat: &mut Chat, u: &Utterance, waiting: Option<&Line>) -> Reply {
+        let agents = &self.script.agents;
+        let calls: Vec<Callsign> = agents.iter().map(Agent::callsign).collect();
+        let tagged = parse_utterance(&u.text, &calls).to;
+        let answering = u.re.as_ref().and_then(|re| chat.lines.iter().find(|m| m.id == *re)).and_then(|m| m.agent.clone());
+        let to: Vec<&Agent> = if !u.to.is_empty() {
+            let missed: Vec<Missed> = u.to.iter().filter(|id| !agents.iter().any(|a| a.id.as_str() == id.as_str())).map(|id| Missed { agent: id.clone(), why: NotReachable::Gone }).collect();
+            if !missed.is_empty() {
+                return Reply { undelivered: Some(Box::new(Undelivered::Missed { missed })), ..Reply::default() };
+            }
+            agents.iter().filter(|a| u.to.iter().any(|id| id == a.id.as_str())).collect()
+        } else if !tagged.is_empty() {
+            tagged.into_iter().map(|i| &agents[i]).collect()
+        } else if let Some(one) = answering {
+            agents.iter().filter(|a| a.id.as_str() == one).collect()
+        } else {
+            let could: Vec<&Agent> = agents.iter().filter(|a| u.scope.as_ref().is_none_or(|team| a.team.as_str() == team)).collect();
+            match could.as_slice() {
+                [_] => could,
+                _ => return Reply { say: self.script.which.clone(), listen: true, ask: could.iter().map(|a| a.id.to_string()).collect(), ..Reply::default() },
+            }
+        };
+        // his own words answer what he picked to answer, and any question of the agents they are for
+        if let Some(l) = waiting {
+            chat.close(&l.id);
+        }
+        let asked: Vec<String> = chat.lines.iter().filter(|m| m.open && !m.permission && to.iter().any(|a| m.agent.as_deref() == Some(a.id.as_str()))).map(|m| m.id.clone()).collect();
+        asked.iter().for_each(|id| chat.close(id));
+        self.went(chat, u, &to, &self.script.reply)
+    }
+
+    /// It went to these agents: his line is in the chat, under the id he said it with, and each of them says this.
+    fn went(&self, chat: &mut Chat, u: &Utterance, to: &[&Agent], reply: &str) -> Reply {
+        let now = now_ms();
+        let team = match to {
+            [one] => Some(*one),
+            [first, rest @ ..] if rest.iter().all(|a| a.team == first.team) => Some(*first),
+            _ => None,
+        };
+        chat.add(Message {
+            his: true,
+            from: "you".into(),
+            badge: if let [one] = to { one.callsign().badge() } else { String::new() },
+            group: team.map(|a| a.project.clone()).unwrap_or_default(),
+            team: team.map(|a| a.team.clone()),
+            to: to.iter().map(|a| a.callsign().shown()).collect(),
+            to_agents: to.iter().map(|a| a.id.to_string()).collect(),
+            seen: Some(now),
+            ..line(u.id.clone(), now, u.label.clone().unwrap_or_else(|| u.text.clone()))
+        });
+        for a in to {
+            let id = format!("demo-{}", chat.lines.len() + 1);
+            chat.to_read.push_back(Transmission { id: id.clone(), agent: a.id.to_string(), callsign: a.callsign().shown(), kind: Kind::Report, say: aloud(a, reply), waiting: 0 });
+            chat.add(said(a, id, now, reply.to_string()));
+        }
+        self.moved.notify_all();
+        Reply { say: format!("Sent to {}.", to.iter().map(|a| a.callsign().shown()).collect::<Vec<_>>().join(", ")), done: true, ..Reply::default() }
+    }
+
+    /// A line whole, as it is shown or as it is read out.
+    fn message(&self, id: &str, ask: &wire::MessageQuery) -> Result<wire::MessageText, Refusal> {
+        let chat = self.chat.lock().unwrap();
+        let m = chat.lines.iter().find(|m| m.id == id).ok_or(Refusal::Gone)?;
+        let whole = self.script.lines.iter().find(|l| l.id == id).and_then(|l| l.whole.clone()).unwrap_or_else(|| m.text.clone());
+        let by = self.script.agents.iter().find(|a| m.agent.as_deref() == Some(a.id.as_str()));
+        let text = match (ask.form, ask.part, by) {
+            (Some(Form::Spoken), Some(Part::Asked), Some(agent)) => aloud(agent, &m.text),
+            (Some(Form::Spoken), _, _) => airband_core::prose::plain(&whole),
+            _ => whole,
+        };
+        Ok(wire::MessageText { text })
+    }
+
+    /// What is asked is done by `f`, under the lock, and whoever waits looks again.
+    fn change(&self, f: impl FnOnce(&mut Chat)) -> Result<Done, Refusal> {
+        f(&mut self.chat.lock().unwrap());
+        self.moved.notify_all();
+        Ok(Done {})
+    }
+}
+
+/// Something this agent said.
+fn said(agent: &Agent, id: String, at: u64, text: String) -> Message {
+    let callsign = agent.callsign();
+    Message { from: callsign.shown(), badge: callsign.badge(), group: agent.project.clone(), team: Some(agent.team.clone()), kind: Some(Kind::Report), agent: Some(agent.id.to_string()), ..line(id, at, text) }
+}
+/// A line as it is read out: who said it, then its words.
+fn aloud(agent: &Agent, text: &str) -> String {
+    format!("{}. {text}", agent.callsign().spoken())
+}
+/// Words for him, and nothing done.
+fn told(say: &str) -> Reply {
+    Reply { say: say.to_string(), ..Reply::default() }
+}
+
+/// The answer to what was asked, when it was asked of `E`.
+fn on<E: Endpoint>(asked: &Asked, answer: impl FnOnce(E::Query, E::Body) -> Result<E::Answer, Refusal>) -> Option<(u16, Value)> {
+    if (asked.method, asked.endpoint) != (E::METHOD, E::PATH) {
+        return None;
+    }
+    let read = |e: serde_json::Error| Refusal::BadAsk { reason: e.to_string() };
+    let got = serde_json::from_value(asked.query.clone()).map_err(read).and_then(|q| Ok((q, serde_json::from_value(asked.body.clone()).map_err(read)?))).and_then(|(q, b)| answer(q, b));
+    Some(match got {
+        Ok(answer) => (200, serde_json::to_value(answer).expect("an answer writes as JSON")),
+        Err(refusal) => refused(&refusal),
+    })
+}
+fn refused(refusal: &Refusal) -> (u16, Value) {
+    (refusal.status(), serde_json::to_value(refusal).expect("a refusal writes as JSON"))
+}
+
+impl Transport for DemoTower {
+    fn exchange(&self, asked: Asked) -> Result<(u16, Value), LinkError> {
+        let id = asked.id.unwrap_or_default();
+        let answer = on::<at::Feed>(&asked, |ask, _| Ok(self.feed(&ask)))
+            .or_else(|| on::<at::Utterance>(&asked, |_, u| Ok(self.utterance(&u))))
+            .or_else(|| on::<at::Message>(&asked, |ask, _| self.message(id, &ask)))
+            .or_else(|| on::<at::Next>(&asked, |ask, _| Ok(self.next(&ask))))
+            .or_else(|| on::<at::Heard>(&asked, |_, heard| self.change(|c| c.to_read.retain(|t| t.id != heard.id))))
+            // it made no sound: it is in the chat
+            .or_else(|| on::<at::Unheard>(&asked, |_, unheard| self.change(|c| c.to_read.retain(|t| t.id != unheard.id))))
+            .or_else(|| on::<at::Ready>(&asked, |_, _| {
+                let mut chat = self.chat.lock().unwrap();
+                chat.handed = None;
+                self.moved.notify_all();
+                Ok(wire::ReadyAnswer { waiting: chat.to_read.len() })
+            }))
+            .or_else(|| on::<at::Presence>(&asked, |_, _| Ok(Done {})))
+            .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.change(|c| c.close(&gone.message))))
+            .or_else(|| on::<at::Stop>(&asked, |_, stop| self.change(|c| {
+                c.stopped.push(AgentId::new(stop.agent));
+                c.changed();
+            })))
+            .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))
+            // everything else is something only a real computer does
+            .unwrap_or_else(|| refused(&Refusal::told(self.script.cannot.as_str())));
+        // he left while it was being answered, or before
+        if self.chat.lock().unwrap().left {
+            return Err(LinkError::Unreachable(Way::Paired));
+        }
+        Ok(answer)
+    }
+}

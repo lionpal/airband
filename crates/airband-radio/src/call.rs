@@ -280,17 +280,16 @@ pub(crate) const UNHEARD_ON_CALL: &str = "I didn't catch that. It's in the chat 
 mod tests {
     use super::*;
     use crate::link::Transport;
-    use airband_core::radio::wire::Method;
 
     /// A tower that answers every utterance with this, or cannot be reached.
     struct Tower(Result<(u16, Value), LinkError>);
     impl Transport for Tower {
-        fn exchange(&self, _: Method, _: &str, _: Option<Value>) -> Result<(u16, Value), LinkError> {
+        fn exchange(&self, _: crate::link::Asked) -> Result<(u16, Value), LinkError> {
             self.0.clone()
         }
     }
     fn line_to(tower: Tower) -> (Link, Session, Store, Wake) {
-        let link = Link::new(airband_core::pairing::Pairing::parse("airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t&name=Mac").unwrap(), "test", crate::link::Trail::open(None)).unwrap().through(Arc::new(tower));
+        let link = Link::through(Arc::new(tower), crate::link::Trail::open(None));
         (link, Session::default(), Store::open("", None), Wake::default())
     }
     /// A take with words heard in it.

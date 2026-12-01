@@ -87,7 +87,7 @@ struct OnboardingView: View {
         .darkPage()
         .interactiveDismissDisabled()
         .fullScreenCover(isPresented: $scanning) { ScanSheet().environmentObject(model) }
-        // paired, by the scan or by a link: fetch what he chose and finish
+        // paired, by the scan or by a link, or in the demo: fetch what he chose and finish
         .onChange(of: model.paired) { _, paired in if paired && step == last { finish() } }
         .confirmationDialog(downloads?.title ?? "", isPresented: Binding(get: { downloads != nil }, set: { if !$0 { downloads = nil } }), titleVisibility: .visible) {
             Button(downloads?.button ?? "") { fetch() }
@@ -135,6 +135,9 @@ struct OnboardingView: View {
                 }
             }
             .padding(.top, 4)
+            // for someone with no computer to pair yet
+            Button("Try the demo") { model.tryDemo() }
+                .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
         }
     }
     private func tile(_ text: String) -> some View {

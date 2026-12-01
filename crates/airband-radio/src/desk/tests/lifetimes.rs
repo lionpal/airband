@@ -19,12 +19,12 @@ fn desk_with(towers: Vec<(String, Arc<FakeTower>)>) -> Desk {
     Desk::through("", host, move |l| towers.iter().find(|(k, _)| k == l).map(|(_, t)| t.clone()).unwrap_or_default())
 }
 fn radio_of(desk: &Desk, link: &str) -> Arc<Radio> {
-    desk.shared.state.lock().unwrap().computers.iter().find(|s| s.link == link).map(|s| s.radio.clone()).unwrap()
+    desk.shared.state.lock().unwrap().computers.iter().find(|s| s.origin.link() == Some(link)).map(|s| s.radio.clone()).unwrap()
 }
 /// Wait until the computer on this link has answered and said its name.
 fn answered(desk: &Desk, link: &str) -> bool {
     for _ in 0..200 {
-        if desk.shared.state.lock().unwrap().computers.iter().any(|s| s.link == link && s.online && !s.name.is_empty()) {
+        if desk.shared.state.lock().unwrap().computers.iter().any(|s| s.origin.link() == Some(link) && s.online && !s.name.is_empty()) {
             return true;
         }
         thread::sleep(Duration::from_millis(10));
@@ -104,7 +104,7 @@ fn a_computer_he_unpairs_is_let_go_and_the_others_are_left_as_they_are() {
     let laptop = radio_of(&desk, &link(2));
     let studio = radio_of(&desk, &link(1));
     desk.set_links(vec![link(2)]);
-    let left: Vec<String> = desk.shared.state.lock().unwrap().computers.iter().map(|s| s.link.clone()).collect();
+    let left: Vec<String> = desk.shared.state.lock().unwrap().computers.iter().filter_map(|s| s.origin.link().map(String::from)).collect();
     let still = radio_of(&desk, &link(2));
     desk.stop();
     assert_eq!(left, [link(2)]);

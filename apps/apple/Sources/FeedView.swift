@@ -187,13 +187,14 @@ struct FeedView: View {
                     // the room the buttons take over the chat
                     Color.clear.frame(height: barHeight)
                     Color.clear.frame(height: 1).id("end")
-                        // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
-                        .onAppear { atEnd = true }
-                        .onDisappear { atEnd = false }
                 }
                 .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
             }
             .defaultScrollAnchor(.bottom)
+            // whether the end of the chat is on screen: when it is not, a bar offers the way back to it. From where
+            // the chat is scrolled to (the end is its last point, above the padding): a lazy stack can take its end
+            // away and put it back on every frame, so its appearing does not say
+            .onScrollGeometryChange(for: Bool.self) { g in g.visibleRect.maxY >= g.contentSize.height - 11 } action: { _, end in atEnd = end }
             .scrollDismissesKeyboard(.interactively)
             // the one swipe: from the left edge, back, wherever there is a back arrow to go back with
             .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { g in

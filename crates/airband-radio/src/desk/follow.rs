@@ -47,9 +47,10 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         }
         // What waits to write his summaries goes to it when it is reached, and on each round while it is owed,
         // as push and tools are; when it is reached it is also asked what it can read with. On a thread of its
-        // own, because the computer tries a choice with a real call before it answers.
+        // own, because the computer tries a choice with a real call before it answers. The demo is asked nothing
+        // of the kind.
         let owed = got.is_ok() && shared.chooser.reads_intent().is_some_and(|i| i.owed(&station));
-        if (round.reached || owed) && !reads_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if !round.demo && (round.reached || owed) && !reads_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
             let (shared, station, busy, reached) = (shared.clone(), station.clone(), reads_busy.clone(), round.reached);
             thread::spawn(move || {
                 crate::choices::tell_reads(&shared, &station, epoch, reached);
@@ -77,6 +78,8 @@ struct Round {
     colours_lost: Option<String>,
     /// It answered that it will never talk to this phone as things are.
     refused: bool,
+    /// It is the demo's computer.
+    demo: bool,
     /// How many times in a row it has not answered.
     fails: u32,
 }
@@ -88,7 +91,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
     let calling = state.calling;
     let open: HashSet<String> = state.computers.iter().flat_map(|s| s.open.iter().cloned()).collect();
     let computer = state.live(station, epoch)?;
-    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours_lost: None, refused: false, fails: 0 };
+    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours_lost: None, refused: false, demo: computer.is_demo(), fails: 0 };
     match got {
         Ok(feed) => {
             computer.tried = true;

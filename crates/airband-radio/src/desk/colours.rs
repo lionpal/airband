@@ -61,6 +61,13 @@ impl Colours {
         }
         crate::kept::told(self.keeper.save(&self.by_team), "Team colours may change when the app opens again.")
     }
+    /// Let go of the colours of these rooms. The words to tell him when it could not be kept.
+    #[must_use]
+    pub(crate) fn let_go(&mut self, rooms: &HashSet<String>) -> Option<String> {
+        let kept = self.by_team.keys().filter(|r| !rooms.contains(*r)).cloned().collect();
+        self.seen.retain(|r| !rooms.contains(r));
+        self.keep_only(&kept)
+    }
     /// The file could not be read when the app opened: once it can be, what it holds is taken
     /// ([`crate::kept::Rejoin`]).
     fn again(&mut self) {

@@ -11,6 +11,7 @@
 //! - `call`: the call-mode loop
 //! - `voice`: outbound, words said aloud by the voice he chose on this device
 //! - `ears`: inbound, his speech to text, by the model or the service he chose on this device
+//! - `demo`: the pretend computer he can try the app with, its script in `demo/script.json`
 //! - `outbox`: delivering typed messages over a bad connection
 //! - `takes`: what he says, recorded from its first sample to its last and kept until his computer has it
 //! - `store`: what is kept on the device; `kept`: a file of ours kept, and what happens when it is damaged
@@ -42,6 +43,7 @@ use airband_core::relay::{Call, Direction, Keys};
 
 mod call;
 mod choices;
+mod demo;
 mod desk;
 mod ears;
 mod ears_stream;

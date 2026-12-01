@@ -70,7 +70,7 @@ struct SetupView: View {
                         if model.view.severalComputers { Text(RadioModel.mainComputerNote) }
                     }
                 }
-                if model.paired {
+                if model.paired && !model.view.demo {
                     Section {
                         NavigationLink("Connection") { ConnectionPage().environmentObject(model) }
                         NavigationLink("Accounts") { AccountsView().environmentObject(model) }
@@ -86,7 +86,9 @@ struct SetupView: View {
                         if model.pairPasted() == nil { dismiss() }
                     }
                     .font(.footnote).foregroundStyle(.secondary)
-                    if model.paired {
+                    if model.view.demo {
+                        Button("Leave the demo", role: .destructive) { model.leaveDemo() }
+                    } else if model.paired {
                         Text(model.computers.isEmpty ? "Paired" : "Paired: " + model.computers.map(\.name).joined(separator: ", ")).foregroundStyle(.secondary)
                         Button("Forget all", role: .destructive) { model.forgetAll() }
                     }

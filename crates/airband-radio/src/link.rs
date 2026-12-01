@@ -21,15 +21,26 @@ pub(crate) enum Route {
     Relay { relay: String, keys: Keys },
     /// Sealed like the relay's, with no relay: only ever straight to the tower's own addresses.
     Near { keys: Keys },
-    /// Through something that stands in for the network ([`Transport`]): a scripted tower in tests.
+    /// Through something in place of the network ([`Transport`]): the demo's own computer, or a scripted tower in
+    /// tests. Nothing asked this way leaves the app.
     Through(Arc<dyn Transport>),
 }
 
+/// One request of the radio protocol as a [`Transport`] is given it: its endpoint, and each of its parts as JSON.
+pub(crate) struct Asked<'a> {
+    pub(crate) method: Method,
+    /// The endpoint's path, with nothing filled in ([`Endpoint::PATH`]).
+    pub(crate) endpoint: &'static str,
+    /// The one thing it names, when the endpoint names one.
+    pub(crate) id: Option<&'a str>,
+    pub(crate) query: Value,
+    pub(crate) body: Value,
+}
+
 /// What carries one request of the radio protocol to a tower and its answer back, in place of the network: the
-/// method, the whole path, and the body as JSON; the tower's status and what it answered. A stand-in tower
-/// implements it, so what the desk does with typed answers is tested without a computer.
+/// tower's status and what it answered.
 pub(crate) trait Transport: Send + Sync {
-    fn exchange(&self, method: Method, path: &str, body: Option<Value>) -> Result<(u16, Value), LinkError>;
+    fn exchange(&self, asked: Asked) -> Result<(u16, Value), LinkError>;
 }
 
 /// Which way a request was tried.
@@ -127,7 +138,6 @@ impl Link {
     /// in a call by it. Through a relay the tower knows a radio by its pairing and this is not sent.
     /// `trail` is the computer's record of how requests went ([`Trail`]), the same for each of its links.
     pub(crate) fn new(pairing: Pairing, radio: &str, trail: Arc<Trail>) -> Result<Self, String> {
-        let agent = crate::net::Client::new(POLL_TIMEOUT);
         let mut at = Vec::new();
         let route = match pairing {
             Pairing::Near { at: given, secret } => {
@@ -137,13 +147,21 @@ impl Link {
             Pairing::Direct { url, token } => Route::Direct { url, auth: airband_core::token::as_bearer(&token), radio: radio.to_string() },
             Pairing::Relay { relay, secret } => Route::Relay { relay, keys: Keys::derive(&secret)? },
         };
-        Ok(Link { route, agent, near: crate::net::Client::quick(POLL_TIMEOUT, Duration::from_millis(700)), direct: Mutex::new(Direct { addrs: at, ..Direct::default() }), trail, presence: Mutex::default(), kept_at_relay: Default::default(), lost: Mutex::default(), awaited: Mutex::default(), told: std::sync::Condvar::new(), relay_knew: AtomicBool::new(false) })
+        Ok(Link::over(route, at, trail))
     }
 
-    /// Reach the tower through `transport` and nothing else.
-    pub(crate) fn through(mut self, transport: Arc<dyn Transport>) -> Self {
-        self.route = Route::Through(transport);
-        self
+    fn over(route: Route, at: Vec<String>, trail: Arc<Trail>) -> Self {
+        Link { route, agent: crate::net::Client::new(POLL_TIMEOUT), near: crate::net::Client::quick(POLL_TIMEOUT, Duration::from_millis(700)), direct: Mutex::new(Direct { addrs: at, ..Direct::default() }), trail, presence: Mutex::default(), kept_at_relay: Default::default(), lost: Mutex::default(), awaited: Mutex::default(), told: std::sync::Condvar::new(), relay_knew: AtomicBool::new(false) }
+    }
+
+    /// A link that reaches its tower through `transport` and nothing else: there is no pairing, and no network.
+    pub(crate) fn through(transport: Arc<dyn Transport>, trail: Arc<Trail>) -> Self {
+        Link::over(Route::Through(transport), Vec::new(), trail)
+    }
+    /// Nothing asked on this link goes over the network.
+    #[cfg(test)]
+    pub(crate) fn off_network(&self) -> bool {
+        matches!(self.route, Route::Through(_))
     }
 
     /// The tower said where it can be reached without the relay. Anything new is tried at the next request.
@@ -331,6 +349,13 @@ impl Link {
         if let Route::Direct { url, auth, radio } = &self.route {
             return self.direct::<E>(url, auth, radio, id, query, body, ordered, steps);
         }
+        if let Route::Through(transport) = &self.route {
+            let began = std::time::Instant::now();
+            let json = |v: serde_json::Result<Value>| v.expect("a request type writes as JSON");
+            let got = transport.exchange(Asked { method: E::METHOD, endpoint: E::PATH, id, query: json(serde_json::to_value(query)), body: json(serde_json::to_value(body)) });
+            self.note(steps, ordered, began, &format!("{} {}", E::METHOD, E::PATH), Way::Paired, got.as_ref().map(|(status, _)| *status).map_err(Clone::clone));
+            return self.answer(got?, steps);
+        }
         let path = wire::address::<E>(id, query);
         let body = (E::METHOD == Method::Post).then(|| serde_json::to_value(body).expect("a request type writes as JSON"));
         // the trail names the endpoint, never the ids in its path: a message's or a picture's id is his
@@ -362,15 +387,9 @@ impl Link {
     /// `what` is what the trail calls it: the method and the endpoint's path, with nothing filled in.
     fn sealed(&self, method: Method, path: &str, what: &str, body: Option<Value>, ordered: bool, steps: &mut Vec<Step>) -> Result<(u16, Value), LinkError> {
         match &self.route {
-            // asked through `direct`, never sealed
-            Route::Direct { .. } => Err(LinkError::Unreachable(Way::Paired)),
+            // asked through `direct` and through its transport, never sealed
+            Route::Direct { .. } | Route::Through(_) => Err(LinkError::Unreachable(Way::Paired)),
             Route::Near { keys } => self.straight(keys, method, path, what, &body, ordered, steps).unwrap_or(Err(LinkError::Unreachable(Way::Near))),
-            Route::Through(transport) => {
-                let began = std::time::Instant::now();
-                let got = transport.exchange(method, path, body);
-                self.note(steps, ordered, began, what, Way::Paired, got.as_ref().map(|(status, _)| *status).map_err(Clone::clone));
-                got
-            }
             Route::Relay { relay, keys } => {
                 // Straight to the tower whenever it is on this network: no trip to the relay and back, and it
                 // works when the relay does not. Only while the relay still keeps earlier words of his does

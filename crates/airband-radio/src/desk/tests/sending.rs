@@ -12,7 +12,7 @@ fn desk_with(towers: Vec<(String, Arc<FakeTower>)>) -> Desk {
     Desk::through("", host, move |l| towers.iter().find(|(k, _)| k == l).map(|(_, t)| t.clone()).unwrap_or_default())
 }
 fn radio_of(desk: &Desk, link: &str) -> Arc<Radio> {
-    desk.shared.state.lock().unwrap().computers.iter().find(|s| s.link == link).map(|s| s.radio.clone()).unwrap()
+    desk.shared.state.lock().unwrap().computers.iter().find(|s| s.origin.link() == Some(link)).map(|s| s.radio.clone()).unwrap()
 }
 
 // Only his own next words take the files he attached and the question he was asked; a button, a command

@@ -92,7 +92,7 @@ fn a_computer_not_reached_is_sent_the_choice_when_it_is_and_then_it_is_kept_for_
     assert!(all_answered(&desk, 2));
     // the laptop is away when he chooses: off, so nothing reaches it until it is back
     laptop.away.store(true, std::sync::atomic::Ordering::SeqCst);
-    let laptop_id = { let mut state = desk.shared.state.lock().unwrap(); let c = state.computers.iter_mut().find(|c| c.link == link(2)).unwrap(); c.online = false; c.id() };
+    let laptop_id = { let mut state = desk.shared.state.lock().unwrap(); let c = state.computers.iter_mut().find(|c| c.origin.link() == Some(link(2).as_str())).unwrap(); c.online = false; c.id() };
     let id = desk.choices(ChoiceJob::Reads).into_iter().find(|c| c.provider == "fixture-reader").map(|c| c.id).unwrap();
     desk.choose_for(ChoiceJob::Reads, id, None, HashMap::new(), false).unwrap();
     let waiting = reads_lines(&desk);
@@ -272,7 +272,7 @@ fn a_computer_paired_after_the_others_took_the_summary_choice_is_sent_it_and_an_
 /// A computer the desk has reached, put on it by hand with no rounds of its own: nothing asks it anything but
 /// what the test does. Its id and connection.
 fn reached_without_rounds(desk: &Desk, link: &str) -> (StationId, u64) {
-    let radio = desk.connect(link, None).unwrap();
+    let radio = desk.connect(&Origin::Paired(link.into()), None).unwrap();
     let mut state = desk.shared.state.lock().unwrap();
     state.epochs += 1;
     let epoch = state.epochs;
@@ -296,7 +296,7 @@ fn reached_without_rounds(desk: &Desk, link: &str) -> (StationId, u64) {
         was_waiting: Vec::new(),
         landing: Vec::new(),
         quick: Vec::new(),
-        link: link.to_string(),
+        origin: Origin::Paired(link.to_string()),
     };
     let id = computer.id();
     state.computers.push(computer);

@@ -12,6 +12,7 @@ pub(crate) use airband_core::ids::StationId;
 mod agents;
 mod car;
 pub(crate) mod colours;
+mod demo;
 mod fanout;
 mod follow;
 mod ids;
@@ -38,6 +39,7 @@ mod view;
 pub use notice::*;
 pub use opening::*;
 pub use car::*;
+use demo::*;
 use ids::*;
 
 pub use rules::*;
@@ -103,7 +105,8 @@ pub trait DeskHost: Send + Sync {
 /// now. The computer outlives its connections: asking it afresh (`reconnect`, `wake`) replaces only the
 /// connection, and what is kept for him on its behalf (the radio's [`Kept`]) passes to the next one.
 pub(crate) struct Computer {
-    link: String,
+    /// How it came to be in his list.
+    origin: Origin,
     /// The connection to it now: replaced on every reconnect, with what it keeps handed on.
     pub(crate) radio: Arc<Radio>,
     /// Which connection this is: a thread of an older one finds it changed and stops.
@@ -153,13 +156,45 @@ const DEAD_LINE: Duration = Duration::from_secs(airband_core::HOLD.as_secs() + 7
 /// What he is told when the team he picked has no agents left, so no computer has it.
 pub(super) const NO_TEAM: &str = "That team has no agents now.";
 impl Computer {
+    /// One just put in his list, with what its radio kept of it: nothing has been asked of it yet.
+    fn new(origin: Origin, epoch: u64, radio: Arc<Radio>, name: String, model: String) -> Computer {
+        let mut computer = Computer {
+            messages: radio.history(),
+            was_waiting: radio.unsent(),
+            origin,
+            radio,
+            epoch,
+            name,
+            model,
+            online: false,
+            refused: None,
+            tried: false,
+            answered_at: None,
+            answered_wall: None,
+            fails: 0,
+            failing_since: None,
+            reads: String::new(),
+            reads_failed: String::new(),
+            agents: Vec::new(),
+            open: HashSet::new(),
+            landing: Vec::new(),
+            quick: Vec::new(),
+        };
+        // the lines kept on the phone are in their rooms before any computer answers
+        computer.settle_rooms();
+        computer
+    }
     /// What this computer is known by on this device ([`station_id`]).
     pub(crate) fn id(&self) -> StationId {
-        station_id(&self.link)
+        self.origin.id()
+    }
+    /// It is the demo's, and no computer of his.
+    pub(crate) fn is_demo(&self) -> bool {
+        matches!(self.origin, Origin::Demo(_))
     }
     /// Each of its agents and messages is put in its room on his screen: this computer and its team, as one id.
     pub(crate) fn settle_rooms(&mut self) {
-        let sid = station_id(&self.link);
+        let sid = self.id();
         for a in &mut self.agents {
             a.room = room_id(&sid, &a.team);
         }
@@ -202,6 +237,8 @@ pub(crate) struct State {
     focus: Focus,
     /// The message he opened the app from a notification for, while he is still on it.
     opening: Option<Opening>,
+    /// Whether he is trying the demo, as this device keeps it.
+    demo: KeptDemo,
     /// The box he types in, as far as the commands it can offer go.
     slash: slash::Slash,
 }
@@ -401,10 +438,10 @@ impl Desk {
     #[uniffi::constructor]
     pub fn open(data_dir: String, host: Arc<dyn DeskHost>) -> Arc<Self> {
         let device = host.device();
-        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), ..State::default() };
+        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
-        let damaged = [state.read.opened.take(), state.colours.opened.take(), state.intents.opened.take(), chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take()];
+        let damaged = [state.read.opened.take(), state.colours.opened.take(), state.intents.opened.take(), state.demo.opened.take(), chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take()];
         damaged.into_iter().flatten().for_each(|told| host.note(told));
         // what he said and has not gone yet, kept from before: what was left partway is shown again
         let (takes, damaged) = crate::takes::Takes::open(&data_dir);
@@ -445,7 +482,7 @@ impl Desk {
         links.into_iter().for_each(|l| if !wanted.contains(&l) { wanted.push(l) });
         let (calling, new): (bool, Vec<(String, u64)>) = {
             let mut state = self.shared.state.lock().unwrap();
-            let fresh: Vec<String> = wanted.iter().filter(|l| !state.computers.iter().any(|s| &s.link == *l)).cloned().collect();
+            let fresh: Vec<String> = wanted.iter().filter(|l| !state.computers.iter().any(|s| s.origin.link() == Some(l.as_str()))).cloned().collect();
             let numbered = fresh.into_iter().map(|l| { state.epochs += 1; (l, state.epochs) }).collect();
             (state.calling, numbered)
         };
@@ -458,7 +495,8 @@ impl Desk {
                 unread += 1;
                 continue;
             };
-            let Ok(radio) = self.connect(&link, None) else {
+            let origin = Origin::Paired(link.clone());
+            let Ok(radio) = self.connect(&origin, None) else {
                 unread += 1;
                 continue;
             };
@@ -467,32 +505,7 @@ impl Desk {
             let (kept, kept_model) = { let saved = radio.store.saved.lock().unwrap(); (saved.computer.clone(), saved.model.clone()) };
             let name = if kept.is_empty() { named } else { kept };
             let model = if kept_model.is_empty() { airband_core::pairing::Pairing::model(&link) } else { kept_model };
-            let was_waiting = radio.unsent();
-            let mut computer = Computer {
-                messages: radio.history(),
-                radio,
-                epoch,
-                name,
-                model,
-                online: false,
-                refused: None,
-                tried: false,
-                answered_at: None,
-                answered_wall: None,
-                fails: 0,
-                failing_since: None,
-                reads: String::new(),
-                reads_failed: String::new(),
-                agents: Vec::new(),
-                open: HashSet::new(),
-                was_waiting,
-                landing: Vec::new(),
-                quick: Vec::new(),
-                link,
-            };
-            // the lines kept on the phone are in their rooms before any computer answers
-            computer.settle_rooms();
-            made.push(computer);
+            made.push(Computer::new(origin, epoch, radio, name, model));
         }
         let started: Vec<(StationId, u64, Arc<Radio>)> = made.iter().map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
         let (taken, gone) = {
@@ -500,11 +513,17 @@ impl Desk {
             let mut was = std::mem::take(&mut state.computers);
             let mut kept: Vec<Computer> = Vec::new();
             for link in &wanted {
-                if let Some(at) = was.iter().position(|s| &s.link == link) {
+                if let Some(at) = was.iter().position(|s| s.origin.link() == Some(link)) {
                     kept.push(was.remove(at));
-                } else if let Some(at) = made.iter().position(|s| &s.link == link) {
+                } else if let Some(at) = made.iter().position(|s| s.origin.link() == Some(link)) {
                     kept.push(made.remove(at));
                 }
+            }
+            let taken: Vec<String> = kept.iter().filter_map(|s| s.origin.link().map(String::from)).collect();
+            // with no computer of his paired the demo stays as it is; with one it goes
+            if taken.is_empty() {
+                let (demo, others) = was.into_iter().partition(Computer::is_demo);
+                (kept, was) = (demo, others);
             }
             let paired: HashSet<StationId> = kept.iter().map(|s| s.id()).collect();
             // files on a computer he no longer has, and words that reached it, go nowhere else
@@ -518,15 +537,21 @@ impl Desk {
             if state.asking.as_ref().is_some_and(|a| !paired.contains(&a.at)) {
                 state.asking = None;
             }
-            let taken: Vec<String> = kept.iter().map(|s| s.link.clone()).collect();
             state.computers = kept;
             (taken, was)
         };
+        if !taken.is_empty() {
+            self.demo_over(gone.iter().find(|s| s.is_demo()));
+        }
         self.shared.moved.notify_all();
         gone.iter().for_each(|s| s.radio.stop());
         for (id, epoch, radio) in started {
             let shared = self.shared.clone();
             thread::spawn(move || follow(shared, radio, id, epoch));
+        }
+        // he was trying the demo when the app last closed: it opens again
+        if taken.is_empty() {
+            self.resume_demo();
         }
         self.shared.host.changed();
         PairedLinks { links: taken, unread: unread_links(unread) }
@@ -567,11 +592,19 @@ impl Desk {
 }
 
 impl Desk {
-    /// A new connection to the computer this link pairs, handed what the last one kept for him (`kept`), or
+    /// A new connection to this computer, handed what the last one kept for him (`kept`), or
     /// opening it from this device when there was none.
-    fn connect(&self, link: &str, kept: Option<Kept>) -> Result<Arc<Radio>, RadioError> {
+    fn connect(&self, origin: &Origin, kept: Option<Kept>) -> Result<Arc<Radio>, RadioError> {
+        let host: Arc<dyn RadioHost> = Arc::new(ComputerHost { shared: self.shared.clone(), station: origin.id() });
+        let link = match origin {
+            Origin::Paired(link) => link,
+            // the demo keeps nothing of its chat on this device
+            Origin::Demo(demo) => {
+                let kept = kept.unwrap_or_else(|| Kept::open("", host.clone()));
+                return Ok(Radio::start_demo(demo.clone(), host, self.shared.senses.clone(), kept));
+            }
+        };
         let dir = if self.data_dir.is_empty() { String::new() } else { std::path::Path::new(&self.data_dir).join(folder(link)).display().to_string() };
-        let host: Arc<dyn RadioHost> = Arc::new(ComputerHost { shared: self.shared.clone(), station: station_id(link) });
         let kept = kept.unwrap_or_else(|| Kept::open(&dir, host.clone()));
         let transport = self.shared.dial.as_ref().map(|dial| dial(link));
         Radio::start_with(link.to_string(), host, self.shared.senses.clone(), kept, transport)
@@ -582,16 +615,16 @@ impl Desk {
         if ids.is_empty() {
             return;
         }
-        let (calling, plan): (bool, Vec<(StationId, String, u64, Kept)>) = {
+        let (calling, plan): (bool, Vec<(StationId, Origin, u64, Kept)>) = {
             let mut state = self.shared.state.lock().unwrap();
-            let plan = ids.iter().filter_map(|id| state.computer(id).map(|s| (id.clone(), s.link.clone(), s.radio.kept()))).collect::<Vec<_>>();
-            let plan = plan.into_iter().map(|(id, link, kept)| { state.epochs += 1; (id, link, state.epochs, kept) }).collect();
+            let plan = ids.iter().filter_map(|id| state.computer(id).map(|s| (id.clone(), s.origin.clone(), s.radio.kept()))).collect::<Vec<_>>();
+            let plan = plan.into_iter().map(|(id, origin, kept)| { state.epochs += 1; (id, origin, state.epochs, kept) }).collect();
             (state.calling, plan)
         };
         // a computer asked afresh gives up the floor; one that keeps its connection keeps the floor it has
         self.shared.floor.clear_for(&ids);
-        for (id, link, epoch, kept) in plan {
-            let Ok(radio) = self.connect(&link, Some(kept)) else { continue };
+        for (id, origin, epoch, kept) in plan {
+            let Ok(radio) = self.connect(&origin, Some(kept)) else { continue };
             radio.set_call_mode(calling);
             let old = {
                 let mut state = self.shared.state.lock().unwrap();
@@ -640,7 +673,7 @@ impl Desk {
         if !found.online {
             return Err(RadioError::Offline);
         }
-        Ok((found.radio.clone(), station_id(&found.link)))
+        Ok((found.radio.clone(), found.id()))
     }
     fn radio_of(&self, message: &str) -> Option<Arc<Radio>> {
         self.shared.state.lock().unwrap().owner(message).map(|s| s.radio.clone())

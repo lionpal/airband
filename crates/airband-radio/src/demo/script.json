@@ -1,0 +1,50 @@
+{
+  "computer": "Demo computer",
+  "agents": [
+    { "id": "demo-shop-1", "team": "demo-shop", "project": "demo shop", "number": "one" },
+    { "id": "demo-shop-2", "team": "demo-shop", "project": "demo shop", "number": "two" },
+    { "id": "demo-site-1", "team": "demo-site", "project": "demo site", "number": "one" },
+    { "id": "demo-site-2", "team": "demo-site", "project": "demo site", "number": "two", "doing": "shrinking the photos" }
+  ],
+  "lines": [
+    {
+      "id": "demo-line-tax",
+      "agent": "demo-shop-1",
+      "minutes_ago": 42,
+      "text": "Checkout totals now include tax. All 128 tests pass.",
+      "whole": "Checkout totals now include tax.\n\n- The tax is worked out from the shipping address.\n- The receipt shows it on its own line.\n- Orders already placed keep the total they had.\n\nI changed 3 files and added 6 tests. All 128 pass.",
+      "is": "report"
+    },
+    {
+      "id": "demo-line-signup",
+      "agent": "demo-site-2",
+      "minutes_ago": 25,
+      "text": "The signup page loads in 1.1 seconds, down from 3.4. I'm shrinking its photos next.",
+      "is": "report"
+    },
+    {
+      "id": "demo-line-accounts",
+      "agent": "demo-shop-2",
+      "minutes_ago": 9,
+      "text": "Two customer accounts have the same email address. Merge them, or keep both?",
+      "is": "question",
+      "options": [
+        { "label": "Merge them", "reply": "Got it: merge them. This is a demo, so no accounts were changed." },
+        { "label": "Keep both", "reply": "Got it: keep both. This is a demo, so no accounts were changed." }
+      ]
+    },
+    {
+      "id": "demo-line-delete",
+      "agent": "demo-site-1",
+      "minutes_ago": 2,
+      "text": "Wants to run `rm -r build/old-photos`.",
+      "is": "permission",
+      "allow": "Allowed. This is a demo, so nothing was run or deleted.",
+      "deny": "Denied. This is a demo, so nothing was going to run."
+    }
+  ],
+  "reply": "This is a demo, so nobody read that and this reply was written in advance. On your own computer, your agent answers here.",
+  "over": "You already answered that.",
+  "which": "Who is that for?",
+  "cannot": "This is a demo. That works once you pair your computer."
+}
