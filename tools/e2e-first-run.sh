@@ -26,12 +26,12 @@ ok 'it is running, and a code nobody used is not a phone'
 run start
 [ "$(grep '^airband://' "$out/last")" = "$link" ] || fail 'start did not show the same code again'
 ok 'start shows the same code again until a phone connects'
-# a radio of its own, in a home of its own, as a phone would
+# a radio of its own, in a home of its own, as a phone would (its typing stays open: it ends with it)
 mkdir "$out/phone"
-HOME="$out/phone" "$airband" radio --link "$link" < /dev/null > "$out/radio" 2>&1 &
+sleep 90 | HOME="$out/phone" "$airband" radio --link "$link" > "$out/radio" 2>&1 &
 radio=$!
 for _ in $(seq 60); do run status; grep -q 'has not connected yet' "$out/last" || break; sleep 1; done
-kill "$radio"
+kill "$radio" 2> /dev/null || true
 grep -q 'has not connected yet' "$out/last" && { cp "$out/radio" "$out/last"; fail 'a radio connected and is not known'; }
 ok 'a phone that connects is known'
 run start
