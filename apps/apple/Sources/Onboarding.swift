@@ -24,7 +24,7 @@ struct OnboardingView: View {
     @State private var noRelay = Dev.flag("devNoRelay")
     private var command: String { installCommand(relay: !noRelay) }
     /// The first step waits for him to pick the coding agent he uses: none is picked for him.
-    private var unchosen: Bool { step == 0 && model.usedTools.isEmpty }
+    private var unchosen: Bool { step == 0 && model.tools.isEmpty }
     /// The steps: the coding agent, each job, then the computer.
     private var jobs: [ChoiceJob] { model.jobs }
     private var last: Int { jobs.count + 1 }
