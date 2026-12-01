@@ -62,6 +62,16 @@ pub(super) fn line(s: &Service, has_key: bool) -> String {
     if s.price.is_empty() { needs } else { format!("{needs}. {}.", s.price) }
 }
 
+/// What a service is sent when it does this job, and who it is sent to.
+fn sends(job: ChoiceJob, s: &Service) -> Option<String> {
+    let what = match job {
+        ChoiceJob::Reads => "your agents' messages",
+        ChoiceJob::Ears => "the recording of what you say",
+        ChoiceJob::Voice => "the words it reads aloud",
+    };
+    (!s.free).then(|| format!("Sends {what} to {}.", s.name))
+}
+
 /// What a service is called in a list: its provider and its offer together. Never taken apart again: a
 /// choice carries both beside it.
 pub(super) fn service_id(provider: &str, offer: &str) -> String {
@@ -74,6 +84,7 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
     let of_service = |s: Service, chosen: bool, has_key: bool, voice: String, state: ChoiceState| Choice {
         live: job == ChoiceJob::Ears && airband_core::providers::Use::of(&s.kind, &s.offer).offer(Job::Ears).is_some_and(|(_, o)| crate::ears::live(&o).is_some()),
         line: line(&s, has_key),
+        sends: sends(job, &s),
         id: service_id(&s.kind, &s.offer),
         place: ChoicePlace::Service,
         provider: s.kind,
@@ -156,6 +167,7 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
             offer: String::new(),
             title: m.name.clone(),
             line: model_line(m, fetched, (facts.prepared)(m)),
+            sends: None,
             free: true,
             more: false,
             chosen,
@@ -184,6 +196,7 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
             offer: String::new(),
             title: m.name.clone(),
             line: why.said().into(),
+            sends: None,
             free: true,
             more: false,
             chosen: false,

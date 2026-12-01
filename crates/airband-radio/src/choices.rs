@@ -112,6 +112,9 @@ pub struct Choice {
     pub title: String,
     /// One line under that: where it runs, what it needs from him, what it costs.
     pub line: String,
+    /// What of his is sent to whom when this is used, said before he agrees to it. Nothing for what runs on this
+    /// phone or on his computer, which sends it to no one.
+    pub sends: Option<String>,
     /// It costs him nothing to use: say so.
     pub free: bool,
     /// Not one of the few shown first: offered behind "More services", unless it is the one chosen.

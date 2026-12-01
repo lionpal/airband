@@ -96,6 +96,7 @@ struct SetupView: View {
                     ContactRow(from: .settings, plain: true)
                 }
                 Section {
+                    Link("Privacy policy", destination: URL(string: "https://airband.dev/privacy")!)
                     NavigationLink("Acknowledgments") {
                         List(acknowledgments(), id: \.self) { Text($0) }.navigationTitle("Acknowledgments").navigationBarTitleDisplayMode(.inline)
                     }

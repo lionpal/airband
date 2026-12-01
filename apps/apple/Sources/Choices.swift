@@ -299,6 +299,8 @@ struct ChoicePicker: View {
 
     /// What a card shows under its name when it is the one chosen, or is being set up.
     @ViewBuilder private func extra(_ c: Choice) -> some View {
+        // what leaves for whom: there before "Use it" or Continue agrees to it
+        if let sends = c.sends, open == c.id || c.chosen { Text(sends).font(.system(size: 13)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true) }
         if open == c.id {
             // what he is typing stays on screen while it is tried
             ServiceEntry(choice: c) { key, settings, done in choose(c, key: key, settings: settings, done: done) }
