@@ -326,13 +326,17 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn which(name: &str) -> PathBuf {
+        ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(name)).find(|p| p.exists()).unwrap_or_else(|| panic!("no {name} here"))
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_shell_that_never_says_its_path_is_said() {
         let home = home("silent");
-        let shell = home.join("bin/silent");
-        airband_io::files::make_folder(shell.parent().unwrap()).unwrap();
-        airband_io::files::write_atomic(&shell, "#!/bin/sh\necho hello\nexit 3\n").unwrap();
-        airband_io::files::set_mode(&shell, 0o755).unwrap();
+        // a program already on the computer: one written here can be held open by another test's starting of a
+        // process, and Linux does not run what is open for writing
+        let shell = which("false");
         let why = login_path(&shell, &home).unwrap_err();
         assert!(why.contains("stopped") && why.contains("before it said its PATH"), "{why}");
         airband_io::files::remove_folder(&home).ok();
