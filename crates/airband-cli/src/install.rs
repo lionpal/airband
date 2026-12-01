@@ -31,15 +31,16 @@ fn in_lasting(installer: &airband_core::catalog::Installer, lasting: &Path, real
 
 pub(crate) fn install() -> Result<(), String> {
     let cfg = config::load();
-    // the PATH the tower is started with, and every program it is set up to run found on it, before anything is
-    // put in place: a program it could not find would fail each time it is needed, for as long as it runs
+    // the PATH the tower is started with, and what of the programs it is set up to run is
+    // not found on it. Each fails when it is needed, which is said here and in `airband status`; it does not stop the
+    // rest (the folder of a tool he no longer has may still be here)
     #[cfg(unix)]
     let path = {
         let shell = crate::programs::login_shell()?;
         let path = crate::programs::login_path(&shell, &config::home())?;
         let unfound = crate::programs::unfound(&cfg, &path);
         if !unfound.is_empty() {
-            return Err(crate::programs::refusal(&shell, &unfound));
+            println!("{}", crate::programs::missing(&shell, &unfound));
         }
         path.into_string().map_err(|_| "Your PATH has a folder whose name is not text, which airband cannot write down.".to_string())?
     };

@@ -255,12 +255,12 @@ fn framed(got: &[u8], open: &str, close: &str) -> Option<Vec<u8>> {
     Some(got[start..start + len].to_vec())
 }
 
-/// Why `airband install` stops: what his login shell cannot find, by name, and what each is for.
+/// What `airband install` says of the programs his login shell cannot find: each by name, and what it is for.
 #[cfg_attr(not(unix), allow(dead_code))] // only a Mac's and a Linux computer's install sets the tower's PATH
-pub(crate) fn refusal(shell: &Path, unfound: &[Program]) -> String {
+pub(crate) fn missing(shell: &Path, unfound: &[Program]) -> String {
     let list: Vec<String> = unfound.iter().map(|p| format!("  {}", p.words())).collect();
     format!(
-        "airband was not installed, and nothing was changed. Your login shell ({}) cannot find:\n{}\nInstall what is missing, or add its folder to PATH in your shell's startup files. Then run `airband install` again.",
+        "Your login shell ({}) cannot find:\n{}\nairband works without them. To use one, install it or add its folder to PATH in your shell's startup files, then run `airband install`.",
         shell.display(),
         list.join("\n")
     )
@@ -369,7 +369,7 @@ mod tests {
     /// for; the summary command is named for summaries.
     #[cfg(unix)]
     #[test]
-    fn install_refuses_naming_each_program_the_path_does_not_have() {
+    fn install_names_each_program_the_path_does_not_have() {
         let home = home("refuse");
         config::tests_home::set(home.clone());
         let claude = airband_core::catalog::built().tools.iter().find(|t| t.told("program") == "claude").expect("a row runs claude");
@@ -388,8 +388,8 @@ mod tests {
         for t in airband_core::catalog::built().tools.iter().filter(|t| t.id != claude.id) {
             assert!(unfound.iter().all(|p| p.uses.iter().all(|u| *u != Use::Tool { tool: t.id.clone() })), "{}", t.id);
         }
-        let said = refusal(Path::new("/bin/zsh"), &unfound);
-        assert!(said.contains("nothing was changed") && said.contains("/bin/zsh") && said.contains(&format!("claude (for {})", crate::adapters::called(&claude.id).0)) && said.contains("my-reader (for summaries)"), "{said}");
+        let said = missing(Path::new("/bin/zsh"), &unfound);
+        assert!(said.contains("works without them") && said.contains("/bin/zsh") && said.contains(&format!("claude (for {})", crate::adapters::called(&claude.id).0)) && said.contains("my-reader (for summaries)"), "{said}");
         // with every one of them on the PATH, nothing is missing
         for p in &unfound {
             program(&bin, &p.program);
