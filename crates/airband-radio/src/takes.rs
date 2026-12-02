@@ -13,8 +13,9 @@
 //! ```
 //!
 //! Words that are in an outbox are the outbox's to send again: listening never runs twice for them. A take left
-//! partway when the app closed is found when it opens again ([`Takes::open`]) and shown once more. Nothing is
-//! deleted to make room: past [`KEEP`] he is told, and what to let go of is his to say.
+//! partway when the app closed is found when it opens again ([`Takes::open`]) and shown once more, and so is sound
+//! found with no take (its list was set aside, or lost): it is kept as not heard, for him to hear again or let
+//! go of. Nothing is deleted to make room: past [`KEEP`] he is told, and what to let go of is his to say.
 //!
 //! The sound leaves the phone only for the listening service he chose. It is never written to a log, and is kept
 //! in a folder of the app's own ([`takes_folder`]) that the host protects and leaves out of backups.
@@ -210,8 +211,7 @@ impl Takes {
         let (mut list, keeper, damaged) = crate::kept::open::<List>(crate::kept::file(data_dir, "takes.json"), "What you said that has not gone yet");
         if let Some(folder) = &folder {
             airband_io::files::private_folder(folder).ok();
-            // with the list unread, no sound is taken for having no take
-            recover(&mut list, folder, damaged.is_none());
+            recover(&mut list, folder);
         }
         let takes = Takes { folder, list: Mutex::new(List::default()), keeper, tell: Mutex::new(None), settled: Default::default() };
         takes.change(|l| *l = list);
@@ -429,10 +429,14 @@ impl Takes {
     }
 
     /// The recording of a take being heard again; nothing when it cannot be read, and it is back as it was.
+    /// Whether he spoke in it is looked at again from the whole recording: a take the app closed on, or one
+    /// found with no take, was never looked at to the end.
     pub(crate) fn replay(&self, id: &str) -> Option<Vec<u8>> {
         let sound = self.path(id).and_then(|p| airband_io::files::read_bytes(&p).ok().flatten());
-        if sound.is_none() {
-            self.back(id);
+        match &sound {
+            None => self.back(id),
+            Some(pcm) if spoken(pcm) => self.stage(id, |t| t.spoke = true),
+            Some(_) => {}
         }
         sound
     }
@@ -470,16 +474,30 @@ fn over(l: &List) -> bool {
     l.takes.len() > KEEP.takes || l.takes.iter().map(|t| t.bytes).sum::<u64>() > KEEP.bytes
 }
 
+/// Did he speak anywhere in this sound?
+fn spoken(pcm: &[u8]) -> bool {
+    let mut end = Endpointer::new(crate::ears::RATE);
+    samples(pcm).chunks(320).any(|frame| {
+        end.feed(frame);
+        end.speaking
+    })
+}
+
 /// What was left partway when the app last closed: a take still recording or being heard is unheard, one heard
-/// and not yet in an outbox is unsent. A take whose sound is gone was deleted and its record not yet: it goes.
-/// Sound with no take is from a take that never was: it goes, when the list was read (`read`). A folder that
-/// cannot be read is left as it is.
-fn recover(list: &mut List, folder: &Path, read: bool) {
+/// and not yet in an outbox is unsent. A take whose sound is gone was deleted and its record not yet: it goes,
+/// unless the record holds words heard and not yet in an outbox, which are his and kept. Sound with no take
+/// (its list was set aside, or lost) is kept as a take not heard. A folder that cannot be read is left as it is.
+fn recover(list: &mut List, folder: &Path) {
     let path = |id: &str| folder.join(format!("{id}.pcm"));
     list.takes.retain_mut(|t| {
         match airband_io::files::metadata(&path(&t.id)) {
             Ok(m) => t.bytes = m.len(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                t.bytes = 0;
+                if !matches!(t.stage, Stage::Heard { .. } | Stage::Unsent { .. }) {
+                    return false;
+                }
+            }
             Err(_) => {}
         }
         t.stage = match std::mem::replace(&mut t.stage, Stage::Recording) {
@@ -490,13 +508,21 @@ fn recover(list: &mut List, folder: &Path, read: bool) {
         };
         true
     });
-    if !read {
-        return;
-    }
     let Ok(files) = airband_io::files::entries(folder) else { return };
-    for file in files.iter().filter(|f| !list.takes.iter().any(|t| path(&t.id) == **f)) {
-        airband_io::files::remove(file).ok();
+    let strays: Vec<PathBuf> = files.into_iter().filter(|f| !list.takes.iter().any(|t| path(&t.id) == *f)).collect();
+    for file in &strays {
+        // the folder holds only sound, each file named by its take's id
+        let Some(id) = file.file_stem().and_then(|s| s.to_str()).filter(|id| path(id) == **file) else { continue };
+        let Ok(m) = airband_io::files::metadata(file) else { continue };
+        if m.len() == 0 {
+            // begun, with nothing recorded in it
+            airband_io::files::remove(file).ok();
+            continue;
+        }
+        let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or_else(now_ms, |d| d.as_millis() as u64);
+        list.takes.push(Take { id: id.to_string(), at, aim: Aim::default(), stage: Stage::Unheard { why: Unheard::Interrupted }, spoke: false, bytes: m.len() });
     }
+    list.takes.sort_by_key(|t| t.at);
 }
 
 /// One take's sound on its way to the phone, as it is captured.

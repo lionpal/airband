@@ -117,7 +117,7 @@ fn trying_again_hears_what_was_not_heard_and_sends_what_was_never_listened_to_tw
 #[test]
 fn what_was_left_partway_when_the_app_closed_is_found_again() {
     let dir = Folder::new();
-    let (recording, heard, sent, gone, hearing) = {
+    let (recording, heard, sent, gone, hearing, wordy) = {
         let (takes, _) = Takes::open(&dir.path());
         // still recording when the app was killed: the file has what was captured
         let mut rec = takes.begin(Aim::default());
@@ -132,10 +132,14 @@ fn what_was_left_partway_when_the_app_closed_is_found_again() {
         std::fs::remove_file(Path::new(&takes_folder(dir.path())).join(format!("{gone}.pcm"))).unwrap();
         let (hearing, _) = recorded(&takes, &speech(1), Got::Failed(Unheard::Unreachable));
         takes.again(&hearing, false);
-        (recording, heard, sent, gone, hearing)
+        // heard, its sound gone, and not yet in an outbox: the words are his and kept
+        let (wordy, _) = recorded(&takes, &speech(1), Got::Words(Some("kept words".into())));
+        std::fs::remove_file(Path::new(&takes_folder(dir.path())).join(format!("{wordy}.pcm"))).unwrap();
+        (recording, heard, sent, gone, hearing, wordy)
     };
-    // sound that belongs to no take
-    std::fs::write(Path::new(&takes_folder(dir.path())).join("stray.pcm"), b"xx").unwrap();
+    // sound that belongs to no take (its list was lost), and a file begun with nothing in it
+    std::fs::write(Path::new(&takes_folder(dir.path())).join("stray.pcm"), speech(1)).unwrap();
+    std::fs::write(Path::new(&takes_folder(dir.path())).join("empty.pcm"), b"").unwrap();
     let (takes, damaged) = Takes::open(&dir.path());
     assert!(damaged.is_none());
     assert_eq!(stage(&takes, &recording), Some(Stage::Unheard { why: Unheard::Interrupted }));
@@ -144,10 +148,50 @@ fn what_was_left_partway_when_the_app_closed_is_found_again() {
     assert_eq!(stage(&takes, &sent), Some(Stage::Sent { text: "sent".into() }));
     assert_eq!(stage(&takes, &gone), None);
     assert_eq!(stage(&takes, &hearing), Some(Stage::Unheard { why: Unheard::Unreachable }));
-    assert!(!Path::new(&takes_folder(dir.path())).join("stray.pcm").exists());
+    assert_eq!(stage(&takes, &wordy), Some(Stage::Unsent { text: "kept words".into() }));
+    assert_eq!(stage(&takes, "stray"), Some(Stage::Unheard { why: Unheard::Interrupted }));
+    assert_eq!(on_disk(&dir, "stray"), Some(32000));
+    assert!(!Path::new(&takes_folder(dir.path())).join("empty.pcm").exists());
     // what was found is kept as found
     let (again, _) = Takes::open(&dir.path());
-    assert_eq!(again.all().len(), 4);
+    assert_eq!(again.all().len(), 6);
+}
+
+#[test]
+fn sound_is_never_deleted_for_having_no_take_even_after_its_list_was_set_aside() {
+    let dir = Folder::new();
+    let id = {
+        let (takes, _) = Takes::open(&dir.path());
+        recorded(&takes, &speech(1), Got::Failed(Unheard::Unreachable)).0
+    };
+    // the list cannot be read: set aside, and the app opens twice
+    std::fs::write(crate::kept::file(&dir.path(), "takes.json").unwrap(), b"{ not a list").unwrap();
+    let (first, damaged) = Takes::open(&dir.path());
+    assert!(damaged.is_some());
+    drop(first);
+    let (takes, _) = Takes::open(&dir.path());
+    assert_eq!(on_disk(&dir, &id), Some(32000), "the sound is still there");
+    assert_eq!(stage(&takes, &id), Some(Stage::Unheard { why: Unheard::Interrupted }), "and shown to him");
+}
+
+#[test]
+fn a_take_the_app_closed_on_is_looked_at_for_speech_again_before_an_empty_answer_could_let_it_go() {
+    let dir = Folder::new();
+    let id = {
+        let (takes, _) = Takes::open(&dir.path());
+        let mut rec = takes.begin(Aim::default());
+        rec.keep(&speech(1));
+        let id = rec.id.clone();
+        // killed while recording: whether he spoke was never written
+        std::mem::forget(rec);
+        id
+    };
+    let (takes, _) = Takes::open(&dir.path());
+    assert!(matches!(takes.again(&id, false), Again::Hear { .. }));
+    assert!(takes.replay(&id).is_some());
+    // the service gives back nothing: he did speak, so it is kept as not heard
+    assert!(matches!(takes.heard_again(&id, Got::Words(None)), Listened::Unheard { why: Unheard::NoWords, .. }));
+    assert_eq!(on_disk(&dir, &id), Some(32000));
 }
 
 #[test]

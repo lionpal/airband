@@ -114,7 +114,7 @@ pub(crate) fn live(wire: &'static Wire, pass: PassFor, host: &dyn RadioHost, rat
     // The pass is asked for and the connection opened on a thread of their own, while the microphone is already
     // being read here: he does not wait for either before he can talk.
     let opening = connect(wire, &pass, &request);
-    let mut stream = Stream { wire, pass, host, waiting: VecDeque::from(header.clone()), header_unsent: header.len(), header, request, opening, socket: None, kept: Vec::new(), unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate };
+    let mut stream = Stream { wire, pass, host, waiting: VecDeque::from(header.clone()), header_unsent: header.len(), header, request, opening, socket: None, kept: Vec::new(), unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate, cut: false };
     listen(&mut stream, wire, host, rate, manual)
 }
 
@@ -206,6 +206,9 @@ struct Stream<'a> {
     /// by how long it is.
     sent: u64,
     rate: u32,
+    /// Sound he said was let go unsent (no connection for minutes): whatever comes back is not all he said, and
+    /// the recording is heard again whole.
+    cut: bool,
 }
 
 impl Stream<'_> {
@@ -242,6 +245,7 @@ impl Stream<'_> {
         // with no connection for a long while, the oldest sound goes: two minutes are kept
         while self.waiting.len() > 1200 {
             self.waiting.remove(lead);
+            self.cut |= sending;
         }
         if !sending {
             // not speaking yet: keep only the header and the last half second
@@ -320,6 +324,10 @@ impl Stream<'_> {
             Err(why) => return Err(why),
             Ok(()) if !self.ended => return Err(Unheard::TimedOut),
             Ok(()) => {}
+        }
+        // part of what he said never reached it: its words are not all of his
+        if self.cut {
+            return Err(Unheard::Dropped);
         }
         let said = self.kept.join(" ");
         Ok((!said.is_empty()).then_some(said))
@@ -432,7 +440,7 @@ mod tests {
     fn only_the_final_words_for_the_whole_recording_are_what_he_said() {
         let tape = Tape::of(&[], false);
         let pass: PassFor = Arc::new(|| Err(String::new()));
-        let mut stream = Stream { wire: &NOWHERE, pass, host: &tape, waiting: VecDeque::new(), header: Vec::new(), header_unsent: 0, request: String::new(), opening: channel().1, socket: None, kept: vec!["ship it".into()], unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate: 16000 };
+        let mut stream = Stream { wire: &NOWHERE, pass, host: &tape, waiting: VecDeque::new(), header: Vec::new(), header_unsent: 0, request: String::new(), opening: channel().1, socket: None, kept: vec!["ship it".into()], unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate: 16000, cut: false };
         // words it had not finished are shown and never kept
         stream.tell("and deploy");
         assert_eq!(stream.kept, ["ship it"]);
@@ -447,6 +455,13 @@ mod tests {
         stream.ended = true;
         assert_eq!(stream.settle(Ok(())), Ok(Some("ship it and deploy".to_string())));
         assert_eq!(stream.settle(Err(Unheard::Dropped)), Ok(Some("ship it and deploy".to_string())));
+        // sound he said that was let go unsent: its words are not all of his, and the recording is heard again
+        let before = stream.waiting.len();
+        for _ in 0..1300 {
+            stream.keep(vec![0u8; 2], true);
+        }
+        assert_eq!(stream.waiting.len(), 1200.max(before));
+        assert_eq!(stream.settle(Ok(())), Err(Unheard::Dropped));
     }
 
     #[test]
@@ -466,7 +481,7 @@ mod tests {
         let tape = Tape::of(&[], false);
         let pass: PassFor = Arc::new(|| Err(String::new()));
         let (h, a, b) = (vec![0u8], vec![1u8], vec![2u8]);
-        let mut stream = Stream { wire: &NOWHERE, pass, host: &tape, waiting: VecDeque::from([h.clone(), a.clone(), b.clone()]), header: vec![h.clone()], header_unsent: 1, request: String::new(), opening: channel().1, socket: None, kept: Vec::new(), unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate: 16000 };
+        let mut stream = Stream { wire: &NOWHERE, pass, host: &tape, waiting: VecDeque::from([h.clone(), a.clone(), b.clone()]), header: vec![h.clone()], header_unsent: 1, request: String::new(), opening: channel().1, socket: None, kept: Vec::new(), unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate: 16000, cut: false };
         // the header and the first piece went before the connection failed
         stream.waiting.pop_front();
         stream.header_unsent = 0;
