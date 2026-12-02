@@ -7,9 +7,7 @@
 <p align="center"><a href="https://airband.dev">airband.dev</a> · <a href="https://airband.dev/architecture">How it works</a></p>
 
 <p align="center">
-  <img src="docs/assets/app.png" width="300" alt="The feed: what each agent reported, one question with its answers as buttons, and what a working team is doing right now">
-  &nbsp;&nbsp;
-  <img src="docs/assets/agents.png" width="300" alt="Every team and every agent in it, each with what it is doing">
+  <img src="docs/assets/app.gif" width="360" alt="The feed: agents with short names report one line each, two questions come in with their answers as buttons and one gets answered, and a row of tiles at the bottom shows which agents are working">
 </p>
 
 **Your agent is waiting on you.** It asked a question at 4pm. You answer at 4:01.
