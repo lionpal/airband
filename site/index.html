@@ -124,7 +124,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .ask .dot { background: var(--ask); animation: none; }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55); } 55% { box-shadow: 0 0 0 5px rgba(61, 220, 151, 0); } }
 /* one stream, as in a chat: reports, questions and what he said, in the order they happened */
-.feed { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding-bottom: 86px; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
+.feed { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding-bottom: 156px; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
 .it { flex: none; max-height: 340px; margin-top: 10px; overflow: hidden; transition: max-height 0.5s ease, margin 0.5s ease, opacity 0.35s, transform 0.35s; }
 .it.in { max-height: 0; margin-top: 0; opacity: 0; transform: translateY(10px); }
 .r { padding: 0 6px; }
@@ -267,6 +267,12 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .cpbanner.up { transform: none; }
 .cpbanner .bd { flex: none; width: 5.6cqw; height: 5.6cqw; margin: 0; border-radius: 1.6cqw; font-size: 2.4cqw; }
 .cpvwho .bd { flex: none; width: 3.6cqw; height: 3.6cqw; margin: 0; border-radius: 1cqw; font-size: 1.6cqw; }
+.cpvwho .faces { display: flex; gap: 0.6cqw; }
+.cpvwho .faces:empty { display: none; }
+/* while it waits: the agents' badges in a grid, those not working dimmed */
+.cpvpic .grid { display: grid; grid-template-columns: repeat(3, 5.4cqw); gap: 0.8cqw; }
+.cpvpic .grid .bd { width: 5.4cqw; height: 5.4cqw; border-radius: 1.5cqw; font-size: 2.2cqw; transition: opacity 0.3s; }
+.cpvpic .grid .bd.dim { opacity: 0.4; }
 .cpbanner > div { min-width: 0; display: flex; flex-direction: column; gap: 0.2cqw; }
 .cpbanner b { font: 700 2.7cqw var(--sans); letter-spacing: -0.02em; }
 .cpbanner span { font: 500 2.2cqw/1.25 var(--sans); color: var(--soft); }
@@ -347,14 +353,27 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .pane.ours { background: var(--term); }
 .pane.ours .hex { margin-top: 6px; height: 1.75em; overflow: hidden; white-space: nowrap; font-family: var(--mono); font-size: 11.5px; line-height: 1.75; color: var(--signal); opacity: 0.8; word-spacing: 0.25em; overflow-wrap: anywhere; }
 
-/* what a working team is doing right now: a small bubble out of its chip, typed fast, one team at a time,
-   lying over the top of the feed */
+/* what one working agent is doing right now: a small bubble over its badge at the foot of the chat, typed fast,
+   one agent at a time */
 .doing { position: absolute; z-index: 3; padding: 4px 8px 5px; border-radius: 9px; background: #1E2122; border: 1px solid #2E3133; font: 500 9.5px/1.25 var(--sans); color: var(--soft); white-space: nowrap; pointer-events: none; opacity: 0; transform: translateY(-3px); transition: opacity 0.18s, transform 0.18s; }
 .doing.on { opacity: 1; transform: none; }
-.doing::before { content: ""; position: absolute; top: -4.5px; left: var(--tail, 14px); width: 7px; height: 7px; background: #1E2122; border-left: 1px solid #2E3133; border-top: 1px solid #2E3133; transform: rotate(45deg); }
+.doing::before { content: ""; position: absolute; bottom: -4.5px; left: var(--tail, 6px); width: 7px; height: 7px; background: #1E2122; border-right: 1px solid #2E3133; border-bottom: 1px solid #2E3133; transform: rotate(45deg); }
 .doing::after { content: ""; display: inline-block; width: 1px; height: 9px; margin-left: 1.5px; vertical-align: -1px; background: var(--signal); animation: doingcaret 0.7s steps(1) infinite; }
 @keyframes doingcaret { 50% { opacity: 0; } }
-.picking .doing, .phone:has(.look.open) .doing, .phone:has(.quick.open) .doing { opacity: 0; }
+.picking .doing, .phone:has(.look.open) .doing, .phone:has(.quick.open) .doing, .phone:has(.heard q) .doing { opacity: 0; }
+/* who is at work, at the foot of the chat, where a chat shows who is typing: their badges, a word, and three
+   dots going. Room for the bubble is kept over the badges, so nothing moves as it comes and goes. */
+.working { position: absolute; left: 19px; right: 13px; bottom: 128px; z-index: 2; display: flex; align-items: center; gap: 8px; height: 19px; transition: opacity 0.25s; }
+.working.none, .picking .working, .phone:has(.look.open) .working, .phone:has(.heard q) .working { opacity: 0; }
+.working .tiles { display: flex; }
+.working .tiles .bd { width: 17px; height: 17px; margin: 0 0 0 -4.5px; border-radius: 5.5px; font-size: 8px; vertical-align: 0; box-shadow: 0 0 0 2px var(--ground); }
+.working .tiles .bd:first-child { margin-left: 0; }
+.working .tiles .more { background: var(--raised); color: var(--soft); width: 21px; font-size: 7.5px; }
+.working .w { font-size: 11px; font-weight: 500; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.working .dots { display: flex; gap: 3px; }
+.working .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--signal); animation: rise 1.2s ease-in-out infinite; }
+.working .dots i:nth-child(2) { animation-delay: 0.4s; } .working .dots i:nth-child(3) { animation-delay: 0.8s; }
+@keyframes rise { 0%, 100% { opacity: 0.35; transform: none; } 50% { opacity: 1; transform: translateY(-1.6px); } }
 
 /* as in the app: a menu button, each team's own colour under its name, and a two-letter badge on that colour
    beside whoever is speaking */
@@ -446,6 +465,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
       </div>
       <div class="chips" id="chips"></div>
       <div class="feed" id="feed"></div>
+      <div class="working none" id="foot" aria-hidden="true"></div>
       <div class="heard" id="heard"></div>
       <div class="bar">
         <div class="round" id="quickbtn" title="Attach, or quick messages"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></div>
@@ -554,7 +574,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
           </div>
           <!-- airband in front: the voice screen. Nothing said is shown on it -->
           <div class="cpvoice" id="cpvoice">
-            <div class="cpvbar"><span>End</span><span class="cpvwho"><i class="bd" id="cpvbd"></i><b id="cpvname"></b></span></div>
+            <div class="cpvbar"><span>End</span><span class="cpvwho"><span class="faces" id="cpvfaces"></span><b id="cpvname"></b></span></div>
             <div class="cpvmid"><div class="cpvpic" id="cpvpic"></div><p id="cpvline"></p></div>
             <div class="cpvbtn" id="cpvbtn"></div>
           </div>
@@ -620,24 +640,26 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 
   // One company: a marketplace that sells parts. A room for each side of the business, a few Claudes in each, every
   // one named for the job it is on, and one empty place for the next idea. `work` is what scrolls past while one is busy.
+  // `name` is the whole callsign, which its badge's letters come from; `short` is what the app calls it: its own
+  // name alone when no other agent has it, and a numbered one keeps its team's name.
   const agents = [
-    { id: "orders", area: "a", name: "orders refunds", room: "orders", cwd: "~/code/orders", work: [
+    { id: "orders", area: "a", name: "orders refunds", short: "refunds", room: "orders", cwd: "~/code/orders", work: [
       "● Read(orders/payments/webhook.ts)", "● Update(orders/payments/webhook.ts)", "  ⎿ 9 additions, 4 removals", "● Bash(npm test -- payments)",
       "  ⎿ 63 passed", "● Bash(./scripts/duplicate-charges --since yesterday)", "  ⎿ 14 customers, $1,246.00", "● Read(orders/payments/refund.ts)", "● Bash(npm run deploy)", "  ⎿ Live in 41s" ] },
-    { id: "page", area: "b", name: "catalog part page", room: "catalog", cwd: "~/code/catalog", work: [
+    { id: "page", area: "b", name: "catalog part page", short: "part page", room: "catalog", cwd: "~/code/catalog", work: [
       "● Update(web/parts/PartPage.tsx)", "  ⎿ 38 additions, 9 removals", "● Write(web/parts/PartPageB.tsx)", "● Bash(npm run build)", "  ⎿ Compiled in 8.2s", "● Bash(npx playwright screenshot /parts/brake-pad-7741)",
       "● Read(part-page-a.png)", "● Read(part-page-b.png)", "● Bash(npm test -- parts)", "  ⎿ 31 passed" ] },
-    { id: "import", area: "c", name: "catalog import", room: "catalog", cwd: "~/code/catalog", subs: 3, work: [
+    { id: "import", area: "c", name: "catalog import", short: "import", room: "catalog", cwd: "~/code/catalog", subs: 3, work: [
       "● Agent(map the Northway columns)", "● Agent(map the Delco columns)", "● Agent(find duplicate part numbers)", "  ⎿ 3 subagents running", "● Read(suppliers/northway.csv)", "● Update(catalog/import/map_columns.py)", "● Bash(python -m catalog.import --dry-run)", "  ⎿ 1,240 parts, 18 duplicates skipped", "● Bash(pytest catalog/tests -q)",
       "  ⎿ 74 passed", "● Update(catalog/import/dedupe.py)", "  ⎿ 16 additions, 2 removals", "● Bash(python -m catalog.import)", "  ⎿ 1,240 parts imported" ] },
-    { id: "payouts", area: "d", name: "payouts schedule", room: "payouts", cwd: "~/code/payouts", work: [
+    { id: "payouts", area: "d", name: "payouts schedule", short: "schedule", room: "payouts", cwd: "~/code/payouts", work: [
       "● Read(payouts/schedule.py)", "● Write(payouts/emails/weekly_summary.py)", "● Write(payouts/emails/weekly_summary.html)", "● Bash(./scripts/payout-volume --last 7d)",
       "  ⎿ 312 sellers, $46,600 paid", "● Bash(pytest payouts/emails -q)", "  ⎿ 19 passed", "● Bash(./scripts/preview-email weekly_summary --seller 88)", "  ⎿ Rendered, totals match" ] },
-    { id: "rates", area: "e", name: "logistics rates", room: "logistics", cwd: "~/code/logistics", work: [
+    { id: "rates", area: "e", name: "logistics rates", short: "rates", room: "logistics", cwd: "~/code/logistics", work: [
       "● Read(logistics/carriers/rates.json)", "● Bash(./scripts/fetch-carrier-rates)", "  ⎿ 3 carriers updated", "● Update(logistics/quote.py)", "● Bash(pytest logistics -q)",
       "  ⎿ 96 passed", "● Bash(./bench quote_ground)", "  ⎿ avg $8.12 (was $8.64)", "● Update(logistics/carriers/fallback.py)" ] },
     // not running yet: he starts this one by saying his idea
-    { id: "restock", area: "f", name: "logistics two", room: "logistics", cwd: "~/code/logistics", empty: true, work: [
+    { id: "restock", area: "f", name: "logistics two", short: "logistics two", room: "logistics", cwd: "~/code/logistics", empty: true, work: [
       "● Read(inventory/stock_levels.py)", "● Search(\"sales_velocity\")", "  ⎿ 5 matches in 2 files", "● Write(logistics/alerts/low_stock.py)", "● Write(logistics/alerts/test_low_stock.py)",
       "● Bash(pytest logistics/alerts -q)", "  ⎿ 11 passed", "● Bash(./scripts/simulate-low-stock --part 7741)", "  ⎿ alert sent to #warehouse" ] },
   ];
@@ -662,7 +684,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     const el = document.createElement("div");
     el.className = "term";
     el.style.gridArea = a.area;
-    el.innerHTML = '<header><i></i><i></i><i></i><b>' + a.name + '</b><span>' + a.cwd + '</span><em>working</em></header><div class="lines"></div><div class="slot">+ your next idea</div>';
+    el.innerHTML = '<header><i></i><i></i><i></i><b>' + a.short + '</b><span>' + a.cwd + '</span><em>working</em></header><div class="lines"></div><div class="slot">+ your next idea</div>';
     stage.insertBefore(el, $("pw"));
     a.el = el; a.lines = el.querySelector(".lines"); a.status = el.querySelector("em"); a.at = Math.floor(Math.random() * a.work.length);
     a.state = a.empty ? "empty" : "working";
@@ -692,8 +714,20 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
   // each team's colour, and the two letters that stand for each agent, as the app gives them
   const TEAM = { logistics: "#3987e5", catalog: "#d95926", orders: "#9085e9", payouts: "#d55181" };
   const badge = (name) => { const [team, next] = name.split(" "); return '<i class="bd" style="--team:' + (TEAM[team] || "") + '">' + team[0].toUpperCase() + (next === "two" ? "2" : (next || "")[0].toUpperCase()) + "</i>"; };
-  const chips = $("chips"), feed = $("feed");
+  const chips = $("chips"), feed = $("feed"), foot = $("foot");
+  const working = () => agents.filter((a) => a.state === "working");
+  // who is at work, at the foot of the chat: up to five badges, then how many more; one by its name, more by count
+  function drawFoot() {
+    const busy = working(), key = busy.map((a) => a.id).join();
+    if (foot.dataset.key === key) return;
+    foot.dataset.key = key;
+    foot.classList.toggle("none", !busy.length);
+    if (!busy.length) return;
+    foot.innerHTML = '<span class="tiles">' + busy.slice(0, 5).map((a) => badge(a.name)).join("") + (busy.length > 5 ? '<i class="bd more">+' + (busy.length - 5) + "</i>" : "") + "</span>"
+      + '<span class="w">' + (busy.length === 1 ? busy[0].short + " is working" : busy.length + " working") + '</span><span class="dots"><i></i><i></i><i></i></span>';
+  }
   function counts() {
+    drawFoot();
     // a team for each project with a Claude running in it
     const rooms = [...new Set(agents.filter((a) => a.state !== "empty").map((a) => a.room))].sort();
     if (chips.dataset.rooms !== rooms.join()) {
@@ -732,18 +766,18 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
   const PIC = '<div class="pics">' + SHOTS.join("") + "</div>";
   // a link an agent wrote, as a button: an artifact, a pull request, a preview
   const LINK = (label) => '<div class="link">' + label + '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></div>';
-  const row = (a, text, step, quiet, pic, link) => post("r" + (step ? " step" : ""), "<small>" + badge(a.name) + a.name + EQ + "</small><p>" + words(text) + "</p>" + (pic ? PIC : "") + (link ? LINK(link) : ""), quiet);
+  const row = (a, text, step, quiet, pic, link) => post("r" + (step ? " step" : ""), "<small>" + badge(a.name) + a.short + EQ + "</small><p>" + words(text) + "</p>" + (pic ? PIC : "") + (link ? LINK(link) : ""), quiet);
   const mine = (text, to) => post("me", (to ? "<small>to " + to + "</small>" : "") + "<p>" + text + "</p>");
   function card(a) {
     const q = asks[a.id];
-    a.card = post("q", "<small>" + badge(a.name) + a.name + EQ + "</small>" + (q.shot ? '<div class="shots"><div class="shot"></div><div class="shot b"></div></div>' : "") + "<p>" + words(q.say) + '</p><div class="answers">' +
+    a.card = post("q", "<small>" + badge(a.name) + a.short + EQ + "</small>" + (q.shot ? '<div class="shots"><div class="shot"></div><div class="shot b"></div></div>' : "") + "<p>" + words(q.say) + '</p><div class="answers">' +
       q.options.map((o, i) => '<div class="a' + (i === q.rec ? " rec" : "") + '">' + o + "</div>").join("") + '<div class="a yolo">YO<br>LO</div></div>');
     counts();
     return a.card;
   }
   // who is talking right now, shown by the talk button: this is comms, so everything that arrives is heard
   function speaker(a, kind) {
-    $("heard").innerHTML = a ? '<div class="speaker ' + kind + '">' + EQ + a.name + "</div>" : "";
+    $("heard").innerHTML = a ? '<div class="speaker ' + kind + '">' + EQ + a.short + "</div>" : "";
   }
   // Said aloud, the way it is on a radio: who is calling first, then what they have to say. The name lights
   // up while it is spoken, then each word in turn.
@@ -880,7 +914,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     btn.classList.add("chosen");
     await wait(420);
     btn.classList.remove("chosen");
-    mine("Keep going", a.name);
+    mine("Keep going", a.short);
     await wait(380);
     await fly(a, false, "#F4F4F0", true);
     a.el.classList.remove("hit"); void a.el.offsetWidth; a.el.classList.add("hit");
@@ -897,7 +931,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     btn.classList.add("chosen");
     all.forEach((x) => { if (x !== btn) x.classList.add("passed"); });
     await wait(420);
-    await reply(a, which === "yolo" ? "Do whatever you think is best." : asks[a.id].options[which], a.name);
+    await reply(a, which === "yolo" ? "Do whatever you think is best." : asks[a.id].options[which], a.short);
   }
   // he holds the button and talks; the words appear as he says them
   async function listen(text) {
@@ -916,7 +950,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     // nobody was named: the tower works out who it was for
     a.card.classList.add("picked");
     await wait(350);
-    await reply(a, text, a.name);
+    await reply(a, text, a.short);
   }
   // he says an idea and a new Claude starts on it, in the team it belongs to
   async function launch(a, text, task) {
@@ -929,7 +963,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     setState(a, "working");
     a.el.classList.remove("hit"); void a.el.offsetWidth; a.el.classList.add("hit");
     line(a, "› " + task, "you");
-    post("sys", a.name + " started");
+    post("sys", a.short + " started");
     await wait(900);
   }
   // Quick messages: six things everyone says all the time, and one of his own. The label is two words; what the
@@ -964,7 +998,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     btn.classList.remove("on");
     await wait(260);
     cell.classList.remove("on");
-    mine(QUICK[which][0], a.name);
+    mine(QUICK[which][0], a.short);
     await wait(380);
     await fly(a, false, "#F4F4F0", true);
     a.el.classList.remove("hit"); void a.el.offsetWidth; a.el.classList.add("hit");
@@ -987,7 +1021,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     await listen(text);
     big.classList.remove("open");
     await wait(240);
-    mine(text, a.name);
+    mine(text, a.short);
     await wait(380);
     await fly(a, false, "#F4F4F0", true);
     a.el.classList.remove("hit"); void a.el.offsetWidth; a.el.classList.add("hit");
@@ -1011,13 +1045,45 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     })();
   });
   counts();
+  // What one of the working agents is doing now, typed out over its own badge at the foot of the chat, one at a
+  // time. In the app these are each agent's own words for its latest step.
+  const DOING = {
+    orders: ["Running the payments tests", "Checking yesterday's duplicate charges", "Deploying the fix"],
+    page: ["Building the part page", "Taking two screenshots"],
+    import: ["Mapping the Northway columns", "Importing 1,240 parts"],
+    payouts: ["Writing the weekly summary email", "Checking the totals against last week"],
+    rates: ["Updating the carrier rates", "Running the rates tests"],
+    restock: ["Reading the stock levels", "Writing the low-stock alert"],
+  };
+  const doing = document.createElement("div");
+  doing.className = "doing";
+  phone.appendChild(doing);
+  if (!still) (async function () {
+    const next = {};
+    let turn = 0;
+    for (;;) {
+      const shown = working().slice(0, 5);
+      // never over a picture he has opened, or the quick messages
+      if (!shown.length || document.hidden || phone.querySelector(".look.open, .quick.open")) { await wait(600); continue; }
+      const at = turn++ % shown.length, a = shown[at], list = DOING[a.id];
+      const text = list[(next[a.id] = ((next[a.id] === undefined ? -1 : next[a.id]) + 1) % list.length)];
+      // over its own badge, its tail pointing down at it
+      doing.style.left = foot.offsetLeft + at * 12.5 - 1 + "px";
+      doing.style.bottom = phone.clientHeight - foot.offsetTop + 5 + "px";
+      doing.textContent = "";
+      doing.classList.add("on");
+      for (const letter of text) { doing.textContent += letter; await wait(14 + Math.random() * 22); }
+      await wait(1500);
+      doing.classList.remove("on");
+      await wait(900);
+    }
+  })();
   // the feed is never empty: this is what came in before he looked
   row(by.rates, "Rates pulled from all three carriers.", true, true);
   const firstShots = row(by.page, "Part page B is built. Two screenshots.", false, true, true);
   row(by.orders, "Found the double charge: the webhook retried.", false, true);
 
   if (still) {
-    road.setCurrentTime(3.4);
     // no motion: show the middle of the story, at rest
     for (const id of ["orders", "payouts"]) { const a = by[id]; setState(a, "waiting"); line(a, asks[id].wall, "wall"); card(a).classList.remove("in"); }
     return;
@@ -1092,9 +1158,9 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
   (function () {
     const sec = document.getElementById("sec"), line = document.getElementById("secpass"), near = document.getElementById("secnear"), bar = document.getElementById("secbar");
     const talk = [
-      ["orders refunds", "Refunds for 14 customers are ready. Send them?"], ["You", "Send them"],
-      ["payouts schedule", "Payout email: Mondays or Fridays?"], ["You", "Fridays, right after payouts go out"],
-      ["catalog part page", "Part page B is built. Ship it?"], ["You", "Ship it"],
+      ["refunds", "Refunds for 14 customers are ready. Send them?"], ["You", "Send them"],
+      ["schedule", "Payout email: Mondays or Fridays?"], ["You", "Fridays, right after payouts go out"],
+      ["part page", "Part page B is built. Ship it?"], ["You", "Ship it"],
     ];
     const show = (i, bytes) => {
       line.innerHTML = "<b>" + talk[i][0] + "</b> " + talk[i][1];
@@ -1118,6 +1184,11 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
   const TEAM = { logistics: "#3987e5", catalog: "#d95926", orders: "#9085e9", payouts: "#d55181" };
   const letters = (name) => { const [team, next] = name.split(" "); return team[0].toUpperCase() + (next || "")[0].toUpperCase(); };
   const wear = (el, name) => { el.style.setProperty("--team", TEAM[name.split(" ")[0]] || ""); el.textContent = letters(name); };
+  // the agents he is talking with, by callsign, with what the app calls each: its own name alone, as no other
+  // agent has it
+  const CREW = [["orders refunds", "refunds"], ["catalog import", "import"], ["logistics rates", "rates"], ["payouts schedule", "schedule"], ["catalog part page", "part page"]];
+  const called = (name) => (CREW.find((c) => c[0] === name) || [name, name])[1];
+  const tile = (name, dim) => { const i = document.createElement("i"); i.className = "bd" + (dim ? " dim" : ""); wear(i, name); return i; };
   const MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
   let turn = 0, showing = false;
   // every pause ends the scene if the car has scrolled away or a newer one has started
@@ -1127,43 +1198,61 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     said.classList.toggle("me", !!me);
     said.classList.add("on");
     song.classList.add("low");
-    saidp.innerHTML = "<b>" + who + "</b> ";
+    saidp.innerHTML = who ? "<b>" + who + "</b> " : "";
     for (const w of text.split(" ")) { saidp.insertAdjacentText("beforeend", w + " "); await wait(120 + w.length * 22, mine); }
     await wait(650, mine);
   };
   const quiet = () => { said.classList.remove("on"); song.classList.remove("low"); };
   // the voice screen in one of its states: a picture, one line, and its buttons
+  const top = (faces, title) => {
+    $("cpvfaces").replaceChildren(...faces.slice(0, 3).map((f) => tile(f)));
+    $("cpvname").textContent = title;
+  };
   const voice = (who, pic, line, buttons) => {
-    wear($("cpvbd"), who);
-    $("cpvname").textContent = who;
+    top([who], called(who));
     $("cpvpic").innerHTML = pic === "badge" ? '<i class="bd"></i>' : pic === "bars" ? '<span class="bars"><i></i><i></i><i></i><i></i><i></i></span>' : '<svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
     if (pic === "badge") wear($("cpvpic").firstChild, who);
     $("cpvline").textContent = line;
     $("cpvbtn").innerHTML = buttons.map((b, i) => '<span class="' + (i === 0 ? "main" : "") + '">' + b + "</span>").join("");
   };
+  // While it waits: the agents he is talking with as a grid of their badges, those not working dimmed, and at
+  // the top who is working, by name when one or two are and by count past that.
+  const waiting = (busy) => {
+    const working = CREW.map((c) => c[0]).filter((n) => busy.includes(n));
+    top(working, working.length === 1 ? called(working[0]) + " working…" : working.length === 2 ? called(working[0]) + " and " + called(working[1]) + " working…" : working.length + " working…");
+    const grid = document.createElement("span");
+    grid.className = "grid";
+    grid.append(...CREW.map((c) => tile(c[0], !busy.includes(c[0]))));
+    $("cpvpic").replaceChildren(grid);
+    $("cpvline").textContent = "Waiting for your agents";
+    $("cpvbtn").innerHTML = '<span class="main">Talk</span>';
+  };
   const press = async (el, mine) => { el.classList.add("tap"); await wait(220, mine); el.classList.remove("tap"); };
   // a report: read out over whatever is on the screen, which does not change
-  const report = async (who, text, mine) => { await hear(who, text, mine); quiet(); };
+  const report = async (who, text, mine) => { await hear(called(who), text, mine); quiet(); };
   // a question: a banner over the map, one tap, the question read out with its answers, and his answer
-  const ask = async (who, text, answers, reply, mine) => {
+  const ask = async (who, text, answers, reply, busy, mine) => {
     wear($("cpbwho"), who);
-    $("cpbname").textContent = who + " needs you";
+    $("cpbname").textContent = called(who) + " needs you";
     $("cpbask").textContent = text;
     banner.classList.add("up");
     await wait(1900, mine);
     await press($("cpbgo"), mine);
-    voice(who, "badge", who + " is speaking", ["Talk", "Quiet"]);
+    voice(who, "badge", called(who) + " is speaking", ["Talk", "Quiet"]);
     cp.classList.add("talking");
     banner.classList.remove("up");
     await wait(500, mine);
-    await hear(who, text + " You can say " + answers.join(", or ") + ", or answer in your own words.", mine);
-    voice(who, "bars", "Listening, for " + who, ["Send", "Cancel"]);
+    await hear(called(who), text + " You can say " + answers.join(", or ") + ", or answer in your own words.", mine);
+    voice(who, "bars", "Listening, for " + called(who), ["Send", "Cancel"]);
     await hear("You", reply, mine, true);
     await press($("cpvbtn").firstChild, mine);
     voice(who, "up", "Sending", []);
     quiet();
-    await wait(900, mine);
-    cp.classList.remove("talking");
+    await wait(700, mine);
+    // his computer has it: he hears so before anything else is read to him
+    waiting(busy);
+    await hear("", "Copy.", mine);
+    quiet();
   };
   const drive = async (mine) => {
     try {
@@ -1171,20 +1260,27 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
         await wait(900, mine);
         await report("catalog import", "Imported 1,240 parts. All tests pass.", mine);
         await wait(1400, mine);
-        await ask("orders refunds", "Refunds for 14 customers are ready. Send them?", ["Send", "Show me first"], "Send them", mine);
+        await ask("orders refunds", "Refunds for 14 customers are ready. Send them?", ["Send", "Show me first"], "Send them", ["orders refunds", "logistics rates", "catalog part page"], mine);
         await wait(1600, mine);
+        // a report while he is in airband: its screen says who is speaking, then goes back to waiting
+        voice("logistics rates", "badge", "rates is speaking", ["Talk", "Quiet"]);
         await report("logistics rates", "All three carriers are updated.", mine);
-        await wait(1400, mine);
-        await ask("payouts schedule", "Payout email: Mondays or Fridays?", ["Mondays", "Fridays"], "Fridays, right after payouts go out", mine);
+        waiting(["orders refunds", "catalog part page"]);
+        await wait(1500, mine);
+        cp.classList.remove("talking");
+        await wait(1200, mine);
+        await ask("payouts schedule", "Payout email: Mondays or Fridays?", ["Mondays", "Fridays"], "Fridays, right after payouts go out", ["payouts schedule"], mine);
         await wait(1900, mine);
+        cp.classList.remove("talking");
       }
     } catch (stopped) {}
   };
   const reset = () => { cp.classList.remove("talking"); banner.classList.remove("up"); quiet(); saidp.textContent = ""; };
   if (still) {
     // no motion: the moment a question has come up over the map
+    road.setCurrentTime(3.4);
     wear($("cpbwho"), "orders refunds");
-    $("cpbname").textContent = "orders refunds needs you";
+    $("cpbname").textContent = "refunds needs you";
     $("cpbask").textContent = "Refunds for 14 customers are ready. Send them?";
     banner.classList.add("up");
     return;
@@ -1201,46 +1297,6 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 })();
 </script>
 <script>
-// What each working team is doing, as a small bubble out of its chip.
-(function () {
-  const phone = document.getElementById("phone"), chips = document.getElementById("chips");
-  if (!phone || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const doing = document.createElement("div");
-  doing.className = "doing";
-  phone.appendChild(doing);
-  // in the app these are each agent's own words for its latest step
-  const steps = {
-    orders: ["Running the payments tests", "Checking yesterday's duplicate charges", "Deploying the fix"],
-    catalog: ["Building the part page", "Taking two screenshots", "Mapping the Northway columns", "Importing 1,240 parts"],
-    payouts: ["Writing the weekly summary email", "Checking the totals against last week"],
-    logistics: ["Updating the carrier rates", "Running the rates tests"],
-  };
-  const next = {};
-  let turn = 0;
-  const wait = (ms) => new Promise((go) => setTimeout(go, ms));
-  (async function () {
-    for (;;) {
-      const busy = [...chips.querySelectorAll(".chip.busy")].filter((c) => steps[c.dataset.room]);
-      // never over a picture he has opened, or the quick messages
-      if (!busy.length || document.hidden || phone.querySelector(".look.open, .quick.open")) { await wait(600); continue; }
-      const chip = busy[turn++ % busy.length], room = chip.dataset.room;
-      const text = steps[room][(next[room] = ((next[room] === undefined ? -1 : next[room]) + 1) % steps[room].length)];
-      // where it sits: just under the chips, its tail under that team's chip, never past the phone's edge
-      doing.textContent = text;
-      const middle = chip.offsetLeft + chip.offsetWidth / 2, left = Math.max(12, Math.min(middle - 18, phone.clientWidth - doing.offsetWidth - 12));
-      doing.style.top = chips.offsetTop + chips.offsetHeight + 5 + "px";
-      doing.style.left = left + "px";
-      doing.style.setProperty("--tail", middle - left - 4 + "px");
-      doing.textContent = "";
-      doing.classList.add("on");
-      for (const letter of text) { doing.textContent += letter; await wait(14 + Math.random() * 22); }
-      await wait(1500);
-      doing.classList.remove("on");
-      await wait(900);
-    }
-  })();
-})();
-
 // The headline's last word turns over: whose agents these are.
 (() => {
   const turn = document.getElementById("turn");
