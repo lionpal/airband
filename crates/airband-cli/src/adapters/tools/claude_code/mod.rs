@@ -38,6 +38,15 @@ fn named_by_him(record: &Value) -> Option<String> {
     (record["nameSource"].as_str() == Some("user")).then(|| record["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from)).flatten()
 }
 
+/// How a session's socket is written to. Claude Code says what came of a message from outside (held at his
+/// computer for him to let in, which it does when the sender names no permission mode and the session bypasses
+/// permission prompts; let in; turned away) only to a socket in the same folder as the session's own, named on
+/// the message.
+pub(super) fn inbox(path: String, token: Option<String>) -> Deliver {
+    let replies = std::path::Path::new(&path).parent().map(|f| f.display().to_string());
+    Deliver::Socket { path, token, replies }
+}
+
 /// Who a notification is about: the session, where it works, how to reach it, and the name he gave it.
 fn agent_of(hook: &Value) -> Option<Agent> {
     Some(Agent {
@@ -47,7 +56,7 @@ fn agent_of(hook: &Value) -> Option<Agent> {
         title: session_name(hook),
         pid: row_env("pid_env").and_then(|p| p.parse().ok()),
         // one the tower started and holds is reached through the input it holds, and no other way (`crate::adapters::as_held`)
-        deliver: row_env("inbox_env").and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, "inbox_scheme").as_str()).map(|path| Deliver::Socket { path: path.to_string(), token: row_env("inbox_token_env") })),
+        deliver: row_env("inbox_env").and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, "inbox_scheme").as_str()).map(|path| inbox(path.to_string(), row_env("inbox_token_env")))),
         // where its transcript is, so the tower can ask what it is doing without a hook on every step
         meta: text(hook, "transcript_path").map(|t| serde_json::Map::from_iter([("transcript".to_string(), Value::String(t))])).unwrap_or_default(),
         ..crate::adapters::agent_with(text(hook, "session_id")?, HARNESS)
@@ -509,11 +518,11 @@ mod tests {
         assert_eq!(ids, ["open-one", "open-two", "rewritten"]);
         let one = &open[0].agent;
         assert_eq!((one.harness.as_str(), one.cwd.as_deref(), one.pid, one.title.as_deref()), ("claude-code", Some("/x/shop"), Some(11), None));
-        assert_eq!(one.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/11.sock".into(), token: Some("tok-11".into()) }));
+        assert_eq!(one.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/11.sock".into(), token: Some("tok-11".into()), replies: Some("/tmp/cc-socks".into()) }));
         assert_eq!(one.meta.get("transcript").and_then(Value::as_str), Some(project.join("open-one.jsonl").display().to_string().as_str()));
         let two = &open[1].agent;
         assert_eq!(two.title.as_deref(), Some("shop removals"));
-        assert_eq!(two.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/12.sock".into(), token: None }));
+        assert_eq!(two.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/12.sock".into(), token: None, replies: Some("/tmp/cc-socks".into()) }));
         // with no record kept at all, Claude Code cannot say what is open: nothing is signed off on that
         assert!(open_in(&claude.join("nowhere"), &running).is_none());
         let _ = std::fs::remove_dir_all(&claude);
@@ -761,6 +770,16 @@ mod tests {
         assert_eq!(told[0].at, 1795109854021);
         // what the tower passed on is seen too, as taken in and not as something he typed
         assert_eq!(all.iter().filter(|t| !t.his).map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["a2"]);
+    }
+
+    #[test]
+    fn a_message_that_asked_to_hear_back_is_known_by_its_own_id_though_written_as_the_tools_note() {
+        // as Claude Code 2.1.331 wrote one it took on its socket: its own uuid, the message's id where it came from
+        let line = r#"{"type":"user","isSidechain":false,"isMeta":true,"uuid":"98d77c2b-44ab-4c65-979a-e602328aa843","timestamp":"2026-12-02T02:16:38.121Z","origin":{"kind":"peer","from":"uds:/tmp/cc-socks/airband.sock","msg_id":"593af316-747e-4c0b-bbb3-52c5bd197e39"},"promptSource":"system","message":{"role":"user","content":"Another Claude session sent a message:\nship it"}}"#;
+        let told = told_in(line);
+        assert_eq!(told.iter().map(|t| (t.id.as_str(), t.his)).collect::<Vec<_>>(), vec![("593af316-747e-4c0b-bbb3-52c5bd197e39", false)]);
+        // the tool's own notes stay out
+        assert!(told_in(r#"{"type":"user","isMeta":true,"uuid":"m1","timestamp":"2026-12-02T02:16:38.121Z","origin":{"kind":"human"},"message":{"role":"user","content":"note"}}"#).is_empty());
     }
 
     #[test]

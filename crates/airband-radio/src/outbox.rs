@@ -29,10 +29,10 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
         ask_at.retain(|id, _| outbox.iter().any(|o| o.id == *id));
         let now = std::time::Instant::now();
         let due = |o: &&Outgoing| ask_at.get(&o.id).is_none_or(|at| now >= *at);
-        // the one whose turn it is: the oldest that is still being tried and is not with the relay. Failing
-        // that, one the relay keeps that is due to be asked after.
-        let in_turn = outbox.iter().find(|o| o.undelivered.is_none() && o.stage != Stage::Left);
-        let Some(next) = in_turn.filter(due).or_else(|| outbox.iter().filter(|o| o.undelivered.is_none() && o.stage == Stage::Left).find(due)).cloned() else {
+        // the one whose turn it is: the oldest that is still being tried and is not with the relay or handed over.
+        // Failing that, one the relay keeps, or one handed over, that is due to be asked after.
+        let in_turn = outbox.iter().find(|o| o.undelivered.is_none() && !matches!(o.stage, Stage::Left | Stage::Handed));
+        let Some(next) = in_turn.filter(due).or_else(|| outbox.iter().filter(|o| o.undelivered.is_none() && matches!(o.stage, Stage::Left | Stage::Handed)).find(due)).cloned() else {
             // nothing to do now: sleep until something is queued or settled, or the next is due
             let soonest = ask_at.values().map(|at| at.saturating_duration_since(now)).min().unwrap_or(Duration::from_secs(30));
             wake.wait_since(turn, soonest.clamp(Duration::from_millis(200), Duration::from_secs(30)));
@@ -87,19 +87,25 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
                 wait = 1;
                 session.asked(&reply);
                 settle(&store, &*host, &senses.takes, &next.id, airband_core::radio::Outcome::Answered { reply });
+                // handed over, and a tool it went to has yet to say: asked after again, in case what it says
+                // reaches the feed while this phone is not looking
+                if store.saved.lock().unwrap().outbox.iter().any(|o| o.id == next.id && o.stage == Stage::Handed && o.undelivered.is_none()) {
+                    ask_at.insert(next.id.clone(), now + ASK_AFTER_LEFT);
+                }
             }
             Ok(Sent::Taken) => {
                 wait = 1;
                 // his computer has it: the recording it was heard from has done its job
                 senses.takes.taken(&next.id);
-                if next.stage != Stage::Taken {
+                // one handed over stays so while it is asked after
+                if !matches!(next.stage, Stage::Taken | Stage::Handed) {
                     host.outbox(staged(Stage::Taken), None);
                 }
                 ask_at.insert(next.id.clone(), now + ASK_AGAIN);
             }
             Ok(Sent::Left { away }) => {
                 wait = 1;
-                if next.stage != Stage::Left {
+                if !matches!(next.stage, Stage::Left | Stage::Handed) {
                     // said once, when it is first left: it will get there, and it has not yet
                     host.outbox(staged(Stage::Left), away.then(|| AWAY.to_string()));
                 }
@@ -165,7 +171,7 @@ fn after_failure(retry: Retry, stage: Stage) -> AfterFailure {
         // refuses for good (it no longer knows this phone, it says it is too old) ends too
         (Retry::Never, _) => AfterFailure::GiveUp,
         (_, Stage::Taken) => AfterFailure::AskAfter(ASK_AGAIN),
-        (_, Stage::Left) => AfterFailure::AskAfter(ASK_AFTER_LEFT),
+        (_, Stage::Left | Stage::Handed) => AfterFailure::AskAfter(ASK_AFTER_LEFT),
         (Retry::Soon, Stage::Trying) => AfterFailure::Soon,
         (Retry::Later, Stage::Trying) => AfterFailure::Later,
     }
@@ -224,8 +230,17 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
             // the agents it might be for, by id
             host.unplaced(Outgoing { undelivered: Some(why), ..was }, reply.elsewhere, reply.ask);
         }
+        // Handed over, and a tool it went to may still hold it at his computer or turn it away: it stays, never
+        // sent again and holding up nothing, until his computer answers again with what came of it.
+        None if !reply.pending.is_empty() => {
+            let waiting = store.change(|s| {
+                s.outbox.iter_mut().filter(|o| o.id == id).for_each(|o| o.stage = Stage::Handed);
+                s.outbox.clone()
+            });
+            host.outbox(waiting, (!reply.say.is_empty() && !reply.done).then_some(reply.say));
+        }
         // what was done as he asked shows as his own line in the chat; anything else he has to see
-        None => host.outbox(gone(), (!reply.say.is_empty() && !reply.done).then_some(reply.say)),
+        None => host.outbox(gone(), (!reply.say.is_empty() && !reply.done && was.stage != Stage::Handed).then_some(reply.say)),
     }
 }
 
@@ -242,17 +257,22 @@ fn kept_for(reply: &Reply) -> Option<NotDelivered> {
 
 /// Something of his that was answered at once, never having been in the outbox (said on a call, an answer from
 /// a notification): when the answer leaves it not delivered, it is kept in the outbox as such, as anything of
-/// his is, and the host is told as for anything settled. True when it was kept.
+/// his is, and the host is told as for anything settled. One handed to a tool that has yet to say whether it lets
+/// it in is kept too, as handed over ([`Stage::Handed`]), so what that tool says can still leave it not
+/// delivered. True when it was kept as not delivered.
 pub(crate) fn keep_answered(store: &Store, host: &dyn RadioHost, takes: &crate::takes::Takes, out: Outgoing, reply: &Reply) -> bool {
-    let Some(why) = kept_for(reply) else { return false };
+    let why = kept_for(reply);
+    if why.is_none() && reply.pending.is_empty() {
+        return false;
+    }
     let id = out.id.clone();
     store.change(|s| {
         if !s.outbox.iter().any(|o| o.id == id) {
-            s.outbox.push(Outgoing { undelivered: Some(why), stage: Stage::Taken, ..out });
+            s.outbox.push(Outgoing { undelivered: why.clone(), stage: Stage::Taken, ..out });
         }
     });
     settle(store, host, takes, &id, airband_core::radio::Outcome::Answered { reply: reply.clone() });
-    true
+    why.is_some()
 }
 
 /// Why a message of his was not delivered, in a sentence for him. `named` says what an agent is called, by id.
@@ -271,7 +291,7 @@ pub(crate) fn not_delivered_why(o: &Outgoing, named: &dyn Fn(&str) -> String) ->
             // a sentence for each reason, naming the agents it holds for
             let of = |kind: NotReachable| missed.iter().filter(|m| m.why == kind).map(|m| named(&m.agent)).collect::<Vec<_>>();
             let mut said = Vec::new();
-            for kind in [NotReachable::NoWayIn, NotReachable::Gone, NotReachable::Failed] {
+            for kind in [NotReachable::NoWayIn, NotReachable::Gone, NotReachable::Failed, NotReachable::TurnedAway, NotReachable::Untold] {
                 let names = of(kind);
                 if names.is_empty() {
                     continue;
@@ -282,6 +302,8 @@ pub(crate) fn not_delivered_why(o: &Outgoing, named: &dyn Fn(&str) -> String) ->
                     NotReachable::Gone if names.len() == 1 => format!("{who} isn\u{2019}t running anymore."),
                     NotReachable::Gone => format!("{who} aren\u{2019}t running anymore."),
                     NotReachable::Failed => format!("Couldn\u{2019}t hand it to {who}."),
+                    NotReachable::TurnedAway => format!("It was held on your computer and not let through to {who}."),
+                    NotReachable::Untold => format!("airband restarted before {who} took it."),
                 });
             }
             said.join(" ")
@@ -478,6 +500,46 @@ mod tests {
         put("f");
         settle(&store, &host, &takes, "f", Outcome::Answered { reply: Reply { say: "Sent to shop one.".into(), done: true, ..Reply::default() } });
         assert!(kept("f").is_none());
+    }
+
+    #[test]
+    fn words_handed_to_a_tool_that_may_still_hold_or_turn_them_away_are_kept_until_it_says() {
+        use airband_core::radio::{Missed, NotReachable, Outcome, Undelivered};
+        let host = Watching::default();
+        let store = Store::open("", None);
+        let takes = crate::takes::Takes::default();
+        let put = |id: &str| store.change(|s| s.outbox.push(Outgoing { stage: Stage::Taken, ..Outgoing::new(id.into(), format!("words of {id}"), None, None, None, Vec::new(), Vec::new()) }));
+        let kept = |id: &str| store.saved.lock().unwrap().outbox.iter().find(|o| o.id == id).cloned();
+        let handed = Reply { say: "Sent to shop one.".into(), done: true, pending: vec!["x1".into()], ..Reply::default() };
+        // handed over: kept, never sent again, and nothing to tell him yet
+        put("a");
+        settle(&store, &host, &takes, "a", Outcome::Answered { reply: handed.clone() });
+        let a = kept("a").expect("kept while its tool has yet to say");
+        assert_eq!((a.stage, a.undelivered.is_none()), (Stage::Handed, true));
+        assert_eq!(host.0.lock().unwrap().last().unwrap().1, None);
+        // and it holds up nothing behind it: the next one is the one tried
+        put("b");
+        let outbox = store.saved.lock().unwrap().outbox.clone();
+        assert_eq!(outbox.iter().find(|o| o.undelivered.is_none() && !matches!(o.stage, Stage::Left | Stage::Handed)).map(|o| o.id.as_str()), Some("b"));
+        // let in: it leaves the list, quietly
+        settle(&store, &host, &takes, "a", Outcome::Answered { reply: Reply { pending: Vec::new(), ..handed.clone() } });
+        assert!(kept("a").is_none());
+        // turned away at his computer: not delivered, with why, for him to send again
+        put("c");
+        settle(&store, &host, &takes, "c", Outcome::Answered { reply: handed.clone() });
+        let missed = vec![Missed { agent: "x1".into(), why: NotReachable::TurnedAway }];
+        settle(&store, &host, &takes, "c", Outcome::Answered { reply: Reply { say: "shop one did not get it.".into(), done: false, pending: Vec::new(), undelivered: Some(Box::new(Undelivered::Missed { missed: missed.clone() })), ..Reply::default() } });
+        let c = kept("c").expect("kept as not delivered");
+        assert_eq!(c.undelivered, Some(NotDelivered::Agents { why: Undelivered::Missed { missed } }));
+        assert_eq!(host.0.lock().unwrap().last().unwrap().1.as_deref(), Some("Not delivered: “words of c”."));
+        assert_eq!(not_delivered_why(&c, &|_| "shop one".to_string()), "It was held on your computer and not let through to shop one.");
+        assert!(c.undelivered.as_ref().unwrap().answered(), "sent again under a new id");
+        // asked after again when its answer may have been missed, the asking never moves it to another stage
+        assert_eq!(after_failure(Retry::Soon, Stage::Handed), AfterFailure::AskAfter(ASK_AFTER_LEFT));
+        // said on a call and answered at once: kept the same way
+        let out = Outgoing::of("said on a call".into());
+        assert!(!keep_answered(&store, &host, &takes, out.clone(), &handed), "handed over is not not delivered");
+        assert_eq!(kept(&out.id).map(|o| o.stage), Some(Stage::Handed));
     }
 
     #[test]

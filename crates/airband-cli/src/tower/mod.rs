@@ -27,7 +27,8 @@
 //! - `place`: whether an agent is in the right team
 //! - `route`: who a reply is for, and the controls the tower answers itself (`understand` also reads his answer
 //!   to "Who is that for?")
-//! - `deliver`: getting his words to an agent
+//! - `deliver`: getting his words to an agent; `handed`: what a tool that took them says later of them (held at
+//!   his computer, let in, turned away)
 //! - `edges`: what the tower reaches outside itself through (the model, processes, folders, the ways to an
 //!   agent), each a trait
 //! - `launch` and `held`: starting a new agent, and the ones the tower runs itself
@@ -50,6 +51,7 @@ mod commands;
 mod deliver;
 mod edges;
 mod entries;
+mod handed;
 mod held;
 mod http;
 mod intake;
@@ -201,6 +203,9 @@ pub(crate) struct App {
     /// The addresses besides 127.0.0.1 the tower is listening on now: what a radio is told it can reach
     /// directly, so it is never told of one that is not served.
     listening: Mutex<Vec<std::net::Ipv4Addr>>,
+    /// The sockets of its own on which sessions say what came of the messages they took
+    /// ([`edges::replies::Replies`]).
+    replies: edges::replies::Replies,
 }
 
 impl App {

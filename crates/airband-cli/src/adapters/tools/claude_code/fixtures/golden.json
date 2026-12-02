@@ -792,7 +792,8 @@
             "deliver": {
               "kind": "socket",
               "path": "/tmp/cc/77.sock",
-              "token": "tok-77"
+              "token": "tok-77",
+              "replies": "/tmp/cc"
             },
             "meta": {
               "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"
@@ -821,7 +822,8 @@
           "deliver": {
             "kind": "socket",
             "path": "/tmp/cc/77.sock",
-            "token": "tok-77"
+            "token": "tok-77",
+            "replies": "/tmp/cc"
           },
           "meta": {
             "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"

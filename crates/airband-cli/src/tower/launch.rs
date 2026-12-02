@@ -211,11 +211,13 @@ pub(super) fn starter(app: &App, idea: &Idea, chosen: Option<&LauncherId>) -> Re
 }
 
 /// Start a new agent in `place`. `Ok` once it has started, with what to tell him; `Err` with why nothing started.
+#[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 pub(super) async fn launch(app: &Arc<App>, place: &Place, idea: &Idea) -> Result<Reply, Reply> {
     launch_by(app, place, idea, None).await
 }
 
 /// The same, by the launcher he chose when asked which.
+#[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>) -> Result<Reply, Reply> {
     let task = idea.task.as_str();
     let say = |s: String| reply(s, false);

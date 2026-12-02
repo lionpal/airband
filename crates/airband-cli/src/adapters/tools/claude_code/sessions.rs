@@ -107,7 +107,7 @@ pub(super) fn open_in(claude: &std::path::Path, running: &dyn Fn(u32, &str) -> b
                 name: None,
                 title: named_by_him(v),
                 pid: Some(pid),
-                deliver: Some(Deliver::Socket { path: socket, token }),
+                deliver: Some(super::inbox(socket, token)),
                 meta: transcript.map(|t| serde_json::Map::from_iter([("transcript".to_string(), Value::String(t))])).unwrap_or_default(),
                 id,
             },

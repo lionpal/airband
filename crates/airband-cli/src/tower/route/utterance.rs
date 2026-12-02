@@ -103,7 +103,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     // tell that the message it is still showing as on its way has arrived, and swap one for the other without a gap.
     let message_id = app.read().his_line_id(&said.id);
     let reached = send(app, &to, wordless, said.re.as_deref(), &message_id, &said.id).await;
-    kept(app, radio, &to, message_id, reached, shown, shown_files)
+    kept(app, radio, &to, &said.id, message_id, reached, shown, shown_files)
 }
 
 /// An answer to a request for permission goes back to the harness that asked, not to the agent as a message. The
@@ -203,6 +203,7 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
 /// Who his words are for: the agents he picked on his screen or tagged, the answer to "Who is that for?" asked
 /// just now, whoever he last heard for a control, or whoever a model reads them as for. `Err` with what to answer
 /// when that settles it some other way (another computer, a new agent, a question back).
+#[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance, control: Option<Control>, files: String, projects: &[Place]) -> Result<Addressed, Reply> {
     let (parsed, mut named, roster, names, pending, held) = {
         app.reap();
@@ -347,7 +348,7 @@ async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Option<&str>, 
     let rest = if wordless { WORDLESS } else { to.rest.as_str() };
     let content = format!("From {name}, on his phone.{many}\n\n{rest}{files}", name = app.cfg().name);
     let answering = answering(app, re);
-    let (mut sent, mut failed, mut queued) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut sent, mut failed, mut queued, mut saying) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for t in &to.targets {
         let about = answering(&t.agent.id);
         let content = if about.is_empty() { content.clone() } else { content.replacen("\n\n", &format!("\n\n{about}"), 1) };
@@ -372,7 +373,7 @@ async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Option<&str>, 
                 };
                 if busy {
                     queued.push(t.agent.id.clone());
-                    Ok(())
+                    Ok(Took::Has)
                 } else {
                     deliver(app, &Deliver::Held, &t.agent.id, &words, &ids).await.map_err(|e| (NotReachable::Failed, e))
                 }
@@ -384,27 +385,30 @@ async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Option<&str>, 
             Some(how) => deliver(app, how, &t.agent.id, &content, &ids).await.map_err(|e| (NotReachable::Failed, e)),
             None => Err((NotReachable::NoWayIn, NO_WAY_IN.to_string())),
         };
-        app.store.delivery(message_id, Some(uid), &t.callsign.text(), &outcome.clone().map_err(|(_, e)| e));
+        app.store.delivery(message_id, Some(uid), &t.callsign.text(), &outcome.clone().map(|_| ()).map_err(|(_, e)| e));
         match outcome {
-            Ok(()) => sent.push(t.clone()),
+            Ok(Took::Has) => sent.push(t.clone()),
+            Ok(Took::Saying(receipt)) => saying.push((t.clone(), receipt)),
             Err((why, e)) => {
                 log(format!("could not reach agent {}: {e}", crate::tower::short_id(&t.agent.id)));
                 failed.push((t.clone(), why));
             }
         }
     }
-    Reached { sent, failed, queued }
+    Reached { sent, failed, queued, saying }
 }
 
 /// What the log and the delivery record say of an agent with no way in.
 const NO_WAY_IN: &str = "it was started in a way that gives airband nowhere to send it messages";
 
-/// What came of sending his words: the agents they reached, those they did not with why, and the ids of the
-/// ones that took them to wait until they stop (among `sent`).
+/// What came of sending his words: the agents they reached, those they did not with why, the ids of the
+/// ones that took them to wait until they stop (among `sent`), and the ones whose tool took them and has yet to
+/// say whether it lets them in, with the id each went under.
 struct Reached {
     sent: Vec<Session>,
     failed: Vec<(Session, NotReachable)>,
     queued: Vec<String>,
+    saying: Vec<(Session, String)>,
 }
 
 /// An answer to a question the agent has since spoken past (or he has since said other things to it) would reach
@@ -424,8 +428,23 @@ fn answering(app: &App, re: Option<&str>) -> impl Fn(&str) -> String {
 
 /// What reached its agents is kept in the chat as his, they are no longer waiting on him, and he is told who it
 /// reached.
-fn kept(app: &App, radio: &str, to: &Addressed, message_id: String, Reached { sent, failed, queued }: Reached, shown: Option<String>, shown_files: Vec<airband_core::radio::Picture>) -> Reply {
+#[expect(clippy::too_many_arguments, reason = "who it was for, what he said, and what came of sending it, kept together")]
+fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, Reached { mut sent, mut failed, queued, saying }: Reached, shown: Option<String>, shown_files: Vec<airband_core::radio::Picture>) -> Reply {
     let mut inner = app.change();
+    // a tool that has already said what came of its message has settled it; the others are waited on, and his
+    // line shows as held while one holds it
+    let (mut pending, mut held_there) = (Vec::new(), false);
+    for (t, receipt) in saying {
+        match inner.stands(&receipt, said) {
+            handed::Stands::Has => sent.push(t),
+            handed::Stands::TurnedAway => failed.push((t, NotReachable::TurnedAway)),
+            handed::Stands::Pending { held } => {
+                held_there |= held;
+                pending.push(t.agent.id.clone());
+                sent.push(t);
+            }
+        }
+    }
     let ended = inner.ended.len();
     for t in &sent {
         let id = t.agent.id.clone();
@@ -443,9 +462,9 @@ fn kept(app: &App, radio: &str, to: &Addressed, message_id: String, Reached { se
         // a quick message shows as the button he tapped; the whole instruction is still what was sent and kept
         // what he sees of his own message is his words, without the list of file paths that the agent got
         let entry = Entry::his(message_id, &sent, to.rest.clone());
-        inner.record(Entry { short: shown.or(entry.short.clone()), pictures: shown_files, held: (!queued.is_empty()).then_some(Held::Queued), ..entry });
+        let held = if !queued.is_empty() { Some(Held::Queued) } else { held_there.then_some(Held::There) };
+        inner.record(Entry { short: shown.or(entry.short.clone()), pictures: shown_files, held, ..entry });
     }
-    drop(inner);
     let sent_names: Vec<String> = sent.iter().map(|s| s.callsign.text()).collect();
     let failed_names: Vec<String> = failed.iter().map(|(s, _)| s.callsign.text()).collect();
     // what came of it, by ids: the one line that says whether it was delivered
@@ -463,7 +482,9 @@ fn kept(app: &App, radio: &str, to: &Addressed, message_id: String, Reached { se
     // the ones it did not reach, each with why: the radio keeps his words for them
     let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.clone(), why: *why }).collect() }));
     // it reached everyone it was for: the words only confirm that
-    Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, ..reply }
+    let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, ..reply };
+    inner.due(said, radio, &reply);
+    reply
 }
 
 /// Agents his words did not reach, for the log: each by the start of its id, with why by kind.
@@ -614,7 +635,7 @@ mod tests {
     fn an_agent_with_a_way_in_reaches_and_one_without_can_be_taken_over_only_where_a_launcher_carries_its_tool() {
         let app = crate::tower::http::tests::app("reach");
         let mut inner = app.change();
-        let open = airband_core::agent::Agent { cwd: Some("/x/shop".into()), pid: Some(std::process::id()), deliver: Some(Deliver::Socket { path: "/tmp/x.sock".into(), token: None }), ..crate::adapters::agent_with("a", "test") };
+        let open = airband_core::agent::Agent { cwd: Some("/x/shop".into()), pid: Some(std::process::id()), deliver: Some(Deliver::Socket { path: "/tmp/x.sock".into(), token: None, replies: None }), ..crate::adapters::agent_with("a", "test") };
         let shut = airband_core::agent::Agent { cwd: Some("/x/shop".into()), pid: Some(std::process::id()), ..crate::adapters::agent_with("b", "test") };
         let no_pid = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("c", "test") };
         for a in [&open, &shut, &no_pid] {

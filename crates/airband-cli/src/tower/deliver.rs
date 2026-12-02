@@ -2,6 +2,7 @@
 //! the name the rest of the tower calls them by.
 use super::*;
 use edges::deliver::Deliverer;
+pub(super) use edges::deliver::Took;
 
 /// A new id for one delivery, in the form a tool's own records keep ids in.
 pub(super) fn receipt() -> String {
@@ -9,7 +10,7 @@ pub(super) fn receipt() -> String {
 }
 
 /// Get `content` to this agent by `how`. `lines` are the chat lines these words are.
-pub(super) async fn deliver(app: &Arc<App>, how: &Deliver, agent_id: &str, content: &str, lines: &[String]) -> Result<(), String> {
+pub(super) async fn deliver(app: &Arc<App>, how: &Deliver, agent_id: &str, content: &str, lines: &[String]) -> Result<Took, String> {
     match &app.deliverer {
         Some(stand_in) => stand_in.deliver(how, agent_id, content, lines).await,
         None => edges::deliver::AgentWays(app.clone()).deliver(how, agent_id, content, lines).await,

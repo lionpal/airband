@@ -136,9 +136,9 @@ mod tests {
             format!("{:?}", crate::pairing::Pairing::Relay { relay: "https://r".into(), secret: "sk-live-1".into() }),
             format!("{:?}", crate::pairing::Pairing::Direct { url: "http://h".into(), token: "sk-live-1".into() }),
             format!("{:?}", crate::pairing::Pairing::Near { at: vec!["http://h".into()], secret: "sk-live-1".into() }),
-            format!("{:?}", Deliver::Socket { path: "/s".into(), token: Some("sk-live-1".into()) }),
+            format!("{:?}", Deliver::Socket { path: "/s".into(), token: Some("sk-live-1".into()), replies: None }),
             format!("{:?}", SocketLine::Auth { token: "sk-live-1".into() }),
-            format!("{:?}", SocketLine::User { uuid: "u".into(), message: SocketTurn { role: SocketRole::User, content: "sk-live-2 ship it".into() } }),
+            format!("{:?}", SocketLine::User { uuid: "u".into(), message: SocketTurn { role: SocketRole::User, content: "sk-live-2 ship it".into() }, back: None }),
         ];
         for line in &shown {
             assert!(!line.contains("sk-live"), "{line}");

@@ -85,6 +85,11 @@ pub enum Deliver {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token: Option<String>,
+        /// The folder in which a socket of the sender's own has to be for the session to say what came of each
+        /// message ([`SocketNews`]): held for him to let in at his computer, let in, or turned away. Each
+        /// message names that socket ([`SocketBack`]). With none, the session says nothing back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replies: Option<String>,
     },
     /// Run a command with the message on its standard input. `AIRBAND_AGENT_ID` is set in its environment.
     Command { argv: Vec<String> },
@@ -102,7 +107,7 @@ pub enum Deliver {
 impl std::fmt::Debug for Deliver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Deliver::Socket { path, token } => f.debug_struct("Socket").field("path", path).field("token", &token.as_deref().map(crate::redact::Shown)).finish(),
+            Deliver::Socket { path, token, replies } => f.debug_struct("Socket").field("path", path).field("token", &token.as_deref().map(crate::redact::Shown)).field("replies", replies).finish(),
             Deliver::Command { argv } => f.debug_struct("Command").field("argv", argv).finish(),
             Deliver::Held => f.write_str("Held"),
             Deliver::Keys { terminal, pane } => f.debug_struct("Keys").field("terminal", terminal).field("pane", pane).finish(),
@@ -320,17 +325,42 @@ pub enum SocketLine {
     /// Shown first, when the socket asks for a token.
     Auth { token: String },
     /// His words, as a turn; `uuid` is the id the session writes on its record of it, which marks it read.
-    User { uuid: String, message: SocketTurn },
+    /// `back`, when the session can say what came of it, is where to and under which id.
+    User {
+        uuid: String,
+        message: SocketTurn,
+        #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+        back: Option<SocketBack>,
+    },
 }
 
 impl std::fmt::Debug for SocketLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SocketLine::Auth { token } => f.debug_struct("Auth").field("token", &crate::redact::Shown(token)).finish(),
-            SocketLine::User { uuid, message } => f.debug_struct("User").field("uuid", uuid).field("role", &message.role).field("characters", &message.content.chars().count()).finish(),
+            SocketLine::User { uuid, message, back } => f.debug_struct("User").field("uuid", uuid).field("role", &message.role).field("characters", &message.content.chars().count()).field("back", back).finish(),
         }
     }
 }
+
+/// Where a session that took a message through its socket says what came of it ([`SocketNews`]), and the id it
+/// says it under. Nothing here says what the sender may do in the session: no permission is claimed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocketBack {
+    /// The sender's own socket, as an address: `uds:` and its path.
+    pub from: String,
+    /// The message's id, which every word about it comes back under.
+    pub msg_id: String,
+    /// The version of these fields.
+    #[serde(rename = "msgV")]
+    pub msg_v: u32,
+}
+
+/// The address scheme of a socket on this machine.
+const LOCAL_SCHEME: &str = "uds:";
+
+/// The version of [`SocketBack`] this build writes.
+const BACK_VERSION: u32 = 1;
 
 /// A turn on a [`SocketLine::User`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,11 +377,115 @@ pub enum SocketRole {
 }
 
 impl SocketLine {
-    /// The lines to write for `words`, under the id `uuid`, with the token first when there is one.
-    pub fn lines(token: Option<&str>, uuid: &str, words: &str) -> String {
+    /// The lines to write for `words`, under the id `uuid`, with the token first when there is one. With
+    /// `answer_to` (a socket of the sender's own), the session is asked to say there what came of them, under
+    /// the same id.
+    pub fn lines(token: Option<&str>, uuid: &str, words: &str, answer_to: Option<&str>) -> String {
         let auth = token.map(|t| SocketLine::Auth { token: t.to_string() });
-        let user = SocketLine::User { uuid: uuid.to_string(), message: SocketTurn { role: SocketRole::User, content: words.to_string() } };
+        let back = answer_to.map(|path| SocketBack { from: format!("{LOCAL_SCHEME}{path}"), msg_id: uuid.to_string(), msg_v: BACK_VERSION });
+        let user = SocketLine::User { uuid: uuid.to_string(), message: SocketTurn { role: SocketRole::User, content: words.to_string() }, back };
         auth.into_iter().chain([user]).map(|l| serde_json::to_string(&l).unwrap_or_default() + "\n").collect()
+    }
+    /// The address a session's socket at `path` says it is, on what it sends back.
+    pub fn address(path: &str) -> String {
+        format!("{LOCAL_SCHEME}{path}")
+    }
+}
+
+/// What a session sends back to the socket a message named ([`SocketBack`]), one JSON object to a line. A
+/// line of another kind is refused, never skipped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SocketNews {
+    Control(SocketControl),
+}
+
+/// A [`SocketNews::Control`], by what it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum SocketControl {
+    /// What came of messages sent to it.
+    PeerMessageStatus(MessageStatus),
+}
+
+/// What came of one message (`orig_msg_id`), or of several the session's inbox dropped at once
+/// (`dropped_msg_ids`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageStatus {
+    pub status: Status,
+    /// Said with `status` [`Status::Expired`] when the session in fact refused the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_detail: Option<StatusDetail>,
+    /// The address of the session that says it ([`SocketLine::address`]).
+    pub from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orig_msg_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_msg_ids: Vec<String>,
+}
+
+/// Where a message stands with the session it was sent to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Held at his computer until he lets it in there.
+    Held,
+    /// He said no to it at his computer.
+    Denied,
+    /// Nobody let it in in time.
+    Expired,
+    /// It was held, and has been let in.
+    Delivered,
+    /// The session takes no messages from outside.
+    Refused,
+    /// The session's inbox dropped it.
+    Dropped,
+}
+
+/// More about a [`Status`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusDetail {
+    Refused,
+}
+
+/// What a [`MessageStatus`] means for the messages it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Came {
+    /// It waits at his computer for him to let it in.
+    Held,
+    /// The session has it.
+    Delivered,
+    /// The session will never have it, and why.
+    TurnedAway(TurnedAway),
+}
+
+/// Why a session will never have a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnedAway {
+    Denied,
+    Expired,
+    Refused,
+    Dropped,
+}
+
+impl MessageStatus {
+    /// What it means.
+    pub fn came(&self) -> Came {
+        match (self.status, self.status_detail) {
+            (Status::Held, _) => Came::Held,
+            (Status::Delivered, _) => Came::Delivered,
+            (Status::Denied, _) => Came::TurnedAway(TurnedAway::Denied),
+            (Status::Expired, Some(StatusDetail::Refused)) | (Status::Refused, _) => Came::TurnedAway(TurnedAway::Refused),
+            (Status::Expired, None) => Came::TurnedAway(TurnedAway::Expired),
+            (Status::Dropped, _) => Came::TurnedAway(TurnedAway::Dropped),
+        }
+    }
+    /// The ids of the messages it is about.
+    pub fn ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.orig_msg_id.iter().cloned().collect();
+        ids.extend(self.dropped_msg_ids.iter().filter(|id| !ids.contains(id)).cloned().collect::<Vec<_>>());
+        ids
     }
 }
 
@@ -361,10 +495,53 @@ mod socket_tests {
 
     #[test]
     fn a_socket_turn_is_written_as_its_lines_say() {
-        let text = SocketLine::lines(Some("t"), "u1", "hi");
+        let text = SocketLine::lines(Some("t"), "u1", "hi", None);
         let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(lines[0], serde_json::from_str::<serde_json::Value>(r#"{"type":"auth","token":"t"}"#).unwrap());
         assert_eq!(lines[1], serde_json::from_str::<serde_json::Value>(r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"hi"}}"#).unwrap());
-        assert_eq!(SocketLine::lines(None, "u1", "hi").lines().count(), 1);
+        assert_eq!(SocketLine::lines(None, "u1", "hi", None).lines().count(), 1);
+    }
+
+    #[test]
+    fn a_turn_that_asks_to_hear_back_names_the_senders_socket_and_its_id_and_claims_no_mode() {
+        let text = SocketLine::lines(None, "6f1c2b9e-0000-4000-8000-000000000001", "hi", Some("/tmp/cc-socks/airband.sock"));
+        let line: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(
+            line,
+            serde_json::from_str::<serde_json::Value>(r#"{"type":"user","uuid":"6f1c2b9e-0000-4000-8000-000000000001","message":{"role":"user","content":"hi"},"from":"uds:/tmp/cc-socks/airband.sock","msg_id":"6f1c2b9e-0000-4000-8000-000000000001","msgV":1}"#).unwrap()
+        );
+        // the sender's permission mode is never put on it: the session decides what to do with a message that says none
+        assert!(line.get("from_mode").is_none() && line.get("fromMode").is_none());
+    }
+
+    #[test]
+    fn what_a_session_says_back_is_read_by_its_fields_and_anything_else_is_refused() {
+        // as Claude Code 2.1.331 wrote them to a socket of ours, the sentence it gives with each left as it is
+        let read = |s: &str| match serde_json::from_str::<SocketNews>(s).unwrap() {
+            SocketNews::Control(SocketControl::PeerMessageStatus(m)) => m,
+        };
+        let held = read(r#"{"type":"control","action":"peer_message_status","status":"held","reason":"Your message is held for the recipient user's approval before it reaches their Claude session (permission-mode parity).","from":"uds:/tmp/cc-socks/82299.sock","orig_msg_id":"9b1266a4-49a0-46d0-b599-7b4dfb8b2869","msgV":1,"msg_id":"cd3ad284-d959-4ed9-a2ac-448147d58e67"}"#);
+        assert_eq!((held.came(), held.ids(), held.from.as_str()), (Came::Held, vec!["9b1266a4-49a0-46d0-b599-7b4dfb8b2869".to_string()], "uds:/tmp/cc-socks/82299.sock"));
+        let let_in = read(r#"{"type":"control","action":"peer_message_status","status":"delivered","reason":"…","from":"uds:/s","orig_msg_id":"a","msgV":1,"msg_id":"b"}"#);
+        assert_eq!(let_in.came(), Came::Delivered);
+        for (status, detail, came) in [
+            ("denied", "", TurnedAway::Denied),
+            ("expired", "", TurnedAway::Expired),
+            ("expired", r#","status_detail":"refused""#, TurnedAway::Refused),
+            ("refused", "", TurnedAway::Refused),
+            ("dropped", r#","drop_reason":"queue-full","dropped_msg_ids":["a","c"]"#, TurnedAway::Dropped),
+        ] {
+            let m = read(&format!(r#"{{"type":"control","action":"peer_message_status","status":"{status}"{detail},"from":"uds:/s","orig_msg_id":"a"}}"#));
+            assert_eq!(m.came(), Came::TurnedAway(came), "{status}");
+        }
+        let dropped = read(r#"{"type":"control","action":"peer_message_status","status":"dropped","from":"uds:/s","dropped_msg_ids":["a","c"]}"#);
+        assert_eq!(dropped.ids(), ["a", "c"]);
+        for odd in [
+            r#"{"type":"control","action":"peer_message_status","status":"lost","from":"uds:/s","orig_msg_id":"a"}"#,
+            r#"{"type":"control","action":"peer_idle_notice","orig_msg_id":"a"}"#,
+            r#"{"type":"user","message":{"role":"user","content":"hi"}}"#,
+        ] {
+            assert!(serde_json::from_str::<SocketNews>(odd).is_err(), "{odd}");
+        }
     }
 }

@@ -290,7 +290,8 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
     };
     let mut shown: Vec<(Outgoing, Vec<String>)> = Vec::new();
     let waiting = state.computers.iter().flat_map(|s| s.radio.unsent().into_iter().chain(s.landing.iter().filter(|(_, at)| at.elapsed() < super::LANDING).map(|(o, _)| o.clone())));
-    for o in waiting.filter(|o| (o.undelivered.is_some() || !in_chat(&o.id)) && here(o)) {
+    // one handed over is in the chat already, as his line, and shown there as held or not
+    for o in waiting.filter(|o| (o.undelivered.is_some() || (!in_chat(&o.id) && o.stage != crate::Stage::Handed)) && here(o)) {
         let why = o.undelivered.is_some().then(|| crate::outbox::not_delivered_why(&o, &named));
         match shown.iter_mut().find(|(have, _)| have.id == o.id) {
             // the copy not delivered is the one he has to act on, and every such copy says why

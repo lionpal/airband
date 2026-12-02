@@ -324,6 +324,11 @@ pub enum Stage {
     Taken,
     /// The relay is keeping it for his computer, which is away or still catching up.
     Left,
+    /// His computer handed it over, and the tool of an agent it went to has yet to say whether it lets it in: it
+    /// may hold it at his computer for him to let in there, or turn it away ([`airband_core::radio::Reply::pending`]).
+    /// It holds up nothing behind it, and is never sent again: it leaves the list when his computer says every
+    /// one has it, or is not delivered if one turned it away.
+    Handed,
 }
 
 impl Outgoing {

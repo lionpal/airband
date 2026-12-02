@@ -1,4 +1,4 @@
-//! `airband.radio/7` ([`SCHEMA`]): what goes between the tower and a radio (the app on the phone, in the car, on a desk).
+//! `airband.radio/8` ([`SCHEMA`]): what goes between the tower and a radio (the app on the phone, in the car, on a desk).
 //!
 //! The radio asks; the tower answers. All under `/v1/radio/`; every route, with the types it takes and gives,
 //! is one [`wire::Endpoint`] in [`wire::at`]. Sent straight to the tower with
@@ -29,7 +29,7 @@ pub mod wire;
 pub use asks::*;
 pub use feed::*;
 
-pub const SCHEMA: &str = "airband.radio/7";
+pub const SCHEMA: &str = "airband.radio/8";
 
 /// Where every request of a radio's goes on the tower. A radio's token opens these and nothing else.
 pub const PATH: &str = "/v1/radio/";
@@ -308,6 +308,11 @@ pub struct Reply {
     /// It answered a request for leave that had ended already: nothing was allowed or refused, and `say` says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub request_over: bool,
+    /// Agents whose tool took his words and has yet to say whether it lets them in: it may hold them at his
+    /// computer for him to let in there, or turn them away. By id. The radio keeps the message until the tower
+    /// answers the same utterance again with none of these left: then each is among `undelivered` or got it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<String>,
 }
 
 /// Why words of his for agents were not delivered.
@@ -341,6 +346,12 @@ pub enum NotReachable {
     Gone,
     /// There is a way in, and handing them over that way failed.
     Failed,
+    /// Its tool took them and then turned them away: held at his computer and not let in there (he said no, or
+    /// nobody did in time), or refused or dropped by the session.
+    TurnedAway,
+    /// Its tool took them and was to say whether it let them in, and the tower restarted before it said: it is
+    /// not known whether the agent has them.
+    Untold,
 }
 
 /// Whether his words can reach an agent, as its computer knows it now.

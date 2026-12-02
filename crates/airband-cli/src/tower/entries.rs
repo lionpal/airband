@@ -104,6 +104,10 @@ pub(super) enum Held {
     Queued,
     /// His words, taken back before they went.
     Cancelled,
+    /// His words, held at his computer by the agent's tool until he lets them in there.
+    There,
+    /// His words, turned away by the tool of every agent they went to.
+    TurnedAway,
 }
 impl Entry {
     /// Something this agent said that was worth his attention (not a passing note).
@@ -180,10 +184,12 @@ impl Inner {
     pub(super) fn item(&self, e: &Entry) -> Item {
         Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone() }
     }
-    /// The agent has taken in what was delivered under `receipt`: the lines that delivery carried are marked read.
+    /// The agent has taken in what was delivered under `receipt`: the lines that delivery carried are marked read,
+    /// and a tool that had yet to say whether it lets it in has.
     pub(super) fn took(&mut self, receipt: &str, at: u64) {
+        self.came(receipt, airband_core::agent::Came::Delivered);
         for line in self.receipts.remove(receipt).unwrap_or_default() {
-            if let Some(e) = self.log.iter_mut().find(|e| e.id == line && e.seen.is_none() && e.held != Some(Held::Cancelled)) {
+            if let Some(e) = self.log.iter_mut().find(|e| e.id == line && e.seen.is_none() && !matches!(e.held, Some(Held::Cancelled | Held::TurnedAway))) {
                 e.seen = Some(at);
                 self.touch(&line);
             }
@@ -321,7 +327,8 @@ impl Inner {
             own_session: e.own_session,
             seen: e.seen,
             queued: e.held == Some(Held::Queued),
-            cancelled: e.held == Some(Held::Cancelled),
+            cancelled: matches!(e.held, Some(Held::Cancelled | Held::TurnedAway)),
+            held_there: e.held == Some(Held::There),
             // a question put through the same door is an ordinary question to him: any answer will do
             // only while the harness is still waiting on it
             permission: e.leave.is_some() && e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.decided.is_none())),

@@ -196,6 +196,11 @@ struct Mine: View {
                 }
                 .buttonStyle(.plain).accessibilityLabel("Waiting its turn. Take it back.")
             }
+            if m.heldThere {
+                // the agent's tool holds it on his computer until he lets it in there
+                Text("waiting on your computer").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
+                    .frame(minHeight: 28)
+            }
             // One upright picture (a screenshot) stands to the left of his words, so it costs no height of its
             // own. Anything else he attached sits over his words, its left edge on theirs.
             let beside = m.pictures.count == 1 && m.pictures[0].height > m.pictures[0].width
@@ -212,7 +217,7 @@ struct Mine: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 9)
             .background(Palette.ink, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
-            .opacity(m.queued ? 0.6 : 1)
+            .opacity(m.queued || m.heldThere ? 0.6 : 1)
             .contentShape(Rectangle())
             // hold it: copy it, or send the same words to someone else
             .contextMenu {
@@ -233,7 +238,7 @@ struct Mine: View {
             }
             // has it got there, and has the agent read it: one tick when it is delivered, two and the time once
             // the agent has taken it in (an agent busy with something else may not for a long while)
-            if latest, !m.queued, !m.to.isEmpty {
+            if latest, !m.queued, !m.heldThere, !m.to.isEmpty {
                 HStack(spacing: 4) {
                     Image(systemName: m.seen > 0 ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
                     Text(m.seen > 0 ? "read " + Date(ms: m.seen).formatted(date: .omitted, time: .shortened) : "delivered")

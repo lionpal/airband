@@ -228,9 +228,13 @@ pub struct Message {
     /// known. An agent in the middle of something may not read a message for a long while after it is delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
-    /// He took it back before it was delivered. A radio stops showing it.
+    /// It did not go: he took it back before it was delivered, or the tool of every agent it was for turned it
+    /// away. A radio stops showing it (one turned away is kept in its outbox as not delivered).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancelled: bool,
+    /// Something he said that the agent's tool holds at his computer until he lets it in there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held_there: bool,
     /// This is a request for permission to do one thing, and its answer lets that thing happen on his computer.
     /// The only answers are the two given (allow, deny) or his own words, which refuse it and are passed on as
     /// the reason. A client must not offer a "do what you think best" answer on it.

@@ -3,6 +3,7 @@
 //! model, the processes and the folders also have a stand-in in tests. The ways to an agent are tried against
 //! real sockets and commands in the end-to-end suites.
 pub(super) mod deliver;
+pub(super) mod replies;
 pub(super) mod folders;
 pub(super) mod models;
 pub(super) mod procs;

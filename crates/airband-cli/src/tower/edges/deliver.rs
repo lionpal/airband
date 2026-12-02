@@ -2,14 +2,25 @@
 //! airband-core). A new way to reach an agent is a new variant there and a new arm here. Each arm writes what
 //! its variant is defined to take: `Socket` its typed lines (`SocketLine`), `Command` the words on standard
 //! input, and so on. A tool that takes his words in a way of its own that is none of these goes through its
-//! adapter (`Deliver::Harness`).
+//! adapter (`Deliver::Harness`). A socket whose session says what came of each message is given one of the
+//! tower's own to say it on (`replies`).
 use super::super::*;
 use super::Boxed;
 
 pub(in crate::tower) trait Deliverer: Sync {
     /// Get `words` to this agent. `lines` are the chat lines they are: an agent whose tool writes down the id a
     /// delivery came under has them marked read when it takes them in.
-    fn deliver<'a>(&'a self, how: &'a Deliver, agent: &'a str, words: &'a str, lines: &'a [String]) -> Boxed<'a, Result<(), String>>;
+    fn deliver<'a>(&'a self, how: &'a Deliver, agent: &'a str, words: &'a str, lines: &'a [String]) -> Boxed<'a, Result<Took, String>>;
+}
+
+/// What a way to an agent says when it has taken his words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::tower) enum Took {
+    /// It has them.
+    Has,
+    /// Its tool has them under this id, and has yet to say whether it lets them in: it may hold them at his
+    /// computer until he lets them in there, or turn them away ([`crate::tower::handed`]).
+    Saying(String),
 }
 
 /// The real ways, from this tower.
@@ -19,7 +30,7 @@ pub(in crate::tower) struct AgentWays(pub(in crate::tower) Arc<App>);
 const TAKES_WITHIN: Duration = Duration::from_secs(30);
 
 impl Deliverer for AgentWays {
-    fn deliver<'a>(&'a self, how: &'a Deliver, agent: &'a str, words: &'a str, lines: &'a [String]) -> Boxed<'a, Result<(), String>> {
+    fn deliver<'a>(&'a self, how: &'a Deliver, agent: &'a str, words: &'a str, lines: &'a [String]) -> Boxed<'a, Result<Took, String>> {
         Box::pin(async move {
             let app = &self.0;
             if *how == Deliver::Held {
@@ -27,7 +38,7 @@ impl Deliverer for AgentWays {
                 // its own task: cut part way, by a timeout or by whoever asked going away, its holder would go
                 // on starting with nobody keeping track of it
                 let (app, agent, words, lines) = (app.clone(), agent.to_string(), words.to_string(), lines.to_vec());
-                return tokio::spawn(async move { held::tell(&app, &agent, &words, &lines).await }).await.map_err(|e| e.to_string())?;
+                return tokio::spawn(async move { held::tell(&app, &agent, &words, &lines).await }).await.map_err(|e| e.to_string())?.map(|()| Took::Has);
             }
             tokio::time::timeout(TAKES_WITHIN, other_way(app, how, agent, words, lines))
                 .await
@@ -36,15 +47,27 @@ impl Deliverer for AgentWays {
     }
 }
 
-async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, lines: &[String]) -> Result<(), String> {
+async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, lines: &[String]) -> Result<Took, String> {
     match how {
         Deliver::Held => Err("an agent the tower holds is told through its holder".into()),
-        Deliver::Socket { path, token } => {
+        Deliver::Socket { path, token, replies } => {
             // the session writes this id on its own record of the turn, which is how it is known read
             let receipt = receipt();
-            inbox_write(path, airband_core::agent::SocketLine::lines(token.as_deref(), &receipt, words).as_bytes()).await?;
-            app.change().receipts.insert(receipt, lines.to_vec());
-            Ok(())
+            // A session that says what came of each message is given a socket of the tower's own to say it on,
+            // and is listened to before anything is written: it can say at once that it holds the message.
+            let answer_to = match replies {
+                Some(folder) => Some(app.replies.open(app, folder).await?),
+                None => None,
+            };
+            if answer_to.is_some() {
+                app.change().hand(&receipt, agent, airband_core::agent::SocketLine::address(path), lines);
+            }
+            if let Err(e) = inbox_write(path, airband_core::agent::SocketLine::lines(token.as_deref(), &receipt, words, answer_to.as_deref()).as_bytes()).await {
+                app.change().unhand(&receipt);
+                return Err(e);
+            }
+            app.change().receipts.insert(receipt.clone(), lines.to_vec());
+            Ok(if answer_to.is_some() { Took::Saying(receipt) } else { Took::Has })
         }
         Deliver::Command { argv } => {
             let (program, args) = argv.split_first().ok_or("its delivery command is empty")?;
@@ -61,7 +84,7 @@ async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, line
             stdin.write_all(words.as_bytes()).await.map_err(|e| e.to_string())?;
             drop(stdin);
             let status = child.wait().await.map_err(|e| e.to_string())?;
-            if status.success() { Ok(()) } else { Err(format!("{program} exited with {status}")) }
+            if status.success() { Ok(Took::Has) } else { Err(format!("{program} exited with {status}")) }
         }
         Deliver::Keys { terminal, pane } => {
             let Some(row) = airband_core::catalog::terminal(terminal) else { return Err(format!("no terminal called \"{terminal}\" is known")) };
@@ -74,12 +97,12 @@ async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, line
                     return Err(format!("{} stopped with an error ({})", row.program, out.status));
                 }
             }
-            Ok(())
+            Ok(Took::Has)
         }
         // by the tool's own way into a session that is already open, which its adapter knows
         Deliver::Harness { name, session } => {
             let (name, session, words) = (name.clone(), session.clone(), words.to_string());
-            tokio::task::spawn_blocking(move || crate::adapters::deliver(&name, &session, &words)).await.map_err(|e| e.to_string())?
+            tokio::task::spawn_blocking(move || crate::adapters::deliver(&name, &session, &words)).await.map_err(|e| e.to_string())?.map(|()| Took::Has)
         }
     }
 }
@@ -91,10 +114,10 @@ pub(in crate::tower) struct FakeWays(pub(in crate::tower) std::sync::Mutex<Vec<(
 
 #[cfg(test)]
 impl Deliverer for FakeWays {
-    fn deliver<'a>(&'a self, _how: &'a Deliver, agent: &'a str, words: &'a str, _lines: &'a [String]) -> Boxed<'a, Result<(), String>> {
+    fn deliver<'a>(&'a self, _how: &'a Deliver, agent: &'a str, words: &'a str, _lines: &'a [String]) -> Boxed<'a, Result<Took, String>> {
         Box::pin(async move {
             self.0.lock().unwrap().push((agent.to_string(), words.to_string()));
-            Ok(())
+            Ok(Took::Has)
         })
     }
 }

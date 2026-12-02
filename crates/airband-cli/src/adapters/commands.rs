@@ -216,7 +216,7 @@ mod tests {
     fn what_runs_from_here_is_how_the_agent_is_reached() {
         assert_eq!(runs_by(Some(&Deliver::Held)), Runs::Here);
         assert_eq!(runs_by(Some(&Deliver::Keys { terminal: "t".into(), pane: "p".into() })), Runs::AtComputer, "typed after a line of who it is from");
-        assert_eq!(runs_by(Some(&Deliver::Socket { path: "/s".into(), token: None })), Runs::AtComputer);
+        assert_eq!(runs_by(Some(&Deliver::Socket { path: "/s".into(), token: None, replies: None })), Runs::AtComputer);
         assert_eq!(runs_by(Some(&Deliver::Harness { name: "t".into(), session: "s".into() })), Runs::AtComputer);
         assert_eq!(runs_by(None), Runs::AtComputer);
     }

@@ -1,6 +1,6 @@
 # Protocols
 
-Three versioned protocols: `airband.agent/1` (agents → tower), `airband.radio/7` (phone ↔ tower) and
+Three versioned protocols: `airband.agent/1` (agents → tower), `airband.radio/8` (phone ↔ tower) and
 `airband.relay/1` (how the second one travels sealed). The first two are plain JSON over HTTP with
 `Authorization: Bearer <token>` when sent to the tower's own port. The types are in `crates/airband-core`
 and are the source of truth; this page explains them.
@@ -97,7 +97,7 @@ answers only.
 A hook that runs with `AIRBAND_HELD_ID` set belongs to an agent the tower runs: `airband hook` reports it under
 that id with `deliver.kind` `held`.
 
-## `airband.radio/7`: radio ↔ tower
+## `airband.radio/8`: radio ↔ tower
 
 The radio always asks; the tower never calls the phone. All under `/v1/radio/`. Every route, with the types of
 its query, body and answer, is one `Endpoint` in `airband_core::radio::wire::at`, and both ends use those
@@ -140,18 +140,23 @@ ids of files sent with `POST attachment`. `others` are the agents on his screen 
 has, each `{ id, callsign, group, team, badge, said, ago }`. `to` is the agents he picked on his screen, by id;
 `act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are.
 
-A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over }`. `done` says that what he asked was done whole and
+A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over, pending }`. `done` says that what he asked was done whole and
 `say` only confirms it: a radio with a screen already shows his words in the chat, so it shows `say` only when
 `done` is not set. `say` is spoken back and `listen` asks for the
 microphone again. `ask` lists the agents his words could be for when the tower could not tell. `elsewhere` is the id of one
 of `others`: the radio sends his words to that computer. `question` is the id of something the tower asked
 him back ("Which project is that for?"); what he says next carries it as `answers`. `undelivered` says, by kind,
 that his words did not reach everyone they were for: `{ "why": "missed", "missed": [{ agent, why }] }` with `why`
-`no_way_in`, `gone` or `failed` for each agent that did not get them, or `{ "why": "nobody_running" }`,
+`no_way_in`, `gone`, `failed`, `turned_away` (its tool took them, then held them at his computer and they were
+not let in there, or it refused or dropped them) or `untold` (the tower restarted before that tool said) for each
+agent that did not get them, or `{ "why": "nobody_running" }`,
 `{ "why": "files" }`, `{ "why": "team_gone" }`. A radio keeps such words in the chat as not delivered until he
 sends them again (under a new id: an id the tower has answered is answered the same way again) or lets them go.
 `request_over` says his words answered a request for leave that had already ended: nothing was allowed or refused,
-and `say` tells him so.
+and `say` tells him so. `pending` lists, by id, agents whose tool took his words and has yet to say whether it lets
+them in (it may hold them at his computer until he lets them in there): the radio keeps the message, handed over
+and never sent again, until the tower answers the same utterance again (in `answers`, or asked again) with none
+left there.
 
 Chat mode and the rest:
 
@@ -196,7 +201,7 @@ A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, stat
 - `answers`: what came of things this radio said (see "What he says").
 
 A message is `{ seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended,
-read, own_session, queued, seen, cancelled, permission, pictures, agent, rev, links, open, not_read, note, news }`.
+read, own_session, queued, seen, cancelled, held_there, permission, pictures, agent, rev, links, open, not_read, note, news }`.
 
 - `agent` is the id of the agent that said it, the same as `id` in the roster; `from` is only what it is called
   now. A message with `his` set is something he said: through a radio, or typed to an agent at its own keyboard
@@ -218,7 +223,8 @@ read, own_session, queued, seen, cancelled, permission, pictures, agent, rev, li
   a radio sends is such a message, so a client says so and offers to take the agent over; after that his words
   reach it as his own. No `options` come with it.
 - `queued`: he said it to an agent the tower runs, which is busy; it waits until the agent stops. `seen` is
-  when the agent took it in. `cancelled`: he took it back.
+  when the agent took it in. `cancelled`: he took it back, or the tool of every agent it went to turned it away.
+  `held_there`: the agent's tool holds it at his computer until he lets it in there.
 - `links`: the web addresses that go with the message, each `{ address, host, kind, name, symbol, title }`: the
   ones in the agent's words, and what its tool said it made. `kind`, `name` ("Pull request") and `title` are
   there only when the tool that made the thing said so in its own records (a `made` event); what each kind is
@@ -328,7 +334,7 @@ HKDF-SHA256, the channel's name, the pull token that lets only the tower pull fr
 that lets only the radio send to it (`Keys::radio_token`), and one ChaCha20-Poly1305 key per direction (RFC
 8439, a random 96-bit nonce on each message). The relay stores the hash of each token.
 
-Inside each sealed request is `{ t, id, method, path, body, schema, presence }`: an `airband.radio/7` call with
+Inside each sealed request is `{ t, id, method, path, body, schema, presence }`: an `airband.radio/8` call with
 the time, a random id, and where the radio stands as it makes it (`presence`: on a call or not, showing the chat
 or not). The tower answers 409 to one more than two minutes off its clock, drops one it has answered
 before, answers 426 (`other_version`) to a `schema` it does not speak, and serves only `/v1/radio/`. The answer is

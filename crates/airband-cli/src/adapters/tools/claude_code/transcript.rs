@@ -214,7 +214,11 @@ pub(super) fn told_in(piece: &str) -> Vec<crate::adapters::Told> {
         .filter(|l| l.contains("\"human\"") || l.contains("\"peer\"") || l.contains("\"sdk\""))
         .filter_map(|line| {
             let entry: Value = serde_json::from_str(line).ok()?;
-            if entry["isSidechain"] == true || entry["isMeta"] == true {
+            // a message from outside that named an id of its own (one the tower sent asking to hear back) is
+            // recorded under that id, where it came from, and written as the tool's own note (`isMeta`): it is
+            // known by that id
+            let sent_as = [&entry["origin"], &entry["attachment"]["origin"]].into_iter().find(|o| o["kind"] == "peer").and_then(|o| o["msg_id"].as_str()).map(String::from);
+            if entry["isSidechain"] == true || (entry["isMeta"] == true && sent_as.is_none()) {
                 return None;
             }
             // pictures he pasted in with it
@@ -238,7 +242,8 @@ pub(super) fn told_in(piece: &str) -> Vec<crate::adapters::Told> {
                 return None;
             }
             let at = from["timestamp"].as_str().or(entry["timestamp"].as_str()).and_then(airband_core::clock::parse_rfc3339)?;
-            Some(crate::adapters::Told { id: id.to_string(), at, text, images: if his { images } else { Vec::new() }, his })
+            let id = if his { id.to_string() } else { sent_as.unwrap_or_else(|| id.to_string()) };
+            Some(crate::adapters::Told { id, at, text, images: if his { images } else { Vec::new() }, his })
         })
         .collect()
 }

@@ -131,8 +131,13 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
     }
     match app.store.begin_receipt(&u.id) {
         Receipt::Begun => {}
-        Receipt::Done(reply) => {
-            app.change().answering.remove(&u.id);
+        Receipt::Done(kept) => {
+            // as it stands now: a tool it went to may have said since what came of it
+            let reply = {
+                let mut inner = app.change();
+                inner.answering.remove(&u.id);
+                inner.answer_now(&u.id, kept)
+            };
             log(format!("utterance {} from {} by {via}: already answered, the same answer given again", u.id, radio_tag(&radio)));
             return Ok(Json(Outcome::Answered { reply }));
         }

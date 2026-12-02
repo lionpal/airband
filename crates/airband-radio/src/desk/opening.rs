@@ -101,6 +101,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         text: o.words.clone(),
         long: false,
         queued: false,
+        held_there: false,
         seen: 0,
         options: Vec::new(),
         recommended: None,

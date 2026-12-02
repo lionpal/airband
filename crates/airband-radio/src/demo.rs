@@ -145,7 +145,7 @@ impl Chat {
 
 /// A line with nothing in it but its words and whose it is.
 fn line(id: String, at: u64, text: String) -> Message {
-    Message { seq: 0, id, at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, queued: false, seen: None, cancelled: false, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
+    Message { seq: 0, id, at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, queued: false, seen: None, cancelled: false, held_there: false, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
 }
 
 impl DemoTower {
