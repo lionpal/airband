@@ -1224,7 +1224,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     grid.className = "grid";
     grid.append(...CREW.map((c) => tile(c[0], !busy.includes(c[0]))));
     $("cpvpic").replaceChildren(grid);
-    $("cpvline").textContent = "Waiting for your agents";
+    $("cpvline").textContent = "Agents working…";
     $("cpvbtn").innerHTML = '<span class="main">Talk</span>';
   };
   const press = async (el, mine) => { el.classList.add("tap"); await wait(220, mine); el.classList.remove("tap"); };
