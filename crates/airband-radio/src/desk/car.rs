@@ -412,7 +412,7 @@ fn voice(view: &DeskView) -> CarVoice {
     // longest first, each once: the car shows the longest that fits
     let titles = |long: Option<String>, short: &str| long.into_iter().filter(|t| !t.is_empty() && t != short).chain([short.to_string()]).collect::<Vec<String>>();
     let states = vec![
-        CarVoiceState { kind: CarVoiceKind::Ready, titles: titles(Some(with.as_ref().map_or_else(|| "Waiting for your agents".to_string(), |w| format!("Waiting for {w}"))), "Waiting"), symbol: "ellipsis".into(), badge: false, buttons: vec![talk.clone()] },
+        CarVoiceState { kind: CarVoiceKind::Ready, titles: titles(Some(with.as_ref().map_or_else(|| "Agents working\u{2026}".to_string(), |w| format!("{w} working\u{2026}"))), "Working\u{2026}"), symbol: "ellipsis".into(), badge: false, buttons: vec![talk.clone()] },
         CarVoiceState { kind: CarVoiceKind::Listening, titles: titles(with.as_ref().map(|w| format!("Listening, for {w}")), "Listening"), symbol: "mic.fill".into(), badge: false, buttons: vec![button(CarVoiceAction::Talk, "Send", "arrow.up"), button(CarVoiceAction::Cancel, "Cancel", "xmark")] },
         CarVoiceState { kind: CarVoiceKind::Sending, titles: vec!["Sending".into()], symbol: "arrow.up.circle.fill".into(), badge: false, buttons: Vec::new() },
         CarVoiceState { kind: CarVoiceKind::Speaking, titles: titles(with.as_ref().map(|w| format!("{w} is speaking")), "Speaking"), symbol: "speaker.wave.2.fill".into(), badge: with.is_some(), buttons: vec![talk, button(CarVoiceAction::Quiet, "Quiet", "speaker.slash.fill")] },
@@ -597,11 +597,11 @@ mod tests {
     fn the_voice_screen_names_the_agent_he_is_talking_with() {
         let car = car_view(&view(team().rooms, Some("shop two")), &[], &[], None, ROOM);
         assert_eq!(car.voice.with, "shop two");
-        assert_eq!(car.voice.states[0].titles, ["Waiting for shop two", "Waiting"]);
+        assert_eq!(car.voice.states[0].titles, ["shop two working\u{2026}", "Working\u{2026}"]);
         assert!(car.voice.states.iter().all(|s| s.buttons.len() <= 2));
         let car = car_view(&team(), &[], &[], None, ROOM);
         assert_eq!(car.voice.agent, None);
-        assert_eq!(car.voice.states[0].titles, ["Waiting for your agents", "Waiting"]);
+        assert_eq!(car.voice.states[0].titles, ["Agents working\u{2026}", "Working\u{2026}"]);
         assert_eq!(car.voice.states[4].titles, ["Can\u{2019}t reach your computer.", "Offline"]);
         assert_eq!(car_voice_kind(RadioStatus::Idle, true), CarVoiceKind::Listening);
         assert_eq!(car_voice_kind(RadioStatus::Idle, false), CarVoiceKind::Ready);

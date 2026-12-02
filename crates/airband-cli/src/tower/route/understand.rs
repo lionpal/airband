@@ -353,7 +353,7 @@ fn prompt(app: &App, lines: &[String], last: &str, rest: &str, starting: &str, c
     format!(
         "{name} runs several coding agents. Each is listed under a number, by its callsign, with the last thing it said, the ones that have spoken since he last did first, newest first:\n{lines}\n{last}\n\
          He now says: \"{rest}\"\n\n\
-         Who is it for? Each agent's letters are the label his phone shows for it. If he names one by its \
+         {first}Who is it for? Each agent's letters are the label his phone shows for it. If he names one by its \
          letters (\"to SR\", \"tell M3\", \"S R, go ahead\"; speech may write them apart, or as words that sound \
          like them) it is for that agent and you can be sure of it. A team's name by itself (\"to catalog\", \"catalog, how is…\": the \
          first word or words of its agents' callsigns) names the team, not one of its agents, even when a number \
@@ -380,6 +380,9 @@ fn prompt(app: &App, lines: &[String], last: &str, rest: &str, starting: &str, c
         name = app.cfg().name,
         lines = if lines.is_empty() { "(none are running)".to_string() } else { lines.join("\n") },
         starting = starting,
+        // asking for a model or a tool by name starts a new agent even when the work is one already running's:
+        // that is read first, before the rules for who it is for pull towards an agent
+        first = if can_start { "First, does he want a NEW agent started (see the end)? If he does, that settles it. Otherwise: " } else { "" },
         shape = if can_start { ",\"new\":null or {\"tool\":…,\"tool_said\":…,\"project\":…,\"project_said\":…,\"model\":…,\"model_said\":…,\"effort\":…,\"effort_said\":…,\"task\":\"…\"}" } else { "" }
     )
 }

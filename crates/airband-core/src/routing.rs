@@ -122,7 +122,8 @@ pub fn short_names(all: &[Callsign]) -> Vec<Called> {
         .enumerate()
         .map(|(i, c)| {
             let whole = Called { shown: c.shown(), said: c.text() };
-            if !c.named {
+            // a number is no name of its own, even one its tool gave it ("orders two")
+            if !c.named || figure(&c.number).is_some() {
                 return whole;
             }
             let own = Called { shown: c.number.clone(), said: c.number.clone() };
@@ -204,6 +205,8 @@ mod tests {
         assert_eq!(shown(&[c("mcat", "mcat", true), c("mcat", "two", false)]), ["mcat", "mcat 2"]);
         // a numbered agent keeps its team's name, even alone
         assert_eq!(shown(&[c("shop", "one", false)]), ["shop 1"]);
+        // and so does one its tool called by a number
+        assert_eq!(shown(&[c("orders", "two", true), c("orders", "refunds", true)]), ["orders two", "refunds"]);
         // kept for its roster, and asked about one that is not in it, the whole callsign
         let all = [c("companies airband", "airband", true), c("shop", "one", false)];
         let names = Names::new(&all);

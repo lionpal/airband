@@ -468,26 +468,26 @@ try:
     f = feed()
     who = roster(f)
     check("sessions are called what he named them", set(who) == {"catalog part page", "catalog import", "logistics rates", "orders refunds", "payouts schedule", "letters seller notice"}, sorted(who))
-    own = message(f, "letters seller notice")
+    own = message(f, "seller notice")
     check("a question the agent will take only in its own session is marked so, with no buttons (model)", own and own.get("kind") == "needs-you" and own.get("own_session") is True and not own.get("options"), own)
     check("two agents share the catalog team", who["catalog part page"]["group"] == who["catalog import"]["group"] == "catalog")
-    q = message(f, "orders refunds")
+    q = message(f, "refunds")
     check("a question is found, with its answers as buttons (model)", q and q.get("kind") == "needs-you" and len(q.get("options", [])) >= 2 and q["open"], q)
     check("the answer the agent itself recommended is marked (model)", q and q.get("recommended") == 0, q and q.get("recommended"))
     check("a long message that reports and then asks is cut to its news and, last, the question (model)", q and len(q["text"]) < 330 and q["long"] and "fix" in q["text"].lower() and q["text"].rstrip().endswith("?"), q and (len(q["text"]), q["long"], q["text"]))
-    s = message(f, "logistics rates")
+    s = message(f, "rates")
     check("an agent that stopped part way is seen as stalled (model)", s and s.get("kind") == "stalled" and who["logistics rates"]["state"] == "stalled", s and s.get("kind"))
     check("states: working, asking, idle", (who["catalog import"]["state"], who["orders refunds"]["state"], who["catalog part page"]["state"]) == ("working", "asking", "idle"),
           [(k, v["state"]) for k, v in who.items()])
     check("subagents are counted", who["catalog import"]["subagents"] == 3)
-    p = message(f, "catalog part page")
+    p = message(f, "part page")
     pic = p and p.get("pictures")
     check("a picture the agent sent comes with its message", bool(pic), p)
     if pic:
         code, part = http("GET", f"/v1/radio/picture/{pic[0]['id']}?from=0")
         import base64
         check("the picture can be fetched, as a JPEG", code == 200 and base64.b64decode(part["data"])[:2] == b"\xff\xd8")
-    a = message(f, "payouts schedule")
+    a = message(f, "schedule")
     check("a link the agent wrote is kept beside the short text", a and [l["address"] for l in a.get("links", [])] == ["https://claude.ai/artifact/abc123"], a and a.get("links"))
     check("the tower offers the quick messages, his own last", [x["label"] for x in f["quick"]][-1] == "Make no mistakes" and len(f["quick"]) == 7)
 
@@ -522,7 +522,7 @@ try:
     print("What he types at an agent's own keyboard")
     his = lambda has: [m for m in feed()["messages"] if m["from"] == "you" and has in m["text"]]
     typed = his("payments tests")
-    check("it is in the chat, in his words, as said to that agent", len(typed) == 1 and typed[0]["text"] == "run the payments tests, and tell me which ones are slow" and typed[0]["to"] == ["orders webhook"], typed)
+    check("it is in the chat, in his words, as said to that agent", len(typed) == 1 and typed[0]["text"] == "run the payments tests, and tell me which ones are slow" and typed[0]["to"] == ["webhook"], typed)
     check("what the tower itself passed on is not taken for something he typed", not [m for m in feed()["messages"] if "passed on by the tower" in m["text"]])
     with open(transcript, "a") as f:
         f.write(json.dumps({"type": "attachment", "uuid": "11111111-aaaa-4bbb-8ccc-000000000003", "attachment": {"type": "queued_command", "prompt": [{"type": "text", "text": "also check the refund webhook"}], "source_uuid": "11111111-aaaa-4bbb-8ccc-0000000000q3", "origin": {"kind": "human"}, "timestamp": stamp()}}) + "\n")
@@ -538,7 +538,7 @@ try:
     called = lambda c: f"{c['project']} {c['number']}" if isinstance(c, dict) else None
     moved = http("POST", "/v1/radio/team", {"agent": "tr", "to": new("Payouts")})[1]
     check("he can move an agent to another team, and a name he gave it goes with it", called(moved.get("callsign")) == "payouts webhook" and moved.get("team") == team_of("payouts") and roster(feed())["payouts webhook"]["group"] == "payouts", moved)
-    check("what he said to it is now shown as said to it under its new name", his("payments tests")[0]["to"] == ["payouts webhook"], his("payments tests"))
+    check("what he said to it is now shown as said to it under its new name", his("payments tests")[0]["to"] == ["webhook"], his("payments tests"))
     moved = http("POST", "/v1/radio/team", {"agent": "tr", "to": new("returns")})[1]
     f = feed()
     check("a team that was not there is made by moving an agent into it", called(moved.get("callsign")) == "returns webhook" and roster(f)["returns webhook"]["group"] == "returns", moved)
@@ -585,23 +585,23 @@ try:
     who = roster(f)
     check("sessions are called what he named them", set(who) == {"catalog part page", "catalog import", "logistics rates", "orders refunds", "payouts schedule", "letters seller notice"}, sorted(who))
     check("two agents share the catalog team", who["catalog part page"]["group"] == who["catalog import"]["group"] == "catalog")
-    q = message(f, "orders refunds")
+    q = message(f, "refunds")
     check("a question is found, with its answers as buttons (model)", q and q.get("kind") == "needs-you" and len(q.get("options", [])) >= 2 and q["open"], q)
     check("the answer the agent itself recommended is marked (model)", q and q.get("recommended") == 0, q and q.get("recommended"))
     check("a long message that reports and then asks is cut to its news and, last, the question (model)", q and len(q["text"]) < 330 and q["long"] and "fix" in q["text"].lower() and q["text"].rstrip().endswith("?"), q and (len(q["text"]), q["long"], q["text"]))
-    s = message(f, "logistics rates")
+    s = message(f, "rates")
     check("an agent that stopped part way is seen as stalled (model)", s and s.get("kind") == "stalled" and who["logistics rates"]["state"] == "stalled", s and s.get("kind"))
     check("states: working, asking, idle", (who["catalog import"]["state"], who["orders refunds"]["state"], who["catalog part page"]["state"]) == ("working", "asking", "idle"),
           [(k, v["state"]) for k, v in who.items()])
     check("subagents are counted", who["catalog import"]["subagents"] == 3)
-    p = message(f, "catalog part page")
+    p = message(f, "part page")
     pic = p and p.get("pictures")
     check("a picture the agent sent comes with its message", bool(pic), p)
     if pic:
         code, part = http("GET", f"/v1/radio/picture/{pic[0]['id']}?from=0")
         import base64
         check("the picture can be fetched, as a JPEG", code == 200 and base64.b64decode(part["data"])[:2] == b"\xff\xd8")
-    a = message(f, "payouts schedule")
+    a = message(f, "schedule")
     check("a link the agent wrote is kept beside the short text", a and [l["address"] for l in a.get("links", [])] == ["https://claude.ai/artifact/abc123"], a and a.get("links"))
     check("the tower offers the quick messages, his own last", [x["label"] for x in f["quick"]][-1] == "Make no mistakes" and len(f["quick"]) == 7)
 
@@ -630,36 +630,36 @@ try:
     report("import", "catalog", "catalog import", "working")
 
     print("Answering")
-    check("a tapped answer goes to the agent that asked", say("Send", re=q["id"]) == "Sent to orders refunds." and "Send" in received("refunds"))
+    check("a tapped answer goes to the agent that asked", say("Send", re=q["id"]) == "Sent to refunds." and "Send" in received("refunds"))
     check("and the question is no longer open", q["id"] not in feed()["open"])
-    check("words about one agent's work reach it, past its teammate (model)", say("make the photo on the part page bigger") == "Sent to catalog part page.", received("page")[-200:])
-    check("a follow-up with nobody named goes to the same agent (model)", say("and keep the price next to it") == "Sent to catalog part page.")
-    check("words about another team's work reach that team (model)", say("send the payout email on Fridays") == "Sent to payouts schedule.")
-    check("an agent named by the two letters his phone shows for it gets it (model)", say("C I, run the import again with the new supplier file") == "Sent to catalog import.")
-    check("a team named alone narrows it to that team, and the work decides which of its agents (model)", say("to catalog. how is the supplier import going, did all the parts come in") == "Sent to catalog import.")
+    check("words about one agent's work reach it, past its teammate (model)", say("make the photo on the part page bigger") == "Sent to part page.", received("page")[-200:])
+    check("a follow-up with nobody named goes to the same agent (model)", say("and keep the price next to it") == "Sent to part page.")
+    check("words about another team's work reach that team (model)", say("send the payout email on Fridays") == "Sent to schedule.")
+    check("an agent named by the two letters his phone shows for it gets it (model)", say("C I, run the import again with the new supplier file") == "Sent to import.")
+    check("a team named alone narrows it to that team, and the work decides which of its agents (model)", say("to catalog. how is the supplier import going, did all the parts come in") == "Sent to import.")
     check("what an agent gets is his words with one line in front and nothing after", received("page").rstrip().endswith("and keep the price next to it") and f"From {NAME}, on his phone." in received("page"), received("page")[-300:])
     # what his phone adds when he is paired with a second computer: the agents he can see that this tower does not have
     there = [{"id": "w1", "callsign": "warehouse stock", "badge": "WS", "group": "warehouse", "team": "t-warehouse", "said": "Counted the shelves in bay 4: 212 units, 9 short of what the system says.", "ago": 40}]
     told = said("recount bay 4 and tell me which units are missing", others=there)
     check("words about the work of an agent on another computer are handed back for that computer (model)", told.get("elsewhere") == "w1" and not told.get("say") and "bay 4" not in "".join(received(a) for a in ("page", "import", "rates", "refunds", "schedule")), told)
     told = said("make the photo on the part page a bit smaller again", others=there)
-    check("and words about this computer's work still go to its own agent (model)", told.get("say") == "Sent to catalog part page." and not told.get("elsewhere"), told)
+    check("and words about this computer's work still go to its own agent (model)", told.get("say") == "Sent to part page." and not told.get("elsewhere"), told)
     unsure = said("hm, what about the other thing", others=there)
     check("when it cannot tell, it says who it might be for, to tap, and delivers nothing (model)", len(unsure.get("ask", [])) >= 2 and unsure["say"].startswith("Who is that for?"), unsure)
     check("the question it asks back has an id, for his next words to answer", bool(unsure.get("question")), unsure)
     before = received("page")
-    check("a tag that does not answer the question by its id sends only what it says", say("@catalogpartpage never mind") == "Sent to catalog part page."
+    check("a tag that does not answer the question by its id sends only what it says", say("@catalogpartpage never mind") == "Sent to part page."
           and "the other thing" not in received("page")[len(before):], received("page")[len(before):])
     unsure = said("hm, what about the other thing", others=there)
     before = received("page")
-    check("a tag that answers it by its id sends the words it was holding", say("@catalogpartpage", answers=unsure.get("question")) == "Sent to catalog part page."
+    check("a tag that answers it by its id sends the words it was holding", say("@catalogpartpage", answers=unsure.get("question")) == "Sent to part page."
           and "the other thing" in received("page")[len(before):], received("page")[len(before):])
     check("the computer has no voice and no ears: it makes no speech, hands out no listening pass and takes no recording", http("GET", "/v1/radio/speech/x")[0] == 404 and http("GET", "/v1/radio/ears")[0] == 404 and http("POST", "/v1/radio/hear", {"clip": "c", "data": "", "samples": 0, "last": True})[0] in (404, 405) and "listens" not in feed())
     asked = http("GET", f"/v1/radio/message/{q['id']}?form=spoken&part=asked")[1] or {}
     now = next((m for m in feed()["messages"] if m["id"] == q["id"]), {})
-    check("a question read out before he answers is its chat line with only who asks in front, as a call reads it", asked.get("text") == "Orders refunds. " + now.get("text", "?"), (asked, now.get("text")))
-    check("a tag for a team reaches every agent in it", say("@catalog commit what you have") in ("Sent to catalog part page and catalog import.", "Sent to catalog import and catalog part page."))
-    check("a quick message sends the whole instruction and shows its label", say("Send me a picture of the result.", label="Screenshot", re=p["id"]) == "Sent to catalog part page."
+    check("a question read out before he answers is its chat line with only who asks in front, as a call reads it", asked.get("text") == "Refunds. " + now.get("text", "?"), (asked, now.get("text")))
+    check("a tag for a team reaches every agent in it", say("@catalog commit what you have") in ("Sent to part page and import.", "Sent to import and part page."))
+    check("a quick message sends the whole instruction and shows its label", say("Send me a picture of the result.", label="Screenshot", re=p["id"]) == "Sent to part page."
           and "picture of the result" in received("page") and message(feed(), "you", "Screenshot") is not None)
 
     print("Attaching a photo and a video")
@@ -674,7 +674,7 @@ try:
             if at >= len(raw): return ident
     photo = attach(shot, "../../Photo 1.png")
     check("a photo sent in parts is kept whole, under a safe name, in the tower's own folder", open(os.path.join(home, ".airband", "attachments", photo, "Photo-1.png"), "rb").read() == open(shot, "rb").read())
-    check("with it, his words reach the agent along with where the file is", say("make the header look like this", re=p["id"], attachments=[photo]) == "Sent to catalog part page."
+    check("with it, his words reach the agent along with where the file is", say("make the header look like this", re=p["id"], attachments=[photo]) == "Sent to part page."
           and os.path.join(".airband", "attachments", photo, "Photo-1.png") in received("page") and "(an image" in received("page"), received("page")[-300:])
     mine = message(feed(), "you", "make the header look like this")
     check("and his message in the chat shows the photo, without the file path", mine and mine.get("pictures") and "attachments" not in mine["text"], mine)
@@ -689,11 +689,11 @@ try:
         clip = os.path.join(work, "clip.mp4")
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=10", "-pix_fmt", "yuv420p", clip], check=True)
         video = attach(clip, "clip.mp4")
-        check("a video goes too, and with nothing said the agent is asked to look at it", say("", re=p["id"], attachments=[video]) == "Sent to catalog part page." and "(a video" in received("page") and "(He sent this with no words.)" in received("page"), received("page")[-400:])
+        check("a video goes too, and with nothing said the agent is asked to look at it", say("", re=p["id"], attachments=[video]) == "Sent to part page." and "(a video" in received("page") and "(He sent this with no words.)" in received("page"), received("page")[-400:])
         check("with a frame from each second pulled out for the agent to look at", len(os.listdir(os.path.join(home, ".airband", "attachments", video, "frames"))) == 3 and "frames" in received("page"))
 
     print("Poke")
-    check("a poke sets the stalled agent going, and only it", say("Keep going.", act={"kind": "control", "control": "poke"}) == "Sent to logistics rates." and "Keep going" in received("rates") and "Keep going" not in received("import"))
+    check("a poke sets the stalled agent going, and only it", say("Keep going.", act={"kind": "control", "control": "poke"}) == "Sent to rates." and "Keep going" in received("rates") and "Keep going" not in received("import"))
     check("with nobody stalled, a poke says so", say("Keep going.", act={"kind": "control", "control": "poke"}) == "Nobody has stopped.")
 
     print("A new idea, with no project named")
@@ -724,7 +724,7 @@ try:
 3. Show "refund failed" on the order page and email the customer when a card has expired: 1 day.
 
 I have changed nothing. I would do 1 and 2 now and leave 3 for you to decide on, since it changes what customers see.""")
-    brief = message(feed(), "orders refund failures")
+    brief = message(feed(), "refund failures")
     n = len(brief["text"].split()) if brief else 0
     check("what it finds comes back as an executive summary, longer than a headline and far shorter than the report (model)", brief and brief.get("kind") in ("report", "needs-you") and 28 <= n <= 100, brief and brief["text"])
     print("        it said: " + (brief["text"] if brief else "nothing"))
@@ -742,9 +742,9 @@ Sorry for the trouble,
 The Parts Team
 
 Send it as written, or do you want changes?""")
-    letter = message(feed(), "orders refunds", "")
+    letter = message(feed(), "refunds", "")
     check("a message that holds something to read whole is offered by name (model)", letter and "email" in (letter.get("read") or "").lower() and letter.get("long"), letter and (letter.get("read"), letter["text"]))
-    check("and a short report offers nothing to read (model)", not (message(feed(), "catalog import") or {}).get("read"))
+    check("and a short report offers nothing to read (model)", not (message(feed(), "import") or {}).get("read"))
     check("with the numbers that matter in it (model)", brief and any(x in brief["text"] for x in ("19", "17", "9%", "nine percent", "1,284")), brief and brief["text"])
 
     print("Permission")
@@ -760,7 +760,7 @@ Send it as written, or do you want changes?""")
             time.sleep(0.25)
     out = []
     t = threading.Thread(target=ask_permission, args=("deploy", "orders", "run `npm run deploy`", out)); t.start()
-    card = pending_card("orders deploy")
+    card = pending_card("deploy")
     check("the request is put to him word for word, as a yes or no", card and card["text"] == "Wants to run `npm run deploy`. Allow?" and card["options"] == ["Allow", "Deny"] and card.get("permission"), card)
     check("handing the decision back is refused", say("Do whatever you think is best.", re=card["id"]) == "That one needs a yes or a no from you.")
     check("Allow goes back to the harness as yes", say("Allow", re=card["id"], act={"kind": "verdict", "allow": True}) == "Allowed." and (t.join(30) or out == [(0, "")]), out)
@@ -768,34 +768,34 @@ Send it as written, or do you want changes?""")
     check("a second tap on a request that is over allows nothing and reaches nobody", say("Allow", re=card["id"], act={"kind": "verdict", "allow": True}) == "That request isn't waiting anymore. Nothing was allowed." and len(feed()["messages"]) == before)
     out = []
     t = threading.Thread(target=ask_permission, args=("deploy", "orders", "run `./migrate --env production`", out)); t.start()
-    card = pending_card("orders deploy")
+    card = pending_card("deploy")
     check("his own words refuse it and are passed on as the reason", card and say("run it on staging first", re=card["id"]) == "Refused." and (t.join(30) or out == [(1, "run it on staging first")]), out)
     # a harness's own tool for asking him something comes through the same door, and is put to him as the question it is
     asked = http("POST", "/v1/agent/permission", {"schema": "airband.agent/1", "agent": {"id": "deploy", "harness": "claude-code", "cwd": os.path.join(projects, "orders"), "title": "orders deploy"},
                  "what": "use AskUserQuestion", "detail": "AskUserQuestion\n{…}", "question": {"text": "Which disk should I clear to make room?", "choices": ["The NAS", "The internal disk"]}}, token=OWN)[1]
-    card = next((m for _ in range(40) for m in [message(feed(), "orders deploy", "Which disk")] if m and m["open"] or time.sleep(0.25)), None)
+    card = next((m for _ in range(40) for m in [message(feed(), "deploy", "Which disk")] if m and m["open"] or time.sleep(0.25)), None)
     check("a question an agent asks through its harness is shown as that question, with its own answers", card and card["text"] == "Which disk should I clear to make room?" and card["options"] == ["The NAS", "The internal disk"] and not card.get("permission"), card)
     check("and his answer goes back to it as the answer", say("The NAS", re=card["id"]) == "Sent to it." and http("GET", f"/v1/agent/permission/{asked['id']}?wait=5", token=OWN)[1].get("message") == "The NAS")
     out = []
     t = threading.Thread(target=ask_permission, args=("deploy", "orders", "run `rm -rf build`", out)); t.start()
-    card = pending_card("orders deploy")
+    card = pending_card("deploy")
     plain = say("yes")
-    still = pending_card("orders deploy")
+    still = pending_card("deploy")
     check("a \"yes\" that is not said to the request does not answer it", card and plain != "Allowed." and still is not None and out == [], (plain, out))
     check("said in reply to it, a plain yes in his own words allows it (model)", card and say("yeah, that's fine", re=card["id"]) == "Allowed." and (t.join(30) or out == [(0, "")]), out)
     out = []
     t = threading.Thread(target=ask_permission, args=("deploy", "orders", "run `sleep 1`", out)); t.start()
-    card = pending_card("orders deploy")
+    card = pending_card("deploy")
     t.join(60)
     check("no answer is not a yes: the harness is told to ask some other way (exit 2)", out == [(2, "")], out)
-    left = message(feed(), "orders deploy", "sleep 1")
+    left = message(feed(), "deploy", "sleep 1")
     check("and the card stops offering an answer", left and not left.get("options") and not left.get("permission"), left)
 
     print("Names and identity")
     before = feed()["rev"]
     report("payouts", "payouts", "payouts friday email", "checkin")
     changed = feed(before)
-    check("a renamed session's earlier messages come again under the new name", any(m["from"] == "payouts friday email" for m in changed["messages"]), [m["from"] for m in changed["messages"]])
+    check("a renamed session's earlier messages come again under the new name", any(m["from"] == "friday email" for m in changed["messages"]), [m["from"] for m in changed["messages"]])
     report("ask2", "orders", "orders two", "asked", "Ship the fix?")
     opened = [m for m in feed()["messages"] if m["from"] == "orders two"][-1]
     report("ask2", "orders", "orders two", "signoff")
@@ -895,14 +895,14 @@ Send it as written, or do you want changes?""")
     check("a report is read out even though its agent has since gone (model)", gone and "412" in gone["say"], gone)
     if gone: heard(gone)
     report("solo2", "solo", "solo second", "said", "The price list is rebuilt: 88 parts changed price and none failed.")
-    silent = read_until("solo second")
+    silent = read_until("second")
     def trail():
         return http("GET", "/v1/status", token=OWN)[1]["aloud"]
     check("the next report is handed over in its turn (model)", silent and "88" in silent["say"], silent)
     if silent:
         http("POST", "/v1/radio/unheard", {"id": silent["id"], "why": "the test made no sound"}, radio="reader")
         waiting = http("GET", "/v1/status", token=OWN)[1]["pending"]
-        check("a report that made no sound stays waiting to be read", any(p["callsign"] == "solo second" for p in waiting), waiting)
+        check("a report that made no sound stays waiting to be read", any(p["callsign"] == "second" for p in waiting), waiting)
         # how long the radio's reason was, never its words: what a phone sends is not written in the log
         # by the line's id and the radio's, never by the name of the agent that said it
         logged = open(os.path.join(work, "tower.log")).read()
@@ -922,11 +922,11 @@ Send it as written, or do you want changes?""")
         http("POST", "/v1/radio/heard", {"id": silent["id"]}, radio="reader2")
         http("POST", "/v1/radio/ready", {}, radio="reader2")
         status = http("GET", "/v1/status", token=OWN)[1]
-        check("once heard it is out of the queue and on record as heard", not any(p["callsign"] == "solo second" for p in status["pending"]) and any(f"aloud: line {silent['id']} " in l and "→ heard on radio reader2" in l for l in status["aloud"]), status["aloud"])
+        check("once heard it is out of the queue and on record as heard", not any(p["callsign"] == "second" for p in status["pending"]) and any(f"aloud: line {silent['id']} " in l and "→ heard on radio reader2" in l for l in status["aloud"]), status["aloud"])
     # something newer from the same agent takes the place of what it said before, and that is written down too
     report("solo3", "solo", "solo third", "said", "The first batch of 40 invoices is filed.")
     report("solo3", "solo", "solo third", "said", "All 120 invoices are filed and the totals match the ledger.")
-    replaced = message(feed(), "solo third", "first batch")
+    replaced = message(feed(), "third", "first batch")
     check("an unheard report replaced by a newer one leaves the queue with its reason on record", replaced is not None and f"aloud: line {replaced['id']} waiting → dropped (superseded)" in "\n".join(trail()), (replaced, trail()))
     check("and the change is a line in the tower's log", "→ dropped (superseded)" in open(os.path.join(work, "tower.log")).read())
     first = [m for m in feed()["messages"] if "first batch" in (m.get("text") or "") + m["id"] or m.get("not_read")]

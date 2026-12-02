@@ -182,7 +182,11 @@ try:
               greet.get("kind") == "skill" and greet.get("source") == "project" and greet.get("hint") == "<name>" and greet.get("runs") == "here", greet)
         compact = items.get("compact", {})
         check("claude-code: and its own commands, said to be its own, with no kind made up for them", compact.get("source") == "tool" and "kind" not in compact and compact.get("runs") == "here", compact)
-        check("claude-code: none of his own skills is read: it has a settings folder of this run's own", not any(c.get("source") == "his" for c in items.values()), [n for n, c in items.items() if c.get("source") == "his"])
+        # Claude Code puts the skills of the account it is signed in with in this run's own folder by itself; what
+        # must never be read is a skill from his real folder
+        real = os.path.join(REAL_HOME, ".claude", "skills")
+        his_own = set(os.listdir(real)) if os.path.isdir(real) else set()
+        check("claude-code: none of his own skills is read: it has a settings folder of this run's own", not any(c.get("source") == "his" and n in his_own for n, c in items.items()), [n for n, c in items.items() if c.get("source") == "his" and n in his_own])
         reply = say("/greet Ada", to=[me])
         ran = until(lambda: said_by(me, MARK), 120)
         check("claude-code: picked from the list, the skill runs in the agent, given what he added", ran and f"{MARK} Ada" in ran, (reply, ran, feed()["messages"][-3:]))
