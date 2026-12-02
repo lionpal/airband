@@ -1645,3 +1645,16 @@ fn the_foot_of_the_chat_names_who_is_at_work_in_what_he_is_looking_at() {
     desk.look(Some(shop), Some(one.clone()));
     assert_eq!(named(&desk.view()), [one]);
 }
+
+#[test]
+fn a_team_with_anyone_at_work_shows_at_work_unless_one_is_waiting_on_him() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let mut computer = station("studio", 1, &[("shop 1", "shop"), ("shop 2", "shop")], Vec::new());
+    computer.agents[0].state = AgentState::Stalled;
+    computer.agents[1].state = AgentState::Working;
+    desk.shared.state.lock().unwrap().computers.push(computer);
+    assert_eq!(desk.view().rooms[0].state, AgentState::Working, "one stopped, one at work: at work");
+    desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Asking;
+    let room = desk.view().rooms.remove(0);
+    assert_eq!((room.state, room.working), (AgentState::Asking, true), "one waiting on him: that, with the other at work");
+}

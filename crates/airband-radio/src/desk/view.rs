@@ -230,12 +230,14 @@ impl Desk {
     }
 }
 
-/// Each team, in the state of whichever of its agents most needs him, with its agents.
+/// Each team, in one state for all its agents, with its agents: waiting on him when one of them is (a question
+/// open); otherwise working when one of them is, so a team with anyone at work shows at work; then stopped
+/// without finishing; then done.
 fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from: &HashMap<&str, u32>, unread_in: &HashMap<&str, u32>) -> Vec<DeskRoom> {
     let rank = |s: AgentState| match s {
         AgentState::Idle => 1,
-        AgentState::Working => 2,
-        AgentState::Stalled => 3,
+        AgentState::Stalled => 2,
+        AgentState::Working => 3,
         AgentState::Asking => 4,
     };
     let mut rooms: Vec<DeskRoom> = Vec::new();
