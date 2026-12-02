@@ -152,7 +152,7 @@ mod tests {
         let folder = |name: &str| {
             std::fs::create_dir_all(here.join(name)).unwrap();
             // as the tower keeps a folder: by its real path
-            std::fs::canonicalize(here.join(name)).unwrap().display().to_string()
+            airband_io::files::real_path(&here.join(name)).unwrap().display().to_string()
         };
         let (lionpal, arcady) = (folder("lionpal"), folder("arcady"));
         let mut inner = Inner::default();

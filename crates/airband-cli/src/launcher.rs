@@ -14,8 +14,10 @@ fn run() -> i32 {
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
     let Ok(me) = std::env::current_exe() else { return 2 };
     let tower = me.with_file_name("airband.exe");
-    let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) else { return 2 };
-    let dir = home.join(".airband");
+    // the home it was installed in (`<home>\.airband\bin`): the one the tower then runs for, whoever's profile
+    // Windows started this with
+    let Some(dir) = me.parent().filter(|bin| bin.file_name().is_some_and(|n| n == "bin")).and_then(std::path::Path::parent).map(std::path::Path::to_path_buf) else { return 2 };
+    let Some(home) = dir.parent().map(std::path::Path::to_path_buf) else { return 2 };
     if airband_io::files::make_folder(&dir).is_err() {
         return 2;
     }
@@ -26,7 +28,7 @@ fn run() -> i32 {
     loop {
         let Ok(log) = airband_io::files::log_to(&dir.join("airband.log")) else { return 2 };
         let Ok(log_too) = log.try_clone() else { return 2 };
-        let started = airband_io::child::command(&tower).arg("run").creation_flags(CREATE_NO_WINDOW).stdin(std::process::Stdio::null()).stdout(log).stderr(log_too).spawn();
+        let started = airband_io::child::command(&tower).arg("run").env("USERPROFILE", &home).creation_flags(CREATE_NO_WINDOW).stdin(std::process::Stdio::null()).stdout(log).stderr(log_too).spawn();
         let ended = match started.and_then(|mut tower| tower.wait()) {
             Ok(status) => status,
             Err(_) => return 2,

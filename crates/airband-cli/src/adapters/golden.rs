@@ -81,6 +81,10 @@ impl Scratch {
     pub(crate) fn hold(&self, name: &str, made: &Value, golden: &str) {
         let mut made = made.clone();
         strings(&mut made, &|s| self.written_down(s));
+        // a hook Claude Code runs in PowerShell on Windows is written there as PowerShell calls a program
+        // (`hooks::Shell`): held to the same golden file as the one a Mac's shell runs
+        #[cfg(windows)]
+        as_on_unix(&mut made);
         let golden: Value = serde_json::from_str(golden).expect("the golden file reads");
         if made != golden {
             let (text, was) = (serde_json::to_string_pretty(&made).unwrap(), serde_json::to_string_pretty(&golden).unwrap());
@@ -165,4 +169,24 @@ pub(crate) fn seen(g: &super::Glance) -> Value {
 pub(crate) fn folders(mut w: Vec<super::Worked>) -> Value {
     w.sort_by(|a, b| a.folder.cmp(&b.folder));
     w.iter().map(|w| serde_json::json!({ "folder": w.folder, "at": w.at })).collect()
+}
+
+/// A hook written for PowerShell, as the same hook is written for a Mac's shell.
+#[cfg(windows)]
+fn as_on_unix(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if o.get("shell").and_then(Value::as_str) == Some("powershell") {
+                o.remove("shell");
+                if let Some(Value::String(c)) = o.get_mut("command")
+                    && let Some((program, rest)) = c.strip_prefix("& '").and_then(|c| c.split_once("' "))
+                {
+                    *c = format!("\"{}\" {rest}", program.replace("''", "'"));
+                }
+            }
+            o.values_mut().for_each(as_on_unix);
+        }
+        Value::Array(a) => a.iter_mut().for_each(as_on_unix),
+        _ => {}
+    }
 }

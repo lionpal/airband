@@ -13,6 +13,7 @@ from ctypes import wintypes
 from multiprocessing.connection import Listener
 import wire
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if os.name != "nt":
     sys.exit("This suite is for Windows.")
 
