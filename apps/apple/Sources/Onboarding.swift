@@ -22,7 +22,9 @@ struct OnboardingView: View {
     /// He asked for the pairing with no relay.
     // (development only: `-airband.devNoRelay YES` opens with it asked for, for a screenshot)
     @State private var noRelay = Dev.flag("devNoRelay")
-    private var command: String { installCommand(relay: !noRelay) }
+    /// His computer runs Windows: the command is the one for PowerShell.
+    @State private var windows = false
+    private var command: String { installCommand(relay: !noRelay, windows: windows) }
     /// The first step waits for him to pick the coding agent he uses: none is picked for him.
     private var unchosen: Bool { step == 0 && model.tools.isEmpty }
     /// The steps: the coding agent, each job, then the computer.
@@ -42,7 +44,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if step == 0 {
                         headline(Headline.tools)
-                        Text("airband runs on your Mac or Linux computer. Which agent do you use there?").font(.system(size: 16)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
+                        Text("airband runs on your computer. Which agent do you use there?").font(.system(size: 16)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
                         ToolsPicker(single: true)
                     } else if step <= jobs.count {
                         let job = jobs[step - 1]
@@ -108,7 +110,13 @@ struct OnboardingView: View {
     private var computer: some View {
         VStack(alignment: .leading, spacing: 18) {
             headline("Last, your computer.")
-            Text("Paste this in a terminal on the computer where your agents work.").font(.system(size: 16)).foregroundStyle(Palette.soft)
+            Picker("Your computer", selection: $windows) {
+                Text("Mac or Linux").tag(false)
+                Text("Windows").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: windows) { copied = false }
+            Text(windows ? "Paste this in PowerShell on the computer where your agents work." : "Paste this in a terminal on the computer where your agents work.").font(.system(size: 16)).foregroundStyle(Palette.soft)
             VStack(alignment: .leading, spacing: 14) {
                 Text(command).font(.system(size: 14, weight: .medium, design: .monospaced)).foregroundStyle(Palette.signal).textSelection(.enabled)
                 HStack(spacing: 10) {

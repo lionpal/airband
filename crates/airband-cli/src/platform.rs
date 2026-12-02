@@ -12,6 +12,7 @@ pub(crate) const SYSTEMCTL: &str = "/usr/bin/systemctl";
 #[cfg(target_os = "linux")]
 pub(crate) const LOGINCTL: &str = "/usr/bin/loginctl";
 /// Process status: when a process started, to tell a process from a later one given the same number.
+#[cfg(unix)]
 pub(crate) const PS: &str = "/bin/ps";
 /// Unpacks a downloaded model.
 pub(crate) const TAR: &str = "/usr/bin/tar";
@@ -31,9 +32,25 @@ pub(crate) const MAC_NAME: &str = "dev.airband.tower";
 
 /// When process `pid` started, in seconds since 1970 (UTC), as the system says: what tells it from a later
 /// process given the same number. None when there is no such process.
+#[cfg(unix)]
 pub(crate) fn started(pid: u32) -> Option<u64> {
     let out = airband_io::child::command(PS).args(["-p", &pid.to_string(), "-o", "lstart="]).env("LC_ALL", "C").env("TZ", "UTC").output().ok().filter(|o| o.status.success())?;
     lstart(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(windows)]
+pub(crate) fn started(pid: u32) -> Option<u64> {
+    crate::win::started(pid).and_then(|at| at.checked_sub(EPOCH_AS_FILETIME)).map(|t| t / 10_000_000)
+}
+/// 1970-01-01 as a Windows FILETIME (tenths of a microsecond since 1601).
+#[cfg(windows)]
+pub(crate) const EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
+
+/// The task scheduler, which starts the tower at sign-in (Windows): the system's own copy.
+#[cfg(windows)]
+pub(crate) fn schtasks() -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    root.join("System32").join("schtasks.exe")
 }
 
 /// A start time in the form `ps -o lstart=` gives it in the C locale at UTC (`Sun Nov 22 10:01:02 2026`), read

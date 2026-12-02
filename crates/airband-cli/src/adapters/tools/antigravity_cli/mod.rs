@@ -391,7 +391,7 @@ impl crate::adapters::Harness for AntigravityCli {
     }
     /// Only once it has been run on this computer: its own folder is there.
     fn hooks(&self) -> Option<crate::adapters::hooks::File> {
-        state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, "hooks_file")), events: HOOKS, shape: crate::adapters::hooks::Shape::Named(ENTRY) })
+        state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, "hooks_file")), events: HOOKS, shape: crate::adapters::hooks::Shape::Named(ENTRY), shell: crate::adapters::hooks::Shell::Own })
     }
     /// Its hooks read what is printed as JSON, and take an empty object as nothing to say.
     fn quiet(&self) -> Option<&'static str> {

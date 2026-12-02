@@ -188,6 +188,12 @@ pub fn for_writing(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::create(path)
 }
 
+/// A log to add to, made when it is not there yet: what a program run with no window of its own writes (the
+/// tower on Windows, `airbandw`).
+pub fn log_to(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().append(true).create(true).open(path)
+}
+
 /// A new file to add to as it is made (a recording, as it is captured): only its owner may read it, from the
 /// moment it is made. One that is there already is an error: nothing is ever written over.
 pub fn appending(path: &Path) -> std::io::Result<std::fs::File> {

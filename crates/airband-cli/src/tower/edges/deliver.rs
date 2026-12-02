@@ -130,8 +130,13 @@ pub(in crate::tower) async fn inbox_write(socket: &str, bytes: &[u8]) -> Result<
 }
 #[cfg(windows)]
 pub(in crate::tower) async fn inbox_write(socket: &str, bytes: &[u8]) -> Result<(), String> {
-    // not yet run against a real Windows session: this assumes the inbox is a named pipe there
+    use std::os::windows::io::AsRawHandle;
+    // a session's inbox there is a named pipe (`\\.\pipe\LOCAL\cc-msg-…`), which asks for its token first
     let mut s = tokio::net::windows::named_pipe::ClientOptions::new().open(socket).map_err(|e| format!("cannot open its inbox: {e}"))?;
+    // his words go only to a pipe of his own account's
+    if !crate::win::owned_by_me(s.as_raw_handle()) {
+        return Err("its inbox is not this account's, so nothing was written to it".into());
+    }
     s.write_all(bytes).await.map_err(|e| e.to_string())?;
     s.shutdown().await.map_err(|e| e.to_string())
 }

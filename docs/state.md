@@ -47,7 +47,31 @@ turn's start) says so, read again each time its folder changes, and what the tur
 seen: "/" typed in the box (the list above the keyboard, there at once, narrowed by "/gr") and the + panel's
 "Skills" entry.
 
-The tower has not been run on Windows or Linux (it builds and its tests pass there).
+The tower has not been run on Linux (it builds and its tests pass there), nor on Windows. For Windows, written
+from Windows' own documentation and from Claude Code's Windows build, and not yet run on a Windows computer:
+
+- `site/install.ps1` (`irm https://airband.dev/install.ps1 | iex`) downloads the release's zip, checks it, puts
+  `%USERPROFILE%\.airband\bin` on his PATH and runs `airband start`.
+- At sign-in Windows' task scheduler starts `airbandw.exe` (`launcher.rs`), which runs `airband run` with no
+  window, its output to `airband.log`, again two seconds after it stops with an error, and in a job that ends the
+  tower when the task is ended. `airband uninstall` ends and deletes the task.
+- A held agent's holder listens on a named pipe (`\\.\pipe\airband-<account id>-h-<hash>`) that only his
+  account can open, from this computer only; the tower checks the pipe is his account's before it says anything.
+  Holders are started with no window, outside the task's job where Windows lets them leave it, and each is in a
+  job of its own that ends the agent's programs with it.
+- The tower gives every program it starts the PATH the registry has at that moment, and finds a program by
+  PATHEXT (`npx.cmd`), never by npm's extensionless shell script.
+- Claude Code's inbox there is a named pipe that wants its token first; the tower writes only to a pipe of his
+  account's. A session record's start time is `procStartFt` (a FILETIME), or .NET ticks at local time. A
+  session there is not asked to say what came of a message: it answers only an address vouched for by a key file
+  in Claude Code's own folder, which airband does not write.
+- Claude Code runs airband's hooks in PowerShell (`"shell": "powershell"`, `& '…\airband.exe' hook …`).
+- Not yet on Windows: Codex's sessions (Codex's server is reached over a socket file), and switching Claude
+  accounts (logins are kept in the Mac keychain).
+
+To check on the first Windows computer: that a held agent outlives a restart of the tower under the task's job,
+that the task registers for a Microsoft account, that no console window flashes, and whether Smart App Control
+lets an unsigned airband.exe run.
 
 ## The relay
 

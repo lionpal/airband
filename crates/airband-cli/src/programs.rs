@@ -138,15 +138,23 @@ pub(crate) fn found(program: &str, path: &OsStr) -> Option<PathBuf> {
 #[cfg(windows)]
 pub(crate) fn found(program: &str, path: &OsStr) -> Option<PathBuf> {
     let endings: Vec<String> = std::env::var("PATHEXT").map(|e| e.split(';').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default();
-    let tries = |p: PathBuf| std::iter::once(p.clone()).chain(endings.iter().map(move |e| PathBuf::from(format!("{}{e}", p.display()))));
+    // as it is named only when the name has an ending of its own: npm puts a shell script called just `name`
+    // beside `name.cmd`, which Windows cannot run
+    let tries = |p: PathBuf| p.extension().is_some().then(|| p.clone()).into_iter().chain(endings.iter().map(move |e| PathBuf::from(format!("{}{e}", p.display()))));
     if program.contains(['/', '\\']) {
         return tries(PathBuf::from(program)).find(|p| p.is_file());
     }
     std::env::split_paths(path).flat_map(|dir| tries(dir.join(program))).find(|p| p.is_file())
 }
 
-/// The PATH this process finds programs on: its own, or with none set, the one the system then uses.
+/// The PATH this process finds programs on: its own, or with none set, the one the system then uses. On Windows
+/// the tower gives every program it starts the one the system has now (`airband_io::child::fresh_path`), so that
+/// is the one it looks on.
 pub(crate) fn own_path() -> OsString {
+    #[cfg(windows)]
+    if let Some(path) = airband_io::child::system_path() {
+        return path;
+    }
     std::env::var_os("PATH").unwrap_or_else(system_path)
 }
 
@@ -159,9 +167,10 @@ fn system_path() -> OsString {
     buf.truncate(len.saturating_sub(1).min(buf.len()));
     std::os::unix::ffi::OsStringExt::from_vec(buf)
 }
-#[cfg(not(unix))]
+/// On Windows, the computer's folders and then this account's, as the registry has them now.
+#[cfg(windows)]
 fn system_path() -> OsString {
-    OsString::new()
+    airband_io::child::system_path().unwrap_or_default()
 }
 
 /// His login shell, as this computer's record of his account has it.

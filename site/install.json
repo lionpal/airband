@@ -1,4 +1,6 @@
 {
   "start": "curl -fsSL https://airband.dev/install.sh | sh",
-  "start_without_relay": "curl -fsSL https://airband.dev/install.sh | sh -s -- --no-relay"
+  "start_without_relay": "curl -fsSL https://airband.dev/install.sh | sh -s -- --no-relay",
+  "windows": "irm https://airband.dev/install.ps1 | iex",
+  "windows_without_relay": "& ([scriptblock]::Create((irm https://airband.dev/install.ps1))) -NoRelay"
 }

@@ -65,7 +65,15 @@ pub(crate) fn install() -> Result<(), String> {
             if me != exe {
                 let tmp = exe.with_extension("new");
                 airband_io::files::copy(&me, &tmp).map_err(|e| format!("cannot copy the binary to {}: {e}", exe.display()))?;
-                airband_io::files::move_to(&tmp, &exe).map_err(|e| e.to_string())?;
+                put_in_place(&tmp, &exe)?;
+                // and on Windows, the program that starts it with no window, from beside this one
+                #[cfg(windows)]
+                {
+                    let (from, to) = (me.with_file_name(LAUNCHER), exe.with_file_name(LAUNCHER));
+                    let tmp = to.with_extension("new");
+                    airband_io::files::copy(&from, &tmp).map_err(|e| format!("cannot copy {} to {}: {e}", from.display(), to.display()))?;
+                    put_in_place(&tmp, &to)?;
+                }
             }
             exe
         }
@@ -80,8 +88,31 @@ pub(crate) fn install() -> Result<(), String> {
     start_at_login(&exe)
 }
 
+/// The new copy takes the place of the one there. On Windows a program that is running (the tower, a hook) cannot
+/// be written over or removed, but it can be renamed: it is moved aside, to be removed the next time this runs,
+/// when nothing runs it any more.
+fn put_in_place(new: &Path, exe: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let dir = exe.parent().unwrap_or(Path::new("."));
+        let aside_as = format!("{}.old-", exe.file_stem().unwrap_or_default().to_string_lossy());
+        // the ones an earlier install moved aside: gone now unless still running, and then next time
+        for old in airband_io::files::entries(dir).unwrap_or_default() {
+            if old.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&aside_as)) {
+                airband_io::files::remove(&old).ok();
+            }
+        }
+        if airband_io::files::move_to(new, exe).is_ok() {
+            return Ok(());
+        }
+        let aside = dir.join(format!("{aside_as}{}.exe", config::random_hex(4)));
+        airband_io::files::move_to(exe, &aside).map_err(|e| format!("cannot move the copy of airband that is running out of the way ({}): {e}", exe.display()))?;
+    }
+    airband_io::files::move_to(new, exe).map_err(|e| e.to_string())
+}
+
 /// Text as it is written inside an XML element: a folder or PATH with `&` or `<` in it stays what it is.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows, test))]
 fn xml_text(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -184,9 +215,80 @@ fn start_at_login(exe: &Path, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+/// What Windows starts at sign-in: it runs the tower beside it with no window (`launcher.rs`).
+#[cfg(windows)]
+const LAUNCHER: &str = "airbandw.exe";
+/// The task Windows' task scheduler keeps the tower in.
+#[cfg(windows)]
+const TASK: &str = "airband";
+
+/// The task that starts airband each time he signs in to Windows, as the task scheduler reads it: started by his
+/// own sign-in, as him, with no more rights than he has; on battery too, for as long as it runs, and again a
+/// minute after it fails.
+#[cfg(any(windows, test))]
+fn task_xml(launcher: &Path, sid: &str, dir: &Path) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>airband: your phone's line to the coding agents on this computer</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{sid}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{launcher}</Command><WorkingDirectory>{dir}</WorkingDirectory></Exec></Actions>
+</Task>
+"#,
+        sid = xml_text(sid),
+        launcher = xml_text(&launcher.display().to_string()),
+        dir = xml_text(&dir.display().to_string()),
+    )
+}
+
+/// Run the task scheduler. What it said is the reason when it would not.
+#[cfg(windows)]
+fn schtasks(args: &[&str]) -> Result<(), String> {
+    let out = airband_io::child::command(crate::platform::schtasks()).args(args).output().map_err(|e| format!("the task scheduler could not be run: {e}"))?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+}
+
+#[cfg(windows)]
 fn start_at_login(exe: &std::path::Path) -> Result<(), String> {
-    Err(format!("airband cannot start itself on this computer yet. Start it and leave it open:  \"{}\" run\nThen, in another window:  airband pair", exe.display()))
+    let log = config::dir().join("airband.log");
+    let launcher = exe.with_file_name(LAUNCHER);
+    if !launcher.is_file() {
+        return Err(format!("{LAUNCHER} is not beside airband ({}), so Windows has nothing to start it with. Download airband again.", launcher.display()));
+    }
+    let sid = crate::win::user_sid()?;
+    // the task scheduler reads its file as UTF-16, as the file says
+    let xml = task_xml(&launcher, &sid, &config::dir());
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
+    let file = config::dir().join(format!("task-{}.xml", config::random_hex(4)));
+    airband_io::files::write_atomic(&file, bytes).map_err(|e| e.to_string())?;
+    let made = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &file.display().to_string()]);
+    airband_io::files::remove(&file).ok();
+    made.map_err(|why| format!("airband could not be set to start when you sign in: {why}"))?;
+    // the one running is stopped (its launcher, and with it the tower), and the one just put in place started
+    schtasks(&["/End", "/TN", TASK]).ok();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    schtasks(&["/Run", "/TN", TASK]).map_err(|why| format!("airband is set to start when you sign in, but did not start now: {why}"))?;
+    println!("airband is running, and starts again when you sign in to Windows. Its log: {}", log.display());
+    Ok(())
 }
 
 pub(crate) fn uninstall() -> Result<(), String> {
@@ -205,6 +307,11 @@ pub(crate) fn uninstall() -> Result<(), String> {
         systemctl(&["disable", "--now", UNIT]).map_err(|why| format!("airband could not be stopped: {why}"))?;
         airband_io::files::remove(&unit_path()).map_err(|e| format!("airband is stopped, but its start-at-login file could not be removed ({e}): {}", unit_path().display()))?;
         systemctl(&["daemon-reload"])?;
+    }
+    #[cfg(windows)]
+    if schtasks(&["/Query", "/TN", TASK]).is_ok() {
+        schtasks(&["/End", "/TN", TASK]).ok();
+        schtasks(&["/Delete", "/TN", TASK, "/F"]).map_err(|why| format!("airband could not be taken out of what starts when you sign in: {why}"))?;
     }
     println!("airband is stopped and will not start at login. Your coding tools no longer report to it.");
     Ok(())
@@ -251,10 +358,18 @@ mod unit_tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod xml_tests {
     #[test]
     fn a_path_with_markup_in_it_is_written_as_text() {
         assert_eq!(super::xml_text("/Users/a&b/<bin>"), "/Users/a&amp;b/&lt;bin&gt;");
+    }
+
+    #[test]
+    fn the_sign_in_task_names_the_launcher_and_the_account_as_text() {
+        let xml = super::task_xml(std::path::Path::new(r"C:\Users\a&b\.airband\bin\airbandw.exe"), "S-1-5-21-1-2-3-1001", std::path::Path::new(r"C:\Users\a&b\.airband"));
+        assert!(xml.contains(r"<Command>C:\Users\a&amp;b\.airband\bin\airbandw.exe</Command>"), "{xml}");
+        assert_eq!(xml.matches("<UserId>S-1-5-21-1-2-3-1001</UserId>").count(), 2);
+        assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") && xml.contains("<LogonType>InteractiveToken</LogonType>"));
     }
 }

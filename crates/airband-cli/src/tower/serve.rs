@@ -5,6 +5,10 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
     if let Some(why) = &cfg.keyless {
         return Err(format!("airband's keys could not be read: {why}"));
     }
+    // the tower runs from one sign-in to the next: a tool he installs meanwhile is found on the PATH the system has
+    // when it is started, never only on the one the tower was started with
+    #[cfg(windows)]
+    airband_io::child::fresh_path();
     settle_keys();
     stop_whole_on_failure();
     keep_catalogue_fresh();

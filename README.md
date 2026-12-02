@@ -56,7 +56,13 @@ curl -fsSL https://airband.dev/install.sh | sh
 
 Or with [Homebrew](https://brew.sh): `brew install lionpal/airband/airband && airband start`.
 
-`airband start` connects the coding tools it finds, starts airband at login (macOS, and Linux with systemd) and shows a QR code for your phone's
+On Windows 10 or 11, in PowerShell (not yet tried on a real Windows computer):
+
+```powershell
+irm https://airband.dev/install.ps1 | iex
+```
+
+`airband start` connects the coding tools it finds, starts airband at login (macOS, Linux with systemd, and Windows through its task scheduler) and shows a QR code for your phone's
 camera. What writes the summaries, what speaks and what listens are chosen in the app, on first run and later
 under Settings.
 

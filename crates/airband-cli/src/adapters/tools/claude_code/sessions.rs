@@ -2,19 +2,64 @@
 //! it has worked in.
 use super::*;
 
+/// When a session's process started, as Claude Code writes it in the session's record and in its key file:
+/// what tells that process from a later one given the same number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Began {
+    /// `procStart` in the form `ps -o lstart=` gives, in English at UTC, read as seconds since 1970 (a Mac,
+    /// Linux).
+    Seconds(u64),
+    /// `procStartFt`: the process's creation time as Windows keeps it (a FILETIME), written as a number.
+    FileTime(u64),
+    /// `procStart` on Windows when Claude Code could not ask for the FILETIME: .NET ticks of the moment at the
+    /// computer's own time zone.
+    Ticks(u64),
+}
+
+impl Began {
+    /// What a record or key file says of when its process started. One that says it in no form known here is
+    /// None: never read as some other moment.
+    pub(super) fn of(v: &Value) -> Option<Began> {
+        let number = |v: &Value| v.as_u64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()));
+        if let Some(at) = number(&v["procStartFt"]) {
+            return Some(Began::FileTime(at));
+        }
+        let text = v["procStart"].as_str()?;
+        crate::platform::lstart(text).map(Began::Seconds).or_else(|| text.trim().parse().ok().map(Began::Ticks))
+    }
+}
+
 /// Is the process a session's record names still that session? Its number alone could have been given to
 /// another program since; the moment it started could not.
-/// The record's start time is the system's own form (`ps -o lstart=` in English at UTC), read as a moment: one
-/// that does not read is no match.
-pub(super) fn running(pid: u32, started: &str) -> bool {
+pub(super) fn running(pid: u32, began: &Began) -> bool {
     #[cfg(unix)]
     {
-        crate::platform::lstart(started).is_some_and(|at| crate::platform::started(pid) == Some(at))
+        matches!(began, Began::Seconds(at) if crate::platform::started(pid) == Some(*at))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = (pid, started);
-        false
+        crate::win::started(pid).is_some_and(|created| same_start(*began, created))
+    }
+}
+
+/// Whether a start Claude Code wrote down on Windows is the moment Windows says the process was created.
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows' own forms"))]
+fn same_start(began: Began, created: u64) -> bool {
+    /// .NET counts its ticks (the same tenths of a microsecond) from the year 1, Windows from 1601.
+    const TICKS_AT_1601: u64 = 504_911_232_000_000_000;
+    const SECOND: i128 = 10_000_000;
+    match began {
+        Began::FileTime(at) => at == created,
+        // the moment at the computer's time zone: the same as Windows' own to within the two seconds the two ways
+        // of asking can differ by, once the zone's offset (a whole number of quarter hours, at most 14 hours
+        // either way) is taken away
+        Began::Ticks(ticks) => {
+            let off = i128::from(ticks) - i128::from(TICKS_AT_1601) - i128::from(created);
+            let quarter = 15 * 60 * SECOND;
+            let zone = (off + quarter / 2).div_euclid(quarter);
+            zone.abs() <= 56 && (off - zone * quarter).abs() <= 2 * SECOND
+        }
+        Began::Seconds(_) => false,
     }
 }
 
@@ -71,7 +116,7 @@ fn held(path: &std::path::Path) -> Held {
 /// holds the start of a JSON value and no more (Claude Code was writing it just then), or that could not be
 /// read, makes the listing less than whole: no session is taken to have ended on that look. A file that is no
 /// JSON at all (the system's own, an editor's) is no record of Claude Code's, and is passed over.
-pub(super) fn open_in(claude: &std::path::Path, running: &dyn Fn(u32, &str) -> bool) -> Option<crate::adapters::Listing> {
+pub(super) fn open_in(claude: &std::path::Path, running: &dyn Fn(u32, &Began) -> bool) -> Option<crate::adapters::Listing> {
     let dir = claude.join(said("sessions"));
     // no folder of records at all: Claude Code cannot say what is open
     if !dir.is_dir() {
@@ -88,15 +133,15 @@ pub(super) fn open_in(claude: &std::path::Path, running: &dyn Fn(u32, &str) -> b
         if v["kind"].as_str() != Some(said("session_kind").as_str()) || v["entrypoint"].as_str() != Some(said("session_entry").as_str()) {
             continue;
         }
-        let (Some(pid), Some(id), Some(socket), Some(started)) = (v["pid"].as_u64().map(|p| p as u32), field("sessionId"), field("messagingSocketPath"), field("procStart")) else { continue };
-        if !running(pid, &started) {
+        let (Some(pid), Some(id), Some(socket), Some(began)) = (v["pid"].as_u64().map(|p| p as u32), field("sessionId"), field("messagingSocketPath"), Began::of(v)) else { continue };
+        if !running(pid, &began) {
             continue;
         }
         // the token its socket asks for: in a file of that process's, written when the same process started
         let key = files
             .iter()
             .filter(|(p, k)| k["peerToken"].is_string() && p.file_name().is_some_and(|n| n.to_string_lossy().split('.').next() == Some(pid.to_string().as_str())))
-            .find(|(_, k)| k["procStart"].as_str().and_then(crate::platform::lstart).is_some_and(|at| crate::platform::lstart(&started) == Some(at)))
+            .find(|(_, k)| Began::of(k) == Some(began))
             .map(|(_, k)| k);
         let token = key.and_then(|k| k["peerToken"].as_str().filter(|t| !t.is_empty()).map(String::from));
         let transcript = transcript_of(claude, &id);
@@ -154,7 +199,7 @@ mod tests {
         let claude = std::env::temp_dir().join(format!("airband-claude-{}", crate::config::random_hex(6)));
         let sessions = claude.join(said("sessions"));
         std::fs::create_dir_all(&sessions).unwrap();
-        let never = |_: u32, _: &str| false;
+        let never = |_: u32, _: &Began| false;
         // the system's own file, and an editor's: no record of Claude Code's
         std::fs::write(sessions.join(".DS_Store"), [0u8, 0, 0, 1, b'B', b'u', b'd', b'1']).unwrap();
         std::fs::write(sessions.join("notes.txt"), "not a record").unwrap();
@@ -166,5 +211,22 @@ mod tests {
         std::fs::write(sessions.join("21.json"), "").unwrap();
         assert!(!open_in(&claude, &never).unwrap().whole);
         let _ = std::fs::remove_dir_all(&claude);
+    }
+
+    #[test]
+    fn a_start_written_on_windows_is_read_in_either_form_and_matched_to_the_moment() {
+        assert_eq!(Began::of(&serde_json::json!({ "procStartFt": "133800000000000000", "procStart": "x" })), Some(Began::FileTime(133_800_000_000_000_000)));
+        assert_eq!(Began::of(&serde_json::json!({ "procStart": "638700000000000000" })), Some(Began::Ticks(638_700_000_000_000_000)));
+        assert_eq!(Began::of(&serde_json::json!({ "procStart": "Sun Nov 22 10:00:11 2026" })), crate::platform::lstart("Sun Nov 22 10:00:11 2026").map(Began::Seconds));
+        assert_eq!(Began::of(&serde_json::json!({ "procStart": "soon" })), None);
+        let created = 133_800_000_000_000_000u64;
+        assert!(same_start(Began::FileTime(created), created));
+        assert!(!same_start(Began::FileTime(created + 1), created));
+        let ticks = |hours_ahead: i64, off_by: i64| Began::Ticks((i128::from(created) + 504_911_232_000_000_000 + i128::from(hours_ahead) * 36_000_000_000 + i128::from(off_by)) as u64);
+        assert!(same_start(ticks(0, 0), created));
+        assert!(same_start(ticks(-8, 5_000_000), created), "eight hours behind, half a second apart");
+        assert!(same_start(ticks(5, -15_000_000), created));
+        assert!(!same_start(ticks(0, 100_000_000), created), "ten seconds apart is another process");
+        assert!(!same_start(ticks(20, 0), created), "no time zone is twenty hours off");
     }
 }

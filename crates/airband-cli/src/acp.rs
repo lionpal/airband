@@ -20,7 +20,6 @@
 //! is what it runs on and `thought_level` how hard it thinks. Those two lists go to the tower as they are
 //! (`hold::State::Ready`), and the model and effort he asked for are set from them before the agent is said
 //! to be there.
-#![cfg(unix)]
 #![expect(clippy::disallowed_macros, reason = "speaks another tool's JSON-RPC protocol")]
 use crate::adapters;
 use crate::hold::{Held, Msg, Tell};

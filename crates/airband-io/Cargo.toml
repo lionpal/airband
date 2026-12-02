@@ -16,6 +16,10 @@ ureq.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# the PATH the system gives a new program, from the registry (child.rs)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
+
 [features]
 # the end-to-end suites' stand-ins for the services a phone reaches (AIRBAND_STAND_IN_HOSTS); never in a build he
 # installs

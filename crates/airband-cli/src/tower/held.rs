@@ -13,8 +13,6 @@
 //! tower is restarted or updated; the tower that starts finds the socket again. Every one is also remembered,
 //! so one whose holder has gone (the computer was restarted) is carried on from where its session was.
 use super::*;
-#[cfg(unix)]
-use tokio::io::AsyncReadExt;
 pub(super) use crate::hold::NotStarted;
 
 /// One held agent, as remembered across restarts.
@@ -65,35 +63,56 @@ fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airband_core::too
 }
 
 /// Where a held agent's holder listens: a short path (a socket's may not be long), of this user's own, that is
-/// the same for the same agent of the same tower every time.
+/// the same for the same agent of the same tower every time. On Windows, a named pipe with this account's
+/// security id in its name.
 fn socket(id: &str) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
     let name: String = airband_core::encode::hex(&Sha256::digest(format!("{}|{id}", config::dir().display()).as_bytes())[..8]);
     #[cfg(unix)]
-    let user = unsafe { libc::getuid() };
-    #[cfg(not(unix))]
-    let user = 0;
-    std::path::PathBuf::from(format!("/tmp/airband-{user}")).join(format!("h-{name}.sock"))
+    let at = format!("/tmp/airband-{}/h-{name}.sock", unsafe { libc::getuid() });
+    #[cfg(windows)]
+    let at = format!(r"\\.\pipe\airband-{}-h-{name}", crate::win::user_sid().unwrap_or_default());
+    std::path::PathBuf::from(at)
 }
 
-/// Say one line to a held agent's holder and read what it answers. Fails when there is none listening: it has
-/// ended, or was never started.
-#[cfg(unix)]
+/// Say one line to a held agent's holder and read the line it answers. Fails when there is none listening: it
+/// has ended, or was never started.
 async fn say(id: &str, line: &[u8]) -> Result<String, String> {
-    let mut to = tokio::net::UnixStream::connect(socket(id)).await.map_err(|e| format!("it is not running: {e}"))?;
-    to.write_all(line).await.map_err(|e| e.to_string())?;
-    to.shutdown().await.map_err(|e| e.to_string())?;
+    use tokio::io::AsyncBufReadExt;
+    let mut to = tokio::io::BufReader::new(connect(id).await?);
+    to.get_mut().write_all(line).await.map_err(|e| e.to_string())?;
+    // the end of what is said, for a holder from before one line was all it read
+    to.get_mut().shutdown().await.map_err(|e| e.to_string())?;
     let mut answer = String::new();
-    tokio::time::timeout(Duration::from_secs(5), to.read_to_string(&mut answer)).await.map_err(|_| "its holder did not answer".to_string())?.map_err(|e| e.to_string())?;
+    tokio::time::timeout(Duration::from_secs(5), to.read_line(&mut answer)).await.map_err(|_| "its holder did not answer".to_string())?.map_err(|e| e.to_string())?;
     Ok(answer)
 }
-/// Holders run on unix only: elsewhere there is never one listening.
-#[cfg(not(unix))]
-async fn say(_: &str, _: &[u8]) -> Result<String, String> {
-    Err(NOT_HERE.into())
+#[cfg(unix)]
+async fn connect(id: &str) -> Result<tokio::net::UnixStream, String> {
+    tokio::net::UnixStream::connect(socket(id)).await.map_err(|e| format!("it is not running: {e}"))
 }
-/// Why an agent cannot be held on this system.
-const NOT_HERE: &str = "airband cannot start agents itself on this system yet";
+/// The holder's pipe, once it is free to take a connection, and only if this account's.
+#[cfg(windows)]
+async fn connect(id: &str) -> Result<tokio::net::windows::named_pipe::NamedPipeClient, String> {
+    use std::os::windows::io::AsRawHandle;
+    let name = socket(id);
+    let mut busy = 0;
+    let pipe = loop {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(&name) {
+            Ok(pipe) => break pipe,
+            // another connection has the one waiting instance: the next is there in a moment
+            Err(e) if e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) && busy < 40 => {
+                busy += 1;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            Err(e) => return Err(format!("it is not running: {e}")),
+        }
+    };
+    if !crate::win::owned_by_me(pipe.as_raw_handle()) {
+        return Err("the pipe at its holder's name is not this account's, so nothing was said to it".into());
+    }
+    Ok(pipe)
+}
 
 /// Where a held agent's holder has got to.
 async fn status(id: &str) -> Result<crate::hold::State, String> {
@@ -126,11 +145,8 @@ const STARTS_WITHIN: Duration = Duration::from_secs(150);
 
 /// Start the program for `kept`, new or carried on, in a holder of its own (`airband hold`): a process apart
 /// from the tower, so the agent goes on when the tower is restarted. Returns once the agent is there (the
-/// holder says so), with what its tool calls its session; or with why it is not. Holders run on unix only.
+/// holder says so), with what its tool calls its session; or with why it is not.
 async fn spawn(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<Started, NotStarted> {
-    if !cfg!(unix) {
-        return Err(NotStarted::Told(NOT_HERE.into()));
-    }
     spawn_with(app, &*app.procs, kept, fresh).await
 }
 
@@ -196,10 +212,13 @@ async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, kept: &Kept
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let sock = socket(&kept.id);
     let (holder, program) = holder_run(&app.cfg(), me, &sock, kept, fresh)?;
-    if let Some(dir) = sock.parent() {
-        airband_io::files::private_folder(dir).map_err(|e| format!("cannot make {} private: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        if let Some(dir) = sock.parent() {
+            airband_io::files::private_folder(dir).map_err(|e| format!("cannot make {} private: {e}", dir.display()))?;
+        }
+        airband_io::files::remove(&sock).ok();
     }
-    airband_io::files::remove(&sock).ok();
     procs.start_apart(holder).map_err(|e| format!("its holder did not start: {e}"))?;
     let called = program.first().cloned().unwrap_or_default();
     let until = Instant::now() + STARTS_WITHIN;

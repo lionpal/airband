@@ -6,7 +6,7 @@
 //!
 //!   airband hold --sock <path> --cwd <folder> --id <agent id> --harness <tool> --by <lines|acp> [--model <name>] [--effort <name>] […] -- <program> [arguments...]
 //!
-//! What the tower says to it is one JSON line a connection, the same whatever the program is ([`Tell`]): his
+//! What the tower says to it is one JSON line a connection, answered with one line, the same whatever the program is ([`Tell`]): his
 //! words for the agent, stop what you are doing, finish, and how are you. How that reaches the program is the
 //! driver's business (`--by`, the two kinds a launcher's row can name, `airband_core::tools::Held`):
 //!
@@ -19,11 +19,10 @@
 //! To "how are you" it answers where it has got to ([`State`]): still starting, ready, or failed and why, with
 //! the last of what the program printed as an error. The tower tells him an agent is there only once it is.
 //!
-//! What the two say to each other is here, the same on every system; the holder itself (`holder.rs`) runs on
-//! unix only.
-#[cfg(unix)]
+//! What the two say to each other is here, the same on every system; the holder itself is in `holder.rs`. It
+//! listens on a socket file only this user can open on unix, and on a named pipe only this account can open on
+//! Windows.
 mod holder;
-#[cfg(unix)]
 pub(crate) use holder::{Held, Msg, run};
 
 /// What the tower says to a holder.

@@ -32,7 +32,6 @@
 #![warn(clippy::let_underscore_must_use)]
 // test code may touch files and build JSON by hand to stand in for the outside
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros, clippy::let_underscore_must_use))]
-#[cfg(unix)]
 mod acp;
 mod adapters;
 mod catalog;
@@ -47,6 +46,8 @@ mod providers;
 mod terminal;
 mod tower;
 mod vault;
+#[cfg(windows)]
+mod win;
 mod setup;
 
 /// What a Debug form shows of text that is his (his words, a task, an email): its length, never the text.
@@ -125,7 +126,6 @@ fn main() {
         },
         Some("hook") => adapters::hook(args.get(1).map(String::as_str)),
         Some("report") => adapters::report::run(&args[1..]),
-        #[cfg(unix)]
         Some("hold") => hold::run(&args[1..]),
         None | Some("run") => tower::run(config::load()),
         Some("install") => install::install(),

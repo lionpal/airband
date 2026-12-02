@@ -15,14 +15,22 @@ pub fn team_name(written: String) -> String {
 struct Install {
     start: String,
     start_without_relay: String,
+    /// The same on Windows, in PowerShell.
+    windows: String,
+    windows_without_relay: String,
 }
 
-/// What to paste in a terminal on his computer to put airband there and start it. With `relay` false, it is
-/// set up to be reached with no relay between.
+/// What to paste in a terminal on his computer to put airband there and start it: in PowerShell when `windows`.
+/// With `relay` false, it is set up to be reached with no relay between.
 #[uniffi::export]
-pub fn install_command(relay: bool) -> String {
+pub fn install_command(relay: bool, windows: bool) -> String {
     let i: Install = serde_json::from_str(include_str!("../../../../site/install.json")).expect("the install file is part of this build, and reads");
-    if relay { i.start } else { i.start_without_relay }
+    match (windows, relay) {
+        (false, true) => i.start,
+        (false, false) => i.start_without_relay,
+        (true, true) => i.windows,
+        (true, false) => i.windows_without_relay,
+    }
 }
 
 /// Is this a pairing link a computer gave (`airband pair`)? Read by the one parser that pairs with it.
@@ -42,6 +50,13 @@ mod tests {
     #[test]
     fn the_install_command_is_the_one_the_site_gives() {
         let site = include_str!("../../../../site/index.html");
-        assert!(site.contains(&super::install_command(true).replace("&&", "&amp;&amp;")) || site.contains(&super::install_command(true)));
+        let command = super::install_command(true, false);
+        assert!(site.contains(&command.replace('&', "&amp;")) || site.contains(&command), "{command}");
+        // Windows' two are the ones its script says it is run with
+        let script = include_str!("../../../../site/install.ps1");
+        for relay in [true, false] {
+            let command = super::install_command(relay, true);
+            assert!(script.contains(&format!("#   {command}\n")), "{command}");
+        }
     }
 }

@@ -206,9 +206,12 @@ pub(crate) fn account() -> Option<Account> {
     let (login, gecos, home) = unsafe { (text((*pw).pw_name), text((*pw).pw_gecos), text((*pw).pw_dir)) };
     Some(Account { login, full: gecos.split(',').next().unwrap_or_default().trim().to_string(), home })
 }
-#[cfg(not(unix))]
+/// On Windows: his sign-in name and profile folder, as Windows sets them for every program he runs.
+#[cfg(windows)]
 pub(crate) fn account() -> Option<Account> {
-    None
+    let login = std::env::var("USERNAME").ok().filter(|n| !n.is_empty())?;
+    // his real profile folder, never a test's stand-in for it
+    Some(Account { login, full: String::new(), home: std::env::var("USERPROFILE").unwrap_or_default() })
 }
 pub(crate) use airband_core::encode::random_hex;
 fn default_permission_wait() -> u64 {
@@ -223,7 +226,11 @@ fn new_token() -> String {
 pub(crate) fn home() -> PathBuf {
     #[cfg(test)]
     return tests_home::get();
-    #[cfg(not(test))]
+    // Windows' own say first there: HOME is often unset, and set by a shell (Git Bash, which runs Claude Code's
+    // hooks) it can be somewhere else, and a hook and the tower would then keep their files apart
+    #[cfg(all(not(test), windows))]
+    return std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).expect("no home directory (USERPROFILE or HOME)");
+    #[cfg(all(not(test), not(windows)))]
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).expect("no home directory (HOME or USERPROFILE)")
 }
 pub(crate) fn dir() -> PathBuf {

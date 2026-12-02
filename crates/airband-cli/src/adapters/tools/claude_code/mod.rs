@@ -43,7 +43,10 @@ fn named_by_him(record: &Value) -> Option<String> {
 /// permission prompts; let in; turned away) only to a socket in the same folder as the session's own, named on
 /// the message.
 pub(super) fn inbox(path: String, token: Option<String>) -> Deliver {
-    let replies = std::path::Path::new(&path).parent().map(|f| f.display().to_string());
+    // On Windows a session answers only an address one of its own kind vouches for: a key file of the sender's in
+    // Claude Code's own folder, which airband does not write. So there it is not asked to say what came of a
+    // message.
+    let replies = if cfg!(windows) { None } else { std::path::Path::new(&path).parent().map(|f| f.display().to_string()) };
     Deliver::Socket { path, token, replies }
 }
 
@@ -363,7 +366,7 @@ impl crate::adapters::Harness for ClaudeCode {
         events(hook)
     }
     fn hooks(&self) -> Option<crate::adapters::hooks::File> {
-        Some(crate::adapters::hooks::File { name: self.name(), path: claude_home().join(crate::adapters::row_says(HARNESS, "hooks_file")), events: HOOKS, shape: crate::adapters::hooks::Shape::Common })
+        Some(crate::adapters::hooks::File { name: self.name(), path: claude_home().join(crate::adapters::row_says(HARNESS, "hooks_file")), events: HOOKS, shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
     }
     fn permission(&self, hook: &Value) -> Option<PermissionAsk> {
         permission(hook)
@@ -508,7 +511,7 @@ mod tests {
         let cut = sessions.join("17.json");
         let whole = std::fs::read_to_string(&cut).unwrap();
         std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
-        let running = |pid: u32, started: &str| pid != 14 && started == format!("Sun Nov 22 10:00:{pid:02} 2026");
+        let running = |pid: u32, began: &sessions::Began| pid != 14 && Some(*began) == crate::platform::lstart(&format!("Sun Nov 22 10:00:{pid:02} 2026")).map(sessions::Began::Seconds);
         let listing = open_in(&claude, &running).unwrap();
         // the one cut short is not read, and the look says it is not whole: nobody missing from it has ended
         assert!(!listing.whole);
@@ -518,11 +521,12 @@ mod tests {
         assert_eq!(ids, ["open-one", "open-two", "rewritten"]);
         let one = &open[0].agent;
         assert_eq!((one.harness.as_str(), one.cwd.as_deref(), one.pid, one.title.as_deref()), ("claude-code", Some("/x/shop"), Some(11), None));
-        assert_eq!(one.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/11.sock".into(), token: Some("tok-11".into()), replies: Some("/tmp/cc-socks".into()) }));
+        let replies = (!cfg!(windows)).then(|| "/tmp/cc-socks".to_string());
+        assert_eq!(one.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/11.sock".into(), token: Some("tok-11".into()), replies: replies.clone() }));
         assert_eq!(one.meta.get("transcript").and_then(Value::as_str), Some(project.join("open-one.jsonl").display().to_string().as_str()));
         let two = &open[1].agent;
         assert_eq!(two.title.as_deref(), Some("shop removals"));
-        assert_eq!(two.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/12.sock".into(), token: None, replies: Some("/tmp/cc-socks".into()) }));
+        assert_eq!(two.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/12.sock".into(), token: None, replies }));
         // with no record kept at all, Claude Code cannot say what is open: nothing is signed off on that
         assert!(open_in(&claude.join("nowhere"), &running).is_none());
         let _ = std::fs::remove_dir_all(&claude);

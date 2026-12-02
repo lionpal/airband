@@ -17,7 +17,6 @@
 //! OpenCode's own record of the session says so (`record`).
 #![expect(clippy::disallowed_macros, reason = "the tool's own request bodies")]
 mod commands;
-#[cfg(unix)]
 mod record;
 use crate::adapters::Tower;
 use airband_io::http::Ask;
@@ -273,7 +272,6 @@ impl crate::adapters::Harness for OpenCode {
     fn commands(&self, agent: &Agent, listed: Option<&[airband_core::commands::Listed]>) -> Option<crate::adapters::commands::Found> {
         commands::commands(agent, listed)
     }
-    #[cfg(unix)]
     fn acp_record(&self, session: &str) -> Option<Box<dyn crate::adapters::AcpRecord>> {
         Some(Box::new(record::Record::of(session)))
     }

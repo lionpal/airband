@@ -22,10 +22,25 @@ for target in "$@"; do
   # the two files a release has for it, by which each is: a system it is not released for stops here
   files=$(scripts/release-files.sh "$target")
   plain="dist/$(printf '%s\n' "$files" | awk '$2 == "binary" { print $3 }')"
-  bottle="dist/$(printf '%s\n' "$files" | awk '$2 == "bottle" { print $3 }')"
+  bottle_name=$(printf '%s\n' "$files" | awk '$2 == "bottle" { print $3 }')
   cargo build --release --locked -p airband-cli --target "$target"
   # where cargo put it: CARGO_TARGET_DIR when set, never a copy an earlier build left in target/
   bin="${CARGO_TARGET_DIR:-target}/$target/release/airband"
+  # Windows: airband.exe and airbandw.exe (what Windows starts at sign-in, to run it with no window), in a .zip
+  # with its LICENSE and NOTICE (run from Git Bash on a Windows runner; the zip is
+  # made by PowerShell, which every Windows has, and opened by install.ps1 the same way)
+  case "$target" in
+    *-windows-*)
+      stage=$(mktemp -d)
+      cp "$bin.exe" "${bin}w.exe" LICENSE NOTICE "$stage/"
+      rm -f "$plain"
+      powershell.exe -NoProfile -Command "Compress-Archive -Path '$(cygpath -w "$stage")\\*' -DestinationPath '$(cygpath -w "$plain")'"
+      rm -rf "$stage"
+      sha256sum "$plain" | cut -d' ' -f1 > "$plain.sha256"
+      echo "$plain  $(cat "$plain.sha256")"
+      continue ;;
+  esac
+  bottle="dist/$bottle_name"
   # A Mac binary is signed with the Developer ID certificate, when this Mac has one, and sent to Apple's
   # notary service, when the App Store Connect key is in the environment (ASC_KEY_ID, ASC_ISSUER_ID,
   # ASC_KEY_PATH, as scripts/testflight.sh uses). A bare binary cannot carry the notary's ticket with it, so

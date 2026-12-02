@@ -35,6 +35,7 @@ for name in $names; do
     continue
   fi
   aws s3 cp "$f.sha256" "s3://$BUCKET/releases/$version/$name.sha256" --content-type text/plain --cache-control 'public, max-age=300' --only-show-errors
-  aws s3 cp "$f" "s3://$BUCKET/releases/$version/$name" --content-type application/gzip --cache-control 'public, max-age=31536000, immutable' --only-show-errors
+  case "$name" in *.zip) type=application/zip ;; *) type=application/gzip ;; esac
+  aws s3 cp "$f" "s3://$BUCKET/releases/$version/$name" --content-type "$type" --cache-control 'public, max-age=31536000, immutable' --only-show-errors
   echo "published $name  $(cat "$f.sha256")"
 done

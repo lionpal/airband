@@ -67,8 +67,11 @@ impl Procs for SystemProcs {
             libc::kill(pid as i32, libc::SIGTERM);
         }
     }
-    #[cfg(not(unix))]
-    fn terminate(&self, _pid: u32) {}
+    /// Windows has no asking a program with no window to finish: it is ended outright.
+    #[cfg(windows)]
+    fn terminate(&self, pid: u32) {
+        crate::win::terminate(pid);
+    }
     #[cfg(unix)]
     fn start_apart(&self, run: Run) -> Result<(), String> {
         use std::os::unix::process::CommandExt;
@@ -94,9 +97,34 @@ impl Procs for SystemProcs {
         });
         Ok(())
     }
-    #[cfg(not(unix))]
-    fn start_apart(&self, _run: Run) -> Result<(), String> {
-        Err("starting a program apart is not available on this system yet".into())
+    /// On Windows: with a console of its own that has no window, in a process group of its own, and out of
+    /// the job the tower runs in, so ending the tower leaves it running. Where that job does not let a program
+    /// leave it, it is started in the job.
+    #[cfg(windows)]
+    fn start_apart(&self, run: Run) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        let start = |flags: u32| {
+            let mut cmd = airband_io::child::command(&run.program);
+            cmd.args(&run.args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).creation_flags(flags);
+            for k in &run.unset {
+                cmd.env_remove(k);
+            }
+            for (k, v) in &run.set {
+                cmd.env(k, v);
+            }
+            cmd.spawn()
+        };
+        let apart = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+        let child = match start(apart | CREATE_BREAKAWAY_FROM_JOB) {
+            Err(e) if e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32) => start(apart),
+            started => started,
+        };
+        let mut child = child.map_err(|e| e.to_string())?;
+        std::thread::spawn(move || {
+            child.wait().ok();
+        });
+        Ok(())
     }
 }
 
@@ -134,7 +162,7 @@ pub(in crate::tower) fn end_and_wait_here(procs: &dyn Procs, pid: u32) -> Result
 /// to its own. Its ending is the system saying so, never a guess at how long it takes.
 pub(in crate::tower) fn end_child(procs: &dyn Procs, child: &mut std::process::Child) {
     procs.terminate(child.id());
-    // no asking on this system: a child of its own is ended outright
+    // no asking on this system: a child of its own is ended outright (`terminate` has done it)
     #[cfg(not(unix))]
     child.kill().ok();
     child.wait().ok();

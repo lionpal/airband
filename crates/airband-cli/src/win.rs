@@ -1,0 +1,277 @@
+//! Windows' own ways of doing what unix does with a user id, a socket file's mode, a process group and a signal:
+//! this account's security id, a named pipe only this account can open, the moment a process started, ending one
+//! outright, and a job that ends a holder's programs with it.
+#![cfg(windows)]
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::io::{FromRawHandle, RawHandle};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
+use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT};
+use windows_sys::Win32::Security::{GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject};
+use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess};
+
+/// Text as Windows takes it: wide, ending in a nul.
+pub(crate) fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
+    text.as_ref().encode_wide().chain([0]).collect()
+}
+
+/// Wide text Windows wrote, up to its nul.
+///
+/// # Safety
+/// `at` points to wide text that ends in a nul.
+unsafe fn from_wide(at: *const u16) -> String {
+    let mut len = 0;
+    // SAFETY: the text ends in a nul, so every place read up to it is in it
+    while unsafe { *at.add(len) } != 0 {
+        len += 1;
+    }
+    // SAFETY: the `len` places before the nul are the text
+    OsString::from_wide(unsafe { std::slice::from_raw_parts(at, len) }).to_string_lossy().into_owned()
+}
+
+/// What Windows said went wrong just now, after what was being done.
+fn failed(doing: &str) -> String {
+    format!("{doing}: {}", std::io::Error::last_os_error())
+}
+
+/// A security id as text (`S-1-5-21-…`).
+///
+/// # Safety
+/// `sid` is a valid security id.
+unsafe fn sid_text(sid: PSID) -> Option<String> {
+    let mut text: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the id is valid; the text Windows makes is read and then given back to it
+    unsafe {
+        if ConvertSidToStringSidW(sid, &mut text) == 0 {
+            return None;
+        }
+        let said = from_wide(text);
+        LocalFree(text.cast());
+        Some(said)
+    }
+}
+
+/// This account's security id, as text: what names it in a pipe's list of who may open it, and in a task that
+/// starts at its sign-in.
+pub(crate) fn user_sid() -> Result<String, String> {
+    static SID: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    SID.get_or_init(|| {
+        // SAFETY: this process's token is opened here, read and closed
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(failed("cannot read who this program runs as"));
+            }
+            let user = token_user(token);
+            let why = failed("cannot read this account's security id");
+            CloseHandle(token);
+            user.ok_or(why)
+        }
+    })
+    .clone()
+}
+
+/// Who may open a pipe of this account's: this account and the system, and nobody else. Its owner is this account
+/// too, which is how one opening it knows whose it is ([`owned_by_me`]).
+struct OnlyMe {
+    descriptor: PSECURITY_DESCRIPTOR,
+}
+impl OnlyMe {
+    fn new() -> Result<OnlyMe, String> {
+        let sid = user_sid()?;
+        let sddl = wide(format!("O:{sid}D:P(A;;GA;;;{sid})(A;;GA;;;SY)"));
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: the text ends in a nul; the descriptor Windows makes is given back to it on drop
+        if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) } == 0 {
+            return Err(failed("cannot say who may open the pipe"));
+        }
+        Ok(OnlyMe { descriptor })
+    }
+    fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: self.descriptor, bInheritHandle: 0 }
+    }
+}
+impl Drop for OnlyMe {
+    fn drop(&mut self) {
+        // SAFETY: made by Windows in `new`, and given back once
+        unsafe { LocalFree(self.descriptor) };
+    }
+}
+// SAFETY: the descriptor is only read once made, and freed once
+unsafe impl Send for OnlyMe {}
+
+/// A named pipe only this account can open, from this computer only: what a holder listens on, as a socket
+/// file of mode 600 is on unix. The name is the holder's while it runs: one instance is always waiting, so no
+/// other program can take the name between two connections.
+pub(crate) struct PipeListener {
+    name: Vec<u16>,
+    only_me: OnlyMe,
+    waiting: HANDLE,
+}
+// SAFETY: the handle is used by one thread at a time (the listener is moved to the thread that accepts)
+unsafe impl Send for PipeListener {}
+
+impl PipeListener {
+    /// Listen at `name` (`\\.\pipe\…`). Fails when another program has the name already.
+    pub(crate) fn open(name: &str) -> Result<PipeListener, String> {
+        let only_me = OnlyMe::new()?;
+        let name = wide(name);
+        let waiting = instance(&name, &only_me, true).map_err(|e| format!("cannot listen on its pipe: {e}"))?;
+        Ok(PipeListener { name, only_me, waiting })
+    }
+    /// The next connection, as a file to read its line from and write the answer to. Closing it ends the
+    /// connection.
+    pub(crate) fn accept(&mut self) -> std::io::Result<std::fs::File> {
+        // SAFETY: the waiting instance is this listener's own and open
+        let connected = unsafe { ConnectNamedPipe(self.waiting, std::ptr::null_mut()) } != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+        if !connected {
+            return Err(std::io::Error::last_os_error());
+        }
+        // the next one waits before this one is handed on: the name is never free
+        let next = instance(&self.name, &self.only_me, false)?;
+        let this = std::mem::replace(&mut self.waiting, next);
+        // SAFETY: the handle is open, and from here the file is its only owner
+        Ok(unsafe { std::fs::File::from_raw_handle(this as RawHandle) })
+    }
+}
+impl Drop for PipeListener {
+    fn drop(&mut self) {
+        // SAFETY: the waiting instance is this listener's own
+        unsafe { CloseHandle(self.waiting) };
+    }
+}
+
+/// One instance of the pipe, waiting for a connection.
+fn instance(name: &[u16], only_me: &OnlyMe, first: bool) -> std::io::Result<HANDLE> {
+    let attributes = only_me.attributes();
+    let mode = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+    // SAFETY: the name ends in a nul, and the attributes and the descriptor they point to outlive the call
+    let pipe = unsafe { CreateNamedPipeW(name.as_ptr(), mode, PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, &attributes) };
+    if pipe == INVALID_HANDLE_VALUE { Err(std::io::Error::last_os_error()) } else { Ok(pipe) }
+}
+
+/// Whether the pipe at the other end of `handle` is this account's: a pipe whose name another account took first
+/// is never told anything. Its owner says so; a program run as administrator makes what it makes owned by the
+/// administrators, and then the account the program at the other end runs as is asked.
+pub(crate) fn owned_by_me(handle: RawHandle) -> bool {
+    /// The administrators of this computer, as an owner.
+    const ADMINISTRATORS: &str = "S-1-5-32-544";
+    let Ok(me) = user_sid() else { return false };
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: the handle is open; the owner points into the descriptor Windows makes, which is given back after
+    let whose = unsafe {
+        if GetSecurityInfo(handle as HANDLE, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &mut owner, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut descriptor) != 0 {
+            return false;
+        }
+        let whose = sid_text(owner);
+        LocalFree(descriptor);
+        whose
+    };
+    match whose.as_deref() {
+        Some(w) if w == me => true,
+        Some(ADMINISTRATORS) => server_runs_as(handle).is_some_and(|w| w == me),
+        _ => false,
+    }
+}
+
+/// The account the program at the other end of a pipe runs as.
+fn server_runs_as(handle: RawHandle) -> Option<String> {
+    let mut pid = 0u32;
+    // SAFETY: the pipe handle is open; the process and its token are opened here, read and closed
+    unsafe {
+        if GetNamedPipeServerProcessId(handle as HANDLE, &mut pid) == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut token: HANDLE = std::ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        CloseHandle(process);
+        if opened == 0 {
+            return None;
+        }
+        let user = token_user(token);
+        CloseHandle(token);
+        user
+    }
+}
+
+/// The account a token is of, as text.
+///
+/// # Safety
+/// `token` is open with `TOKEN_QUERY`.
+unsafe fn token_user(token: HANDLE) -> Option<String> {
+    let mut len = 0u32;
+    // SAFETY: asked how long the user record is, then read into a buffer of that size (of u64s, so it is aligned)
+    unsafe {
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        if GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 {
+            return None;
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        sid_text(user.User.Sid)
+    }
+}
+
+/// When process `pid` started, as Windows keeps it (a FILETIME: tenths of a microsecond since 1601, UTC). None
+/// when there is no such process, or it cannot be asked.
+pub(crate) fn started(pid: u32) -> Option<u64> {
+    // SAFETY: the handle is opened here, asked its times and closed
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        let asked = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user);
+        CloseHandle(process);
+        (asked != 0).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+}
+
+/// End process `pid` outright: Windows has no way to ask a program with no window of its own to finish.
+pub(crate) fn terminate(pid: u32) {
+    // SAFETY: the handle is opened here, used once and closed
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !process.is_null() {
+            TerminateProcess(process, 1);
+            CloseHandle(process);
+        }
+    }
+}
+
+/// Put this process in a job of its own that ends every process in it when this one ends: the programs a holder
+/// starts, and theirs, go with it, as a process group is ended on unix. A program may still leave the job when
+/// it starts one apart (`CREATE_BREAKAWAY_FROM_JOB`). The job lasts as long as this process does.
+pub(crate) fn end_with_me() -> Result<(), String> {
+    // SAFETY: the job is made here, set, and this process put in it; its handle is left open on purpose, so it
+    // closes, and the job ends its processes, only when this process ends
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(failed("cannot make a job"));
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        if SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
+            let why = failed("cannot set up a job");
+            CloseHandle(job);
+            return Err(why);
+        }
+        if AssignProcessToJobObject(job, GetCurrentProcess()) == 0 {
+            let why = failed("cannot join a job");
+            CloseHandle(job);
+            return Err(why);
+        }
+    }
+    Ok(())
+}

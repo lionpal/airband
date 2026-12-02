@@ -1,6 +1,7 @@
 name: Release
-# Builds the `airband` command for macOS and Linux and publishes it where anyone can download it:
+# Builds the `airband` command for macOS, Linux and Windows and publishes it where anyone can download it:
 #   https://airband.dev/releases/<version>/airband-<version>-<target>.tar.gz    the binary, for anyone
+#   https://airband.dev/releases/<version>/airband-<version>-<target>.zip       Windows' (install.ps1 takes it)
 #   https://airband.dev/releases/<version>/airband-<version>.<tag>.bottle.tar.gz   the same, as Homebrew wants it
 #   (each with its checksum at the same address plus .sha256)
 #   https://airband.dev/releases/latest.json                                    ({"version": "<version>"})
@@ -14,7 +15,7 @@ name: Release
 # A file that is already published is never replaced, because the formula pins its checksum. To publish a
 # different build, release a new version.
 #
-# Every release is eight files, two for each system (scripts/release-files.sh lists them), and latest.json is
+# Every release is ten files, two for each Mac and Linux system and one for each Windows one (scripts/release-files.sh lists them), and latest.json is
 # written only once all eight are served from airband.dev and each matches its checksum
 # (scripts/check-release.sh --all). The tap updates its formula from latest.json, so it is never pointed at a
 # release with a file missing. In 0.9.5 the Mac's two binaries were published by hand and its two bottles were
@@ -57,9 +58,35 @@ jobs:
           "$RUNNER_TEMP/airband" --version
       - uses: actions/upload-artifact@v4
         with: { name: 'dist-${{ matrix.target }}', path: dist/, if-no-files-found: error }
+  windows:
+    name: Build for ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: '${{ matrix.target }}' }
+      - run: scripts/package.sh ${{ matrix.target }}
+      - name: Check the binary says its version
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist -Filter 'airband-*-${{ matrix.target }}.zip' | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath "$env:RUNNER_TEMP\airband"
+          & "$env:RUNNER_TEMP\airband\airband.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "$env:RUNNER_TEMP\airband\airbandw.exe")) { throw 'airbandw.exe is not in the zip' }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'dist-${{ matrix.target }}', path: dist/, if-no-files-found: error }
   publish:
     name: Publish to airband.dev/releases
-    needs: [linux]
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions: { id-token: write, contents: write }
@@ -75,7 +102,7 @@ jobs:
           version=$(scripts/version.sh)
           echo "version=$version" >> "$GITHUB_ENV"
           ls -l dist
-          scripts/publish-release.sh x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+          scripts/publish-release.sh x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-pc-windows-msvc
       # latest.json names a version only once every file of it is served, the Mac's too, which are published from a
       # Mac: the tap updates from it and would fail on a file that is not there
       - name: Check every file of the release is served and matches its checksum
