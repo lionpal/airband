@@ -37,19 +37,29 @@ grep -q '^AIRBAND_RELAY_DYNAMO=' "$here/relay.env"
 relay=0; caddy=0; units=0
 place "$here/relay.env" /etc/airband/relay.env 644 && { relay=1; caddy=1; }
 . /etc/airband/relay.env
-# Caddy proves the names by records in the DNS zone: as this server, or, when the zone is in another account, as
-# the role that account gives for it (ZONE_ROLE), which the server's own role may become
-if [ -n "${ZONE_ROLE:-}" ]; then
-  printf '[default]\nrole_arn = %s\ncredential_source = Ec2InstanceMetadata\n' "$ZONE_ROLE" > "$here/caddy-aws.config"
-else
-  printf '[default]\n' > "$here/caddy-aws.config"
-fi
-place "$here/caddy-aws.config" /etc/airband/caddy-aws.config 644 && caddy=2
+# Caddy proves the names by records in the DNS zone: in Route 53, as this server (DNS unset), or at Cloudflare
+# (DNS=cloudflare), with the token kept encrypted in /airband/cloudflare-dns-token, which can write that zone's
+# records and do nothing else. The token goes in a file only root reads; systemd hands it to Caddy.
+provider=${DNS:-route53}
+case "$provider" in
+  route53)
+    printf 'dns route53 {\n\thosted_zone_id {$ZONE_ID}\n}\n' > "$here/dns.caddy"
+    : > "$here/caddy-dns.env" ;;
+  cloudflare)
+    printf 'dns cloudflare {env.CF_API_TOKEN}\n' > "$here/dns.caddy"
+    (umask 077; printf 'CF_API_TOKEN=%s\n' "$(aws ssm get-parameter --region "$region" --name /airband/cloudflare-dns-token --with-decryption --query Parameter.Value --output text)" > "$here/caddy-dns.env")
+    grep -q '^CF_API_TOKEN=.' "$here/caddy-dns.env" ;;
+  *) echo "DNS=$provider: not a zone this knows"; exit 1 ;;
+esac
+place "$here/dns.caddy" /etc/caddy/dns.caddy 644 && caddy=1
+place "$here/caddy-dns.env" /etc/airband/caddy-dns.env 600 && caddy=2
+rm -f "$here/caddy-dns.env" /etc/airband/caddy-aws.config
 
-if [ ! -x /usr/local/bin/caddy ]; then
+# a Caddy with the module for that zone (one is put in the bucket by hand: infra/cdk.mjs says how)
+if [ ! -x /usr/local/bin/caddy ] || ! /usr/local/bin/caddy list-modules | grep -qx "dns.providers.$provider"; then
   aws s3 cp --only-show-errors "s3://$SHIP_BUCKET/caddy/caddy-linux-arm64" "$here/caddy"
   install -m 755 "$here/caddy" /usr/local/bin/caddy
-  caddy=1
+  caddy=2
 fi
 place "$here/Caddyfile" /etc/caddy/Caddyfile 644 && caddy=1
 place "$here/caddy.service" /etc/systemd/system/caddy.service 644 && { caddy=2; units=1; }
@@ -79,7 +89,7 @@ else
 fi
 
 # a Caddyfile that Caddy would refuse stops the deploy here, with the old settings still in use
-(set -a; . /etc/airband/relay.env; set +a; /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -3)
+(set -a; . /etc/airband/relay.env; . /etc/airband/caddy-dns.env; set +a; /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -3)
 if ! systemctl is-active --quiet caddy || [ "$caddy" = 2 ]; then
   systemctl restart caddy
   echo "Caddy was started"

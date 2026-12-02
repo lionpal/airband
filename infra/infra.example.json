@@ -3,7 +3,7 @@
   "region": "us-east-1",
   "zoneName": "example.com",
   "zoneId": "…",
-  "zoneRole": "arn:aws:iam::…:role/… (only when the zone is in another account)",
+  "dns": "cloudflare (leave it out when the zone is in Route 53 in this account, with zoneId)",
   "siteNames": true,
   "domain": "relay.example.com",
   "vpcId": "…",

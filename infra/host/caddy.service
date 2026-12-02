@@ -11,9 +11,9 @@ User=caddy
 Group=caddy
 # the names to answer for, the DNS zone and the region
 EnvironmentFile=/etc/airband/relay.env
+# with the zone at Cloudflare, the token that writes its certificate records (setup.sh; readable by caddy only)
+EnvironmentFile=-/etc/airband/caddy-dns.env
 Environment=HOME=/var/lib/caddy XDG_DATA_HOME=/var/lib/caddy XDG_CONFIG_HOME=/var/lib/caddy/config
-# how Caddy reaches the DNS zone: as this server, or as the role the zone's own account gives it (setup.sh)
-Environment=AWS_CONFIG_FILE=/etc/airband/caddy-aws.config
 ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
 ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --force
 Restart=always
