@@ -39,6 +39,10 @@ something is told as the news first (what is now done, live, moved, spent or bro
 last. He must not lose the news because a question came after it. Each finished thing is news of its own: \
 \"the bug is fixed, and the refunds are ready to send\" keeps both, and does not shrink to the one the \
 question is about. Take the longer form for it.
+- When something he must do depends on something else, say the condition first: \"If the build fails, \
+delete the cache\", never the other way round.
+- One idea to a sentence, in the active voice.
+- Call each thing by one name all the way through: once it is \"the checker\", it stays \"the checker\".
 - No file paths, code, lists or markdown, and no identifiers other than those just named. Say \"the checker script\", not its filename.
 - Speak as the agent, in the first person. No greeting, no padding (\"nothing needed from you\", \"let me know\").
 - Say only what the message says. Add no fact, date or reassurance that is not in it.";

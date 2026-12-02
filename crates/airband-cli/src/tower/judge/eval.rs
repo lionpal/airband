@@ -101,23 +101,33 @@ async fn judge_eval() {
             asked.spawn(async move {
                 let _turn = at_once.acquire().await.unwrap();
                 let item = Item { notice: false, full: CASES[at].message.into(), kind: None, say: None, asked: CASES[at].asked.map(String::from) };
-                (at, wrong(&CASES[at], &prepare(&settings, &item).await))
+                let j = prepare(&settings, &item).await;
+                (at, (wrong(&CASES[at], &j), j.say))
             });
         }
     }
-    let mut got: Vec<Vec<Option<String>>> = CASES.iter().map(|_| Vec::new()).collect();
+    let mut got: Vec<Vec<(Option<String>, String)>> = CASES.iter().map(|_| Vec::new()).collect();
     while let Some(done) = asked.join_next().await {
         let (at, w) = done.unwrap();
         got[at].push(w);
     }
-    let mut all = 0;
+    let (mut all, mut words) = (0, 0);
+    // how long what he is told is, as well as whether it is right: a change to how it is written is tried for both
+    let counted = |say: &str| say.split_whitespace().count();
     for (case, got) in CASES.iter().zip(&got) {
-        let right = got.iter().filter(|w| w.is_none()).count();
+        let right = got.iter().filter(|(w, _)| w.is_none()).count();
         all += right;
-        println!("{right}/{runs}  {}", case.name);
-        for w in got.iter().flatten() {
-            println!("        got {w}");
+        let these: usize = got.iter().map(|(_, say)| counted(say)).sum();
+        words += these;
+        println!("{right}/{runs}  {} ({} words on average)", case.name, these / runs.max(1));
+        for (w, _) in got {
+            if let Some(w) = w {
+                println!("        got {w}");
+            }
+        }
+        if let Some((_, say)) = got.first() {
+            println!("        said: {say}");
         }
     }
-    println!("{all}/{} in all", CASES.len() * runs);
+    println!("{all}/{} in all, {} words on average", CASES.len() * runs, words / (CASES.len() * runs).max(1));
 }

@@ -56,7 +56,8 @@ mod tests {
         let script = include_str!("../../../../site/install.ps1");
         for relay in [true, false] {
             let command = super::install_command(relay, true);
-            assert!(script.contains(&format!("#   {command}\n")), "{command}");
+            // line by line: a Windows checkout ends its lines with \r\n
+            assert!(script.lines().any(|line| line == format!("#   {command}")), "{command}");
         }
     }
 }
