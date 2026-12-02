@@ -228,16 +228,16 @@ mod tests {
         assert!(TeamName::new("!!").is_err() && TeamName::new("a name far longer than any team may have").is_err());
         assert_eq!(names("/a/Work/shop/"), ["shop", "work shop", "a work shop"]);
         assert_eq!(names("/"), Vec::<String>::new());
-        assert_eq!(team_on("Charles's Laptop", &tn("shop")), "charless laptop shop");
+        assert_eq!(team_on("Sam's Laptop", &tn("shop")), "sams laptop shop");
         // N22: a folder's names and a computer's in front keep to the length he may name a team, so the tower
         // never gives a team a name it would refuse him
         let long = team_names("/work/an extremely long client project name/the actual repository");
         assert!(!long.is_empty() && long.iter().all(|n| TeamName::new(n.as_str()).as_ref() == Ok(n)), "{long:?}");
         assert_eq!(long[0], "the actual repository");
         assert_eq!(names("/x/abcdefghijklmnopqrstuvwxyz0123"), ["abcdefghijklmnopqrstuvwx"]);
-        let on = team_on("Charles's MacBook Pro", &long[0]);
+        let on = team_on("Samantha's MacBook Pro", &long[0]);
         assert!(TeamName::new(on.as_str()).as_ref() == Ok(&on), "{on}");
-        assert_eq!(team_on("Charles's MacBook Pro", &tn("shop")), "charless macbook shop");
+        assert_eq!(team_on("Samantha's MacBook Pro", &tn("shop")), "samanthas macbook shop");
         let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named };
         assert_eq!((c("shop", "three", false).shown(), c("warehouse", "removals", true).shown(), c("shop", "13", false).shown()), ("shop 3".to_string(), "warehouse removals".to_string(), "shop 13".to_string()));
     }
