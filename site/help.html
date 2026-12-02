@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>airband: help</title>
+<meta name="description" content="Help with airband: getting started, pairing, notifications, listening, Claude Code, and how to reach us.">
+<style>
+:root { --ground: #0B0B0C; --ink: #F4F4F0; --soft: #C9C9C5; --quiet: #8E8E93; --line: #1B1D1E; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--soft); font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 680px; margin: 0 auto; padding: 48px 20px 96px; }
+a { color: var(--ink); }
+h1 { margin: 28px 0 8px; font-size: 40px; line-height: 1.1; letter-spacing: -0.03em; color: var(--ink); }
+h2 { margin: 40px 0 8px; font-size: 21px; letter-spacing: -0.01em; color: var(--ink); }
+h3 { margin: 28px 0 6px; font-size: 18px; color: var(--ink); }
+h4 { margin: 22px 0 6px; font-size: 16px; color: var(--ink); }
+strong { color: var(--ink); font-weight: 600; }
+.part { margin-top: 64px; padding-top: 8px; border-top: 1px solid var(--line); }
+p, li { margin: 0 0 12px; }
+ul { margin: 0; padding-left: 20px; }
+.when { color: var(--quiet); font-size: 15px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
+pre { margin: 0 0 12px; padding: 12px 14px; border-radius: 10px; background: #141716; color: var(--ink); font: 14px/1.5 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; }
+code { font: 15px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+  <a href="/">airband</a>
+  <h1>Help</h1>
+  <p>Can't find your answer? Write to <a href="mailto:c@lols.lol">c@lols.lol</a>. Say what you did, what happened, and which phone and computer you use.</p>
+
+  <h2>Get started</h2>
+  <p>On your Mac or Linux computer, in a terminal:</p>
+  <pre>curl -fsSL https://airband.dev/install.sh | sh</pre>
+  <p>Or with Homebrew: <code>brew install lionpal/airband/airband &amp;&amp; airband start</code>. Then get the app <a href="https://apps.apple.com/app/id6836560813">on the App Store</a> and scan the code your computer shows.</p>
+  <p>Start your coding agents the way you always do. Each session shows up in the app under its project. airband works with Claude Code, Codex, OpenCode and Antigravity CLI.</p>
+  <p>In Codex, type <code>/hooks</code> once and trust airband's hooks.</p>
+
+  <h2>Pair your computer</h2>
+  <p>In the app, the last setup step shows a command. Run it in a terminal on the computer where your agents work, then scan the code it shows. To see the code again, run <code>airband pair</code>. The pairing link is private: anyone who has it can talk to your agents.</p>
+
+  <h2>Claude Code doesn't get what you say</h2>
+  <p>Since Claude Code 2.1.331, a Claude Code session that runs without permission prompts holds messages that come from outside it. It shows each one at the computer for you to approve, and drops it after 5 minutes if you don't. What you say to it from the app is one of those messages. Sessions that ask before running tools take them as before.</p>
+  <p>To let them through, add this line to <code>~/.claude/settings.json</code>:</p>
+  <pre>"crossSessionInbound": "accept"</pre>
+  <p>With it, any Claude Code session on your computer can also message another without asking you.</p>
+
+  <h2>The phone does not connect</h2>
+  <p>Run <code>airband status</code> on the computer. It says whether airband is running and whether a phone is connected. The computer has to be awake and online.</p>
+
+  <h2>No notifications</h2>
+  <p>Check that notifications for airband are on in the phone's settings. A phone paired without the relay gets none.</p>
+
+  <h2>The microphone is still getting ready</h2>
+  <p>A listening model that runs on your phone can take up to 15 minutes to get ready the first time. You can type meanwhile. The ring around the microphone shows how far it has got.</p>
+
+  <h2>Update airband</h2>
+  <p>Run the install command again. With Homebrew, run <code>brew upgrade airband</code>, then <code>airband install</code>.</p>
+
+  <h2>Unpair and delete</h2>
+  <p>There are no accounts. In the app, open Settings and choose Forget all to unpair. Deleting the app removes its messages from the phone. On the computer, <code>airband uninstall</code> takes airband out of your coding tools and stops it starting at login.</p>
+
+  <p><a href="/privacy">Privacy policy</a> · <a href="https://github.com/lionpal/airband/issues">Report a problem on GitHub</a></p>
+</main>
+</body>
+</html>
