@@ -100,6 +100,10 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         }
         #endif
         #if DEBUG
+        // development only: `-airband.devDemo YES` opens the demo, as its button would, for a screenshot (the car's)
+        if Dev.flag("devDemo") && links?.isEmpty != false { DispatchQueue.main.async { self.tryDemo() } }
+        #endif
+        #if DEBUG
         // development only: `-airband.devMic YES` opens the microphone a few seconds after launch, as a tap on
         // the big button would, for a run nobody is there to tap
         // the models he chose are fetched first, the microphone is open for eight seconds, and what it heard is sent

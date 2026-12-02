@@ -172,6 +172,9 @@ pub(crate) struct Takes {
     list: Mutex<List>,
     keeper: airband_io::kept::Keeper,
     tell: Mutex<Option<Tell>>,
+    /// The last few takes his computer took, by id, and the moment each was: what a call waits on to tell him
+    /// in the car that someone has his words ([`Takes::wait_taken`]).
+    settled: (Mutex<std::collections::VecDeque<String>>, std::sync::Condvar),
 }
 
 /// What trying a take again comes to.
@@ -196,7 +199,7 @@ impl Takes {
             // with the list unread, no sound is taken for having no take
             recover(&mut list, folder, damaged.is_none());
         }
-        let takes = Takes { folder, list: Mutex::new(List::default()), keeper, tell: Mutex::new(None) };
+        let takes = Takes { folder, list: Mutex::new(List::default()), keeper, tell: Mutex::new(None), settled: Default::default() };
         takes.change(|l| *l = list);
         (takes, damaged)
     }
@@ -327,6 +330,35 @@ impl Takes {
     /// His computer took the message made from it: the one fact on which its sound is deleted.
     pub(crate) fn taken(&self, id: &str) {
         self.delete(id);
+        let (list, moved) = &self.settled;
+        let mut list = list.lock().unwrap_or_else(|e| e.into_inner());
+        if !list.iter().any(|t| t == id) {
+            list.push_back(id.to_string());
+            if list.len() > 16 {
+                list.pop_front();
+            }
+        }
+        moved.notify_all();
+    }
+    /// Wait until his computer has taken the take `id`, for no longer than `longest` and only while `go_on`
+    /// says so. True once it has; false when it was not on its way (he took it back, or it could go nowhere)
+    /// or the wait ran out.
+    pub(crate) fn wait_taken(&self, id: &str, longest: std::time::Duration, go_on: &dyn Fn() -> bool) -> bool {
+        let (list, moved) = &self.settled;
+        let until = std::time::Instant::now() + longest;
+        let mut seen = list.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if seen.iter().any(|t| t == id) {
+                return true;
+            }
+            // only words on their way to his computer are waited for
+            let on_its_way = self.get(id).is_some_and(|t| matches!(t.stage, Stage::Sent { .. } | Stage::Heard { .. }));
+            let now = std::time::Instant::now();
+            if !on_its_way || now >= until || !go_on() {
+                return false;
+            }
+            seen = moved.wait_timeout(seen, (until - now).min(std::time::Duration::from_millis(250))).unwrap_or_else(|e| e.into_inner()).0;
+        }
     }
     /// He let it go.
     pub(crate) fn discard(&self, id: &str) {

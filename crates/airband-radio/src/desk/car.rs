@@ -195,9 +195,25 @@ pub struct CarVoiceState {
     pub buttons: Vec<CarVoiceButton>,
 }
 
+/// An agent as the voice screen shows it: its badge on its team's colour, as the phone shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CarFace {
+    pub agent: String,
+    pub callsign: String,
+    pub badge: String,
+    pub colour: Option<u8>,
+    pub working: bool,
+}
+
 /// The voice screen for the conversation that is on: with one agent, or with everyone.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CarVoice {
+    /// The agents he is talking with (the one, its team, or everyone), those working first: the picture the
+    /// screen shows while it waits. No more than [`CAR_FACES`].
+    pub faces: Vec<CarFace>,
+    /// Who of them is working, in a few words for the top of the screen ("Tama working…", "6 working…"), which
+    /// can change while the screen is up. Empty when nobody is.
+    pub busy: String,
     /// The agent he is talking with, by id, when it is one.
     pub agent: Option<String>,
     /// What that agent is called; empty with everyone.
@@ -368,9 +384,28 @@ fn fit(sections: &mut Vec<CarSection>, room: CarRoom) {
     sections.retain(|s| !s.rows.is_empty());
 }
 
+/// The most agents the voice screen's picture shows.
+pub const CAR_FACES: usize = 9;
+
 /// The voice screen for whoever he is looking at: one agent, or everyone.
 fn voice(view: &DeskView) -> CarVoice {
     let member = view.focus.agent.as_ref().and_then(|id| view.rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.id == *id));
+    // the agents he is talking with: the one, the team he is looking at, or everyone; those working first
+    let mut faces: Vec<CarFace> = view.rooms.iter()
+        .filter(|r| view.focus.room.as_ref().is_none_or(|id| *id == r.id))
+        .flat_map(|r| r.members.iter().map(move |m| (r, m)))
+        .filter(|(_, m)| view.focus.agent.as_ref().is_none_or(|id| *id == m.id))
+        .map(|(r, m)| CarFace { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour: r.colour, working: m.state == AgentState::Working })
+        .collect();
+    faces.sort_by_key(|f| !f.working);
+    let working: Vec<&str> = faces.iter().filter(|f| f.working).map(|f| f.callsign.as_str()).collect();
+    let busy = match working.as_slice() {
+        [] => String::new(),
+        [one] => format!("{one} working…"),
+        [one, two] => format!("{one} and {two} working…"),
+        all => format!("{} working…", all.len()),
+    };
+    faces.truncate(CAR_FACES);
     let with = member.map(|m| m.callsign.clone());
     let button = |action, title: &str, symbol: &str| CarVoiceButton { action, title: title.into(), symbol: symbol.into() };
     let talk = button(CarVoiceAction::Talk, "Talk", "mic.fill");
@@ -383,7 +418,7 @@ fn voice(view: &DeskView) -> CarVoice {
         CarVoiceState { kind: CarVoiceKind::Speaking, titles: titles(with.as_ref().map(|w| format!("{w} is speaking")), "Speaking"), symbol: "speaker.wave.2.fill".into(), badge: with.is_some(), buttons: vec![talk, button(CarVoiceAction::Quiet, "Quiet", "speaker.slash.fill")] },
         CarVoiceState { kind: CarVoiceKind::Offline, titles: titles(Some(view.cannot_reach.clone()), "Offline"), symbol: "wifi.slash".into(), badge: false, buttons: Vec::new() },
     ];
-    CarVoice { agent: member.map(|m| m.id.clone()), with: with.unwrap_or_default(), states, end: "End".into() }
+    CarVoice { faces, busy, agent: member.map(|m| m.id.clone()), with: with.unwrap_or_default(), states, end: "End".into() }
 }
 
 #[cfg(test)]
@@ -570,5 +605,29 @@ mod tests {
         assert_eq!(car.voice.states[4].titles, ["Can\u{2019}t reach your computer.", "Offline"]);
         assert_eq!(car_voice_kind(RadioStatus::Idle, true), CarVoiceKind::Listening);
         assert_eq!(car_voice_kind(RadioStatus::Idle, false), CarVoiceKind::Ready);
+    }
+
+    #[test]
+    fn the_voice_screen_says_who_is_working_and_shows_their_badges() {
+        // everyone: those working first, on their team's colour
+        let car = car_view(&team(), &[], &[], None, ROOM);
+        assert_eq!(car.voice.busy, "shop one working…");
+        let faces: Vec<_> = car.voice.faces.iter().map(|f| (f.badge.as_str(), f.working, f.colour)).collect();
+        assert_eq!(faces[0], ("SH", true, Some(1)));
+        assert_eq!(faces.len(), 4);
+        // two by name, more by how many
+        let two = view(vec![room("shop", vec![member("shop one", AgentState::Working, ""), member("shop two", AgentState::Working, "")])], None);
+        assert_eq!(car_view(&two, &[], &[], None, ROOM).voice.busy, "shop one and shop two working…");
+        let many = view(vec![room("big", (0..12).map(|n| member(&format!("ag{n}"), AgentState::Working, "")).collect())], None);
+        let car = car_view(&many, &[], &[], None, ROOM);
+        assert_eq!(car.voice.busy, "12 working…");
+        assert_eq!(car.voice.faces.len(), CAR_FACES);
+        // talking with one: only that one
+        let car = car_view(&view(team().rooms, Some("shop two")), &[], &[], None, ROOM);
+        assert_eq!(car.voice.faces.iter().map(|f| f.agent.as_str()).collect::<Vec<_>>(), ["shop two"]);
+        assert_eq!(car.voice.busy, "");
+        // nobody working
+        let quiet = view(vec![room("api", vec![member("api one", AgentState::Idle, "")])], None);
+        assert_eq!(car_view(&quiet, &[], &[], None, ROOM).voice.busy, "");
     }
 }

@@ -143,9 +143,10 @@ impl Radio {
         let busy = Arc::new(AtomicBool::new(false));
         let calling = Arc::new(AtomicBool::new(false));
         let wake = Arc::new(Wake::default());
+        let turn = Arc::new(call::Turn::default());
         {
-            let (link, session, store, wake, host, stop, busy, calling, senses) = (link.clone(), session.clone(), store.clone(), wake.clone(), host.clone(), stop.clone(), busy.clone(), calling.clone(), senses.clone());
-            thread::spawn(move || work(call::Working { jobs: rx, link, session, store, wake, host, stop, busy, calling, senses }));
+            let (link, session, store, wake, host, stop, busy, calling, senses, turn) = (link.clone(), session.clone(), store.clone(), wake.clone(), host.clone(), stop.clone(), busy.clone(), calling.clone(), senses.clone(), turn.clone());
+            thread::spawn(move || work(call::Working { jobs: rx, turn, link, session, store, wake, host, stop, busy, calling, senses }));
         }
         {
             let (tx, stop, link, calling, host, wake, senses) = (tx.clone(), stop.clone(), link.clone(), calling.clone(), host.clone(), wake.clone(), senses.clone());
@@ -154,7 +155,7 @@ impl Radio {
         let (said, asked) = channel();
         {
             let (link, host, stop, calling, senses) = (link.clone(), host.clone(), stop.clone(), calling.clone(), senses.clone());
-            thread::spawn(move || call::dictation(asked, link, host, stop, calling, senses));
+            thread::spawn(move || call::dictation(asked, link, host, stop, calling, senses, turn));
         }
         store.prune_pictures();
         {
@@ -198,7 +199,7 @@ impl Radio {
                 return false;
             }
         };
-        matches!(voice::say_until(&*self.host, &self.senses.mouth, &words.text, &|| self.reading.load(Ordering::SeqCst) != mine), voice::Said::Aloud)
+        matches!(voice::say_until(&*self.host, &self.senses.mouth, &words.text, &|| self.reading.load(Ordering::SeqCst) != mine, &|| {}), voice::Said::Aloud)
     }
     /// Leave off reading aloud.
     pub(crate) fn hush(&self) {

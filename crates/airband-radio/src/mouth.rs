@@ -144,9 +144,12 @@ impl Mouth {
     /// the one he chose, and that is kept for him to see. Sound is handed to the host about a quarter of a
     /// second at a time, so a slow moment in the making is not heard; a service that says when each word is
     /// spoken has that passed on, for showing the words as they are said.
-    pub(crate) fn say(&self, host: &dyn RadioHost, text: &str, stop: &dyn Fn() -> bool) -> Result<(), String> {
+    /// `begun` is called once, as the first of its sound is handed over to be heard: not while the voice is
+    /// still being made, which can take a while.
+    pub(crate) fn say(&self, host: &dyn RadioHost, text: &str, stop: &dyn Fn() -> bool, begun: &dyn Fn()) -> Result<(), String> {
         use std::cell::RefCell;
         if matches!(self.using(), Some(Own::Host)) {
+            begun();
             host.speak(text.to_string());
             return Ok(());
         }
@@ -174,6 +177,9 @@ impl Mouth {
                         host.words(if s.3 { String::new() } else { text.to_string() }, marks.iter().map(|m| m.0).collect(), marks.iter().map(|m| m.1).collect());
                         s.3 = true;
                     }
+                    if !s.1 {
+                        begun();
+                    }
                     host.play(rate, std::mem::take(&mut s.0), false);
                     s.1 = true;
                 }
@@ -185,7 +191,8 @@ impl Mouth {
             return Ok(());
         }
         let (held, mut started, _, _) = state.into_inner();
-        if made.is_ok() && !held.is_empty() {
+        if made.is_ok() && !held.is_empty() && !started {
+            begun();
             started = true;
         }
         if started {
@@ -308,7 +315,7 @@ mod breaking_off {
         let mouth = Mouth::default();
         mouth.set(Some(Own::Service(with)));
         let host = Heard::default();
-        let said = crate::voice::say_until(&host, &mouth, "Shop two is waiting.", &|| false);
+        let said = crate::voice::say_until(&host, &mouth, "Shop two is waiting.", &|| false, &|| {});
         server.join().unwrap();
         // what came out was played, but it was not heard whole: it counts as not heard, and he is told
         assert!(*host.played.lock().unwrap() > 0);

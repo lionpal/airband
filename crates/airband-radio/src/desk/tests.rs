@@ -1388,6 +1388,35 @@ fn hearing_him_however_long_it_takes_never_holds_up_the_radios_other_work() {
 }
 
 #[test]
+fn on_a_call_nothing_is_read_to_him_while_he_is_talking_and_it_is_read_once_he_has_finished() {
+    // Something arriving while he spoke in the car was read over him. It waits for his turn to end.
+    let host = Arc::new(HeldOpen::default());
+    let senses = Arc::new(Senses::default());
+    senses.mouth.set(Some(crate::mouth::Own::Host));
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
+    senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
+    let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses, Kept::open("", host.clone()), None).unwrap();
+    radio.calling.store(true, Ordering::SeqCst);
+    let speaking = || host.statuses.lock().unwrap().iter().any(|s| matches!(s, RadioStatus::Speaking { .. }));
+    let (heard, got) = std::sync::mpsc::channel();
+    radio.dictate(crate::takes::Aim::default(), Box::new(move |l| heard.send(matches!(l, Listened::Nothing)).unwrap()));
+    let opened = host.let_go.wait_timeout_while(host.open.lock().unwrap(), Duration::from_secs(10), |open| !*open).unwrap().1;
+    assert!(!opened.timed_out());
+    // something comes to be read while he is talking: it is not
+    let t: airband_core::radio::Transmission = serde_json::from_value(serde_json::json!({ "id": "t1", "callsign": "a", "kind": "report", "say": "done" })).unwrap();
+    radio.jobs.lock().unwrap().send(Job::Transmission(t)).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!speaking(), "read to him while he was talking");
+    // he finishes: then it is read
+    *host.open.lock().unwrap() = false;
+    host.let_go.notify_all();
+    assert!(got.recv_timeout(Duration::from_secs(10)).unwrap());
+    let waited = host.moved.wait_timeout_while(host.statuses.lock().unwrap(), Duration::from_secs(10), |s| !s.iter().any(|s| matches!(s, RadioStatus::Speaking { .. }))).unwrap().1;
+    assert!(!waited.timed_out(), "never read once he had finished");
+    radio.stop();
+}
+
+#[test]
 fn the_box_offers_the_commands_of_the_agent_it_is_for_that_run_from_here_narrowed_to_what_he_typed() {
     use super::slash::tests::{arrived, command};
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());

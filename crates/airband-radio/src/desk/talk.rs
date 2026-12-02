@@ -53,6 +53,11 @@ impl Desk {
     pub fn cannot_listen(&self) -> Option<String> {
         self.shared.senses.ears.cannot()
     }
+    /// The phone is showing on a car's screen, or has stopped. In the car he hears what he would otherwise
+    /// look at: that his computer has what he said.
+    pub fn set_in_car(&self, car: bool) {
+        self.shared.senses.car.store(car, std::sync::atomic::Ordering::SeqCst);
+    }
     /// He took back what he was saying. The host closes the microphone next; nothing is sent.
     pub fn cancel_talk(&self) {
         self.shared.state.lock().unwrap().discard = true;

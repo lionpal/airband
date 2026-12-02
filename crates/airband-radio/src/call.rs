@@ -16,16 +16,66 @@ pub(crate) enum Job {
 /// lane of its own ([`dictation`]): however long hearing him takes, nothing else this radio does waits on it.
 pub(crate) struct Dictate(pub(crate) crate::takes::Aim, pub(crate) Box<dyn FnOnce(Listened) + Send>);
 
-/// The lane his own dictation is heard in, one at a time, apart from the radio's other jobs.
-pub(crate) fn dictation(asked: Receiver<Dictate>, link: Arc<Link>, host: Arc<dyn RadioHost>, stop: Arc<AtomicBool>, calling: Arc<AtomicBool>, senses: Arc<Senses>) {
-    let ears = ears::Ears::new(senses);
+/// What is said to him in the car once his computer has what he said: someone has his words.
+pub(crate) const COPY: &str = "Copy.";
+/// How long the car waits for his computer to take what he said before it stops waiting to tell him so.
+const COPY_WAIT: Duration = Duration::from_secs(10);
+
+/// His turn on this radio: from the moment he opens the microphone until what he said has settled. Nothing is
+/// read to him while it lasts, so a message never talks over him, and the next one comes after he is told his
+/// words went.
+#[derive(Default)]
+pub(crate) struct Turn {
+    his: Mutex<bool>,
+    over: std::sync::Condvar,
+}
+impl Turn {
+    fn begin(self: &Arc<Self>) -> impl Drop {
+        struct Over(Arc<Turn>);
+        impl Drop for Over {
+            fn drop(&mut self) {
+                *self.0.his.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                self.0.over.notify_all();
+            }
+        }
+        *self.his.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        Over(self.clone())
+    }
+    /// Wait while it is his turn, or until `give_up` says so.
+    fn wait(&self, give_up: &dyn Fn() -> bool) {
+        let mut his = self.his.lock().unwrap_or_else(|e| e.into_inner());
+        while *his && !give_up() {
+            his = self.over.wait_timeout(his, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+}
+
+/// The lane his own dictation is heard in, one at a time, apart from the radio's other jobs. It is his turn
+/// ([`Turn`]) until what he said has settled: in the car, until he is told his computer has it.
+pub(crate) fn dictation(asked: Receiver<Dictate>, link: Arc<Link>, host: Arc<dyn RadioHost>, stop: Arc<AtomicBool>, calling: Arc<AtomicBool>, senses: Arc<Senses>, turn: Arc<Turn>) {
+    let ears = ears::Ears::new(senses.clone());
     while let Ok(Dictate(aim, done)) = asked.recv() {
         if stop.load(Ordering::SeqCst) {
             return;
         }
+        let _turn = turn.begin();
         let _here = still_here(&link, &calling);
         host.status(RadioStatus::Listening);
-        done(ears.hear(&*host, true, aim));
+        let heard = ears.hear(&*host, true, aim);
+        let take = match &heard {
+            Listened::Said { take: Some(take), .. } => Some(take.clone()),
+            _ => None,
+        };
+        done(heard);
+        // In the car he cannot look: once his computer has his words, he hears so, before anything else is
+        // read to him. On the phone the chat shows it.
+        let on = || calling.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst);
+        if let Some(take) = take.filter(|_| senses.car.load(Ordering::SeqCst) && on()) {
+            host.status(RadioStatus::Sending);
+            if senses.takes.wait_taken(&take, COPY_WAIT, &on) {
+                voice::say_until(&*host, &senses.mouth, COPY, &|| !on(), &|| host.status(RadioStatus::Speaking { agent: None, callsign: None }));
+            }
+        }
         host.status(RadioStatus::Idle);
     }
 }
@@ -101,6 +151,8 @@ pub(crate) fn poll(with: Polling) {
 /// Everything the thread that does the jobs is given to work with.
 pub(crate) struct Working {
     pub(crate) jobs: Receiver<Job>,
+    /// His turn: nothing is read while it lasts.
+    pub(crate) turn: Arc<Turn>,
     pub(crate) link: Arc<Link>,
     pub(crate) session: Arc<Session>,
     /// The outbox: what he said on a call that his computer did not take there and then goes from it.
@@ -114,7 +166,7 @@ pub(crate) struct Working {
 }
 
 pub(crate) fn work(with: Working) {
-    let Working { jobs, link, session, store, wake, host, stop, busy, calling, senses } = with;
+    let Working { jobs, turn, link, session, store, wake, host, stop, busy, calling, senses } = with;
     let ears = ears::Ears::new(senses.clone());
     while let Ok(job) = jobs.recv() {
         if stop.load(Ordering::SeqCst) {
@@ -128,8 +180,11 @@ pub(crate) fn work(with: Working) {
                 link.tell::<airband_core::radio::wire::at::Ready>(&airband_core::radio::wire::Nothing {});
             }
             Job::Transmission(t) => {
-                host.status(RadioStatus::Speaking { agent: Some(t.agent.clone()).filter(|a| !a.is_empty()), callsign: Some(t.callsign.clone()) });
-                let heard = voice::say_until(&*host, &senses.mouth, &t.say, &|| !calling.load(Ordering::SeqCst));
+                // he is speaking, or has yet to hear that what he said went: this waits
+                turn.wait(&|| stop.load(Ordering::SeqCst) || !calling.load(Ordering::SeqCst));
+                // speaking from its first sound, not while its voice is being made
+                let speaking = RadioStatus::Speaking { agent: Some(t.agent.clone()).filter(|a| !a.is_empty()), callsign: Some(t.callsign.clone()) };
+                let heard = voice::say_until(&*host, &senses.mouth, &t.say, &|| !calling.load(Ordering::SeqCst), &|| host.status(speaking.clone()));
                 // "heard" is what takes it off the tower's list: if this is lost, he hears it once more, never zero
                 // times. What made no sound was not heard: the tower is told why and keeps it.
                 match heard {
@@ -196,10 +251,7 @@ pub(crate) struct CallLine<'a> {
 /// not be sent now, goes into the outbox under that id, which sends it on and lets the recording go only when
 /// his computer takes it.
 pub(crate) fn converse(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears, mouth: &mouth::Mouth, mut re: Option<String>, scope: Option<String>) {
-    let speak = |text: &str| {
-        host.status(RadioStatus::Speaking { agent: None, callsign: None });
-        voice::say(host, mouth, text);
-    };
+    let speak = |text: &str| voice::say(host, mouth, text, &|| host.status(RadioStatus::Speaking { agent: None, callsign: None }));
     for _ in 0..MAX_ROUNDS {
         host.status(RadioStatus::Listening);
         let (text, take) = match ears.hear(host, false, crate::takes::Aim { re: re.clone(), ..Default::default() }) {

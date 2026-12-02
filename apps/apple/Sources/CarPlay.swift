@@ -18,9 +18,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// The agent whose screen is pushed, by id, and that screen.
     private var agentScreen: (id: String, list: CPListTemplate)?
     private var voiceScreen: CPVoiceControlTemplate?
-    /// The button on the voice screen that names who is speaking, and the one with its badge.
+    /// The button on the voice screen that names who is speaking (or who is working), and the one with
+    /// their badges.
     private var speaker: CPBarButton?
     private var speakerFace: CPBarButton?
+    /// The agents whose badges the top of the voice screen shows now, so they are drawn again only when they change.
+    private var shownFaces: [String]?
     /// What is up, first to last, as the core counts screens.
     private var stack = CarStack()
     private var shown: CarView?
@@ -37,6 +40,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         car = controller
         controller.delegate = self
         model.voice.inCar = true
+        // in the car he is told by voice that his words went, before anything else is read to him
+        model.desk.setInCar(car: true)
         let view = carView()
         let tabs = CarTemplates.tabs(view, act: { [weak self] in self?.act($0) })
         tabBar = tabs
@@ -60,6 +65,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         if started && model.calling { Task { @MainActor in await self.model.setCalling(false) } }
         started = false
         model.voice.inCar = false
+        model.desk.setInCar(car: false)
         (car, tabBar, agentScreen, voiceScreen, shown) = (nil, nil, nil, nil, nil)
         stack = CarStack()
     }
@@ -97,6 +103,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard let tabBar else { return }
         let view = carView()
         if let shot = devShot { dev(shot, view) }
+        // who is working, at the top of the voice screen, as it changes
+        top()
         guard view != shown else { return }
         let before = shown
         shown = view
@@ -197,7 +205,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func open() {
         guard voiceScreen == nil, let car, stack.fits(.voice) else { return }
         let voice = carView().voice
-        let screen = CarTemplates.voice(voice, badge: { [weak self] side in voice.agent.flatMap { self?.badge(of: $0, side: side) } }, press: { [weak self] in self?.press($0) })
+        let screen = CarTemplates.voice(voice, badge: { [weak self] side in voice.agent.flatMap { self?.badge(of: $0, side: side) } }, waiting: CarTemplates.grid(voice.faces, side: 150), press: { [weak self] in self?.press($0) })
         if #available(iOS 26.4, *) {
             screen.leadingNavigationBarButtons = [CPBarButton(title: voice.end) { [weak self] _ in
                 guard let self else { return }
@@ -212,6 +220,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             face.isEnabled = false
             screen.trailingNavigationBarButtons = [face, who]
             (speaker, speakerFace) = (who, face)
+            shownFaces = nil
         }
         voiceScreen = screen
         stack.push(.voice)
@@ -243,15 +252,36 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         model.badge(of: agent).map { CarTemplates.badge($0.0, colour: $0.1, side: side) }
     }
 
+    /// The top of the voice screen while nobody is speaking: who is working, with their badges, or the agent
+    /// he is talking with.
+    private func top() {
+        guard voiceScreen != nil, let speaker, let speakerFace else { return }
+        if case .speaking = model.status { return }
+        let voice = carView().voice
+        let title = voice.busy.isEmpty ? voice.with : voice.busy
+        if speaker.title != title { speaker.title = title }
+        let working = voice.faces.filter(\.working)
+        let faces = working.isEmpty ? voice.faces.filter { $0.agent == voice.agent } : working
+        let key = faces.map { "\($0.agent) \($0.badge) \($0.colour.map(String.init) ?? "")" }
+        guard key != shownFaces else { return }
+        shownFaces = key
+        speakerFace.image = faces.isEmpty ? UIImage() : CarTemplates.row(faces, height: 28)
+    }
+
     /// Show the state the conversation is in, as the core says. The screen may drop a change that comes too
     /// soon after another, so what it shows is looked at again a moment later.
     private func show() {
         guard let screen = voiceScreen else { return }
         let wanted = CarTemplates.identifier(carVoiceKind(status: model.status, micOpen: model.micOpen))
-        if case .speaking(let agent, let callsign) = model.status, speaker?.title != (callsign ?? "") {
-            // one speaking with no callsign (the desk itself) shows no name: never the last one's
-            speaker?.title = callsign ?? ""
-            speakerFace?.image = agent.flatMap { badge(of: $0, side: 28) } ?? UIImage()
+        if case .speaking(let agent, let callsign) = model.status {
+            if speaker?.title != (callsign ?? "") || shownFaces != nil {
+                // one speaking with no callsign (the desk itself) shows no name: never the last one's
+                speaker?.title = callsign ?? ""
+                speakerFace?.image = agent.flatMap { badge(of: $0, side: 28) } ?? UIImage()
+                shownFaces = nil
+            }
+        } else {
+            top()
         }
         guard screen.activeStateIdentifier != wanted else { return }
         screen.activateVoiceControlState(withIdentifier: wanted)
@@ -329,11 +359,45 @@ enum CarTemplates {
         badgePicture(text, fill: UIColor(Palette.team(colour)), side: side).withRenderingMode(.alwaysOriginal)
     }
 
+    /// The most badges side by side at the top of the voice screen.
+    static let rowMost = 3
+
+    /// Agents' badges side by side, as the top of the voice screen shows those working.
+    static func row(_ faces: [CarFace], height: CGFloat) -> UIImage {
+        let shown = Array(faces.prefix(rowMost))
+        let gap = (height * 0.15).rounded()
+        let width = CGFloat(shown.count) * height + CGFloat(max(0, shown.count - 1)) * gap
+        return UIGraphicsImageRenderer(size: CGSize(width: max(width, 1), height: height)).image { _ in
+            for (at, face) in shown.enumerated() {
+                badge(face.badge, colour: face.colour, side: height).draw(at: CGPoint(x: CGFloat(at) * (height + gap), y: 0))
+            }
+        }.withRenderingMode(.alwaysOriginal)
+    }
+
+    /// The agents he is talking with as a grid of their badges on their teams' colours, those not working
+    /// dimmed: the voice screen's picture while it waits. Nothing when there are none.
+    static func grid(_ faces: [CarFace], side: CGFloat) -> UIImage? {
+        guard !faces.isEmpty else { return nil }
+        let across = faces.count == 1 ? 1 : faces.count <= 4 ? 2 : 3
+        let down = (faces.count + across - 1) / across
+        let cell = side / CGFloat(max(across, down))
+        let tile = (cell * (faces.count == 1 ? 0.8 : 0.86)).rounded()
+        let left = (side - CGFloat(across) * cell) / 2, top = (side - CGFloat(down) * cell) / 2
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            for (at, face) in faces.enumerated() {
+                let x = left + CGFloat(at % across) * cell + (cell - tile) / 2
+                let y = top + CGFloat(at / across) * cell + (cell - tile) / 2
+                badge(face.badge, colour: face.colour, side: tile).draw(at: CGPoint(x: x, y: y), blendMode: .normal, alpha: face.working ? 1 : 0.4)
+            }
+        }.withRenderingMode(.alwaysOriginal)
+    }
+
     /// The voice screen, each state with the core's words, mark and buttons. The talk button is the same
     /// toggle as the big button on the phone: the first press opens the microphone and the second sends.
-    static func voice(_ voice: CarVoice, badge: @escaping (CGFloat) -> UIImage?, press: @escaping (CarVoiceAction) -> Void) -> CPVoiceControlTemplate {
+    /// `waiting`: the picture while it waits (the agents' badges), in place of its mark.
+    static func voice(_ voice: CarVoice, badge: @escaping (CGFloat) -> UIImage?, waiting: UIImage?, press: @escaping (CarVoiceAction) -> Void) -> CPVoiceControlTemplate {
         CPVoiceControlTemplate(voiceControlStates: voice.states.map { state in
-            let picture = (state.badge ? badge(120) : nil) ?? UIImage(systemName: state.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 72, weight: .semibold))
+            let picture = (state.badge ? badge(120) : nil) ?? (state.kind == .ready ? waiting : nil) ?? UIImage(systemName: state.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 72, weight: .semibold))
             let made = CPVoiceControlState(identifier: identifier(state.kind), titleVariants: state.titles, image: picture, repeats: false)
             if #available(iOS 26.4, *) {
                 made.actionButtons = state.buttons.prefix(CPVoiceControlState.maximumActionButtonCount).map { button in

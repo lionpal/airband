@@ -864,7 +864,7 @@ mod tests {
             // and sends him nowhere else.
             assert!(desk.shared.senses.mouth.ready());
             let tape = crate::ears_stream::Tape::of(&[], false);
-            let why = desk.shared.senses.mouth.say(&tape, "Shop two is waiting.", &|| false).unwrap_err();
+            let why = desk.shared.senses.mouth.say(&tape, "Shop two is waiting.", &|| false, &|| {}).unwrap_err();
             assert_eq!(why, format!("{} is not on this phone yet.", m.name));
             let card = desk.choices(ChoiceJob::Voice).into_iter().find(|c| c.id == m.kind).unwrap();
             assert!(matches!(card.state, ChoiceState::NeedsDownload { megabytes } if card.action == Some(format!("Download ({megabytes}\u{a0}MB)"))), "{card:?}");

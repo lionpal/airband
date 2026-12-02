@@ -106,6 +106,8 @@ pub(crate) struct Senses {
     pub(crate) ears: ears::Chosen,
     pub(crate) passes: ears::Passes,
     pub(crate) takes: takes::Takes,
+    /// The phone is showing on a car's screen: he is told by voice what he would otherwise see.
+    pub(crate) car: AtomicBool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
