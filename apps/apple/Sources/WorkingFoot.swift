@@ -9,16 +9,22 @@ struct WorkingFoot: View {
     private let most = 5
     /// How far along each badge sits from the one before (they overlap).
     private let step: CGFloat = 16
+    /// The height of the bubble's one line, kept free over the badges.
+    private static let bubbleRoom: CGFloat = 26
 
     var body: some View {
         let shown = Array(workers.prefix(most))
         VStack(alignment: .leading, spacing: 6) {
-            // what the one whose turn it is is doing, over its own badge
-            if let who = ticker.who, let at = shown.firstIndex(where: { $0.id == who }) {
-                DoingBubble(text: ticker.shown, tail: .bottom)
-                    .offset(x: CGFloat(at) * step)
-                    .transition(.opacity)
+            // what the one whose turn it is is doing, over its own badge. Its room is kept whether it is there or
+            // not, so the badges under it never move as it comes, goes, or its words change
+            ZStack(alignment: .bottomLeading) {
+                if let who = ticker.who, let at = shown.firstIndex(where: { $0.id == who }) {
+                    DoingBubble(text: ticker.shown, tail: .bottom)
+                        .offset(x: CGFloat(at) * step)
+                        .transition(.opacity)
+                }
             }
+            .frame(height: Self.bubbleRoom, alignment: .bottomLeading)
             HStack(spacing: 10) {
                 HStack(spacing: -(22 - step)) {
                     ForEach(shown, id: \.id) { w in
