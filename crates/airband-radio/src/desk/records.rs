@@ -123,8 +123,9 @@ pub struct DeskView {
     /// How many of those are outside the team he is in (the one he picked, or the team of the agent he is
     /// looking at): shown on the way back to all of them.
     pub unread_elsewhere: u32,
-    /// Someone here has stopped without finishing: a poke would do something.
-    pub can_poke: bool,
+    /// Who a poke would set going again, in what he is looking at: every agent that stopped without finishing,
+    /// each with its team's colour. Empty when a poke would do nothing.
+    pub poked: Vec<DeskWorker>,
     /// The quick messages to offer.
     pub quick: Vec<QuickMessage>,
     /// His messages still on their way.

@@ -29,13 +29,20 @@ extension FeedView {
             .buttonStyle(.plain).accessibilityLabel("airband. Pairing.")
             Spacer(minLength: 4)
             if model.paired {
-                // Poke: set going again whoever has stopped without finishing. Faint until someone has.
+                // Poke: set going again whoever has stopped without finishing, with their badges in it. Faint
+                // until someone has.
                 if model.online { Button { model.poke() } label: {
-                    Text("Poke").font(.system(size: 15, weight: .semibold))
-                        .padding(.horizontal, 16).frame(minHeight: 40)
-                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 13))
+                    HStack(spacing: 8) {
+                        if !model.view.poked.isEmpty {
+                            BadgePile(agents: model.view.poked, most: 3, step: 12, size: 20, ground: Palette.raised)
+                        }
+                        Text("Poke").font(.system(size: 15, weight: .semibold))
+                    }
+                    .padding(.leading, model.view.poked.isEmpty ? 16 : 10).padding(.trailing, 16).frame(minHeight: 40)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 13))
                 }
-                .buttonStyle(.plain).disabled(!model.view.canPoke).opacity(model.view.canPoke ? 1 : 0.3)
+                .buttonStyle(.plain).disabled(model.view.poked.isEmpty).opacity(model.view.poked.isEmpty ? 0.3 : 1)
+                .accessibilityLabel(model.view.poked.isEmpty ? "Poke" : "Poke " + model.view.poked.map(\.callsign).joined(separator: ", "))
                 .accessibilityHint("Tells every agent that has stopped without finishing to keep going") }
                 // stop what an agent is doing, when one he can stop is at work in what he is looking at
                 let stoppable = model.view.stoppable

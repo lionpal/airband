@@ -161,13 +161,19 @@ impl Desk {
         feed.extend(state.opening.as_ref().and_then(|o| stand_in(&state, &all, o)));
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);
         let stoppable = rooms.iter().filter(|r| room.as_ref().is_none_or(|x| r.id == *x)).flat_map(|r| r.members.iter()).filter(|m| m.can_stop && agent.as_ref().is_none_or(|a| m.id == *a)).cloned().collect();
-        let working = rooms
-            .iter()
-            .filter(|r| room.as_ref().is_none_or(|x| r.id == *x))
-            .flat_map(|r| r.members.iter().map(move |m| (r.colour, m)))
-            .filter(|(_, m)| m.state == AgentState::Working && agent.as_ref().is_none_or(|a| m.id == *a))
-            .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone() })
-            .collect();
+        // the agents in what he is looking at that are in this state, each with its team's colour
+        let in_state = |state: AgentState, one: Option<&String>| -> Vec<DeskWorker> {
+            rooms
+                .iter()
+                .filter(|r| room.as_ref().is_none_or(|x| r.id == *x))
+                .flat_map(|r| r.members.iter().map(move |m| (r.colour, m)))
+                .filter(|(_, m)| m.state == state && one.is_none_or(|a| m.id == *a))
+                .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone() })
+                .collect()
+        };
+        let working = in_state(AgentState::Working, agent.as_ref());
+        // a poke goes to the whole room, as the tower sends it: every agent in it that stopped without finishing
+        let poked = in_state(AgentState::Stalled, None);
         // the same quick messages from every computer, each once
         let mut quick: Vec<QuickMessage> = Vec::new();
         for q in state.computers.iter().flat_map(|s| s.quick.iter()) {
@@ -194,7 +200,7 @@ impl Desk {
             demo: state.computers.iter().any(Computer::is_demo),
             near: !state.computers.iter().any(Computer::is_demo) && state.computers.iter().any(|s| s.online) && state.computers.iter().filter(|s| s.online).all(|s| s.radio.near()),
             away,
-            can_poke: agents.iter().any(|a| a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r)),
+            poked,
             feed,
             rooms,
             unread: unread_from.values().sum(),

@@ -26,19 +26,7 @@ struct WorkingFoot: View {
             }
             .frame(height: Self.bubbleRoom, alignment: .bottomLeading)
             HStack(spacing: 10) {
-                HStack(spacing: -(22 - step)) {
-                    ForEach(shown, id: \.id) { w in
-                        Badge(text: w.badge, colour: w.colour, size: 22)
-                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.ground, lineWidth: 2).padding(-1))
-                    }
-                    // past five, how many more, as the last tile
-                    if workers.count > most {
-                        Text("+\(workers.count - most)").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.soft)
-                            .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 22)
-                            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 7))
-                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.ground, lineWidth: 2).padding(-1))
-                    }
-                }
+                BadgePile(agents: workers, most: most, step: step)
                 Text(words).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.quiet).lineLimit(1)
                 Dots()
             }
@@ -78,5 +66,34 @@ private struct Dots: View {
         let beat: Double = 1.2
         let angle: Double = t * 2 * Double.pi / beat - Double(dot) * 2 * Double.pi / 3
         return (sin(angle) + 1) / 2
+    }
+}
+
+/// Agents' badges, overlapping, each ringed in the colour behind it so the next one reads apart: the first `most`
+/// of them, then how many more as a tile of its own. The working line and the Poke button both draw it.
+struct BadgePile: View {
+    let agents: [DeskWorker]
+    var most = 5
+    /// How far along each badge sits from the one before.
+    var step: CGFloat = 16
+    var size: CGFloat = 22
+    /// What is behind the pile: the ring round each badge is this colour.
+    var ground: Color = Palette.ground
+
+    var body: some View {
+        let corner = size * 7 / 22
+        HStack(spacing: -(size - step)) {
+            ForEach(Array(agents.prefix(most)), id: \.id) { a in
+                Badge(text: a.badge, colour: a.colour, size: size)
+                    .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(ground, lineWidth: 2).padding(-1))
+            }
+            // past `most`, how many more, as the last tile
+            if agents.count > most {
+                Text("+\(agents.count - most)").font(.system(size: size / 2, weight: .bold)).foregroundStyle(Palette.soft)
+                    .padding(.horizontal, size / 4.4).frame(minWidth: size, minHeight: size)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: corner))
+                    .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(ground, lineWidth: 2).padding(-1))
+            }
+        }
     }
 }

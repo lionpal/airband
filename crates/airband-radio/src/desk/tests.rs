@@ -1676,6 +1676,33 @@ fn the_foot_of_the_chat_names_who_is_at_work_in_what_he_is_looking_at() {
 }
 
 #[test]
+fn the_poke_button_shows_whoever_a_poke_would_set_going_in_the_room_he_is_looking_at() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let mut computer = station("studio", 1, &[("shop 1", "shop"), ("shop 2", "shop"), ("back 1", "back")], Vec::new());
+    computer.agents[0].state = AgentState::Stalled;
+    computer.agents[1].state = AgentState::Working;
+    computer.agents[2].state = AgentState::Stalled;
+    desk.shared.state.lock().unwrap().computers.push(computer);
+    let poked = |view: &DeskView| { let mut ids: Vec<String> = view.poked.iter().map(|w| w.id.clone()).collect(); ids.sort(); ids };
+    // everyone: every agent that stopped without finishing, and none at work, each with its team's colour
+    let view = desk.view();
+    assert_eq!(poked(&view), ["back 1", "shop 1"]);
+    for w in &view.poked {
+        assert_eq!(w.colour, view.rooms.iter().find(|r| r.members.iter().any(|m| m.id == w.id)).unwrap().colour);
+    }
+    // one team: only its own
+    let shop = view.rooms.iter().find(|r| r.members.iter().any(|m| m.id == "shop 1")).unwrap().id.clone();
+    desk.look(Some(shop.clone()), None);
+    assert_eq!(poked(&desk.view()), ["shop 1"]);
+    // looking at one agent of it: a poke still goes to the whole team, as the tower sends it
+    desk.look(Some(shop), Some("shop 2".into()));
+    assert_eq!(poked(&desk.view()), ["shop 1"]);
+    // nobody stopped: nobody, and the button does nothing
+    desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Idle;
+    assert!(desk.view().poked.is_empty());
+}
+
+#[test]
 fn a_team_with_anyone_at_work_shows_at_work_unless_one_is_waiting_on_him() {
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
     let mut computer = station("studio", 1, &[("shop 1", "shop"), ("shop 2", "shop")], Vec::new());
