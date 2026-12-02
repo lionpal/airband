@@ -199,6 +199,11 @@ pub(super) async fn withdraw_ended(app: Arc<App>) {
 /// The lines that stopped being news since this was last done: each one's notification taken down, every send
 /// for it done, by the time this returns.
 async fn withdraw_now(app: &Arc<App>) {
+    // looked at first: taking a hold to change wakes everyone who watches the tower, this loop too, so one is
+    // taken only when there is something to take
+    if app.read().ended.is_empty() {
+        return;
+    }
     let ended = std::mem::take(&mut app.change().ended);
     for ending in ended {
         let now = {
@@ -790,6 +795,26 @@ mod tests {
         assert_eq!(note.text, chat.text);
         assert_eq!(transmission(&inner, &c, Kind::NeedsYou, 0).say, callsign(&inner, &c) + &note.text);
         crate::adapters::test_env::clear();
+    }
+
+    /// Watching for lines that stop being news, with none stopping, leaves the tower still: it never wakes
+    /// itself, or those holding a request open, again and again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn watching_for_ended_lines_does_not_wake_the_tower_itself() {
+        let app = super::super::http::tests::app_with("push-still", serde_json::json!({}));
+        let watcher = tokio::spawn(withdraw_ended(app.clone()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let was = *app.changed.borrow();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(*app.changed.borrow(), was, "the tower changed with nothing to change");
+        // one that does stop is still taken, and the watch goes still again after
+        app.change().ended.push(Ending { id: "a".into(), why: Withdrawn::Heard, by: None });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(app.read().ended.is_empty(), "taken once there was one");
+        let was = *app.changed.borrow();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(*app.changed.borrow(), was);
+        watcher.abort();
     }
 
     /// A line that stops being news has its notification taken down on each phone woken for it, but the one
