@@ -47,10 +47,12 @@ body { background: var(--ground); color: var(--ink); font-family: var(--sans); m
 .pitch { min-width: 0; }
 .lead { display: flex; flex-direction: column; align-items: flex-start; gap: 28px; }
 h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.04em; font-weight: 700; margin: 0; text-wrap: balance; min-width: 0; }
-.turn { display: inline-grid; vertical-align: bottom; overflow: hidden; }
-.turn b { grid-area: 1 / 1; font-weight: inherit; white-space: nowrap; transform: translateY(105%); opacity: 0; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease; }
+/* the turning word has a line of its own, so the headline is the same height whichever word shows; the clip reaches
+   below the line (and the margin takes it back) so a g or a p is never cut off */
+.turn { display: inline-grid; vertical-align: bottom; overflow: hidden; padding: 0.06em 0 0.2em; margin: -0.06em 0 -0.2em; }
+.turn b { grid-area: 1 / 1; font-weight: inherit; white-space: nowrap; transform: translateY(130%); opacity: 0; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease; }
 .turn b.in { transform: none; opacity: 1; }
-.turn b.out { transform: translateY(-105%); opacity: 0; }
+.turn b.out { transform: translateY(-130%); opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .turn b { transition: none; } }
 .words { min-width: 0; }
 .sub { margin: 16px 0 0; max-width: 34em; font-size: clamp(18px, 2vw, 22px); line-height: 1.4; color: var(--quiet); }
@@ -406,7 +408,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
   <div class="pitch">
   <div class="lead">
     <div class="words">
-      <h1 aria-label="Squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Squad comms<br>for your <span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
+      <h1 aria-label="Squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
       <p class="sub">Your coding agents reach you on your phone when they need you. You answer by voice.</p>
     </div>
     <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span></p>
