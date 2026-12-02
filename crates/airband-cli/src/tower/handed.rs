@@ -18,6 +18,7 @@ pub(super) struct Handed {
     /// The agent it went to, by id.
     agent: String,
     /// The address its session speaks from: what comes from any other is not about this message.
+    #[cfg_attr(all(not(unix), not(test)), expect(dead_code, reason = "only a Unix socket hears what a session says back: this system has none yet"))]
     from: String,
     /// The chat lines it carried.
     lines: Vec<String>,
@@ -81,6 +82,7 @@ impl Inner {
 
     /// What a session said back. Only a message that went to the session it speaks for is changed. How many
     /// messages it was about.
+    #[cfg_attr(all(not(unix), not(test)), expect(dead_code, reason = "only a Unix socket hears what a session says back: this system has none yet"))]
     pub(super) fn news(&mut self, status: &MessageStatus) -> usize {
         let came = status.came();
         let mine: Vec<String> = status.ids().into_iter().filter(|id| self.handed.get(id).is_some_and(|h| h.from == status.from)).collect();
@@ -218,7 +220,9 @@ fn missed(reply: &mut Reply, agent: &str, why: NotReachable) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airband_core::agent::{SocketControl, SocketNews, Status};
+    use airband_core::agent::Status;
+    #[cfg(unix)]
+    use airband_core::agent::{SocketControl, SocketNews};
 
     /// What a session at `from` says of the message under `id`.
     fn status(from: &str, id: &str, status: Status) -> MessageStatus {
@@ -323,6 +327,7 @@ mod tests {
     /// A stand-in for a session that holds what it is sent: it takes one message on its socket, says back on
     /// the socket the message names that it holds it, and once `go` says so, what `then` says. What the message
     /// said is handed back.
+    #[cfg(unix)]
     fn holding_session(folder: &std::path::Path, then: Status, go: std::sync::mpsc::Receiver<()>) -> (String, std::thread::JoinHandle<serde_json::Value>) {
         use std::io::{Read, Write};
         let path = folder.join("1.sock");
@@ -348,6 +353,7 @@ mod tests {
         (session, held)
     }
 
+    #[cfg(unix)]
     async fn until(app: &App, what: impl Fn(&App) -> bool) -> bool {
         for _ in 0..200 {
             if what(app) {
@@ -358,6 +364,7 @@ mod tests {
         false
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn his_words_to_a_session_that_holds_them_wait_there_and_are_not_delivered_when_it_turns_them_away() {
         // short: a socket's path has to fit in about a hundred bytes

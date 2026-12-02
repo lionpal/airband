@@ -3,16 +3,21 @@
 //! session asks for one in (`Deliver::Socket::replies`), opened when the first message goes there and kept while
 //! the tower runs. What is heard is applied by the state (`handed`); nothing here decides anything.
 use super::super::*;
+#[cfg(unix)]
 use airband_core::agent::{SocketControl, SocketNews};
+#[cfg(unix)]
 use std::time::Duration;
 #[cfg(unix)]
 use tokio::io::AsyncReadExt;
 
 /// What the tower's socket in a folder is called.
+#[cfg(unix)]
 const NAME: &str = "airband.sock";
 /// The most one connection may say: a few lines of news.
+#[cfg(unix)]
 const MOST: u64 = 64 * 1024;
 /// How long a connection has to say it and close.
+#[cfg(unix)]
 const SAID_WITHIN: Duration = Duration::from_secs(10);
 
 /// The tower's sockets, by folder.
