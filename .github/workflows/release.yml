@@ -15,8 +15,8 @@ name: Release
 # A file that is already published is never replaced, because the formula pins its checksum. To publish a
 # different build, release a new version.
 #
-# Every release is ten files, two for each Mac and Linux system and one for each Windows one (scripts/release-files.sh lists them), and latest.json is
-# written only once all eight are served from airband.dev and each matches its checksum
+# Every release is ten files, two for each Mac and Linux system and one for each Windows one
+# (scripts/release-files.sh lists them), and latest.json is written only once all ten are served from airband.dev and each matches its checksum
 # (scripts/check-release.sh --all). The tap updates its formula from latest.json, so it is never pointed at a
 # release with a file missing. In 0.9.5 the Mac's two binaries were published by hand and its two bottles were
 # not, latest.json was written all the same, and the tap's update failed for hours without anyone seeing it.

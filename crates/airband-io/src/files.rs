@@ -228,7 +228,24 @@ pub fn copy(from: &Path, to: &Path) -> std::io::Result<u64> {
 /// The path with every symbolic link and `..` in it followed: where the file or folder really is. An error
 /// when it is not there.
 pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
-    std::fs::canonicalize(path)
+    let real = std::fs::canonicalize(path)?;
+    #[cfg(windows)]
+    let real = plain_windows_path(real);
+    Ok(real)
+}
+
+/// A path as he writes it on Windows: the system answers `\\?\C:\…` (and `\\?\UNC\server\…` for a share), a
+/// form no tool he uses writes, so a folder would never be known as the same one his tools name.
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows' own form"))]
+fn plain_windows_path(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else { return path };
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) => PathBuf::from(rest),
+        _ => path,
+    }
 }
 
 /// What the system records of a file (its kind, size and times), through any symbolic link.
@@ -308,6 +325,15 @@ pub(crate) fn folder() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_windows_path_is_written_as_he_writes_it() {
+        use std::path::PathBuf;
+        assert_eq!(super::plain_windows_path(PathBuf::from(r"\\?\D:\a\shop")), PathBuf::from(r"D:\a\shop"));
+        assert_eq!(super::plain_windows_path(PathBuf::from(r"\\?\UNC\nas\work\shop")), PathBuf::from(r"\\nas\work\shop"));
+        assert_eq!(super::plain_windows_path(PathBuf::from(r"\\?\Volume{1}\shop")), PathBuf::from(r"\\?\Volume{1}\shop"));
+        assert_eq!(super::plain_windows_path(PathBuf::from("/home/c/shop")), PathBuf::from("/home/c/shop"));
+    }
+
     #[test]
     fn a_file_not_there_reads_as_none_and_is_removed_and_a_private_folder_is_its_owners() {
         let dir = folder();

@@ -132,7 +132,7 @@ up = lambda: http("GET", "/v1/status", token=OWN)[0] == 200
 def start_tower():
     t = subprocess.Popen([BIN, "run"], env=env, stdout=open(os.path.join(work, "tower.log"), "a"), stderr=subprocess.STDOUT)
     if not until(up, 20):
-        sys.exit("The tower did not start. Its log:\n" + open(os.path.join(work, "tower.log")).read())
+        sys.exit("The tower did not start. Its log:\n" + open(os.path.join(work, "tower.log"), encoding="utf-8", errors="replace").read())
     return t
 
 tower = start_tower()
@@ -145,7 +145,8 @@ try:
           until(lambda: heard and [json.loads(l) for l in heard[-1].splitlines()][0] == {"type": "auth", "token": "claude-pipe-token"} and "are you there" in heard[-1]), heard)
 
     print("An agent the tower runs")
-    check("it is started, held on a pipe of its own, and reports in", say("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "task": "say hello to the shop"}) == "Launching in shop." and until(agent, 30), roster())
+    launched = say("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "task": "say hello to the shop"})
+    check("it is started, held on a pipe of its own, and reports in", launched == "Launching in shop." and until(agent, 30), (launched, roster()))
     me = agent() or {}
     check("its task reaches it as his words", until(lambda: arrived() == ["say hello to the shop"]), arrived())
     until(lambda: agent() and agent()["state"] != "working")
@@ -166,7 +167,10 @@ finally:
 print("Started at sign-in by the task scheduler")
 install = subprocess.run([BIN, "install"], env=env, capture_output=True, text=True)
 check("airband install copies itself and its launcher, and registers the task", install.returncode == 0 and os.path.isfile(os.path.join(home, ".airband", "bin", "airbandw.exe")), install.stdout + install.stderr)
-check("the task starts the tower, with no window of its own", until(up, 30), open(os.path.join(home, ".airband", "airband.log")).read()[-2000:] if os.path.exists(os.path.join(home, ".airband", "airband.log")) else "no log")
+task_log = os.path.join(home, ".airband", "airband.log")
+check("the task starts the tower, with no window of its own", until(up, 30),
+      install.stdout + subprocess.run(["schtasks", "/Query", "/TN", "airband", "/V", "/FO", "LIST"], capture_output=True, text=True, errors="replace").stdout[-1500:]
+      + (open(task_log, encoding="utf-8", errors="replace").read()[-2000:] if os.path.exists(task_log) else "no log"))
 hooks = json.load(open(os.path.join(claude, "settings.json"))) if os.path.exists(os.path.join(claude, "settings.json")) else {}
 ours = [h for groups in hooks.get("hooks", {}).values() for g in groups for h in g["hooks"]]
 check("Claude Code is given hooks it runs in PowerShell", ours and all(h.get("shell") == "powershell" and h["command"].startswith("& '") for h in ours), ours)
@@ -183,5 +187,5 @@ its.kill()
 inbox.close()
 shutil.rmtree(os.path.dirname(barn), ignore_errors=True)
 failed = [n for n, ok in results if not ok]
-print(f"\n{len(results) - len(failed)} of {len(results)} passed." + ("" if not failed else "  Failed:\n  - " + "\n  - ".join(failed) + "\nThe tower's log:\n" + open(os.path.join(work, "tower.log")).read()[-4000:]))
+print(f"\n{len(results) - len(failed)} of {len(results)} passed." + ("" if not failed else "  Failed:\n  - " + "\n  - ".join(failed) + "\nThe tower's log:\n" + open(os.path.join(work, "tower.log"), encoding="utf-8", errors="replace").read()[-4000:]))
 sys.exit(1 if failed else 0)
