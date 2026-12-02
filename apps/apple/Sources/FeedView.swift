@@ -8,14 +8,23 @@ struct FeedView: View {
     @State private var onboarding = !UserDefaults.standard.bool(forKey: "airband.onboarded")
     @State var showAgents = false
     @State var showScan = false
-    @StateObject var ticker = Ticker()
+    /// What the agents at work are doing, typed out a letter at a time. Kept here but watched only by the line that
+    /// shows it (`WorkingFoot`): each letter redraws that line, not the whole chat and the box he types in.
+    @State var ticker = Ticker()
     @State var showQuick = false
+    /// How far his finger has pulled the + panel down, on its way to closing it.
+    @State var panelPull: CGFloat = 0
     #if DEBUG
     @State private var showProse = false
     #endif
     @State var typingOpen = false
     /// Is the end of the chat on screen, and a count that goes up each time he asks to be taken there.
     @State var atEnd = true
+    /// Whether the end is on screen this moment, and whether he is scrolling (or the chat is gliding) now. Where
+    /// he is, `atEnd`, is settled only when a scroll comes to rest: the chat changing size under him (a card, the
+    /// keyboard) never decides he has left the end.
+    @State private var endShown = true
+    @State private var scrolling = false
     @State var toEnd = 0
     /// How tall the buttons over the bottom of the chat are now.
     @State private var barHeight: CGFloat = 0
@@ -105,7 +114,11 @@ struct FeedView: View {
                                 .ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
                         }
                     }
-                    .onPreferenceChange(BarHeight.self) { barHeight = $0 }
+                    .onPreferenceChange(BarHeight.self) { h in
+                        // the chat's room under it grows and shrinks with it, so the chat glides rather than jumps
+                        // when the + panel or a card above the buttons opens or closes
+                        withAnimation(.snappy(duration: 0.25)) { barHeight = h }
+                    }
                     .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
                 }
             }
@@ -166,39 +179,7 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(model.view.feed, id: \.id) { m in
-                        Group {
-                            if m.his {
-                                Mine(m: m, latest: m.id == model.view.feed.last(where: { $0.his })?.id)
-                            } else if m.needsYou {
-                                Question(m: m)
-                            } else {
-                                Report(m: m)
-                            }
-                        }
-                        .id(m.id)
-                        // the message he opened from its notification
-                        .background(model.view.opening.map { $0.message == m.id && $0.state == .here } == true ? Palette.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 18))
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
-                    }
-                    if let opening = model.view.opening { OpeningLine(opening: opening) }
-                    // what he sent that has not reached the tower yet
-                    ForEach(model.view.sending, id: \.id) { o in Unsent(o: o).transition(.opacity) }
-                    // what he sent while a file he attached was still on its way
-                    if let waiting = model.view.afterFiles { AfterFiles(text: waiting).transition(.opacity) }
-                    // what he said aloud that was not heard, or not sent
-                    ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t).transition(.opacity) }
-                    // who is at work, where a chat shows who is typing
-                    if !model.view.working.isEmpty { WorkingFoot(workers: model.view.working, ticker: ticker).transition(.opacity) }
-                    Color.clear.frame(height: 1).id("end")
-                }
-                .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
-                // what comes and goes moves into place rather than popping
-                .animation(.snappy(duration: 0.3), value: model.view.feed.map(\.id))
-                .animation(.snappy(duration: 0.3), value: model.view.sending.map(\.id))
-                .animation(.snappy(duration: 0.3), value: model.view.takes.map(\.id))
-                .animation(.snappy(duration: 0.3), value: model.view.working.map(\.id))
+                FeedRows(ticker: ticker)
             }
             // the room the buttons take over the chat: its end comes to rest above them however it was scrolled
             .safeAreaPadding(.bottom, barHeight)
@@ -214,7 +195,15 @@ struct FeedView: View {
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
-            } action: { _, end in atEnd = end }
+            } action: { _, end in
+                endShown = end
+                // he is at the end and something below grew over it: back to it, in a glide
+                if !end, atEnd, !scrolling { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+            }
+            .onScrollPhaseChange { _, phase in
+                scrolling = phase != .idle
+                if phase == .idle { atEnd = endShown }
+            }
             .scrollDismissesKeyboard(.interactively)
             // the one swipe: from the left edge, back, wherever there is a back arrow to go back with
             .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { g in
@@ -258,4 +247,47 @@ struct ChatRoom: PreferenceKey {
 struct BarHeight: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Everything in the chat, top to bottom. A view of its own, with nothing of the box he types in: a letter typed
+/// there does not lay out the chat again.
+private struct FeedRows: View {
+    @EnvironmentObject var model: RadioModel
+    let ticker: Ticker
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(model.view.feed, id: \.id) { m in
+                Group {
+                    if m.his {
+                        Mine(m: m, latest: m.id == model.view.feed.last(where: { $0.his })?.id)
+                    } else if m.needsYou {
+                        Question(m: m)
+                    } else {
+                        Report(m: m)
+                    }
+                }
+                .id(m.id)
+                // the message he opened from its notification
+                .background(model.view.opening.map { $0.message == m.id && $0.state == .here } == true ? Palette.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 18))
+                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
+            }
+            if let opening = model.view.opening { OpeningLine(opening: opening) }
+            // what he sent that has not reached the tower yet
+            ForEach(model.view.sending, id: \.id) { o in Unsent(o: o).transition(.opacity) }
+            // what he sent while a file he attached was still on its way
+            if let waiting = model.view.afterFiles { AfterFiles(text: waiting).transition(.opacity) }
+            // what he said aloud that was not heard, or not sent
+            ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t).transition(.opacity) }
+            // who is at work, where a chat shows who is typing
+            if !model.view.working.isEmpty { WorkingFoot(workers: model.view.working, ticker: ticker).transition(.opacity) }
+            Color.clear.frame(height: 1).id("end")
+        }
+        .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
+        // what comes and goes moves into place rather than popping
+        .animation(.snappy(duration: 0.3), value: model.view.feed.map(\.id))
+        .animation(.snappy(duration: 0.3), value: model.view.sending.map(\.id))
+        .animation(.snappy(duration: 0.3), value: model.view.takes.map(\.id))
+        .animation(.snappy(duration: 0.3), value: model.view.working.map(\.id))
+    }
 }

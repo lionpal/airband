@@ -14,6 +14,27 @@ impl Desk {
         }
         self.shared.host.changed();
     }
+    /// He tapped "Pick agent" on words that did not go because nobody could tell who they were for, or the
+    /// agent they were for is gone ([`DeskOutgoing::pick`]): he is asked who, as when they first did not go, and
+    /// [`Desk::choose`] sends them there.
+    pub fn pick_for(&self, id: String) {
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            let found = state.computers.iter().find_map(|s| {
+                let o = s.radio.unsent().into_iter().find(|o| o.id == id)?;
+                let guesses = match &o.undelivered {
+                    Some(crate::NotDelivered::WhoFor { guesses }) => guesses.clone(),
+                    Some(crate::NotDelivered::Elsewhere { .. }) => Vec::new(),
+                    _ => return None,
+                };
+                Some(Asking { message: o, guesses, at: s.id() })
+            });
+            if found.is_some() {
+                state.asking = found;
+            }
+        }
+        self.shared.host.changed();
+    }
     /// He put off saying who his unplaced words are for: the question goes, and the words stay in the chat as
     /// not delivered, to try again, copy or delete.
     pub fn drop_ask(&self) {

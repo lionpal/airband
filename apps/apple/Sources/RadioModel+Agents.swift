@@ -79,6 +79,8 @@ extension RadioModel {
 
     /// Try again a message that was not sent.
     func sendAgain(_ o: DeskOutgoing) { desk.sendAgain(id: o.id) }
+    /// Ask again who a message that went to no one is for: the "Who is this for?" card comes back for it.
+    func pickFor(_ o: DeskOutgoing) { desk.pickFor(id: o.id) }
     /// Take over the agent a message did not reach, then send it there once.
     func takeOverAndSend(_ o: DeskOutgoing) {
         tell("It was not taken over.") { try self.desk.takeOverAndSend(id: o.id) }

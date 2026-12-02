@@ -63,9 +63,9 @@ struct Answers: View {
         let marked = !m.permission && m.recommended == UInt32(i)
         return Button { model.tap(m, tapped); after() } label: {
             // a long answer wraps to two lines inside the button, then shrinks; it never touches the edges
-            Text(text).font(.system(size: 17, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.75)
+            Text(text).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
                 .multilineTextAlignment(.center).lineSpacing(-1).padding(.horizontal, 12).padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 52)
+                .frame(maxWidth: .infinity, minHeight: 46)
                 // green only for the answer the agent itself recommended; with no recommendation, none is marked
                 .background(marked ? Palette.signal : Palette.raised, in: RoundedRectangle(cornerRadius: 16))
                 .foregroundStyle(marked ? Palette.ground : Palette.ink)
@@ -78,7 +78,7 @@ struct Answers: View {
         Button { model.answer(m, Answers.yolo); after() } label: {
             Text("Your\ncall").font(.system(size: 12, weight: .semibold)).lineSpacing(-2)
                 .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
-                .frame(width: 52, height: 52)
+                .frame(width: 46, height: 46)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain).accessibilityLabel("Do whatever you think is best")
@@ -95,11 +95,11 @@ struct Answers: View {
                 Task { await model.talk() }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "mic.fill").font(.system(size: 17, weight: .semibold))
-                    if wide { Text("Respond").font(.system(size: 17, weight: .semibold)) }
+                    Image(systemName: "mic.fill").font(.system(size: 15, weight: .semibold))
+                    if wide { Text("Respond").font(.system(size: 15, weight: .semibold)) }
                 }
                 .foregroundStyle(wide ? Palette.ground : Palette.ink)
-                .frame(maxWidth: wide ? .infinity : nil, minHeight: 52).frame(width: wide ? nil : 52)
+                .frame(maxWidth: wide ? .infinity : nil, minHeight: 46).frame(width: wide ? nil : 46)
                 .background(wide ? Palette.ink : Palette.raised, in: RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain).accessibilityLabel("Answer by voice")
@@ -109,7 +109,7 @@ struct Answers: View {
                 model.typeNow = true
             } label: {
                 Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
-                    .frame(width: 52, height: 52).background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+                    .frame(width: 46, height: 46).background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain).accessibilityLabel("Type an answer")
         }
@@ -128,8 +128,8 @@ struct Answers: View {
             Text("Answer this on your computer. From here, it gets your words as a note.")
                 .font(.system(size: 14)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
             Button { taking = agent } label: {
-                Text("Take over, then answer").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ground)
-                    .frame(maxWidth: .infinity, minHeight: 52).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
+                Text("Take over, then answer").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ground)
+                    .frame(maxWidth: .infinity, minHeight: 46).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain)
         }

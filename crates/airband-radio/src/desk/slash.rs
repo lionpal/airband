@@ -128,9 +128,11 @@ impl Slash {
         *ask += 1;
         Some((id.to_string(), *ask))
     }
-    /// An answer to ask number `ask` for this agent's list: taken when it is the latest ask.
+    /// An answer to ask number `ask` for this agent's list: taken when it is the latest ask. A list asked for
+    /// again behind the one shown stays when the new ask fails: what it had is still better than why not.
     fn settle(&mut self, agent: String, ask: u64, got: Got) {
-        if self.asks.get(&agent) == Some(&ask) {
+        let keep = matches!(got, Got::Failed(_)) && matches!(self.got.get(&agent), Some(Got::Have(_)));
+        if self.asks.get(&agent) == Some(&ask) && !keep {
             self.got.insert(agent, got);
         }
     }
@@ -293,6 +295,9 @@ pub(super) mod tests {
         assert_eq!(s.typed("/review main".into(), Some("a".into()), &[("a".into(), 1)]), vec![("a".into(), 3)], "its tool listed them anew");
         // an answer to an earlier ask arriving after a later one is not taken
         s.settle("a".into(), 2, Got::Failed("late".into()));
+        assert!(matches!(s.got.get("a"), Some(Got::Have(_))));
+        // the latest ask failing leaves the list it had
+        s.settle("a".into(), 3, Got::Failed("offline".into()));
         assert!(matches!(s.got.get("a"), Some(Got::Have(_))));
         assert_eq!(s.typed("/".into(), Some("b".into()), &[("b".into(), 0)]), vec![("b".into(), 1)], "for another agent");
         assert_eq!(s.typed("hi".into(), None, &[("a".into(), 1), ("c".into(), 0)]), vec![], "for no one agent, closed: nothing asked");

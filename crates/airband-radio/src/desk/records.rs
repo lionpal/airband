@@ -399,6 +399,9 @@ pub struct DeskOutgoing {
     /// It did not reach this agent (by id) because nothing could send it messages, and its computer can take
     /// it over: [`Desk::take_over_and_send`] does, then sends it once.
     pub take_over: Option<String>,
+    /// It did not go because airband could not tell who it was for, or the agent it was for is gone: he picks
+    /// who it is for ([`Desk::pick_for`]) rather than trying it again as it was.
+    pub pick: bool,
     /// While it is still being tried and has been for a while: how the tries are going, in sentences ("Trying.
     /// The relay says your computer is not connected. 3 tries.").
     pub trying: Option<String>,
@@ -423,6 +426,6 @@ impl From<&crate::Outgoing> for DeskOutgoing {
         // how the tries go is worth showing only once they have gone on for ten seconds and said something
         let trying = (o.undelivered.is_none() && !o.trail.is_empty() && o.last_tried >= o.at + 10_000)
             .then(|| format!("Trying. {}{}", o.trail.join(" "), if o.tries > 1 { format!(" {} tries.", o.tries) } else { String::new() }));
-        DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, trying, recording: false }
+        DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, recording: false }
     }
 }

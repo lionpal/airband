@@ -104,8 +104,17 @@ struct Question: View {
     @State private var showContext = false
     private var picked: Bool { model.replyingTo?.id == m.id }
 
+    /// The words' size: an open question stands out, one answered sits back.
+    private var size: CGFloat { m.open ? 18 : 16 }
+
+    /// The question in its styles. Code is set a little smaller than the words around it: a monospaced letter is
+    /// wider than a plain one, and at the same size it looks larger.
     private var text: AttributedString {
-        (try? AttributedString(markdown: m.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(m.text)
+        var out = (try? AttributedString(markdown: m.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(m.text)
+        for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            out[run.range].font = .system(size: size - 3, weight: m.open ? .medium : .regular, design: .monospaced)
+        }
+        return out
     }
 
     var body: some View {
@@ -113,7 +122,7 @@ struct Question: View {
             Speaker(m: m)
             Button { if m.open { model.replyingTo = picked ? nil : m } else { showContext = true } } label: {
                 Text(text)
-                    .font(.system(size: m.open ? 20 : 16, weight: m.open ? .semibold : .regular)).tracking(m.open ? -0.3 : 0)
+                    .font(.system(size: size, weight: m.open ? .semibold : .regular)).tracking(m.open ? -0.2 : 0)
                     .foregroundStyle(m.open ? Palette.ink : Palette.soft)
                     .lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, m.open ? 72 : 0)
@@ -292,7 +301,11 @@ struct Unsent: View {
                     if o.recording { PlayTake(id: o.id) }
                     Button("Delete") { model.discardUnsent(o) }.foregroundStyle(Palette.quiet)
                     Button("Copy") { UIPasteboard.general.string = o.text }.foregroundStyle(Palette.quiet)
-                    Button("Try again") { model.sendAgain(o) }.foregroundStyle(Palette.ink)
+                    if o.pick {
+                        Button("Pick agent") { model.pickFor(o) }.foregroundStyle(Palette.ink)
+                    } else {
+                        Button("Try again") { model.sendAgain(o) }.foregroundStyle(Palette.ink)
+                    }
                 }
                 .font(.system(size: 14, weight: .semibold)).buttonStyle(.plain)
                 if let agent = o.takeOver.flatMap({ model.member($0)?.agent }) {

@@ -25,6 +25,13 @@ struct WorkingFoot: View {
                         Badge(text: w.badge, colour: w.colour, size: 22)
                             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.ground, lineWidth: 2).padding(-1))
                     }
+                    // past five, how many more, as the last tile
+                    if workers.count > most {
+                        Text("+\(workers.count - most)").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.soft)
+                            .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 22)
+                            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.ground, lineWidth: 2).padding(-1))
+                    }
                 }
                 Text(words).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.quiet).lineLimit(1)
                 Dots()

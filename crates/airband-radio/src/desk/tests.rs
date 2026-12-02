@@ -1299,8 +1299,11 @@ fn words_waiting_to_be_told_who_they_are_for_stay_when_he_says_something_else() 
     let view = desk.view();
     assert!(view.asking.is_none());
     assert_eq!(view.sending.iter().find(|o| o.id == unplaced.id).and_then(|o| o.not_delivered.clone()).as_deref(), Some("Not delivered. airband couldn\u{2019}t tell who it was for."));
-    // asked again and answered: it goes to that agent, and the kept copy leaves
-    host.unplaced(unplaced.clone(), None, vec!["shop two".into()]);
+    // it offers a pick of agent, not trying again as it was; picking asks again, with the tower's guesses first
+    assert!(view.sending.iter().find(|o| o.id == unplaced.id).is_some_and(|o| o.pick));
+    desk.pick_for(unplaced.id.clone());
+    assert_eq!(desk.view().asking.map(|a| a.choices[0].id.clone()).as_deref(), Some("shop two"));
+    // answered: it goes to that agent, and the kept copy leaves
     desk.choose("shop two".into());
     let now = radio.unsent();
     assert_eq!(now.len(), 1);

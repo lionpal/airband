@@ -322,7 +322,8 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
             // the agent it did not reach for want of a way in, when its computer can take it over
             let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.clone()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
             let not_delivered = o.undelivered.is_some().then(|| format!("Not delivered. {}", whys.join(" ")).trim_end().to_string());
-            DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, ..DeskOutgoing::from(o) }
+            let pick = matches!(o.undelivered, Some(crate::NotDelivered::WhoFor { .. } | crate::NotDelivered::Elsewhere { .. }));
+            DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, ..DeskOutgoing::from(o) }
         })
         .collect()
 }

@@ -282,51 +282,34 @@ extension FeedView {
         }
     }
 
-    /// The quick messages, as a grid above the buttons. One tap sends one to the message he picked, or to whoever
-    /// the tower works out. His own come after the standard ones.
+    /// What the + opens above the buttons: recent pictures, the way to attach, and the commands. A swipe down on it
+    /// closes it; it follows his finger down until he lets go.
     private var quickGrid: some View {
-        let all = model.view.quick
-        return VStack(spacing: 8) {
+        VStack(spacing: 8) {
             RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             AttachTile { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             // what is in the box would be lost to a "/": the way in is there while the box is empty or names one
             if draft.isBlank || draft.hasPrefix("/") {
                 CommandsTile(title: model.desk.commandsTitle(agent: aimedAgent)) { openCommands() }
             }
-            if typing {
-                // the keyboard is up and the room is short: one row, scrolled sideways, so what is above stays in view
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(all.enumerated()), id: \.offset) { _, q in quickButton(q, wide: false) }
-                    }
-                }
-                .scrollClipDisabled()
-            } else {
-            // two to a row; an odd one out, usually one of his own, takes the whole row
-            ForEach(Array(stride(from: 0, to: all.count, by: 2)), id: \.self) { i in
-                HStack(spacing: 8) {
-                    ForEach(Array(all.enumerated())[i..<min(i + 2, all.count)], id: \.offset) { _, q in quickButton(q, wide: true) }
-                }
-            }
-            }
         }
         .padding(10)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 26))
         .padding(.horizontal, 8)
+        .offset(y: panelPull)
+        // pulled down, it fades as it goes, rather than sliding over the buttons
+        .opacity(1 - min(0.85, panelPull / 160))
+        .scaleEffect(1 - min(0.06, panelPull / 2000), anchor: .bottom)
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { g in
+            panelPull = max(0, g.translation.height)
+        }.onEnded { g in
+            let away = g.translation.height > 60 || g.predictedEndTranslation.height > 140
+            withAnimation(.snappy(duration: 0.22)) {
+                if away { showQuick = false }
+                panelPull = 0
+            }
+        })
         .transition(.scale(scale: 0.92, anchor: .bottomLeading).combined(with: .opacity))
-    }
-
-    /// One quick message: sent at a tap. `wide` fills its half of a row; otherwise as wide as its words.
-    private func quickButton(_ q: QuickMessage, wide: Bool) -> some View {
-        Button {
-            model.quick(q)
-            withAnimation(.snappy(duration: 0.2)) { showQuick = false }
-        } label: {
-            Text(q.label).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(wide ? 0.75 : 1)
-                .padding(.horizontal, wide ? 10 : 18).frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 50 : 44)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: wide ? 16 : 14))
-        }
-        .buttonStyle(.plain).accessibilityHint(q.text)
     }
 }
 
