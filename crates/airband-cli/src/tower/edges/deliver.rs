@@ -55,11 +55,10 @@ async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, line
             let receipt = receipt();
             // A session that says what came of each message is given a socket of the tower's own to say it on,
             // and is listened to before anything is written: it can say at once that it holds the message.
-            // On Windows a Claude Code session answers only an address one of its own kind vouches for, by a key
-            // file of the sender's in Claude Code's own folder, which airband does not write: there it is not asked.
+            // One that cannot be opened costs only that news: the message still goes.
             let answer_to = match replies {
-                Some(folder) if cfg!(unix) => Some(app.replies.open(app, folder).await?),
-                _ => None,
+                Some(folder) => app.replies.open(app, folder).await.inspect_err(|e| log(format!("the message goes without a way to hear what came of it: {e}"))).ok(),
+                None => None,
             };
             if answer_to.is_some() {
                 app.change().hand(&receipt, agent, airband_core::agent::SocketLine::address(path), lines);

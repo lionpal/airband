@@ -260,6 +260,23 @@ mod file {
         airband_io::files::remove(&sealed_at()).map_err(|e| format!("cannot remove the old sealed keys: {e}"))?;
         airband_io::files::remove(&salt_at()).map_err(|e| format!("cannot remove the old keys' salt: {e}"))
     }
+    /// Seal `plain` for something besides the tower's keys, with the same machine key, under `bound` (what it is
+    /// for, so that one thing sealed can never be opened as another).
+    pub(crate) fn seal_apart(plain: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
+        let mut nonce = [0u8; 12];
+        getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
+        let sealed = cipher(true)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: plain, aad: bound }).map_err(|_| "it could not be sealed".to_string())?;
+        Ok([nonce.as_slice(), &sealed].concat())
+    }
+    /// What [`seal_apart`] sealed under `bound`, on this machine.
+    pub(crate) fn open_apart(sealed: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
+        if sealed.len() < 12 + 16 {
+            return Err("it is cut short".into());
+        }
+        let (nonce, body) = sealed.split_at(12);
+        cipher(false)?.decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: bound }).map_err(|_| "it does not open on this machine. It was sealed on another, or the file was changed.".to_string())
+    }
+
     #[cfg(test)]
     pub(crate) mod tests_folder {
         thread_local!(static DIR: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) });
@@ -274,6 +291,7 @@ mod file {
 
 #[cfg(test)]
 pub(crate) use file::tests_folder;
+pub(crate) use file::{open_apart, seal_apart};
 
 /// A digest of this machine's own id ([`file::machine`]): the same on this machine every time, different on
 /// every other, and never the id itself, which keeps the sealed keys and so is never written down.

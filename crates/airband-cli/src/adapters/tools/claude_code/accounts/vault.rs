@@ -1,6 +1,7 @@
-//! Where logins are kept: the keychain, through /usr/bin/security exactly as Claude Code uses it, so Claude Code's
-//! own access to its item never changes (an item written another way would make Claude Code ask him for
-//! permission). The tests keep them in memory instead, so no real login is ever touched.
+//! Where logins are kept. On a Mac, the keychain, through /usr/bin/security exactly as Claude Code uses it, so
+//! Claude Code's own access to its item never changes (an item written another way would make Claude Code ask
+//! him for permission). Elsewhere, files (`Files`). The tests keep them in memory instead, so no real login is
+//! ever touched.
 use super::Res;
 use crate::config;
 use std::io::Write;
@@ -108,6 +109,73 @@ impl Vault for Keychain {
             Some(0 | ITEM_NOT_FOUND) => Ok(()),
             _ => Err(format!("the keychain did not delete it ({status})")),
         }
+    }
+}
+
+/// Where logins are kept on a computer with no keychain Claude Code uses (Linux, Windows): Claude Code keeps its
+/// own in a file, `.credentials.json`, in a folder; a service here is that folder. Saved logins, the one service
+/// that is airband's own (`saved`), are sealed in one file in airband's folder (`crate::vault::seal_apart`), never
+/// kept in the clear.
+pub(super) struct Files {
+    /// The service saved logins are kept under.
+    pub(super) saved: String,
+    /// The sealed file that holds them.
+    pub(super) sealed: std::path::PathBuf,
+}
+
+/// What the sealed logins are sealed as: never to be opened as anything else.
+const SEALED_AS: &[u8] = b"airband.claude-logins/1";
+
+impl Files {
+    /// Claude Code's own login file in the folder `service` names.
+    fn login_file(&self, service: &str) -> std::path::PathBuf {
+        std::path::Path::new(service).join(super::row("credentials_file"))
+    }
+    fn logins(&self) -> Res<std::collections::BTreeMap<String, String>> {
+        let Some(sealed) = airband_io::files::read_bytes(&self.sealed).map_err(|e| format!("cannot read the saved logins: {e}"))? else { return Ok(Default::default()) };
+        let plain = crate::vault::open_apart(&sealed, SEALED_AS).map_err(|e| format!("the saved logins cannot be opened: {e}"))?;
+        serde_json::from_slice(&plain).map_err(|_| "the saved logins cannot be read".to_string())
+    }
+    fn put_logins(&self, logins: &std::collections::BTreeMap<String, String>) -> Res<()> {
+        let sealed = crate::vault::seal_apart(&serde_json::to_vec(logins).map_err(|e| e.to_string())?, SEALED_AS).map_err(|e| format!("the saved logins could not be sealed: {e}"))?;
+        config::write_private(&self.sealed, sealed).map_err(|e| format!("cannot write the saved logins: {e}"))
+    }
+}
+
+impl Vault for Files {
+    fn read(&self, service: &str, account: &str) -> Res<Option<String>> {
+        if service == self.saved {
+            return Ok(self.logins()?.remove(account));
+        }
+        let file = self.login_file(service);
+        airband_io::files::read_text(&file).map_err(|e| format!("{}: {e}", file.display()))
+    }
+    fn write(&self, service: &str, account: &str, data: &str) -> Res<()> {
+        if service == self.saved {
+            let mut logins = self.logins()?;
+            logins.insert(account.to_string(), data.to_string());
+            self.put_logins(&logins)?;
+        } else {
+            let file = self.login_file(service);
+            // whole or not at all, and as private as it was; a new one private to him
+            let written = if file.exists() { airband_io::files::write_keeping(&file, data) } else { config::write_private(&file, data) };
+            written.map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        match self.read(service, account)? {
+            Some(back) if back == data => Ok(()),
+            _ => Err("the login was written and did not read back the same".into()),
+        }
+    }
+    fn delete(&self, service: &str, account: &str) -> Res<()> {
+        if service == self.saved {
+            let mut logins = self.logins()?;
+            if logins.remove(account).is_some() {
+                self.put_logins(&logins)?;
+            }
+            return Ok(());
+        }
+        let file = self.login_file(service);
+        airband_io::files::remove(&file).map_err(|e| format!("{}: {e}", file.display()))
     }
 }
 

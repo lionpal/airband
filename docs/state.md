@@ -62,16 +62,26 @@ from Windows' own documentation and from Claude Code's Windows build, and not ye
 - The tower gives every program it starts the PATH the registry has at that moment, and finds a program by
   PATHEXT (`npx.cmd`), never by npm's extensionless shell script.
 - Claude Code's inbox there is a named pipe that wants its token first; the tower writes only to a pipe of his
-  account's. A session record's start time is `procStartFt` (a FILETIME), or .NET ticks at local time. A
-  session there is not asked to say what came of a message: it answers only an address vouched for by a key file
-  in Claude Code's own folder, which airband does not write.
+  account's. A session record's start time is `procStartFt` (a FILETIME), or .NET ticks at local time.
+- A session there says what came of a message (held at his computer, let in, turned away) only to a pipe a running
+  process vouches for. The tower listens on a pipe of its own (`\\.\pipe\LOCAL\cc-msg-<hex>`, his account's only)
+  and writes the key file that vouches for it in Claude Code's `sessions` folder (`<tower pid>.<sha256>.key`: a
+  token and the tower's start time). It takes the file away when it stops, and the next tower takes away any one
+  left by a tower that was ended outright (the list is `claude-keys.json` in airband's folder). This is the one
+  file airband writes in Claude Code's folder while it runs; he agreed to it.
 - Claude Code runs airband's hooks in PowerShell (`"shell": "powershell"`, `& '…\airband.exe' hook …`).
-- Not yet on Windows: Codex's sessions (Codex's server is reached over a socket file), and switching Claude
-  accounts (logins are kept in the Mac keychain).
+- Codex's server listens on a socket file there too, which the tower reaches the same way as on unix
+  (`uds_windows`). Codex's server answers only a program that is not run as administrator, as the task runs it.
+- Switching Claude accounts on Linux and Windows swaps Claude Code's login file (`.credentials.json` in its folder,
+  or where `CLAUDE_SECURESTORAGE_CONFIG_DIR` says); saved logins are sealed in `claude-code/logins.sealed` in
+  airband's folder. Where Claude Code is set to keep its login in Windows' credential store instead, a switch is
+  refused. Tested by the unit tests only; Claude Code reading a swapped login file without a restart is not yet
+  seen on a real computer.
 
 To check on the first Windows computer: that a held agent outlives a restart of the tower under the task's job,
-that the task registers for a Microsoft account, that no console window flashes, and whether Smart App Control
-lets an unsigned airband.exe run.
+that the task registers for a Microsoft account, that no console window flashes, whether Smart App Control
+lets an unsigned airband.exe run, that a real Claude Code session's "held" notice arrives, that open Codex
+sessions are found, and that an account switch reaches a running Claude Code session.
 
 ## The relay
 

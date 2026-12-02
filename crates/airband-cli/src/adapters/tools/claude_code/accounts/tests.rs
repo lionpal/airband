@@ -364,3 +364,29 @@ fn a_login_with_no_access_token_is_said_and_never_sent_as_an_empty_one() {
     assert!(access_token(&json!({})).is_err());
     assert_eq!(access_token(&json!({ "accessToken": "at-1" })), Ok("at-1"));
 }
+
+#[test]
+fn off_the_mac_the_live_login_is_claude_codes_own_file_and_saved_ones_are_sealed() {
+    let dir = std::env::temp_dir().join(format!("airband-logins-{}", crate::config::random_hex(4)));
+    let (claude, keys) = (dir.join("claude"), dir.join("keys"));
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::create_dir_all(&keys).unwrap();
+    crate::vault::tests_folder::set(keys);
+    let files = vault::Files { saved: "saved".into(), sealed: dir.join("logins.sealed") };
+    let live = claude.display().to_string();
+    // the live login is the file Claude Code reads, as it is
+    assert_eq!(files.read(&live, "me").unwrap(), None);
+    files.write(&live, "me", r#"{"claudeAiOauth":{"accessToken":"at"}}"#).unwrap();
+    assert_eq!(std::fs::read_to_string(claude.join(".credentials.json")).unwrap(), r#"{"claudeAiOauth":{"accessToken":"at"}}"#);
+    // a saved one is never in the clear, and goes when it is forgotten
+    files.write("saved", "a@x", "SECRET-LOGIN").unwrap();
+    files.write("saved", "b@x", "SECRET-OTHER").unwrap();
+    assert!(!String::from_utf8_lossy(&std::fs::read(dir.join("logins.sealed")).unwrap()).contains("SECRET"));
+    assert_eq!(files.read("saved", "a@x").unwrap().as_deref(), Some("SECRET-LOGIN"));
+    files.delete("saved", "a@x").unwrap();
+    assert_eq!(files.read("saved", "a@x").unwrap(), None);
+    assert_eq!(files.read("saved", "b@x").unwrap().as_deref(), Some("SECRET-OTHER"));
+    files.delete(&live, "me").unwrap();
+    assert!(!claude.join(".credentials.json").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}

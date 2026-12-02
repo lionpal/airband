@@ -144,6 +144,33 @@ impl Drop for PipeListener {
     }
 }
 
+/// A named pipe only this account can open, from this computer only, for the tower's own async code: what the
+/// tower hears a session's news on. Each instance takes one connection; the next is made before one is handed on.
+pub(crate) struct Pipes {
+    name: String,
+    only_me: OnlyMe,
+}
+
+impl Pipes {
+    /// The first instance at `name` (`\\.\pipe\…`). Fails when another program has the name already.
+    pub(crate) fn open(name: &str) -> Result<(Pipes, tokio::net::windows::named_pipe::NamedPipeServer), String> {
+        let pipes = Pipes { name: name.to_string(), only_me: OnlyMe::new()? };
+        let first = pipes.instance(true).map_err(|e| format!("cannot listen on its pipe: {e}"))?;
+        Ok((pipes, first))
+    }
+    /// Another instance, to wait for the next connection.
+    pub(crate) fn next(&self) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+        self.instance(false)
+    }
+    fn instance(&self, first: bool) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+        let mut attributes = self.only_me.attributes();
+        // SAFETY: the attributes and the descriptor they point to outlive the call
+        unsafe { tokio::net::windows::named_pipe::ServerOptions::new().first_pipe_instance(first).reject_remote_clients(true).create_with_security_attributes_raw(&self.name, (&raw mut attributes).cast()) }
+    }
+}
+// SAFETY: the descriptor is only read once made (`OnlyMe`)
+unsafe impl Sync for OnlyMe {}
+
 /// One instance of the pipe, waiting for a connection.
 fn instance(name: &[u16], only_me: &OnlyMe, first: bool) -> std::io::Result<HANDLE> {
     let attributes = only_me.attributes();

@@ -124,6 +124,8 @@
       "login"
     ],
     "keychain_service": "Claude Code-credentials",
+    "credentials_file": ".credentials.json",
+    "credentials_env": "CLAUDE_SECURESTORAGE_CONFIG_DIR",
     "login_key": "claudeAiOauth",
     "pid_env": "CLAUDE_PID",
     "inbox_env": "CLAUDE_CODE_MESSAGING_SOCKET",

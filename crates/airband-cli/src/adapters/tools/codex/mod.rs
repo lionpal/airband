@@ -18,8 +18,7 @@
 //!
 //! One thing he has to do himself, once: Codex runs a hook only after he has looked at it and trusted it
 //! (`/hooks` inside Codex), and again whenever it changes. `airband install` writes the hooks and says so.
-#![cfg_attr(unix, expect(clippy::disallowed_macros, reason = "speaks the tool's own app-server protocol"))]
-#![cfg_attr(not(unix), allow(dead_code, reason = "its app server is reached by a unix socket, so what reads it runs on unix only"))]
+#![expect(clippy::disallowed_macros, reason = "speaks the tool's own app-server protocol")]
 mod commands;
 use crate::adapters::env;
 use crate::adapters::hooks::{On, on, text};
@@ -85,18 +84,22 @@ fn didnt_take(tool: &str, program: &str) -> String {
 
 // ---- what Codex itself says is open, and where it has worked ----
 
-/// A conversation with Codex's own server on this computer: one request and its answer at a time.
+/// The socket file Codex's server listens on. Codex makes it on Windows too, with the same kind of socket.
 #[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type Stream = uds_windows::UnixStream;
+
+/// A conversation with Codex's own server on this computer: one request and its answer at a time.
 struct Server {
-    socket: tungstenite::WebSocket<std::os::unix::net::UnixStream>,
+    socket: tungstenite::WebSocket<Stream>,
     asked: u64,
 }
 
-#[cfg(unix)]
 impl Server {
     /// Nothing when the server is not running: it is Codex that starts it, never the tower.
     fn connect() -> Option<Server> {
-        let stream = std::os::unix::net::UnixStream::connect(control_socket()).ok()?;
+        let stream = Stream::connect(control_socket()).ok()?;
         stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
         stream.set_write_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
         let (socket, _) = tungstenite::client("ws://localhost/", stream).ok()?;
@@ -123,7 +126,6 @@ impl Server {
 
 /// Every thread Codex's server has loaded, each as the server describes it. Nothing when any of them could
 /// not be read just now: one that cannot be read is not one that has gone.
-#[cfg(unix)]
 fn threads(server: &mut Server) -> Option<Vec<Value>> {
     let (mut threads, mut cursor) = (Vec::new(), Value::Null);
     for _ in 0..20 {
@@ -140,13 +142,8 @@ fn threads(server: &mut Server) -> Option<Vec<Value>> {
 }
 
 /// The sessions open now: the threads Codex's server has loaded, each read for where it is.
-#[cfg(unix)]
 fn open() -> Option<Vec<crate::adapters::Open>> {
     Some(threads(&mut Server::connect()?)?.iter().filter_map(open_of).collect())
-}
-#[cfg(not(unix))]
-fn open() -> Option<Vec<crate::adapters::Open>> {
-    None
 }
 
 /// One of Codex's threads, as it describes it, as a session on the radio. A subagent's thread is its
@@ -219,7 +216,6 @@ fn leave_of(agent: Agent, request: &Value) -> Option<PermissionAsk> {
 /// every client that follows the thread and takes the first answer, so the keyboard can still answer it
 /// meanwhile: then the server says it is settled and the question is taken back from the phone. Nothing is
 /// answered unless he answered. Runs for as long as he takes.
-#[cfg(unix)]
 fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapters::Asking>>) {
     use std::cell::{Cell, RefCell};
     let thread = agent.id.clone();
@@ -294,7 +290,6 @@ fn request_key(request: &Value, thread: &str) -> String {
 /// Which sessions there are is not this watcher's to say (`open`, which every tool has). A session whose
 /// hooks report says the same turns by them; the tower takes each once. Blocks: run it on a thread of its
 /// own.
-#[cfg(unix)]
 fn watch(tower: crate::adapters::Tower) {
     // each thread seen: its newest turn as far as the tower has been told, and whether that turn was over.
     // Something the tower did not take is not marked, and is told again on the next look.
@@ -372,8 +367,6 @@ fn first_seen(first: bool, newest: &Option<(String, bool)>) -> FirstSeen {
         _ => FirstSeen::Nothing,
     }
 }
-#[cfg(not(unix))]
-fn watch(_tower: crate::adapters::Tower) {}
 
 /// The folders Codex has had sessions in: each session's file starts with a line that says where it was.
 /// The newest few hundred files are asked.

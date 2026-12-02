@@ -6,9 +6,11 @@ session. Run by CI on a Windows machine; never on his computer (it registers and
 
 What is Windows' own is what is tried: the holder's named pipe and the tower finding it again after a restart,
 his words reaching a Claude Code session's inbox pipe with its token first, a session record's start time as a
-FILETIME, and `airband install` / `uninstall` through the task scheduler, with the tower then started by it.
+FILETIME, the session saying back on a pipe of the tower's own (vouched for by a key file in Claude Code's folder)
+that it holds his words, and `airband install` / `uninstall` through the task scheduler, with the tower then
+started by it.
 """
-import ctypes, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error
+import ctypes, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error
 from ctypes import wintypes
 from multiprocessing.connection import Listener
 import wire
@@ -145,6 +147,25 @@ try:
     check("his words reach its inbox pipe, its token first", say(f"@{callsign} are you there") == f"Sent to {(one() or {}).get('callsign')}." and
           until(lambda: heard and [json.loads(l) for l in heard[-1].splitlines()][0] == {"type": "auth", "token": "claude-pipe-token"} and "are you there" in heard[-1]), heard)
 
+    print("What the session says came of his words")
+    sent = [json.loads(l) for l in heard[-1].splitlines()] if heard else []
+    line = next((l for l in sent if l.get("type") == "user"), {})
+    pipe = line.get("from", "")[len("uds:"):]
+    key = os.path.join(claude, "sessions", f"{tower.pid}.{hashlib.sha256(pipe.lower().encode()).hexdigest()}.key")
+    vouch = json.load(open(key)) if os.path.isfile(key) else {}
+    check("the message names a pipe of the tower's own, of the shape Claude Code answers", re.fullmatch(r"\\\\\.\\pipe\\LOCAL\\cc-msg-[0-9a-f]{32}", pipe) and line.get("msg_id"), line)
+    check("a key file in Claude Code's folder vouches for it, with the tower's start time", re.fullmatch(r"[0-9a-f]{32}", vouch.get("peerToken", "")) and vouch.get("procStartFt") == str(created(tower.pid)), (key, os.listdir(os.path.join(claude, "sessions"))))
+    def news(token, status):
+        with open(pipe, "wb", buffering=0) as p:
+            p.write((json.dumps({"type": "auth", "token": token}) + "\n" + json.dumps({"type": "control", "action": "peer_message_status", "status": status, "reason": "held for him",
+                     "from": "uds:" + INBOX, "orig_msg_id": line.get("msg_id"), "msgV": 1, "msg_id": os.urandom(8).hex()}) + "\n").encode())
+    mine = lambda: next((m for m in (http("GET", "/v1/radio/feed?since=0")[1] or {}).get("messages", []) if m["from"] == "you" and "are you there" in m["text"]), {})
+    news("not-the-token", "held")
+    time.sleep(1)
+    check("news from one that does not show the token is not taken", not mine().get("held_there"), mine())
+    news(vouch.get("peerToken", ""), "held")
+    check("the session saying it holds his words is shown on his line", until(lambda: mine().get("held_there"), 10), mine())
+
     print("An agent the tower runs")
     launched = say("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "task": "say hello to the shop"})
     check("it is started, held on a pipe of its own, and reports in", launched == "Launching in shop." and until(agent, 30), (launched, roster()))
@@ -156,6 +177,7 @@ try:
     print("Through a restart of the tower")
     tower.terminate(); tower.wait(timeout=10)
     tower = start_tower()
+    check("the key file the stopped tower left is taken away by the next", until(lambda: not os.path.exists(key), 10), os.listdir(os.path.join(claude, "sessions")))
     check("the agent is still there, under the same id", until(lambda: agent() and agent()["id"] == me.get("id"), 20), roster())
     check("and his words still reach it", say("@shop1 after the restart") == "Sent to shop one." and until(lambda: arrived()[-1:] == ["after the restart"]), arrived())
     check("each thing he said reached it once", len(arrived()) == len(set(arrived())), arrived())

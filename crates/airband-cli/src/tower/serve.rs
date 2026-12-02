@@ -9,6 +9,9 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
     // when it is started, never only on the one the tower was started with
     #[cfg(windows)]
     airband_io::child::fresh_path();
+    // key files in Claude Code's folder that a tower stopped outright could not take away
+    #[cfg(windows)]
+    edges::replies::clear_old_keys();
     settle_keys();
     stop_whole_on_failure();
     keep_catalogue_fresh();
@@ -40,6 +43,7 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
             _ = told_to_stop() => {
                 // what changed in the last moment is written before the tower goes
                 writer.flush();
+                writer.replies.close().await;
                 log("stopping");
                 // as the signal would have: nothing else waits to be finished
                 std::process::exit(0)

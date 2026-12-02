@@ -18,7 +18,6 @@ pub(super) struct Handed {
     /// The agent it went to, by id.
     agent: String,
     /// The address its session speaks from: what comes from any other is not about this message.
-    #[cfg_attr(all(not(unix), not(test)), expect(dead_code, reason = "only a Unix socket hears what a session says back: this system has none yet"))]
     from: String,
     /// The chat lines it carried.
     lines: Vec<String>,
@@ -82,7 +81,6 @@ impl Inner {
 
     /// What a session said back. Only a message that went to the session it speaks for is changed. How many
     /// messages it was about.
-    #[cfg_attr(all(not(unix), not(test)), expect(dead_code, reason = "only a Unix socket hears what a session says back: this system has none yet"))]
     pub(super) fn news(&mut self, status: &MessageStatus) -> usize {
         let came = status.came();
         let mine: Vec<String> = status.ids().into_iter().filter(|id| self.handed.get(id).is_some_and(|h| h.from == status.from)).collect();

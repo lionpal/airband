@@ -12,8 +12,11 @@
 //! one out. And there can be one keeper of saved logins on a computer: a second tool holding copies of the same
 //! logins would log this one out, and be logged out by it.
 //!
-//! Only where Claude Code keeps its login in the keychain; elsewhere it keeps it differently, and that is not
-//! written yet.
+//! On a Mac the live login is the keychain item, and saved ones are keychain items beside it. On Linux and Windows
+//! Claude Code keeps its login in a file instead (`.credentials.json` in its folder, or in the folder its row's
+//! `credentials_env` names), which is read the same way; saved logins are sealed in one file in airband's folder.
+//! Claude Code on Windows can be set to keep its login in the system's credential store instead, which airband
+//! does not reach: a switch there is refused (`switch_in`), never half done.
 mod live;
 mod saved;
 mod service;
@@ -75,9 +78,14 @@ fn sha8(s: &str) -> String {
     airband_core::encode::hex(&Sha256::digest(s.as_bytes())[..4])
 }
 
-/// The keychain item Claude Code keeps its login in for a home folder: named after the folder when it was moved
-/// from the usual one.
+/// Where Claude Code keeps its login for a home folder. On a Mac, the keychain item, named after the folder when it
+/// was moved from the usual one. Elsewhere, the folder its login file is in: the one its row's `credentials_env`
+/// names when that is set, else the home folder itself.
 fn login_item(moved: Option<&std::path::Path>) -> String {
+    if !cfg!(target_os = "macos") {
+        let named = crate::adapters::env(&row("credentials_env")).filter(|d| !d.is_empty()).map(PathBuf::from);
+        return named.or_else(|| moved.map(PathBuf::from)).unwrap_or_else(|| config::home().join(row("home"))).display().to_string();
+    }
     match moved {
         Some(d) => format!("{}-{}", row("keychain_service"), sha8(&d.to_string_lossy())),
         None => row("keychain_service"),
@@ -94,14 +102,16 @@ impl Here {
         let place = |key: &str, default: String| stand_in(key).unwrap_or(default);
         let moved = crate::adapters::moved_home(HARNESS);
         let live_service = stand_in("AIRBAND_STAND_IN_LIVE_ITEM").unwrap_or_else(|| login_item(moved.as_deref()));
+        let vault_service = place("AIRBAND_STAND_IN_VAULT_ITEM", "airband".into());
+        let vault: Box<dyn vault::Vault> = if cfg!(target_os = "macos") { Box::new(vault::Keychain) } else { Box::new(vault::Files { saved: vault_service.clone(), sealed: dir().join("logins.sealed") }) };
         Here {
-            vault: Box::new(vault::Keychain),
+            vault,
             api: place("AIRBAND_STAND_IN_ACCOUNTS", row("accounts_api")),
             token_url: place("AIRBAND_STAND_IN_TOKENS", row("accounts_token")),
             dir: dir(),
             account_file: moved.unwrap_or_else(config::home).join(row("account_file")),
             live_service,
-            vault_service: place("AIRBAND_STAND_IN_VAULT_ITEM", "airband".into()),
+            vault_service,
             user: config::account().map(|a| a.login).filter(|l| !l.is_empty()).ok_or_else(|| "This computer's account has no login name.".to_string()),
         }
     }
@@ -248,6 +258,12 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
             Live::Known(e) if e == target => return Ok(std::thread::spawn(|| {})),
             Live::Unknown => return Err(format!("Did not switch: {} did not say which account {} is using just now, and switching without knowing could sign it out. Try again in a moment.", maker(), tool())),
             Live::Known(e) => Some(e),
+            // Off the Mac, an account named in the account file with no login file beside it is one whose login
+            // is kept where airband does not reach (Windows' credential store): writing a login file there would
+            // leave the account file naming one account and the login another
+            Live::Out if !cfg!(target_os = "macos") && live::oauth_account(&here.account_file).is_some_and(|a| !a.is_null()) => {
+                return Err(format!("Did not switch: {} keeps its login somewhere airband cannot reach on this computer.", tool()));
+            }
             Live::Out => None,
         };
         // the account record Claude Code is given is the real one, asked for with that account's own token;
@@ -326,9 +342,6 @@ fn same_account(file: Option<&Value>, acct: &Value) -> bool {
 
 /// Every account, with its allowances, and anything he should know about the list.
 pub(crate) fn list() -> (Vec<Account>, Option<String>) {
-    if !cfg!(target_os = "macos") {
-        return (Vec::new(), Some(format!("Switching {} accounts is not available on this computer yet.", tool())));
-    }
     list_in(&Here::this_computer())
 }
 
@@ -357,7 +370,7 @@ pub(crate) fn add() -> Res<String> {
     airband_io::files::write_atomic(&tmp.join(row("account_file")), row("account_seed")).map_err(|e| e.to_string())?;
     println!("A browser opens: sign in to the account to add. The login in use now is not touched.");
     let program = row("program");
-    let status = airband_io::child::command(&program).args(sign_in_args().ok_or_else(|| format!("airband does not know how {} is signed in to.", tool()))?).env(row("home_env"), &tmp).status().map_err(|e| format!("could not run {program}: {e}"));
+    let status = airband_io::child::command(&program).args(sign_in_args().ok_or_else(|| format!("airband does not know how {} is signed in to.", tool()))?).env(row("home_env"), &tmp).env_remove(row("credentials_env")).status().map_err(|e| format!("could not run {program}: {e}"));
     let result = (|| -> Res<String> {
         if !status?.success() {
             return Err("The sign-in did not finish.".into());

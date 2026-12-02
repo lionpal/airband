@@ -41,9 +41,16 @@ fn named_by_him(record: &Value) -> Option<String> {
 /// How a session's socket is written to. Claude Code says what came of a message from outside (held at his
 /// computer for him to let in, which it does when the sender names no permission mode and the session bypasses
 /// permission prompts; let in; turned away) only to a socket in the same folder as the session's own, named on
-/// the message.
-pub(super) fn inbox(path: String, token: Option<String>) -> Deliver {
-    let replies = std::path::Path::new(&path).parent().map(|f| f.display().to_string());
+/// the message. On Windows its socket is a named pipe, and it says it to a pipe of the sender's that a key file
+/// in its folder of session records (under `claude`, the session's own Claude Code folder) vouches for.
+pub(super) fn inbox(path: String, token: Option<String>, claude: &std::path::Path) -> Deliver {
+    #[cfg(unix)]
+    let replies = {
+        let _ = claude;
+        std::path::Path::new(&path).parent().map(|f| f.display().to_string())
+    };
+    #[cfg(windows)]
+    let replies = Some(claude.join(crate::adapters::row_says(HARNESS, "sessions")).display().to_string());
     Deliver::Socket { path, token, replies }
 }
 
@@ -56,7 +63,7 @@ fn agent_of(hook: &Value) -> Option<Agent> {
         title: session_name(hook),
         pid: row_env("pid_env").and_then(|p| p.parse().ok()),
         // one the tower started and holds is reached through the input it holds, and no other way (`crate::adapters::as_held`)
-        deliver: row_env("inbox_env").and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, "inbox_scheme").as_str()).map(|path| inbox(path.to_string(), row_env("inbox_token_env")))),
+        deliver: row_env("inbox_env").and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, "inbox_scheme").as_str()).map(|path| inbox(path.to_string(), row_env("inbox_token_env"), &claude_home()))),
         // where its transcript is, so the tower can ask what it is doing without a hook on every step
         meta: text(hook, "transcript_path").map(|t| serde_json::Map::from_iter([("transcript".to_string(), Value::String(t))])).unwrap_or_default(),
         ..crate::adapters::agent_with(text(hook, "session_id")?, HARNESS)
