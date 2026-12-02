@@ -58,13 +58,17 @@ const ACCOUNT = of('account'), REGION = of('region');
 // workflow takes it from the repository variable AIRBAND_APNS.
 const APNS = JSON.parse(process.env.AIRBAND_APNS || 'null');
 const ZONE_NAME = of('zoneName'), ZONE_ID = of('zoneId'), DOMAIN = of('domain');
-// an existing load balancer and its network, by id: the relay is one more rule on its listener
-const VPC_ID = of('vpcId'), PUBLIC_SUBNETS = of('publicSubnets'), ZONES = of('zones');
-const ALB_ARN = of('albArn'), ALB_DNS = of('albDns'), ALB_ZONE = of('albZone'), ALB_SG = of('albSg'), LISTENER_ARN = of('listenerArn');
-// An existing Postgres cluster. The relay keeps its own database on it, which it creates on first start
-// (crates/airband-relay/src/store.rs), signing in with the cluster's secret.
-const DB_HOST = of('dbHost'), DB_NAME = of('dbName'), AURORA_SG_ID = of('auroraSgId'), DB_SECRET_ARN = of('dbSecretArn');
-const RULE_PRIORITY = of('rulePriority'); // a priority no other rule on the listener uses
+// When the DNS zone is in another AWS account than these stacks (`zoneRole`: a role there that the relay's server
+// may become, to write the two records its certificates are proved by, and nothing else). The stacks then write
+// nothing in the zone: the names are pointed at what they make by hand, in that account, and the site's
+// certificate is proved by records put there by hand while it is made (its deploy waits for them).
+const ZONE_ROLE = INFRA.zoneRole;
+// The site's distribution answers for airband.dev and www only once `siteNames` is not false: a name can be on one
+// distribution at a time, so a new one is made without them and the names are moved to it (CloudFront's
+// associate-alias) before they are set here.
+const SITE_NAMES = INFRA.siteNames !== false;
+// The relay as it ran before, in Tokyo (AirbandRelay): only where `albArn` is set, in the account it ran in.
+const TOKYO = INFRA.albArn !== undefined;
 const PORT = 7474;
 // The server in the United States: { region, zone, ami, githubSubject }. `ami` is an Amazon Linux 2023 arm64
 // image in that region, named outright so a newer image never replaces the server behind our back
@@ -82,6 +86,13 @@ const ADMIN_SECRET = 'airband/admin';
 class AirbandRelay extends Stack {
   constructor(scope, id, props) {
     super(scope, id, props);
+    // an existing load balancer and its network, by id: the relay is one more rule on its listener
+    const VPC_ID = of('vpcId'), PUBLIC_SUBNETS = of('publicSubnets'), ZONES = of('zones');
+    const ALB_ARN = of('albArn'), ALB_DNS = of('albDns'), ALB_ZONE = of('albZone'), ALB_SG = of('albSg'), LISTENER_ARN = of('listenerArn');
+    // An existing Postgres cluster. The relay keeps its own database on it, which it creates on first start
+    // (crates/airband-relay/src/store.rs), signing in with the cluster's secret.
+    const DB_HOST = of('dbHost'), DB_NAME = of('dbName'), AURORA_SG_ID = of('auroraSgId'), DB_SECRET_ARN = of('dbSecretArn');
+    const RULE_PRIORITY = of('rulePriority'); // a priority no other rule on the listener uses
     const vpc = ec2.Vpc.fromVpcAttributes(this, 'Vpc', { vpcId: VPC_ID, availabilityZones: ZONES, publicSubnetIds: PUBLIC_SUBNETS });
     const zone = route53.HostedZone.fromHostedZoneAttributes(this, 'Zone', { hostedZoneId: ZONE_ID, zoneName: ZONE_NAME });
     const cert = new acm.Certificate(this, 'Cert', { domainName: DOMAIN, validation: acm.CertificateValidation.fromDns(zone) });
@@ -149,8 +160,9 @@ class AirbandRelay extends Stack {
 //      in this stack's region. scripts/admin-password.sh puts it there. Until it is there, nobody can sign in.
 //   4. a Caddy built with the Route 53 module, in the bucket as caddy/caddy-linux-arm64
 //      (https://caddyserver.com/api/download?os=linux&arch=arm64&p=github.com/caddy-dns/route53)
-// The name itself (the A record for relay.airband.dev) is not made here while the Tokyo stack still owns it:
-// it is pointed at this server's address by hand. This stack makes relay-us.<zone>, which always points here.
+// The name itself (the A record for relay.airband.dev) is not made here: it is pointed at this server's address by
+// hand. With the zone in this account, this stack makes relay-us.<zone>, which always points here; with the zone in
+// another (`zoneRole`), that one is pointed by hand too.
 class AirbandRelayUs extends Stack {
   constructor(scope, id, props) {
     super(scope, id, props);
@@ -191,14 +203,20 @@ class AirbandRelayUs extends Stack {
     role.addToPolicy(new iam.PolicyStatement({ actions: ['secretsmanager:GetSecretValue'],
       resources: [TESTFLIGHT_SECRET, ADMIN_SECRET].map((name) => `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${name}-??????`) }));
     ship.grantRead(role);
-    // the two records Caddy proves the names with, and nothing else in the zone
-    role.addToPolicy(new iam.PolicyStatement({ actions: ['route53:ChangeResourceRecordSets'], resources: [zone.hostedZoneArn],
-      conditions: { 'ForAllValues:StringEquals': { 'route53:ChangeResourceRecordSetsNormalizedRecordNames': names.map((n) => `_acme-challenge.${n}`), 'route53:ChangeResourceRecordSetsRecordTypes': ['TXT'] } } }));
-    role.addToPolicy(new iam.PolicyStatement({ actions: ['route53:ListResourceRecordSets'], resources: [zone.hostedZoneArn] }));
-    role.addToPolicy(new iam.PolicyStatement({ actions: ['route53:GetChange'], resources: ['arn:aws:route53:::change/*'] }));
+    // the two records Caddy proves the names with, and nothing else in the zone: here, or through the role the
+    // zone's own account gives for them (which allows the same and nothing more)
+    if (ZONE_ROLE) {
+      role.addToPolicy(new iam.PolicyStatement({ actions: ['sts:AssumeRole'], resources: [ZONE_ROLE] }));
+    } else {
+      role.addToPolicy(new iam.PolicyStatement({ actions: ['route53:ChangeResourceRecordSets'], resources: [zone.hostedZoneArn],
+        conditions: { 'ForAllValues:StringEquals': { 'route53:ChangeResourceRecordSetsNormalizedRecordNames': names.map((n) => `_acme-challenge.${n}`), 'route53:ChangeResourceRecordSetsRecordTypes': ['TXT'] } } }));
+      role.addToPolicy(new iam.PolicyStatement({ actions: ['route53:ListResourceRecordSets'], resources: [zone.hostedZoneArn] }));
+      role.addToPolicy(new iam.PolicyStatement({ actions: ['route53:GetChange'], resources: ['arn:aws:route53:::change/*'] }));
+    }
 
     // everything the server is told that is not a secret: read by setup.sh at each deploy
     const env = { AWS_REGION: this.region, AIRBAND_RELAY_DYNAMO: prefix, AIRBAND_TESTFLIGHT_SECRET: TESTFLIGHT_SECRET, AIRBAND_ADMIN_SECRET: ADMIN_SECRET, HOST: '127.0.0.1', PORT: String(PORT), SHIP_BUCKET: ship.bucketName, RELAY_NAMES: `"${names.join(', ')}"`, ZONE_ID,
+      ...(ZONE_ROLE ? { ZONE_ROLE } : {}),
       ...(APNS ? { APNS_KEY_ID: APNS.keyId, APNS_TEAM_ID: APNS.teamId, APNS_TOPIC: APNS.topic } : {}) };
     new ssm.StringParameter(this, 'Env', { parameterName: '/airband/relay-env', stringValue: Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n' });
 
@@ -215,7 +233,7 @@ class AirbandRelayUs extends Stack {
     Tags.of(host).add('Name', 'airband-relay');
     const ip = new ec2.CfnEIP(this, 'Ip', { domain: 'vpc' });
     new ec2.CfnEIPAssociation(this, 'IpOnHost', { allocationId: ip.attrAllocationId, instanceId: host.instanceId });
-    new route53.ARecord(this, 'UsName', { zone, recordName: 'relay-us', target: route53.RecordTarget.fromIpAddresses(ip.attrPublicIp), ttl: Duration.seconds(60) });
+    if (!ZONE_ROLE) new route53.ARecord(this, 'UsName', { zone, recordName: 'relay-us', target: route53.RecordTarget.fromIpAddresses(ip.attrPublicIp), ttl: Duration.seconds(60) });
 
     // what the deploy workflow becomes to ship: it can put the relay in the bucket and ask this one server to run
     // this one document. It cannot run anything else there.
@@ -243,7 +261,7 @@ class AirbandSite extends Stack {
     super(scope, id, props);
     const zone = route53.HostedZone.fromHostedZoneAttributes(this, 'Zone', { hostedZoneId: ZONE_ID, zoneName: ZONE_NAME });
     const names = [ZONE_NAME, `www.${ZONE_NAME}`];
-    const cert = new acm.Certificate(this, 'Cert', { domainName: names[0], subjectAlternativeNames: [names[1]], validation: acm.CertificateValidation.fromDns(zone) });
+    const cert = new acm.Certificate(this, 'Cert', { domainName: names[0], subjectAlternativeNames: [names[1]], validation: ZONE_ROLE ? acm.CertificateValidation.fromDns() : acm.CertificateValidation.fromDns(zone) });
     const bucket = new s3.Bucket(this, 'Pages', { blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL, enforceSSL: true });
     // What the page may do, said to the browser: run its own script and styles, load its one font, talk to the
     // relay's sign-up address and nothing else, and never be shown inside another site's frame.
@@ -279,7 +297,7 @@ class AirbandSite extends Stack {
         allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
         functionAssociations: [{ function: pages, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }] },
       minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
-      defaultRootObject: 'index.html', domainNames: names, certificate: cert,
+      defaultRootObject: 'index.html', ...(SITE_NAMES ? { domainNames: names, certificate: cert } : {}),
       // North America and Europe only: the cheapest class, and where the people who will read this are
       priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
     });
@@ -289,16 +307,23 @@ class AirbandSite extends Stack {
     // And models/: the speech models a phone fetches when he chooses one made on the phone, put there by
     // scripts/host-model.sh (https://airband.dev/models/<name>/<version>/…).
     new s3deploy.BucketDeployment(this, 'Publish', { sources: [s3deploy.Source.asset(join(HERE, '..', 'site'))], destinationBucket: bucket, distribution: cdn, distributionPaths: ['/*'], cacheControl: [s3deploy.CacheControl.fromString('public, max-age=300')], exclude: ['releases/*', 'models/*', 'catalog/*'] });
-    for (const [label, recordName] of [['Apex', undefined], ['Www', 'www']]) {
+    for (const [label, recordName] of ZONE_ROLE ? [] : [['Apex', undefined], ['Www', 'www']]) {
       const target = route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(cdn));
       new route53.ARecord(this, `${label}A`, { zone, recordName, target });
       new route53.AaaaRecord(this, `${label}Aaaa`, { zone, recordName, target });
     }
+    // without the names, the certificate is on it all the same: CloudFront moves a name only to a distribution
+    // whose certificate covers it
+    if (!SITE_NAMES) cdn.node.defaultChild.addPropertyOverride('DistributionConfig.ViewerCertificate', { AcmCertificateArn: cert.certificateArn, SslSupportMethod: 'sni-only', MinimumProtocolVersion: 'TLSv1.2_2021' });
     new CfnOutput(this, 'Url', { value: `https://${ZONE_NAME}` });
+    new CfnOutput(this, 'Distribution', { value: cdn.distributionId });
+    new CfnOutput(this, 'DistributionName', { value: cdn.distributionDomainName });
+    new CfnOutput(this, 'Bucket', { value: bucket.bucketName });
+    new CfnOutput(this, 'Certificate', { value: cert.certificateArn });
   }
 }
 
 const app = new App();
 if (US) new AirbandRelayUs(app, 'AirbandRelayUs', { env: { account: ACCOUNT, region: US.region }, description: 'The airband relay in the United States: one small server and DynamoDB' });
-new AirbandRelay(app, 'AirbandRelay', { env: { account: ACCOUNT, region: REGION }, description: 'The airband relay: one small task behind an existing load balancer' });
+if (TOKYO) new AirbandRelay(app, 'AirbandRelay', { env: { account: ACCOUNT, region: REGION }, description: 'The airband relay: one small task behind an existing load balancer' });
 new AirbandSite(app, 'AirbandSite', { env: { account: ACCOUNT, region: 'us-east-1' }, description: 'airband.dev: the homepage, one static page behind a CDN' });

@@ -523,13 +523,15 @@ mod tests {
         open.sort_by(|a, b| a.agent.id.cmp(&b.agent.id));
         let ids: Vec<&str> = open.iter().map(|o| o.agent.id.as_str()).collect();
         assert_eq!(ids, ["open-one", "open-two", "rewritten"]);
+        // where a session says what came of a message: beside its socket, or on Windows its folder of records
+        let replies = || Some(if cfg!(windows) { claude.join("sessions").display().to_string() } else { "/tmp/cc-socks".to_string() });
         let one = &open[0].agent;
         assert_eq!((one.harness.as_str(), one.cwd.as_deref(), one.pid, one.title.as_deref()), ("claude-code", Some("/x/shop"), Some(11), None));
-        assert_eq!(one.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/11.sock".into(), token: Some("tok-11".into()), replies: Some("/tmp/cc-socks".into()) }));
+        assert_eq!(one.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/11.sock".into(), token: Some("tok-11".into()), replies: replies() }));
         assert_eq!(one.meta.get("transcript").and_then(Value::as_str), Some(project.join("open-one.jsonl").display().to_string().as_str()));
         let two = &open[1].agent;
         assert_eq!(two.title.as_deref(), Some("shop removals"));
-        assert_eq!(two.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/12.sock".into(), token: None, replies: Some("/tmp/cc-socks".into()) }));
+        assert_eq!(two.deliver, Some(Deliver::Socket { path: "/tmp/cc-socks/12.sock".into(), token: None, replies: replies() }));
         // with no record kept at all, Claude Code cannot say what is open: nothing is signed off on that
         assert!(open_in(&claude.join("nowhere"), &running).is_none());
         let _ = std::fs::remove_dir_all(&claude);

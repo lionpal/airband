@@ -11,7 +11,7 @@
 # Needs python3 and the aws CLI signed in to the relay's account.
 set -euo pipefail
 NAME="airband/admin"                # infra/cdk.mjs: ADMIN_SECRET
-REGION="${AWS_REGION:-us-east-2}"   # where the relay's server is (.github/workflows/deploy-relay.yml)
+REGION="${AWS_REGION:-us-west-2}"   # where the relay's server is (.github/workflows/deploy-relay.yml)
 
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT

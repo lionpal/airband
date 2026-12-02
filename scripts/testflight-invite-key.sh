@@ -14,7 +14,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME="airband/testflight-invites"   # infra/cdk.mjs: TESTFLIGHT_SECRET
-REGION="${AWS_REGION:-us-east-2}"   # where the relay's server is (.github/workflows/deploy-relay.yml)
+REGION="${AWS_REGION:-us-west-2}"   # where the relay's server is (.github/workflows/deploy-relay.yml)
 ENV_FILE="$ROOT/apps/apple/.env.testflight"
 
 [[ $# -eq 2 ]] || { echo "usage: $0 <AuthKey_….p8> <key id>" >&2; exit 1; }

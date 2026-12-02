@@ -184,6 +184,14 @@ fn as_on_unix(v: &mut Value) {
                     *c = format!("\"{}\" {rest}", program.replace("''", "'"));
                 }
             }
+            // a Claude Code session there says what came of a message to its folder of records; on unix, beside its socket
+            if cfg!(windows)
+                && let (Some(Value::String(path)), Some(Value::String(_))) = (o.get("path"), o.get("replies"))
+                && let Some((folder, _)) = path.rsplit_once('/')
+            {
+                let folder = folder.to_string();
+                o.insert("replies".into(), Value::String(folder));
+            }
             o.values_mut().for_each(as_on_unix);
         }
         Value::Array(a) => a.iter_mut().for_each(as_on_unix),

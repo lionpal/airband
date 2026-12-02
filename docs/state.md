@@ -85,7 +85,7 @@ sessions are found, and that an account switch reaches a running Claude Code ses
 
 ## The relay
 
-Live at `https://relay.airband.dev`: one small server in us-east-2 that keeps its channels, kept messages and
+Live at `https://relay.airband.dev`: one small server in us-west-2 that keeps its channels, kept messages and
 the waiting list in DynamoDB. `tools/e2e-relay.py` was run against it, against a relay on a Mac with a folder
 and with real DynamoDB tables, and the store's own rules (an id kept once under five writes at once, the most a
 channel may have, the count put right) against the real tables. A speech pass went through it. The deploy

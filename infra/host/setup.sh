@@ -37,6 +37,14 @@ grep -q '^AIRBAND_RELAY_DYNAMO=' "$here/relay.env"
 relay=0; caddy=0; units=0
 place "$here/relay.env" /etc/airband/relay.env 644 && { relay=1; caddy=1; }
 . /etc/airband/relay.env
+# Caddy proves the names by records in the DNS zone: as this server, or, when the zone is in another account, as
+# the role that account gives for it (ZONE_ROLE), which the server's own role may become
+if [ -n "${ZONE_ROLE:-}" ]; then
+  printf '[default]\nrole_arn = %s\ncredential_source = Ec2InstanceMetadata\n' "$ZONE_ROLE" > "$here/caddy-aws.config"
+else
+  printf '[default]\n' > "$here/caddy-aws.config"
+fi
+place "$here/caddy-aws.config" /etc/airband/caddy-aws.config 644 && caddy=2
 
 if [ ! -x /usr/local/bin/caddy ]; then
   aws s3 cp --only-show-errors "s3://$SHIP_BUCKET/caddy/caddy-linux-arm64" "$here/caddy"

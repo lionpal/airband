@@ -19,8 +19,8 @@ name: Deploy relay.airband.dev
 # The same by hand, with the `aws` command set up for the account:
 #   cargo zigbuild --release -p airband-relay --target aarch64-unknown-linux-musl     (pip install cargo-zigbuild)
 #   mkdir pack && cp target/aarch64-unknown-linux-musl/release/airband-relay infra/host/* pack/ && tar -czf relay.tar.gz -C pack .
-#   aws s3 cp relay.tar.gz s3://airband-relay-ship-<account>-us-east-2/relay/relay.tar.gz
-#   aws ssm send-command --region us-east-2 --document-name airband-relay-deploy --targets Key=tag:Name,Values=airband-relay
+#   aws s3 cp relay.tar.gz s3://airband-relay-ship-<account>-us-west-2/relay/relay.tar.gz
+#   aws ssm send-command --region us-west-2 --document-name airband-relay-deploy --targets Key=tag:Name,Values=airband-relay
 #
 on:
   push:
@@ -29,7 +29,7 @@ on:
 # a running deploy is never cancelled; a waiting run GitHub drops loses nothing (above)
 concurrency: { group: deploy-relay, cancel-in-progress: false }
 permissions: { id-token: write, contents: read }
-env: { REGION: us-east-2 }
+env: { REGION: us-west-2 }
 jobs:
   changed:
     name: Did this push change what the relay is made from
