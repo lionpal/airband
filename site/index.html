@@ -62,9 +62,8 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .get code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 clamp(10.5px, 0.93vw, 12px) ui-monospace, SFMono-Regular, Menlo, monospace; }
 .get button { height: 38px; padding: 0 14px; border: 0; border-radius: 11px; background: var(--ground); color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
 .get button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
-.src + .src { margin-top: 22px; margin-bottom: 10px; color: var(--ink); }
-.src { margin: 12px 0 18px; font-size: 15px; color: var(--quiet); }
-.src a { color: var(--ink); }
+.works { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 2px 0 0; padding: 0; list-style: none; }
+.works li { font-size: 17px; font-weight: 700; letter-spacing: -0.3px; color: var(--quiet); white-space: nowrap; }
 .store { display: inline-flex; align-items: center; height: 54px; padding: 0 24px; border: 1px solid #2A2C2D; border-radius: 16px; background: var(--field); color: var(--ink); font: 600 17px var(--sans); text-decoration: none; white-space: nowrap; }
 .store:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .foot { margin-top: 64px; font-size: 13px; line-height: 1.6; color: var(--dim); }
@@ -403,7 +402,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
   <div class="pitch">
   <div class="lead">
     <div class="words">
-      <h1 aria-label="Squad comms for your Claudes, Codexes, OpenCodes and Antigravities.">Squad comms<br>for your <span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
+      <h1 aria-label="Squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Squad comms<br>for your <span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
       <p class="sub">Your coding agents reach you on your phone when they need you. You answer by voice.</p>
     </div>
     <p class="step"><b>1</b> On your Mac or Linux computer, in a terminal</p>
@@ -414,13 +413,15 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     <p class="step"><b>2</b> On your iPhone or iPad</p>
     <a class="store" href="https://apps.apple.com/app/id6836560813">Get it on the App Store</a>
     <p class="step"><b>3</b> Scan the code your computer shows. The agents you already run show up, and you can start new ones from your phone.</p>
-    <p class="src">Made by Lionpal. The code is <a href="https://github.com/lionpal/airband">on GitHub</a>.</p>
+    <ul class="works" aria-label="Works with">
+      <li>Claude Code</li><li>Codex</li><li>OpenCode</li><li>Antigravity CLI</li>
+    </ul>
   </div>
   <ul class="points">
     <li><b>Your agent is waiting on you.</b><span>It asked a question at 4pm. You answer at 4:01.</span></li>
     <li><b>It wrote you a wall of text.</b><span>airband shows you the one question in it.</span></li>
     <li><b>Say your answer out loud.</b><span>It goes to the agent it's for.</span></li>
-    <li><b>Works with Claude Code, Codex, OpenCode and Antigravity CLI.</b><span>Keep using them as you do. airband runs next to them.</span></li>
+    <li><b>Keep using your agents as you do.</b><span>airband runs next to them.</span></li>
   </ul>
   </div>
   <div class="stage" id="stage" role="img" aria-label="Five terminals, each with a Claude working on a project, around a phone, and one empty place. He starts a new Claude in the empty place by saying what he wants. When one of them needs a decision, its long message arrives on the phone as one sentence with the answers as buttons. A tap or a spoken reply goes back to the terminal that asked, and it carries on.">
@@ -1218,14 +1219,16 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 (() => {
   const turn = document.getElementById("turn");
   if (!turn) return;
-  const words = ["Claudes.", "Codexes.", "OpenCodes.", "Antigravities."];
+  // the tools and the models people call their agents by, in an order of their own each time
+  const words = ["Claudes.", "Codexes.", "OpenCodes.", "Antigravities.", "Geminis.", "Neons.", "GPTs."];
   // with no motion wanted it says them all, once
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="white-space: normal">Claudes, Codexes, OpenCodes and Antigravities.</b>'; return; }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="white-space: normal">Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.</b>'; return; }
   let at = 0;
   setInterval(() => {
     if (document.hidden) return;
     const was = turn.querySelector("b.in"), next = document.createElement("b");
-    at = (at + 1) % words.length;
+    // any word but the one showing
+    at = (at + 1 + Math.floor(Math.random() * (words.length - 1))) % words.length;
     next.textContent = words[at];
     turn.appendChild(next);
     requestAnimationFrame(() => requestAnimationFrame(() => { next.classList.add("in"); if (was) { was.classList.remove("in"); was.classList.add("out"); setTimeout(() => was.remove(), 500); } }));
