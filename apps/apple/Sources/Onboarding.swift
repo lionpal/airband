@@ -15,16 +15,9 @@ struct OnboardingView: View {
     /// What runs on this phone and is not on it yet, asked about once before it is downloaded.
     @State private var downloads: DownloadAsk?
     @State private var wrong: String?
-    @State private var copied = false
     /// The keyboard is up.
     @State private var typing = false
 
-    /// He asked for the pairing with no relay.
-    // (development only: `-airband.devNoRelay YES` opens with it asked for, for a screenshot)
-    @State private var noRelay = Dev.flag("devNoRelay")
-    /// His computer runs Windows: the command is the one for PowerShell.
-    @State private var windows = false
-    private var command: String { installCommand(relay: !noRelay, windows: windows) }
     /// The first step waits for him to pick the coding agent he uses: none is picked for him.
     private var unchosen: Bool { step == 0 && model.tools.isEmpty }
     /// The steps: the coding agent, each job, then the computer.
@@ -110,40 +103,14 @@ struct OnboardingView: View {
     private var computer: some View {
         VStack(alignment: .leading, spacing: 18) {
             headline("Last, your computer.")
-            Picker("Your computer", selection: $windows) {
-                Text("Mac or Linux").tag(false)
-                Text("Windows").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: windows) { copied = false }
-            Text(windows ? "Paste this in PowerShell on the computer where your agents work." : "Paste this in a terminal on the computer where your agents work.").font(.system(size: 16)).foregroundStyle(Palette.soft)
+            Text("On the computer where your agents work, open").font(.system(size: 16)).foregroundStyle(Palette.soft)
             VStack(alignment: .leading, spacing: 14) {
-                Text(command).font(.system(size: 14, weight: .medium, design: .monospaced)).foregroundStyle(Palette.signal).textSelection(.enabled)
-                HStack(spacing: 10) {
-                    Button {
-                        UIPasteboard.general.string = command
-                        copied = true
-                    } label: { tile(copied ? "Copied" : "Copy") }
-                    ShareLink(item: command) { tile("Send to your computer") }
-                }
-                .buttonStyle(.plain)
+                Text("airband.dev").font(.system(size: 26, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.signal).textSelection(.enabled)
+                ShareLink(item: URL(string: "https://airband.dev")!) { tile("Send to your computer") }.buttonStyle(.plain)
             }
             .padding(16).background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.raised, lineWidth: 1))
-            Text("It installs airband and shows a code to scan.").font(.system(size: 15)).foregroundStyle(Palette.soft)
-            // the quiet second way: nothing of his passes through airband's relay
-            VStack(alignment: .leading, spacing: 6) {
-                Button(noRelay ? "Use the relay" : "Pair without the relay") {
-                    withAnimation(.snappy(duration: 0.2)) { noRelay.toggle() }
-                    copied = false
-                }
-                .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
-                if noRelay {
-                    Text("Your phone connects straight to your computer. You get no notifications this way.")
-                        .font(.system(size: 14)).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.top, 4)
+            Text("It shows how to install airband on that computer, then a code to scan.").font(.system(size: 15)).foregroundStyle(Palette.soft)
             // for someone with no computer to pair yet
             Button("Try the demo") { model.tryDemo() }
                 .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)

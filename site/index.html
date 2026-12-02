@@ -64,6 +64,10 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .get button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .works { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 2px 0 0; padding: 0; list-style: none; }
 .works li { font-size: 17px; font-weight: 700; letter-spacing: -0.3px; color: var(--quiet); white-space: nowrap; }
+.direct { margin-top: -18px; }
+.direct button { padding: 0; border: 0; background: none; color: var(--quiet); font: 500 14px var(--sans); cursor: pointer; }
+.direct button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
+.direct p { margin: 6px 0 0; font-size: 14px; line-height: 1.4; color: var(--quiet); }
 .store { display: inline-flex; align-items: center; height: 54px; padding: 0 24px; border: 1px solid #2A2C2D; border-radius: 16px; background: var(--field); color: var(--ink); font: 600 17px var(--sans); text-decoration: none; white-space: nowrap; }
 .store:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .foot { margin-top: 64px; font-size: 13px; line-height: 1.6; color: var(--dim); }
@@ -405,10 +409,14 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
       <h1 aria-label="Squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Squad comms<br>for your <span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
       <p class="sub">Your coding agents reach you on your phone when they need you. You answer by voice.</p>
     </div>
-    <p class="step"><b>1</b> On your Mac or Linux computer, in a terminal</p>
+    <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span></p>
     <div class="get">
       <code id="cmd">curl -fsSL https://airband.dev/install.sh | sh</code>
       <button type="button" id="copy">Copy</button>
+    </div>
+    <div class="direct">
+      <button type="button" id="direct" aria-expanded="false">Pair without the relay</button>
+      <p id="directnote" hidden>Your phone connects straight to your computer. You get no notifications this way.</p>
     </div>
     <p class="step"><b>2</b> On your iPhone or iPad</p>
     <a class="store" href="https://apps.apple.com/app/id6836560813">Get it on the App Store</a>
@@ -575,6 +583,22 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 
 <script>
 (function () {
+  // the command for the computer this page is open on, from the same file the app and the tests read
+  const windows = /Windows/.test(navigator.userAgentData?.platform || navigator.userAgent);
+  let commands = null, relay = true;
+  const show = () => {
+    if (!commands) return;
+    document.getElementById("cmd").textContent = windows ? (relay ? commands.windows : commands.windows_without_relay) : (relay ? commands.start : commands.start_without_relay);
+  };
+  if (windows) document.getElementById("where").textContent = "On your Windows computer, in PowerShell";
+  fetch("/install.json").then((r) => r.json()).then((c) => { commands = c; show(); }).catch(() => {});
+  document.getElementById("direct").addEventListener("click", (e) => {
+    relay = !relay;
+    e.target.textContent = relay ? "Pair without the relay" : "Use the relay";
+    e.target.setAttribute("aria-expanded", String(!relay));
+    document.getElementById("directnote").hidden = relay;
+    show();
+  });
   document.getElementById("copy").addEventListener("click", (e) => {
     navigator.clipboard?.writeText(document.getElementById("cmd").textContent).then(() => {
       e.target.textContent = "Copied";
