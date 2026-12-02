@@ -56,10 +56,10 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 @media (prefers-reduced-motion: reduce) { .turn b { transition: none; } }
 .words { min-width: 0; }
 .sub { margin: 16px 0 0; max-width: 34em; font-size: clamp(18px, 2vw, 22px); line-height: 1.4; color: var(--quiet); }
-.step { margin: 0; font-size: 15px; line-height: 1.4; color: var(--soft); }
+p.step { margin: 0; font-size: 15px; line-height: 1.4; color: var(--soft); }
 /* a step's line sits close to what it is about */
-.step:has(+ .get), .step:has(+ .store) { margin-bottom: -16px; }
-.step b { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px; border-radius: 50%; background: var(--raised); color: var(--ink); font-size: 12px; font-weight: 700; }
+p.step:has(+ .get), p.step:has(+ .store) { margin-bottom: -16px; }
+p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px; border-radius: 50%; background: var(--raised); color: var(--ink); font-size: 12px; font-weight: 700; }
 .get { display: flex; align-items: center; gap: 10px; max-width: 100%; height: 54px; padding: 0 8px 0 18px; border-radius: 16px; background: var(--ink); color: var(--ground); }
 .get code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 clamp(10.5px, 0.93vw, 12px) ui-monospace, SFMono-Regular, Menlo, monospace; }
 .get button { height: 38px; padding: 0 14px; border: 0; border-radius: 11px; background: var(--ground); color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
@@ -115,6 +115,13 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .poke { display: inline-flex; align-items: center; min-height: 30px; padding: 0 14px; border-radius: 11px; background: var(--raised); font-size: 12.5px; font-weight: 600; color: var(--ink); opacity: 0.28; transition: transform 0.14s, background 0.16s, color 0.16s, opacity 0.3s; }
 .poke.ready { opacity: 1; }
 .poke.chosen { background: var(--ink); color: var(--ground); transform: scale(1.06); }
+/* in the button, the tiles of whoever a poke would set going, stacked like the working line */
+.poke .pile { display: flex; margin-right: 6px; }
+.poke .pile:empty { display: none; }
+.poke .pile .bd { width: 15px; height: 15px; margin: 0 0 0 -4px; border-radius: 5px; font-size: 7px; vertical-align: 0; box-shadow: 0 0 0 1.5px var(--raised); transition: box-shadow 0.16s; }
+.poke .pile .bd:first-child { margin-left: 0; }
+.poke .pile .more { background: var(--field); color: var(--soft); width: 19px; }
+.poke.chosen .pile .bd { box-shadow: 0 0 0 1.5px var(--ink); }
 .chips { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-columns: auto; gap: 4px; }
 .chip.all { flex: none; padding: 8px 11px; background: var(--ink); color: var(--ground); font-weight: 600; }
 .chip { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; padding: 8px 4px; border-radius: 999px; background: var(--field); font-size: 10.5px; font-weight: 500; white-space: nowrap; }
@@ -124,7 +131,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .ask .dot { background: var(--ask); animation: none; }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55); } 55% { box-shadow: 0 0 0 5px rgba(61, 220, 151, 0); } }
 /* one stream, as in a chat: reports, questions and what he said, in the order they happened */
-.feed { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding-bottom: 156px; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
+.feed { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding-bottom: 172px; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
 .it { flex: none; max-height: 340px; margin-top: 10px; overflow: hidden; transition: max-height 0.5s ease, margin 0.5s ease, opacity 0.35s, transform 0.35s; }
 .it.in { max-height: 0; margin-top: 0; opacity: 0; transform: translateY(10px); }
 .r { padding: 0 6px; }
@@ -203,6 +210,9 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 /* first in the grid, as in the app: attach a photo or a video */
 .qa { grid-column: 1 / -1; min-height: 46px; border-radius: 15px; background: var(--raised); border: 1px solid rgba(92, 204, 242, 0.5); display: flex; align-items: center; gap: 9px; padding: 0 14px; font-size: 13.5px; font-weight: 600; }
 .qa span { margin-left: auto; color: var(--quiet); font-size: 15px; }
+/* across the top, as in the app: his newest pictures in one row, a tap attaches one */
+.recent { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; height: 70px; border-radius: 13px; overflow: hidden; }
+.recent svg { display: block; width: 100%; height: 100%; }
 .qm.on { background: var(--ink); color: var(--ground); transform: scale(1.03); }
 .feed, .chips { transition: opacity 0.2s; }
 .picking .feed, .picking .chips { opacity: 0.22; }
@@ -460,7 +470,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
       <div class="top">
         <div class="left"><div class="menu"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#F4F4F0" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></div><div class="brand"><svg width="22" height="22" viewBox="0 0 512 512" aria-hidden="true"><g transform="translate(256 350) scale(0.88)"><g fill="none" stroke="#3DDC97" stroke-width="44" stroke-linecap="round"><path d="M-93.3 -93.3 A132 132 0 0 1 93.3 -93.3"/><path d="M-151.3 -151.3 A214 214 0 0 1 151.3 -151.3"/><path d="M-209.3 -209.3 A296 296 0 0 1 209.3 -209.3"/></g><g transform="scale(0.82)" fill="#F4F4F0"><path d="M0 -92 C10 -92 14 -70 14 -50 L14 70 C14 82 8 90 0 92 C-8 90 -14 82 -14 70 L-14 -50 C-14 -70 -10 -92 0 -92 Z"/><path d="M0 -40 L96 20 L96 36 L0 8 L-96 36 L-96 20 Z"/><path d="M0 54 L40 84 L40 94 L0 82 L-40 94 L-40 84 Z"/></g></g></svg>airband</div></div>
         <div class="tools">
-          <div class="poke" id="poke">Poke</div>
+          <div class="poke" id="poke"><span class="pile" id="pokepile"></span>Poke</div>
         </div>
       </div>
       <div class="chips" id="chips"></div>
@@ -742,7 +752,15 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
       c.classList.toggle("ask", ask);
       c.classList.toggle("busy", !ask && !stopped && team.some((a) => a.state === "working"));
     });
-    $("poke").classList.toggle("ready", agents.some((a) => a.state === "stalled"));
+    drawPoke();
+  }
+  // the Poke button: lit, with their tiles, while someone has stopped without finishing
+  function drawPoke() {
+    const btn = $("poke"), pile = $("pokepile"), stopped = agents.filter((a) => a.state === "stalled"), key = stopped.map((a) => a.id).join();
+    btn.classList.toggle("ready", stopped.length > 0);
+    if (pile.dataset.key === key) return;
+    pile.dataset.key = key;
+    pile.innerHTML = stopped.slice(0, 3).map((a) => badge(a.name)).join("") + (stopped.length > 3 ? '<i class="bd more">+' + (stopped.length - 3) + "</i>" : "");
   }
   const EQ = '<span class="eq"><i></i><i></i><i></i><i></i></span>';
   const words = (t) => t.split(" ").map((w) => "<b>" + w + "</b>").join(" ");
@@ -979,7 +997,14 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
     ["Make no mistakes", "Make no mistakes."],
   ];
   const grid = $("quick");
-  grid.innerHTML = '<div class="qa"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 15.5l-4.6-4.6L7 19"/></svg>Photo or video<span>+</span></div>'
+  const THUMB = (inner) => '<svg viewBox="0 0 60 70" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' + inner + "</svg>";
+  const RECENT = [
+    THUMB('<rect width="60" height="70" fill="#EFEFEA"/><rect x="6" y="6" width="48" height="4" rx="2" fill="#0B0B0C"/><rect x="6" y="14" width="48" height="11" rx="3" fill="#DDF5EA"/><rect x="10" y="18" width="26" height="3" rx="1.5" fill="#12925B"/><rect x="6" y="29" width="48" height="26" rx="4" fill="#C4C6C2"/><circle cx="30" cy="42" r="7" fill="none" stroke="#8E8E93" stroke-width="3"/><rect x="6" y="59" width="48" height="7" rx="3.5" fill="#3DDC97"/>'),
+    THUMB('<rect width="60" height="70" fill="#EFEFEA"/><rect x="6" y="7" width="24" height="4" rx="2" fill="#0B0B0C"/><rect x="6" y="15" width="48" height="2.5" rx="1.2" fill="#8E8E93"/><rect x="6" y="21" width="40" height="2.5" rx="1.2" fill="#8E8E93"/><rect x="6" y="31" width="48" height="14" rx="3" fill="#E2E3DF"/><rect x="6" y="49" width="48" height="14" rx="3" fill="#E2E3DF"/>'),
+    THUMB('<defs><linearGradient id="bench" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5B5146"/><stop offset="1" stop-color="#2E2924"/></linearGradient></defs><rect width="60" height="70" fill="url(#bench)"/><ellipse cx="30" cy="40" rx="20" ry="18" fill="#9A9A96"/><ellipse cx="30" cy="40" rx="13" ry="11.5" fill="#6E6E6A"/><ellipse cx="30" cy="40" rx="5" ry="4.5" fill="#2E2924"/><path d="M14 30 A20 18 0 0 1 40 23" fill="none" stroke="#C9C9C4" stroke-width="2" stroke-linecap="round"/>'),
+    THUMB('<rect width="60" height="70" fill="#F4F1E8"/><path d="M8 14 H52 M8 22 H40" stroke="#2F5DA8" stroke-width="1.6" stroke-linecap="round"/><rect x="9" y="30" width="18" height="14" rx="2" fill="none" stroke="#2F5DA8" stroke-width="1.6"/><rect x="33" y="30" width="18" height="14" rx="2" fill="none" stroke="#2F5DA8" stroke-width="1.6"/><path d="M27 37 H33 M18 44 V54 H42 V44" fill="none" stroke="#2F5DA8" stroke-width="1.6" stroke-linecap="round"/>'),
+  ];
+  grid.innerHTML = '<div class="recent">' + RECENT.join("") + "</div>" + '<div class="qa"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 15.5l-4.6-4.6L7 19"/></svg>Photo or video<span>+</span></div>'
     + QUICK.map(([label], i) => '<div class="qm' + (i > 5 ? " wide" : "") + '">' + label + "</div>").join("");
   // he taps the button, the grid opens, he taps one; it goes to the agent he last dealt with
   async function quick(a, which) {
