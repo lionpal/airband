@@ -102,6 +102,61 @@ impl Callsign {
     }
 }
 
+/// What an agent is called where he sees it and where he hears it, short: as [`short_names`] works it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Called {
+    /// As a screen shows it: "airband", "shop 3".
+    pub shown: String,
+    /// As it is said: "airband", "shop three".
+    pub said: String,
+}
+
+/// What each of these agents (every agent he can see, on every computer) is called, in the same order. An agent
+/// with a name of its own goes by that name alone ("airband" for "companies airband airband"), and by its whole
+/// callsign only when the name alone would not tell it apart: another agent has the same name of its own, or the
+/// name is another team's whole name. One whose name is its team's name says it once ("mcat", never "mcat mcat").
+/// A numbered agent keeps its team's name: a number alone is no name. Worked out from the callsigns alone; the
+/// whole callsign is still what a tag or his words may name it by.
+pub fn short_names(all: &[Callsign]) -> Vec<Called> {
+    all.iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let whole = Called { shown: c.shown(), said: c.text() };
+            if !c.named {
+                return whole;
+            }
+            let own = Called { shown: c.number.clone(), said: c.number.clone() };
+            if c.number == c.project {
+                return own;
+            }
+            let others = || all.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, d)| d);
+            let alike = others().any(|d| d.named && d.number == c.number);
+            let a_team = others().any(|d| d.project == c.number);
+            if alike || a_team { whole } else { own }
+        })
+        .collect()
+}
+
+/// [`short_names`] for one roster, worked out once and kept with the callsigns it was worked out from: asked
+/// again with the same ones, it answers from what it has.
+#[derive(Debug, Clone, Default)]
+pub struct Names {
+    of: Vec<(Callsign, Called)>,
+}
+
+impl Names {
+    pub fn new(all: &[Callsign]) -> Names {
+        Names { of: all.iter().cloned().zip(short_names(all)).collect() }
+    }
+    /// Were these the callsigns it was worked out from, in this order? Their names of their own too.
+    pub fn of_these(&self, all: &[Callsign]) -> bool {
+        self.of.len() == all.len() && self.of.iter().zip(all).all(|((c, _), d)| c == d && c.named == d.named)
+    }
+    /// What this one is called; its whole callsign when it is not one of them.
+    pub fn called(&self, c: &Callsign) -> Called {
+        self.of.iter().find(|(have, _)| have == c).map(|(_, called)| called.clone()).unwrap_or_else(|| Called { shown: c.shown(), said: c.text() })
+    }
+}
 
 fn norm(t: &str) -> String {
     let lowered = t.to_lowercase().replace(['’', '\''], "");
@@ -133,6 +188,30 @@ fn figure(number: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agent_goes_by_its_own_name_alone_unless_that_would_not_tell_it_apart() {
+        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named };
+        let shown = |all: &[Callsign]| short_names(all).into_iter().map(|n| n.shown).collect::<Vec<_>>();
+        // a name of its own nobody else has: that alone
+        assert_eq!(shown(&[c("companies airband", "airband", true), c("companies airband", "two", false)]), ["airband", "companies airband 2"]);
+        // and said so, while a number is said as a word
+        assert_eq!(short_names(&[c("shop", "three", false), c("warehouse", "removals", true)]).into_iter().map(|n| n.said).collect::<Vec<_>>(), ["shop three", "removals"]);
+        // two with the same name of their own: both whole
+        assert_eq!(shown(&[c("shop", "fixes", true), c("site", "fixes", true)]), ["shop fixes", "site fixes"]);
+        // a name of its own that is another team's whole name: whole
+        assert_eq!(shown(&[c("work", "shop", true), c("shop", "one", false)]), ["work shop", "shop 1"]);
+        // a name that is its own team's: said once
+        assert_eq!(shown(&[c("mcat", "mcat", true), c("mcat", "two", false)]), ["mcat", "mcat 2"]);
+        // a numbered agent keeps its team's name, even alone
+        assert_eq!(shown(&[c("shop", "one", false)]), ["shop 1"]);
+        // kept for its roster, and asked about one that is not in it, the whole callsign
+        let all = [c("companies airband", "airband", true), c("shop", "one", false)];
+        let names = Names::new(&all);
+        assert!(names.of_these(&all) && !names.of_these(&all[..1]));
+        assert_eq!(names.called(&all[0]).said, "airband");
+        assert_eq!(names.called(&c("site", "two", false)).shown, "site 2");
+    }
+
     #[test]
     fn a_team_is_named_by_the_last_part_of_a_folder_and_a_callsign_is_shown_with_a_figure() {
         let names = |folder: &str| team_names(folder).into_iter().map(TeamName::into_string).collect::<Vec<_>>();

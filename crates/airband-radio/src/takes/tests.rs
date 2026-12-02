@@ -230,23 +230,47 @@ fn a_call_can_wait_for_his_computer_to_take_what_he_said_and_never_for_words_tha
         std::thread::sleep(Duration::from_millis(150));
         t.taken(&i);
     });
-    assert!(takes.wait_taken(&id, Duration::from_secs(5), &|| true));
+    assert_eq!(takes.wait_settled(&id, Duration::from_secs(5), &|| true), Some(Settled::Taken));
     later.join().unwrap();
     // and once taken it stays known as taken
-    assert!(takes.wait_taken(&id, Duration::from_millis(1), &|| true));
+    assert_eq!(takes.wait_settled(&id, Duration::from_millis(1), &|| true), Some(Settled::Taken));
     // taken back by him: nothing to wait for
     let back = takes.begin(Aim::default());
     let back_id = back.id.clone();
     let _ = takes.ended(back, Got::Words(Some("never mind".into())));
     takes.discard(&back_id);
     let at = std::time::Instant::now();
-    assert!(!takes.wait_taken(&back_id, Duration::from_secs(5), &|| true));
+    assert_eq!(takes.wait_settled(&back_id, Duration::from_secs(5), &|| true), None);
     assert!(at.elapsed() < Duration::from_secs(1));
     // still on its way when the wait runs out, or the call ends
     let slow = takes.begin(Aim::default());
     let slow_id = slow.id.clone();
     let _ = takes.ended(slow, Got::Words(Some("later".into())));
     takes.sent(&slow_id);
-    assert!(!takes.wait_taken(&slow_id, Duration::from_millis(300), &|| true));
-    assert!(!takes.wait_taken(&slow_id, Duration::from_secs(5), &|| false));
+    assert_eq!(takes.wait_settled(&slow_id, Duration::from_millis(300), &|| true), None);
+    assert_eq!(takes.wait_settled(&slow_id, Duration::from_secs(5), &|| false), None);
+}
+
+#[test]
+fn words_his_computer_could_not_place_settle_as_a_question_for_him_even_after_they_were_taken() {
+    use std::time::Duration;
+    let takes = std::sync::Arc::new(Takes::default());
+    let sent = takes.begin(Aim::default());
+    let id = sent.id.clone();
+    let _ = takes.ended(sent, Got::Words(Some("ship it".into())));
+    takes.sent(&id);
+    let asked = Settled::Asked { say: "Who is that for? Shop one or shop two.".into(), question: Some("q1".into()) };
+    // taken first, and answered with a question a moment later: the wait ends with the question
+    let (t, i, a) = (takes.clone(), id.clone(), asked.clone());
+    let later = std::thread::spawn(move || {
+        t.taken(&i);
+        std::thread::sleep(Duration::from_millis(100));
+        t.came_of(&i, a);
+    });
+    assert_eq!(takes.wait_settled(&id, Duration::from_secs(5), &|| true), Some(asked.clone()));
+    later.join().unwrap();
+    // a "taken" told again does not undo the question; its sound is gone either way
+    takes.taken(&id);
+    assert_eq!(takes.wait_settled(&id, Duration::from_millis(1), &|| true), Some(asked));
+    assert!(takes.get(&id).is_none());
 }

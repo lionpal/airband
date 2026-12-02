@@ -23,7 +23,7 @@ impl Desk {
             let found = state.computers.iter().find_map(|s| {
                 let o = s.radio.unsent().into_iter().find(|o| o.id == id)?;
                 let guesses = match &o.undelivered {
-                    Some(crate::NotDelivered::WhoFor { guesses }) => guesses.clone(),
+                    Some(crate::NotDelivered::WhoFor { guesses, .. }) => guesses.clone(),
                     Some(crate::NotDelivered::Elsewhere { .. }) => Vec::new(),
                     _ => return None,
                 };

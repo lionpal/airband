@@ -57,6 +57,11 @@ impl Session {
         }
         *self.question.lock().unwrap() = Some(question.clone());
     }
+    /// He was asked `question` some other way than in an answer to something just sent (in the car, of words
+    /// that had gone already): what he says next answers it, whatever was asked before.
+    pub(crate) fn answering(&self, question: String) {
+        *self.question.lock().unwrap() = Some(question);
+    }
     /// The question his next words answer, taken: only the next thing he says carries it.
     pub(crate) fn take_question(&self) -> Option<String> {
         self.question.lock().unwrap().take()

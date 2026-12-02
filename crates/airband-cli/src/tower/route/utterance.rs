@@ -28,6 +28,9 @@ struct Addressed {
     everyone: Vec<String>,
     /// How many messages are waiting on him.
     pending: usize,
+    /// These are the words he was asked "Who is that for?" about, by that question's id: what he said now
+    /// answered it.
+    settles: Option<airband_core::ids::QuestionId>,
 }
 
 /// `said.id` is the utterance's own id: deliveries are recorded against it, so a retry after a crash can tell that
@@ -81,7 +84,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     let wordless = to.rest.is_empty() && !to.files.is_empty();
     if to.rest.is_empty() && !wordless {
         return match to.named.as_slice() {
-            [one] => ask(format!("{}, go ahead.", one.callsign.spoken())),
+            [one] => ask(format!("{}, go ahead.", airband_core::prose::capital(&app.read().called(one).said))),
             _ => say(String::new()),
         };
     }
@@ -220,7 +223,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         if let [one] = named.as_slice() {
             inner.call(radio).focus = Some(one.agent.id.clone());
         }
-        let names = inner.sessions.iter().map(|s| s.callsign.text()).collect::<Vec<_>>();
+        let names = inner.sessions.iter().map(|s| inner.called(s).said).collect::<Vec<_>>();
         let everyone = inner.sessions.iter().map(|s| s.agent.id.clone()).collect::<Vec<_>>();
         // only words that answer "Who is that for?" by its id read what it holds; it is let go once settled
         let held = inner.call(radio).asked_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str));
@@ -231,14 +234,17 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
     // "Who is that for?" was just asked. A tag and nothing else answers it; so do words of his that a model reads
     // as naming someone. Either way what goes out is what he said the first time. Any answer to it settles it,
     // except one no model could read: then what he said first is kept, and he is asked again.
+    let mut settles = None;
     if let Some(Asked { question, words, files: their_files }) = &held {
         if control.is_none() && rest.is_empty() && !named.is_empty() {
             (rest, files) = (words.clone(), their_files.clone());
+            settles = Some(question.clone());
         } else if control.is_none() && named.is_empty() && !rest.is_empty() {
             match named_agents(app, words, &rest, said.scope.as_deref()).await {
                 Ok(Some(meant)) => {
                     named = meant;
                     (rest, files) = (words.clone(), their_files.clone());
+                    settles = Some(question.clone());
                 }
                 Ok(None) => {}
                 Err(why) => {
@@ -274,13 +280,13 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 // held with its files, so they go along when he says who it was for
                 let question = new_question();
                 app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone() });
-                let names: Vec<String> = options.iter().map(|s| s.callsign.text()).collect();
+                let names: Vec<String> = { let inner = app.read(); options.iter().map(|s| inner.called(s).said).collect() };
                 log(format!("← radio: {} characters → unsure; asking between {}", text.chars().count(), options.iter().map(|s| short_id(&s.agent.id)).collect::<Vec<_>>().join(", ")));
                 return Err(Reply { ask: options.iter().map(|s| s.agent.id.clone()).collect(), question: Some(question.clone()), ..ask(format!("Who is that for? {}.", either(&names))) });
             }
         }
     };
-    Ok(Addressed { rest, files, named, targets, roster, names, everyone, pending })
+    Ok(Addressed { rest, files, named, targets, roster, names, everyone, pending, settles })
 }
 
 /// His words were for agents, and none is running here: they are kept for him, as not delivered.
@@ -334,7 +340,7 @@ async fn controlled(app: &Arc<App>, radio: &str, control: Control, to: &Addresse
                 },
             };
             app.change().call(radio).focus = Some(s.agent.id.clone());
-            ask(format!("{}. {body}", s.callsign.spoken()))
+            ask(format!("{}. {body}", airband_core::prose::capital(&app.read().called(&s).said)))
         }
         Control::Poke => say(String::new()),
     }
@@ -465,8 +471,8 @@ fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, 
         let held = if !queued.is_empty() { Some(Held::Queued) } else { held_there.then_some(Held::There) };
         inner.record(Entry { short: shown.or(entry.short.clone()), pictures: shown_files, held, ..entry });
     }
-    let sent_names: Vec<String> = sent.iter().map(|s| s.callsign.text()).collect();
-    let failed_names: Vec<String> = failed.iter().map(|(s, _)| s.callsign.text()).collect();
+    let sent_names: Vec<String> = sent.iter().map(|s| inner.called(s).said).collect();
+    let failed_names: Vec<String> = failed.iter().map(|(s, _)| inner.called(s).said).collect();
     // what came of it, by ids: the one line that says whether it was delivered
     log(match (sent.is_empty(), failed.is_empty()) {
         (_, true) => format!("delivered to {}", ids_of(&sent)),
@@ -482,7 +488,9 @@ fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, 
     // the ones it did not reach, each with why: the radio keeps his words for them
     let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.clone(), why: *why }).collect() }));
     // it reached everyone it was for: the words only confirm that
-    let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, ..reply };
+    // the words he was asked "Who is that for?" about reached everyone: the radio lets go of them
+    let settles = (failed.is_empty() && !sent.is_empty()).then(|| to.settles.clone()).flatten();
+    let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, settles, ..reply };
     inner.due(said, radio, &reply);
     reply
 }
@@ -517,7 +525,7 @@ mod tests {
             s.last_heard = Some("l1".into());
             s.clone()
         };
-        let to = Addressed { rest: String::new(), files: String::new(), named: Vec::new(), targets: vec![s], roster: String::new(), names: Vec::new(), everyone: Vec::new(), pending: 0 };
+        let to = Addressed { rest: String::new(), files: String::new(), named: Vec::new(), targets: vec![s], roster: String::new(), names: Vec::new(), everyone: Vec::new(), pending: 0, settles: None };
         let reply = controlled(&app, "radio", Control::Repeat, &to).await;
         assert!(reply.say.ends_with("The deploy is done."), "{}", reply.say);
     }
@@ -684,6 +692,24 @@ mod tests {
         let Err(reply) = addressed(&app, "radio", "the first one", &answering("the first one", "q1"), None, String::new(), &[]).await else { panic!("it is not sent anywhere") };
         assert_eq!(reply.question.as_ref().map(airband_core::ids::QuestionId::as_str), Some("q1"), "{}", reply.say);
         assert_eq!(app.change().call("radio").asked_for(Some("q1")), Some(asked("q1")));
+    }
+
+    #[tokio::test]
+    async fn only_an_answer_that_sends_his_first_words_says_it_settled_the_question() {
+        let app = crate::tower::http::tests::app("asked-settles");
+        {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+            let _ = inner.check_in(&a);
+        }
+        // he picked the agent and said nothing more: his first words go, and the question is settled by them
+        app.change().call("radio").ask(asked("q1"));
+        let Ok(to) = addressed(&app, "radio", "", &airband_core::radio::Utterance { to: vec!["a".into()], ..answering("", "q1") }, None, String::new(), &[]).await else { panic!("it goes to the agent picked") };
+        assert_eq!((to.rest.as_str(), to.settles.as_ref().map(QuestionId::as_str)), ("ship it", Some("q1")));
+        // he picked the agent and said new words: those go, and his first words are not what went
+        app.change().call("radio").ask(asked("q2"));
+        let Ok(to) = addressed(&app, "radio", "leave it", &airband_core::radio::Utterance { to: vec!["a".into()], ..answering("leave it", "q2") }, None, String::new(), &[]).await else { panic!("it goes to the agent picked") };
+        assert_eq!((to.rest.as_str(), to.settles), ("leave it", None));
     }
 
     fn asked(question: &str) -> Asked {

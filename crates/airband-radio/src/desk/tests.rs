@@ -1260,7 +1260,7 @@ fn words_an_agent_did_not_get_stay_where_he_sent_them_with_why_and_the_take_over
     assert_eq!(now.len(), 1);
     assert!(now[0].id != id && now[0].undelivered.is_none() && now[0].to == ["shop two"] && now[0].text == "ship it");
     // let go only when he says so
-    radio.store.change(|s| s.outbox[0].undelivered = Some(crate::NotDelivered::WhoFor { guesses: Vec::new() }));
+    radio.store.change(|s| s.outbox[0].undelivered = Some(crate::NotDelivered::WhoFor { guesses: Vec::new(), question: None }));
     let again = radio.unsent()[0].id.clone();
     assert_eq!(desk.discard_unsent(again), Some("ship it".into()));
     assert!(radio.unsent().is_empty());
@@ -1290,7 +1290,7 @@ fn words_waiting_to_be_told_who_they_are_for_stay_when_he_says_something_else() 
     desk.shared.state.lock().unwrap().computers.push(mini);
     let host = ComputerHost { shared: desk.shared.clone(), station: at };
     // the tower could not tell: the outbox keeps it as not delivered, and he is asked
-    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop two".into()] }), ..Outgoing::of("ship it".into()) };
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop two".into()], question: None }), ..Outgoing::of("ship it".into()) };
     radio.store.change(|s| s.outbox.push(unplaced.clone()));
     host.unplaced(unplaced.clone(), None, vec!["shop two".into()]);
     assert!(desk.view().asking.is_some());
@@ -1686,4 +1686,30 @@ fn a_team_with_anyone_at_work_shows_at_work_unless_one_is_waiting_on_him() {
     desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Asking;
     let room = desk.view().rooms.remove(0);
     assert_eq!((room.state, room.working), (AgentState::Asking, true), "one waiting on him: that, with the other at work");
+}
+
+#[test]
+fn an_agent_goes_by_its_own_name_alone_on_this_device_unless_another_computer_has_an_agent_called_the_same() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let own = |c: &mut Computer, id: &str, number: &str| {
+        let a = c.agents.iter_mut().find(|a| a.id == id).unwrap();
+        (a.number, a.number_kept, a.named) = (number.into(), number.into(), true);
+    };
+    let mut mini = station("mini", 1, &[("companies airband airband", "companies airband"), ("companies airband two", "companies airband")], vec![msg("companies airband airband", 1, "companies airband airband", "companies airband", false)]);
+    own(&mut mini, "companies airband airband", "airband");
+    desk.shared.state.lock().unwrap().computers.push(mini);
+    desk.shared.state.lock().unwrap().name_everyone();
+    let view = desk.view();
+    let mut members: Vec<String> = view.rooms.iter().flat_map(|r| r.members.iter().map(|m| m.callsign.clone())).collect();
+    members.sort();
+    assert_eq!(members, ["airband", "companies airband 2"]);
+    assert_eq!(view.feed.iter().map(|m| m.from.as_str()).collect::<Vec<_>>(), ["airband"]);
+    // another computer has an agent with the same name of its own: both go by their whole callsigns
+    let mut laptop = station("laptop", 2, &[("site airband", "site")], Vec::new());
+    own(&mut laptop, "site airband", "airband");
+    desk.shared.state.lock().unwrap().computers.push(laptop);
+    desk.shared.state.lock().unwrap().name_everyone();
+    let mut members: Vec<String> = desk.view().rooms.iter().flat_map(|r| r.members.iter().map(|m| m.callsign.clone())).collect();
+    members.sort();
+    assert_eq!(members, ["companies airband 2", "companies airband airband", "site airband"]);
 }

@@ -52,7 +52,8 @@ impl Turn {
 
 /// The lane his own dictation is heard in, one at a time, apart from the radio's other jobs. It is his turn
 /// ([`Turn`]) until what he said has settled: in the car, until he is told his computer has it.
-pub(crate) fn dictation(asked: Receiver<Dictate>, link: Arc<Link>, host: Arc<dyn RadioHost>, stop: Arc<AtomicBool>, calling: Arc<AtomicBool>, senses: Arc<Senses>, turn: Arc<Turn>) {
+pub(crate) fn dictation(asked: Receiver<Dictate>, with: Dictating) {
+    let Dictating { link, session, store, wake, host, stop, calling, senses, turn } = with;
     let ears = ears::Ears::new(senses.clone());
     while let Ok(Dictate(aim, done)) = asked.recv() {
         if stop.load(Ordering::SeqCst) {
@@ -61,6 +62,7 @@ pub(crate) fn dictation(asked: Receiver<Dictate>, link: Arc<Link>, host: Arc<dyn
         let _turn = turn.begin();
         let _here = still_here(&link, &calling);
         host.status(RadioStatus::Listening);
+        let scope = aim.room.clone();
         let heard = ears.hear(&*host, true, aim);
         let take = match &heard {
             Listened::Said { take: Some(take), .. } => Some(take.clone()),
@@ -68,16 +70,52 @@ pub(crate) fn dictation(asked: Receiver<Dictate>, link: Arc<Link>, host: Arc<dyn
         };
         done(heard);
         // In the car he cannot look: once his computer has his words, he hears so, before anything else is
-        // read to him. On the phone the chat shows it.
+        // read to him; and when it cannot tell who they are for, it asks him, and his answer is heard at once.
+        // On the phone the chat shows both.
         let on = || calling.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst);
         if let Some(take) = take.filter(|_| senses.car.load(Ordering::SeqCst) && on()) {
-            host.status(RadioStatus::Sending);
-            if senses.takes.wait_taken(&take, COPY_WAIT, &on) {
-                voice::say_until(&*host, &senses.mouth, COPY, &|| !on(), &|| host.status(RadioStatus::Speaking { agent: None, callsign: None }));
-            }
+            let line = CallLine { link: &link, session: &session, store: &store, wake: &wake };
+            in_the_car(&line, &*host, &ears, &senses.mouth, &take, scope, &on);
         }
         host.status(RadioStatus::Idle);
     }
+}
+
+/// What he said in the car, under `take`, has gone to his computer: once it has his words he hears so, before
+/// anything else is read to him; and when it cannot tell who they are for, it asks him, and his answer is
+/// heard at once and takes his words with it. On the phone the chat shows both. Only while `on`.
+pub(crate) fn in_the_car(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears, mouth: &mouth::Mouth, take: &str, scope: Option<String>, on: &dyn Fn() -> bool) {
+    host.status(RadioStatus::Sending);
+    let speaking = || host.status(RadioStatus::Speaking { agent: None, callsign: None });
+    match ears.takes().wait_settled(take, COPY_WAIT, on) {
+        Some(crate::takes::Settled::Taken) => {
+            voice::say_until(host, mouth, COPY, &|| !on(), &speaking);
+        }
+        Some(crate::takes::Settled::Asked { say, question }) => {
+            voice::say_until(host, mouth, &say, &|| !on(), &speaking);
+            if on() {
+                // what he says next answers it
+                if let Some(question) = question {
+                    line.session.answering(question);
+                }
+                converse(line, host, ears, mouth, None, scope, true);
+            }
+        }
+        None => {}
+    }
+}
+
+/// Everything the dictation lane is given to work with.
+pub(crate) struct Dictating {
+    pub(crate) link: Arc<Link>,
+    pub(crate) session: Arc<Session>,
+    pub(crate) store: Arc<Store>,
+    pub(crate) wake: Arc<Wake>,
+    pub(crate) host: Arc<dyn RadioHost>,
+    pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) calling: Arc<AtomicBool>,
+    pub(crate) senses: Arc<Senses>,
+    pub(crate) turn: Arc<Turn>,
 }
 
 /// Everything the polling thread is given to work with.
@@ -202,7 +240,7 @@ pub(crate) fn work(with: Working) {
             }
             Job::Talk(re, scope) => {
                 let _here = still_here(&link, &calling);
-                converse(&CallLine { link: &link, session: &session, store: &store, wake: &wake }, &*host, &ears, &senses.mouth, re, scope)
+                converse(&CallLine { link: &link, session: &session, store: &store, wake: &wake }, &*host, &ears, &senses.mouth, re, scope, senses.car.load(Ordering::SeqCst))
             }
         }
         busy.store(false, Ordering::SeqCst);
@@ -245,12 +283,13 @@ pub(crate) struct CallLine<'a> {
     pub(crate) wake: &'a Wake,
 }
 
-/// Open the microphone; send what he says; speak the tower's answer; listen again if the tower asks. What he
+/// Open the microphone; send what he says; speak the tower's answer; listen again if the tower asks. With
+/// `copy` (in the car, where he cannot look) he is told when his computer has his words and says nothing more. What he
 /// says goes under the id of its recording, now and every time it is tried again, so his computer acts on it
 /// once. The recording is kept until his computer has the words: what the relay keeps for it, and what could
 /// not be sent now, goes into the outbox under that id, which sends it on and lets the recording go only when
 /// his computer takes it.
-pub(crate) fn converse(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears, mouth: &mouth::Mouth, mut re: Option<String>, scope: Option<String>) {
+pub(crate) fn converse(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears, mouth: &mouth::Mouth, mut re: Option<String>, scope: Option<String>, copy: bool) {
     let speak = |text: &str| voice::say(host, mouth, text, &|| host.status(RadioStatus::Speaking { agent: None, callsign: None }));
     for _ in 0..MAX_ROUNDS {
         host.status(RadioStatus::Listening);
@@ -271,6 +310,7 @@ pub(crate) fn converse(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears,
                 }
             }
             Went::Say(text) => return speak(&text),
+            Went::Quiet if copy => return speak(COPY),
             Went::Quiet => return,
         }
     }
@@ -401,5 +441,79 @@ mod tests {
         let went = send_said(&line, &Quiet, &takes, "ship it", Some(take), None, None);
         assert!(matches!(&went, Went::Answered(r) if r.say == "Sent to shop two."), "{went:?}");
         assert!(takes.all().is_empty() && store.saved.lock().unwrap().outbox.is_empty());
+    }
+
+    /// A tower that answers each utterance in turn with the next of these, and keeps what it was sent.
+    struct Answering {
+        replies: Mutex<Vec<Reply>>,
+        got: Mutex<Vec<Value>>,
+    }
+    impl Transport for Answering {
+        fn exchange(&self, asked: crate::link::Asked) -> Result<(u16, Value), LinkError> {
+            self.got.lock().unwrap().push(asked.body.clone());
+            let reply = self.replies.lock().unwrap().remove(0);
+            Ok((200, serde_json::to_value(airband_core::radio::Outcome::Answered { reply }).unwrap()))
+        }
+    }
+    /// A car: it says what it is given, and he answers with the next of `answers`.
+    #[derive(Default)]
+    struct Car {
+        said: Mutex<Vec<String>>,
+        answers: Mutex<Vec<String>>,
+    }
+    impl RadioHost for Car {
+        fn told(&self, _: String) {}
+        fn speak(&self, text: String) {
+            self.said.lock().unwrap().push(text);
+        }
+        fn listen(&self) -> Option<String> {
+            let mut answers = self.answers.lock().unwrap();
+            (!answers.is_empty()).then(|| answers.remove(0))
+        }
+        fn status(&self, _: RadioStatus) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn record_start(&self, _: u32) -> bool {
+            false
+        }
+        fn record_read(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn record_stop(&self) {}
+        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+        fn hearing(&self, _: String) {}
+        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
+        fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
+        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    #[test]
+    fn in_the_car_words_his_computer_could_not_place_are_asked_about_aloud_and_his_answer_takes_them() {
+        use airband_core::ids::QuestionId;
+        let tower = Arc::new(Answering { replies: Mutex::new(vec![Reply { say: "Sent to airband.".into(), done: true, settles: Some(QuestionId::new("q1")), ..Reply::default() }]), got: Mutex::default() });
+        let link = Link::through(tower.clone(), crate::link::Trail::open(None));
+        let (session, store, wake) = (Session::default(), Store::open("", None), Wake::default());
+        let line = CallLine { link: &link, session: &session, store: &store, wake: &wake };
+        let senses = Arc::new(Senses::default());
+        senses.mouth.set(Some(crate::mouth::Own::Host));
+        senses.ears.set(Some(ears::Own::Host));
+        let ears = ears::Ears::new(senses.clone());
+        let car = Car { answers: Mutex::new(vec!["airband".into()]), ..Car::default() };
+        // what he said went, and his computer asked who it is for: it is kept as not delivered
+        let take = heard(ears.takes());
+        ears.takes().sent(&take);
+        store.change(|s| s.outbox.push(Outgoing { stage: crate::Stage::Taken, ..Outgoing::new(take.clone(), "ship it".into(), None, None, None, Vec::new(), Vec::new()) }));
+        let asking = Reply { say: "Who is that for? Airband or shop two.".into(), listen: true, ask: vec!["a1".into(), "a2".into()], question: Some(QuestionId::new("q1")), ..Reply::default() };
+        crate::outbox::settle(&store, &car, ears.takes(), &take, airband_core::radio::Outcome::Answered { reply: asking });
+        assert_eq!(store.saved.lock().unwrap().outbox.len(), 1);
+        in_the_car(&line, &car, &ears, &senses.mouth, &take, None, &|| true);
+        // he is asked, never told it went; then told where his answer took it
+        assert_eq!(*car.said.lock().unwrap(), ["Who is that for? Airband or shop two.", "Sent to airband."]);
+        // his answer went as the answer to that question
+        let got = tower.got.lock().unwrap().clone();
+        assert_eq!((got.len(), got[0]["text"].as_str(), got[0]["answers"].as_str()), (1, Some("airband"), Some("q1")));
+        // and the words it took with it are no longer kept as not delivered
+        assert!(store.saved.lock().unwrap().outbox.is_empty());
     }
 }

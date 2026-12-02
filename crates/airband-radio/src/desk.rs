@@ -356,6 +356,8 @@ impl State {
         let several = self.computers.len() > 1;
         let agents = self.everyone();
         let apart = |m: &ChatMessage| m.own_session && agents.iter().any(|a| m.agent.as_ref() == Some(&a.id) && !a.held);
+        // what each agent is called now, by id
+        let called = |id: &String| agents.iter().find(|a| a.id == *id).map(|a| a.callsign.clone());
         let mut all: Vec<ChatMessage> = self
             .computers
             .iter()
@@ -366,6 +368,9 @@ impl State {
                         station: if several { s.id().to_string() } else { String::new() },
                         computer: if several { self.computer_name(&s.id()) } else { String::new() },
                         colour: self.colours.of(&m.room),
+                        // who said it and who it went to, by what each is called now
+                        from: m.agent.as_ref().and_then(called).unwrap_or_else(|| m.from.clone()),
+                        to: if m.to_agents.len() == m.to.len() { m.to_agents.iter().zip(&m.to).map(|(id, was)| called(id).unwrap_or_else(|| was.clone())).collect() } else { m.to.clone() },
                         ..m.clone()
                     }
                 })
@@ -377,6 +382,20 @@ impl State {
         let mut seen = HashSet::new();
         all.retain(|m| seen.insert(m.id.clone()));
         all
+    }
+    /// What every agent on every computer is called, short, worked out across all of them: its name of its own
+    /// alone when that tells it apart ([`airband_core::routing::short_names`]). Done each time the agents
+    /// change; everything shown or said of an agent on this device takes its name from here.
+    pub(crate) fn name_everyone(&mut self) {
+        let mut seen = HashSet::new();
+        let all: Vec<(String, airband_core::routing::Callsign)> = self.computers.iter().flat_map(|s| s.agents.iter()).filter(|a| seen.insert(a.id.clone())).map(|a| (a.id.clone(), a.parts())).collect();
+        let callsigns: Vec<airband_core::routing::Callsign> = all.iter().map(|(_, c)| c.clone()).collect();
+        let short: HashMap<String, String> = all.into_iter().map(|(id, _)| id).zip(airband_core::routing::short_names(&callsigns).into_iter().map(|c| c.shown)).collect();
+        for a in self.computers.iter_mut().flat_map(|s| s.agents.iter_mut()) {
+            if let Some(name) = short.get(&a.id) {
+                a.callsign = name.clone();
+            }
+        }
     }
     /// Every agent on every computer, each once.
     fn everyone(&self) -> Vec<&ChatAgent> {

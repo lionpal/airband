@@ -48,6 +48,9 @@ pub(super) struct Inner {
     /// Names agents go by on his other computers, as a radio last told it. None of this tower's numbered
     /// agents is called any of them.
     pub(super) elsewhere: Vec<Callsign>,
+    /// What each agent he can see is called, short, as last worked out ([`Inner::called`]): worked out again
+    /// only when the callsigns here or on his other computers change.
+    pub(super) names: std::cell::RefCell<airband_core::routing::Names>,
     /// Where each agent that was moved to another team was put (the team's id), by the agent's id. A session
     /// that goes away and comes back (the computer restarted, he resumed it) is put back there, not in its
     /// folder's team again.

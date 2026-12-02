@@ -128,7 +128,7 @@ impl Inner {
         let Some((radio, mut reply)) = self.due.get(&said).cloned() else { return };
         reply.pending.retain(|a| *a != h.agent);
         if outcome.is_err() {
-            let name = self.find(&h.agent).map(|s| s.callsign.text()).unwrap_or_else(|| "That agent".into());
+            let name = self.find(&h.agent).map(|s| airband_core::prose::capital(&self.called(s).said)).unwrap_or_else(|| "That agent".into());
             missed(&mut reply, &h.agent, NotReachable::TurnedAway);
             reply.say = format!("{name} did not get it.");
         }

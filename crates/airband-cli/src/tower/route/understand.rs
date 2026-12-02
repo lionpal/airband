@@ -14,6 +14,10 @@ struct Scene {
     all: Vec<Session>,
     /// The rest: agents that have not spoken since, each with the last thing it said, if any.
     quiet: Vec<(Session, Option<Entry>)>,
+    /// What each is called, short, among every agent he can see.
+    names: airband_core::routing::Names,
+    /// When each last did anything the chat shows (said something, or was told something by him), by id.
+    active: HashMap<String, u64>,
 }
 
 /// The last thing he said: when, to whom, and its opening.
@@ -161,7 +165,7 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     let menus = menus(app);
     // the other thing his words can be: a request for a new agent, on a model and at an effort he may name
     let starting = if can_start { starting(app, &menus, projects, room.as_deref()) } else { String::new() };
-    let prompt = prompt(app, &lines, &last_said(&scene.focus, now), rest, &starting, can_start);
+    let prompt = prompt(app, &lines, &last_said(&scene.focus, &scene.names, now), rest, &starting, can_start);
     let Ok(judged) = judge::ask_json::<Out>(&app.settings, prompt, Some(out_shape())).await else {
         return no_answer(app, &scene.all, can_start);
     };
@@ -188,7 +192,7 @@ fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>) -> Result
     let focus = inner.focused(radio).filter(|s| within(s)).cloned();
     // the last thing he said and who it went to, so "and keep the price next to it" can be read as carrying on
     let before = inner.log.iter().rev().find(|e| e.his && !e.to_agents.is_empty()).and_then(|e| {
-        let to: Vec<String> = e.to_agents.iter().filter_map(|id| inner.find(id)).filter(|s| within(s)).map(|s| s.callsign.text()).collect();
+        let to: Vec<String> = e.to_agents.iter().filter_map(|id| inner.find(id)).filter(|s| within(s)).map(|s| inner.called(s).said).collect();
         (!to.is_empty()).then(|| Spoke { at: e.at, to, said: opening(&e.full) })
     });
     let all: Vec<Session> = inner.sessions.iter().filter(|s| within(s)).cloned().collect();
@@ -197,19 +201,29 @@ fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>) -> Result
         .filter(|s| !spoken.iter().any(|(have, _)| have.agent.id == s.agent.id))
         .map(|s| (s.clone(), inner.last_said(&s.agent.id).cloned()))
         .collect();
-    Ok(Scene { spoken, focus: focus.map(|f| (f, before)), all, quiet })
+    // when each last did anything: an agent idle for days is seldom the one his words are for
+    let mut active: HashMap<String, u64> = HashMap::new();
+    for e in &inner.log {
+        for id in e.agent.iter().chain(e.to_agents.iter()) {
+            let at = active.entry(id.clone()).or_default();
+            *at = (*at).max(e.at);
+        }
+    }
+    Ok(Scene { spoken, focus: focus.map(|f| (f, before)), all, quiet, names: inner.names(), active })
 }
 
 /// Everyone he could mean, numbered, and a line for each: the ones that have spoken since he last did first, then
 /// the rest of the room, then the agents another of his computers has.
 fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: u64) -> (Vec<Listed<'a>>, Vec<String>) {
-    // each with the two letters the app shows for it: he may say those and not the name
-    let letters = |s: &Session| s.callsign.badge();
+    // each by what it is called, with what else he may call it, and whether it is working or when it last did
+    // anything
+    let about = |s: &Session| format!("{}; {}", known_by(&s.callsign, &scene.names.called(&s.callsign)), activity(s, scene.active.get(&s.agent.id).copied(), now));
+    let name = |s: &Session| scene.names.called(&s.callsign).said;
     let line = |n: usize, s: &Session, e: &Entry, since: bool| {
-        format!("{n}. {} (letters {}; {} ago{}{}): {}", s.callsign.text(), letters(s), ago(now.saturating_sub(e.at)), if since { "" } else { ", before he last spoke" }, if e.kind == Some(Kind::NeedsYou) { ", waiting on him" } else { "" }, e.line())
+        format!("{n}. {} ({}; said this {} ago{}{}): {}", name(s), about(s), ago(now.saturating_sub(e.at)), if since { "" } else { ", before he last spoke" }, if e.kind == Some(Kind::NeedsYou) { ", waiting on him" } else { "" }, e.line())
     };
     // past the first dozen an agent is listed by its name alone: he can still name it
-    let bare = |n: usize, s: &Session| format!("{n}. {} (letters {})", s.callsign.text(), letters(s));
+    let bare = |n: usize, s: &Session| format!("{n}. {} ({})", name(s), about(s));
     let mut listed: Vec<Listed> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
     for (i, (s, e)) in scene.spoken.iter().enumerate() {
@@ -221,7 +235,7 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: 
         listed.push(Listed::Here(s));
         lines.push(match e {
             Some(e) if i < room_left => line(listed.len(), s, e, false),
-            None if i < room_left => format!("{}. {} (letters {}; has said nothing yet)", listed.len(), s.callsign.text(), letters(s)),
+            None if i < room_left => format!("{}. {} ({}; has said nothing yet)", listed.len(), name(s), about(s)),
             _ => bare(listed.len(), s),
         });
     }
@@ -234,11 +248,30 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: 
     (listed, lines)
 }
 
+/// What else an agent here is known by, for its line: its whole callsign when it goes by a shorter name, the
+/// letters the app shows for it, and the name he gave it when it has one ("airband" of "companies airband
+/// airband"), which he may say alone.
+fn known_by(callsign: &Callsign, called: &airband_core::routing::Called) -> String {
+    let whole = if called.said == callsign.text() { String::new() } else { format!("whole callsign {}; ", callsign.text()) };
+    let own = if callsign.named { format!("; its own name {}", callsign.number) } else { String::new() };
+    format!("{whole}letters {}{own}", callsign.badge())
+}
+
+/// Whether an agent is working now, or when it last did anything the chat shows (`active`, in milliseconds since
+/// 1970), for its line.
+fn activity(s: &Session, active: Option<u64>, now: u64) -> String {
+    match active {
+        _ if !s.waiting => "working now".into(),
+        Some(at) => format!("last active {} ago", ago(now.saturating_sub(at))),
+        None => "not active since the tower started".into(),
+    }
+}
+
 /// What he last said and to whom, or who he last spoke with, for reading his words as carrying on.
-fn last_said(focus: &Option<(Session, Option<Spoke>)>, now: u64) -> String {
+fn last_said(focus: &Option<(Session, Option<Spoke>)>, names: &airband_core::routing::Names, now: u64) -> String {
     match focus {
         Some((_, Some(Spoke { at, to, said }))) => format!("The last thing he said, {} ago, was to {}: \"{said}\"\n", ago(now.saturating_sub(*at)), list(to)),
-        Some((s, None)) => format!("The agent he last spoke with is {}.\n", s.callsign.text()),
+        Some((s, None)) => format!("The agent he last spoke with is {}.\n", names.called(&s.callsign).said),
         None => String::new(),
     }
 }
@@ -330,6 +363,12 @@ fn prompt(app: &App, lines: &[String], last: &str, rest: &str, starting: &str, c
          Otherwise a reply right after an agent speaks is to that agent, and with nobody having spoken since he last did \
          it carries on with the agent he last spoke with: words that only make sense as more of what he was just saying \
          (\"and make it blue\", \"also the footer\") are for the same agent, and you can be sure of that too. \
+         An agent with \"its own name\" is that agent when he says the name alone (\"airband, …\", \"to removals\"), and \
+         you can be sure of it, even when the same word is part of a team's name; ask only when two agents have that \
+         name, or it is a team's whole name too. \
+         Each agent's line says whether it is working now or when it was last active. When his words could be for \
+         several agents and one of them is working or was active lately while the others have been idle for hours \
+         or days, they are for the active one, and you can be sure of it. \
          A callsign he says in full (\"catalog two, leave it\"; speech may write its number as a figure, or as a word \
          that sounds like it) is that agent, and you can be sure of it. \
          Name more than one only if his words plainly address several: every agent of one team (\"all of catalog, \
@@ -404,8 +443,10 @@ fn answered(mut judged: Out, scene: &Scene, listed: &[Listed], menus: &Menus, pr
 /// nothing when they are not an answer to that: then they are a message of their own. `Err` when no model
 /// could say.
 pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope: Option<&str>) -> Result<Option<Vec<Session>>, String> {
-    let all: Vec<Session> = app.read().sessions.iter().filter(|s| s.in_room(scope)).cloned().collect();
-    let letters = |s: &Session| s.callsign.badge();
+    let (all, names) = {
+        let inner = app.read();
+        (inner.sessions.iter().filter(|s| s.in_room(scope)).cloned().collect::<Vec<Session>>(), inner.names())
+    };
     let prompt = format!(
         "{name} said this to his coding agents: \"{first}\"\nIt was not clear who it was for, and he was asked. The agents:\n{list}\n\n\
          He now says: \"{said}\"\n\n\
@@ -417,7 +458,7 @@ pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope:
          Reply with one line of JSON and nothing else: {{\"to\":[the number each agent he means is listed under],\"all\":true or false}}\n\
          \"all\" is true when he means all of them. \"to\" is empty if he names nobody listed, or has gone on to say something else.",
         name = app.cfg().name,
-        list = all.iter().enumerate().map(|(i, s)| format!("{}. {} (letters {})", i + 1, s.callsign.text(), letters(s))).collect::<Vec<_>>().join("\n"),
+        list = all.iter().enumerate().map(|(i, s)| { let called = names.called(&s.callsign); format!("{}. {} ({})", i + 1, called.said, known_by(&s.callsign, &called)) }).collect::<Vec<_>>().join("\n"),
     );
     #[derive(Deserialize)]
     struct Out {
@@ -454,6 +495,37 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         panic!("reading the menus did not finish");
+    }
+
+    #[test]
+    fn an_agent_he_named_is_listed_by_its_own_name_with_its_whole_callsign_and_one_numbered_by_its_callsign() {
+        let named = Callsign { project: "companies airband".into(), number: "airband".into(), named: true };
+        let numbered = Callsign { project: "companies airband".into(), number: "two".into(), named: false };
+        let names = airband_core::routing::Names::new(&[named.clone(), numbered.clone()]);
+        assert_eq!(known_by(&named, &names.called(&named)), "whole callsign companies airband airband; letters CA; its own name airband");
+        assert_eq!(known_by(&numbered, &names.called(&numbered)), "letters C2");
+    }
+
+    #[test]
+    fn the_model_is_told_which_agent_is_working_and_how_long_the_others_have_been_idle() {
+        let session = |id: &str, number: &str, waiting: bool| Session { waiting, ..Session::new(airband_core::agent::Agent { id: id.into(), ..crate::adapters::agent_with("", "t") }, Callsign { project: "companies airband".into(), number: number.into(), named: number == "airband" }, TeamId::new("/a")) };
+        let (busy, idle, new) = (session("a", "airband", false), session("b", "two", true), session("c", "three", true));
+        let now = 10 * 86_400_000;
+        let callsigns = [busy.callsign.clone(), idle.callsign.clone(), new.callsign.clone()];
+        let scene = Scene {
+            spoken: Vec::new(),
+            focus: None,
+            all: vec![busy.clone(), idle.clone(), new.clone()],
+            quiet: vec![(busy, None), (idle, None), (new, None)],
+            names: airband_core::routing::Names::new(&callsigns),
+            active: [("b".to_string(), now - 3 * 86_400_000)].into(),
+        };
+        let (_, lines) = listing(&scene, &[], now);
+        assert_eq!(lines, [
+            "1. airband (whole callsign companies airband airband; letters CA; its own name airband; working now; has said nothing yet)",
+            "2. companies airband two (letters C2; last active 72 hours ago; has said nothing yet)",
+            "3. companies airband three (letters C3; not active since the tower started; has said nothing yet)",
+        ]);
     }
 
     #[test]

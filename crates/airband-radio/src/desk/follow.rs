@@ -128,6 +128,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             if !calling && shared.host.watching() {
                 round.seen = feed.messages.iter().filter(|m| !m.his && !m.needs_you).map(|m| m.id.clone()).collect();
             }
+            state.name_everyone();
             round.colours_lost = colour_teams(&mut state, station);
         }
         // it answered, and will never talk to this phone as things are: he is told what to do, at once

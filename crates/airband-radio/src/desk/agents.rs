@@ -108,6 +108,7 @@ impl Desk {
                 }
                 s.settle_rooms();
             }
+            state.name_everyone();
         }
         self.shared.host.changed();
         Ok(())
@@ -124,6 +125,7 @@ impl Desk {
             for a in state.computers.iter_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.room == room) {
                 a.call(airband_core::routing::Callsign { project: now.clone(), ..a.parts() });
             }
+            state.name_everyone();
         }
         self.shared.host.changed();
         Ok(now)

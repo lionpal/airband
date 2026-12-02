@@ -274,8 +274,13 @@ pub enum NotDelivered {
     Agents { why: airband_core::radio::Undelivered },
     /// His computer read it as for an agent another of his computers has (by id), and none of them has it now.
     Elsewhere { agent: String },
-    /// His computer could not tell who it was for: who it might be, by id, likeliest first.
-    WhoFor { guesses: Vec<String> },
+    /// His computer could not tell who it was for: who it might be, by id, likeliest first, and the id of the
+    /// question it asked him back, when it asked one. An answer that settles that question lets it go.
+    WhoFor {
+        guesses: Vec<String>,
+        #[serde(default)]
+        question: Option<String>,
+    },
 }
 
 impl NotDelivered {

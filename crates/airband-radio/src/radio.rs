@@ -154,8 +154,8 @@ impl Radio {
         }
         let (said, asked) = channel();
         {
-            let (link, host, stop, calling, senses) = (link.clone(), host.clone(), stop.clone(), calling.clone(), senses.clone());
-            thread::spawn(move || call::dictation(asked, link, host, stop, calling, senses, turn));
+            let (link, session, store, wake, host, stop, calling, senses) = (link.clone(), session.clone(), store.clone(), wake.clone(), host.clone(), stop.clone(), calling.clone(), senses.clone());
+            thread::spawn(move || call::dictation(asked, call::Dictating { link, session, store, wake, host, stop, calling, senses, turn }));
         }
         store.prune_pictures();
         {

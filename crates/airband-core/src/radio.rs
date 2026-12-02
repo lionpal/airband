@@ -313,6 +313,10 @@ pub struct Reply {
     /// answers the same utterance again with none of these left: then each is among `undelivered` or got it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<String>,
+    /// What he said answered this "Who is that for?" of the tower's (`question` of an earlier answer), and the
+    /// words he was asked it about went with it: the radio lets go of them, kept as not delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settles: Option<crate::ids::QuestionId>,
 }
 
 /// Why words of his for agents were not delivered.

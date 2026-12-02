@@ -15,7 +15,21 @@ impl Inner {
     /// What the one who said a logged message is called now, as it is said: its callsign while it is here, and
     /// what the line was written down as coming from after it has gone.
     pub(in crate::tower) fn sender_name(&self, e: &Entry) -> String {
-        self.sender(e).map(|s| s.callsign.text()).unwrap_or_else(|| e.from.clone())
+        self.sender(e).map(|s| self.called(s).said).unwrap_or_else(|| e.from.clone())
+    }
+    /// What an agent here is called now, short: its name of its own alone when that tells it apart from every
+    /// agent he can see, here and on his other computers ([`airband_core::routing::short_names`]).
+    pub(in crate::tower) fn called(&self, s: &Session) -> airband_core::routing::Called {
+        self.names().called(&s.callsign)
+    }
+    /// What every agent he can see is called, short: worked out again only when their callsigns changed.
+    pub(in crate::tower) fn names(&self) -> airband_core::routing::Names {
+        let all: Vec<Callsign> = self.sessions.iter().map(|s| s.callsign.clone()).chain(self.elsewhere.iter().cloned()).collect();
+        let mut names = self.names.borrow_mut();
+        if !names.of_these(&all) {
+            *names = airband_core::routing::Names::new(&all);
+        }
+        names.clone()
     }
     pub(in crate::tower) fn reap(&mut self) -> bool {
         let dead: Vec<String> = self.sessions.iter().filter(|s| s.agent.deliver != Some(Deliver::Held) && s.agent.pid.is_some_and(|p| !alive(p))).map(|s| s.agent.id.clone()).collect();
@@ -85,7 +99,7 @@ impl Inner {
         if self.sessions.is_empty() {
             return "No agents are running.".into();
         }
-        let names = |waiting: bool| self.sessions.iter().filter(|s| s.waiting == waiting).map(|s| s.callsign.text()).collect::<Vec<_>>().join(", ");
+        let names = |waiting: bool| self.sessions.iter().filter(|s| s.waiting == waiting).map(|s| self.called(s).said).collect::<Vec<_>>().join(", ");
         let (waiting, working) = (names(true), names(false));
         [(!waiting.is_empty()).then(|| format!("Waiting on you: {waiting}.")), (!working.is_empty()).then(|| format!("Working: {working}."))].into_iter().flatten().collect::<Vec<_>>().join(" ")
     }

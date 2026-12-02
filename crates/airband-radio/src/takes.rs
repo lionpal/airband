@@ -38,6 +38,10 @@ pub(crate) const KEEP: Keep = Keep { takes: 20, bytes: 64 * 1024 * 1024 };
 pub(crate) const LONGEST: u64 = crate::ears::RATE as u64 * 2 * 240;
 /// How much sound is written between flushes to the disk: about a second. A piece written and not yet flushed
 /// is still the system's to write if the app is killed.
+/// How long a call waits, once his computer has his words, for it to say what came of them before he is told it
+/// has them: long enough for "Who is that for?", which comes back at once, and short enough that "Copy." still
+/// follows his words.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 const FLUSH_EVERY: u64 = crate::ears::RATE as u64 * 2;
 
 /// The folder the sound of what he says is kept in, under the app's own folder: the host makes it its
@@ -172,9 +176,19 @@ pub(crate) struct Takes {
     list: Mutex<List>,
     keeper: airband_io::kept::Keeper,
     tell: Mutex<Option<Tell>>,
-    /// The last few takes his computer took, by id, and the moment each was: what a call waits on to tell him
-    /// in the car that someone has his words ([`Takes::wait_taken`]).
-    settled: (Mutex<std::collections::VecDeque<String>>, std::sync::Condvar),
+    /// The last few takes his computer took, by id, with what came of each: what a call waits on to tell him
+    /// in the car that someone has his words, or to ask him who they are for ([`Takes::wait_settled`]).
+    settled: (Mutex<std::collections::VecDeque<(String, Settled)>>, std::sync::Condvar),
+}
+
+/// What came of words his computer took.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Settled {
+    /// They went, or are going, where he meant them.
+    Taken,
+    /// His computer could not tell who they are for, and asks him: `say` in words, `question` by its id,
+    /// which his answer carries.
+    Asked { say: String, question: Option<String> },
 }
 
 /// What trying a take again comes to.
@@ -329,35 +343,56 @@ impl Takes {
     }
     /// His computer took the message made from it: the one fact on which its sound is deleted.
     pub(crate) fn taken(&self, id: &str) {
+        self.came_of(id, Settled::Taken);
+    }
+    /// His computer took the message made from it, and what came of it: its sound is deleted, as for any taken.
+    /// What came last is what stands: an answer told after "taken" says more.
+    pub(crate) fn came_of(&self, id: &str, how: Settled) {
         self.delete(id);
         let (list, moved) = &self.settled;
         let mut list = list.lock().unwrap_or_else(|e| e.into_inner());
-        if !list.iter().any(|t| t == id) {
-            list.push_back(id.to_string());
-            if list.len() > 16 {
-                list.pop_front();
+        match list.iter_mut().find(|(t, _)| t == id) {
+            Some((_, was)) if how != Settled::Taken => *was = how,
+            Some(_) => {}
+            None => {
+                list.push_back((id.to_string(), how));
+                if list.len() > 16 {
+                    list.pop_front();
+                }
             }
         }
         moved.notify_all();
     }
     /// Wait until his computer has taken the take `id`, for no longer than `longest` and only while `go_on`
-    /// says so. True once it has; false when it was not on its way (he took it back, or it could go nowhere)
-    /// or the wait ran out.
-    pub(crate) fn wait_taken(&self, id: &str, longest: std::time::Duration, go_on: &dyn Fn() -> bool) -> bool {
+    /// says so: what came of it once it has; nothing when it was not on its way (he took it back, or it could
+    /// go nowhere) or the wait ran out. Taken with no answer yet, it waits a moment more for one, which may
+    /// ask him who it is for.
+    pub(crate) fn wait_settled(&self, id: &str, longest: std::time::Duration, go_on: &dyn Fn() -> bool) -> Option<Settled> {
         let (list, moved) = &self.settled;
         let until = std::time::Instant::now() + longest;
         let mut seen = list.lock().unwrap_or_else(|e| e.into_inner());
+        let mut taken_until: Option<std::time::Instant> = None;
         loop {
-            if seen.iter().any(|t| t == id) {
-                return true;
-            }
-            // only words on their way to his computer are waited for
-            let on_its_way = self.get(id).is_some_and(|t| matches!(t.stage, Stage::Sent { .. } | Stage::Heard { .. }));
+            let how = seen.iter().find(|(t, _)| t == id).map(|(_, how)| how.clone());
             let now = std::time::Instant::now();
-            if !on_its_way || now >= until || !go_on() {
-                return false;
+            match how {
+                Some(how @ Settled::Asked { .. }) => return Some(how),
+                Some(Settled::Taken) => {
+                    let by = *taken_until.get_or_insert(now + ANSWER_WAIT);
+                    if now >= by || now >= until || !go_on() {
+                        return Some(Settled::Taken);
+                    }
+                }
+                None => {
+                    // only words on their way to his computer are waited for
+                    let on_its_way = self.get(id).is_some_and(|t| matches!(t.stage, Stage::Sent { .. } | Stage::Heard { .. }));
+                    if !on_its_way || now >= until || !go_on() {
+                        return None;
+                    }
+                }
             }
-            seen = moved.wait_timeout(seen, (until - now).min(std::time::Duration::from_millis(250))).unwrap_or_else(|e| e.into_inner()).0;
+            let end = taken_until.map_or(until, |t| t.min(until));
+            seen = moved.wait_timeout(seen, end.saturating_duration_since(now).min(std::time::Duration::from_millis(250))).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
     /// He let it go.

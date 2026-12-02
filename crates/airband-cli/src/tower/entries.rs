@@ -300,7 +300,7 @@ impl Inner {
         let text = e.line();
         let sender = self.sender(e);
         // a callsign is shown from its parts while its agent is here; one that has gone keeps what it was called
-        let to = if e.to_agents.is_empty() { e.to.clone() } else { e.to_agents.iter().zip(&e.to).map(|(id, was)| self.find(id).map(|s| s.callsign.shown()).unwrap_or_else(|| was.clone())).collect() };
+        let to = if e.to_agents.is_empty() { e.to.clone() } else { e.to_agents.iter().zip(&e.to).map(|(id, was)| self.find(id).map(|s| self.called(s).shown).unwrap_or_else(|| was.clone())).collect() };
         let badge = match (sender, e.to_agents.as_slice()) {
             (Some(s), _) => s.callsign.badge(),
             (None, [one]) if e.his => self.find(one).map(|s| s.callsign.badge()).unwrap_or_default(),
@@ -311,7 +311,7 @@ impl Inner {
             his: e.his,
             id: e.id.clone(),
             at: e.at,
-            from: sender.map(|s| s.callsign.shown()).unwrap_or_else(|| e.from.clone()),
+            from: sender.map(|s| self.called(s).shown).unwrap_or_else(|| e.from.clone()),
             badge,
             to_agents: e.to_agents.clone(),
             // a line whose team has gone has no team name to show

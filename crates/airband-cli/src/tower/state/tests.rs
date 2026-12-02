@@ -318,8 +318,8 @@ fn a_question_stays_open_through_a_rename_and_follows_the_agent() {
     joins(&mut inner, &agent("a", "/x/backoffice", Some("backoffice login fix")));
     assert!(inner.open_ids().contains(&q));
     let m = inner.message(&inner.log[0]);
-    // the room is the project, however many words the name has
-    assert_eq!((m.from.as_str(), m.group.as_str()), ("backoffice login fix", "backoffice"));
+    // the room is the project, however many words the name has; the agent goes by the name he gave it alone
+    assert_eq!((m.from.as_str(), m.group.as_str()), ("login fix", "backoffice"));
     // and radios are told the line changed
     assert!(inner.log[0].rev > before);
 }
