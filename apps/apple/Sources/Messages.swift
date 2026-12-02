@@ -256,6 +256,26 @@ struct Mine: View {
 /// Something he sent that is on its way or was not delivered. Once it has been trying for a while it says how
 /// the last try went, each way it was tried. One not delivered says why, in the core's line, and stays: to try
 /// again, copy or delete, and to take over the agent it did not reach when the core says that can be done.
+/// Words he sent while a file he attached was still on its way: they wait for it, and go with it.
+struct AfterFiles: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            Text(text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(Palette.ink.opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini).tint(Palette.quiet)
+                Text("Sends when the upload finishes").font(.system(size: 13)).foregroundStyle(Palette.quiet)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Sends when the upload finishes: \(text)")
+    }
+}
+
 struct Unsent: View {
     @EnvironmentObject var model: RadioModel
     let o: DeskOutgoing

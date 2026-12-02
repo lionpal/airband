@@ -55,7 +55,7 @@ struct FeedView: View {
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
         .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model) }
         .sheet(isPresented: $showAgents) { AgentsMenu(openSetup: { showAgents = false; showSetup = true }).environmentObject(model).presentationDetents([.medium, .large]) }
-        .task { await ticker.run { model.view.rooms } }
+        .task { await ticker.run { model.view.working } }
     }
 
     private var column: some View {
@@ -74,8 +74,8 @@ struct FeedView: View {
                     .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
                 } else {
                     // The chat runs on under the buttons: they sit over it, frosted, and it fades towards the bottom
-                    // edge. The room they take is part of the chat itself (an empty stretch as tall as they are, after
-                    // the last message), so its end always comes to rest above them however it was scrolled there.
+                    // edge. The room they take is a margin at the chat's end, so its end always comes to rest above
+                    // them however it was scrolled there.
                     feed.overlay(alignment: .bottom) {
                         VStack(spacing: 0) {
                             // the chat he already has stays readable with the computer out of reach; this says why it is still
@@ -164,7 +164,9 @@ struct FeedView: View {
     var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
+                // and corrected on screen, which is what made the chat jump
+                VStack(alignment: .leading, spacing: 14) {
                     ForEach(model.view.feed, id: \.id) { m in
                         Group {
                             if m.his {
@@ -178,23 +180,41 @@ struct FeedView: View {
                         .id(m.id)
                         // the message he opened from its notification
                         .background(model.view.opening.map { $0.message == m.id && $0.state == .here } == true ? Palette.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 18))
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
                     }
                     if let opening = model.view.opening { OpeningLine(opening: opening) }
                     // what he sent that has not reached the tower yet
-                    ForEach(model.view.sending, id: \.id) { o in Unsent(o: o) }
+                    ForEach(model.view.sending, id: \.id) { o in Unsent(o: o).transition(.opacity) }
+                    // what he sent while a file he attached was still on its way
+                    if let waiting = model.view.afterFiles { AfterFiles(text: waiting).transition(.opacity) }
                     // what he said aloud that was not heard, or not sent
-                    ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t) }
-                    // the room the buttons take over the chat
-                    Color.clear.frame(height: barHeight)
+                    ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t).transition(.opacity) }
+                    // who is at work, where a chat shows who is typing
+                    if !model.view.working.isEmpty { WorkingFoot(workers: model.view.working, ticker: ticker).transition(.opacity) }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
+                // what comes and goes moves into place rather than popping
+                .animation(.snappy(duration: 0.3), value: model.view.feed.map(\.id))
+                .animation(.snappy(duration: 0.3), value: model.view.sending.map(\.id))
+                .animation(.snappy(duration: 0.3), value: model.view.takes.map(\.id))
+                .animation(.snappy(duration: 0.3), value: model.view.working.map(\.id))
             }
+            // the room the buttons take over the chat: its end comes to rest above them however it was scrolled
+            .safeAreaPadding(.bottom, barHeight)
+            // it opens at the latest
             .defaultScrollAnchor(.bottom)
-            // whether the end of the chat is on screen: when it is not, a bar offers the way back to it. From where
-            // the chat is scrolled to (the end is its last point, above the padding): a lazy stack can take its end
-            // away and put it back on every frame, so its appearing does not say
-            .onScrollGeometryChange(for: Bool.self) { g in g.visibleRect.maxY >= g.contentSize.height - 11 } action: { _, end in atEnd = end }
+            // When the chat or the room for it changes size (a message comes in, the keyboard or text box opens):
+            // at the end, the end stays in view; scrolled back, what he is reading stays where it is
+            .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
+            // a different team or agent, or back to everyone: a chat of its own, which opens at its latest
+            .id(chosen)
+            // and swapped at once: an animated swap draws both chats over each other for a moment
+            .transaction(value: chosen) { $0.animation = nil }
+            // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
+            } action: { _, end in atEnd = end }
             .scrollDismissesKeyboard(.interactively)
             // the one swipe: from the left edge, back, wherever there is a back arrow to go back with
             .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { g in
@@ -202,34 +222,19 @@ struct FeedView: View {
                 guard team != nil, g.startLocation.x < 28, dx > 60, dx > abs(dy) * 2 else { return }
                 withAnimation(.snappy(duration: 0.2)) { model.look() }
             })
-            .onChange(of: model.view.feed.last?.id) { _, _ in if model.view.opening == nil { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } } }
             // opened from a notification: once the chat has it, that message is brought into view
             .onChange(of: model.view.opening) { _, opening in
                 guard let opening, opening.state == .here else { return }
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(opening.message, anchor: .center) }
             }
-            .onChange(of: model.view.sending.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: model.view.takes.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: toEnd) { _, _ in withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
-            // the buttons grew or shrank (the text box opened, a file was added): the end stays in view if it was
-            .onChange(of: barHeight) { _, _ in if atEnd { proxy.scrollTo("end", anchor: .bottom) } }
-            // a different team or agent, or back to everyone: he lands at the latest of it, not part way up
-            .onChange(of: chosen) { _, _ in
-                Task {
-                    for wait in [40, 220] {
-                        try? await Task.sleep(for: .milliseconds(wait))
-                        proxy.scrollTo("end", anchor: .bottom)
-                    }
-                }
+            // what he says himself takes him to the end, wherever he was
+            .onChange(of: model.view.sending.count) { was, now in
+                if now > was { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             }
-            // a long chat of messages of very different heights can open on empty space past its end, because the
-            // list only guesses the heights of what it has not drawn: go to the end once it is laid out
-            .task {
-                for wait in [60, 300] {
-                    try? await Task.sleep(for: .milliseconds(wait))
-                    proxy.scrollTo("end", anchor: .bottom)
-                }
+            .onChange(of: model.view.takes.count) { was, now in
+                if now > was { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             }
+            .onChange(of: toEnd) { _, _ in withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             #if DEBUG
             // development only: `-airband.devBehind 1` scrolls back a little, for a screenshot of the chat under the buttons
             .task {

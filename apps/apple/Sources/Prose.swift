@@ -47,8 +47,9 @@ private struct ProseBlocks: View {
     let colour: Color
     let depth: Int
     var gap: CGFloat = 12
-    /// Sizes follow the text size he has set for his phone.
-    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    /// The same fixed sizes as every other text in the app, so a message reads at one size whether it is a
+    /// line in the chat or opened whole.
+    private let scale: CGFloat = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: gap * scale) {

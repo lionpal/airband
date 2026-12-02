@@ -1,6 +1,7 @@
 // The commands and skills of the agent his words go to, as its tool lists them: shown right above the box he types
-// in while it holds "/" and the start of a name. The core decides what is offered and in what order
-// (`DeskView.commands`); this only shows it.
+// in while it holds "/" and the start of a name; those of every agent in view, each with its agent, when his words
+// go to no one agent. And the agents he can pick while he types an "@" word. The core decides what is offered and
+// in what order (`DeskView.commands`, `DeskView.mentions`); this only shows it.
 import SwiftUI
 
 /// The list above the box. A tap puts "/name " in the box, for him to add what it is given. It is as tall as five of
@@ -29,7 +30,7 @@ struct CommandList: View {
             if !list.items.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(list.items.enumerated()), id: \.element.name) { i, c in
+                        ForEach(Array(list.items.enumerated()), id: \.offset) { i, c in
                             Button { pick(c) } label: { row(c) }.buttonStyle(.plain)
                                 .background(GeometryReader { g in Color.clear.preference(key: RowHeights.self, value: [i: g.size.height]) })
                         }
@@ -59,7 +60,11 @@ struct CommandList: View {
                 Text("/" + c.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                 if let hint = c.hint { Text(hint).font(.system(size: 14)).foregroundStyle(Palette.quiet).lineLimit(1) }
                 Spacer(minLength: 8)
-                if let kind = c.kind { Text(kind).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet) }
+                if let a = c.agent {
+                    AgentTag(agent: a)
+                } else if let kind = c.kind {
+                    Text(kind).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
+                }
             }
             if !c.about.isEmpty {
                 Text(c.about).font(.system(size: 13)).foregroundStyle(Palette.soft).lineLimit(1)
@@ -94,5 +99,54 @@ struct CommandsTile: View {
             .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// An agent beside a command of its: its badge and its name.
+private struct AgentTag: View {
+    let agent: AgentPick
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Badge(text: agent.badge, colour: agent.colour, size: 16)
+            Text(agent.callsign).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(1)
+        }
+        .fixedSize()
+    }
+}
+
+/// The agents whose names hold the "@" word he is typing, right above the box. A tap takes him to that agent, so
+/// his words go to it, and takes the word out of the box. As tall as five rows, or the room there is.
+struct MentionList: View {
+    let list: MentionsView
+    let most: CGFloat
+    let pick: (MentionOffer) -> Void
+
+    private static let row: CGFloat = 48
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(list.items, id: \.agent.id) { m in
+                    Button { pick(m) } label: {
+                        HStack(spacing: 10) {
+                            Badge(text: m.agent.badge, colour: m.agent.colour, size: 24)
+                            Text(m.agent.callsign).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                            Spacer(minLength: 8)
+                        }
+                        .padding(.horizontal, 16).frame(height: Self.row)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Send to \(m.agent.callsign)")
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .frame(height: max(Self.row, min(CGFloat(min(list.items.count, 5)) * Self.row + 8, most)))
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 22))
+        .padding(.horizontal, 8)
+        .transition(.opacity)
     }
 }

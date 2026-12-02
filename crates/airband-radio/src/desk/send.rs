@@ -247,6 +247,18 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
             Some(at) => at,
             None => wanted,
         };
+        // A file still on its way: the words wait for it, and go with the files once each has got there or
+        // failed. Something already waiting for them keeps its place: these go back where he typed them.
+        if state.uploads.iter().any(|u| u.shown.state == UploadState::Sending) {
+            if state.after_files.is_some() {
+                drop(state);
+                return unsent();
+            }
+            state.after_files = Some(AfterFiles { text, label, re, room, agent, said: said.clone() });
+            drop(state);
+            shared.host.changed();
+            return None;
+        }
         // the ones that have arrived leave with this message
         state.files_went(&pick, &[]);
         let Some(computer) = state.computer(&pick) else {

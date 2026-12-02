@@ -1417,12 +1417,33 @@ fn the_box_offers_the_commands_of_the_agent_it_is_for_that_run_from_here_narrowe
     desk.typing("/".into(), Some("shop 2".into()));
     let shut = view().unwrap();
     assert!(shut.items.is_empty() && shut.note.is_some());
-    // words that would not go to one agent: a word for any tool's, and nothing to pick
+    // words that would not go to one agent: a word for any tool's, and every agent's in view, each with whose it is
     desk.typing("/".into(), None);
     let anyone = view().unwrap();
-    assert_eq!((anyone.title.as_str(), anyone.items.len()), (airband_core::commands::NEUTRAL, 0));
+    assert_eq!(anyone.title.as_str(), airband_core::commands::NEUTRAL);
+    assert_eq!(anyone.items.iter().map(|c| (c.name.as_str(), c.agent.as_ref().map(|a| a.id.as_str()))).collect::<Vec<_>>(), [("code-review", Some("shop 1")), ("review", Some("shop 1")), ("compact", Some("shop 1"))], "shop 2's run only at its computer");
+    assert_eq!(anyone.items[0].agent.as_ref().unwrap().callsign, "shop 1");
+    desk.typing("/zz".into(), None);
+    assert!(view().unwrap().items.is_empty() && view().unwrap().note.is_some());
     assert_eq!(desk.commands_title(None), airband_core::commands::NEUTRAL);
     assert_eq!(desk.commands_title(Some("shop 1".into())), tool.commands.term);
+}
+
+#[test]
+fn an_at_word_offers_the_agents_whose_names_hold_it_and_picking_one_leaves_the_rest_of_the_box() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let computer = station("studio", 1, &[("shop 1", "shop"), ("shop 2", "shop"), ("site 1", "site")], Vec::new());
+    desk.shared.state.lock().unwrap().computers.push(computer);
+    let names = |text: &str| {
+        desk.typing(text.into(), None);
+        desk.view().mentions.map(|m| m.items.iter().map(|i| (i.agent.id.clone(), i.rest.clone())).collect::<Vec<_>>())
+    };
+    assert_eq!(names("fix it"), None, "no @ word: closed");
+    assert_eq!(names("@").unwrap().len(), 3, "just the @: everyone");
+    assert_eq!(names("fix the tax @shop2"), Some(vec![("shop 2".into(), "fix the tax ".into())]), "spaces in a name need not be typed");
+    assert_eq!(names("@SI"), Some(vec![("site 1".into(), String::new())]), "any case");
+    assert_eq!(names("@zz"), None, "no one by that name: closed");
+    assert_eq!(names("@shop 1 now"), None, "past the word: closed");
 }
 
 #[test]
@@ -1476,6 +1497,13 @@ fn a_letter_typed_into_a_message_draws_nothing_again_and_only_a_change_to_the_li
     // past the name it closes: drawn once more
     desk.typing("/review main".into(), None);
     assert_eq!(drawn(), before + 2, "the list closed");
+    // the agents an "@" word offers: drawn as they come, not again while they are the same
+    desk.shared.state.lock().unwrap().computers.push(station("studio", 1, &[("shop 1", "shop")], Vec::new()));
+    let now = drawn();
+    desk.typing("fix it @".into(), None);
+    assert_eq!(drawn(), now + 1, "the agents for an @ word");
+    desk.typing("fix it @shop".into(), None);
+    assert_eq!(drawn(), now + 1, "the same agents");
 }
 
 /// A phone whose engine for its listening model gives back "ship it" for anything, and says nothing of steps.
@@ -1587,4 +1615,30 @@ fn the_tile_holds_who_waits_with_the_question_the_news_not_yet_read_and_who_is_w
     host.0.store(true, std::sync::atomic::Ordering::SeqCst);
     desk.shown();
     assert!(desk.tile().news.is_empty());
+}
+
+#[test]
+fn the_foot_of_the_chat_names_who_is_at_work_in_what_he_is_looking_at() {
+    let state = two();
+    let shop = room(&state, "shop");
+    let desk = desk_of(state);
+    let view = desk.view();
+    let at_work = |view: &DeskView, room: Option<&str>| -> Vec<String> {
+        view.rooms.iter().filter(|r| room.is_none_or(|x| r.id == x)).flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Working).map(|m| m.id.clone()).collect()
+    };
+    let named = |view: &DeskView| view.working.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+    // everyone: every agent at work, each with its team's colour
+    assert!(!view.working.is_empty());
+    assert_eq!(named(&view), at_work(&view, None));
+    for w in &view.working {
+        assert_eq!(w.colour, view.rooms.iter().find(|r| r.members.iter().any(|m| m.id == w.id)).unwrap().colour);
+    }
+    // one team: only its own
+    desk.look(Some(shop.clone()), None);
+    let team = desk.view();
+    assert_eq!(named(&team), at_work(&team, Some(&shop)));
+    // one agent: that one, when it is at work
+    let one = team.working.first().map(|w| w.id.clone()).expect("an agent at work in the shop");
+    desk.look(Some(shop), Some(one.clone()));
+    assert_eq!(named(&desk.view()), [one]);
 }

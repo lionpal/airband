@@ -166,3 +166,27 @@ fn the_trail_never_holds_the_id_a_request_names() {
     assert!(trail.iter().any(|l| l.contains("/picture/")), "the failed request is not in the trail: {trail:?}");
     assert!(trail.iter().all(|l| !l.contains(&id)), "{trail:?}");
 }
+
+// Words he sends while a file he attached is still on its way wait for it, shown in the chat as waiting, and
+// are never sent ahead of it. More words meanwhile go back where he typed them, never lost.
+#[test]
+fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
+    let desk = desk_with(vec![(link(1), Arc::default())]);
+    desk.set_links(vec![link(1)]);
+    let radio = radio_of(&desk, &link(1));
+    let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into() });
+    assert_eq!(desk.send("look at this".into(), None, None, None), None);
+    assert!(radio.unsent().is_empty(), "the words went ahead of the file");
+    assert_eq!(desk.view().after_files.as_deref(), Some("look at this"));
+    assert_eq!(desk.send("and this".into(), None, None, None).as_deref(), Some("and this"), "words were lost while others waited");
+    // the file gets there: the words go, and nothing is left waiting
+    let words = {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.uploads[0].shown.state = UploadState::Ready;
+        settled(&mut state).expect("the words were let go")
+    };
+    assert_eq!(words.text, "look at this");
+    assert!(desk.view().after_files.is_none());
+    desk.stop();
+}

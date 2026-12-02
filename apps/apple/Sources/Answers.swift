@@ -185,7 +185,8 @@ struct ContextView: View {
                         ForEach(before, id: \.id) { b in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(b.from).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet)
-                                Text(b.text).font(.system(size: 16)).lineSpacing(3).foregroundStyle(Palette.soft)
+                                // the same size as the question under them, which follows his phone's text size
+                                Prose(text: b.text, size: 17, colour: Palette.soft)
                             }
                         }
                         if !m.pictures.isEmpty { PictureStrip(m: m, height: 200) }

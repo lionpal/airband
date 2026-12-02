@@ -1,18 +1,19 @@
 import SwiftUI
 
-/// Shows what the working teams are doing, one at a time: picks a team, types its agent's latest step out
-/// quickly, holds it for a moment, takes it away, and moves on. Nothing here is kept or read aloud.
+/// Shows what the agents at work are doing, one at a time: picks one, types its latest step out quickly, holds it
+/// for a moment, takes it away, and moves on. Nothing here is kept or read aloud.
 @MainActor final class Ticker: ObservableObject {
-    @Published var room: String?
+    /// The agent whose step is showing, by id.
+    @Published var who: String?
     @Published var shown = ""
     private var turn = 0
-    /// The last step shown for each team.
+    /// The last step shown for each agent, by ideam.
     private var told: [String: String] = [:]
 
-    func run(_ rooms: @escaping () -> [DeskRoom]) async {
+    func run(_ workers: @escaping () -> [DeskWorker]) async {
         while !Task.isCancelled {
             // only what is new: a step a team is still on is shown once, not typed out again and again
-            let busy = rooms().filter { $0.doing != nil && told[$0.id] != $0.doing }
+            let busy = workers().filter { $0.doing != nil && told[$0.id] != $0.doing }
             guard !busy.isEmpty, !UIAccessibility.isReduceMotionEnabled else {
                 try? await Task.sleep(for: .milliseconds(700))
                 continue
@@ -21,13 +22,13 @@ import SwiftUI
             turn += 1
             told[pick.id] = pick.doing
             shown = ""
-            room = pick.id
+            who = pick.id
             for letter in pick.doing ?? "" {
                 shown.append(letter)
                 try? await Task.sleep(for: .milliseconds(18))
             }
             try? await Task.sleep(for: .milliseconds(1700))
-            room = nil
+            who = nil
             try? await Task.sleep(for: .milliseconds(900))
         }
     }
@@ -62,9 +63,9 @@ struct DoingBubble: View {
         .padding(.horizontal, 9).padding(.vertical, 5)
         .background(Color(red: 0.118, green: 0.129, blue: 0.133), in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color(red: 0.18, green: 0.192, blue: 0.2), lineWidth: 1))
-        .overlay(alignment: tail == .top ? (right ? .topTrailing : .topLeading) : (tail == .trailing ? .trailing : .leading)) {
+        .overlay(alignment: tail == .top ? (right ? .topTrailing : .topLeading) : tail == .bottom ? .bottomLeading : (tail == .trailing ? .trailing : .leading)) {
             Rectangle().fill(Color(red: 0.118, green: 0.129, blue: 0.133)).frame(width: 7, height: 7).rotationEffect(.degrees(45))
-                .offset(x: tail == .top ? (right ? -12 : 12) : (tail == .trailing ? 3.5 : -3.5), y: tail == .top ? -3.5 : 0)
+                .offset(x: tail == .top ? (right ? -12 : 12) : tail == .bottom ? 8 : (tail == .trailing ? 3.5 : -3.5), y: tail == .top ? -3.5 : tail == .bottom ? 3.5 : 0)
         }
     }
 }

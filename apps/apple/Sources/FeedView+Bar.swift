@@ -54,7 +54,17 @@ extension FeedView {
             if typingOpen, let list = model.view.commands {
                 // as tall as the chat's room above the box allows, less the box itself and a little of the chat
                 CommandList(list: list, most: chatRoom - 96) { picked in
+                    // one of another agent's: his words go to that agent now
+                    if let a = picked.agent, a.id != aimedAgent { model.look(room: a.room, agent: a.id) }
                     draft = picked.insert
+                    typing = true
+                }
+            }
+            // the agents he can send to, while the word he types starts with "@": a pick takes him to that agent
+            if typingOpen, let list = model.view.mentions {
+                MentionList(list: list, most: chatRoom - 96) { picked in
+                    model.look(room: picked.agent.room, agent: picked.agent.id)
+                    draft = picked.rest
                     typing = true
                 }
             }
@@ -283,27 +293,40 @@ extension FeedView {
             if draft.isBlank || draft.hasPrefix("/") {
                 CommandsTile(title: model.desk.commandsTitle(agent: aimedAgent)) { openCommands() }
             }
+            if typing {
+                // the keyboard is up and the room is short: one row, scrolled sideways, so what is above stays in view
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(all.enumerated()), id: \.offset) { _, q in quickButton(q, wide: false) }
+                    }
+                }
+                .scrollClipDisabled()
+            } else {
             // two to a row; an odd one out, usually one of his own, takes the whole row
             ForEach(Array(stride(from: 0, to: all.count, by: 2)), id: \.self) { i in
                 HStack(spacing: 8) {
-                    ForEach(Array(all.enumerated())[i..<min(i + 2, all.count)], id: \.offset) { _, q in
-                        Button {
-                            model.quick(q)
-                            withAnimation(.snappy(duration: 0.2)) { showQuick = false }
-                        } label: {
-                            Text(q.label).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                                .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 50)
-                                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
-                        }
-                        .buttonStyle(.plain).accessibilityHint(q.text)
-                    }
+                    ForEach(Array(all.enumerated())[i..<min(i + 2, all.count)], id: \.offset) { _, q in quickButton(q, wide: true) }
                 }
+            }
             }
         }
         .padding(10)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 26))
         .padding(.horizontal, 8)
         .transition(.scale(scale: 0.92, anchor: .bottomLeading).combined(with: .opacity))
+    }
+
+    /// One quick message: sent at a tap. `wide` fills its half of a row; otherwise as wide as its words.
+    private func quickButton(_ q: QuickMessage, wide: Bool) -> some View {
+        Button {
+            model.quick(q)
+            withAnimation(.snappy(duration: 0.2)) { showQuick = false }
+        } label: {
+            Text(q.label).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(wide ? 0.75 : 1)
+                .padding(.horizontal, wide ? 10 : 18).frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 50 : 44)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: wide ? 16 : 14))
+        }
+        .buttonStyle(.plain).accessibilityHint(q.text)
     }
 }
 

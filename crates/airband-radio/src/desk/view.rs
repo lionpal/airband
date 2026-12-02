@@ -161,6 +161,13 @@ impl Desk {
         feed.extend(state.opening.as_ref().and_then(|o| stand_in(&state, &all, o)));
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);
         let stoppable = rooms.iter().filter(|r| room.as_ref().is_none_or(|x| r.id == *x)).flat_map(|r| r.members.iter()).filter(|m| m.can_stop && agent.as_ref().is_none_or(|a| m.id == *a)).cloned().collect();
+        let working = rooms
+            .iter()
+            .filter(|r| room.as_ref().is_none_or(|x| r.id == *x))
+            .flat_map(|r| r.members.iter().map(move |m| (r.colour, m)))
+            .filter(|(_, m)| m.state == AgentState::Working && agent.as_ref().is_none_or(|a| m.id == *a))
+            .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone() })
+            .collect();
         // the same quick messages from every computer, each once
         let mut quick: Vec<QuickMessage> = Vec::new();
         for q in state.computers.iter().flat_map(|s| s.quick.iter()) {
@@ -175,6 +182,8 @@ impl Desk {
             opening: state.opening.as_ref().map(|o| opening_state(&state, &all, o)),
             focus: DeskFocus { room: room.clone(), agent: agent.clone() },
             stoppable,
+            working,
+            after_files: state.after_files.as_ref().map(|w| w.label.clone().unwrap_or_else(|| w.text.clone())),
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
             tools: used,
             cannot_reach: cannot_reach(&state),
@@ -206,6 +215,7 @@ impl Desk {
             uploads: state.uploads.iter().map(|u| u.shown.clone()).collect(),
             intents: self.intents_view(&state),
             commands: super::slash::view(&state),
+            mentions: super::mention::view(&state),
             asking: state.asking.as_ref().map(|asking| asked(&state, &agents, asking)),
         }
     }

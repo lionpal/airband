@@ -1,0 +1,69 @@
+// Who is at work, at the foot of the chat, where a chat shows who is typing: their badges, a word, and three dots
+// going. What one of them is doing now comes up over its badge, typed out (the Ticker), one at a time.
+import SwiftUI
+
+struct WorkingFoot: View {
+    let workers: [DeskWorker]
+    @ObservedObject var ticker: Ticker
+    /// How many badges are drawn; past that, the count says the rest.
+    private let most = 5
+    /// How far along each badge sits from the one before (they overlap).
+    private let step: CGFloat = 16
+
+    var body: some View {
+        let shown = Array(workers.prefix(most))
+        VStack(alignment: .leading, spacing: 6) {
+            // what the one whose turn it is is doing, over its own badge
+            if let who = ticker.who, let at = shown.firstIndex(where: { $0.id == who }) {
+                DoingBubble(text: ticker.shown, tail: .bottom)
+                    .offset(x: CGFloat(at) * step)
+                    .transition(.opacity)
+            }
+            HStack(spacing: 10) {
+                HStack(spacing: -(22 - step)) {
+                    ForEach(shown, id: \.id) { w in
+                        Badge(text: w.badge, colour: w.colour, size: 22)
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.ground, lineWidth: 2).padding(-1))
+                    }
+                }
+                Text(words).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.quiet).lineLimit(1)
+                Dots()
+            }
+        }
+        .padding(.leading, 6).padding(.top, 2)
+        .animation(.easeOut(duration: 0.18), value: ticker.who)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(words)
+    }
+
+    private var words: String {
+        workers.count == 1 ? "\(workers[0].callsign) is working" : "\(workers.count) working"
+    }
+}
+
+/// Three dots that rise and fade in turn. Still, with Reduce Motion on.
+private struct Dots: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { time in
+            let t = time.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { i in
+                    let phase = Self.phase(at: t, dot: i, still: still)
+                    Circle().fill(Palette.signal).frame(width: 5, height: 5)
+                        .opacity(0.35 + 0.65 * phase).offset(y: -2 * phase)
+                }
+            }
+        }
+        .frame(height: 10)
+    }
+
+    /// Where a dot is in its rise, 0 to 1: each a third of a beat after the one before.
+    private static func phase(at t: Double, dot: Int, still: Bool) -> Double {
+        if still { return 0.5 }
+        let beat: Double = 1.2
+        let angle: Double = t * 2 * Double.pi / beat - Double(dot) * 2 * Double.pi / 3
+        return (sin(angle) + 1) / 2
+    }
+}

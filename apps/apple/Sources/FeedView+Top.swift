@@ -119,37 +119,6 @@ extension FeedView {
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(room.name), \(RadioModel.spoken(state: room.state))\(room.subagents > 0 ? ", \(room.subagents) subagents" : "")")
                     .accessibilityAddTraits(on ? .isSelected : [])
-                    // what this team is doing right now: a small bubble out of its chip, typed out, one team at a time
-                    // It hangs from whichever end of the chip keeps it on the screen.
-                    .overlay {
-                        if ticker.room == room.id {
-                            GeometryReader { chip in
-                                let (at, screen) = (chip.frame(in: .global), UIScreen.main.bounds.width)
-                                let wide = min(300, screen - 44)
-                                // a chip more than half off the screen counts as off it: the bubble sits at that
-                                // edge and points off that way
-                                if at.midX > screen - 8 {
-                                    // its chip is off the right of the screen: the bubble stays on screen, at the
-                                    // edge, and points off that way
-                                    DoingBubble(text: ticker.shown, right: true, tail: .trailing)
-                                        .offset(x: screen - 14 - wide - at.minX, y: chip.size.height + 3)
-                                } else if at.midX < 8 {
-                                    DoingBubble(text: ticker.shown, right: false, tail: .leading)
-                                        .offset(x: 14 - at.minX, y: chip.size.height + 3)
-                                } else {
-                                    // under its chip, and never past the edge of the screen: a chip that is partly
-                                    // off it has its bubble pulled back in
-                                    let right = at.midX > screen / 2
-                                    let over = right ? max(0, at.maxX - 6 - (screen - 12)) : max(0, 12 - (at.minX + 6))
-                                    DoingBubble(text: ticker.shown, right: right)
-                                        .frame(width: chip.size.width, alignment: right ? .trailing : .leading)
-                                        .offset(x: right ? -6 - over : 6 + over, y: chip.size.height + 3)
-                                }
-                            }
-                            .transition(.opacity)
-                        }
-                    }
-                    .zIndex(ticker.room == room.id ? 1 : 0)
                     .id("team:" + room.id)
                 }
             }
@@ -157,7 +126,6 @@ extension FeedView {
         }
         .scrollClipDisabled(team == nil)
         }
-        .animation(.easeOut(duration: 0.18), value: ticker.room)
         .padding(.bottom, 8)
         // the chip for where he is stays in view, however he got there
         .onChange(of: chosen) { _, now in withAnimation(.easeOut(duration: 0.2)) { row.scrollTo(now, anchor: .center) } }

@@ -25,6 +25,16 @@ pub struct DeskRoom {
     /// Some agent in it is working, whatever the team's own state says.
     pub working: bool,
 }
+/// An agent at work, at the foot of the chat: who it is, its team's colour, and what it is doing now.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskWorker {
+    pub id: String,
+    pub callsign: String,
+    pub badge: String,
+    pub colour: Option<u8>,
+    pub doing: Option<String>,
+}
+
 /// One agent, as a row in a list of them.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DeskMember {
@@ -142,6 +152,8 @@ pub struct DeskView {
     /// While the box he types in holds `/` and the start of a name: the commands and skills of the agent his
     /// words would go to that he can pick ([`Desk::typing`]).
     pub commands: Option<CommandsView>,
+    /// While the word he is typing starts with `@`: the agents he can pick, to take his words to.
+    pub mentions: Option<MentionsView>,
     /// What he is looking at now.
     pub focus: DeskFocus,
     /// The message he opened the app from a notification for, and where it stands: still being caught up to,
@@ -149,6 +161,12 @@ pub struct DeskView {
     pub opening: Option<DeskOpening>,
     /// The agents he can stop now, in what he is looking at: at work, and run by their computer.
     pub stoppable: Vec<DeskMember>,
+    /// Who is at work now in what he is looking at, each with its team's colour: shown at the foot of the chat,
+    /// where a chat shows who is typing.
+    pub working: Vec<DeskWorker>,
+    /// Words he sent that wait for his files to get to his computer, as the chat shows them: they go when the
+    /// files have.
+    pub after_files: Option<String>,
     /// What a new agent starts on when he is not asked.
     pub new_agent: NewAgentDefaults,
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.
