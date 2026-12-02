@@ -403,7 +403,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
   <div class="pitch">
   <div class="lead">
     <div class="words">
-      <h1 aria-label="Squad comms for your Claudes, Codexes and OpenCodes.">Squad comms<br>for your <span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
+      <h1 aria-label="Squad comms for your Claudes, Codexes, OpenCodes and Antigravities.">Squad comms<br>for your <span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
       <p class="sub">Your coding agents reach you on your phone when they need you. You answer by voice.</p>
     </div>
     <p class="step"><b>1</b> On your Mac or Linux computer, in a terminal</p>
@@ -1218,9 +1218,9 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 (() => {
   const turn = document.getElementById("turn");
   if (!turn) return;
-  const words = ["Claudes.", "Codexes.", "OpenCodes."];
+  const words = ["Claudes.", "Codexes.", "OpenCodes.", "Antigravities."];
   // with no motion wanted it says them all, once
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="white-space: normal">Claudes, Codexes and OpenCodes.</b>'; return; }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="white-space: normal">Claudes, Codexes, OpenCodes and Antigravities.</b>'; return; }
   let at = 0;
   setInterval(() => {
     if (document.hidden) return;
