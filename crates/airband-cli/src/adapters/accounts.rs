@@ -140,17 +140,12 @@ fn which_tool(args: &mut Vec<String>) -> Result<&'static str, String> {
 /// listing and switching go through it, so there is one keeper of the saved logins at a time.
 pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<(), String> {
     let mut args = args.to_vec();
+    // `--json`: the list as data, for a program to read, wherever it comes in the command
+    let json = args.iter().any(|a| a == "--json");
+    args.retain(|a| a != "--json");
     let harness = which_tool(&mut args)?;
     let here = super::TowerHere::here(cfg, Duration::from_secs(60));
-    let show = |a: &Accounts| {
-        for acct in &a.accounts {
-            let limits: Vec<String> = acct.limits.iter().map(|l| format!("{} {:.0}%", l.name, l.used * 100.0)).collect();
-            println!("{:<7}{:<34} {}", if acct.live { "in use" } else { "" }, acct.label, acct.problem.clone().unwrap_or_else(|| limits.join(", ")));
-        }
-        if let Some(note) = &a.note {
-            println!("{note}");
-        }
-    };
+    let show = |a: &Accounts| print!("{}", shown(a, json));
     match args.first().map(String::as_str) {
         None => match by_tower(here.call::<wire::at::Accounts>(None, &wire::AccountsQuery { fresh: true }, None)) {
             ByTower::Said(now) => show(&now?),
@@ -169,14 +164,58 @@ pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<
         Some("save") => println!("Saved {}.", (book(harness)?.save)()?),
         Some("add") => println!("Saved {}. Every account stays signed in; switch with: airband accounts use <account>", (book(harness)?.add)()?),
         Some("forget") => println!("Forgot {}.", (book(harness)?.forget)(args.get(1).ok_or("Which account? airband accounts forget <its email or number>")?)?),
-        Some(other) => return Err(format!("unknown: accounts {other}. Try: airband accounts, accounts save, accounts add, accounts use <account>, accounts forget <account>")),
+        Some(other) => return Err(format!("unknown: accounts {other}. Try: airband accounts [--json], accounts save, accounts add, accounts use <account>, accounts forget <account>")),
     }
     Ok(())
+}
+
+/// The list as he reads it, or with `json` as data: every account with its allowances, each window's share used
+/// and when it starts again. Made from the list itself, which holds who each account is and never a login.
+fn shown(a: &Accounts, json: bool) -> String {
+    if json {
+        return serde_json::to_string_pretty(a).unwrap_or_default() + "\n";
+    }
+    let mut out = String::new();
+    for acct in &a.accounts {
+        let limits: Vec<String> = acct.limits.iter().map(|l| format!("{} {:.0}%", l.name, l.used * 100.0)).collect();
+        out += &format!("{:<7}{:<34} {}\n", if acct.live { "in use" } else { "" }, acct.label, acct.problem.clone().unwrap_or_else(|| limits.join(", ")));
+    }
+    if let Some(note) = &a.note {
+        out += &format!("{note}\n");
+    }
+    out
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_as_data_carries_each_account_and_its_windows() {
+        let a = Accounts {
+            schema: "s".into(),
+            accounts: vec![airband_core::radio::Account {
+                id: "1".into(),
+                harness: "claude-code".into(),
+                label: "a@example.com".into(),
+                identity: Default::default(),
+                live: true,
+                limits: vec![airband_core::radio::Limit { name: "week".into(), used: 0.62, resets_at: Some(1_800_000_000_000) }],
+                problem: None,
+            }],
+            note: None,
+            checked_at: 7,
+        };
+        let v: serde_json::Value = serde_json::from_str(&shown(&a, true)).unwrap();
+        assert_eq!(v["accounts"][0]["label"], "a@example.com");
+        assert_eq!(v["accounts"][0]["live"], true);
+        assert_eq!(v["accounts"][0]["limits"][0], serde_json::json!({ "name": "week", "used": 0.62, "resets_at": 1_800_000_000_000u64 }));
+        assert_eq!(v["checked_at"], 7);
+        // read back as the list it was made from
+        assert_eq!(serde_json::from_value::<Accounts>(v).unwrap(), a);
+        let text = shown(&a, false);
+        assert!(text.contains("in use a@example.com") && text.contains("week 62%"), "{text}");
+    }
 
     /// A tower that takes the connection and never answers.
     fn silent_tower() -> (std::net::TcpListener, u16) {
