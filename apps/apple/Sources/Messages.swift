@@ -356,7 +356,7 @@ struct Unsent: View {
             } else if o.stage == .left {
                 Text("Waiting for your computer.").font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing)
             } else if let trying = o.trying {
-                Text(trying).font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing)
+                Text([o.tryingSince.map { "Trying since \(Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened))." } ?? "Trying.", trying].joined(separator: " ")).font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

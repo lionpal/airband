@@ -593,9 +593,13 @@ pub struct DeskOutgoing {
     /// It did not go because airband could not tell who it was for, or the agent it was for is gone: he picks
     /// who it is for ([`Desk::pick_for`]) rather than trying it again as it was.
     pub pick: bool,
-    /// While it is still being tried and has been for a while: how the tries are going, in sentences ("Trying.
-    /// The relay says your computer is not connected. 3 tries.").
+    /// While it is still being tried and has been for a while: how the last try went, in sentences ("The relay
+    /// says your computer is not connected."). Shown after when it started being tried, [`Self::trying_since`].
     pub trying: Option<String>,
+    /// With `trying`: when it started being tried, in milliseconds since 1970, for the phone to say in its own
+    /// clock ("Trying since 12:17."). How many tries it has been is left out: it waits longer after each, so the
+    /// count says nothing he can use.
+    pub trying_since: Option<u64>,
     /// He said it aloud and its recording is kept: once it has failed, it can be played ([`Desk::take_sound`]).
     pub recording: bool,
 }
@@ -621,7 +625,8 @@ pub(crate) fn still_trying(o: &crate::Outgoing) -> bool {
 impl From<&crate::Outgoing> for DeskOutgoing {
     fn from(o: &crate::Outgoing) -> Self {
         let trying = still_trying(o)
-            .then(|| format!("Trying. {}{}", o.trail.join(" "), if o.tries > 1 { format!(" {} tries.", o.tries) } else { String::new() }));
-        DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, recording: false }
+            .then(|| o.trail.join(" "));
+        let trying_since = trying.is_some().then_some(o.at);
+        DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, trying_since, recording: false }
     }
 }
