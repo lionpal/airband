@@ -9,6 +9,7 @@ struct AgentMenuButton: View {
     @State private var confirming: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
     @State private var ending = false
     @State private var taking: DeskMember?
+    @State private var givenBack: DeskGivenBack?
 
     private var callsign: String { model.member(menu.agent)?.agent.callsign ?? "" }
 
@@ -34,6 +35,8 @@ struct AgentMenuButton: View {
                     }
                 case .takeOver:
                     Button { taking = model.member(menu.agent)?.agent } label: { Label("Take over", systemImage: "arrow.down.to.line") }
+                case .giveBack:
+                    Button { if let agent = model.member(menu.agent)?.agent { model.giveBack(agent) { givenBack = $0 } } } label: { Label("Give back to the terminal", systemImage: "arrow.up.to.line") }
                 case .archive:
                     Button { model.archive(menu.agent, true) } label: { Label("Archive", systemImage: "archivebox") }
                 case .unarchive:
@@ -58,6 +61,12 @@ struct AgentMenuButton: View {
             Button("Cancel", role: .cancel) {}
         }
         .takeOverAlert($taking)
+        .alert("Carry it on in a terminal", isPresented: $givenBack.isSet()) {
+            Button("Copy") { if let given = givenBack { UIPasteboard.general.string = given.command }; givenBack = nil }
+            Button("Done", role: .cancel) { givenBack = nil }
+        } message: {
+            Text(givenBack?.command ?? "")
+        }
     }
 }
 

@@ -28,6 +28,8 @@ pub enum DeskMenuItem {
     Setting { setting: DeskSetting },
     /// Take it over from his terminal (asked first, as everywhere).
     TakeOver,
+    /// Hand a session the tower runs back to a terminal of his own: its computer answers with the command to run.
+    GiveBack,
     /// Put it away: ended first when its computer runs it.
     Archive,
     Unarchive,
@@ -109,6 +111,9 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
     }
     if agent.take_over && online {
         items.push(DeskMenuItem::TakeOver);
+    }
+    if agent.gives_back && online {
+        items.push(DeskMenuItem::GiveBack);
     }
     if online {
         items.push(DeskMenuItem::Archive);
@@ -223,6 +228,14 @@ mod tests {
         // one that cannot be stopped now has no Stop
         let idle = menu(&agent(false), false, None, true);
         assert!(matches!(idle.items.as_slice(), [DeskMenuItem::Archive, DeskMenuItem::End]));
+    }
+
+    #[test]
+    fn one_taken_over_from_a_terminal_can_be_given_back_from_its_menu() {
+        let given = ChatAgent { gives_back: true, ..agent(false) };
+        assert!(matches!(menu(&given, false, None, true).items.as_slice(), [DeskMenuItem::GiveBack, DeskMenuItem::Archive, DeskMenuItem::End]));
+        // not while its computer is offline
+        assert!(!menu(&given, false, None, false).items.contains(&DeskMenuItem::GiveBack));
     }
 
     #[test]
