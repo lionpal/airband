@@ -177,9 +177,32 @@ async fn main() {
             std::process::exit(1)
         }),
     };
-    let app = routes(relay_from_env().await);
+    let relay = relay_from_env().await;
+    let app = routes(relay.clone());
     let host = var("HOST").unwrap_or_else(|| "0.0.0.0".into());
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await.expect("cannot listen");
     println!("airband-relay on port {port}");
-    axum::serve(listener, app).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.ok(); }).await.expect("the relay stopped");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            asked_to_stop().await;
+            relay.close_down();
+        })
+        .await
+        .expect("the relay stopped");
+}
+
+/// Until the relay is asked to stop: SIGTERM, which systemd sends (infra/host/airband-relay.service), or Ctrl-C.
+async fn asked_to_stop() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM can be watched");
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _stopped = tokio::signal::ctrl_c().await;
+    }
 }

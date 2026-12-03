@@ -299,7 +299,9 @@ pub(super) async fn carry(relay: &Arc<Relay>, channel: &str, headers: &HeaderMap
     // this is dropped, it goes, so one the tower never answers cannot fill the channel's share
     let _waiting = Waiting { relay: relay.clone(), channel: channel.to_string(), id };
     match tokio::time::timeout(ANSWER_WAIT, answer).await {
-        Ok(Ok(sealed)) => sealed.into_response(),
+        Ok(Ok(Ok(sealed))) => sealed.into_response(),
+        // the relay is closing down
+        Ok(Ok(Err(why))) => call_refused(why),
         Ok(Err(_)) => call_refused(CallRefused::TowerSilent),
         // the whole wait: whether the tower was there, the channel says. The radio told it is away leaves what
         // he said with the relay
@@ -660,7 +662,7 @@ mod tests {
         (status, serde_json::from_str(&body).unwrap())
     }
     /// A radio's request waiting for its tower, as `carry` leaves it: its radio waits as long as the receiver lives.
-    fn waiting_on(relay: &Arc<Relay>, keys: &Keys, id: &str) -> tokio::sync::oneshot::Receiver<Bytes> {
+    fn waiting_on(relay: &Arc<Relay>, keys: &Keys, id: &str) -> tokio::sync::oneshot::Receiver<Result<Bytes, CallRefused>> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let mut channels = held(&relay.channels);
         let ch = channels.get_mut(&keys.channel).unwrap();

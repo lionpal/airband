@@ -13,7 +13,9 @@ pub(super) const MAX_IN_FLIGHT: usize = 16;
 pub(super) struct Channel {
     pub(super) pull_hash: String,
     pub(super) queue: VecDeque<(String, Bytes)>,
-    pub(super) waiting: HashMap<String, oneshot::Sender<Bytes>>,
+    /// Each radio's call waiting on its tower: answered with the tower's sealed answer, or refused when the
+    /// relay is closing down ([`Channel::close_down`]).
+    pub(super) waiting: HashMap<String, oneshot::Sender<Result<Bytes, CallRefused>>>,
     /// The tower's last pull was answered (it was handed something, or its hold ran out), and no pull has come
     /// since: a tower pulls again as soon as it has its answer, so it is still there. Not so after a pull whose
     /// connection went before it was answered, or once a radio's call waited its whole [`ANSWER_WAIT`] with no
@@ -44,6 +46,8 @@ pub(super) struct Channel {
     pub(super) radio_hash: String,
     /// How many notifications it has sent lately, and since when.
     pub(super) pushed: Option<(Instant, u32)>,
+    /// The relay is closing down: no pull is held open and no call waits from now on.
+    pub(super) closing: bool,
 }
 
 impl Channel {
@@ -52,7 +56,7 @@ impl Channel {
         Channel::from(store::Saved { pull_hash, radio_hash })
     }
     pub(super) fn from(saved: store::Saved) -> Channel {
-        Channel { pull_hash: saved.pull_hash, queue: VecDeque::new(), waiting: HashMap::new(), pulls_again: false, wake: Arc::new(Notify::new()), has_held: true, keeps: 0, holding: None, handed: Vec::new(), pulls: 0, live: None, let_go_for: None, radio_hash: saved.radio_hash, pushed: None }
+        Channel { pull_hash: saved.pull_hash, queue: VecDeque::new(), waiting: HashMap::new(), pulls_again: false, wake: Arc::new(Notify::new()), has_held: true, keeps: 0, holding: None, handed: Vec::new(), pulls: 0, live: None, let_go_for: None, radio_hash: saved.radio_hash, pushed: None, closing: false }
     }
 }
 
@@ -178,7 +182,7 @@ impl Channel {
     /// What pull `me` is to do now: let go, hand over the next radio's request (a radio that gave up leaves its
     /// request behind, which is passed over), look for what was kept while the tower was away, or wait.
     pub(super) fn next_for(&mut self, me: u64) -> Next {
-        if self.pulls != me {
+        if self.pulls != me || self.closing {
             return Next::LetGo;
         }
         while let Some((id, sealed)) = self.queue.pop_front() {
@@ -224,8 +228,8 @@ impl Channel {
     /// A radio's request, `id`, put in line for its tower, whose answer comes on the receiver; with the number of
     /// the pull it was put in line under. Not while the tower is away, nor an `ordered` one while older words are
     /// still being handed over (it is turned back to join the end of that line), nor past [`MAX_IN_FLIGHT`].
-    pub(super) fn call(&mut self, id: &str, sealed: Bytes, ordered: bool) -> Result<(oneshot::Receiver<Bytes>, u64), NotCarried> {
-        if !self.pulling() {
+    pub(super) fn call(&mut self, id: &str, sealed: Bytes, ordered: bool) -> Result<(oneshot::Receiver<Result<Bytes, CallRefused>>, u64), NotCarried> {
+        if !self.pulling() || self.closing {
             return Err(NotCarried::Refused(CallRefused::Away));
         }
         if self.has_held && ordered {
@@ -253,7 +257,24 @@ impl Channel {
     }
     /// The tower's answer to request `id`, handed to its radio. False when nobody is waiting for it any more.
     pub(super) fn answer(&mut self, id: &str, sealed: Bytes) -> bool {
-        self.waiting.remove(id).is_some_and(|radio| radio.send(sealed).is_ok())
+        self.waiting.remove(id).is_some_and(|radio| radio.send(Ok(sealed)).is_ok())
+    }
+    /// The relay is closing down: every pull held open is let go, and every radio's call is answered at once
+    /// rather than cut off. One its tower was not yet handed is told the tower is away, so its radio leaves it to
+    /// be kept ([`CallRefused::Away`]); one handed over is told the tower did not answer
+    /// ([`CallRefused::TowerSilent`]), as its tower may have acted on it. Nothing is held open after.
+    pub(super) fn close_down(&mut self) {
+        self.closing = true;
+        self.pulls += 1;
+        for (id, radio) in self.waiting.drain() {
+            let handed = self.handed.iter().any(|(h, _)| h == &id);
+            // a radio that has hung up is not there to be told
+            let _gone = radio.send(Err(if handed { CallRefused::TowerSilent } else { CallRefused::Away }));
+        }
+        self.queue.clear();
+        self.handed.clear();
+        self.pulls_again = false;
+        self.wake.notify_waiters();
     }
     /// Its radio stopped waiting for request `id`, answered or not: nothing of it stays.
     pub(super) fn forget_call(&mut self, id: &str) {
@@ -332,6 +353,14 @@ impl Relay {
     /// The same relay, knowing these channels as closed, each with its radio's token hash.
     pub(super) fn with_ended(self, ended: HashMap<String, String>) -> Relay {
         Relay { ended: Mutex::new(ended), ..self }
+    }
+
+    /// The relay is asked to stop: every channel closes down ([`Channel::close_down`]), so the requests held
+    /// open are answered now, within the time the system gives it to stop, and none is cut off unanswered.
+    pub(super) fn close_down(&self) {
+        let mut channels = held(&self.channels);
+        channels.values_mut().for_each(Channel::close_down);
+        println!("airband-relay: closing down: {} channels' pulls and calls answered", channels.len());
     }
 
     /// The same relay, with this admin sign-in.
@@ -466,6 +495,26 @@ mod tests {
         assert_eq!(ch.call_unanswered(then), CallRefused::TowerSilent);
         ch.held_out(me);
         assert!(ch.pulls_again);
+    }
+
+    #[test]
+    fn closing_down_lets_every_pull_go_and_answers_every_waiting_call_at_once() {
+        let mut ch = Channel::new("p".into(), "r".into());
+        ch.has_held = false;
+        let me = ch.pull_begins(None, Said::default()).unwrap();
+        let (mut handed, _) = ch.call("r1", Bytes::from_static(b"one"), false).unwrap();
+        assert!(matches!(ch.next_for(me), Next::Request(id, _) if id == "r1"));
+        let (mut queued, _) = ch.call("r2", Bytes::from_static(b"two"), false).unwrap();
+        ch.close_down();
+        // the tower may have acted on the one it was handed; the other its radio leaves to be kept
+        assert_eq!(handed.try_recv(), Ok(Err(CallRefused::TowerSilent)));
+        assert_eq!(queued.try_recv(), Ok(Err(CallRefused::Away)));
+        assert_eq!(ch.next_for(me), Next::LetGo);
+        // and from then on nothing is held open or waits
+        let later = ch.pull_begins(None, Said::default()).unwrap();
+        assert_eq!(ch.next_for(later), Next::LetGo);
+        ch.pulls_again = true;
+        assert!(matches!(ch.call("r3", Bytes::from_static(b"three"), false), Err(NotCarried::Refused(CallRefused::Away))));
     }
 
     #[test]
