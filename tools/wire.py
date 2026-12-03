@@ -2,12 +2,31 @@
 
 Read from core's own constant so the suites never carry a copy of it.
 """
-import hashlib, hmac, os, re, socket, urllib.parse
+import hashlib, hmac, json, os, re, socket, subprocess, sys, urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 with open(os.path.join(ROOT, "crates", "airband-core", "src", "radio.rs")) as f:
     SCHEMA = re.search(r'^pub const SCHEMA: &str = "([^"]+)";$', f.read(), re.M).group(1)
 SCHEMA_HEADER = "x-airband-schema"
+
+
+def require_stand_ins(binary):
+    """Stop the suite unless `binary` was built with the `stand-ins` feature, as it states in `airband version
+    --json`. A build without it ignores every AIRBAND_STAND_IN_* switch and reads his real logins, keychain and
+    network in their place, so a suite that sets one never runs on such a build."""
+    build = ("    CARGO_TARGET_DIR=target/stand-ins cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins\n"
+             "and run the suite with the same CARGO_TARGET_DIR.")
+    if not os.path.isfile(binary):
+        sys.exit(f"{binary} is not built. Build it with the stand-ins:\n{build}")
+    stated = subprocess.run([binary, "version", "--json"], capture_output=True, text=True)
+    try:
+        features = json.loads(stated.stdout)["features"] if stated.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        features = None
+    if not isinstance(features, list):
+        sys.exit(f"{binary} does not say what it was built with (it has no `airband version --json`). Build it again, with the stand-ins:\n{build}")
+    if "stand-ins" not in features:
+        sys.exit(f"{binary} was built without the stand-ins feature, so it would act on his real logins and network. Build it with them:\n{build}")
 
 
 def free_port():

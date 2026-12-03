@@ -42,6 +42,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
 BIN, RELAY = os.path.join(TARGET, "release", "airband"), os.path.join(TARGET, "release", "airband-relay")
+wire.require_stand_ins(BIN)
 RELAY_PORT, TOWER_PORT, CONTROL_PORT, APNS_PORT = wire.free_port(), wire.free_port(), wire.free_port(), wire.free_port()
 APP = "dev.airband.app"
 # how long after he heard an unanswered question it is read again (ten minutes in use)

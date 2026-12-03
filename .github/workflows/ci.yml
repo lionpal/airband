@@ -42,7 +42,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p airband-cli -p airband-relay
+      # with the stand-ins, which these suites set and refuse to run without (tools/wire.py, require_stand_ins)
+      - run: cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins
       - name: What he says while the computer is away is kept by the relay and delivered
         run: python3 tools/e2e-relay.py
       - name: The built tower against the built relay, for the pull itself (two towers, a restart, kept words)

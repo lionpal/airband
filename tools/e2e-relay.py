@@ -2,8 +2,10 @@
 """End to end through a relay: what he says while his computer is away is kept by the relay and reaches the
 tower in order, once each, when it is back; and the relay takes nothing on a channel from anyone but its radio.
 
-    cargo build --release && tools/e2e-relay.py          about a minute and a half, no model calls
-    AIRBAND_E2E_DYNAMO=1 tools/e2e-relay.py              the same, with the relay keeping everything in DynamoDB:
+    CARGO_TARGET_DIR=target/stand-ins cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins && CARGO_TARGET_DIR=target/stand-ins tools/e2e-relay.py
+                                                         about a minute and a half, no model calls
+    AIRBAND_E2E_DYNAMO=1 CARGO_TARGET_DIR=target/stand-ins tools/e2e-relay.py
+                                                         the same, with the relay keeping everything in DynamoDB:
                                                          four throwaway tables, made with the `aws` command as
                                                          it is set up here (AWS_REGION, default us-east-2) and
                                                          deleted at the end
@@ -17,6 +19,7 @@ import wire
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILT = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release")
 BIN, RELAY = os.path.join(BUILT, "airband"), os.path.join(BUILT, "airband-relay")
+wire.require_stand_ins(BIN)
 RELAY_PORT, TOWER_PORT = wire.free_port(), wire.free_port()
 # With AIRBAND_E2E_RELAY (and AIRBAND_E2E_ADMISSION if it asks for a key) the same checks run against a relay
 # that is already up, such as the live one, on a channel of their own that is closed at the end. What the relay
