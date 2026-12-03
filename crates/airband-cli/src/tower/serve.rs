@@ -71,8 +71,12 @@ fn settle_keys() {
             Ok(false) => {}
             Err(e) => log(format!("the keys could not be carried out of the keychain: {e}")),
         }
-    } else if crate::vault::settle() {
-        log("the keys are now in the keychain");
+    } else {
+        match crate::vault::settle() {
+            Ok(true) => log("the keys are now in the keychain"),
+            Ok(false) => {}
+            Err(e) => log(format!("the keys could not be moved into the keychain, so they stay sealed in the file: {e}")),
+        }
     }
 }
 

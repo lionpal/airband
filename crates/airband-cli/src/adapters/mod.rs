@@ -468,7 +468,7 @@ fn look(name: &str, listing: Option<Listing>, tower: &Tower, told: &mut std::col
     let open: Vec<Open> = open.into_iter().filter(|o| !(tower.holds)(&o.agent.id)).collect();
     let listed = (tower.listed)(name);
     for o in &open {
-        let now = serde_json::to_value(&o.agent).unwrap_or_default();
+        let now = serde_json::to_value(&o.agent).expect("an agent writes");
         if (!listed.contains(&o.agent.id) || told.get(&o.agent.id) != Some(&now)) && (tower.found)(o.agent.clone(), o.idle) {
             told.insert(o.agent.id.clone(), now);
         }
@@ -634,8 +634,17 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
         return Ok(());
     }
     let mut input = String::new();
-    std::io::stdin().read_to_string(&mut input).ok();
-    let notification: Value = serde_json::from_str(&input).unwrap_or_default();
+    if let Err(e) = std::io::stdin().read_to_string(&mut input) {
+        eprintln!("airband: what the tool handed the hook could not be read ({e})");
+    }
+    let notification: Value = match input.trim() {
+        // a hook a tool runs with nothing to hand it
+        "" => Value::Null,
+        text => serde_json::from_str(text).unwrap_or_else(|e| {
+            eprintln!("airband: what the tool handed the hook is not JSON ({e}), so it is read as nothing");
+            Value::Null
+        }),
+    };
     // the harness is about to ask for permission at the keyboard: ask him on the radio first
     if let Some(mut request) = adapter.permission.and_then(|p| (p.ask)(&notification)) {
         as_held(&mut request.agent);

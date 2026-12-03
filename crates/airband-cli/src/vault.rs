@@ -443,16 +443,21 @@ fn sealed_and_checked(kept: &Map<String, Value>, read: impl FnOnce() -> Result<M
 }
 
 /// Keys sealed in the file by a run that could not use the keychain are moved into it by one that can: the
-/// tower, at its start. Says so when it moved them.
-pub(crate) fn settle() -> bool {
+/// tower, at its start. True when it moved them, false when there was nothing to move, and why when it could
+/// not: the keys then stay in the file, which is still read.
+pub(crate) fn settle() -> Result<bool, String> {
     #[cfg(target_os = "macos")]
-    if keychain() && file::has()
-        && let Ok(kept) = file::get()
-            && mac::put(&kept).is_ok() && mac::get().is_ok_and(|back| back == kept) {
-                // moved only when the file is gone too: one left would be read again in place of the keychain
-                return file::forget().is_ok();
-            }
-    false
+    if keychain() && file::has() {
+        let kept = file::get()?;
+        mac::put(&kept)?;
+        if !mac::get().is_ok_and(|back| back == kept) {
+            return Err("the keychain did not give back what was put in it".into());
+        }
+        // moved only when the file is gone too: one left would be read again in place of the keychain
+        file::forget()?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

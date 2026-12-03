@@ -57,7 +57,7 @@ pub(crate) fn install() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     service_manager()?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let real = airband_io::files::real_path(&me).unwrap_or_else(|_| me.clone());
+    let real = airband_io::files::real_path(&me).map_err(|e| format!("where airband runs from ({}) could not be followed: {e}", me.display()))?;
     // a package manager's copy is used where it is, so its updates change what the hooks and the tower run
     let packaged = airband_core::catalog::installers().into_iter().find_map(|i| packaged_exe(&i, &real).filter(|lasting| airband_io::files::real_path(lasting).is_ok_and(|to| to == real)).map(|lasting| (i.name, lasting)));
     let exe = match packaged {
@@ -159,6 +159,8 @@ fn start_at_login(start: &Start) -> Result<(), String> {
     airband_io::files::make_folder(plist_path().parent().unwrap()).map_err(|e| e.to_string())?;
     airband_io::files::write_atomic(&plist_path(), plist).map_err(|e| e.to_string())?;
     let uid = unsafe { libc::getuid() };
+    // the one running is stopped first; one not running answers with an error, which is no trouble here, and
+    // launchctl that cannot be run at all is said by the start below
     airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootout", &format!("gui/{uid}/{LABEL}")]).output().ok();
     // stopping the old one takes a moment, and starting before it has gone fails ("Input/output error"): this left
     // the tower down for some minutes once. Try again until it takes.
