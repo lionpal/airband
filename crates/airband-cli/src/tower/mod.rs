@@ -40,9 +40,11 @@
 //! - `saver`: the one writer of the state to the database, off the lock
 //! - `relay_link`: the outbound connection to the relay, one per paired radio
 //! - `push`: waking his phone with a sealed notification when a message deserves it and he is not looking
+//! - `tasks`: everything the tower keeps doing while it runs, each job by name and how often, started and
+//!   stopped in one place
 //! - `accounts`, `local`, `links`, `access`, `loops`, `probe`, `status`: a tool's accounts, a model run on this
-//!   computer, links in messages, the locks on the tower's state, the timers, the commands that try a model, and
-//!   the tower's page about itself
+//!   computer, links in messages, the locks on the tower's state, the jobs that watch agents at work, the
+//!   commands that try a model, and the tower's page about itself
 mod accounts;
 mod aloud;
 mod attachments;
@@ -80,6 +82,7 @@ mod serve;
 mod settings;
 use settings::Settings;
 mod status;
+mod tasks;
 pub(crate) use probe::{progress, triage, try_model};
 pub(crate) use serve::run;
 pub(crate) use status::{STATUS_PATH, Status};
@@ -203,9 +206,13 @@ pub(crate) struct App {
     reached: reached::Reached,
     /// Every pairing being served, by its channel.
     served: relay_link::Served,
-    /// Held when a held agent's holder is started again, so two deliveries to one whose holder has gone never
-    /// start two holders on one session.
-    reviving: tokio::sync::Mutex<()>,
+    /// Held for a held agent while its holder is started again, so two deliveries to one whose holder has gone
+    /// never start two holders on one session. One agent's never waits on another's.
+    reviving: tasks::PerAgent<()>,
+    /// Everything the tower keeps doing while it runs ([`tasks::Tasks`]).
+    tasks: tasks::Tasks,
+    /// The tools' records of the requests for leave still open, looked at by one job ([`permit::look_at_records`]).
+    watching: permit::Watching,
     /// The processes on this computer, as the tower asks after them and starts and ends them.
     procs: Arc<dyn edges::procs::Procs + Send>,
     /// The way his words get to agents in place of the real ones ([`edges::deliver::AgentWays`]), when a test

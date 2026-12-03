@@ -166,7 +166,7 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
     // while the tower was away), and each is finished before the next is begun
     let line = crate::lock::held(&app.said).entry(radio.clone()).or_insert_with(|| {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>();
-        tokio::spawn(async move {
+        app.tasks.now("a radio's words, in order", async move {
             while let Some(next) = rx.recv().await {
                 next.await;
             }

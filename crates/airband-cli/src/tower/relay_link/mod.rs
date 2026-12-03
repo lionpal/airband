@@ -15,7 +15,7 @@ mod links;
 mod pull;
 mod said;
 mod sealed;
-pub(crate) use links::start;
+pub(super) use links::Links;
 pub(crate) use said::{RelaySaid, close_channel};
 pub(crate) use sealed::sealed_router;
 

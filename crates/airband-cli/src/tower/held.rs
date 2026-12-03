@@ -270,7 +270,8 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
     }
     // its holder has gone: carry the session on, then say it. One at a time: another delivery may have
     // started it again while this one waited, and then it is only told
-    let _one = app.reviving.lock().await;
+    let reviving = app.reviving.one_at_a_time(id);
+    let _one = reviving.lock().await;
     if tell_holder(&kept, words()).await.is_ok() {
         return Ok(());
     }
@@ -447,7 +448,8 @@ pub(super) async fn carry_on(app: &Arc<App>) {
     let disk = app.read().disk.clone();
     for k in to_carry_on(kept, &*disk) {
         // one at a time with a delivery that may be starting it too
-        let _one = app.reviving.lock().await;
+        let reviving = app.reviving.one_at_a_time(&k.id);
+        let _one = reviving.lock().await;
         // its holder outlived the last tower, or a delivery started it: it is running, and there is nothing to do
         if status(&k.id).await.is_ok() {
             continue;

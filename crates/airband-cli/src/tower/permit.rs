@@ -157,48 +157,59 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     Ok(PermissionState { id, state: agent::Leave::Pending, message: String::new(), wait_seconds: wait_for(app.cfg().permission_wait, ask.until) })
 }
 
-/// How often a tool's record of a call is looked at while its request is open.
-const RECORD_LOOKED_AT: Duration = Duration::from_secs(1);
+/// The tools' records of the calls the requests still open are for, each with the request's id and its line:
+/// looked at by one job, every [`super::tasks::every::PERMISSION_RECORDS`] ([`look_at_records`]).
+#[derive(Default)]
+pub(super) struct Watching(Mutex<Vec<(String, String, crate::adapters::Watch)>>);
 
 /// Watch the tool's record of the call request `id` (its line `entry`) is for, until the request is over. Settled
 /// at the tool while it is on his phone, it is taken back saying how; settled after it moved to the keyboard
 /// (his time to answer from the phone ran out first), its line says how it ended there. Answered from the phone,
 /// or replaced, or closed any other way, there is nothing more to watch.
-fn watch_settled(app: Arc<App>, id: String, entry: String, mut watch: crate::adapters::Watch) {
+fn watch_settled(app: Arc<App>, id: String, entry: String, watch: crate::adapters::Watch) {
+    crate::lock::held(&app.watching.0).push((id, entry, watch));
+}
+
+/// Whether the request `id` (its line `line`) is still on his phone, and whether there is still anything to watch
+/// its tool's record for: it is on his phone, or it moved to the keyboard and is open there.
+fn still_open(app: &App, request: &str, line: &str) -> (bool, bool) {
+    let inner = app.read();
+    let on_phone = inner.permits.get(request).is_some_and(|p| p.decided.is_none());
+    let at_keyboard = || inner.log.iter().any(|e| e.id == line && e.leave.as_ref().is_some_and(|r| r.ended == Some(RequestEnded::AtKeyboard)));
+    (on_phone, on_phone || at_keyboard())
+}
+
+/// One look at the record of every request still open: each settled at its tool is taken back or closed, each
+/// over is no longer watched. Waits on the disk: run by a job of its own.
+pub(super) fn look_at_records(app: &Arc<App>) {
     use crate::adapters::Settled;
-    let (request, line) = (id.clone(), entry.clone());
-    let open = move |app: &App| {
-        let inner = app.read();
-        let on_phone = inner.permits.get(&request).is_some_and(|p| p.decided.is_none());
-        let at_keyboard = || inner.log.iter().any(|e| e.id == line && e.leave.as_ref().is_some_and(|r| r.ended == Some(RequestEnded::AtKeyboard)));
-        (on_phone, on_phone || at_keyboard())
-    };
-    std::thread::spawn(move || {
-        loop {
-            if !open(&app).1 {
-                return;
-            }
-            let Some(how) = watch() else {
-                std::thread::sleep(RECORD_LOOKED_AT);
-                continue;
-            };
-            let (why, ended) = match how {
-                Settled::There => (airband_core::radio::wire::Withdrawn::SettledThere, RequestEnded::SettledThere),
-                Settled::RefusedByTool => (airband_core::radio::wire::Withdrawn::RefusedByTool, RequestEnded::RefusedByTool),
-            };
-            match open(&app) {
-                (true, _) => withdraw(&app, &id, why),
-                (false, true) => {
-                    let mut inner = app.change();
-                    log(format!("{}: settled at its tool after it moved to the keyboard: {}", short_id(&id), if how == Settled::RefusedByTool { "its tool refused it" } else { "at the keyboard" }));
-                    inner.close_line(&entry, ended);
-                    inner.tell();
-                }
-                (false, false) => {}
-            }
-            return;
+    let watching = std::mem::take(&mut *crate::lock::held(&app.watching.0));
+    let mut still = Vec::new();
+    for (id, entry, mut watch) in watching {
+        if !still_open(app, &id, &entry).1 {
+            continue;
         }
-    });
+        let Some(how) = watch() else {
+            still.push((id, entry, watch));
+            continue;
+        };
+        let (why, ended) = match how {
+            Settled::There => (airband_core::radio::wire::Withdrawn::SettledThere, RequestEnded::SettledThere),
+            Settled::RefusedByTool => (airband_core::radio::wire::Withdrawn::RefusedByTool, RequestEnded::RefusedByTool),
+        };
+        match still_open(app, &id, &entry) {
+            (true, _) => withdraw(app, &id, why),
+            (false, true) => {
+                let mut inner = app.change();
+                log(format!("{}: settled at its tool after it moved to the keyboard: {}", short_id(&id), if how == Settled::RefusedByTool { "its tool refused it" } else { "at the keyboard" }));
+                inner.close_line(&entry, ended);
+                inner.tell();
+            }
+            (false, false) => {}
+        }
+    }
+    // the ones put to him while these were looked at are kept with them
+    crate::lock::held(&app.watching.0).extend(still);
 }
 
 /// How long the harness is to wait on him now: his setting, and never past the tool's own time for it.
@@ -643,7 +654,16 @@ mod tests {
         };
         let line_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
         let short = |line: &str| app.read().log.iter().find(|e| e.id == line).and_then(|e| e.short.clone()).unwrap_or_default();
-        let becomes = |line: &str, want: &str| (0..50).any(|_| short(line) == want || { std::thread::sleep(Duration::from_millis(100)); false });
+        // the job that looks at the records, as it runs every second
+        let becomes = |line: &str, want: &str| {
+            (0..50).any(|_| {
+                super::look_at_records(&app);
+                short(line) == want || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    false
+                }
+            })
+        };
         // refused by the tool while on his phone, the hook that asked long gone
         let first = dir.join("first.jsonl");
         std::fs::write(&first, used("t1")).unwrap();
@@ -661,6 +681,7 @@ mod tests {
         assert_eq!(short(&line), "Wants to run `rm -rf build`. It's asking at the keyboard now.");
         std::fs::write(&second, used("t2") + &blocked("t2")).unwrap();
         assert!(becomes(&line, "Wants to run `rm -rf build`. Its tool refused it."), "{}", short(&line));
+        assert!(crate::lock::held(&app.watching.0).is_empty(), "a request that is over is no longer watched");
         std::fs::remove_dir_all(dir).ok();
     }
 

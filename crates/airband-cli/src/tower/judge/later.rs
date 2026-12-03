@@ -103,7 +103,7 @@ pub(in crate::tower) fn judge_later(app: &Arc<App>, entries: Vec<Entry>) {
         return;
     }
     let app = app.clone();
-    tokio::spawn(async move { judge_marked(&app, entries.into_iter().map(|e| e.id).collect(), JUDGE_AT_ONCE).await });
+    app.clone().tasks.now("messages read", async move { judge_marked(&app, entries.into_iter().map(|e| e.id).collect(), JUDGE_AT_ONCE).await });
 }
 
 #[cfg(test)]

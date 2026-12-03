@@ -296,7 +296,7 @@ pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
         inner.pushed.clear();
     }
     let (app, id) = (app.clone(), id.to_string());
-    tokio::spawn(async move {
+    app.clone().tasks.now("a notification", async move {
         let until = tokio::time::Instant::now() + GRACE;
         let mut changes = app.watch_changes();
         loop {
@@ -365,7 +365,7 @@ pub(super) fn replace(app: &Arc<App>, inner: &Inner, id: &str) {
         w.sending = true;
     }
     let (app, id) = (app.clone(), id.to_string());
-    tokio::spawn(async move {
+    app.clone().tasks.now("a notification sent again", async move {
         again(&app, &id).await;
         settle(&app, &id).await;
     });

@@ -45,11 +45,11 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         // one the tower runs has stopped: what he said to it meanwhile goes to it now
         if app.read().find(id).is_some_and(|s| !s.queue.is_empty()) {
             let (app, id) = (app.clone(), id.clone());
-            tokio::spawn(async move { held::flush(&app, &id).await });
+            app.clone().tasks.now("words kept for a held agent", async move { held::flush(&app, &id).await });
         }
     }
     if let Some(id) = reported.filter(|id| app.read().find(id).is_some_and(|s| place::due(s.reports))) {
-        tokio::spawn(place::look(app.clone(), id));
+        app.tasks.now("where an agent works", place::look(app.clone(), id));
     }
     Ok(())
 }

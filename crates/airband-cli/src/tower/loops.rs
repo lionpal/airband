@@ -7,7 +7,7 @@ use super::*;
 /// cannot say leaves whatever the agent reported itself (an `activity` or a `model` event).
 pub(super) async fn activity_loop(app: Arc<App>) {
     loop {
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(super::tasks::every::ACTIVITY).await;
         // the ones at work, and any whose model is not known yet (one that has been waiting since the tower started)
         let (looked_at, everyone): (Vec<agent::Agent>, Vec<(agent::Agent, u64)>) = {
             let inner = app.read();
@@ -57,7 +57,7 @@ pub(super) async fn progress_loop(app: Arc<App>) {
     // every few minutes and not every time round
     let mut looked: HashMap<String, u64> = HashMap::new();
     loop {
-        tokio::time::sleep(Duration::from_secs(60)).await;
+        tokio::time::sleep(super::tasks::every::PROGRESS).await;
         let due: Vec<(agent::Agent, u64)> = {
             let inner = app.read();
             let live: HashSet<&str> = inner.sessions.iter().map(|s| s.agent.id.as_str()).collect();
