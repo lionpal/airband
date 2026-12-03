@@ -349,9 +349,10 @@ extension RadioModel {
     @MainActor func follow(_ tap: MicTap) {
         switch tap {
         case .opened:
-            // capturing at once, on its own queue: the screen does not wait for it
+            // capturing at once, on its own queue: the screen does not wait for it. With the app in front of him
+            // the phone is in his hand, and its own microphone is the one used
             hearing = ""
-            voice.openMic()
+            voice.openMic(onScreen: UIApplication.shared.applicationState == .active)
             stopReading()
         case .closed:
             voice.closeMic()

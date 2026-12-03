@@ -373,6 +373,19 @@ impl Radio {
     pub(crate) fn unsent_one(&self, id: &str) -> Option<Outgoing> {
         self.store.saved.lock().unwrap().outbox.iter().find(|o| o.id == id).cloned()
     }
+    /// He took back words of his that have not reached his computer or the relay yet: they leave the outbox
+    /// and are never tried. Whether any were here.
+    pub(crate) fn withdraw(&self, id: &str) -> bool {
+        let (gone, waiting) = self.store.change(|s| {
+            let before = s.outbox.len();
+            s.outbox.retain(|o| !(o.id == id && o.stage == crate::Stage::Trying));
+            (s.outbox.len() != before, s.outbox.clone())
+        });
+        if gone {
+            self.host.outbox(waiting, Some(String::new()));
+        }
+        gone
+    }
     /// Let go of something that was not sent. Returns it, if it was there, so its words can be put back for
     /// him to change.
     pub(crate) fn discard(&self, id: &str) -> Option<Outgoing> {

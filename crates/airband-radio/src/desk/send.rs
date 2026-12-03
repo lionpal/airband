@@ -336,8 +336,11 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
             return unsent();
         };
         // the agent he is looking at, by id: the tower reads nothing to find who it is for
+        // It goes to him even when this computer's list does not have him as it goes (it is still being had again
+        // after the app was away): who it is for is where he was when he said it, and his computer says if that
+        // agent cannot have it, never guesses another.
         let to: Vec<String> = match (&agent, aimed) {
-            (Some(id), true) => computer.agents.iter().find(|a| a.id == *id).map(|a| a.id.clone()).into_iter().collect(),
+            (Some(id), true) => vec![id.clone()],
             _ => Vec::new(),
         };
         // the room's team on that computer, by its id

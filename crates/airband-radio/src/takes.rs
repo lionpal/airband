@@ -308,8 +308,11 @@ impl Takes {
     }
     /// The same, for the take `id`, with whether he was heard speaking in it and how much sound it has.
     fn ended_as(&self, id: &str, spoke: bool, bytes: u64, got: crate::ears::Got) -> Listened {
+        // read and moved on under one lock, so a cancel lands wholly before or wholly after ([`Takes::let_go_of`])
+        let mut let_go = self.let_go.lock().unwrap_or_else(|e| e.into_inner());
         // he let it go while he was saying it: nothing he meant to send
-        if self.let_go.lock().unwrap_or_else(|e| e.into_inner()).remove(id) {
+        if let_go.remove(id) {
+            drop(let_go);
             self.delete(id);
             return Listened::Nothing;
         }
@@ -412,12 +415,37 @@ impl Takes {
             seen = moved.wait_timeout(seen, end.saturating_duration_since(now).min(std::time::Duration::from_millis(250))).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
-    /// He let go of what he is saying now, whoever opened the microphone for it (he did, or a call did for his
-    /// reply): when it closes, nothing is sent and its sound is deleted. What was already said and is being
-    /// heard or sent is not his to take back here.
+    /// He let go of what he is saying now, when a call opened the microphone for his reply: when it closes,
+    /// nothing is sent and its sound is deleted. What was already said and is being heard or sent is not his
+    /// to take back here.
     pub(crate) fn let_go_of_recording(&self) {
         let recording: Vec<String> = self.all().into_iter().filter(|t| t.stage == Stage::Recording).map(|t| t.id).collect();
         self.let_go.lock().unwrap_or_else(|e| e.into_inner()).extend(recording);
+    }
+    /// He let go of the take `id`, whatever it has got to short of his computer having it. Still being
+    /// recorded or heard: when the listening ends nothing comes of it and its sound is deleted. Heard already:
+    /// its record and sound are deleted now, and true is returned, so that whoever holds its words to send
+    /// takes them back.
+    pub(crate) fn let_go_of(&self, id: &str) -> bool {
+        {
+            // under the mark's lock: the end of the listening ([`Takes::ended_as`]) reads the mark and moves the
+            // take on under it, so the take is either marked before it is heard or seen here as heard
+            let mut let_go = self.let_go.lock().unwrap_or_else(|e| e.into_inner());
+            match self.get(id).map(|t| t.stage) {
+                None => return false,
+                Some(Stage::Recording) => {
+                    let_go.insert(id.to_string());
+                    return false;
+                }
+                Some(_) => {}
+            }
+        }
+        self.delete(id);
+        true
+    }
+    /// Is there still a take `id`? Once he let it go, or his computer took it, there is not.
+    pub(crate) fn has(&self, id: &str) -> bool {
+        self.get(id).is_some()
     }
     /// He let it go.
     pub(crate) fn discard(&self, id: &str) {

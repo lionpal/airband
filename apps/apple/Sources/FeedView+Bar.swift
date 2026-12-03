@@ -229,11 +229,12 @@ extension FeedView {
     private var buttonRow: some View {
         HStack {
             // +: attach a photo or a video, or send one of the things he says all the time
-            // while he is talking it is the way out: a cross that closes the microphone and sends nothing
+            // while he is talking, and until his words are on their way, it is the way out: a cross that closes
+            // the microphone and sends nothing
             Button {
-                if model.listening { model.cancelTalk() } else { withAnimation(.snappy(duration: 0.2)) { showQuick.toggle() } }
-            } label: { PlusButtonLabel(open: showQuick || model.listening) }
-                .buttonStyle(.plain).accessibilityLabel(model.listening ? "Cancel" : "Attach, or quick messages").accessibilityAddTraits(showQuick ? .isSelected : [])
+                if model.talkCancellable { model.cancelTalk() } else { withAnimation(.snappy(duration: 0.2)) { showQuick.toggle() } }
+            } label: { PlusButtonLabel(open: showQuick || model.talkCancellable) }
+                .buttonStyle(.plain).accessibilityLabel(model.talkCancellable ? "Cancel" : "Attach, or quick messages").accessibilityAddTraits(showQuick ? .isSelected : [])
                 // something copied and not yet pasted: a small paste button over its corner
                 .overlay(alignment: .topTrailing) {
                     if model.view.composer.paste, !model.listening {

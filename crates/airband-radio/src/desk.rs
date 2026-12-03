@@ -257,6 +257,11 @@ pub(crate) struct State {
     mic: Mic,
     /// The number of his last turn at the microphone.
     turns: u64,
+    /// His last turn at the microphone and the take it is written to, once there is one: what his cancel lets
+    /// go of ([`Desk::cancel_talk`]).
+    turn_take: Option<(u64, String)>,
+    /// A turn he cancelled before its take was made: let go of as soon as it is ([`Desk::talk`]).
+    cancelled_turn: Option<u64>,
     /// What the radio shown last said is that it is listening.
     listening: bool,
     /// How many whole seconds of what he is saying have not reached the live listening service yet, while it is
