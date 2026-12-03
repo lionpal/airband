@@ -15,13 +15,26 @@
 // Microphone settings, as learned on real phones:
 // voice processing on the input gives echo cancellation and noise suppression, and is only held while listening,
 // because it makes everything played sound quiet.
+// The microphone used is the one nearest his mouth for how he is talking. He pressed the button with the app in
+// front of him: the phone's own microphone, at its full rate, with any Bluetooth headphones left playing as they
+// were (A2DP). Bluetooth's call microphone (HFP) is narrowband, 8 or 16 kHz, and switching AirPods to it takes a
+// second or more, which is the start of what he says; nothing is playing while he talks there, so there is no
+// echo to cancel and voice processing is left off, which also saves the moment it takes to turn on. Hands free
+// (the screen off, a call listening for his reply) the headphones' microphone is used, with voice processing,
+// since the phone may be in a pocket and an agent may be speaking. In the car, the car's.
+// Capture starts before the "your turn" tone: the tone sounds once the first sound has been caught, so nothing he
+// says from the moment he pressed is lost to the session, the route or the engine getting ready.
 import AVFoundation
+import os
 
 final class Voice: NSObject, @unchecked Sendable {
     private let session = AVAudioSession.sharedInstance()
     private var keepAlive: AVAudioPlayer?
     private var tone: AVAudioPlayer?
-    private enum Mode { case idle, speaking, listening }
+    private enum Mode { case idle, speaking, listening(handsFree: Bool) }
+    /// How long the microphone takes to open, from his press to the first sound caught: debug level, never
+    /// what he said.
+    private let micLog = Logger(subsystem: "dev.airband", category: "mic")
     /// The conversation is on a car's screen. Apple asks that the audio be held there only while voice is in
     /// use, and held one way: play and record, the default mode, mixing with nothing. So it is taken when an
     /// agent speaks or he does, which mutes the car's own music, and given back as soon as that is over, which
@@ -102,8 +115,12 @@ final class Voice: NSObject, @unchecked Sendable {
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             case .speaking:
                 try session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
-            case .listening:
+            case .listening(handsFree: true):
                 try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.duckOthers, .allowBluetoothHFP, .defaultToSpeaker])
+            case .listening(handsFree: false):
+                // with no Bluetooth microphone allowed, the input is the phone's own (or a wired headset's), and
+                // headphones keep playing over A2DP. Not `.voiceChat`, which turns the Bluetooth call microphone on
+                try session.setCategory(.playAndRecord, mode: .default, options: [.duckOthers, .allowBluetoothA2DP, .defaultToSpeaker])
             }
             try session.setActive(true)
         } catch {
@@ -313,13 +330,16 @@ final class Voice: NSObject, @unchecked Sendable {
     /// audio at once and writes it to the phone as it reads it, whenever the listening is ready for it; nothing
     /// he says meanwhile is lost. When it has come already, it is capturing: that capture is his, and is left
     /// as it is.
-    func openMic() {
+    /// `onScreen`: he pressed the button with the app in front of him, so the phone is in his hand and its own
+    /// microphone is used; otherwise he is hands free and his headphones' is.
+    func openMic(onScreen: Bool) {
+        let pressed = DispatchTime.now()
         recLock.lock(); opening = true; recLock.unlock()
         audio.async {
             self.recLock.lock()
             let capturing = self.recording
             self.recLock.unlock()
-            let started = capturing ? false : self.start()
+            let started = capturing ? false : self.start(handsFree: !onScreen, pressed: pressed)
             self.recLock.lock(); self.held = started; self.opening = false; self.recLock.unlock()
         }
     }
@@ -350,18 +370,24 @@ final class Voice: NSObject, @unchecked Sendable {
             let mine = held
             held = false
             recLock.unlock()
-            return mine ? true : start()
+            // not opened by his press: a call listening for his reply, hands free
+            return mine ? true : start(handsFree: true, pressed: DispatchTime.now())
         }
     }
 
-    private func start() -> Bool {
+    /// Milliseconds since `t`.
+    private static func ms(since t: DispatchTime) -> UInt64 { (DispatchTime.now().uptimeNanoseconds - t.uptimeNanoseconds) / 1_000_000 }
+
+    private func start(handsFree: Bool, pressed: DispatchTime) -> Bool {
         halt()
         recLock.lock(); captured.removeAll(); recLock.unlock()
-        set(.listening)
-        beep(880) // "your turn"
+        set(.listening(handsFree: handsFree))
         let input = recEngine.inputNode
-        // echo cancellation and noise suppression; without it a car's cabin and the phone's own speaker get in
-        if !car { try? input.setVoiceProcessingEnabled(true) }
+        micLog.debug("session ready \(Voice.ms(since: pressed), privacy: .public) ms after the press, input \(self.session.currentRoute.inputs.first?.portType.rawValue ?? "none", privacy: .public)")
+        // echo cancellation and noise suppression, hands free: without it a car's cabin and the phone's own
+        // speaker get in. Left off with the phone in his hand (see the top of this file); the car does its own
+        let processed = handsFree && !car
+        if input.isVoiceProcessingEnabled != processed { try? input.setVoiceProcessingEnabled(processed) }
         let from = input.outputFormat(forBus: 0)
         guard from.sampleRate > 0, from.channelCount > 0,
               let to = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Voice.micRate, channels: 1, interleaved: true) else {
@@ -376,9 +402,16 @@ final class Voice: NSObject, @unchecked Sendable {
         // change of route, does a moment later on a real phone.
         input.removeTap(onBus: 0)
         var converter: AVAudioConverter?
+        var first = true
         input.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
             guard let self else { return }
             let from = buffer.format
+            if first {
+                first = false
+                self.micLog.debug("first sound \(Voice.ms(since: pressed), privacy: .public) ms after the press, at \(from.sampleRate, privacy: .public) Hz")
+                // "your turn", once it is really listening; what he said before it is already caught
+                self.audio.async { if self.isRecording { self.beep(880) } }
+            }
             guard from.sampleRate > 0, from.channelCount > 0 else { return }
             if converter?.inputFormat != from { converter = AVAudioConverter(from: from, to: to) }
             guard let converter else { return }
@@ -402,7 +435,7 @@ final class Voice: NSObject, @unchecked Sendable {
         }
         recEngine.prepare()
         do { try recEngine.start() } catch {
-            NSLog("airband: microphone did not start: \(error.localizedDescription)")
+            NSLog("airband: microphone did not start\(processed ? " with voice processing" : ""): \(error.localizedDescription)")
             input.removeTap(onBus: 0)
             recEngine.stop()
             try? input.setVoiceProcessingEnabled(false)
@@ -410,6 +443,7 @@ final class Voice: NSObject, @unchecked Sendable {
             set(.idle)
             return false
         }
+        micLog.debug("microphone running \(Voice.ms(since: pressed), privacy: .public) ms after the press")
         return true
     }
 
