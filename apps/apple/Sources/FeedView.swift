@@ -96,7 +96,8 @@ struct FeedView: View {
             } else {
                 // above the feed, so what a team is doing can hang down over the top of it
                 if model.view.rooms.count > 1 || model.only != nil || model.room != nil { teams.zIndex(1) }
-                if model.view.feed.isEmpty {
+                // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
+                if model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty {
                     VStack(spacing: 0) {
                         blank
                         foot
