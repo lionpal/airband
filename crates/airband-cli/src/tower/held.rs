@@ -434,6 +434,22 @@ pub(super) async fn end(app: &Arc<App>, id: &str) -> bool {
     was || inner.held.len() != before
 }
 
+/// He ended an agent: one the tower runs is ended by its holder; a session of a tool's own is put away by that
+/// tool, and the tower then sees it is no longer open. Err is what he is told.
+pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
+    let reached = app.read().find(id).map(|s| s.agent.deliver.clone());
+    match reached {
+        None => Err(Say::NotRunning.said()),
+        Some(Some(Deliver::Held)) if end(app, id).await => Ok(()),
+        Some(Some(Deliver::Held)) => Err("It had already ended.".into()),
+        Some(Some(Deliver::Harness { name, session })) => match tokio::task::spawn_blocking(move || crate::adapters::put_away(&name, &session)).await {
+            Ok(result) => result,
+            Err(_) => Err("That could not be done.".into()),
+        },
+        Some(_) => Err("Only an agent airband runs can be ended from here.".into()),
+    }
+}
+
 /// An agent has signed off: if the tower held it, it holds it no more.
 pub(super) fn forget(inner: &mut Inner, id: &str) {
     inner.held.retain(|k| k.id != id);

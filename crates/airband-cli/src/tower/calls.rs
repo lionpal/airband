@@ -1,4 +1,5 @@
-//! Each radio's place in a call, and what came of what he said from it.
+//! Each radio's place in a call, the steps of one (the next line, heard, not heard, ready for more), and what
+//! came of what he said from it.
 use super::*;
 
 /// Words he said that the tower could not place, with their files, held until he says who they are for.
@@ -214,6 +215,108 @@ impl Inner {
     }
 }
 
+// What a radio on a call does, step by step: asks for the next line, reads it out or cannot, and is ready for
+// another.
+
+/// The next transmission for this radio, held open up to [`HOLD`]: none (`null`) when nothing came.
+pub(super) async fn next_line(app: &Arc<App>, radio: &str, q: airband_core::radio::wire::NextQuery) -> Option<Transmission> {
+    {
+        let mut inner = app.change();
+        // He has just turned reading aloud on, and the radio says so (`joined`). What was said long before is
+        // in the chat for him to read: it is not read out now, hours late. A radio that only went quiet for a
+        // while and is back says no such thing, and nothing is taken from the queue for it.
+        if q.joined {
+            inner.leave_old_news();
+            inner.call(radio).began = now_ms();
+        }
+        // The radio says which transmission it last got (`have`). If the tower gave it another since and has
+        // heard nothing about it, the answer that carried it was lost on the way: it is given again now, not
+        // after two minutes of silence.
+        let call = inner.call(radio);
+        if let (Some(have), Some(lost)) = (q.have.as_ref(), call.handed.clone())
+            && *have != lost.id && call.outbox.is_none() && !call.ready {
+                log(format!("{} never got line {} it was handed; handing it over again", radio_tag(radio), lost.id));
+                call.outbox = Some(lost);
+            }
+    }
+    // watched from before the pump is woken, so what it hands this radio is never missed
+    let mut changes = app.watch_changes();
+    app.kick.notify_one();
+    // tokio's clock, so the hold can be run with time paused
+    let until = tokio::time::Instant::now() + HOLD;
+    loop {
+        if app.read().calls.get(radio).is_some_and(|c| c.outbox.is_some()) {
+            let mut inner = app.change();
+            let call = inner.call(radio);
+            if let Some(t) = call.outbox.take() {
+                call.handed = Some(t.clone());
+                return Some(t);
+            }
+        }
+        // woken when the state changes, and only then looked at again
+        if tokio::time::timeout_at(until, changes.changed()).await.is_err() {
+            return None;
+        }
+    }
+}
+
+/// A radio was handed something to read out and no sound came of it. It goes back in the queue, the reason is
+/// written down, and that radio is handed nothing more for a minute.
+pub(super) fn not_heard(app: &App, radio: &str, u: airband_core::radio::Unheard) {
+    let mut inner = app.change();
+    let id = u.id.as_str();
+    // a speech service's words for why can echo what it was given: the log has their length only. The line is
+    // named by its id, never by who said it
+    log(format!("{} could not read line {id} aloud ({} characters said why); it stays queued, and nothing more goes to that radio for a minute", radio_tag(radio), u.why.chars().count()));
+    if inner.log.iter().any(|e| e.id == id && matches!(&e.aloud, Aloud::Handed { radio: r, .. } if r == radio)) {
+        inner.set_aloud(id, Aloud::Waiting);
+    }
+    let call = inner.call(radio);
+    call.quiet_until = Some(Instant::now() + Duration::from_secs(60));
+    call.ready = true;
+    call.outbox = None;
+    call.handed = None;
+}
+
+/// A radio read the line `id` out to the end: it is heard, he was told it now (an unanswered question comes
+/// round again later, not at once), and the agent that said it is the one he is in touch with.
+pub(super) fn read_out(app: &App, radio: &str, id: &str) {
+    let mut inner = app.change();
+    // remember when he was last told, so an unanswered question comes round again later and not at once
+    let times = inner.offered.get(id).map(|(n, _)| *n).unwrap_or(0);
+    inner.offered.insert(id.to_string(), (times + 1, Instant::now()));
+    let call = inner.call(radio);
+    if call.handed.as_ref().is_some_and(|t| t.id == id) {
+        call.handed = None;
+    }
+    // a reminder of a question he has heard before is not in the queue; what was is now heard
+    if let Some(said_by) = inner.log.iter().find(|e| e.id == id && e.aloud.unheard()).map(|e| e.agent.clone()) {
+        inner.set_aloud(id, Aloud::Heard { radio: radio.to_string(), at: now_ms() });
+        // a line no agent said (airband's own note) has no agent to put him in touch with
+        if let Some(agent_id) = said_by
+            && let Some(s) = inner.session(&agent_id)
+        {
+            s.last_heard = Some(id.to_string());
+            inner.call(radio).focus = Some(agent_id);
+        }
+    }
+}
+
+/// A radio is ready for the next line. How many are waiting to be read out comes back.
+pub(super) fn ready_for_more(app: &App, radio: &str) -> usize {
+    let waiting = {
+        let mut inner = app.change();
+        let call = inner.call(radio);
+        call.ready = true;
+        // ready for the next with no word about the last (he turned reading off part way, or its own voice
+        // failed): the last is still to be heard
+        inner.give_back(radio);
+        inner.unheard().count()
+    };
+    app.kick.notify_one();
+    waiting
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,5 +346,30 @@ mod tests {
         call.ask(Asked { question: QuestionId::new("a2"), words: "hold on".into(), files: String::new() });
         assert_eq!(call.asked_for(Some("a1")).unwrap().words, "ship it");
         assert!(call.asked_for(None).is_none(), "words that answer no question take nothing");
+    }
+
+    /// A line a radio could not read out goes back to wait its turn, that radio is handed nothing for a while,
+    /// and a line no radio has is not touched; one read out is heard, by that radio.
+    #[tokio::test]
+    async fn a_line_not_heard_waits_again_and_one_read_out_is_heard() {
+        let app = super::super::http::tests::app("call-steps");
+        {
+            let mut inner = app.change();
+            inner.log.push(Entry { id: "l1".into(), full: "The deploy is done.".into(), ..Entry::default() });
+            inner.log.push(Entry { id: "l2".into(), full: "The tests pass.".into(), ..Entry::default() });
+            inner.set_aloud("l1", Aloud::Handed { radio: "phone".into(), at: 1 });
+            inner.set_aloud("l2", Aloud::Waiting);
+        }
+        not_heard(&app, "other", airband_core::radio::Unheard { id: "l1".into(), why: "no voice".into() });
+        assert!(matches!(app.read().log[0].aloud, Aloud::Handed { .. }), "another radio cannot put back what this one has");
+        not_heard(&app, "phone", airband_core::radio::Unheard { id: "l1".into(), why: "no voice".into() });
+        let inner = app.read();
+        assert!(matches!(inner.log[0].aloud, Aloud::Waiting));
+        let call = inner.calls.get("phone").unwrap();
+        assert!(call.quiet_until.is_some() && call.ready && call.outbox.is_none());
+        drop(inner);
+        read_out(&app, "phone", "l2");
+        assert!(matches!(&app.read().log[1].aloud, Aloud::Heard { radio, .. } if radio == "phone"));
+        assert_eq!(ready_for_more(&app, "phone"), 1, "one still waits to be read out");
     }
 }

@@ -508,28 +508,6 @@ fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, 
     reply
 }
 
-/// What he is told of words the tower had handed over part way when it stopped (`store::Handed`): the agents
-/// they reached, and each they were for and did not reach, with why: tried and failed, or not known to have
-/// them (the tower stopped before it handed them over, or before it heard how that went). Nothing is handed
-/// over again; the radio keeps his words for the ones they did not reach. Each agent goes by what it is called
-/// now, or, once gone, by what it was called then.
-pub(in crate::tower) fn after_stopping(app: &App, handed: &store::Handed) -> Reply {
-    let inner = app.read();
-    let name = |id: &str, was: &str| inner.find(id).map(|s| inner.called(s).said).unwrap_or_else(|| was.to_string());
-    let reached: Vec<&str> = handed.reached.iter().filter_map(|(id, _)| id.as_deref()).collect();
-    let sent: Vec<String> = handed.reached.iter().map(|(id, was)| id.as_deref().map_or_else(|| was.clone(), |id| name(id, was))).collect();
-    let missed: Vec<(Missed, String)> = handed
-        .intended
-        .iter()
-        .flatten()
-        .filter(|(id, _)| !reached.contains(&id.as_str()))
-        .map(|(id, was)| (Missed { agent: id.clone(), why: if handed.failed.contains(id) { NotReachable::Failed } else { NotReachable::Untold } }, name(id, was)))
-        .collect();
-    let failed: Vec<String> = missed.iter().map(|(_, n)| n.clone()).collect();
-    let undelivered = (!missed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: missed.into_iter().map(|(m, _)| m).collect() }));
-    Reply { done: undelivered.is_none(), undelivered, ..say(Say::SentTo { sent: &sent, failed: &failed }.said()) }
-}
-
 /// Agents his words did not reach, for the log: each by the start of its id, with why by kind.
 fn missed_of(failed: &[(Session, NotReachable)]) -> String {
     list(&failed.iter().map(|(s, why)| format!("{} ({why:?})", short_id(&s.agent.id))).collect::<Vec<_>>())

@@ -18,21 +18,10 @@ pub(super) async fn stop_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::S
     done()
 }
 
-/// He ended an agent the tower runs.
+/// He ended an agent ([`held::end_agent`]).
 pub(super) async fn end_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::End>) -> Answer<at::End> {
-    let reached = app.read().find(&to.agent).map(|s| s.agent.deliver.clone());
-    match reached {
-        None => Err(no(Say::NotRunning.said())),
-        Some(Some(Deliver::Held)) if held::end(&app, &to.agent).await => done(),
-        Some(Some(Deliver::Held)) => Err(no("It had already ended.")),
-        // a session of a tool's own is put away by that tool; the tower then sees it is no longer open
-        Some(Some(Deliver::Harness { name, session })) => match tokio::task::spawn_blocking(move || crate::adapters::put_away(&name, &session)).await {
-            Ok(Ok(())) => done(),
-            Ok(Err(why)) => Err(no(why)),
-            Err(_) => Err(no("That could not be done.")),
-        },
-        Some(_) => Err(no("Only an agent airband runs can be ended from here.")),
-    }
+    held::end_agent(&app, &to.agent).await.map_err(no)?;
+    done()
 }
 
 /// A radio says which names his other computers use.
@@ -47,13 +36,9 @@ pub(super) async fn taken(State(app): State<Arc<App>>, Sent(t): Sent<at::Taken>)
 /// He let a question go without answering it.
 pub(super) async fn dismiss(State(app): State<Arc<App>>, Sent(to): Sent<at::Dismiss>) -> Answer<at::Dismiss> {
     let mut inner = app.change();
-    let Some(e) = inner.log.iter_mut().find(|e| e.id == to.message) else { return Err(no("That message is gone.")) };
-    e.held = Some(Held::Dismissed);
-    // it is not read out either
-    if e.aloud.unheard() {
-        inner.set_aloud(&to.message, Aloud::dropped(Dropped::Dismissed));
+    if !inner.dismiss(&to.message) {
+        return Err(no("That message is gone."));
     }
-    inner.touch(&to.message);
     inner.tell();
     done()
 }

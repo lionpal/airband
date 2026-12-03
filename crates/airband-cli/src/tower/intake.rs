@@ -88,6 +88,41 @@ impl Taken {
     }
 }
 
+/// Why an event a tool sent was not taken.
+#[derive(Debug)]
+pub(super) enum Unrecorded {
+    /// It could not be written down, so it is not acted on: its tool keeps it and sends it again.
+    NotWritten,
+    /// It is written down, and it is not an `airband.agent/1` event this build can read: why, as the reader
+    /// said.
+    NotAnEvent(String),
+    /// It is written down and read, and could not be taken.
+    Refused(Refused),
+}
+
+/// An agent's event, as its tool sent it. It is written down exactly as it arrived before anything is made of
+/// it, so an event this build cannot read is still on record for one that can; then it is read and taken. An
+/// event its tool's own hook reported says this session's hooks report.
+pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded> {
+    let written = {
+        let raw = raw.clone();
+        app.db(move |store| store.event(&raw)).await
+    };
+    written.map_err(|_| Unrecorded::NotWritten)?;
+    let ev: AgentEvent = serde_json::from_value(raw).map_err(|e| Unrecorded::NotAnEvent(e.to_string()))?;
+    let from = ev.agent.id.clone();
+    let by_hook = ev.via == Some(airband_core::agent::Via::Hook);
+    // an event with a picture is slow to take in (the picture is shrunk); the other requests must not wait behind it
+    tokio::task::block_in_place(|| take(app, ev)).map_err(Unrecorded::Refused)?;
+    if by_hook
+        && app.read().find(&from).is_some_and(|s| !s.hooked)
+        && let Some(s) = app.change().session(&from)
+    {
+        s.hooked = true;
+    }
+    Ok(())
+}
+
 /// The same for an event a watcher inside the tower saw: written down first, as one that came over HTTP is, and
 /// not acted on when it cannot be.
 pub(super) fn record_and_take(app: &Arc<App>, ev: AgentEvent) -> Result<(), crate::adapters::Untaken> {
