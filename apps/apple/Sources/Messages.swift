@@ -124,7 +124,9 @@ struct Question: View {
     @State private var tall = false
     @State private var opened = false
     private let leaveCap: CGFloat = 200
-    private var capped: Bool { m.permission && tall && !opened }
+    private var capped: Bool { m.permission && m.open && tall && !opened }
+    /// A request for leave already answered is worth a glance, no more: three lines, and a tap shows it all.
+    private var settled: Bool { m.permission && !m.open }
 
     /// The words' size: an open question stands out, one answered sits back.
     private var size: CGFloat { m.open ? 18 : 16 }
@@ -144,7 +146,7 @@ struct Question: View {
             Speaker(m: m)
             Button {
                 // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
-                if m.permission && tall { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
+                if m.permission && m.open && tall { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
                 else if m.open { model.pick(picked ? nil : m.id) } else { showContext = true }
             } label: {
                 Text(text)
@@ -152,6 +154,7 @@ struct Question: View {
                     .foregroundStyle(m.open ? Palette.ink : Palette.soft)
                     .lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, m.open ? 72 : 0)
+                    .lineLimit(settled ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: Bool.self) { $0.size.height > leaveCap + 40 } action: { tall = $0 }
                     .frame(maxHeight: capped ? leaveCap : nil, alignment: .top)
@@ -165,9 +168,9 @@ struct Question: View {
                     .rewritten(m.text)
             }
             .buttonStyle(.plain)
-            .accessibilityHint(m.permission && tall ? (opened ? "Show less" : "Show the whole command") : m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
+            .accessibilityHint(m.permission && m.open && tall ? (opened ? "Show less" : "Show the whole command") : m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
             .accessibilityAddTraits(picked ? .isSelected : [])
-            if m.permission && tall {
+            if m.permission && m.open && tall {
                 Button { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } } label: {
                     Label(opened ? "Show less" : "Show all", systemImage: opened ? "chevron.up" : "chevron.down")
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft).frame(minHeight: 32)
