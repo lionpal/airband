@@ -13,12 +13,14 @@ cancel, asked = threading.Event(), {}
 # what a session can be set to, as a real agent lists it: which efforts there are turns on the model, and a
 # session carried on opens as a new one does
 EFFORTS = {"stand-in-1": ["low", "mid", "max"], "stand-in-2": ["low", "mid"]}
-now = {"model": "stand-in-1", "effort": "low"}
+# its modes: "locked" is listed, and refused when it is asked for, as a real one refuses what it cannot do now
+MODES = ["build", "plan", "locked"]
+now = {"model": "stand-in-1", "effort": "low", "mode": "build"}
 def settings():
     pick = lambda values: [{"value": v, "name": v.replace("stand-in-", "Stand ").capitalize()} for v in values]
     return [{"id": "which", "name": "Model", "category": "model", "type": "select", "currentValue": now["model"], "options": [{"group": "all", "name": "All", "options": pick(EFFORTS)}]},
             {"id": "how-hard", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": now["effort"], "options": pick(EFFORTS[now["model"]])},
-            {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "build", "options": [{"value": "build", "name": "Build"}]}]
+            {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": now["mode"], "options": [{"value": m, "name": m.capitalize()} for m in MODES]}]
 def turn(mid, sid, text):
     if text.startswith("say "): chunk(sid, text[4:])
     elif text == "fail": return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "the model refused the request"}})
@@ -43,13 +45,19 @@ for line in sys.stdin:
     elif method == "session/load":
         note("load", p["sessionId"]); out({"jsonrpc": "2.0", "id": mid, "result": {"configOptions": settings()}})
     elif method == "session/set_config_option":
-        kind = {"which": "model", "how-hard": "effort"}.get(p["configId"])
-        if kind is None or p["value"] not in (EFFORTS if kind == "model" else EFFORTS[now["model"]]):
+        kind = {"which": "model", "how-hard": "effort", "mode": "mode"}.get(p["configId"])
+        allowed = {"model": list(EFFORTS), "effort": EFFORTS[now["model"]], "mode": MODES[:2]}.get(kind, [])
+        if p["value"] not in allowed:
             out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid params"}})
         else:
             now[kind] = p["value"]
             if now["effort"] not in EFFORTS[now["model"]]: now["effort"] = "low"
             note("set", kind, p["value"]); out({"jsonrpc": "2.0", "id": mid, "result": {"configOptions": settings()}})
+            # and says so to its client, as a real one does after any change
+            out({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses-stand-in", "update": {"sessionUpdate": "config_option_update", "configOptions": settings()}}})
+    elif method == "session/set_mode":
+        if p["modeId"] not in MODES[:2]: out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid params"}})
+        else: now["mode"] = p["modeId"]; note("mode", p["modeId"]); out({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif method == "session/prompt":
         note("prompt", p["prompt"][0]["text"])
         threading.Thread(target=turn, args=(mid, p["sessionId"], p["prompt"][0]["text"]), daemon=True).start()

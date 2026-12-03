@@ -425,6 +425,19 @@ with Suite("held") as s:
         say("Deny", re=card[0]["id"], act={"kind": "verdict", "allow": False})
         s.check("and his no picks its refusal", until(lambda: "answer not-now" in noted(), 8), noted())
         until(lambda: one()["state"] != "working")
+        # its settings, from his phone: what the agent itself lists, changed live and seen back
+        settings = lambda: tower.http("GET", wire.path("Settings") + "?agent=" + acp["id"], radio="held")[1] or {}
+        put = lambda setting, value, **more: tower.http("PUT", wire.path("SetSetting"), {"agent": acp["id"], "setting": setting, "value": value, **more}, radio="held")[1]
+        of = lambda all, role: next((x for x in all.get("settings", []) if x["role"] == role), None)
+        now = settings()
+        s.must("its settings are what it lists, each changed live", of(now, "model") and of(now, "model")["now"] == "stand-in-1" and of(now, "model")["changes"] == {"kind": "live"} and [c["id"] for c in of(now, "access")["choices"]] == ["build", "plan", "locked"], now)
+        count = one().get("settings", 0)
+        changed = put("model", "stand-in-2")
+        s.check("he changes its model, and the agent is set to it at once", of(changed, "model")["now"] == "stand-in-2" and until(lambda: "set model stand-in-2" in noted()), (changed, noted()))
+        s.check("the roster says the model it now runs on, and that its settings changed", until(lambda: one().get("model") == "stand-in-2" and one().get("settings", 0) > count), one())
+        s.check("a value it does not list is refused, and nothing is asked of it", wire.refusal(put("model", "stand-in-9")) == "bad_ask" and "set model stand-in-9" not in noted(), noted())
+        s.check("one it lists and will not take is refused in words", wire.refusal(put("mode", "locked")) == "told" and of(settings(), "access")["now"] == "build", settings())
+        put("model", "stand-in-1")
         # its holder goes (the computer was restarted): the next thing he says carries the same session on
         holder = lambda ident: running("hold --sock .* --id " + ident)
         for pid in holder(acp["id"]): os.kill(int(pid), signal.SIGKILL)
@@ -444,8 +457,9 @@ with Suite("held") as s:
         until(lambda: not holder(second["id"]), 5)
         mark = len(noted())
         s.check("carried on, it is set to them again", effect("@" + second["callsign"].replace(" ", "") + " say still two") == sent(second["id"]) and until(lambda: since()[:4] == ["load ses-stand-in", "set model stand-in-2", "set effort mid", "prompt say still two"], 10), since())
-        call("End", {"agent": second["id"]})
-        until(lambda: one() is None)
+        # archived, one airband runs is ended, and still listed for him, put away
+        s.check("archived, it is ended and stays listed as archived", call("Archive", {"agent": second["id"], "archived": True})[1] == {} and until(lambda: not holder(second["id"]), 8) and until(lambda: (one() or {}).get("archived") and not one().get("held"), 8), one())
+        s.check("brought back once it has ended, it leaves the list", call("Archive", {"agent": second["id"], "archived": False})[1] == {} and until(lambda: one() is None), feed()["roster"])
         mark = len(noted())
         refused = effect("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "stand-acp", "model": "stand-in-2", "effort": "max", "task": "say never"})
         s.check("an effort the model he named does not have starts nothing, and he is told what it can be",

@@ -286,6 +286,33 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
     }
 }
 
+/// He put an agent away, or brought it back. One the tower runs is ended first, between its turns: while it
+/// is working it is not put away. One in a terminal of his is only put away, and goes on running there.
+pub(super) async fn archive(app: &Arc<App>, id: &str, archived: bool) -> Result<(), String> {
+    let (held, working) = {
+        let inner = app.read();
+        match inner.find(id) {
+            Some(s) => (s.agent.deliver == Some(Deliver::Held), inner.state_of(s, &inner.open_ids()) == airband_core::radio::AgentState::Working),
+            None => (false, false),
+        }
+    };
+    if archived && held && working {
+        return Err("It is working. Archive it once it has finished, or stop it first.".into());
+    }
+    {
+        let mut inner = app.change();
+        if !inner.archive(id, archived) {
+            return Err(Say::NotRunning.said());
+        }
+        inner.tell();
+    }
+    log(format!("{}: {}", short_id(id), if archived { "archived" } else { "unarchived" }));
+    if archived && held {
+        end(app, id).await;
+    }
+    Ok(())
+}
+
 /// An agent has signed off: if the tower held it, it holds it no more.
 pub(super) fn forget(inner: &mut Inner, id: &str) {
     inner.held.retain(|k| k.id != id);
@@ -304,6 +331,35 @@ mod tests {
         assert_eq!(inner.held.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["on"]);
     }
     use super::*;
+
+    #[test]
+    fn an_archived_agent_is_kept_for_him_after_it_ends_and_comes_back_when_it_asks_him_something() {
+        let mut inner = Inner::default();
+        let watched = airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("t1", "test") };
+        let held = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("h1", "test") };
+        inner.check_in(&watched).expect("taken in");
+        inner.check_in(&held).expect("taken in");
+        let roster = |inner: &Inner| inner.roster_entries(&Holding::default()).into_iter().map(|e| (e.id.to_string(), e.archived)).collect::<Vec<_>>();
+        // one in his terminal is only marked: it is still on the radio, as it runs
+        assert!(inner.archive("t1", true));
+        assert!(inner.find("t1").is_some());
+        assert_eq!(roster(&inner), [("t1".to_string(), true), ("h1".to_string(), false)]);
+        // one that ended after he put it away is still listed for him, archived
+        assert!(inner.archive("h1", true));
+        inner.sessions.retain(|s| s.agent.id != "h1");
+        assert_eq!(roster(&inner), [("t1".to_string(), true), ("h1".to_string(), true)]);
+        // a report from it wakes nothing; a question brings it back, so nothing waiting on him is hidden
+        assert!(inner.is_archived(Some("t1")));
+        let s = inner.find("t1").cloned().unwrap();
+        inner.record(Entry::said("r1".into(), &s, Some(airband_core::radio::Kind::Report), "done".into()));
+        assert!(inner.find("t1").unwrap().archived);
+        inner.record(Entry::said("q1".into(), &s, Some(airband_core::radio::Kind::NeedsYou), "which one?".into()));
+        assert!(!inner.find("t1").unwrap().archived && !inner.is_archived(Some("t1")));
+        // brought back, an ended one leaves the list
+        assert!(inner.archive("h1", false));
+        assert_eq!(roster(&inner), [("t1".to_string(), false)]);
+        assert!(!inner.archive("nobody", true));
+    }
 
     #[test]
     fn a_command_that_waited_goes_as_a_turn_of_its_own() {
@@ -419,7 +475,7 @@ mod tests {
 
     #[test]
     fn a_holder_is_told_its_socket_folder_and_program_and_the_agent_its_id_when_the_program_does_not_know_it() {
-        let held = airband_core::tools::Held::Lines { fresh: vec!["--new".into()], resume: vec!["--again".into()], line: "{text}".into(), stop: None };
+        let held = airband_core::tools::Held::Lines { fresh: vec!["--new".into()], resume: vec!["--again".into()], line: "{text}".into(), stop: None, settings: Default::default() };
         let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), argv: vec!["tool".into(), "--in".into(), "{cwd}".into()], held: Some(held), ..Default::default() };
         let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
         cfg.launchers = [("l".to_string(), launcher)].into();

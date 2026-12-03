@@ -61,6 +61,22 @@ fn setting(options: &Value, category: &str) -> Option<Setting> {
     Some(Setting { id: o["id"].as_str()?.to_string(), now: o["currentValue"].as_str().map(String::from), choices })
 }
 
+/// Every setting a session lists that is one of the protocol's kinds, by that kind (`category`), as the holder
+/// tells the tower; and its mode, for an agent that lists its modes alone (`modes`) and no setting of that kind.
+fn held_settings(options: &Value, modes: &Value) -> Vec<crate::hold::HeldSetting> {
+    let mut all: Vec<crate::hold::HeldSetting> = options.as_array().into_iter().flatten().filter_map(|o| o["category"].as_str()).filter_map(|category| setting(options, category).map(|s| crate::hold::HeldSetting { id: category.to_string(), now: s.now, choices: s.choices })).collect();
+    all.dedup_by(|a, b| a.id == b.id);
+    if !all.iter().any(|s| s.id == MODE)
+        && let Some(listed) = modes["availableModes"].as_array()
+    {
+        let choices = listed.iter().filter_map(|m| Some(Choice { id: m["id"].as_str()?.to_string(), name: m["name"].as_str().unwrap_or_default().to_string() })).collect();
+        all.push(crate::hold::HeldSetting { id: MODE.into(), now: modes["currentModeId"].as_str().map(String::from), choices });
+    }
+    all
+}
+/// The protocol's word for a session's mode, which an agent may list as a setting or alone.
+const MODE: &str = "mode";
+
 /// What a session's settings say it can be set to.
 fn offers(options: &Value) -> Offers {
     let of = |category| setting(options, category).map(|s| s.choices).unwrap_or_default();
@@ -82,6 +98,8 @@ pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, aske
     let offered = offers(&made["configOptions"]);
     let settings = opening.set_asked(&session, made["configOptions"].clone(), &asked)?;
     held.ready(Some(session.clone()), offered);
+    let modes = made["modes"].clone();
+    held.settings(held_settings(&settings, &modes));
     post(&me, Event::Checkin);
     if let Some(commands) = opening.commands.take() {
         post(&me, Event::Commands { list: listed(&commands) });
@@ -91,7 +109,7 @@ pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, aske
     if let Some(model) = now(MODEL) {
         post(&me, Event::Model { name: model, effort: now(EFFORT) });
     }
-    drive(held, &session, &me, opening.early);
+    drive(held, &session, &me, opening.early, Settings { options: settings, modes });
     post(&me, Event::Signoff);
     Ok(())
 }
@@ -134,6 +152,10 @@ impl Opening<'_> {
                     }
                 }
                 Ok(Msg::Tell(tell)) => self.early.push_back(tell),
+                // nothing is changed while it opens
+                Ok(Msg::Set(_, _, reply)) => {
+                    reply.send(crate::hold::Answer::NotSet { why: crate::hold::NotSet::NotNow }).ok();
+                }
                 // nothing is watched while it opens
                 Ok(Msg::Changed) => {}
                 Ok(Msg::Gone) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(self.held.why("it ended before it had started")),
@@ -248,9 +270,55 @@ fn ended(by_protocol: Event, recorded: String) -> Event {
     }
 }
 
+/// A session's settings as it last listed them: its settings of the protocol's kinds, and its modes.
+struct Settings {
+    options: Value,
+    modes: Value,
+}
+
+impl Settings {
+    /// What it runs on and how hard it thinks, by the agent's own ids.
+    fn model(&self) -> (Option<String>, Option<String>) {
+        let now = |category| setting(&self.options, category).and_then(|s| s.now);
+        (now(MODEL), now(EFFORT))
+    }
+    /// The settings are as the agent now says: the tower is told, and the roster's model when that moved.
+    fn moved(&mut self, held: &Held, me: &Agent, options: Option<&Value>, mode: Option<&str>) {
+        let before = self.model();
+        if let Some(options) = options.filter(|o| o.is_array()) {
+            self.options = options.clone();
+        }
+        if let Some(mode) = mode {
+            self.modes["currentModeId"] = Value::String(mode.to_string());
+        }
+        held.settings(held_settings(&self.options, &self.modes));
+        if let (after @ (Some(_), _), true) = (self.model(), self.model() != before) {
+            post(me, Event::Model { name: after.0.unwrap_or_default(), effort: after.1 });
+        }
+    }
+}
+
+/// Change one setting, by the protocol's word for its kind: the request it went as, or why it was not made.
+fn set(held: &Held, session: &str, settings: &Settings, category: &str, value: &str, request: u64) -> Result<(), crate::hold::NotSet> {
+    use crate::hold::NotSet;
+    let listed = held_settings(&settings.options, &settings.modes);
+    let s = listed.iter().find(|s| s.id == category).ok_or(NotSet::NoSuchSetting)?;
+    if !s.choices.iter().any(|c| c.id == value) {
+        return Err(NotSet::NoSuchValue);
+    }
+    match setting(&settings.options, category) {
+        Some(option) => send(held, json!({ "jsonrpc": "2.0", "id": request, "method": "session/set_config_option", "params": { "sessionId": session, "configId": option.id, "value": value } })),
+        // a mode it lists alone
+        None => send(held, json!({ "jsonrpc": "2.0", "id": request, "method": "session/set_mode", "params": { "sessionId": session, "modeId": value } })),
+    }
+    Ok(())
+}
+
 /// Drive the open session until it ends: one prompt at a time, what he says while it works waiting here in the
 /// order he said it.
-fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>) {
+fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut settings: Settings) {
+    // changes asked and not yet answered: the request, the kind and value, and where the answer goes
+    let mut changing: Vec<(u64, String, String, std::sync::mpsc::Sender<crate::hold::Answer>)> = Vec::new();
     let (mut waiting, mut running, mut said, mut next_id) = (VecDeque::<(String, String)>::new(), None::<u64>, String::new(), 10u64);
     let mut early: VecDeque<Msg> = early.into_iter().map(Msg::Tell).collect();
     let record = Record::of(held, me, session);
@@ -264,6 +332,16 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>) {
         };
         match msg {
             Msg::Tell(Tell::Say(text, receipt)) => waiting.push_back((text, receipt)),
+            Msg::Tell(Tell::Set { .. }) => {}
+            Msg::Set(category, value, reply) => {
+                next_id += 1;
+                match set(held, session, &settings, &category, &value, next_id) {
+                    Ok(()) => changing.push((next_id, category, value, reply)),
+                    Err(why) => {
+                        reply.send(crate::hold::Answer::NotSet { why }).ok();
+                    }
+                }
+            }
             Msg::Tell(Tell::Stop) => {
                 if running.is_some() || ending.is_some() {
                     send(held, json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
@@ -283,7 +361,36 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>) {
             Msg::Out(line) => {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
                 match (v["method"].as_str(), v["id"].clone()) {
+                    // it lists its settings anew, or says its mode moved
+                    (Some("session/update"), _) if v["params"]["update"]["sessionUpdate"] == "config_option_update" => settings.moved(held, me, Some(&v["params"]["update"]["configOptions"]), None),
+                    (Some("session/update"), _) if v["params"]["update"]["sessionUpdate"] == "current_mode_update" => settings.moved(held, me, None, v["params"]["update"]["currentModeId"].as_str()),
                     (Some("session/update"), _) => on_update(&v["params"]["update"], &mut said, me),
+                    // the answer to a change: taken, with its settings as they now are, or refused (its own words
+                    // for why are not kept)
+                    (None, done) if changing.iter().any(|c| Some(c.0) == done.as_u64()) => {
+                        let i = changing.iter().position(|c| Some(c.0) == done.as_u64()).expect("found above");
+                        let (_, category, value, reply) = changing.remove(i);
+                        let answer = if v.get("error").is_some() {
+                            crate::hold::Answer::NotSet { why: crate::hold::NotSet::ToolRefused }
+                        } else {
+                            let listed = &v["result"]["configOptions"];
+                            match (listed.is_array(), setting(&settings.options, &category).is_some()) {
+                                (true, _) => settings.moved(held, me, Some(listed), None),
+                                // a mode it lists alone is the one it was set to
+                                (false, false) => settings.moved(held, me, None, Some(&value)),
+                                // a setting it did not list again is as it was asked
+                                (false, true) => {
+                                    let mut options = settings.options.clone();
+                                    if let Some(o) = options.as_array_mut().and_then(|all| all.iter_mut().find(|o| o["category"] == category.as_str())) {
+                                        o["currentValue"] = Value::String(value);
+                                    }
+                                    settings.moved(held, me, Some(&options), None)
+                                }
+                            }
+                            crate::hold::Answer::Taken
+                        };
+                        reply.send(answer).ok();
+                    }
                     // it asks leave to do something: he is asked, and his answer picks one of the choices it gave
                     (Some("session/request_permission"), request) if !request.is_null() => ask_leave(held, v["params"].clone(), request, me.clone()),
                     // anything else it asks of its client is something this one said it does not do
@@ -526,6 +633,30 @@ mod tests {
         let no = no_such(SettingKind::Effort, "huge", Some(&s));
         let state = crate::hold::State::NoSuch(no.clone());
         assert_eq!(serde_json::from_str::<crate::hold::State>(&serde_json::to_string(&state).unwrap()).unwrap(), state);
+    }
+
+    #[test]
+    fn a_sessions_settings_are_told_by_the_protocols_kinds_and_a_mode_listed_alone_is_one() {
+        let options = json!([
+            { "id": "which", "category": "model", "type": "select", "currentValue": "one", "options": [{ "value": "one", "name": "One" }, { "value": "two", "name": "Two" }] },
+            { "id": "how", "category": "thought_level", "type": "select", "currentValue": "low", "options": [{ "value": "low", "name": "Low" }] },
+            { "id": "no-kind", "type": "select", "currentValue": "x", "options": [{ "value": "x", "name": "X" }] }
+        ]);
+        let modes = json!({ "currentModeId": "ask", "availableModes": [{ "id": "ask", "name": "Ask" }, { "id": "yolo", "name": "Yolo" }] });
+        let got = held_settings(&options, &modes);
+        assert_eq!(got.iter().map(|s| (s.id.as_str(), s.now.as_deref())).collect::<Vec<_>>(), [("model", Some("one")), ("thought_level", Some("low")), ("mode", Some("ask"))]);
+        // a mode it lists as a setting is that one, and its modes alone are not listed again
+        let with_mode = json!([{ "id": "m", "category": "mode", "type": "select", "currentValue": "plan", "options": [{ "value": "plan", "name": "Plan" }] }]);
+        assert_eq!(held_settings(&with_mode, &modes).iter().map(|s| s.now.as_deref()).collect::<Vec<_>>(), [Some("plan")]);
+        // what it does not have, or a value it does not list, is not asked of it at all
+        let (tx, rx) = std::sync::mpsc::channel();
+        let held = Held { id: "a".into(), harness: "t".into(), cwd: "/x".into(), rx, tx, to_program: std::sync::Arc::new(std::sync::Mutex::new(None)), state: std::sync::Arc::new(std::sync::Mutex::new(crate::hold::State::Starting)), errors: Default::default() };
+        let settings = Settings { options, modes };
+        assert_eq!(set(&held, "s", &settings, "speed", "fast", 1), Err(crate::hold::NotSet::NoSuchSetting));
+        assert_eq!(set(&held, "s", &settings, "model", "three", 1), Err(crate::hold::NotSet::NoSuchValue));
+        assert_eq!(set(&held, "s", &settings, "model", "two", 1), Ok(()));
+        assert_eq!(set(&held, "s", &settings, "mode", "yolo", 1), Ok(()));
+        assert_eq!(settings.model(), (Some("one".into()), Some("low".into())));
     }
 
     #[test]

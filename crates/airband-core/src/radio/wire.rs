@@ -198,6 +198,12 @@ pub mod at {
         ForPhone: Post "/v1/radio/for-phone", Nothing, crate::radio::ForPhone => Done;
         /// The commands and skills an agent's tool takes, each with whether it can be run from here.
         Commands: Get "/v1/radio/commands", crate::commands::CommandsQuery, Nothing => crate::commands::Commands;
+        /// New in `airband.radio/9`: an agent's settings, each with what it is now, what it can be and how it changes.
+        Settings: Get "/v1/radio/settings", crate::settings::SettingsQuery, Nothing => crate::settings::AgentSettings;
+        /// New in `airband.radio/9`: change one of an agent's settings; answered with all of them as they now are.
+        SetSetting: Put "/v1/radio/settings", Nothing, crate::settings::SetSetting => crate::settings::AgentSettings;
+        /// New in `airband.radio/9`: put an agent away, or bring it back.
+        Archive: Post "/v1/radio/archive", Nothing, ArchiveAgent => Done;
     }
 }
 

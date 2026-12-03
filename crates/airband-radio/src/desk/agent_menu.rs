@@ -1,0 +1,249 @@
+//! The menu at the top of one agent's own chat, in place of its Stop button: Stop, each of its settings with
+//! what it is now (a submenu to pick another), Take over, Archive and End; or, for one he put away, Unarchive.
+//! What it holds, what can be picked and what asks him first is all decided here (by the core's rules,
+//! `airband_core::settings`); the host only draws [`DeskAgentMenu`]. A setting is changed at once
+//! ([`Desk::set_setting`]) and never kept for later: while its computer is away the values are shown as last
+//! read, and none can be picked.
+use super::*;
+use airband_core::settings::{AgentSettings, Changes, CannotChange, SetSetting, needs_confirm};
+
+/// What was last fetched of each agent's settings, by its id: the roster's change count then, and the settings.
+#[derive(Default)]
+pub(crate) struct Fetched(HashMap<String, (u64, AgentSettings)>);
+
+/// The menu for one agent.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskAgentMenu {
+    pub agent: String,
+    pub items: Vec<DeskMenuItem>,
+    /// He put it away: its chat is shown to read, with nothing to say to it until he brings it back.
+    pub archived: bool,
+}
+
+/// One line of the menu, in the order shown.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DeskMenuItem {
+    /// Stop what it is doing, asked first ([`Desk::ask_stop`]).
+    Stop,
+    Setting { setting: DeskSetting },
+    /// Take it over from his terminal (asked first, as everywhere).
+    TakeOver,
+    /// Put it away: ended first when its computer runs it.
+    Archive,
+    Unarchive,
+    /// End it, asked first.
+    End,
+}
+
+/// One setting, as the menu shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskSetting {
+    pub id: String,
+    pub name: String,
+    /// What it is now, as he is shown it: "Not known" when it was not read.
+    pub now: String,
+    pub choices: Vec<DeskSettingChoice>,
+    /// A choice can be picked.
+    pub editable: bool,
+    /// Why none can, in one short line.
+    pub note: Option<String>,
+}
+
+/// One value of a setting.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskSettingChoice {
+    pub id: String,
+    pub name: String,
+    pub chosen: bool,
+    /// He is asked this first, naming the agent: picked only once he says yes.
+    pub asks_first: Option<DeskConfirm>,
+}
+
+/// A question put before a change: what it asks, and the button that says yes (Cancel is the other).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskConfirm {
+    pub title: String,
+    pub yes: String,
+}
+
+/// Why a setting cannot be picked, in the menu's few words.
+fn note(changes: Changes, online: bool) -> Option<String> {
+    if !online {
+        return Some("Offline".into());
+    }
+    match changes {
+        Changes::Live => None,
+        Changes::TakeOver => Some("Take over to change".into()),
+        Changes::Cannot { why: CannotChange::HolderTooOld } => Some("Update airband on its computer to change".into()),
+        Changes::Cannot { why: CannotChange::ToolCannot } => Some("Can\u{2019}t be changed from here".into()),
+    }
+}
+
+/// The menu for `agent`, from what its computer says of it and its settings as last fetched.
+pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSettings>, online: bool) -> DeskAgentMenu {
+    if agent.archived {
+        return DeskAgentMenu { agent: agent.id.clone(), items: vec![DeskMenuItem::Unarchive], archived: true };
+    }
+    let mut items = Vec::new();
+    if can_stop && online {
+        items.push(DeskMenuItem::Stop);
+    }
+    for s in settings.map(|s| s.settings.as_slice()).unwrap_or_default() {
+        let note = note(s.changes, online);
+        let editable = note.is_none();
+        let choices = s
+            .choices
+            .iter()
+            .map(|c| DeskSettingChoice {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                chosen: s.now.as_deref() == Some(c.id.as_str()),
+                asks_first: needs_confirm(s, &c.id).then(|| {
+                    let (title, yes) = airband_core::settings::confirm_widest(&agent.callsign);
+                    DeskConfirm { title, yes: yes.into() }
+                }),
+            })
+            .collect();
+        let now = s.shown.clone().unwrap_or_else(|| airband_core::settings::NOT_KNOWN.into());
+        items.push(DeskMenuItem::Setting { setting: DeskSetting { id: s.id.clone(), name: s.name.clone(), now, choices, editable, note } });
+    }
+    if agent.take_over && online {
+        items.push(DeskMenuItem::TakeOver);
+    }
+    if online {
+        items.push(DeskMenuItem::Archive);
+    }
+    if agent.ends && online {
+        items.push(DeskMenuItem::End);
+    }
+    DeskAgentMenu { agent: agent.id.clone(), items, archived: false }
+}
+
+impl State {
+    /// The menu for the agent he is looking at alone, when he is.
+    pub(super) fn agent_menu(&self, rooms: &[DeskRoom]) -> Option<DeskAgentMenu> {
+        let id = self.focus.agent.as_ref()?;
+        let computer = self.with_agent(id)?;
+        let agent = computer.agents.iter().find(|a| a.id == *id)?;
+        let can_stop = rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == *id && m.can_stop);
+        Some(menu(agent, can_stop, self.fetched.0.get(id).map(|(_, s)| s), computer.online))
+    }
+}
+
+/// The settings of the agent he is looking at are fetched when they have not been, or when its computer says
+/// they changed since. Called when he looks at one, and when a roster comes.
+pub(super) fn due(shared: &Arc<Shared>) {
+    let ask = {
+        let state = shared.state.lock().unwrap();
+        let Some(id) = state.focus.agent.clone() else { return };
+        let Some(computer) = state.with_agent(&id).filter(|c| c.online) else { return };
+        let Some(agent) = computer.agents.iter().find(|a| a.id == id && !a.archived) else { return };
+        let rev = agent.settings;
+        if state.fetched.0.get(&id).is_some_and(|(had, _)| *had == rev) {
+            return;
+        }
+        (id, rev, computer.radio.clone())
+    };
+    let (id, rev, radio) = ask;
+    let shared = shared.clone();
+    std::thread::spawn(move || {
+        // a computer that does not have them (an older airband) shows none: nothing is made up
+        let got = radio.agent_settings(id.clone()).unwrap_or_else(|_| AgentSettings { agent: id.clone().into(), settings: Vec::new() });
+        shared.state.lock().unwrap().fetched.0.insert(id, (rev, got));
+        shared.host.changed();
+    });
+}
+
+#[uniffi::export]
+impl Desk {
+    /// Change one of an agent's settings, now: `confirmed` once he said yes to the question the menu put first
+    /// ([`DeskSettingChoice::asks_first`]). Fails with why, and is never kept to try later. Blocks: call it off
+    /// the main thread.
+    pub fn set_setting(&self, agent: String, setting: String, value: String, confirmed: bool) -> Result<(), RadioError> {
+        let radio = self.agent_radio(&agent)?;
+        let now = radio.set_setting(&SetSetting { agent: agent.clone().into(), setting, value, confirmed })?;
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            let rev = state.everyone().into_iter().find(|a| a.id == agent).map_or(0, |a| a.settings);
+            state.fetched.0.insert(agent, (rev, now));
+        }
+        self.shared.host.changed();
+        Ok(())
+    }
+    /// Put an agent away, or bring it back: it leaves his chat and its team, and is listed apart in the agents
+    /// list. One his computer runs is ended first. Blocks: call it off the main thread.
+    pub fn archive_agent(&self, agent: String, archived: bool) -> Result<(), RadioError> {
+        let radio = self.agent_radio(&agent)?;
+        radio.archive(agent.clone(), archived)?;
+        {
+            // shown as the computer now has it, without waiting for the next look at the feed
+            let mut state = self.shared.state.lock().unwrap();
+            for a in state.computers.iter_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.id == agent) {
+                a.archived = archived;
+            }
+            if archived && state.focus.agent.as_deref() == Some(agent.as_str()) {
+                state.focus.agent = None;
+            }
+        }
+        self.shared.host.changed();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airband_core::settings::{Role, Setting, SettingChoice};
+
+    fn agent(archived: bool) -> ChatAgent {
+        ChatAgent { gives_back: false, id: "a1".into(), callsign: "shop one".into(), badge: String::new(), group: String::new(), team: "t".into(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: true, terminal: false, ends: true, stops: Some(true), model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), taking_over: None, settings: 0, archived }
+    }
+    fn settings(changes: Changes) -> AgentSettings {
+        let choice = |id: &str, widest: bool| SettingChoice { id: id.into(), name: id.into(), widest };
+        AgentSettings {
+            agent: "a1".into(),
+            settings: vec![
+                Setting { id: "model".into(), role: Role::Model, name: "Model".into(), now: Some("big".into()), shown: Some("Big".into()), choices: vec![choice("big", false), choice("small", false)], changes },
+                Setting { id: "mode".into(), role: Role::Access, name: "Permissions".into(), now: None, shown: None, choices: vec![choice("ask", false), choice("all", true)], changes },
+            ],
+        }
+    }
+
+    #[test]
+    fn a_held_agents_menu_is_stop_its_settings_archive_and_end_and_only_the_widest_asks_first() {
+        let m = menu(&agent(false), true, Some(&settings(Changes::Live)), true);
+        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Archive, DeskMenuItem::End]));
+        let DeskMenuItem::Setting { setting: model } = &m.items[1] else { unreachable!() };
+        assert_eq!((model.now.as_str(), model.editable, model.note.as_deref()), ("Big", true, None));
+        assert_eq!(model.choices.iter().map(|c| c.chosen).collect::<Vec<_>>(), [true, false]);
+        let DeskMenuItem::Setting { setting: mode } = &m.items[2] else { unreachable!() };
+        assert_eq!(mode.now, "Not known");
+        let asks: Vec<_> = mode.choices.iter().map(|c| c.asks_first.clone()).collect();
+        assert_eq!(asks, [None, Some(DeskConfirm { title: "Let shop one run everything without asking?".into(), yes: "Allow everything".into() })]);
+        // one that cannot be stopped now has no Stop
+        let idle = menu(&agent(false), false, None, true);
+        assert!(matches!(idle.items.as_slice(), [DeskMenuItem::Archive, DeskMenuItem::End]));
+    }
+
+    #[test]
+    fn a_watched_agents_settings_are_shown_and_changed_by_taking_it_over() {
+        let watched = ChatAgent { held: false, ends: false, take_over: true, ..agent(false) };
+        let m = menu(&watched, false, Some(&settings(Changes::TakeOver)), true);
+        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::TakeOver, DeskMenuItem::Archive]));
+        let DeskMenuItem::Setting { setting } = &m.items[0] else { unreachable!() };
+        assert_eq!((setting.editable, setting.note.as_deref()), (false, Some("Take over to change")));
+    }
+
+    #[test]
+    fn while_its_computer_is_away_the_values_are_shown_as_last_read_and_nothing_can_be_done() {
+        let m = menu(&agent(false), true, Some(&settings(Changes::Live)), false);
+        assert!(m.items.iter().all(|i| matches!(i, DeskMenuItem::Setting { setting } if !setting.editable && setting.note.as_deref() == Some("Offline"))));
+        assert_eq!(m.items.len(), 2);
+    }
+
+    #[test]
+    fn an_archived_agents_menu_brings_it_back_and_nothing_else() {
+        let m = menu(&agent(true), true, Some(&settings(Changes::Live)), true);
+        assert_eq!((m.items, m.archived), (vec![DeskMenuItem::Unarchive], true));
+    }
+}

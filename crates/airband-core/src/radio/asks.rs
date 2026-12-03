@@ -238,6 +238,15 @@ pub struct StopAgent {
     pub agent: crate::ids::AgentId,
 }
 
+/// `POST archive`: put an agent away, or bring it back (`archived: false`). One his computer runs is ended
+/// first, between turns; a session of his own terminal is only put away, and goes on running there. New in
+/// `airband.radio/9`. `Done`, or a [`wire::Refusal`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveAgent {
+    pub agent: crate::ids::AgentId,
+    pub archived: bool,
+}
+
 /// `POST end`: end an agent the tower runs itself. Its input is closed and it finishes and signs off; what it
 /// has done stays done. `Done`, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]

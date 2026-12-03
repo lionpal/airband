@@ -1,0 +1,306 @@
+//! An agent's own settings, as his phone shows and changes them (`GET`/`PUT settings`): which it has is its
+//! tool's row's to say (`airband_core::settings`), what each is now is read from the tool (a held agent's
+//! holder says what its program last said; one in a terminal of his is read by its adapter), and a change goes
+//! to a held agent's program through its holder. Nothing here changes a setting by itself: [`set`] is reached
+//! only from the `PUT` route. Nothing of his words is logged: setting ids and the tool's ids for values only.
+use super::*;
+use airband_core::settings::{AgentSettings, CannotChange, Changes, RowSetting, SetSetting, Setting, SettingChoice, needs_confirm};
+use edges::holder::SetAnswer;
+
+/// Why a change was not made: what he is told, or a request that was wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Refused {
+    Told(String),
+    BadAsk(String),
+}
+
+/// What is known of one agent for its settings, read under the lock.
+struct Of {
+    harness: String,
+    held: bool,
+    takes_over: bool,
+    launcher: Option<config::Launcher>,
+    model: Option<String>,
+    effort: Option<String>,
+    watched: Agent,
+}
+
+/// The settings its row declares: its tool's row, or for an agent held through the Agent Client Protocol whose
+/// tool has none, the protocol's own kinds.
+fn declared(harness: &str, launcher: Option<&config::Launcher>) -> Vec<RowSetting> {
+    let row = airband_core::catalog::current().tools.iter().find(|t| t.id == harness).map(|t| t.settings.clone()).unwrap_or_default();
+    if row.is_empty() && launcher.is_some_and(|l| l.says_its_settings()) { airband_core::settings::acp_without_a_row() } else { row }
+}
+
+/// The id its holder knows a setting by: the protocol's kind, for an agent that speaks the Agent Client
+/// Protocol; the row's id, for one driven by lines.
+fn holder_key<'a>(row: &'a RowSetting, launcher: Option<&config::Launcher>) -> &'a str {
+    match (launcher.is_some_and(|l| l.says_its_settings()), &row.acp) {
+        (true, Some(category)) => category,
+        _ => &row.id,
+    }
+}
+
+/// Whether a held agent's tool takes a change of this setting while it runs.
+fn tool_takes(row: &RowSetting, launcher: Option<&config::Launcher>) -> bool {
+    match launcher.and_then(|l| l.held.as_ref()) {
+        Some(config::Held::Acp { .. }) => true,
+        Some(config::Held::Lines { settings, .. }) => settings.set.contains_key(&row.id),
+        None => false,
+    }
+}
+
+/// The settings as he is shown them, from what is declared and what was read. `held`: what its holder says,
+/// when its computer runs it (`None` from a holder too old to say). `watched`: the values read of one in a
+/// terminal, by role.
+fn shown(of: &Of, rows: &[RowSetting], held: Option<&[crate::hold::HeldSetting]>, watched: &[(airband_core::settings::Role, Option<String>)]) -> Vec<Setting> {
+    use airband_core::settings::Role;
+    let launcher = of.launcher.as_ref();
+    let names = airband_core::catalog::current().tools.iter().find(|t| t.id == of.harness).map(|t| t.model_names.clone()).unwrap_or_default();
+    let mut all: Vec<Setting> = rows
+        .iter()
+        .filter_map(|row| {
+            let said = held.and_then(|h| h.iter().find(|s| s.id == holder_key(row, launcher)));
+            // a tool that lists its settings and does not list this one does not have it now
+            if of.held && held.is_some() && launcher.is_some_and(|l| l.says_its_settings()) && said.is_none() {
+                return None;
+            }
+            let offers = launcher.map(|l| l.offers()).unwrap_or_default();
+            let listed = if !row.choices.is_empty() {
+                row.choices.clone()
+            } else if let Some(s) = said.filter(|s| !s.choices.is_empty()) {
+                s.choices.clone()
+            } else {
+                match row.role {
+                    Role::Model => offers.models,
+                    Role::Effort => offers.efforts,
+                    _ => Vec::new(),
+                }
+            };
+            let now = if of.held { said.and_then(|s| s.now.clone()) } else { watched.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone()) };
+            let shown = now.as_ref().map(|n| listed.iter().find(|c| c.id == *n).map(|c| c.name.clone()).or_else(|| names.get(n).cloned()).unwrap_or_else(|| n.clone()));
+            let choices = listed.into_iter().map(|c| SettingChoice { widest: row.widest.contains(&c.id), id: c.id, name: c.name }).collect();
+            Some(Setting { id: row.id.clone(), role: row.role, name: row.name.clone(), now, shown, choices, changes: airband_core::settings::changes(of.held, held.is_some(), tool_takes(row, launcher), of.takes_over) })
+        })
+        .collect();
+    all.sort_by_key(|s| s.role);
+    all
+}
+
+/// What is known of an agent, under the lock.
+fn of_agent(app: &Arc<App>, agent: &str) -> Result<Of, String> {
+    let cfg = app.cfg();
+    let inner = app.read();
+    let s = inner.find(agent).ok_or_else(|| Say::NotRunning.said())?;
+    let held = s.agent.deliver == Some(Deliver::Held);
+    let kept = if held { Some(inner.kept_held(agent).ok_or_else(|| Say::NoLongerHeld.said())?) } else { None };
+    let launcher = match &kept {
+        Some(k) => cfg.launchers.get(&k.launcher).cloned(),
+        None => None,
+    };
+    let takes_over = held::can_take_over(&inner, s, &held::Holding::of(&cfg).carried);
+    Ok(Of { harness: s.agent.harness.clone(), held, takes_over, launcher, model: s.model.clone(), effort: s.effort.clone(), watched: s.agent.clone() })
+}
+
+/// An agent's settings now. Reads only: it changes nothing.
+pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, String> {
+    let of = of_agent(app, agent)?;
+    let rows = declared(&of.harness, of.launcher.as_ref());
+    let held = if of.held {
+        match edges::holder::settings(agent).await {
+            Ok(list) => Some(list),
+            Err(edges::holder::Unanswered::OtherVersion(_)) => None,
+            Err(why) => {
+                log(format!("setting: {} could not be read ({why})", short_id(agent)));
+                return Err("Its settings could not be read just now.".into());
+            }
+        }
+    } else {
+        None
+    };
+    // one in a terminal of his: what its tool's own records say it runs with (the reader a take-over carries it
+    // on by); a model or effort they do not say is what it last reported, and a mode they do not say is not known
+    let watched = if of.held {
+        Vec::new()
+    } else {
+        let agent = of.watched.clone();
+        let ran = tokio::task::spawn_blocking(move || crate::adapters::ran(&agent)).await.unwrap_or_default();
+        let is = |said: crate::adapters::Said| match said {
+            crate::adapters::Said::Is(v) => Some(v),
+            _ => None,
+        };
+        use airband_core::settings::Role;
+        vec![(Role::Model, is(ran.model).or(of.model.clone())), (Role::Effort, is(ran.effort).or(of.effort.clone())), (Role::Access, is(ran.mode))]
+    };
+    Ok(AgentSettings { agent: agent.into(), settings: shown(&of, &rows, held.as_deref(), &watched) })
+}
+
+/// Whether he may make this change, by the same rules the phone keeps: a setting it has, a value it lists, a
+/// change its tool takes now, and his yes to the widest access. The id its holder knows the setting by.
+fn checked<'a>(now: &'a AgentSettings, rows: &'a [RowSetting], ask: &SetSetting) -> Result<&'a Setting, Refused> {
+    let setting = now.settings.iter().find(|s| s.id == ask.setting).ok_or_else(|| Refused::BadAsk(format!("it has no setting {}", ask.setting)))?;
+    match setting.changes {
+        Changes::Live => {}
+        Changes::TakeOver => return Err(Refused::Told("Take over to change it.".into())),
+        Changes::Cannot { why: CannotChange::HolderTooOld } => return Err(Refused::Told("Update airband on its computer to change it.".into())),
+        Changes::Cannot { why: CannotChange::ToolCannot } => return Err(Refused::Told("Its tool cannot change that while it runs.".into())),
+    }
+    let choice = setting.choices.iter().find(|c| c.id == ask.value);
+    if !setting.choices.is_empty() && choice.is_none() {
+        return Err(Refused::BadAsk(format!("{} is not one of its values", ask.value)));
+    }
+    if rows.iter().any(|r| r.id == setting.id && r.not_live.contains(&ask.value)) {
+        let name = choice.map_or(ask.value.as_str(), |c| c.name.as_str());
+        return Err(Refused::Told(format!("It was started without {name}. End it and start it again with {name} to use it.")));
+    }
+    if needs_confirm(setting, &ask.value) && !ask.confirmed {
+        return Err(Refused::BadAsk("full access needs your confirmation first".into()));
+    }
+    Ok(setting)
+}
+
+/// Change one setting of a held agent, as he asked from his phone: the only way a setting is changed. Answers
+/// with its settings as they now are.
+pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings, Refused> {
+    let agent = ask.agent.to_string();
+    let now = of(app, &agent).await.map_err(Refused::Told)?;
+    let of = of_agent(app, &agent).map_err(Refused::Told)?;
+    let rows = declared(&of.harness, of.launcher.as_ref());
+    let setting = checked(&now, &rows, &ask)?;
+    let row = rows.iter().find(|r| r.id == setting.id).ok_or_else(|| Refused::BadAsk(format!("it has no setting {}", ask.setting)))?;
+    let key = holder_key(row, of.launcher.as_ref()).to_string();
+    let was = setting.now.clone().unwrap_or_else(|| "?".into());
+    match edges::holder::set(&agent, &key, &ask.value).await {
+        SetAnswer::Taken => {}
+        SetAnswer::NotSet(why) => {
+            log(format!("setting: {} {} not changed ({why:?})", short_id(&agent), setting.id));
+            return Err(Refused::Told(
+                match why {
+                    crate::hold::NotSet::NoSuchSetting | crate::hold::NotSet::NoSuchValue => "It does not have that now.",
+                    crate::hold::NotSet::ToolRefused => "Its tool would not change that.",
+                    crate::hold::NotSet::NotNow => "It could not be changed just now. Try again in a moment.",
+                }
+                .into(),
+            ));
+        }
+        SetAnswer::TooOld => return Err(Refused::Told("Update airband on its computer to change it.".into())),
+        SetAnswer::Unanswered(why) => {
+            log(format!("setting: {} {} not changed ({why})", short_id(&agent), setting.id));
+            return Err(Refused::Told("Its process has gone.".into()));
+        }
+    }
+    log(format!("setting: {} {} {was}\u{2192}{} (radio)", short_id(&agent), setting.id, ask.value));
+    {
+        let mut inner = app.change();
+        changed(&mut inner, &agent, row.role, &ask.value, of.launcher.as_ref());
+        inner.tell();
+    }
+    of_after(app, &agent).await
+}
+
+/// Its settings again, after a change.
+async fn of_after(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Refused> {
+    of(app, agent).await.map_err(Refused::Told)
+}
+
+/// A setting of a held agent changed: it is carried on with it from now on, and a radio that holds its
+/// settings is told to ask again.
+fn changed(inner: &mut state::Inner, agent: &str, role: airband_core::settings::Role, value: &str, launcher: Option<&config::Launcher>) {
+    use airband_core::settings::Role;
+    if let Some(k) = inner.held.iter_mut().find(|k| k.id == agent) {
+        match role {
+            Role::Model => k.model = Some(value.to_string()),
+            Role::Effort => k.effort = Some(value.to_string()),
+            // a mode its launcher can start it in again
+            Role::Access if launcher.is_some_and(|l| l.in_mode(value).is_ok()) => k.mode = Some(value.to_string()),
+            _ => {}
+        }
+    }
+    if let Some(s) = inner.session(agent) {
+        s.settings_rev.next();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airband_core::settings::Role;
+
+    fn row(id: &str, role: Role, choices: &[&str], widest: &[&str]) -> RowSetting {
+        RowSetting { id: id.into(), role, name: id.into(), acp: None, choices: choices.iter().map(|c| airband_core::tools::Choice { id: c.to_string(), name: c.to_string() }).collect(), widest: widest.iter().map(|w| w.to_string()).collect(), not_live: Vec::new() }
+    }
+    fn lines_launcher(set: &[&str]) -> config::Launcher {
+        let settings = airband_core::tools::LinesSettings { set: set.iter().map(|s| (s.to_string(), "{value}".to_string())).collect(), ..Default::default() };
+        config::Launcher { name: "l".into(), harness: "some-tool".into(), models: [("big".to_string(), "model-big".to_string())].into(), held: Some(config::Held::Lines { fresh: Vec::new(), resume: Vec::new(), line: "{text}".into(), stop: None, settings }), ..Default::default() }
+    }
+    fn agent(held: bool, takes_over: bool, launcher: Option<config::Launcher>) -> Of {
+        Of { harness: "some-tool".into(), held, takes_over, launcher, model: Some("Big".into()), effort: None, watched: crate::adapters::agent_with("a1", "some-tool") }
+    }
+    fn held_said(id: &str, now: &str) -> crate::hold::HeldSetting {
+        crate::hold::HeldSetting { id: id.into(), now: Some(now.into()), choices: Vec::new() }
+    }
+
+    #[test]
+    fn a_held_agents_settings_are_what_its_program_said_with_the_rows_choices_and_its_launchers() {
+        let rows = [row("mode", Role::Access, &["ask", "all"], &["all"]), row("model", Role::Model, &[], &[])];
+        let got = shown(&agent(true, false, Some(lines_launcher(&["model", "mode"]))), &rows, Some(&[held_said("mode", "ask")]), &[]);
+        // in the order of their roles
+        assert_eq!(got.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["model", "mode"]);
+        let (model, mode) = (&got[0], &got[1]);
+        assert_eq!((model.now.as_deref(), model.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>()), (None, vec!["model-big"]), "a model it never said is not known; its choices are its launcher's");
+        assert_eq!((mode.now.as_deref(), mode.shown.as_deref(), mode.changes), (Some("ask"), Some("ask"), Changes::Live));
+        assert_eq!(mode.choices.iter().filter(|c| c.widest).map(|c| c.id.as_str()).collect::<Vec<_>>(), ["all"]);
+        // a holder too old to say: read-only, and why
+        let old = shown(&agent(true, false, Some(lines_launcher(&["mode"]))), &rows, None, &[]);
+        assert!(old.iter().all(|s| s.changes == Changes::Cannot { why: CannotChange::HolderTooOld }));
+        // a setting its launcher has no line for cannot be changed while it runs
+        let no_line = shown(&agent(true, false, Some(lines_launcher(&[]))), &rows, Some(&[]), &[]);
+        assert!(no_line.iter().all(|s| s.changes == Changes::Cannot { why: CannotChange::ToolCannot }));
+    }
+
+    #[test]
+    fn one_in_his_terminal_shows_what_was_read_and_is_changed_by_taking_it_over() {
+        let rows = [row("mode", Role::Access, &["ask", "all"], &["all"]), row("model", Role::Model, &[], &[])];
+        let got = shown(&agent(false, true, None), &rows, None, &[(Role::Model, Some("Big".into())), (Role::Access, None)]);
+        assert!(got.iter().all(|s| s.changes == Changes::TakeOver));
+        assert_eq!(got[0].shown.as_deref(), Some("Big"));
+        assert_eq!(got[1].now, None, "a mode not read is not known, never guessed");
+        assert!(shown(&agent(false, false, None), &rows, None, &[]).iter().all(|s| s.changes == Changes::Cannot { why: CannotChange::ToolCannot }));
+    }
+
+    #[test]
+    fn the_widest_access_is_refused_without_his_yes_and_a_value_it_lists_is_taken_with_it() {
+        let rows = vec![row("mode", Role::Access, &["ask", "all"], &["all"])];
+        let now = AgentSettings { agent: "a1".into(), settings: shown(&agent(true, false, Some(lines_launcher(&["mode"]))), &rows, Some(&[held_said("mode", "ask")]), &[]) };
+        let ask = |value: &str, confirmed: bool| SetSetting { agent: "a1".into(), setting: "mode".into(), value: value.into(), confirmed };
+        assert!(matches!(checked(&now, &rows, &ask("all", false)), Err(Refused::BadAsk(_))));
+        assert_eq!(checked(&now, &rows, &ask("all", true)).map(|s| s.id.as_str()), Ok("mode"));
+        assert_eq!(checked(&now, &rows, &ask("ask", false)).map(|s| s.id.as_str()), Ok("mode"));
+        assert!(matches!(checked(&now, &rows, &ask("other", true)), Err(Refused::BadAsk(_))));
+        assert!(matches!(checked(&now, &rows, &SetSetting { setting: "colour".into(), ..ask("ask", false) }), Err(Refused::BadAsk(_))));
+        // a value its tool takes only at the start is refused in words, even with his yes
+        let mut not_live = rows.clone();
+        not_live[0].not_live = vec!["all".into()];
+        assert!(matches!(checked(&now, &not_live, &ask("all", true)), Err(Refused::Told(t)) if t.contains("End it")));
+        // one in his terminal: take it over first
+        let watched = AgentSettings { agent: "a1".into(), settings: shown(&agent(false, true, None), &rows, None, &[]) };
+        assert_eq!(checked(&watched, &rows, &ask("ask", false)), Err(Refused::Told("Take over to change it.".into())));
+    }
+
+    #[test]
+    fn a_change_is_kept_for_carrying_it_on_and_counted_on_the_roster() {
+        let mut inner = state::Inner::default();
+        let a = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a1", "some-tool") };
+        inner.check_in(&a).expect("taken in");
+        inner.held = vec![held::Kept { id: "a1".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None }];
+        let launcher = config::Launcher { with_mode: [("plan".to_string(), vec!["--plan".to_string()])].into(), ..lines_launcher(&["mode"]) };
+        let count = |inner: &state::Inner| inner.roster_entries(&held::Holding::default())[0].settings;
+        assert_eq!(count(&inner), 0);
+        changed(&mut inner, "a1", Role::Model, "model-big", Some(&launcher));
+        changed(&mut inner, "a1", Role::Access, "plan", Some(&launcher));
+        changed(&mut inner, "a1", Role::Access, "free", Some(&launcher));
+        assert_eq!(count(&inner), 3);
+        let k = &inner.held[0];
+        assert_eq!((k.model.as_deref(), k.mode.as_deref()), (Some("model-big"), Some("plan")), "a mode its launcher cannot start it in is not kept to carry it on");
+    }
+}

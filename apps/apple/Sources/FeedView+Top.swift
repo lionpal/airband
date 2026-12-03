@@ -61,10 +61,10 @@ extension FeedView {
                 }
                 .accessibilityLabel(model.view.poked.isEmpty ? "Poke" : "Poke " + model.view.poked.map(\.callsign).joined(separator: ", "))
                 .accessibilityHint("Tells every agent that has stopped without finishing to keep going") }
-                // stop what the one agent he is looking at is doing: only there, as the core says, and only once he
-                // has said yes to the question naming it (`stopAlert`)
-                if let agent = model.view.stoppable {
-                    Button { model.askStop(agent) } label: { stopLabel }.buttonStyle(.plain).accessibilityLabel("Stop \(agent.callsign)")
+                // the one agent he is looking at: its menu (Stop, its settings, Take over, Archive, End), as the core
+                // builds it; Stop still asks first, naming it (`stopAlert`)
+                if let menu = model.view.agentMenu {
+                    AgentMenuButton(menu: menu)
                 }
             }
         }
@@ -209,10 +209,6 @@ extension FeedView {
             Spacer()
         }
         .frame(maxWidth: .infinity).padding(.horizontal, 32)
-    }
-
-    private var stopLabel: some View {
-        RoundIcon("stop.fill", side: 40, glyph: 14, weight: .bold).foregroundStyle(Palette.ink)
     }
 }
 

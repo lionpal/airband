@@ -270,6 +270,7 @@ impl Store {
             tools: Self::kept(&db, "tools")?,
             placed: Self::kept(&db, "placed")?,
             links: Self::kept(&db, "links")?,
+            archived: Self::kept(&db, "archived")?,
         };
         Ok((saved, Self::messages(&db, keep)))
     }

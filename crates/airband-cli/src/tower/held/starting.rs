@@ -44,10 +44,13 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
     let mut given_id = false;
     holder.arg("--by").arg(crate::hold::By::of(held).word());
     let program: Vec<String> = match held {
-        config::Held::Lines { fresh: new, resume, line, stop } => {
+        config::Held::Lines { fresh: new, resume, line, stop, settings } => {
             holder.arg("--line").arg(line);
             if let Some(stop) = stop {
                 holder.arg("--stop").arg(stop);
+            }
+            if !settings.is_empty() {
+                holder.arg("--settings").arg(serde_json::to_string(settings).map_err(|e| e.to_string())?);
             }
             let mut fill = |a: &String| {
                 given_id |= a.contains("{id}");
@@ -115,7 +118,7 @@ pub(super) async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, 
     let mut listening = false;
     while Instant::now() < until {
         match status(&kept.id).await {
-            Ok(crate::hold::State::Ready { session, offers }) => return Ok(Started { session, offers }),
+            Ok(crate::hold::State::Ready { session, offers, .. }) => return Ok(Started { session, offers }),
             Ok(crate::hold::State::Failed { why }) => return Err(NotStarted::Failed(why)),
             Ok(crate::hold::State::NoSuch(no)) => return Err(NotStarted::NoSuch(no)),
             Ok(_) => listening = true,

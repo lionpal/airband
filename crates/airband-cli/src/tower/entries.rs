@@ -268,6 +268,13 @@ impl Inner {
         // a key or a token in what was said is not kept in the chat (the agent it went to has it as he said it)
         e.scrub();
         self.unsaved.borrow_mut().insert(e.id.clone());
+        // an agent he put away that asks him something is back, so nothing waiting on him is hidden
+        if e.kind == Some(Kind::NeedsYou)
+            && let Some(agent) = e.agent.clone()
+            && self.is_archived(Some(&agent))
+        {
+            self.archive(&agent, false);
+        }
         let place = self.log.partition_point(|have| have.at <= e.at);
         self.log.insert(place, e);
         if self.log.len() > LOG_KEEP {

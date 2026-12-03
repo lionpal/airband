@@ -119,6 +119,7 @@ fn serve<E: Endpoint, H: Handler<T, Arc<App>>, T: 'static>(router: Router<Arc<Ap
     let method = match E::METHOD {
         wire::Method::Get => get(handler),
         wire::Method::Post => post(handler),
+        wire::Method::Put => axum::routing::put(handler),
         wire::Method::Delete => axum::routing::delete(handler),
     };
     router.route(E::PATH, method)
@@ -223,6 +224,9 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Brief, _, _>(r, summary_brief);
     let r = serve::<at::ForPhone, _, _>(r, for_phone);
     let r = serve::<at::Commands, _, _>(r, agent_commands);
+    let r = serve::<at::Settings, _, _>(r, agent_settings);
+    let r = serve::<at::SetSetting, _, _>(r, set_setting);
+    let r = serve::<at::Archive, _, _>(r, archive);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(app.clone(), presence_said))

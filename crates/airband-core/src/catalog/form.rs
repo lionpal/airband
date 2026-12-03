@@ -41,6 +41,8 @@ pub enum Malformed {
     Machines(NotMachines),
     /// A server program that cannot be fetched safely.
     Server(String),
+    /// A tool's settings: a role there twice, or a widest value that is not one of the setting's own.
+    ToolSettings(String),
 }
 
 /// What has voices: an offer of a provider's, or a model on the phone.
@@ -71,6 +73,7 @@ impl std::fmt::Display for Malformed {
             Malformed::Links(why) => f.write_str(why),
             Malformed::Machines(why) => write!(f, "{why}"),
             Malformed::Server(id) => write!(f, "{id}: not a program that can be fetched safely"),
+            Malformed::ToolSettings(id) => write!(f, "{id}: a setting's role is there twice, or a widest value is not one of its own"),
         }
     }
 }
@@ -118,6 +121,14 @@ pub fn check(c: &Catalog) -> Result<(), Malformed> {
             if c.providers.iter().flat_map(|q| q.offers.iter()).filter(|x| x.login == o.login && x.preferred && x.job == o.job).count() != 1 {
                 return Err(Malformed::TwoPreferred(o.login.clone()));
             }
+        }
+    }
+    // a tool's setting of each role is one, and its widest values are its own (or the tool's, when it lists them)
+    for t in &c.tools {
+        let twice = t.settings.iter().any(|s| t.settings.iter().filter(|o| o.role == s.role).count() != 1);
+        let stray = t.settings.iter().any(|s| s.widest.iter().any(|w| !s.choices.iter().any(|c| c.id == *w) && !(s.role == crate::settings::Role::Access && s.acp.is_some())));
+        if twice || stray {
+            return Err(Malformed::ToolSettings(t.id.clone()));
         }
     }
     // a job has one model to start with at most

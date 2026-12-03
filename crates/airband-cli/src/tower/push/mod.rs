@@ -256,7 +256,8 @@ pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
         let station = config::station(&app.cfg());
         let (note, to): (Notice, Vec<(String, Vec<PushTarget>)>) = {
             let inner = app.read();
-            let Some(e) = inner.log.iter().find(|e| e.id == id).filter(|e| deserves(e, now_ms())) else {
+            // a report from an agent he put away wakes nothing (one that asks him has been brought back)
+            let Some(e) = inner.log.iter().find(|e| e.id == id).filter(|e| deserves(e, now_ms()) && !inner.is_archived(e.agent.as_deref())) else {
                 return log(format!("push: line {id} stopped being news before it was sent; no notification"));
             };
             let needs_him = e.kind == Some(Kind::NeedsYou);

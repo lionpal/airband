@@ -44,7 +44,7 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
         failing_since: None,
         reading: None,
         reads_failed: None,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { taking_over: None, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, gives_back: false, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { taking_over: None, settings: 0, archived: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -322,7 +322,7 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let keys = Keys::derive(&laptop).unwrap();
     let seal_as = |p: &Pushed| airband_core::encode::base64(&keys.seal(Direction::Push, &serde_json::to_vec(p).unwrap()));
     let seal = |n: &Notice| seal_as(&Pushed::Show { notice: n.clone() });
-    let question = Notice { who_for: None, id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking) };
+    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking), who_for: None };
     let open = |links: Vec<String>, sealed: String, colours: HashMap<String, u8>| match open_notice(links, Some(sealed), colours) {
         NoticeOpening::Opened { notice } => Ok(notice),
         NoticeOpening::Plain { why } => Err(why),
@@ -2130,6 +2130,24 @@ fn a_poke_says_how_it_went_and_goes_once_however_often_he_taps() {
 fn a_poke_of_one_agent_names_it() {
     assert_eq!(super::poke::line(&["shop two".into()]), "Poked shop two");
     assert_eq!(super::poke::line(&["a".into(), "b".into(), "c".into()]), "Poked 3 agents");
+}
+
+#[test]
+fn an_agent_he_put_away_is_listed_apart_and_left_out_of_everything_but_its_own_chat() {
+    let mut state = two();
+    state.computers[0].agents.iter_mut().filter(|a| a.id == "backoffice login fix").for_each(|a| a.archived = true);
+    let desk = desk_of(state);
+    let view = desk.view();
+    // listed apart, with what the list shows of it; in no team, its line not in everyone's chat
+    assert_eq!(view.archived.iter().map(|a| a.callsign.as_str()).collect::<Vec<_>>(), ["backoffice login fix"]);
+    assert!(!view.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "backoffice login fix"));
+    assert!(!view.feed.iter().any(|m| m.id == "d1") && view.feed.iter().any(|m| m.id == "q1"));
+    // its own chat still has what it said, to read, and its menu brings it back and nothing else
+    desk.look(None, Some("backoffice login fix".into()));
+    let view = desk.view();
+    assert!(view.feed.iter().any(|m| m.id == "d1"));
+    let menu = view.agent_menu.unwrap();
+    assert!(menu.archived && menu.items == [super::agent_menu::DeskMenuItem::Unarchive]);
 }
 
 /// Words whose tries have gone on a while: his line stays where it is in the chat, and how the tries go is

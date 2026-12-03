@@ -208,6 +208,10 @@ pub struct DeskView {
     /// He asked to stop an agent and has not said yes yet ([`Desk::ask_stop`]): who, named so he cannot mistake
     /// it.
     pub stopping: Option<DeskStopAsk>,
+    /// The menu at the top of the one agent's chat he is looking at alone ([`DeskAgentMenu`]).
+    pub agent_menu: Option<super::agent_menu::DeskAgentMenu>,
+    /// The agents he put away, listed apart at the foot of the agents list.
+    pub archived: Vec<DeskArchived>,
     /// Looking at one team or agent: the end of everyone's chat, the way back, drawn behind as he swipes back
     /// to it. Empty on the view of everyone.
     pub behind: Vec<ChatMessage>,
@@ -270,6 +274,13 @@ pub enum DeskWhole {
     Failed { why: String },
 }
 
+/// An agent he put away, as the agents list shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskArchived {
+    pub id: String,
+    pub callsign: String,
+    pub badge: String,
+}
 /// Asking him before an agent is stopped: whom, by the name the chat shows and its computer.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeskStopAsk {

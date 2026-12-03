@@ -18,6 +18,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         let Some(round) = take(&shared, &radio, &station, epoch, &got) else { return };
         if got.is_ok() {
             super::slash::roster_came(&shared);
+            super::agent_menu::due(&shared);
         }
         // the names he is likely to say, for whatever listens on this device: his agents and their teams
         if got.is_ok() {

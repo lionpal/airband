@@ -21,6 +21,8 @@ struct AgentsMenu: View {
     /// An agent given back to a terminal: what carries it on there, shown for him to copy.
     @State private var givenBack: DeskGivenBack?
     @State private var newTeam = ""
+    /// The list of the agents he put away is open.
+    @State private var archivedOpen = false
 
     /// The small line under an agent's name, after its model: how hard it thinks, and "terminal" for one the
     /// computer knows runs in a terminal of his (it only gets messages from outside until it is taken over).
@@ -119,6 +121,28 @@ struct AgentsMenu: View {
                         .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(minHeight: 44)
                     }
                     .buttonStyle(.plain).padding(.top, 6)
+                }
+                // the agents he put away, faded, at the very foot: closed until he opens it
+                if !model.view.archived.isEmpty {
+                    Button { withAnimation(.snappy(duration: 0.2)) { archivedOpen.toggle() } } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: archivedOpen ? "chevron.down" : "chevron.right").font(.system(size: 12, weight: .semibold))
+                            Text("Archived").font(.system(size: 15, weight: .medium))
+                            Text("\(model.view.archived.count)").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.dim)
+                            Spacer()
+                        }
+                        .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).padding(.top, 14).opacity(0.7)
+                    .accessibilityLabel("Archived, \(model.view.archived.count)")
+                    if archivedOpen {
+                        ForEach(model.view.archived, id: \.id) { agent in
+                            row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, badge: agent.badge) {
+                                model.look(agent: agent.id)
+                            }
+                            .opacity(0.55)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 10)

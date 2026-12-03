@@ -37,6 +37,7 @@ pub mod redact;
 pub mod relay;
 pub mod routing;
 pub mod schema;
+pub mod settings;
 pub mod summary;
 pub mod template;
 pub mod token;

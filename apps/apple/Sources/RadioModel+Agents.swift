@@ -63,6 +63,15 @@ extension RadioModel {
     /// Open or close the list of his agents.
     func showAgents(_ open: Bool) { desk.showAgents(open: open) }
 
+    /// Change one of an agent's settings, now: `confirmed` once he said yes to the question the menu put first.
+    func setSetting(_ agent: String, _ setting: String, _ value: String, confirmed: Bool) {
+        tell("It was not changed.") { try self.desk.setSetting(agent: agent, setting: setting, value: value, confirmed: confirmed) }
+    }
+    /// Put an agent away, or bring it back.
+    func archive(_ agent: String, _ archived: Bool) {
+        tell(archived ? "It was not archived." : "It was not brought back.") { try self.desk.archiveAgent(agent: agent, archived: archived) }
+    }
+
     /// End an agent its computer runs: it finishes and leaves the radio.
     /// Give an agent its computer runs back to a terminal of his: with what carries it on there, to copy.
     func giveBack(_ agent: DeskMember, then: @escaping (DeskGivenBack) -> Void) {

@@ -72,7 +72,44 @@
           "{id}"
         ],
         "line": "{\"type\":\"user\",\"uuid\":{receipt},\"message\":{\"role\":\"user\",\"content\":{text}}}",
-        "stop": "{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{\"subtype\":\"interrupt\"}}"
+        "stop": "{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{\"subtype\":\"interrupt\"}}",
+        "settings": {
+          "set": {
+            "model": "{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{\"subtype\":\"set_model\",\"model\":{value}}}",
+            "effort": "{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{\"subtype\":\"apply_flag_settings\",\"settings\":{\"effortLevel\":{value}}}}",
+            "mode": "{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{\"subtype\":\"set_permission_mode\",\"mode\":{value}}}"
+          },
+          "answer": {
+            "id": [
+              "response",
+              "request_id"
+            ],
+            "ok": [
+              "response",
+              "subtype"
+            ],
+            "ok_is": "success"
+          },
+          "reads": {
+            "mode": {
+              "where": {
+                "type": "system"
+              },
+              "at": [
+                "permissionMode"
+              ]
+            },
+            "model": {
+              "where": {
+                "type": "system",
+                "subtype": "init"
+              },
+              "at": [
+                "model"
+              ]
+            }
+          }
+        }
       },
       "in_terminal": {
         "argv": [
@@ -330,5 +367,54 @@
     "commands_folder": "commands",
     "plugins_installed": "plugins/installed_plugins.json",
     "plugin_manifest": ".claude-plugin/plugin.json"
-  }
+  },
+  "settings": [
+    {
+      "id": "model",
+      "role": "model",
+      "name": "Model"
+    },
+    {
+      "id": "effort",
+      "role": "effort",
+      "name": "Effort"
+    },
+    {
+      "id": "mode",
+      "role": "access",
+      "name": "Permissions",
+      "choices": [
+        {
+          "id": "default",
+          "name": "Ask first"
+        },
+        {
+          "id": "acceptEdits",
+          "name": "Accept edits"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        },
+        {
+          "id": "dontAsk",
+          "name": "Don't ask"
+        },
+        {
+          "id": "bypassPermissions",
+          "name": "Bypass"
+        }
+      ],
+      "widest": [
+        "bypassPermissions"
+      ],
+      "not_live": [
+        "bypassPermissions"
+      ]
+    }
+  ]
 }
