@@ -164,6 +164,9 @@ impl Desk {
     }
 }
 
+/// How many of the last lines of everyone's chat are drawn behind a team's or an agent's as he swipes back.
+const BEHIND_SHOWN: usize = 12;
+
 impl Desk {
     fn view_now(&self) -> DeskView {
         // before the state is held: the choices ask the host for its keys
@@ -195,6 +198,15 @@ impl Desk {
         feed.extend(state.opening.as_ref().and_then(|o| stand_in(&state, &all, o)));
         // what he sent that his computer's chat does not have yet, as it will show there, under its own id
         feed.extend(on_its_way(&state, &agents).into_iter().filter(|m| here(m)));
+        // the chat of every agent, the way back from one team or agent: its end, drawn behind as he swipes back
+        let behind: Vec<ChatMessage> = if room.is_none() && agent.is_none() {
+            Vec::new()
+        } else {
+            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
+            behind.extend(on_its_way(&state, &agents));
+            behind.drain(..behind.len().saturating_sub(BEHIND_SHOWN));
+            behind
+        };
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);
         // only for the one agent he is looking at alone: from anywhere else it is never clear whom it stops
         let stoppable = agent.as_ref().and_then(|a| rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.can_stop && m.id == *a)).cloned();
@@ -235,6 +247,8 @@ impl Desk {
             focus: DeskFocus { room: room.clone(), agent: agent.clone() },
             stoppable,
             stopping,
+            poking: super::poke::poking(&state),
+            behind,
             agents_open: state.agents_open,
             whole,
             working,

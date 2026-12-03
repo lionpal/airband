@@ -104,20 +104,45 @@ extension FeedView {
                 .padding(.horizontal, 14).padding(.vertical, 14).frame(minHeight: 54)
                 .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
             let empty = draft.isBlank
+            // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
+            let shows = empty ? boxSend : nil
             Button {
-                if empty {
+                if shows == .failed, let last = model.view.sending.last {
+                    boxSend = .going
+                    model.sendAgain(last)
+                } else if empty {
                     typing = false
                     typingOpen = false
                 } else {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     // words nothing could take yet come back to where he typed them
-                    draft = model.send(draft) ?? ""
+                    let back = model.send(draft)
+                    draft = back ?? ""
+                    boxSend = back == nil ? .going : nil
                 }
             } label: {
-                Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 22, weight: .bold))
-                    .frame(width: 54, height: 54).background(empty ? Palette.raised : Palette.ink, in: Circle())
-                    .foregroundStyle(empty ? Palette.ink : Palette.ground)
+                ZStack {
+                    switch shows {
+                    case .going: ProgressView().tint(Palette.ground)
+                    case .there: Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).transition(.scale.combined(with: .opacity))
+                    case .failed: Image(systemName: "arrow.clockwise").font(.system(size: 20, weight: .bold))
+                    case nil: Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 22, weight: .bold))
+                    }
+                }
+                .frame(width: 54, height: 54).background(empty && shows == nil ? Palette.raised : Palette.ink, in: Circle())
+                .foregroundStyle(empty && shows == nil ? Palette.ink : Palette.ground)
+                .animation(.snappy(duration: 0.2), value: shows)
             }
-            .buttonStyle(.plain).accessibilityLabel(empty ? "Back to talking" : "Send")
+            .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send")
+            // its computer has it: a tick for a moment, then the microphone; turned away: try again
+            .onChange(of: model.view.latest) { _, now in
+                guard boxSend == .going, let now, !now.sending else { return }
+                boxSend = .there
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { if boxSend == .there { boxSend = nil } }
+            }
+            .onChange(of: model.view.sending.map(\.id)) { was, now in
+                if boxSend == .going, now.count > was.count { boxSend = .failed }
+            }
         }
         .padding(.horizontal, 8)
     }

@@ -1290,6 +1290,10 @@ fn the_core_says_whom_he_can_stop_where_an_agent_can_move_and_which_answers_woul
     desk.shared.state.lock().unwrap().computers[0].agents.iter_mut().filter(|a| a.id == "shop two").for_each(|a| a.stops = Some(false));
     assert_eq!(desk.confirm_stop(), Ok(()));
     assert_eq!(desk.view().stopping, None);
+    // looking at one agent, the end of everyone's chat is behind it, the way back; on everyone's, nothing
+    assert!(!desk.view().behind.is_empty());
+    desk.look(None, None);
+    assert!(desk.view().behind.is_empty());
     // the list of his agents, however it was opened, closes once he picks from it
     desk.show_agents(true);
     assert!(desk.view().agents_open);
@@ -2077,4 +2081,40 @@ fn a_long_message_opens_to_all_it_wrote_and_says_why_when_it_cannot() {
     assert!(matches!(wait(&desk, "r3"), DeskWhole::Failed { .. }));
     desk.open_whole("r3".into());
     assert!(matches!(desk.view().whole.get("r3"), Some(DeskWhole::Loading | DeskWhole::Failed { .. })));
+}
+
+#[test]
+fn a_poke_says_how_it_went_and_goes_once_however_often_he_taps() {
+    let mut state = two();
+    // shop two (mini) and ff one (macbook) stopped without finishing
+    for c in state.computers.iter_mut() {
+        c.agents.iter_mut().filter(|a| a.id == "shop two" || a.id == "ff one").for_each(|a| a.state = AgentState::Stalled);
+    }
+    let desk = desk_of(state);
+    let radios: Vec<Arc<Radio>> = desk.shared.state.lock().unwrap().computers.iter().map(|c| c.radio.clone()).collect();
+    assert_eq!(desk.view().poking, None);
+    desk.poke(None);
+    // on its way: one message to each computer, shown as one line of his naming how many he poked
+    assert_eq!(desk.view().poking, Some(DeskPoking::Sending));
+    let sent: Vec<Outgoing> = radios.iter().flat_map(|r| r.unsent()).collect();
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|o| o.label.as_deref() == Some("Poked 2 agents") && o.text == airband_core::routing::KEEP_GOING));
+    // a second tap meanwhile sends nothing more
+    desk.poke(None);
+    assert_eq!(radios.iter().map(|r| r.unsent().len()).sum::<usize>(), 2);
+    // the mini has it; the macbook turned it away: why, for that one only
+    radios[0].store.change(|s| s.outbox.clear());
+    let why = "It could not be sent.".to_string();
+    radios[1].store.change(|s| s.outbox.iter_mut().for_each(|o| o.undelivered = Some(crate::NotDelivered::Refused { why: why.clone() })));
+    let Some(DeskPoking::Failed { why: said }) = desk.view().poking else { panic!("not told it failed") };
+    assert_eq!(said.len(), 1);
+    // both have it: done
+    radios[1].store.change(|s| s.outbox.clear());
+    assert_eq!(desk.view().poking, Some(DeskPoking::Done));
+}
+
+#[test]
+fn a_poke_of_one_agent_names_it() {
+    assert_eq!(super::poke::line(&["shop two".into()]), "Poked shop two");
+    assert_eq!(super::poke::line(&["a".into(), "b".into(), "c".into()]), "Poked 3 agents");
 }

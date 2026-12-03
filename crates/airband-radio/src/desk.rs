@@ -43,6 +43,8 @@ mod station_host;
 mod takes;
 pub(crate) use takes::hear_held_back;
 mod takeover;
+mod poke;
+pub use poke::DeskPoking;
 pub use takeover::DeskTakeOver;
 mod tell;
 mod tile;
@@ -294,6 +296,8 @@ pub(crate) struct State {
     take_overs: takeover::TakeOvers,
     /// The agent he asked to stop, by id, until he says yes or no ([`Desk::ask_stop`]).
     stopping: Option<String>,
+    /// The poke he sent last ([`Desk::poke`]).
+    poke: Option<poke::Poke>,
     /// The list of his agents is open beside the chat ([`Desk::show_agents`]).
     agents_open: bool,
     /// Long messages he opened, by id: all of what each wrote, or how fetching it stands

@@ -131,15 +131,29 @@ impl Desk {
         let _back = self.deliver(text, Some(label), re, room, agent);
     }
     /// Set going again every agent that has stopped without finishing: in one team, or everywhere.
+    /// The poke goes at once, and the view says how it goes ([`DeskView::poking`]): on its way, then done
+    /// when each computer has it, or why for the computers that did not get it. A second tap while one is on
+    /// its way does nothing.
     pub fn poke(&self, room: Option<String>) {
-        // each computer with a stopped agent, and in one room, that room's team there by its id
-        let radios: Vec<(Arc<Radio>, Option<String>)> = {
-            let state = self.shared.state.lock().unwrap();
-            state.computers.iter().filter_map(|s| s.agents.iter().find(|a| a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r)).map(|a| (s.radio.clone(), room.as_ref().map(|_| a.team.clone())))).collect()
+        // each computer with a stopped agent, and in one room, that room's team there by its id; and whom
+        let radios = {
+            let mut state = self.shared.state.lock().unwrap();
+            if state.poke.as_ref().is_some_and(|p| super::poke::going(&state, p)) {
+                return;
+            }
+            let stalled: Vec<&ChatAgent> = state.everyone().into_iter().filter(|a| a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r)).collect();
+            if stalled.is_empty() {
+                return;
+            }
+            let label = super::poke::line(&stalled.iter().map(|a| a.callsign.clone()).collect::<Vec<_>>());
+            let radios: Vec<(Arc<Radio>, Option<String>)> = state.computers.iter().filter_map(|s| s.agents.iter().find(|a| a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r)).map(|a| (s.radio.clone(), room.as_ref().map(|_| a.team.clone())))).collect();
+            let ids: Vec<String> = radios.iter().map(|_| random_hex(12)).collect();
+            state.poke = Some(super::poke::Poke { ids: ids.clone() });
+            radios.into_iter().zip(ids).map(|((r, team), id)| (r, team, id, label.clone())).collect::<Vec<_>>()
         };
-        for (radio, team) in radios {
-            // what the chat shows for it is what the stopped agents are told
-            radio.queue_as(Outgoing { scope: team, ..Outgoing::of(airband_core::routing::KEEP_GOING.into()) }.with_act(Some(&Act::Control { control: airband_core::routing::Control::Poke })), Carry::Nothing);
+        for (radio, team, id, label) in radios {
+            // the agents are told to keep going; the chat shows whom he poked
+            radio.queue_as(Outgoing { id, scope: team, label: Some(label), ..Outgoing::of(airband_core::routing::KEEP_GOING.into()) }.with_act(Some(&Act::Control { control: airband_core::routing::Control::Poke })), Carry::Nothing);
         }
         self.shared.host.changed();
     }

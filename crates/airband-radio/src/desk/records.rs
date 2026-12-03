@@ -202,6 +202,11 @@ pub struct DeskView {
     /// He asked to stop an agent and has not said yes yet ([`Desk::ask_stop`]): who, named so he cannot mistake
     /// it.
     pub stopping: Option<DeskStopAsk>,
+    /// Looking at one team or agent: the end of everyone's chat, the way back, drawn behind as he swipes back
+    /// to it. Empty on the view of everyone.
+    pub behind: Vec<ChatMessage>,
+    /// How his last poke went ([`Desk::poke`]): on its way, done, or why not. Nothing before his first.
+    pub poking: Option<DeskPoking>,
     /// The list of his agents is open ([`Desk::show_agents`]), however he opened it.
     pub agents_open: bool,
     /// For each long message in the feed he opened: all of what it wrote, or how fetching it stands.

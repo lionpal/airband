@@ -33,15 +33,32 @@ extension FeedView {
                 // until someone has.
                 if model.online { Button { model.poke() } label: {
                     HStack(spacing: 8) {
-                        if !model.view.poked.isEmpty {
+                        if !model.view.poked.isEmpty && !pokedNow {
                             BadgePile(agents: model.view.poked, most: 3, step: 12, size: 20, ground: Palette.raised)
                         }
-                        Text("Poke").font(.system(size: 15, weight: .semibold))
+                        // on its way: a small spinner; done: a tick for a moment; then the button as it was
+                        if model.view.poking == .sending {
+                            ProgressView().controlSize(.small).tint(Palette.ink)
+                        } else if pokedNow {
+                            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.signal)
+                        }
+                        Text(pokedNow ? "Poked" : "Poke").font(.system(size: 15, weight: .semibold))
                     }
-                    .padding(.leading, model.view.poked.isEmpty ? 16 : 10).padding(.trailing, 16).frame(minHeight: 40)
+                    .padding(.leading, model.view.poked.isEmpty || pokedNow ? 16 : 10).padding(.trailing, 16).frame(minHeight: 40)
                     .background(Palette.raised, in: RoundedRectangle(cornerRadius: 13))
+                    .animation(.snappy(duration: 0.2), value: model.view.poking)
                 }
-                .buttonStyle(.plain).disabled(model.view.poked.isEmpty).opacity(model.view.poked.isEmpty ? 0.3 : 1)
+                .buttonStyle(PressedStyle()).disabled(model.view.poked.isEmpty || model.view.poking == .sending).opacity(model.view.poked.isEmpty && !pokedNow ? 0.3 : 1)
+                .onChange(of: model.view.poking) { _, now in
+                    switch now {
+                    case .done:
+                        pokedNow = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pokedNow = false }
+                    case .failed(let why):
+                        model.problem = why.joined(separator: " ")
+                    default: break
+                    }
+                }
                 .accessibilityLabel(model.view.poked.isEmpty ? "Poke" : "Poke " + model.view.poked.map(\.callsign).joined(separator: ", "))
                 .accessibilityHint("Tells every agent that has stopped without finishing to keep going") }
                 // stop what the one agent he is looking at is doing: only there, as the core says, and only once he

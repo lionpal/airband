@@ -192,7 +192,10 @@ extension RadioModel {
     }
 
     /// Set going again everyone who has stopped without finishing: in the team he is looking at, or everywhere.
-    func poke() { desk.poke(room: room) }
+    func poke() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        desk.poke(room: room)
+    }
 
     /// Fetch what the agent actually wrote. The core keeps it, and says while it is on its way and why when it
     /// could not be had (`view.whole`); asked again only after a failure.

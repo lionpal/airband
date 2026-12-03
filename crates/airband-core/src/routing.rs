@@ -387,6 +387,12 @@ mod tests {
         assert_eq!(badges(&[c("companies airband", "airband", true), c("other", "airband", true)])[0], pair("companies airband airband", "CA"));
         // one not in the roster it was worked out for is called whole, with the whole name's badge
         assert_eq!(Names::new(&[]).called(&c("shop", "twelve", false)).badge, "S12");
+        // its team renamed while he looks: the badge follows the name shown now, worked out again
+        let before = [c("companies airband", "airband", true), c("companies airband", "two", true)];
+        let after = [c("airband", "airband", true), c("airband", "two", true)];
+        let names = Names::new(&before);
+        assert!(!names.of_these(&after), "a renamed team is not seen as a change");
+        assert_eq!(badges(&after), [pair("airband", "A"), pair("airband two", "AT")]);
     }
     #[test]
     fn next_callsign() {
