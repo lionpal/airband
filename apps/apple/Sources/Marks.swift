@@ -46,11 +46,12 @@ struct PinnedAgent: View {
     let pin: DeskPin
 
     var body: some View {
-        Badge(text: pin.badge, colour: pin.colour, size: 40)
+        // a little smaller than a chip, and close together: a row of faces, not of buttons
+        Badge(text: pin.badge, colour: pin.colour, size: 34)
             .overlay(alignment: .bottomTrailing) {
-                StateDot(state: pin.state).id(pin.state).padding(3).background(Palette.ground, in: Circle()).offset(x: 4, y: 4)
+                StateDot(state: pin.state).id(pin.state).padding(2.5).background(Palette.ground, in: Circle()).offset(x: 3, y: 3)
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, -2)
     }
 }
 /// The one-tap pin on an agent's row in the list of his agents: pinned, it is at the top of the view of everyone.
