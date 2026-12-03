@@ -42,26 +42,28 @@ struct AskCard: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
-/// The answer row under a question: the agent's choices, then a small one that hands the decision back to the agent.
+/// The answer row under a question, as the core gives it: the agent's choices, then a small one that hands the
+/// decision back to the agent.
 struct Answers: View {
     @EnvironmentObject var model: RadioModel
     let m: ChatMessage
     var after: () -> Void = {}
-    /// What the small button sends. The agent reads it as its answer.
-    static let yolo = "Do whatever you think is best."
 
+    /// The whole row: a request for leave has two of its own, Allow and Deny; any other question has the answers
+    /// it offered, then the one that hands it back.
+    private var row: [AnswerButton] { answerButtons(permission: m.permission, options: m.options, recommended: m.recommended) }
+    /// The answers, drawn large.
+    private var buttons: [AnswerButton] { row.filter { $0.tapped != .yourCall } }
+    /// The one that hands it back, drawn small at the end.
+    private var handBack: AnswerButton? { row.first { $0.tapped == .yourCall } }
     /// Three answers, or a long one, do not fit side by side: each then gets a row of its own.
-    private var stacked: Bool { buttons.count > 2 || buttons.contains { $0.0.count > 16 } }
-    /// The buttons, each with what it stands for. A request for leave has two of its own, Allow and Deny; any
-    /// other question has the answers it offered.
-    private var buttons: [(String, Tapped)] {
-        answerButtons(permission: m.permission, options: m.options).map { ($0.words, $0.tapped) }
-    }
+    private var stacked: Bool { buttons.count > 2 || buttons.contains { $0.words.count > 16 } }
 
     private func choice(_ i: Int) -> some View {
-        let (text, tapped) = buttons[i]
-        let marked = !m.permission && m.recommended == UInt32(i)
-        return Button { model.tap(m, tapped); after() } label: {
+        let button = buttons[i]
+        let text = button.words
+        let marked = button.recommended
+        return Button { model.tap(m, button.tapped); after() } label: {
             // a long answer wraps to two lines inside the button, then shrinks; it never touches the edges
             Text(text).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
                 .multilineTextAlignment(.center).lineSpacing(-1).padding(.horizontal, 12).padding(.vertical, 6)
@@ -74,14 +76,14 @@ struct Answers: View {
         .accessibilityLabel(marked ? "\(text), recommended" : text)
     }
 
-    private var yolo: some View {
-        Button { model.answer(m, Answers.yolo); after() } label: {
-            Text("Your\ncall").font(.system(size: 12, weight: .semibold)).lineSpacing(-2)
+    private func yourCall(_ button: AnswerButton) -> some View {
+        Button { model.tap(m, button.tapped); after() } label: {
+            Text(button.words).font(.system(size: 12, weight: .semibold)).lineSpacing(-2).lineLimit(2)
                 .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
                 .frame(width: 46, height: 46)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain).accessibilityLabel("Do whatever you think is best")
+        .buttonStyle(.plain).accessibilityLabel(button.words)
     }
 
     /// Answer in his own words. It picks this question and opens the ordinary microphone at the bottom, which is
@@ -144,14 +146,14 @@ struct Answers: View {
                 ForEach(buttons.indices.dropLast(), id: \.self) { i in choice(i) }
                 HStack(spacing: 10) {
                     choice(buttons.count - 1)
-                    if !m.permission { respond(wide: false); yolo }
+                    if let back = handBack { respond(wide: false); yourCall(back) }
                 }
             }
         } else {
             HStack(spacing: 10) {
                 ForEach(buttons.indices, id: \.self) { i in choice(i) }
-                // permission to do something on his computer is a yes or a no: it is never handed back to the agent
-                if !m.permission { respond(wide: buttons.isEmpty); yolo }
+                // permission to do something on his computer is a yes or a no: the core never offers it back to the agent
+                if let back = handBack { respond(wide: buttons.isEmpty); yourCall(back) }
             }
         }
     }

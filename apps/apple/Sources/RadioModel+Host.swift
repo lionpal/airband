@@ -58,8 +58,6 @@ extension RadioModel {
         DispatchQueue.main.async {
             self.status = status
             if case .speaking = status {} else { self.caption = nil }
-            // the core has dealt with what he said (and not merely finished something else while he talks)
-            if case .listening = status {} else if case .sending = status {} else if !self.voice.micBusy { self.dictating = false; self.micOpen = false }
             // his words stay up while they are being sent, and go when the microphone has closed and they have gone
             if case .listening = status {} else if case .sending = status {} else { self.hearing = "" }
         }

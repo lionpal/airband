@@ -23,7 +23,7 @@ final class CarPlayTests: XCTestCase {
             CarSection(header: "Latest", rows: [row("It wants to push", .read(agent: "a2", message: "q"))]),
         ])
         let states = [CarVoiceKind.ready, .listening, .sending, .speaking, .offline].map { CarVoiceState(kind: $0, titles: ["Waiting"], symbol: "mic.fill", badge: false, buttons: [CarVoiceButton(action: .talk, title: "Talk", symbol: "mic.fill")]) }
-        return CarView(paired: true, launch: .talk(agent: nil, re: nil, listen: false), tabs: [agents, teams, computers], agent: agent, voice: CarVoice(faces: [CarFace(agent: "a2", callsign: "shop two", badge: "S2", colour: 1, working: true)], busy: "shop two working\u{2026}", agent: "a2", with: "shop two", states: states, end: "End"))
+        return CarView(paired: true, launch: .talk(agent: nil, re: nil, listen: false), tabs: [agents, teams, computers], agent: agent, voice: CarVoice(faces: [CarFace(agent: "a2", callsign: "shop two", badge: "S2", colour: 1, working: true)], busy: "shop two working\u{2026}", agent: "a2", with: "shop two", states: states, end: "End", top: "shop two working\u{2026}", topFaces: [], noMic: ["No microphone"]))
     }
 
     private func allowed(_ template: CPTemplate) -> Bool {

@@ -2,6 +2,25 @@
 //! words for why a line was not read aloud.
 use super::*;
 
+/// A mark on a line of the chat, for what is true of it beside its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LineMark {
+    /// No model read it, so it is shown as the agent wrote it.
+    Unjudged,
+    /// It was to be read out to him while he had reading aloud on, and was not, for this reason.
+    NotRead { why: airband_core::radio::NotRead },
+}
+
+/// What a mark says, in a sentence for him: shown when he asks.
+#[uniffi::export]
+pub fn mark_words(mark: LineMark) -> String {
+    match mark {
+        LineMark::Unjudged => "Shown as the agent wrote it. No summary was made.",
+        LineMark::NotRead { why } => not_read(why),
+    }
+    .into()
+}
+
 /// Why something an agent said was not read out to him while he had reading aloud on, in words for him.
 pub(crate) fn not_read(why: airband_core::radio::NotRead) -> &'static str {
     use airband_core::radio::NotRead;
@@ -29,7 +48,7 @@ impl ChatAgent {
 }
 
 pub(crate) fn chat(m: airband_core::radio::Message) -> ChatMessage {
-    ChatMessage { seq: m.seq, id: m.id, at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || m.cancelled, stalled: m.kind == Some(Kind::Stalled), unjudged: if m.kind == Some(Kind::Unjudged) { "Shown as the agent wrote it. No summary was made.".into() } else { String::new() }, long: m.long, text: m.text, queued: m.queued, held_there: m.held_there, seen: m.seen.unwrap_or(0), options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent, station: String::new(), computer: String::new(), open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, not_read: m.not_read.map(not_read).unwrap_or_default().to_string(), news: m.news }
+    ChatMessage { seq: m.seq, id: m.id, at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || m.cancelled, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: m.queued, held_there: m.held_there, seen: m.seen.unwrap_or(0), options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent, station: String::new(), computer: String::new(), open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news }
 }
 
 pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
@@ -78,8 +97,9 @@ pub struct ChatMessage {
     pub fyi: bool,
     /// The agent stopped here without finishing or asking: it needs a poke.
     pub stalled: bool,
-    /// No model read it, so it is shown as the agent wrote it: the words that say so, or empty.
-    pub unjudged: String,
+    /// What is true of it beside its words, each shown as a small mark: no model read it, or it was not read
+    /// aloud and why ([`mark_words`]).
+    pub marks: Vec<LineMark>,
     pub text: String,
     /// It is shown folded to its first lines, with a tap to open it: there is more than `text` says (`more(id)`
     /// has it), or `text` itself runs past a few lines. The one rule for this.
@@ -125,9 +145,6 @@ pub struct ChatMessage {
     /// it as a passed-on message, and it would ask again. Show why in place of the answers, and offer to take
     /// it over. A [`Desk`] fills this in; false otherwise.
     pub answer_apart: bool,
-    /// It was to be read out to him while he had reading aloud on, and was not: why, in a sentence. Empty for
-    /// every other line. Mark the line, and show the sentence when he asks.
-    pub not_read: String,
     /// It is news: it deserves a notification and is still to be heard. False once it stops being news, the
     /// moment its notification is taken down.
     pub news: bool,
@@ -233,4 +250,19 @@ pub struct ChatFeed {
     pub reads: String,
     /// Why what reads there could not, the last time it was asked, in words for him. Empty while it works.
     pub reads_failed: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_true_of_a_line_crosses_as_marks_and_is_worded_only_when_asked() {
+        let mut m: airband_core::radio::Message = serde_json::from_value(serde_json::json!({ "seq": 1, "id": "m1", "at": 1, "from": "shop 1", "group": "shop", "kind": "unjudged", "text": "as written", "not_read": "stale" })).unwrap();
+        assert_eq!(chat(m.clone()).marks, [LineMark::Unjudged, LineMark::NotRead { why: airband_core::radio::NotRead::Stale }]);
+        assert_eq!(mark_words(LineMark::NotRead { why: airband_core::radio::NotRead::Stale }), "Not read aloud. It was said before you turned reading on.");
+        m.kind = Some(Kind::Report);
+        m.not_read = None;
+        assert!(chat(m).marks.is_empty());
+    }
 }

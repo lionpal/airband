@@ -58,7 +58,7 @@ extension RadioModel {
             guard self.previewing == choice.name else { return }
             guard let data else {
                 self.previewing = nil
-                self.problem = wrong ?? "The sample could not be played."
+                self.problem = wrong ?? Words.sampleUnplayable
                 return
             }
             // through `Voice`, which holds the audio session; the row stops showing it as playing when it is over
@@ -69,7 +69,7 @@ extension RadioModel {
                 self.problem = "Close the microphone to hear the sample."
             case .unreadable:
                 self.previewing = nil
-                self.problem = "The sample could not be played."
+                self.problem = Words.sampleUnplayable
             }
         }
     }

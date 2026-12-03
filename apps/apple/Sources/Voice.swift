@@ -245,12 +245,16 @@ final class Voice: NSObject, @unchecked Sendable {
     private let micQueue = DispatchQueue(label: "dev.airband.mic", qos: .userInitiated)
     private static let micRate: Double = 16000
 
-    /// He tapped the microphone: start capturing now. The core comes for the audio a moment later, when it has
-    /// a pass for the listening service; nothing he says meanwhile is lost.
+    /// The core opened the microphone for him (`Desk.talk` said so): start capturing now. The core comes for the
+    /// audio a moment later, when it has a pass for the listening service; nothing he says meanwhile is lost.
+    /// When it has come already, it is capturing: that capture is his, and is left as it is.
     func openMic() {
         recLock.lock(); opening = true; recLock.unlock()
         micQueue.async {
-            let started = self.start()
+            self.recLock.lock()
+            let capturing = self.recording
+            self.recLock.unlock()
+            let started = capturing ? false : self.start()
             self.recLock.lock(); self.held = started; self.opening = false; self.recLock.unlock()
         }
     }

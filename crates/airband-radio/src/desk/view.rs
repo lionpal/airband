@@ -186,7 +186,13 @@ impl Desk {
         let tools = crate::services::coding_tools();
         let used: Vec<crate::services::CodingTool> = self.shared.chooser.tools().iter().filter_map(|id| tools.iter().find(|t| t.id == *id).cloned()).collect();
         let away: Vec<String> = if state.computers.len() > 1 { state.computers.iter().filter(|s| s.tried && !s.online).map(|s| state.computer_name(&s.id())).collect() } else { Vec::new() };
+        let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
+        let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && !m.to.is_empty()).map(|m| DeskLatest { message: m.id.clone(), read_at: (m.seen > 0).then_some(m.seen) });
         DeskView {
+            mic: state.mic_shown(),
+            calling: state.calling,
+            banners,
+            latest,
             opening: state.opening.as_ref().map(|o| opening_state(&state, &all, o)),
             focus: DeskFocus { room: room.clone(), agent: agent.clone() },
             stoppable,
@@ -284,6 +290,9 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     }
     rooms
 }
+
+/// A banner's line for an agent that asked nothing it can show.
+const TAP_TO_ANSWER: &str = "Tap to answer";
 
 /// What the place he types says of an agent his words cannot reach.
 pub(super) fn no_way_in(callsign: &str) -> String {

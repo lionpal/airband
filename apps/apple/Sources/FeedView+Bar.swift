@@ -226,7 +226,7 @@ extension FeedView {
                 .frame(width: 96, height: 112)
             }
             .buttonStyle(.plain).disabled(model.listening).opacity(model.listening ? 0.35 : 1)
-            .accessibilityLabel(model.calling ? "Stop reading aloud" : "Read aloud")
+            .accessibilityLabel(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud))
             .accessibilityAddTraits(model.calling ? .isSelected : [])
             Spacer(minLength: 0)
             Button { showQuick = false; Task { await model.talk() } } label: {
@@ -245,7 +245,7 @@ extension FeedView {
                 }
                 .frame(width: 96, height: 112)
             }
-            .buttonStyle(.plain).accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "Talk. \($0.line)" } ?? "Talk")
+            .buttonStyle(.plain).accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready, how far it has got is asked again a few times a second
             .task(id: model.micReadying == nil) {
                 while !Task.isCancelled, model.micReadying != nil {
@@ -282,12 +282,18 @@ extension FeedView {
         }
     }
 
-    /// What the + opens above the buttons: recent pictures, the way to attach, and the commands. A swipe down on it
-    /// closes it; it follows his finger down until he lets go.
+    /// What the + opens above the buttons: recent pictures, the way to attach, the quick messages, and the
+    /// commands. A swipe down on it closes it; it follows his finger down until he lets go.
     private var quickGrid: some View {
         VStack(spacing: 8) {
             RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             AttachTile { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
+            if !model.view.quick.isEmpty {
+                QuickMessages(quick: model.view.quick) { q in
+                    model.quick(q)
+                    withAnimation(.snappy(duration: 0.2)) { showQuick = false }
+                }
+            }
             // what is in the box would be lost to a "/": the way in is there while the box is empty or names one
             if draft.isBlank || draft.hasPrefix("/") {
                 CommandsTile(title: model.desk.commandsTitle(agent: aimedAgent)) { openCommands() }
@@ -310,6 +316,34 @@ extension FeedView {
             }
         })
         .transition(.scale(scale: 0.92, anchor: .bottomLeading).combined(with: .opacity))
+    }
+}
+
+/// The things he says all the time, as the computers serve them, two to a row: one tap sends one. The last
+/// spans the row when it would stand alone.
+struct QuickMessages: View {
+    let quick: [QuickMessage]
+    let send: (QuickMessage) -> Void
+
+    var body: some View {
+        Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(Array(stride(from: 0, to: quick.count, by: 2)), id: \.self) { i in
+                GridRow {
+                    tile(quick[i]).gridCellColumns(i + 1 < quick.count ? 1 : 2)
+                    if i + 1 < quick.count { tile(quick[i + 1]) }
+                }
+            }
+        }
+    }
+
+    private func tile(_ q: QuickMessage) -> some View {
+        Button { send(q) } label: {
+            Text(q.label).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(Palette.ink).padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 15))
+        }
+        .buttonStyle(.plain)
     }
 }
 

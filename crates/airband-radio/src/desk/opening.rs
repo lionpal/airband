@@ -113,7 +113,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         needs_you: false,
         fyi: false,
         stalled: false,
-        unjudged: String::new(),
+        marks: Vec::new(),
         text: o.words.clone(),
         long: false,
         queued: false,
@@ -132,7 +132,6 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         read: None,
         own_session: false,
         answer_apart: false,
-        not_read: String::new(),
         news: false,
     })
 }

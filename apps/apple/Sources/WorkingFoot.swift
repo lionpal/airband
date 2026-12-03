@@ -38,7 +38,7 @@ struct WorkingFoot: View {
     }
 
     private var words: String {
-        workers.count == 1 ? "\(workers[0].callsign) is working" : "\(workers.count) working"
+        workingWords(callsigns: workers.map(\.callsign))
     }
 }
 

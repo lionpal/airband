@@ -14,7 +14,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: [], working: [], afterFiles: nil, newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", noWayIn: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: [], working: [], afterFiles: nil, newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", noWayIn: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -34,7 +34,8 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         }
     }
     // call mode
-    @Published var calling = false
+    /// He is on a call, as the core says: what arrives is read aloud.
+    var calling: Bool { view.calling }
     @Published var status: RadioStatus = .idle
     @Published var hearing = "" // what he has said so far, while he is still speaking
     /// What the voice is saying now, when the voice service says when each word is spoken: the text, where each
@@ -42,14 +43,11 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     @Published var caption: Caption?
     /// A question's keyboard button was tapped: the screen opens the text box for it.
     @Published var typeNow = false
-    @Published var micOpen = false // he opened the microphone and has not sent or taken back what he said
-    var dictating = false // from his tap until the core has dealt with what he said
-    /// The microphone is open: his own tap opened it, or on a call it opened by itself for a question.
-    var listening: Bool {
-        if micOpen { return true }
-        if case .listening = status { return !dictating }
-        return false
-    }
+    /// He opened the microphone and has not sent or taken back what he said, as the core says.
+    var micOpen: Bool { view.mic == .open }
+    /// The microphone is open, as the core says: his own tap opened it, or on a call it opened by itself for his
+    /// reply. A tap sends what he said.
+    var listening: Bool { view.mic == .open || view.mic == .reply }
     @Published var reading: String? // the message being read aloud from its full text, by id
     @Published var tray: [TrayItem] = [] // photos and videos he has attached and not yet sent
     @Published var accounts: [StationAccounts] = [] // each computer's accounts, as last read
@@ -171,10 +169,13 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     /// through headphones or a car. From the phone's own speaker it stops.
     private func wentAway() {
         Preparing.whileAway()
-        guard calling else { return }
+        // where the sound goes now is the system's to say; whether the call goes on is the core's
         let onPhone: [AVAudioSession.Port] = [.builtInSpeaker, .builtInReceiver]
         let handsFree = AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { !onPhone.contains($0.portType) })
-        if !handsFree { Task { await setCalling(false) } }
+        if desk.putAway(handsFree: handsFree) {
+            voice.goOffDuty()
+            refresh()
+        }
     }
 
     private func setFront(_ on: Bool) {
@@ -324,7 +325,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         // (talking: opened at it), for a screenshot
         if let dev = Dev.text("devReadying") {
             micReadying = readyingShown(step: dev == "download" ? .downloading(got: 141_000_000, of: 345_000_000) : .preparing(done: 1, of: 3))
-            if dev == "talking" { micOpen = true }
+            if dev == "talking" { view.mic = .open }
             return
         }
         #endif
@@ -334,7 +335,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
 
     /// Open the microphone for him to talk, unless it is open already; with a question, about that question.
     func openMic(about question: ChatMessage? = nil) {
-        Task { @MainActor in if !self.micOpen { await self.talk(about: question) } }
+        Task { @MainActor in if self.view.mic == .shut { await self.talk(about: question) } }
     }
 
     /// An address the app was opened with: a pairing link, or what the Talk tile and a banner open it with.
@@ -356,24 +357,19 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     /// it offers, and then the microphone opens. What he says is the answer to that question, in whatever
     /// words he uses.
     func answer(_ id: String) {
-        guard let found = member(id) else { return }
-        let (agent, team) = found
-        // look at that agent, so the question is in view and his words go to it
-        look(room: team.id, agent: id)
-        let question = view.feed.last { $0.id == agent.questionId }
-        guard !agent.questionId.isEmpty else {
-            openMic()
-            return
-        }
-        stopReading()
-        reading = agent.questionId
-        DispatchQueue.global(qos: .userInitiated).async {
-            _ = self.desk.readQuestion(messageId: agent.questionId)
-            DispatchQueue.main.async {
-                // he stopped the reading, or went elsewhere: the microphone stays shut
-                guard self.reading == agent.questionId else { return }
-                self.reading = nil
-                self.openMic(about: question)
+        Task { @MainActor in
+            guard await self.micAllowed() else { return }
+            self.stopReading()
+            self.replyingTo = nil
+            // what is being read, for the screens; the core reads it, and says what came of the microphone after
+            let question = self.member(id)?.agent.questionId
+            self.reading = question?.isEmpty == false ? question : nil
+            DispatchQueue.global(qos: .userInitiated).async {
+                let tap = self.desk.answerAloud(agent: id)
+                DispatchQueue.main.async {
+                    if self.reading == question { self.reading = nil }
+                    self.follow(tap)
+                }
             }
         }
     }

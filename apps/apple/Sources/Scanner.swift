@@ -65,7 +65,7 @@ struct ScanSheet: View {
         }
         .overlay(alignment: .top) {
             HStack {
-                (Text("Point at the code ") + Text("airband pair").font(.system(size: 15, weight: .medium, design: .monospaced)) + Text(" shows"))
+                (Text("Point at the code ") + Words.pairCommand(size: 15) + Text(" shows"))
                     .font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 9).background(.black.opacity(0.55), in: Capsule())
                 Spacer()

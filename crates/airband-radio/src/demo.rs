@@ -253,6 +253,11 @@ impl DemoTower {
                 Some((l, Is::Question { options })) if (*index as usize) < options.len() => self.answered(chat, l, u, &options[*index as usize].reply),
                 _ => told(&self.script.over),
             },
+            // handed back to the agent: it goes as his words, to the one that asked; leave is never handed back
+            Some(Act::YourCall) => match waiting.map(|l| &l.is) {
+                Some(Is::Permission { .. }) => told(&self.script.cannot),
+                _ => self.words(chat, u, waiting),
+            },
             Some(Act::Control { .. } | Act::Launch(_)) => told(&self.script.cannot),
             None => self.words(chat, u, waiting),
         }

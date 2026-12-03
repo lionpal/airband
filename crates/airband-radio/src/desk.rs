@@ -28,6 +28,8 @@ mod slash;
 pub use mention::{MentionOffer, MentionsView};
 pub use slash::{AgentPick, CommandOffer, CommandsView};
 mod talk;
+pub use talk::{MicState, MicTap};
+use talk::Mic;
 mod station_host;
 mod takes;
 pub(crate) use takes::hear_held_back;
@@ -223,6 +225,12 @@ pub(crate) struct State {
     asking: Option<Asking>,
     /// He took back what he was saying: when the microphone closes, nothing is sent.
     discard: bool,
+    /// His turn at the microphone ([`talk`]).
+    mic: Mic,
+    /// The number of his last turn at the microphone.
+    turns: u64,
+    /// What the radio shown last said is that it is listening.
+    listening: bool,
     pub(crate) computers: Vec<Computer>,
     /// Answered here a moment ago: hidden from "waiting" before the tower confirms.
     answered: HashSet<String>,

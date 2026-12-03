@@ -181,6 +181,9 @@ pub enum Act {
     /// He tapped one of the answers the message `re` offered: which, by its place in the list. `text` is its
     /// words, which are what the agent gets.
     Option { index: u32 },
+    /// He handed the question `re` back to the agent that asked it: it decides. The agent gets
+    /// [`crate::routing::YOUR_CALL`]; `text` is only what the chat shows.
+    YourCall,
 }
 
 /// A new agent to start: where, with what, and on what. Each is an id from a list the tower gave.
