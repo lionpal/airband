@@ -6,7 +6,8 @@
 //!   This is the raw record: what the judge is tested against, and what an adapter's tests should replay.
 //! - `receipts`: every utterance id the tower has taken, with the answer it gave. A retry of the same id gets the
 //!   same answer and is never delivered twice, across restarts.
-//! - `deliveries`: each attempt to hand his words to an agent, and how it went.
+//! - `deliveries`: each attempt to hand his words to an agent, and how it went, by the agent's id (and what it was
+//!   called then, for reading the record).
 //! - `replays`: the id of every sealed request a radio sent the tower, with when, for as long as one counts as
 //!   fresh: a copy played back is dropped, after a restart too.
 //! - `tower_here`: the id this computer pulls from the relay under, kept with a digest of the machine it was made
@@ -15,8 +16,9 @@
 //! - `state`: who is on the radio, his teams, the agents the tower holds, and (apart) where each phone can be
 //!   woken. Small, rewritten on change.
 //!
-//! Intent is written before anything is done about it: an utterance has a receipt before it is routed, and an
-//! event is in `events` before it is acted on.
+//! Intent is written before anything is done about it: an utterance has a receipt before it is routed, and the
+//! agents it is for before it is handed to any; an event is in `events` before it is acted on, and one that cannot
+//! be written down is not acted on.
 use super::*;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -29,8 +31,23 @@ pub(super) enum Receipt {
     Begun,
     /// Already answered: this is what was said.
     Done(Reply),
+    /// The tower stopped part way through handing it over, after it reached at least one agent: what it had done
+    /// by then. Nothing of it is handed over again; what to tell him of it is the router's to say.
+    Interrupted(Handed),
     /// Whether it was answered could not be read just now, so it is not answered now: it could be a second time.
     Unknown(String),
+}
+
+/// What the tower had done with an utterance when it stopped part way through handing it over.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Handed {
+    /// The agents it was for, each by id with what it was called then; nothing when that was not written down
+    /// (an older build's record).
+    pub(super) intended: Option<Vec<(String, String)>>,
+    /// Each agent it reached, by id with what it was called then. An older build's record has no id.
+    pub(super) reached: Vec<(Option<String>, String)>,
+    /// The agents, by id, it was tried with and did not reach.
+    pub(super) failed: Vec<String>,
 }
 
 /// A value kept under its key in the state table, in place of what was there.
@@ -161,17 +178,30 @@ impl Store {
              pragma cache_size = -256;
              {messages};
              create table if not exists events (n integer primary key autoincrement, at integer not null, agent text not null, harness text not null, event text not null, agent_doc text);
-             create table if not exists receipts (id text primary key, at integer not null, reply text);
-             create table if not exists deliveries (n integer primary key autoincrement, at integer not null, message text not null, callsign text not null, ok integer not null, error text, utterance text);
+             create table if not exists receipts (id text primary key, at integer not null, reply text, intended text);
+             create table if not exists deliveries (n integer primary key autoincrement, at integer not null, message text not null, callsign text not null, ok integer not null, error text, utterance text, agent text);
              create table if not exists state (key text primary key, value text not null);
              create table if not exists replays (id text primary key, at integer not null);
              create table if not exists tower_here (one integer primary key check (one = 1), id text not null, machine text not null);",
             messages = *CREATE_MESSAGES
         ))
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
+        // a file an older build made has the columns added since
+        for (table, column) in [("receipts", "intended"), ("deliveries", "agent")] {
+            Store::add_column(&db, table, column).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
+        }
         // its log and index are there now that it has been written to
         Store::private(path)?;
         Ok(Store { db: Mutex::new(db) })
+    }
+
+    /// Add a text column to a table that does not have it yet.
+    fn add_column(db: &Connection, table: &str, column: &str) -> rusqlite::Result<()> {
+        let has = db.prepare(&format!("select 1 from pragma_table_info('{table}') where name = ?1"))?.exists(params![column])?;
+        if !has {
+            db.execute(&format!("alter table {table} add column {column} text"), [])?;
+        }
+        Ok(())
     }
 
     fn warn<T>(what: &str, r: rusqlite::Result<T>) -> Option<T> {
@@ -348,18 +378,22 @@ impl Store {
     }
 
     /// The record of what an agent's harness reported, as it arrived: the event and what the agent said of
-    /// itself, whether or not this build understands them. The one thing left out is a token for reaching the
-    /// agent, which is not this file's to keep.
-    pub(super) fn event(&self, raw: &Value) {
+    /// itself, whether or not this build understands them, each with any secret in it masked. The one thing left
+    /// out is a token for reaching the agent, which is not this file's to keep. An error says it is not on record,
+    /// and then nothing is to be made of it.
+    pub(super) fn event(&self, raw: &Value) -> Result<(), String> {
         let mut about = raw["agent"].clone();
         if let Some(deliver) = about.get_mut("deliver").and_then(Value::as_object_mut) {
             deliver.remove("token");
         }
+        let redact = airband_core::redact::redact;
         let db = self.db.lock().unwrap();
-        Self::warn(
-            "recording an event",
-            db.execute("insert into events (at, agent, harness, event, agent_doc) values (?1, ?2, ?3, ?4, ?5)", params![now_ms() as i64, raw["agent"]["id"].as_str().unwrap_or(""), raw["agent"]["harness"].as_str().unwrap_or(""), airband_core::redact::redact(&raw["event"].to_string()), about.to_string()]),
-        );
+        db.execute("insert into events (at, agent, harness, event, agent_doc) values (?1, ?2, ?3, ?4, ?5)", params![now_ms() as i64, raw["agent"]["id"].as_str().unwrap_or(""), raw["agent"]["harness"].as_str().unwrap_or(""), redact(&raw["event"].to_string()), redact(&about.to_string())])
+            .map(|_| ())
+            .map_err(|e| {
+                log(format!("database: recording an event: {e}"));
+                format!("the event could not be written down ({e})")
+            })
     }
 
     /// Take an utterance id before doing anything about it. The caller knows which ids this tower is answering
@@ -377,16 +411,13 @@ impl Store {
                 // answered, but the answer cannot be read: it is never answered a second time
                 Err(e) => Receipt::Done(Reply { say: format!("This was already answered; the answer could not be read ({e})."), listen: false, done: true, ..Reply::default() }),
             },
-            // A receipt with no answer: the tower stopped part way. If the words had already reached their
-            // agents, say so and deliver nothing again; a message arriving twice can be acted on twice. If who
-            // they reached cannot be read, nothing is done now: doing it again could deliver them twice.
-            Some(None) => match Self::delivered(&db, id) {
+            // A receipt with no answer: the tower stopped part way. If the words had already reached an agent,
+            // nothing is handed over again (a message arriving twice can be acted on twice), and what had been
+            // done is given back for him to be told. If who they reached cannot be read, nothing is done now:
+            // doing it again could deliver them twice.
+            Some(None) => match Self::handed(&db, id) {
                 Err(e) => Receipt::Unknown(e),
-                Ok(reached) if !reached.is_empty() => {
-                    let reply = Reply { say: format!("Sent to {}.", list(&reached)), listen: false, done: true, ..Reply::default() };
-                    Self::warn("closing a receipt", Self::set_reply(&db, id, &reply));
-                    Receipt::Done(reply)
-                }
+                Ok(handed) if !handed.reached.is_empty() => Receipt::Interrupted(handed),
                 Ok(_) => Self::take(&db, id),
             },
             None => Self::take(&db, id),
@@ -430,17 +461,39 @@ impl Store {
         Ok(id)
     }
 
-    /// `utterance` is the id the radio gave what he said, when it gave one.
-    pub(super) fn delivery(&self, message: &str, utterance: Option<&str>, callsign: &str, outcome: &Result<(), String>) {
+    /// The agents an utterance is for, each by id with what it is called, written to its receipt before it is
+    /// handed to any of them. An error says it could not be written, and then it is handed to none.
+    pub(super) fn intend(&self, utterance: &str, agents: &[(String, String)]) -> Result<(), String> {
         let db = self.db.lock().unwrap();
-        Self::warn("recording a delivery", db.execute("insert into deliveries (at, message, callsign, ok, error, utterance) values (?1, ?2, ?3, ?4, ?5, ?6)", params![now_ms() as i64, message, callsign, outcome.is_ok() as i64, outcome.as_ref().err(), utterance]));
+        db.execute("update receipts set intended = ?2 where id = ?1", params![utterance, serde_json::to_string(agents).unwrap()]).map(|_| ()).map_err(|e| {
+            log(format!("database: writing who an utterance is for: {e}"));
+            e.to_string()
+        })
     }
 
-    /// Who an utterance has already reached, or why that cannot be read.
-    fn delivered(db: &Connection, utterance: &str) -> Result<Vec<String>, String> {
-        let mut q = db.prepare("select callsign from deliveries where utterance = ?1 and ok = 1 order by n").map_err(|e| e.to_string())?;
-        let rows = q.query_map(params![utterance], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())
+    /// One attempt to hand his words to an agent: the line they are, the id the radio gave what he said (when it
+    /// gave one), the agent by id with what it is called, and how it went.
+    pub(super) fn delivery(&self, message: &str, utterance: Option<&str>, agent: &str, called: &str, outcome: &Result<(), String>) {
+        let db = self.db.lock().unwrap();
+        Self::warn("recording a delivery", db.execute("insert into deliveries (at, message, agent, callsign, ok, error, utterance) values (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![now_ms() as i64, message, agent, called, outcome.is_ok() as i64, outcome.as_ref().err(), utterance]));
+    }
+
+    /// What an utterance had been handed to and who it was for, or why that cannot be read.
+    fn handed(db: &Connection, utterance: &str) -> Result<Handed, String> {
+        let text = |e: rusqlite::Error| e.to_string();
+        let intended: Option<String> = db.query_row("select intended from receipts where id = ?1", params![utterance], |r| r.get(0)).optional().map_err(text)?.flatten();
+        let intended = intended.map(|t| serde_json::from_str::<Vec<(String, String)>>(&t).map_err(|e| format!("who it was for cannot be read ({})", unread(&e)))).transpose()?;
+        let mut q = db.prepare("select agent, callsign, ok from deliveries where utterance = ?1 order by n").map_err(text)?;
+        let rows = q.query_map(params![utterance], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0))).map_err(text)?;
+        let mut handed = Handed { intended, ..Handed::default() };
+        for row in rows {
+            match row.map_err(text)? {
+                (agent, called, true) => handed.reached.push((agent, called)),
+                (Some(agent), _, false) => handed.failed.push(agent),
+                (None, _, false) => {}
+            }
+        }
+        Ok(handed)
     }
 
     /// The database held, as another writer would hold it: for tests of what does not wait on it.
@@ -594,23 +647,62 @@ mod tests {
     fn a_tower_that_stopped_after_delivering_does_not_deliver_again() {
         let (s, path) = store("redeliver");
         assert!(matches!(s.begin_receipt("u2"), Receipt::Begun));
-        s.delivery("m1", Some("u2"), "backoffice one", &Ok(()));
-        // the tower stops here, before the receipt is closed; the radio tries the same utterance again
-        assert!(matches!(s.begin_receipt("u2"), Receipt::Done(r) if r.say == "Sent to backoffice one."));
+        let both = [("a1".to_string(), "backoffice one".to_string()), ("a2".to_string(), "shop one".to_string()), ("a3".to_string(), "shop two".to_string())];
+        s.intend("u2", &both).unwrap();
+        s.delivery("m1", Some("u2"), "a1", "backoffice one", &Ok(()));
+        s.delivery("m1", Some("u2"), "a2", "shop one", &Err("refused".into()));
+        // the tower stops here, before the receipt is closed and before the third was tried; the radio tries the
+        // same utterance again: what had been done comes back by id, with who it was for
+        let Receipt::Interrupted(handed) = s.begin_receipt("u2") else { panic!("taken as handed over part way") };
+        assert_eq!(handed, Handed { intended: Some(both.to_vec()), reached: vec![(Some("a1".into()), "backoffice one".into())], failed: vec!["a2".into()] });
         // one that stopped before reaching anyone is taken up again
         assert!(matches!(s.begin_receipt("u3"), Receipt::Begun));
-        s.delivery("m2", Some("u3"), "shop one", &Err("gone".into()));
+        s.delivery("m2", Some("u3"), "a2", "shop one", &Err("gone".into()));
         assert!(matches!(s.begin_receipt("u3"), Receipt::Begun));
         let _ = std::fs::remove_file(path);
     }
 
     #[test]
-    fn an_event_is_kept_as_it_came_without_the_way_to_reach_the_agent() {
+    fn a_file_an_older_build_made_gets_the_columns_added_since() {
+        let path = std::env::temp_dir().join(format!("airband-store-older-{}.db", crate::config::random_hex(4)));
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(
+                "create table receipts (id text primary key, at integer not null, reply text);
+                 create table deliveries (n integer primary key autoincrement, at integer not null, message text not null, callsign text not null, ok integer not null, error text, utterance text);
+                 insert into receipts (id, at) values ('u1', 1);
+                 insert into deliveries (at, message, callsign, ok, utterance) values (1, 'm1', 'shop one', 1, 'u1');",
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        // what the older build recorded is read as it was: reached, by what it was called, with no id
+        let Receipt::Interrupted(handed) = s.begin_receipt("u1") else { panic!("taken as handed over part way") };
+        assert_eq!(handed, Handed { intended: None, reached: vec![(None, "shop one".into())], failed: Vec::new() });
+        assert!(matches!(s.begin_receipt("u2"), Receipt::Begun));
+        s.intend("u2", &[("a1".into(), "shop one".into())]).unwrap();
+        s.delivery("m2", Some("u2"), "a1", "shop one", &Ok(()));
+        assert!(matches!(s.begin_receipt("u2"), Receipt::Interrupted(Handed { reached, .. }) if reached == [(Some("a1".to_string()), "shop one".to_string())]));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_event_is_kept_as_it_came_without_the_way_to_reach_the_agent_or_any_secret() {
         let (s, path) = store("events");
-        s.event(&json!({ "schema": "airband.agent/1", "agent": { "id": "a", "harness": "new-thing", "deliver": { "kind": "socket", "path": "/s", "token": "secret" } }, "event": { "type": "molting", "depth": 3 } }));
+        let key = format!("ghp_{}", "a".repeat(36));
+        s.event(&json!({ "schema": "airband.agent/1", "agent": { "id": "a", "harness": "new-thing", "title": format!("use {key}"), "deliver": { "kind": "socket", "path": "/s", "token": "secret" } }, "event": { "type": "molting", "depth": 3 } })).unwrap();
         let (event, about): (String, String) = s.db.lock().unwrap().query_row("select event, agent_doc from events", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&event).unwrap(), json!({ "type": "molting", "depth": 3 }));
         assert!(about.contains("/s") && !about.contains("secret"));
+        assert!(about.contains("use ghp_") && !about.contains(&key), "{about}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_event_that_cannot_be_written_down_says_so() {
+        let (s, path) = store("events-unwritten");
+        s.db.lock().unwrap().execute("drop table events", []).unwrap();
+        assert!(s.event(&json!({ "agent": { "id": "a" }, "event": { "type": "stop" } })).is_err());
         let _ = std::fs::remove_file(path);
     }
 

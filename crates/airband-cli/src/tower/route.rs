@@ -11,7 +11,7 @@ mod understand;
 mod utterance;
 use start::*;
 use understand::*;
-pub(super) use utterance::on_utterance;
+pub(super) use utterance::{after_stopping, on_utterance};
 
 /// A new question put to him, under an id of its own: his answer comes back naming it.
 fn new_question() -> airband_core::ids::QuestionId {

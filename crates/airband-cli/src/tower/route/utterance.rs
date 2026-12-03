@@ -360,6 +360,12 @@ async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Option<&str>, 
     let content = format!("From {name}, on his phone.{many}\n\n{rest}{files}", name = app.cfg().name);
     let answering = answering(app, re);
     let (mut sent, mut failed, mut queued, mut saying) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // who they are for is written down before they are handed to any: a tower that stops part way can then say
+    // which of them they did not reach. When it cannot be written, they are handed to none.
+    let intended: Vec<(String, String)> = to.targets.iter().map(|t| (t.agent.id.clone(), t.callsign.text())).collect();
+    if app.store.intend(uid, &intended).is_err() {
+        return Reached { sent, failed: to.targets.iter().map(|t| (t.clone(), NotReachable::Failed)).collect(), queued, saying };
+    }
     for t in &to.targets {
         let about = answering(&t.agent.id);
         let content = if about.is_empty() { content.clone() } else { content.replacen("\n\n", &format!("\n\n{about}"), 1) };
@@ -396,7 +402,7 @@ async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Option<&str>, 
             Some(how) => deliver(app, how, &t.agent.id, &content, &ids).await.map_err(|e| (NotReachable::Failed, e)),
             None => Err((NotReachable::NoWayIn, NO_WAY_IN.to_string())),
         };
-        app.store.delivery(message_id, Some(uid), &t.callsign.text(), &outcome.clone().map(|_| ()).map_err(|(_, e)| e));
+        app.store.delivery(message_id, Some(uid), &t.agent.id, &t.callsign.text(), &outcome.clone().map(|_| ()).map_err(|(_, e)| e));
         match outcome {
             Ok(Took::Has) => sent.push(t.clone()),
             Ok(Took::Saying(receipt)) => saying.push((t.clone(), receipt)),
@@ -484,12 +490,7 @@ fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, 
         (true, false) => format!("not delivered: {}", missed_of(&failed)),
         (false, false) => format!("delivered to {}; not delivered: {}", ids_of(&sent), missed_of(&failed)),
     });
-    let reply = say(match (sent_names.len(), failed_names.len()) {
-        (0, _) => format!("Could not reach {}.", list(&failed_names)),
-        (n, 0) if n > 3 => format!("Sent to all {n}."),
-        (_, 0) => format!("Sent to {}.", list(&sent_names)),
-        _ => format!("Sent to {}. Could not reach {}.", list(&sent_names), list(&failed_names)),
-    });
+    let reply = say(sent_to(&sent_names, &failed_names));
     // the ones it did not reach, each with why: the radio keeps his words for them
     let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.clone(), why: *why }).collect() }));
     // it reached everyone it was for: the words only confirm that
@@ -498,6 +499,38 @@ fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, 
     let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, settles, ..reply };
     inner.due(said, radio, &reply);
     reply
+}
+
+/// Who his words reached and who they did not, by name, as he is told it.
+fn sent_to(sent: &[String], failed: &[String]) -> String {
+    match (sent.len(), failed.len()) {
+        (0, _) => format!("Could not reach {}.", list(failed)),
+        (n, 0) if n > 3 => format!("Sent to all {n}."),
+        (_, 0) => format!("Sent to {}.", list(sent)),
+        _ => format!("Sent to {}. Could not reach {}.", list(sent), list(failed)),
+    }
+}
+
+/// What he is told of words the tower had handed over part way when it stopped (`store::Handed`): the agents
+/// they reached, and each they were for and did not reach, with why: tried and failed, or not known to have
+/// them (the tower stopped before it handed them over, or before it heard how that went). Nothing is handed
+/// over again; the radio keeps his words for the ones they did not reach. Each agent goes by what it is called
+/// now, or, once gone, by what it was called then.
+pub(in crate::tower) fn after_stopping(app: &App, handed: &store::Handed) -> Reply {
+    let inner = app.read();
+    let name = |id: &str, was: &str| inner.find(id).map(|s| inner.called(s).said).unwrap_or_else(|| was.to_string());
+    let reached: Vec<&str> = handed.reached.iter().filter_map(|(id, _)| id.as_deref()).collect();
+    let sent: Vec<String> = handed.reached.iter().map(|(id, was)| id.as_deref().map_or_else(|| was.clone(), |id| name(id, was))).collect();
+    let missed: Vec<(Missed, String)> = handed
+        .intended
+        .iter()
+        .flatten()
+        .filter(|(id, _)| !reached.contains(&id.as_str()))
+        .map(|(id, was)| (Missed { agent: id.clone(), why: if handed.failed.contains(id) { NotReachable::Failed } else { NotReachable::Untold } }, name(id, was)))
+        .collect();
+    let failed: Vec<String> = missed.iter().map(|(_, n)| n.clone()).collect();
+    let undelivered = (!missed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: missed.into_iter().map(|(m, _)| m).collect() }));
+    Reply { done: undelivered.is_none(), undelivered, ..say(sent_to(&sent, &failed)) }
 }
 
 /// Agents his words did not reach, for the log: each by the start of its id, with why by kind.
@@ -604,6 +637,32 @@ mod tests {
         // with nobody elsewhere, the one agent here is all they can be for (and it has no way in)
         let reply = said(&crate::tower::http::tests::app("unread-near"), Vec::new()).await;
         assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::NoWayIn }] }));
+    }
+
+    /// Words handed over part way when the tower stopped: he is told who they reached by what each is called
+    /// now, and each they were for and did not reach is said by id with why, never taken as sent.
+    #[test]
+    fn words_handed_over_part_way_before_a_restart_say_who_they_did_not_reach() {
+        let app = crate::tower::http::tests::app("after-stopping");
+        {
+            let mut inner = app.change();
+            for id in ["a", "b"] {
+                inner.check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with(id, "test") }).unwrap();
+            }
+        }
+        let handed = store::Handed {
+            intended: Some(vec![("a".into(), "old a".into()), ("b".into(), "old b".into()), ("c".into(), "garden one".into())]),
+            reached: vec![(Some("a".into()), "old a".into())],
+            failed: vec!["b".into()],
+        };
+        let reply = after_stopping(&app, &handed);
+        assert_eq!(reply.say, "Sent to shop one. Could not reach shop two and garden one.");
+        assert!(!reply.done);
+        assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "b".into(), why: NotReachable::Failed }, Missed { agent: "c".into(), why: NotReachable::Untold }] }));
+        // everyone it was for: it went
+        let all = store::Handed { intended: Some(vec![("a".into(), "old a".into())]), reached: vec![(Some("a".into()), "old a".into())], failed: Vec::new() };
+        let reply = after_stopping(&app, &all);
+        assert_eq!((reply.say.as_str(), reply.done, reply.undelivered), ("Sent to shop one.", true, None));
     }
 
     #[tokio::test(flavor = "current_thread")]

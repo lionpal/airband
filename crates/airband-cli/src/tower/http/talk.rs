@@ -141,6 +141,16 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
             log(format!("utterance {} from {} by {via}: already answered, the same answer given again", u.id, radio_tag(&radio)));
             return Ok(Json(Outcome::Answered { reply }));
         }
+        // handed over part way when the tower stopped: nothing is handed over again, and he is told what came of it
+        Receipt::Interrupted(handed) => {
+            let reply = after_stopping(&app, &handed);
+            let mut inner = app.change();
+            inner.answering.remove(&u.id);
+            // written to its receipt with the next lines: asked again before then, it is the same answer
+            inner.answered.push((u.id.clone(), reply.clone()));
+            log(format!("utterance {} from {} by {via}: handed over part way before a restart; what came of it given, nothing handed over again", u.id, radio_tag(&radio)));
+            return Ok(Json(Outcome::Answered { reply }));
+        }
         // the radio keeps it and sends it again: answered now, it might be answered twice
         Receipt::Unknown(why) => {
             app.change().answering.remove(&u.id);
