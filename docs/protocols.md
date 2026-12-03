@@ -492,6 +492,9 @@ It is given no tools. `airband setup` or `airband model` chooses it; it is `summ
 
 `kind` is a provider's id and `offer` is which of its offers (a provider can do one job more than one way).
 The key is the provider's, kept in `keys` under its id and never written here: one key serves all its offers.
+The settings file says its version first (`"schema": "airband.kept.config/1"`; one with none is from before
+versions). A setting this build does not know is written back as it was, and a file of a newer version is
+neither read nor written.
 
 A provider's row says how its key is tested, under `key.check`: `{ method, url, auth: { header, prefix },
 headers, good, wrong_key, refused, paid }`. It is one request that costs nothing and that a wrong key fails
