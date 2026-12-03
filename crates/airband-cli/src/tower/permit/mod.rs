@@ -41,6 +41,17 @@ pub(super) struct Decided {
     pub(super) reason: String,
 }
 
+/// A request nobody has settled is over this long after it was asked, however its tool still asks after it.
+const ASKED_FOR_AT_MOST: Duration = Duration::from_secs(3600);
+/// A request whose tool has not asked after it for this long is over: the tool has stopped waiting.
+const POLLED_WITHIN: Duration = Duration::from_secs(60);
+/// How many of an agent's own answers to its question are buttons, and how long each may be to fit on one.
+/// With more, or a longer one, he answers in words.
+const CHOICES: usize = 4;
+const CHOICE_LONGEST: usize = 28;
+/// A question longer than this is shown by its opening; all of it is one tap away.
+const QUESTION_SHOWN: usize = 220;
+
 impl Permit {
     /// How it ended once nobody waits on it: past the time its tool gave it, the tool settled it itself;
     /// otherwise nobody asks after it any more.
@@ -51,7 +62,7 @@ impl Permit {
     /// when the harness has stopped asking after it, the time its tool gave it is up, or an hour has gone by.
     pub(super) fn live(&self) -> bool {
         let in_time = self.until.is_none_or(|t| airband_core::clock::now_secs() < t);
-        self.asked.elapsed() < Duration::from_secs(3600) && (self.decided.is_some() || (in_time && self.polled.elapsed() < Duration::from_secs(60)))
+        self.asked.elapsed() < ASKED_FOR_AT_MOST && (self.decided.is_some() || (in_time && self.polled.elapsed() < POLLED_WITHIN))
     }
 }
 
@@ -141,11 +152,11 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     let (line, options, detail, more) = match &ask.question {
         Some(q) => {
             log(format!("{}: asks him a question", short_id(&session.agent.id)));
-            let choices: Vec<String> = q.choices.iter().filter(|c| c.chars().count() <= 28).take(4).cloned().collect();
+            let choices: Vec<String> = q.choices.iter().filter(|c| c.chars().count() <= CHOICE_LONGEST).take(CHOICES).cloned().collect();
             let all = if q.choices.is_empty() { q.text.clone() } else { format!("{}\n\n{}", q.text, q.choices.iter().map(|c| format!("- {c}")).collect::<Vec<_>>().join("\n")) };
             // a long question is shown by its opening; all of it is one tap away, as for any message
-            let line = airband_core::prose::clip(&q.text, 220);
-            let more = !q.choices.is_empty() || q.text.chars().count() > 220;
+            let line = airband_core::prose::clip(&q.text, QUESTION_SHOWN);
+            let more = !q.choices.is_empty() || q.text.chars().count() > QUESTION_SHOWN;
             (line, if choices.len() == q.choices.len() { choices } else { Vec::new() }, all, more)
         }
         None => {

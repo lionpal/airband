@@ -45,10 +45,13 @@ impl RelaySaid {
     }
 }
 
+/// How long the relay has to say it has closed a channel.
+const CLOSED_WITHIN: Duration = Duration::from_secs(8);
+
 /// Tell the relay a channel is finished with (`airband unpair`), so it does not keep it on record for ever.
 pub(crate) fn close_channel(relay: &str, keys: &Keys) -> Result<RelaySaid, String> {
     let ask = Ask::delete(keys.to(relay, Route::Channel)).header("authorization", keys.as_tower());
-    airband_io::http::Client::new(Duration::from_secs(8)).send(ask).map(|r| RelaySaid::of(r.status().as_u16())).map_err(|e| e.to_string())
+    airband_io::http::Client::new(CLOSED_WITHIN).send(ask).map(|r| RelaySaid::of(r.status().as_u16())).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

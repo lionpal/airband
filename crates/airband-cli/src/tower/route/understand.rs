@@ -206,6 +206,15 @@ fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>) -> Result
     Ok(Scene { spoken, focus: focus.map(|f| (f, before)), all, quiet, names: inner.names(), active })
 }
 
+/// How many of the agents that have spoken since he last did are listed with what they said, and how many are
+/// in all: past these an agent is listed by its name alone, which he can still say.
+const LISTED_WITH_WORDS: usize = 6;
+const LISTED_WITH_WORDS_IN_ALL: usize = 12;
+/// How many of the agents another of his computers has are listed.
+const LISTED_ELSEWHERE: usize = 8;
+/// How many of the likeliest agents he is offered when he is asked who his words are for.
+const ASKED_AMONG: usize = 3;
+
 /// Everyone he could mean, numbered, and a line for each: the ones that have spoken since he last did first, then
 /// the rest of the room, then the agents another of his computers has.
 fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: u64) -> (Vec<Listed<'a>>, Vec<String>) {
@@ -222,9 +231,9 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: 
     let mut lines: Vec<String> = Vec::new();
     for (i, (s, e)) in scene.spoken.iter().enumerate() {
         listed.push(Listed::Here(s));
-        lines.push(if i < 6 { line(listed.len(), s, e, true) } else { bare(listed.len(), s) });
+        lines.push(if i < LISTED_WITH_WORDS { line(listed.len(), s, e, true) } else { bare(listed.len(), s) });
     }
-    let room_left = 12usize.saturating_sub(scene.spoken.len().min(6));
+    let room_left = LISTED_WITH_WORDS_IN_ALL.saturating_sub(scene.spoken.len().min(LISTED_WITH_WORDS));
     for (i, (s, e)) in scene.quiet.iter().enumerate() {
         listed.push(Listed::Here(s));
         lines.push(match e {
@@ -234,7 +243,7 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: 
         });
     }
     // the agents he can see that another of his computers has: his words may be for one of them
-    for o in others.iter().take(8) {
+    for o in others.iter().take(LISTED_ELSEWHERE) {
         listed.push(Listed::Elsewhere(o));
         let (n, letters) = (listed.len(), o.badge.clone());
         lines.push(if o.said.is_empty() { format!("{n}. {} (letters {letters}; on another of his computers; has said nothing yet)", o.callsign) } else { format!("{n}. {} (letters {letters}; on another of his computers; {} ago): {}", o.callsign, ago(o.ago * 1000), o.said) });
@@ -386,7 +395,7 @@ fn no_answer(app: &App, all: &[Session], can_start: bool, elsewhere: bool) -> Ro
     match all {
         [] => Routed::Ask(Vec::new()),
         [only] if !could_be_new && !elsewhere => Routed::Sure(vec![only.clone()]),
-        several => Routed::Ask(several.iter().take(3).cloned().collect()),
+        several => Routed::Ask(several.iter().take(ASKED_AMONG).cloned().collect()),
     }
 }
 
@@ -429,7 +438,7 @@ fn answered(mut judged: Out, scene: &Scene, listed: &[Listed], menus: &Menus, pr
     // the likeliest first, so "the first one" or a bare callsign settles it
     let everyone = scene.spoken.iter().map(|(s, _)| s).chain(scene.quiet.iter().map(|(s, _)| s));
     let mut likely: Vec<Session> = here;
-    everyone.take(3).for_each(|s| if !likely.iter().any(|l| l.agent.id == s.agent.id) { likely.push(s.clone()) });
+    everyone.take(ASKED_AMONG).for_each(|s| if !likely.iter().any(|l| l.agent.id == s.agent.id) { likely.push(s.clone()) });
     Routed::Ask(likely)
 }
 

@@ -66,6 +66,12 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     Ok(())
 }
 
+/// How long the name of an agent's model or effort may be.
+const MODEL_LONGEST: usize = 32;
+/// How many pictures an agent touched are held for what it says next: one working through a folder of
+/// screenshots has only its latest worth keeping.
+const PICTURES_HELD: usize = 12;
+
 /// The ids of the events lately taken in, the newest last. Enough to cover a reporter sending one again after
 /// a timeout or from its kept folder; an event without an id is never taken for another.
 #[derive(Default)]
@@ -213,7 +219,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             inner.no_longer_waiting(&id);
         }
         Event::Activity { text } => {
-            let text: String = airband_core::prose::clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), 80);
+            let text: String = airband_core::prose::clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), DOING_LONGEST);
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             // it is doing something, so it is working, whatever it last said
             s.waiting = false;
@@ -241,7 +247,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         // a radio that is looking sees the roster change
         Event::Tasks { change } => change.apply(&mut inner.session(&id).unwrap().tasks),
         Event::Model { name, effort } => {
-            let short = |t: String| -> Option<String> { Some(airband_core::prose::clip(&t.split_whitespace().collect::<Vec<_>>().join(" "), 32)).filter(|t| !t.is_empty()) };
+            let short = |t: String| -> Option<String> { Some(airband_core::prose::clip(&t.split_whitespace().collect::<Vec<_>>().join(" "), MODEL_LONGEST)).filter(|t| !t.is_empty()) };
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             (s.model, s.effort) = (short(name), effort.and_then(short));
             return Ok(());
@@ -269,7 +275,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
                 s.pictures.push(pictures::Seen { picture, shown });
             }
             // an agent working through a folder of screenshots: only the latest are worth keeping
-            let extra = s.pictures.len().saturating_sub(12);
+            let extra = s.pictures.len().saturating_sub(PICTURES_HELD);
             s.pictures.drain(..extra);
         }
         Event::Made { address, title, kind } => {

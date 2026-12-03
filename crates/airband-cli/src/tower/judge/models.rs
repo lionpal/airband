@@ -19,6 +19,13 @@ use super::*;
 
 /// What a model is asked to see that it answers at all.
 pub(crate) const READY: &str = "Reply with the one word: ready";
+/// How long a service has to answer one question.
+const SERVICE_ANSWERS_WITHIN: Duration = Duration::from_secs(60);
+/// The most a model on this computer writes for one answer: what it is asked for is a short object or a few
+/// sentences.
+const LOCAL_ANSWER_TOKENS: u32 = 400;
+/// How long a coding tool's own command has to answer one question.
+const PROGRAM_ANSWERS_WITHIN: Duration = Duration::from_secs(90);
 
 /// One question to a model behind an API key, off the async threads. `read` finds the answer in what came back.
 /// One call to a service that speaks the common chat-completions interface. `auth` is the header its key goes in and the
@@ -28,7 +35,7 @@ pub(super) async fn ask_api(url: String, auth: Option<(String, String)>, body: V
         let req = airband_io::http::Ask::post(&url).headers(auth).json(&body);
         // What a service writes back when it refuses is never passed on or written down: some quote part of
         // the key they were sent. The status says enough.
-        let mut res = airband_io::http::Client::new(Duration::from_secs(60)).send(req).map_err(|_| Trouble::Unreachable)?;
+        let mut res = airband_io::http::Client::new(SERVICE_ANSWERS_WITHIN).send(req).map_err(|_| Trouble::Unreachable)?;
         let status = res.status().as_u16();
         if status != 200 {
             return Err(Trouble::of_status(status, check.as_ref()));
@@ -151,7 +158,7 @@ pub(super) async fn on_this_computer(local: Arc<super::local::Local>, by: &By, p
         let name = name.clone();
         tokio::task::spawn_blocking(move || local.ensure(&name, &server, super::local::Patience::Moment)).await.map_err(|e| Failed(Trouble::Program, e.to_string()))?.map_err(|e| Failed(Trouble::Program, e))?
     };
-    let mut body = json!({ "model": name, "messages": [{ "role": "user", "content": prompt }], "temperature": 0, "max_tokens": 400 });
+    let mut body = json!({ "model": name, "messages": [{ "role": "user", "content": prompt }], "temperature": 0, "max_tokens": LOCAL_ANSWER_TOKENS });
     if let Some(shape) = shape {
         body["response_format"] = shaped(shape);
     }
@@ -220,11 +227,11 @@ pub(super) async fn command(procs: &dyn crate::tower::edges::procs::Procs, model
     // tools take the folder they are in from PWD, not from where they were started
     run.set = vec![("PWD".into(), folder.display().to_string()), (INTERNAL_ENV.into(), "1".into())];
     (run.folder, run.input, run.reads_out, run.ends_with_job) = (Some(folder.clone()), Some(prompt), true, true);
-    let out = tokio::time::timeout(Duration::from_secs(90), procs.run(run)).await;
+    let out = tokio::time::timeout(PROGRAM_ANSWERS_WITHIN, procs.run(run)).await;
     if let Some(file) = shape_file {
         airband_io::files::remove(&file).ok();
     }
-    let out = out.map_err(|_| Failed(Trouble::TooSlow, format!("{program} took over 90 seconds")))?.map_err(|e| program_failed(format!("cannot start {program}: {e}")))?;
+    let out = out.map_err(|_| Failed(Trouble::TooSlow, format!("{program} took over {} seconds", PROGRAM_ANSWERS_WITHIN.as_secs())))?.map_err(|e| program_failed(format!("cannot start {program}: {e}")))?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || text.is_empty() {
         return Err(program_failed(format!("{program} stopped with {}", out.status)));

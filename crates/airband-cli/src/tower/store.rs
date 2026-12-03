@@ -68,6 +68,9 @@ pub(super) struct Handed {
     pub(super) failed: Vec<String>,
 }
 
+/// How many of the newest messages the database keeps (`Store::prune`).
+const MESSAGES_KEPT: u32 = 5000;
+
 /// A value kept under its key in the state table, in place of what was there.
 const KEEP_UNDER: &str = "insert into state (key, value) values (?1, ?2) on conflict (key) do update set value = excluded.value";
 
@@ -401,14 +404,14 @@ impl Store {
 
     /// Drop what is too old to be wanted, so the file does not grow for ever: the record of raw events and of
     /// deliveries after a month, the ids of what he said after a month (the relay holds a message for a week at
-    /// most, so none can come again later than that), and all but the newest 5,000 messages.
+    /// most, so none can come again later than that), and all but the newest [`MESSAGES_KEPT`] messages.
     pub(super) fn prune(&self) {
         let before = now_ms().saturating_sub(KEPT_FOR.as_millis() as u64) as i64;
         let db = crate::lock::held(&self.db);
         for table in ["events", "deliveries", "receipts"] {
             Self::warn("dropping old records", db.execute(&format!("delete from {table} where at < ?1"), params![before]));
         }
-        Self::warn("dropping old messages", db.execute("delete from messages where seq <= (select max(seq) from messages) - 5000", []));
+        Self::warn("dropping old messages", db.execute(&format!("delete from messages where seq <= (select max(seq) from messages) - {MESSAGES_KEPT}"), []));
     }
 
     /// The record of what an agent's harness reported, as it arrived: the event and what the agent said of

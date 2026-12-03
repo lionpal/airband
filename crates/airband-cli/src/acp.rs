@@ -366,7 +366,7 @@ fn on_update(update: &Value, said: &mut String, me: &Agent) {
                 *said = format!("{}\n\n", said.trim_end());
             }
             if let Some(title) = update["title"].as_str().filter(|t| !t.trim().is_empty()) {
-                post(me, Event::Activity { text: airband_core::prose::clip(title, 80) });
+                post(me, Event::Activity { text: airband_core::prose::clip(title, crate::tower::DOING_LONGEST) });
             }
         }
         // what the session takes as a command, in the tool's own words: it lists them as the session opens and

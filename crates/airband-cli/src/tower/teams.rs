@@ -272,13 +272,18 @@ impl Inner {
             None => (self.name_for_folder(folder).map(TeamName::into_string), None),
         }
     }
+    /// How many of the folders his coding tools have lately worked in are offered as places to start an agent,
+    /// besides his teams.
+    const LAUNCHABLE_FOLDERS: usize = 20;
+    /// How many of the folders his coding tools have had sessions in are looked at, newest first.
+    const RECENT_FOLDERS: usize = 60;
     /// Where a new agent can be started: his teams, then the folders his coding tools have lately had sessions
     /// in, each by the name a team there would have. Every folder is listed once; one whose name another place
     /// in the list already has is called by where it is instead, so none is left out and none is taken for another.
     /// `worked`: the folders his coding tools have had sessions in ([`super::Worked`]).
     pub(super) fn launchable(&self, worked: &[Worked]) -> Vec<Place> {
         let mut all: Vec<Place> = self.folder_teams().into_iter().map(|(name, folder)| Place { name, folder }).collect();
-        for recent in self.recent(worked).into_iter().filter(|r| r.team.is_none() && !r.name.is_empty()).take(20) {
+        for recent in self.recent(worked).into_iter().filter(|r| r.team.is_none() && !r.name.is_empty()).take(Self::LAUNCHABLE_FOLDERS) {
             if all.iter().any(|p| self.disk.real(&p.folder) == self.disk.real(&recent.folder)) {
                 continue;
             }
@@ -298,7 +303,7 @@ impl Inner {
         let teams = self.folder_teams();
         let mut all: Vec<airband_core::radio::RecentFolder> = worked
             .iter()
-            .take(60)
+            .take(Self::RECENT_FOLDERS)
             .cloned()
             .map(|(folder, tools, at)| {
                 let (name, team) = self.folder_called(&folder);

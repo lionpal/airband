@@ -260,6 +260,9 @@ pub(super) async fn next_line(app: &Arc<App>, radio: &str, q: airband_core::radi
     }
 }
 
+/// A radio that could not read a line aloud is sent nothing more for this long.
+const QUIET_AFTER_UNHEARD: Duration = Duration::from_secs(60);
+
 /// A radio was handed something to read out and no sound came of it. It goes back in the queue, the reason is
 /// written down, and that radio is handed nothing more for a minute.
 pub(super) fn not_heard(app: &App, radio: &str, u: airband_core::radio::Unheard) {
@@ -272,7 +275,7 @@ pub(super) fn not_heard(app: &App, radio: &str, u: airband_core::radio::Unheard)
         inner.set_aloud(id, Aloud::Waiting);
     }
     let call = inner.call(radio);
-    call.quiet_until = Some(Instant::now() + Duration::from_secs(60));
+    call.quiet_until = Some(Instant::now() + QUIET_AFTER_UNHEARD);
     call.ready = true;
     call.outbox = None;
     call.handed = None;

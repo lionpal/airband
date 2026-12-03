@@ -24,7 +24,7 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
     };
     #[cfg(test)]
     crate::lock::held(&app.push.asked).extend(asks.iter().map(|a| (radio.to_string(), a.clone())));
-    let client = airband_io::http::Client::new(Duration::from_secs(20));
+    let client = airband_io::http::Client::new(PUSH_WITHIN);
     for (target, ask) in targets.iter().zip(asks) {
         let res = client.send(airband_io::http::Ask::post(keys.to(&relay, Route::Push)).header("authorization", keys.as_tower()).json(&ask));
         use super::super::status::Pushed as Came;
@@ -58,6 +58,13 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
     }
 }
 
+/// How long the relay has to take one push.
+const PUSH_WITHIN: Duration = Duration::from_secs(20);
+/// A notification too long for one push keeps this part of its words at each cut (two thirds), and is not sent
+/// once fewer than `SHORTEST` characters would be left.
+const CUT_KEEPS: (usize, usize) = (2, 3);
+const SHORTEST: usize = 20;
+
 /// What the relay is asked to pass on to each of these addresses: the notification sealed with the pairing's key,
 /// kept under its line's tag. Nothing for one that will not fit in a push however much of its words are cut.
 pub(super) fn requests(keys: &Keys, mut pushed: Pushed, targets: &[PushTarget]) -> Option<Vec<PushRequest>> {
@@ -68,8 +75,8 @@ pub(super) fn requests(keys: &Keys, mut pushed: Pushed, targets: &[PushTarget]) 
         }
         // too long for one push: he gets the opening, and the rest when he opens it
         let Pushed::Show { notice: note } = &mut pushed else { return None };
-        let keep = note.text.chars().count() * 2 / 3;
-        if keep < 20 {
+        let keep = note.text.chars().count() * CUT_KEEPS.0 / CUT_KEEPS.1;
+        if keep < SHORTEST {
             return None;
         }
         note.text = airband_core::prose::cut(&note.text, keep);

@@ -18,6 +18,8 @@ pub(super) fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airban
 /// How long a new agent is given to be there. One that speaks the Agent Client Protocol through a program
 /// fetched on first use takes a while the first time.
 pub(super) const STARTS_WITHIN: Duration = Duration::from_secs(150);
+/// How often a starting holder is asked where it has got to.
+const ASKED_EVERY: Duration = Duration::from_millis(150);
 
 /// Start the program for `kept`, new or carried on, in a holder of its own (`airband hold`): a process apart
 /// from the tower, so the agent goes on when the tower is restarted. Returns once the agent is there (the
@@ -123,7 +125,7 @@ pub(super) async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, 
             Err(_) if listening => return Err(format!("{called} did not start").into()),
             Err(_) => {}
         }
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(ASKED_EVERY).await;
     }
     // not there in time: it is not left to turn up later as an agent nobody was told about
     // a holder that turns up late and cannot be told to end is said: it may run on with nobody told of it
