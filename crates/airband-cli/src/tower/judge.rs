@@ -334,15 +334,15 @@ pub(super) async fn progress(model: &dyn Model, steps: &[String]) -> Option<Stri
 pub(super) async fn consent(model: &dyn Model, said: &str) -> Option<bool> {
     let prompt = format!(
         "A coding agent asked the user for permission to do one thing on the user's computer. The user was shown \
-         exactly what, and answered that request itself, in their own words: \"it\", \"that\" or \"this\" in the \
-         answer is what was asked.\n\nThe user's answer:\n<answer>\n{said}\n</answer>\n\n\
+         exactly what, and answered it in the user's own words, in reply to that request itself: the user's words \
+         are said to it, and \"it\", \"that\" or \"this\" in them is what was asked.\n\nThe user's answer:\n<answer>\n{said}\n</answer>\n\n\
          {REPLY_WITH} {{\"verdict\": one of \"allow\", \"refuse\", \"unclear\"}}. Each means:\n\
-         - allow: a plain yes to exactly what was asked, with no condition and no change.\n\
-         - refuse: a no, or an instruction to do something else or something first, or a condition or a change \
+         - allow: the user plainly says yes to exactly what was asked, with no condition and no change.\n\
+         - refuse: the user says no, or tells it what to do instead or first, or attaches a condition or a change \
          (\"run it on staging first\", \"not that folder\", \"only the tests\", \"yes but skip the migration\"). An \
-         instruction of the user's own refuses what was asked: it goes back to the agent as the reason.\n\
-         - unclear: only when the answer gives the agent nothing to go on: it hands the choice back (\"whatever you \
-         think\"), asks a question, or is about something other than what was asked.\n\
+         instruction of the user's own is a refusal of what was asked: it goes back to the agent as the reason.\n\
+         - unclear: only when the user's words give the agent nothing to go on: the user hands the choice back \
+         (\"whatever you think\"), asks a question, or speaks of some other matter and not of what was asked.\n\
          When in doubt between allow and anything else, it is not allow.",
         said = airband_core::prose::tail(said, ANSWER_READ)
     );

@@ -10,7 +10,7 @@ const NONE_PICKED: &str = "Null if the user names none of them, rules one out wi
 /// when they are not an answer to that. `Err` when no model could say: then nothing is known either way.
 pub(super) async fn named_project(app: &Arc<App>, idea: &str, said: &str, projects: &[Place]) -> Result<Option<Place>, String> {
     let prompt = Followup {
-        before: format!("The user wanted a new coding agent started on this: \"{idea}\"\nThe user was asked which project it is for:"),
+        before: format!("The user wanted a new coding agent started on this: \"{idea}\"\nThe user was asked which of the user's projects it is for:"),
         choices: projects.iter().map(|p| p.name.clone()).collect(),
         said,
         which: "with which project",

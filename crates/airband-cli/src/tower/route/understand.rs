@@ -79,6 +79,13 @@ impl Listing {
     }
 }
 
+/// A list of numbers the model answered with, where null says it named none: a model asked in words writes
+/// `"model": null` for "none" as often as `[]`, and either way nothing is named. Anything else that is not a list
+/// of numbers does not read.
+fn numbers_or_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<usize>, D::Error> {
+    Ok(Option::<Vec<usize>>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 struct New {
     #[serde(default)]
@@ -89,11 +96,11 @@ struct New {
     project: Option<usize>,
     #[serde(default)]
     project_said: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "numbers_or_null")]
     model: Vec<usize>,
     #[serde(default)]
     model_said: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "numbers_or_null")]
     effort: Vec<usize>,
     #[serde(default)]
     effort_said: Option<String>,
@@ -104,7 +111,7 @@ struct New {
 /// The model's answer.
 #[derive(Deserialize)]
 struct Out {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "numbers_or_null")]
     to: Vec<usize>,
     #[serde(default)]
     all: bool,
@@ -307,35 +314,35 @@ fn starting(app: &App, menus: &Menus, projects: &[Place], room: Option<&str>) ->
     let (tools, models, efforts) = (&menus.tools, &menus.models.names, &menus.efforts.names);
     // the example is written with a tool he has, by the name its row gives it
     let tool = match tools.last().filter(|_| tools.len() > 1) {
-        Some(eg) => format!("\"tool\" is the number of the coding tool the user asked for by name (\"start a {eg} agent\", \"have {eg} look into…\"), of {}; else null. \"tool_said\" is the user's own word for a tool they named that is not listed, else null. ", numbered(tools)),
+        Some(eg) => format!("\"tool\" is the number of the coding tool the user asked for by name (\"start a {eg} agent\", \"have {eg} look into…\"), of {}; else null. \"tool_said\" is the user's own word for a coding tool the user named that is not listed, else null; a model's name is never a tool, even one not listed. ", numbered(tools)),
         None => "\"tool\" is null and so is \"tool_said\". ".to_string(),
     };
     // what he named is passed on as he named it: one that cannot be had is refused in words, never quietly
     // swapped for another
     let offered = |what: &str, names: &[String]| {
         if names.is_empty() {
-            format!("\"{what}\" is empty; \"{what}_said\" is the user's own word for the {what} when they named one, else null. ")
+            format!("\"{what}\" is empty; \"{what}_said\" is the user's own word for the {what} when the user named one, else null. ")
         } else {
-            format!("\"{what}\" lists the number of the {what} the user named, of {}; several are listed with one name or alike, one for each way of starting an agent: give the number of every one that is the {what} the user named; empty when the user named none or one that is not listed. \"{what}_said\" is the user's own word for it when they named one that is not listed, else null. ", numbered(names))
+            format!("\"{what}\" lists the number of the {what} the user named, of {}; several are listed with one name or alike, one for each way of starting an agent: give the number of every one that is the {what} the user named; empty when the user named none or one that is not listed. \"{what}_said\" is the user's own word for it when the user named one that is not listed, else null. ", numbered(names))
         }
     };
     // the examples are written with a model and an effort he can ask for, by the names their rows give
     let by_model = match (menus.models.first_name(), menus.efforts.last_name()) {
         (Some(m), Some(e)) => format!(
-            ", or the user asks for work to be done by a model they name (\"with {m}, look into…\", \"with {m} {e}, investigate…\", \"have {m} investigate…\", \"get {m} on {e} to review…\"). \
+            ", or the user asks for work to be done by a model the user names (\"with {m}, look into…\", \"with {m} {e}, investigate…\", \"have {m} investigate…\", \"get {m} on {e} to review…\"). \
              A remark about a model (\"with {m} it was too slow\") is not a request for one"
         ),
-        (Some(m), None) => format!(", or the user asks for work to be done by a model they name (\"with {m}, look into…\", \"have {m} investigate…\"). A remark about a model (\"with {m} it was too slow\") is not a request for one"),
+        (Some(m), None) => format!(", or the user asks for work to be done by a model the user names (\"with {m}, look into…\", \"have {m} investigate…\"). A remark about a model (\"with {m} it was too slow\") is not a request for one"),
         (None, _) => String::new(),
     };
     format!(
-        "\n\nOr the user is not talking to any of them, and wants a NEW agent started. Decide this first. The user says so \
+        "\n\nOr the user is not talking to any of them: the user wants a NEW agent started. Decide this first. The user says so \
          outright (\"new idea: …\", \"start an agent to…\", \"launch…\", \"spin up…\": words like these always \
          mean a new agent, whatever the work is and whoever is already working on something like it){by_model}. Work the user simply asks \
          for, with no such sign, is for an agent already running. When the user wants a new agent, \"to\" is empty and \"new\" says \
          what to start: \"project\" is the number of the one the user named, else of the one the work would be done in{room}, going by \
          who the work is for and what it changes more than by what data it happens to read (a fair \
-         choice beats asking: the user is told where it started), else null when nothing points to \
+         choice beats asking the user: the user is told where it started), else null when nothing points to \
          any of them or the user named one that is not listed (then \"project_said\" is the user's own word for it, else null); {tool}{models}{efforts}\"task\" is the work in the user's own words, without the words \
          about starting an agent, the tool, the model or the effort. Otherwise \"new\" is null. The projects:\n{projects}",
         room = room.and_then(|r| app.read().team_name(&TeamId::new(r)).map(|n| format!(" (the user is looking at {n})"))).unwrap_or_default(),
@@ -350,14 +357,14 @@ fn starting(app: &App, menus: &Menus, projects: &[Place], room: Option<&str>) ->
 /// The whole question put to the model.
 fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: bool) -> String {
     format!(
-        "The user runs several coding agents. Each is listed under a number, by its callsign, with the last thing it said; the ones that have spoken since the user last did come first, newest first:\n{lines}\n{last}\n\
+        "The user runs several coding agents. Each is listed under a number, by its callsign, with the last thing it said, the ones that have spoken since the user last did first, newest first:\n{lines}\n{last}\n\
          The user now says: \"{rest}\"\n\n\
          {first}Who is it for? Each agent's letters are the label the user's phone shows for it. If the user names one by its \
          letters (\"to SR\", \"tell M3\", \"S R, go ahead\"; speech may write them apart, or as words that sound \
          like them) it is for that agent and you can be sure of it. A team's name by itself (\"to catalog\", \"catalog, how is…\": the \
          first word or words of its agents' callsigns) names the team, not one of its agents, even when a number \
-         stands near it: among that team's agents it is for the one whose work the words are about, and you ask \
-         if that is not plain. If the words are plainly about one agent's work or answer one agent's question, it is that agent, \
+         stands near it: among that team's agents it is for the one whose work the user's words are about, and you ask \
+         if that is not plain. If the user's words are plainly about one agent's work or answer one agent's question, it is that agent, \
          and you can be sure of it however recently another one spoke: \"refund them all\" is for whoever is working on refunds. \
          Otherwise a reply right after an agent speaks is to that agent, and with nobody having spoken since the user last did \
          it carries on with the agent the user last spoke with: words that only make sense as more of what the user was just saying \
@@ -365,12 +372,12 @@ fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: b
          An agent with \"its own name\" is that agent when the user says the name alone (\"airband, …\", \"to removals\"), and \
          you can be sure of it, even when the same word is part of a team's name; ask only when two agents have that \
          name, or it is a team's whole name too. \
-         Each agent's line says whether it is working now or when it was last active. When the words could be for \
+         Each agent's line says whether it is working now or when it was last active. When the user's words could be for \
          several agents and one of them is working or was active lately while the others have been idle for hours \
          or days, they are for the active one, and you can be sure of it. \
          A callsign the user says in full (\"catalog two, leave it\"; speech may write its number as a figure, or as a word \
          that sounds like it) is that agent, and you can be sure of it. \
-         Name more than one only if the words plainly address several: every agent of one team (\"all of catalog, \
+         Name more than one only if the user's words plainly address several: every agent of one team (\"all of catalog, \
          pull main\") is each of that team's agents, and every agent there is (\"everyone, stop\", \"all of you, \
          commit what you have\") is \"all\":true. A sentence that only mentions them all (\"everyone is waiting on \
          the deploy\") addresses whoever its words are for, not all of them.{starting}\n\
@@ -380,7 +387,7 @@ fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: b
         starting = starting,
         // asking for a model or a tool by name starts a new agent even when the work is one already running's:
         // that is read first, before the rules for who it is for pull towards an agent
-        first = if can_start { "First, does the user want a NEW agent started (see the end)? If so, that settles it. Otherwise: " } else { "" },
+        first = if can_start { "First, does the user want a NEW agent started (see the end)? If the user does, that settles it. Otherwise: " } else { "" },
         shape = if can_start { ",\"new\":null or {\"tool\":…,\"tool_said\":…,\"project\":…,\"project_said\":…,\"model\":…,\"model_said\":…,\"effort\":…,\"effort_said\":…,\"task\":\"…\"}" } else { "" }
     )
 }
@@ -464,7 +471,7 @@ pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope:
     .question();
     #[derive(Deserialize)]
     struct Out {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "numbers_or_null")]
         to: Vec<usize>,
         #[serde(default)]
         all: bool,
@@ -482,6 +489,18 @@ pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model asked in words that writes null for "none named" in a list has still answered: the new agent it
+    /// asks for is read, not dropped with the whole answer. A list that is not numbers still does not read.
+    #[test]
+    fn a_list_the_model_leaves_null_names_nothing_and_the_answer_still_reads() {
+        let said = r#"{"to":null,"all":false,"sure":true,"new":{"tool":null,"tool_said":null,"project":4,"project_said":null,"model":null,"model_said":"gemini","effort":null,"effort_said":null,"task":"tidy the docs"}}"#;
+        let out: Out = serde_json::from_str(said).expect("an answer with null lists reads");
+        let new = out.new.expect("the new agent it asks for");
+        assert!(out.to.is_empty() && new.model.is_empty() && new.effort.is_empty());
+        assert_eq!((new.project, new.model_said.as_deref()), (Some(4), Some("gemini")));
+        assert!(serde_json::from_str::<Out>(r#"{"to":"catalog","all":false,"sure":true,"new":null}"#).is_err());
+    }
     use airband_core::tools::{Choice, Offers};
 
     #[tokio::test]
