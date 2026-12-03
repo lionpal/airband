@@ -8,6 +8,7 @@ airband_core::row_keys! {
         Usual = airband_core::catalog::ModelKey::Usual.name(),
         Prepare = "prepare",
         PrepareMinutes = "prepare_minutes",
+        DownloadPart = "download_part",
         MinOs = "min_os",
         Rate = "rate",
         Voice = "voice",
@@ -33,6 +34,9 @@ pub(crate) const USUAL: Field = Field::Usual;
 pub(crate) const PREPARE: Field = Field::Prepare;
 /// A model row: the longest that work takes the first time, as measured on a phone, in minutes.
 pub(crate) const PREPARE_MINUTES: Field = Field::PrepareMinutes;
+/// A model row that is got ready after its download: the part of the way to ready its download is, from 0 to
+/// 1, as the two were measured on a phone.
+pub(crate) const DOWNLOAD_PART: Field = Field::DownloadPart;
 /// A model row: the lowest system it runs on, for each kind of device.
 pub(crate) const MIN_OS: Field = Field::MinOs;
 /// A voice: the rate of its sound.
