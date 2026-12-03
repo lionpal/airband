@@ -6,7 +6,7 @@
 //! endpoint's types, and it answers with the endpoint's answer (a 200) or a [`Refusal`] (a 4xx). A 200 never
 //! carries an error.
 use super::*;
-use airband_core::radio::SCHEMA_HEADER;
+use airband_core::radio::{InVersion, SCHEMA_HEADER};
 use airband_core::radio::wire::{self, Endpoint, Refusal, at};
 use axum::extract::{FromRequest, FromRequestParts};
 use axum::handler::Handler;
@@ -30,18 +30,6 @@ use teams::*;
 /// goes by this one value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RadioId(pub String);
-
-/// The version of the radio protocol a radio's request said it speaks, one this tower reads: what it is answered
-/// in. Every request under `/v1/radio/` has one, or is refused before it gets anywhere.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Speaking(pub(super) u32);
-
-impl<S: Send + Sync> FromRequestParts<S> for Speaking {
-    type Rejection = No;
-    async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> Result<Self, No> {
-        parts.extensions.get::<Speaking>().copied().ok_or(No(Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() }))
-    }
-}
 
 /// A request the tower will not do, as it is sent: the refusal's own status, and the refusal.
 #[derive(Debug)]
@@ -95,6 +83,18 @@ impl<S: Send + Sync> FromRequestParts<S> for RadioId {
     }
 }
 
+/// The version of the radio protocol a radio's request is in, as it said it ([`SCHEMA_HEADER`]): one this tower
+/// reads, or the request was refused before any handler saw it. Every answer to it is in that version's shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Speaking(pub u32);
+
+impl<S: Send + Sync> FromRequestParts<S> for Speaking {
+    type Rejection = Response;
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> Result<Self, Response> {
+        parts.extensions.get::<Speaking>().copied().ok_or_else(|| No(Refusal::other_version("")).into_response())
+    }
+}
+
 /// The body of endpoint `E`, read as its type. One that does not read is refused.
 pub(super) struct Sent<E: Endpoint>(pub(super) E::Body);
 
@@ -119,14 +119,14 @@ fn serve<E: Endpoint, H: Handler<T, Arc<App>>, T: 'static>(router: Router<Arc<Ap
     router.route(E::PATH, method)
 }
 
-use airband_core::token::same;
+use airband_core::token::shows;
 
 /// Two tokens. The tower's own opens everything. A radio's opens `/v1/radio/` only: it must not be able to
 /// report as an agent, because an agent can name a command for the tower to run.
 async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
-    let given = airband_core::token::bearer(req.headers().get("authorization").and_then(|v| v.to_str().ok())).as_bytes();
-    let own = same(given, app.cfg().token.as_bytes());
-    let radio = same(given, app.cfg().radio_token.as_bytes()) && req.uri().path().starts_with(airband_core::radio::PATH);
+    let given = req.headers().get("authorization").and_then(|v| v.to_str().ok());
+    let own = shows(given, &app.cfg().token);
+    let radio = shows(given, &app.cfg().radio_token) && req.uri().path().starts_with(airband_core::radio::PATH);
     if !(own || radio) {
         // a token that opens nothing: 401, so the radio knows its pairing is wrong, not that this one route is shut
         return No(Refusal::NotPaired).into_response();
@@ -136,11 +136,16 @@ async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response
     let mut req = req;
     if req.uri().path().starts_with(airband_core::radio::PATH) {
         let speaks = req.headers().get(SCHEMA_HEADER).and_then(|v| v.to_str().ok()).unwrap_or_default();
-        let airband_core::schema::Said::Speaks(version) = airband_core::radio::SPEAKS.read(speaks) else {
-            log(format!("a request said it speaks {}, and this version of airband takes {}", if speaks.is_empty() { "no version" } else { speaks }, airband_core::radio::SPEAKS));
-            return No(Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() }).into_response();
-        };
-        req.extensions_mut().insert(Speaking(version));
+        match airband_core::radio::SPEAKS.read(speaks) {
+            // the handlers answer in the version it said
+            airband_core::schema::Said::Speaks(version) => {
+                req.extensions_mut().insert(Speaking(version));
+            }
+            _ => {
+                log(format!("a request said it speaks {}, and this version of airband takes {}", if speaks.is_empty() { "no version" } else { speaks }, airband_core::radio::SPEAKS));
+                return No(Refusal::other_version(speaks)).into_response();
+            }
+        }
     }
     // A radio must say which one it is. A caller with the tower's own token (the hooks, `airband status`) is no
     // radio: it may ask, naming none, what is not kept per radio (accounts); the feed is per radio, and needs one.
@@ -165,6 +170,11 @@ async fn presence_said(State(app): State<Arc<App>>, req: Request, next: Next) ->
             app.reached.by(radio);
             app.change().radio_says(radio, said);
         }
+    // and which version of the radio protocol it spoke, so another copy of airband can tell before it takes this
+    // tower's place whether it could still talk to it (`reached::unanswered`)
+    if let (Some(RadioId(radio)), Some(Speaking(version))) = (req.extensions().get::<RadioId>(), req.extensions().get::<Speaking>()) {
+        app.reached.spoke(radio, *version);
+    }
     next.run(req).await
 }
 
@@ -172,10 +182,10 @@ async fn presence_said(State(app): State<Arc<App>>, req: Request, next: Next) ->
 /// relay link hands sealed requests to this same router, so a request is handled identically however it arrived.
 pub(super) fn router(app: Arc<App>) -> Router {
     let r = Router::new();
-    let r = serve::<at::Events, _, _>(r, events);
-    let r = serve::<at::Permission, _, _>(r, permission_ask);
-    let r = serve::<at::PermissionAnswer, _, _>(r, permission_state);
-    let r = serve::<at::PermissionWithdraw, _, _>(r, permission_withdraw);
+    let r = serve::<agent::at::Events, _, _>(r, events);
+    let r = serve::<agent::at::Permission, _, _>(r, permission_ask);
+    let r = serve::<agent::at::PermissionAnswer, _, _>(r, permission_state);
+    let r = serve::<agent::at::PermissionWithdraw, _, _>(r, permission_withdraw);
     let r = serve::<at::Next, _, _>(r, next);
     let r = serve::<at::Heard, _, _>(r, heard);
     let r = serve::<at::Seen, _, _>(r, seen);
@@ -231,8 +241,11 @@ pub(super) mod tests {
 
     /// A tower with nothing in it whose processes and ways to agents are these stand-ins.
     pub(in crate::tower) fn app_on(name: &str, mut settings: serde_json::Value, procs: Arc<dyn edges::procs::Procs + Send>, deliverer: Option<Arc<dyn edges::deliver::Deliverer + Send>>) -> Arc<App> {
-        settings["token"] = "own".into();
-        settings["radio_token"] = "radio".into();
+        for (token, is) in [("token", "own"), ("radio_token", "radio")] {
+            if settings.get(token).is_none() {
+                settings[token] = is.into();
+            }
+        }
         // a file of its own every time: a test that makes more than one under one name never has one take the
         // file from under another whose saver is still writing it
         let path = std::env::temp_dir().join(format!("airband-http-{name}-{}.db", crate::config::random_hex(6)));
@@ -355,7 +368,7 @@ pub(super) mod tests {
             answer
         };
         let event = AgentEvent::new(airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") }, Event::Checkin);
-        let event = Request::builder().method("POST").uri(<at::Events as Endpoint>::PATH).header("authorization", "Bearer own").header("content-type", "application/json").body(axum::body::Body::from(serde_json::to_string(&event).unwrap())).unwrap();
+        let event = Request::builder().method("POST").uri(<agent::at::Events as Endpoint>::PATH).header("authorization", "Bearer own").header("content-type", "application/json").body(axum::body::Body::from(serde_json::to_string(&event).unwrap())).unwrap();
         let said = Request::builder().method("POST").uri(<at::Utterance as Endpoint>::PATH).header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).header("content-type", "application/json").extension(RadioId("kitchen".into())).body(axum::body::Body::from(r#"{"text":"","id":"u1"}"#)).unwrap();
         let feed = Request::builder().method("GET").uri(format!("{}?since=0&wait=0", <at::Feed as Endpoint>::PATH)).header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).extension(RadioId("kitchen".into())).body(axum::body::Body::empty()).unwrap();
         let status = Request::builder().method("GET").uri(super::super::STATUS_PATH).header("authorization", "Bearer own").body(axum::body::Body::empty()).unwrap();
@@ -476,7 +489,7 @@ pub(super) mod tests {
         let app = app("every-route");
         // the routes that wait for something new wait with time paused
         tokio::time::pause();
-        for (name, method, path) in at::ALL {
+        for (name, method, path) in at::ALL.iter().chain(agent::at::ALL) {
             // a route that is served answers: anything but "no such route" (404 with no body) or "not that method"
             let res = router(app.clone()).oneshot(as_radio(*method, path)).await.unwrap();
             let status = res.status();
@@ -541,6 +554,20 @@ pub(super) mod tests {
         assert_eq!(body, Refusal::NotAllowed);
     }
 
+    /// A token left empty in the settings opens nothing: no header, and an empty one, are no token.
+    #[tokio::test]
+    async fn an_empty_token_opens_nothing_even_where_the_settings_left_one_empty() {
+        let app = app_with("empty-token", serde_json::json!({ "token": "", "radio_token": "" }));
+        for auth in [None, Some("Bearer ")] {
+            let mut req = Request::builder().method("GET").uri(super::super::STATUS_PATH);
+            if let Some(a) = auth {
+                req = req.header("authorization", a);
+            }
+            let res = router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(res.status().as_u16(), 401, "{auth:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_radio_that_speaks_another_version_or_none_is_told_which_this_one_is() {
         let app = app("versions");
@@ -552,12 +579,32 @@ pub(super) mod tests {
             let res = router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap();
             assert_eq!(res.status().as_u16(), 426);
             let body: Refusal = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
-            assert_eq!(body, Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() });
+            assert_eq!(body, Refusal::other_version(speaks.unwrap_or_default()));
+            // which side is older, and what this tower reads, as data a phone acts on
+            let Refusal::OtherVersion { reads: range, older, .. } = body else { unreachable!() };
+            assert_eq!((range, older), (Some(airband_core::radio::SPEAKS.range()), Some(airband_core::schema::Older::Asker)));
         }
         // a phone a version behind is answered: an old app keeps working with a new tower
         let older = airband_core::radio::SPEAKS.at(airband_core::radio::SPEAKS.oldest);
-        let req = Request::builder().method("POST").uri("/v1/radio/ready").header("authorization", "Bearer radio").header(RADIO_HEADER, "phone").header(SCHEMA_HEADER, older);
+        let req = Request::builder().method("POST").uri("/v1/radio/ready").header("authorization", "Bearer radio").header(RADIO_HEADER, "phone").header(SCHEMA_HEADER, &older);
         assert_eq!(router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap().status(), StatusCode::OK);
+        // and what it spoke is kept, for a later build to check before it takes this tower's place
+        assert_eq!(app.reached.spoken_by("phone"), Some(airband_core::radio::SPEAKS.oldest));
+        // and answered in its own version: the feed it reads says so, and is in that version's shape
+        for speaks in [older, airband_core::radio::SCHEMA.to_string()] {
+            let req = Request::builder().method("GET").uri("/v1/radio/feed?after=0&wait=0").header("authorization", "Bearer radio").header(RADIO_HEADER, "phone").header(SCHEMA_HEADER, &speaks);
+            let res = router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let feed: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+            assert_eq!(feed["schema"], speaks.as_str());
+        }
+        // an agent's tool in a version of the agent protocol this tower does not read is told which side is older
+        let event = serde_json::json!({ "schema": "airband.agent/2", "agent": { "id": "a1", "harness": "h" }, "event": { "type": "checkin" } });
+        let req = Request::builder().method("POST").uri(<agent::at::Events as Endpoint>::PATH).header("authorization", "Bearer own").header("content-type", "application/json").body(axum::body::Body::from(event.to_string())).unwrap();
+        let res = router(app.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status().as_u16(), 426);
+        let body: Refusal = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body, Refusal::OtherVersion { speaks: agent::SCHEMA.into(), reads: Some(agent::SPEAKS.range()), older: Some(airband_core::schema::Older::Answerer) });
         // the tower's own reporters are not radios: they speak the agent protocol, and are not asked this
         let req = Request::builder().method("DELETE").uri("/v1/agent/permission/p1").header("authorization", "Bearer own").body(axum::body::Body::empty()).unwrap();
         assert_eq!(router(app.clone()).oneshot(req).await.unwrap().status(), StatusCode::OK);

@@ -203,12 +203,12 @@ fn what_is_answered_on_the_demo_twice_is_answered_once_and_what_it_cannot_do_it_
     let leave = v.feed.iter().find(|m| m.permission).unwrap().id.clone();
     let link = radio(&desk).link.clone();
     let say = |u: &Utterance| link.call::<at::Utterance>(None, &Default::default(), u).unwrap();
-    let no = Utterance { id: "u1".into(), text: "Deny".into(), re: Some(leave.clone()), act: Some(Act::Verdict { allow: false }), ..Default::default() };
+    let no = Utterance { id: "u1".into(), text: "Deny".into(), re: Some(leave.as_str().into()), act: Some(Act::Verdict { allow: false }), ..Default::default() };
     say(&no);
     say(&no);
     // another answer to a request that is over does nothing
-    let again = Utterance { id: "u2".into(), act: Some(Act::Verdict { allow: true }), ..Utterance { text: "Allow".into(), re: Some(leave), ..Default::default() } };
-    assert!(matches!(say(&again), airband_core::radio::Outcome::Answered { reply } if reply.request_over));
+    let again = Utterance { id: "u2".into(), act: Some(Act::Verdict { allow: true }), ..Utterance { text: "Allow".into(), re: Some(leave.as_str().into()), ..Default::default() } };
+    assert!(matches!(say(&again), airband_core::radio::Outcome::Answered { reply } if (reply.came == airband_core::radio::Came::RequestOver)));
     let v = went(&desk, "Deny");
     assert_eq!((times(&v, "Deny"), times(&v, "Allow"), after(&v, "Deny").len()), (1, 0, 1));
     // what only a real computer does is refused in words that say so

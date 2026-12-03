@@ -44,7 +44,8 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
         app.readers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Reading(app.clone())
     });
-    let limit = limit.unwrap_or(if since.is_some() { 200 } else { 50 }).clamp(1, 200);
+    // at most 200, so it fits any count of lines
+    let limit = limit.unwrap_or(if since.is_some() { 200 } else { 50 }).clamp(1, 200) as usize;
     // agents that have gone are let go before the first look; after it, this waits on changes and only looks
     app.reap();
     let mut changes = app.watch_changes();
@@ -105,11 +106,11 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
             .map(|hit| {
                 // as it is now: it may just have been given its short version
                 let mut m = inner.message(inner.log.iter().find(|e| e.id == hit.id).unwrap_or(hit));
-                m.open = open.contains(&m.id);
+                m.open = open.contains(m.id.as_str());
                 m
             })
             .collect();
-        return Feed { schema: airband_core::radio::SCHEMA.into(), rev: upto, messages, roster: inner.roster_entries(&holding), roster_rev: inner.roster_rev(&holding), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq(), open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), reading: Some(judge::reads_now(&app.settings)), answers: inner.settled_for(radio, since) };
+        return Feed { schema: airband_core::schema::Schema::newest(), rev: upto, messages, roster: inner.roster_entries(&holding), roster_rev: inner.roster_rev(&holding), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq(), open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), reading: Some(judge::reads_now(&app.settings)), answers: inner.settled_for(radio, since) };
     }
 }
 

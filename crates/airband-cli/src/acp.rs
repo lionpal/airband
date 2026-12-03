@@ -497,7 +497,7 @@ mod tests {
         let command = json!({ "toolCall": { "title": "echo hi", "kind": "execute", "rawInput": { "command": ["bash", "-lc", "echo hi"] } } });
         assert_eq!(leave(&command, me.clone()).unwrap().what, r#"echo hi {"command":["bash","-lc","echo hi"]}"#);
         let with_row = |harness: &str| airband_core::agent::Agent { deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a", harness) };
-        let tool = airband_core::catalog::built().tools.iter().find(|t| t.with["tools"]["execute"]["asks"].is_string()).expect("a row with words for a command it runs");
+        let tool = airband_core::catalog::built().tools.iter().find(|t| t.said(airband_core::catalog::ToolKey::Tools).is_some_and(|all| all["execute"]["asks"].is_string())).expect("a row with words for a command it runs");
         assert_eq!(leave(&command, with_row(&tool.id)).unwrap().what, "run `bash -lc echo hi`");
         // and one that does not give what its row's words need is not asked
         assert!(leave(&json!({ "toolCall": { "title": "echo hi", "kind": "execute", "rawInput": { "cmd": "echo hi" } } }), with_row(&tool.id)).is_none());

@@ -207,7 +207,15 @@ A copy is taken only when all of these hold (`catalog::accept`):
   whole.
 
 Rows are read one at a time. One a build cannot read is left out and counted, the rest are kept, and the
-tower's log says what was left out. `catalog/rev` holds the number and what the rows hashed to when it was
+tower's log says what was left out. A field a row gains later is passed over by a build from before it, so a new
+field never costs an old build the row; the tests of the build that writes the rows refuse a field no row type
+has, so a field written wrong is caught where it is written. The settings a row gives a program (`with`) are
+read through one typed list of names per reader (`catalog::Key`: a tool's own `keys.rs`, the tower's
+`judge/models.rs`, the phone's `models/field.rs`), and a test fails when a row says a name no reader reads.
+What a coding tool's models are called (`model_names`, `not_models`) is at the top of its row, so a later copy
+can name a new model without a new build. A provider or tool that is no more is listed in `retired` by its kind,
+`{ "provider": "<id>" }` or `{ "tool": "<id>" }`; a build from before that split leaves such an entry out and
+keeps the row as compiled in. `catalog/rev` holds the number and what the rows hashed to when it was
 given: the tests fail when a row changed and the number did not (`scripts/catalog-stamp.sh` gives the next
 one), and a copy with the same number and other rows is logged.
 

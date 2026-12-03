@@ -90,8 +90,8 @@ impl Reach {
     fn of(voice: &Use, by: &By, provider: &Provider) -> Result<Reach, String> {
         let url = airband_core::providers::fill(by.text(crate::models::field::URL), &|field| voice.get(Job::Voice, field))?;
         let auth = key_header(by, &voice.key)?;
-        let rate = rate_in(by.with.get(crate::models::field::RATE))?;
-        let headers = by.with.get(crate::models::field::HEADERS).and_then(serde_json::Value::as_object).map(|h| h.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default();
+        let rate = rate_in(by.said(crate::models::field::RATE))?;
+        let headers = by.said(crate::models::field::HEADERS).and_then(serde_json::Value::as_object).map(|h| h.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default();
         Ok(Reach { url, auth, headers, rate, service: Answering::of(provider) })
     }
 

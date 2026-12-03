@@ -24,12 +24,14 @@ use std::sync::{Arc, RwLock};
 
 mod check;
 mod form;
+mod keys;
 mod kept;
 mod machines;
 mod programs;
 mod rows;
 pub use check::*;
 pub use form::*;
+pub use keys::*;
 pub use kept::*;
 pub use machines::*;
 pub use programs::*;
@@ -70,7 +72,7 @@ pub struct Catalog {
     pub links: Vec<crate::links::LinkKind>,
     /// The shapes credentials come in (`redact.rs`), one row an issuer's shape: what is kept out of the chat's
     /// copy of what is said. Always the ones compiled in, so no later copy can take one away.
-    pub secrets: Vec<crate::redact::Shape>,
+    pub secrets: Vec<crate::redact::SecretShape>,
     /// Terminals a message can be typed into (`catalog/terminals/`): the program, and the words that type a
     /// line into one of its panes and press Enter. Always the ones compiled in: they are programs run.
     pub terminals: Vec<Terminal>,
@@ -88,11 +90,22 @@ pub struct Catalog {
     pub machines: Vec<Machines>,
     /// Words of the trade that a recogniser otherwise hears as everyday ones ("sync" as "sink").
     pub phrases: Vec<String>,
-    /// Providers and coding tools that are no more, by id. One this build has compiled in and a later copy
+    /// Providers and coding tools that are no more, each by its kind and id: a provider and a tool may share an
+    /// id ("codex"), and retiring one never retires the other. One this build has compiled in and a later copy
     /// neither lists nor names here is kept as compiled in.
-    pub retired: Vec<String>,
+    pub retired: Vec<Retired>,
     /// What was in the document and could not be read by this build, in a few words each.
     pub left_out: Vec<String>,
+}
+
+/// A provider or a coding tool that is no more, by its id: `{ "provider": "<id>" }` or `{ "tool": "<id>" }`.
+/// A build from before this split reads neither as an id, so it leaves the entry out and keeps the row as
+/// compiled in: it never retires something by mistaking which kind it is.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Retired {
+    Provider(String),
+    Tool(String),
 }
 
 /// A coding tool: what its agents are known by (`Agent::harness`), and what to call it where he picks the
@@ -114,18 +127,27 @@ pub struct Tool {
     pub with: BTreeMap<String, Value>,
     /// What the tool calls the commands and skills he can pick for its agents, as he is shown them.
     pub commands: crate::commands::Terms,
+    /// What each model the tool names in its records is called where he sees it, by the tool's id for it
+    /// ("claude-opus-4-7" is "Opus 4.7"). Names only, so a copy fetched later adds to them and changes them.
+    pub model_names: BTreeMap<String, String>,
+    /// Ids the tool writes where a model's would be that name no model, and are never shown as one.
+    pub not_models: Vec<String>,
 }
 
 impl Tool {
     /// Something its row tells the code that speaks to it, as text. Empty when the row does not say.
-    pub fn told(&self, what: &str) -> &str {
-        row_text(self.with.get(what))
+    pub fn told(&self, what: impl Key) -> &str {
+        row_text(self.with.get(what.name()))
+    }
+    /// What its row says under that name, as written. Nothing when it does not say.
+    pub fn said(&self, what: impl Key) -> Option<&Value> {
+        self.with.get(what.name())
     }
     /// A command its row gives, each word as written, with a word that is wholly `{name}` given the value
     /// named so. A value is always one whole word: what he said can never become an option. Empty when the
     /// row does not say.
-    pub fn command(&self, what: &str, values: &[(&str, &str)]) -> Vec<String> {
-        let words = self.with.get(what).and_then(Value::as_array).cloned().unwrap_or_default();
+    pub fn command(&self, what: impl Key, values: &[(&str, &str)]) -> Vec<String> {
+        let words = self.with.get(what.name()).and_then(Value::as_array).cloned().unwrap_or_default();
         words.iter().filter_map(Value::as_str).map(|w| crate::template::word(w, values)).collect()
     }
 }
@@ -145,8 +167,51 @@ pub(crate) fn scalar_text(said: Option<&Value>) -> String {
     }
 }
 
+/// One file of a phone model: its path under the model's folder, its size in bytes, and its SHA-256 in hex.
+/// In a row as `[path, size, sha256]`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(from = "(String, u64, String)", into = "(String, u64, String)")]
+pub struct ModelFile {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+impl From<(String, u64, String)> for ModelFile {
+    fn from((path, size, sha256): (String, u64, String)) -> ModelFile {
+        ModelFile { path, size, sha256 }
+    }
+}
+
+impl From<ModelFile> for (String, u64, String) {
+    fn from(f: ModelFile) -> (String, u64, String) {
+        (f.path, f.size, f.sha256)
+    }
+}
+
+/// One voice of a voice model: its name, and a few words on how it sounds. In a row as `[name, about]`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(from = "(String, String)", into = "(String, String)")]
+pub struct ModelVoice {
+    pub name: String,
+    pub about: String,
+}
+
+impl From<(String, String)> for ModelVoice {
+    fn from((name, about): (String, String)) -> ModelVoice {
+        ModelVoice { name, about }
+    }
+}
+
+impl From<ModelVoice> for (String, String) {
+    fn from(v: ModelVoice) -> (String, String) {
+        (v.name, v.about)
+    }
+}
+
 /// A model that runs on the phone itself.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct PhoneModel {
     pub kind: String,
     /// Its maker and its name.
@@ -163,12 +228,12 @@ pub struct PhoneModel {
     pub base: String,
     /// Each file: its path under the model's folder, its size, and its SHA-256. A file that does not match is
     /// not kept.
-    pub files: Vec<(String, u64, String)>,
+    pub files: Vec<ModelFile>,
     /// For a voice model: the voices he can choose between, the usual one first. Each is a name (its file is
     /// `voices/<name>.safetensors`, and a short clip of it is at `previews/<name>.m4a` beside the model) and
     /// a few words on how it sounds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub voices: Vec<(String, String)>,
+    pub voices: Vec<ModelVoice>,
     /// For a voice model: the name of the voice used until he picks one. One of `voices`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub usual_voice: String,
@@ -191,13 +256,22 @@ impl PhoneModel {
         if named.is_empty() { &self.usual_voice } else { named }
     }
     /// One of the things its engine is told, as text. Empty when the row does not say.
-    pub fn told(&self, name: &str) -> String {
-        scalar_text(self.with.get(name))
+    pub fn told(&self, name: impl Key) -> String {
+        scalar_text(self.with.get(name.name()))
+    }
+    /// What its row says under that name, as written. Nothing when it does not say.
+    pub fn said(&self, name: impl Key) -> Option<&Value> {
+        self.with.get(name.name())
+    }
+    /// Is it the model used for its job until he picks one?
+    pub fn usual(&self) -> bool {
+        self.said(ModelKey::Usual).and_then(Value::as_bool) == Some(true)
     }
 }
 
 /// A program the tower fetches once and runs beside itself, for a provider whose model runs on his computer.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Server {
     pub id: String,
     /// Which build of it, as its maker names it.
@@ -217,6 +291,7 @@ pub struct Server {
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Archive {
     pub os: String,
     pub arch: String,
@@ -312,6 +387,48 @@ mod tests {
         }
     }
 
+    /// A field written wrong in one of airband's own rows is caught by this crate's tests: here every row type
+    /// refuses a field it does not have, so the row is left out and said, and the test above fails. A build
+    /// itself passes over such a field, so one reading a later copy with fields added since keeps its rows
+    /// (airband-cli's `catalog` tests).
+    #[test]
+    fn a_field_written_wrong_in_a_row_leaves_the_row_out_here() {
+        let tool = built().tools[0].id.clone();
+        let provider = built().providers[0].id.clone();
+        let (_, said) = offered(&|d| {
+            d["tools"].as_array_mut().unwrap().iter_mut().find(|t| t["id"] == *tool).unwrap()["firts"] = "a misspelt field".into();
+            row(d, &provider)["offers"][0]["by"]["auth"] = serde_json::json!({ "header": "authorization", "scheme": "Bearer" });
+        })
+        .unwrap();
+        assert!(said.left_out.iter().any(|l| l.starts_with(&format!("{tool}:"))), "{:?}", said.left_out);
+        assert!(said.left_out.iter().any(|l| l.starts_with(&format!("{provider}:"))), "{:?}", said.left_out);
+    }
+
+    /// What models are called is a name, not a program: a later copy names a model new since this build, and
+    /// renames one, while what is run for the tool stays this build's own.
+    #[test]
+    fn a_later_copy_names_new_models_and_keeps_what_is_run_as_built() {
+        let tool = built().tools.iter().find(|t| !t.model_names.is_empty()).unwrap();
+        let (kept, renamed) = {
+            let mut ids = tool.model_names.keys();
+            (ids.next().unwrap().clone(), ids.next().unwrap().clone())
+        };
+        let (taken, _) = offered(&|d| {
+            let row = d["tools"].as_array_mut().unwrap().iter_mut().find(|t| t["id"] == *tool.id).unwrap();
+            row["model_names"] = serde_json::json!({ "a-model-new-since": "New 1", renamed.clone(): "Renamed" });
+            row["not_models"] = serde_json::json!(["<made-up>"]);
+        })
+        .unwrap();
+        let taken = taken.unwrap();
+        let now = taken.tools.iter().find(|t| t.id == tool.id).unwrap();
+        assert_eq!(now.model_names.get("a-model-new-since").map(String::as_str), Some("New 1"));
+        assert_eq!(now.model_names.get(&renamed).map(String::as_str), Some("Renamed"));
+        // one the copy does not name keeps this build's name, and what the build says is no model stays so
+        assert_eq!(now.model_names.get(&kept), tool.model_names.get(&kept));
+        assert!(now.not_models.contains(&"<made-up>".to_string()) && tool.not_models.iter().all(|n| now.not_models.contains(n)));
+        assert_eq!((&now.launchers, &now.with), (&tool.launchers, &tool.with));
+    }
+
     #[test]
     fn the_number_goes_up_when_the_rows_change() {
         // `catalog/rev` holds the number and what the rows hashed to when it was given. Rows changed since:
@@ -327,7 +444,7 @@ mod tests {
     fn two_copies_that_differ_only_in_what_is_retired_hash_apart() {
         // K-N3: a later copy's `retired` is used, so a same-rev copy that differs there must not pass as the same
         let a = hash_of(r#"{"providers":[],"retired":[]}"#).unwrap();
-        let b = hash_of(r#"{"providers":[],"retired":["groq"]}"#).unwrap();
+        let b = hash_of(r#"{"providers":[],"retired":[{"provider":"groq"}]}"#).unwrap();
         assert_ne!(a, b);
     }
 
@@ -444,9 +561,10 @@ mod tests {
 
     #[test]
     fn a_phrase_or_retired_id_that_is_not_text_is_left_out_and_the_rest_kept() {
-        let c = read(r#"{"rev":9,"phrases":["sync",7,"merge"],"retired":["old",{"x":1}]}"#).unwrap();
-        assert_eq!((c.phrases.as_slice(), c.retired.as_slice()), (["sync".to_string(), "merge".to_string()].as_slice(), ["old".to_string()].as_slice()));
-        assert_eq!(c.left_out.len(), 2, "{:?}", c.left_out);
+        let c = read(r#"{"rev":9,"phrases":["sync",7,"merge"],"retired":[{"tool":"old"},"bare",{"x":1}]}"#).unwrap();
+        assert_eq!((c.phrases.as_slice(), c.retired.as_slice()), (["sync".to_string(), "merge".to_string()].as_slice(), [Retired::Tool("old".into())].as_slice()));
+        // a bare id says no kind, so it retires nothing and is said
+        assert_eq!(c.left_out.len(), 3, "{:?}", c.left_out);
     }
 
     #[test]
@@ -502,10 +620,20 @@ mod tests {
         assert_eq!(taken.unwrap().providers.iter().find(|p| p.id == "groq"), built().providers.iter().find(|p| p.id == "groq"));
         let (taken, _) = offered(&|d| {
             d["providers"].as_array_mut().unwrap().retain(|p| p["id"] != "groq");
-            d["retired"] = serde_json::json!(["groq"]);
+            d["retired"] = serde_json::json!([{ "provider": "groq" }]);
         })
         .unwrap();
         assert!(!taken.unwrap().providers.iter().any(|p| p.id == "groq"));
+        // retiring a tool never retires a provider of the same id, nor the other way round
+        let tool = built().tools[0].id.clone();
+        let (taken, _) = offered(&|d| {
+            d["providers"].as_array_mut().unwrap().retain(|p| p["id"] != "groq");
+            d["tools"].as_array_mut().unwrap().retain(|t| t["id"] != *tool);
+            d["retired"] = serde_json::json!([{ "tool": "groq" }, { "provider": tool.clone() }]);
+        })
+        .unwrap();
+        let taken = taken.unwrap();
+        assert!(taken.providers.iter().any(|p| p.id == "groq") && taken.tools.iter().any(|t| t.id == tool));
         // nothing may be emptied, and names stay names
         assert!(offered(&|d| d["providers"] = serde_json::json!([])).is_err());
         assert!(offered(&|d| row(d, "groq")["id"] = "none".into()).is_err());

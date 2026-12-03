@@ -115,10 +115,56 @@ fn a_computer_he_unpairs_is_let_go_and_the_others_are_left_as_they_are() {
     assert!(studio.stop.load(Ordering::SeqCst), "the unpaired computer's connection was not stopped");
 }
 
+/// What a tower that reads only a version newer than any this phone reads answers it.
+fn newer_only() -> airband_core::radio::wire::Refusal {
+    let newer = airband_core::radio::SPEAKS.newest + 1;
+    airband_core::radio::wire::Refusal::OtherVersion { speaks: format!("airband.radio/{newer}"), reads: Some(airband_core::schema::Range { oldest: newer, newest: newer }), older: Some(airband_core::schema::Older::Asker) }
+}
+
+#[test]
+fn a_computer_that_reads_only_an_older_version_is_followed_in_it() {
+    let old = tower("studio");
+    *old.reads.lock().unwrap() = Some(airband_core::schema::Range { oldest: 8, newest: 8 });
+    let desk = desk_with(vec![(link(1), old.clone())]);
+    desk.set_links(vec![link(1)]);
+    assert!(answered(&desk, &link(1)), "a computer a version behind was not followed");
+    let speaks = radio_of(&desk, &link(1)).link.speaks();
+    desk.stop();
+    assert_eq!(speaks, 8);
+    let spoken = old.spoken.lock().unwrap().clone();
+    // asked in the newest first (by each request already on its way), then in 8 from then on
+    let newest = airband_core::radio::SPEAKS.newest;
+    assert_eq!((spoken.first(), spoken.last()), (Some(&newest), Some(&8)), "{spoken:?}");
+    let first_eight = spoken.iter().position(|v| *v == 8).unwrap();
+    assert!(spoken[first_eight..].iter().filter(|v| **v == newest).count() <= 3, "{spoken:?}");
+}
+
+#[test]
+fn a_computer_older_than_this_app_says_to_update_airband_on_it_by_its_name() {
+    // a tower older than version 9 says only the one version it speaks
+    let older = airband_core::radio::SPEAKS.oldest - 1;
+    let refusing = Arc::new(FakeTower::default());
+    refusing.refuses::<at::Feed>(426, &airband_core::radio::wire::Refusal::OtherVersion { speaks: format!("airband.radio/{older}"), reads: None, older: None });
+    let desk = desk_with(vec![(link(1), refusing)]);
+    desk.set_links(vec![link(1)]);
+    let mut view = looked(&desk, None, None);
+    for _ in 0..300 {
+        if !view.update.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+        view = looked(&desk, None, None);
+    }
+    let id = desk.shared.state.lock().unwrap().computers[0].id().to_string();
+    desk.stop();
+    assert_eq!(view.update, [DeskUpdate { computer: id, update: Update::Computer }]);
+    assert_eq!(view.cannot_reach, "Update airband on computer 1.");
+}
+
 #[test]
 fn a_computer_that_refuses_this_phone_is_told_by_what_it_said_and_the_others_are_not() {
     let refusing = Arc::new(FakeTower::default());
-    refusing.refuses::<at::Feed>(426, &airband_core::radio::wire::Refusal::OtherVersion { speaks: "airband.radio/9".into() });
+    refusing.refuses::<at::Feed>(426, &newer_only());
     let desk = desk_with(vec![(link(1), tower("studio")), (link(2), refusing.clone())]);
     desk.set_links(vec![link(1), link(2)]);
     assert!(answered(&desk, &link(1)));
@@ -131,19 +177,21 @@ fn a_computer_that_refuses_this_phone_is_told_by_what_it_said_and_the_others_are
         thread::sleep(Duration::from_millis(10));
     }
     let asked = refusing.asked_on::<at::Feed>();
-    let told = looked(&desk, None, None).cannot_reach;
+    let DeskView { cannot_reach: told, update, .. } = looked(&desk, None, None);
+    let id = desk.shared.state.lock().unwrap().computers[1].id().to_string();
     desk.stop();
     assert!(asked >= 1, "the refusing computer was not asked through its own connection");
     assert_eq!(away, ["computer 2"], "only the computer that refused is out of reach");
     // he is told what it said, not that it cannot be reached
-    assert_eq!(told, format!("computer 2: {}", crate::link::LinkError::Refused(airband_core::radio::wire::Refusal::OtherVersion { speaks: "airband.radio/9".into() }).said()));
+    assert_eq!(told, "Update the app to reach computer 2.");
+    assert_eq!(update, [DeskUpdate { computer: id, update: Update::App }]);
 }
 
 #[test]
 fn a_computer_that_refuses_this_phone_is_not_asked_again_until_something_changes_and_then_is() {
     // a refusal for good is not asked again every 300 ms; his asking afresh is a new try
     let refusing = Arc::new(FakeTower::default());
-    refusing.refuses::<at::Feed>(426, &airband_core::radio::wire::Refusal::OtherVersion { speaks: "airband.radio/9".into() });
+    refusing.refuses::<at::Feed>(426, &newer_only());
     let desk = desk_with(vec![(link(1), refusing.clone())]);
     desk.set_links(vec![link(1)]);
     let refused = || desk.shared.state.lock().unwrap().computers.iter().any(|s| s.refused.is_some());
@@ -171,7 +219,7 @@ fn a_computer_that_refuses_this_phone_is_not_asked_again_until_something_changes
     assert!(was_refused);
     assert_eq!(once, 1, "a computer that refused this phone was asked again with nothing changed");
     assert_eq!(again, 2, "asking afresh did not ask it again");
-    assert_eq!(folders.err(), Some(RadioError::Told { reason: crate::link::LinkError::Refused(airband_core::radio::wire::Refusal::OtherVersion { speaks: "airband.radio/9".into() }).said() }));
+    assert_eq!(folders.err(), Some(RadioError::Told { reason: crate::link::LinkError::NoCommonVersion(Some(airband_core::schema::Older::Asker)).said() }));
 }
 
 #[test]

@@ -932,9 +932,9 @@ fn a_refusal_without_words_and_one_for_another_version_are_each_told_as_what_the
     // a no with no reason is a no, said by its kind, never something that goes when it can
     let gone = radio_at(tower_saying(404, r#"{"refusal":"gone"}"#));
     assert_eq!(gone.recent().err(), Some(RadioError::from(crate::link::LinkError::Refused(airband_core::radio::wire::Refusal::Gone))));
-    // a computer that speaks another version: he is asked to update
-    let other = radio_at(tower_saying(426, r#"{"refusal":"other_version","speaks":"airband.radio/9"}"#));
-    assert_eq!(other.recent().err(), Some(RadioError::from(crate::link::LinkError::Refused(airband_core::radio::wire::Refusal::OtherVersion { speaks: "airband.radio/9".into() }))));
+    // a computer older than any version this phone reads: he is asked to update airband on it
+    let other = radio_at(tower_saying(426, r#"{"refusal":"other_version","speaks":"airband.radio/7"}"#));
+    assert_eq!(other.recent().err(), Some(RadioError::from(crate::link::LinkError::NoCommonVersion(Some(airband_core::schema::Older::Answerer)))));
     // a 4xx that carries no refusal is a no, not an answer and not trouble that passes
     let bare = radio_at(tower_saying(400, "{}"));
     assert_eq!(bare.recent().err(), Some(RadioError::from(crate::link::LinkError::Trouble(400))));
@@ -1085,8 +1085,8 @@ fn two_computers_with_one_name_are_two_lines_on_the_connection_page() {
 
 #[test]
 fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
-    let read = station("mini", tower_answering(r#"{"schema":"","accounts":[{"id":"1","harness":"h","label":"me@example.com","limits":[{"name":"week","used":0.5}]}]}"#), &[], vec![]);
-    let unread = station("laptop", tower_answering(r#"{"schema":"","accounts":[{"id":"7","harness":"h","label":"me@example.com","problem":"Could not read it."}]}"#), &[], vec![]);
+    let read = station("mini", tower_answering(r#"{"schema":"airband.radio/9","accounts":[{"id":"1","harness":"h","label":"me@example.com","limits":[{"name":"week","used":0.5}]}]}"#), &[], vec![]);
+    let unread = station("laptop", tower_answering(r#"{"schema":"airband.radio/9","accounts":[{"id":"7","harness":"h","label":"me@example.com","problem":"Could not read it."}]}"#), &[], vec![]);
     let desk = desk_of(State { computers: vec![read, unread], ..State::default() });
     let all = desk.accounts(false);
     let laptop = &all[1].accounts[0];
@@ -1419,7 +1419,7 @@ fn hearing_him_however_long_it_takes_never_holds_up_the_radios_other_work() {
     let host = Arc::new(HeldOpen::default());
     let senses = Arc::new(Senses::default());
     // a listening model the host runs, not ready yet: the microphone is read to his end all the same
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
     let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses, Kept::open("", host.clone()), None).unwrap();
     let (heard, got) = std::sync::mpsc::channel();
@@ -1447,7 +1447,7 @@ fn on_a_call_nothing_is_read_to_him_while_he_is_talking_and_it_is_read_once_he_h
     let host = Arc::new(HeldOpen::default());
     let senses = Arc::new(Senses::default());
     senses.mouth.set(Some(crate::mouth::Own::Host));
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
     let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses, Kept::open("", host.clone()), None).unwrap();
     radio.calling.store(true, Ordering::SeqCst);
@@ -1655,7 +1655,7 @@ fn while_listening_gets_ready_the_ring_follows_facts_and_what_he_says_is_heard_o
     assert_eq!(desk.view().takes.iter().find(|t| t.id == id).map(|t| t.line.clone()), Some(format!("Waiting for {} to get ready. Your words will show up then.", m.name)));
     // its files are here (as the download leaves them), and its engine is getting it ready
     let folder = crate::models::version_folder(&at, &m);
-    for (to, size, _) in &m.files {
+    for airband_core::catalog::ModelFile { path: to, size, .. } in &m.files {
         let p = folder.join(to);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::File::create(&p).unwrap().set_len(*size).unwrap();

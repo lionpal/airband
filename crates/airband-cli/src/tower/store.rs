@@ -360,6 +360,21 @@ impl Store {
     pub(super) fn reached(&self) -> Result<std::collections::BTreeSet<String>, String> {
         Self::kept(&crate::lock::held(&self.db), "reached")
     }
+    /// The version of the radio protocol each radio last spoke, by its channel.
+    pub(super) fn spoken(&self) -> Result<std::collections::BTreeMap<String, u32>, String> {
+        Self::kept(&crate::lock::held(&self.db), "spoken")
+    }
+    /// The same, read from the database at `path` without writing to it, while the tower that keeps it may be
+    /// running: for another copy of airband to check before it takes the tower's place. Nothing when there is no
+    /// database yet.
+    pub(crate) fn spoken_in(path: &std::path::Path) -> Result<std::collections::BTreeMap<String, u32>, String> {
+        if !path.exists() {
+            return Ok(Default::default());
+        }
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let text = db.query_row("select value from state where key = 'spoken'", [], |r| r.get::<_, String>(0)).optional().map_err(|e| format!("the database could not be read ({e})"))?;
+        text.map_or(Ok(Default::default()), |t| serde_json::from_str(&t).map_err(|e| format!("what the database keeps as 'spoken' could not be read ({e})")))
+    }
 
     /// Write new messages, and messages whose short or fuller version has just been made.
     #[cfg(test)]
@@ -429,7 +444,7 @@ impl Store {
                 // what the reader said is for this computer's log; he is told it was answered
                 Err(e) => {
                     log(format!("database: the answer kept for utterance {id} could not be read ({e})"));
-                    Receipt::Done(Reply { say: "This was already answered; the answer could not be read.".into(), listen: false, done: true, ..Reply::default() })
+                    Receipt::Done(Reply { say: "This was already answered; the answer could not be read.".into(), listen: false, came: airband_core::radio::Came::Done, ..Reply::default() })
                 }
             },
             // A receipt with no answer: the tower stopped part way. If the words had already reached an agent,

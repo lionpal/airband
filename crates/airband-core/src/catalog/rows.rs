@@ -42,6 +42,7 @@ pub(super) struct Document {
 
 /// A provider's row, but for its offers, which are read one at a time.
 #[derive(Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct ProviderHead {
     id: String,
     name: String,
@@ -55,6 +56,7 @@ pub(super) struct ProviderHead {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct ToolRow {
     id: String,
     name: String,
@@ -70,9 +72,14 @@ pub(super) struct ToolRow {
     with: BTreeMap<String, Value>,
     #[serde(default)]
     commands: crate::commands::Terms,
+    #[serde(default)]
+    model_names: BTreeMap<String, String>,
+    #[serde(default)]
+    not_models: Vec<String>,
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct KeyRow {
     name: String,
     #[serde(default)]
@@ -147,7 +154,7 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
     let contact = each::<Contact>(doc.contact, "contact", &mut left_out);
     let machines = each::<Machines>(doc.machines, "machine", &mut left_out);
     // a secret's shape that would mask nothing, or every word, is no shape: it is left out and said
-    let secrets = each::<crate::redact::Shape>(doc.secrets, "secret", &mut left_out)
+    let secrets = each::<crate::redact::SecretShape>(doc.secrets, "secret", &mut left_out)
         .into_iter()
         .filter(|s| {
             let usable = !s.prefix.is_empty() && s.least > 0;
@@ -167,12 +174,12 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
                 .filter_map(|l| serde_json::from_value::<crate::tools::Launcher>(l).map_err(|e| left_out.push(format!("{}: a launcher ({e})", t.id))).ok())
                 .map(|l| crate::tools::Launcher { harness: t.id.clone(), ..l })
                 .collect();
-            Tool { id: t.id, name: t.name, maker: t.maker, first: t.first, launchers, with: t.with, commands: t.commands }
+            Tool { id: t.id, name: t.name, maker: t.maker, first: t.first, launchers, with: t.with, commands: t.commands, model_names: t.model_names, not_models: t.not_models }
         })
         .collect();
     // a phrase or a retired id that is not text is left out and said, like any row; `rev` is what the copy is, so
     // a copy without a readable one is not read at all
     let phrases = each::<String>(doc.phrases, "phrase", &mut left_out);
-    let retired = each::<String>(doc.retired, "retired", &mut left_out);
+    let retired = each::<Retired>(doc.retired, "retired", &mut left_out);
     Ok(Catalog { rev: doc.rev, hash: doc.hash, providers, tools, models, servers, links, secrets, terminals, frames, installers, contact, machines, phrases, retired, left_out })
 }

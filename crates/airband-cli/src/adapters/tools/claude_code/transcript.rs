@@ -291,15 +291,17 @@ pub(super) fn engine_in(tail: &str) -> Option<(String, Option<String>)> {
     })
 }
 
-/// What a model is called, from its id: the name its row gives it (`model_names` in the tool's row). An id the
-/// row does not have is shown as it is written. Nothing for what the row lists as no model at all: the value
-/// Claude Code writes on a line it made itself.
+/// What a model is called, from its id: the name its row gives it (`model_names` in the tool's row), in the
+/// copy of the catalogue in use, so a model new since this build is named once a later copy names it. An id
+/// the row does not have is shown as it is written. Nothing for what the row lists as no model at all: the
+/// value Claude Code writes on a line it made itself.
 pub(super) fn model_name(id: &str) -> Option<String> {
-    let row = crate::adapters::tool_row(HARNESS)?;
-    if row.with.get("not_models").and_then(Value::as_array).is_some_and(|none| none.iter().any(|n| n.as_str() == Some(id))) {
+    let catalog = airband_core::catalog::current();
+    let row = catalog.tools.iter().find(|t| t.id == HARNESS)?;
+    if row.not_models.iter().any(|n| n == id) {
         return None;
     }
-    Some(row.with.get("model_names").and_then(|names| names.get(id)).and_then(Value::as_str).unwrap_or(id).to_string())
+    Some(row.model_names.get(id).map_or(id, String::as_str).to_string())
 }
 
 /// The latest step named in a piece of a transcript.
@@ -341,7 +343,7 @@ pub(super) fn step(tool: &str, input: &Value) -> Option<String> {
     } else {
         // a tool from a server, named by Claude Code as server and tool with its row's mark between: the
         // tool's own name, as words ("take screenshot")
-        let mark = crate::adapters::row_says(HARNESS, "server_tool");
+        let mark = crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::ServerTool);
         let own = if mark.is_empty() { tool } else { tool.rsplit(mark.as_str()).next().unwrap_or(tool) };
         own.replace(['_', '-'], " ")
     };

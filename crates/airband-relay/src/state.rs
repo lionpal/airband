@@ -368,7 +368,8 @@ impl Relay {
         if !held(&self.limits).address(asks, &caller(headers), now) {
             return Err(Box::new(say(StatusCode::TOO_MANY_REQUESTS, "too many requests from this address; try again in a minute")));
         }
-        let shown = token_hash(bearer(headers));
+        // a request that shows no token is no channel's radio
+        let Some(shown) = bearer(headers).map(token_hash) else { return Err(Box::new(not_the_radio())) };
         if !held(&self.channels).get(channel).is_some_and(|ch| same(&shown, &ch.radio_hash)) {
             if held(&self.ended).get(channel).is_some_and(|radio| same(&shown, radio)) {
                 return Err(Box::new(call_refused(CallRefused::Ended)));
@@ -404,7 +405,7 @@ impl Relay {
     /// The channel, if this request carries its tower's pull token.
     pub(super) fn as_tower<'a>(&self, channels: &'a mut HashMap<String, Channel>, channel: &str, headers: &HeaderMap) -> Result<&'a mut Channel, Box<Response>> {
         let ch = channels.get_mut(channel).ok_or_else(|| Box::new(say(StatusCode::NOT_FOUND, "no such channel: open it first")))?;
-        if same(&token_hash(bearer(headers)), &ch.pull_hash) { Ok(ch) } else { Err(Box::new(say(StatusCode::FORBIDDEN, "not this channel's tower"))) }
+        if bearer(headers).is_some_and(|t| same(&token_hash(t), &ch.pull_hash)) { Ok(ch) } else { Err(Box::new(say(StatusCode::FORBIDDEN, "not this channel's tower"))) }
     }
 }
 

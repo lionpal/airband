@@ -474,8 +474,8 @@ impl Radio {
     /// protocol spoken with it ([`OnScreen::of`]).
     pub(crate) fn seen(&self, lines: &[ChatMessage]) {
         match OnScreen::of(self.link.speaks(), self.calling.load(Ordering::SeqCst), lines) {
-            OnScreen::Seen(ids) if !ids.is_empty() => self.link.tell::<at::Seen>(&airband_core::radio::Seen { ids }),
-            OnScreen::Heard(ids) => ids.into_iter().for_each(|id| self.link.tell::<at::Heard>(&Heard { id })),
+            OnScreen::Seen(ids) if !ids.is_empty() => self.link.tell::<at::Seen>(&airband_core::radio::Seen { ids: ids.into_iter().map(Into::into).collect() }),
+            OnScreen::Heard(ids) => ids.into_iter().for_each(|id| self.link.tell::<at::Heard>(&Heard { id: id.into() })),
             OnScreen::Seen(_) => {}
         }
     }
@@ -536,7 +536,7 @@ impl Radio {
                     return AnswerOutcome::KeptForLater { why: if away { AWAY.into() } else { LinkError::Behind.said() } };
                 }
                 // an answer to a request for leave that had ended: it did nothing, and he is told so where he gave it
-                Ok(Sent::Answered(reply)) if reply.request_over => return AnswerOutcome::Refused { why: reply.say },
+                Ok(Sent::Answered(reply)) if (reply.came == airband_core::radio::Came::RequestOver) => return AnswerOutcome::Refused { why: reply.say },
                 // his computer has it: that is the answer given, unless it says the agent did not get it. Then
                 // it is kept in the chat as not delivered, as anything of his is
                 Ok(Sent::Answered(reply)) if crate::outbox::keep_answered(&self.store, &*self.host, &self.senses.takes, out.clone(), &reply) => {

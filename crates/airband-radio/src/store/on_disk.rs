@@ -285,13 +285,13 @@ impl From<KeptOutgoing> for Outgoing {
 impl From<airband_core::radio::Other> for KeptOther {
     fn from(o: airband_core::radio::Other) -> Self {
         let airband_core::radio::Other { id, callsign, group, team, badge, said, ago } = o;
-        KeptOther { id, callsign, group, team: team.into_string(), badge, said, ago }
+        KeptOther { id: id.into_string(), callsign, group, team: team.into_string(), badge, said, ago }
     }
 }
 impl From<KeptOther> for airband_core::radio::Other {
     fn from(o: KeptOther) -> Self {
         let KeptOther { id, callsign, group, team, badge, said, ago } = o;
-        airband_core::radio::Other { id, callsign, group, team: airband_core::ids::TeamId::new(team), badge, said, ago }
+        airband_core::radio::Other { id: id.into(), callsign, group, team: airband_core::ids::TeamId::new(team), badge, said, ago }
     }
 }
 
@@ -357,7 +357,7 @@ impl From<NotDelivered> for KeptNotDelivered {
             NotDelivered::Refused { why } => KeptNotDelivered::Refused { why },
             NotDelivered::Agents { why } => KeptNotDelivered::Agents {
                 why: match why {
-                    U::Missed { missed } => KeptUndelivered::Missed { missed: missed.into_iter().map(|m| KeptMissed { agent: m.agent, why: m.why.into() }).collect() },
+                    U::Missed { missed } => KeptUndelivered::Missed { missed: missed.into_iter().map(|m| KeptMissed { agent: m.agent.into_string(), why: m.why.into() }).collect() },
                     U::NobodyRunning => KeptUndelivered::NobodyRunning,
                     U::Files => KeptUndelivered::Files,
                     U::TeamGone => KeptUndelivered::TeamGone,
@@ -378,7 +378,7 @@ impl From<KeptNotDelivered> for NotDelivered {
             KeptNotDelivered::Refused { why } => NotDelivered::Refused { why },
             KeptNotDelivered::Agents { why } => NotDelivered::Agents {
                 why: match why {
-                    KeptUndelivered::Missed { missed } => U::Missed { missed: missed.into_iter().map(|m| airband_core::radio::Missed { agent: m.agent, why: m.why.into() }).collect() },
+                    KeptUndelivered::Missed { missed } => U::Missed { missed: missed.into_iter().map(|m| airband_core::radio::Missed { agent: m.agent.into(), why: m.why.into() }).collect() },
                     KeptUndelivered::NobodyRunning => U::NobodyRunning,
                     KeptUndelivered::Files => U::Files,
                     KeptUndelivered::TeamGone => U::TeamGone,

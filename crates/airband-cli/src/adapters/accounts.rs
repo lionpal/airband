@@ -13,7 +13,7 @@ pub(crate) fn accounts() -> Accounts {
         notes.extend(note);
     }
     let checked_at = airband_core::clock::now_ms();
-    Accounts { schema: airband_core::radio::SCHEMA.into(), accounts: all, note: (!notes.is_empty()).then(|| notes.join(" ")), checked_at }
+    Accounts { schema: airband_core::schema::Schema::newest(), accounts: all, note: (!notes.is_empty()).then(|| notes.join(" ")), checked_at }
 }
 fn book(harness: &str) -> Result<&'static AccountBook, String> {
     self::harness(harness).and_then(|h| h.accounts).ok_or_else(|| format!("{} has no accounts to switch between.", called(harness).0))
@@ -190,7 +190,7 @@ pub(crate) mod tests {
     #[test]
     fn the_list_as_data_carries_each_account_and_its_windows() {
         let a = Accounts {
-            schema: "s".into(),
+            schema: airband_core::schema::Schema::newest(),
             accounts: vec![airband_core::radio::Account {
                 id: "1".into(),
                 harness: "some-tool".into(),

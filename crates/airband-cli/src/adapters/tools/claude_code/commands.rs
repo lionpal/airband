@@ -83,8 +83,8 @@ pub(super) fn commands(agent: &Agent) -> Option<Found> {
 /// not be started or did not answer.
 fn ask(cwd: &Path) -> Option<Vec<Said>> {
     let row = crate::adapters::tool_row(HARNESS)?;
-    let args = row.command("commands_ask", &[]);
-    let mut child = airband_io::child::command(row.told("program"))
+    let args = row.command(crate::adapters::tools::claude_code::Row::CommandsAsk, &[]);
+    let mut child = airband_io::child::command(row.told(airband_core::catalog::ToolKey::Program))
         .args(&args)
         .current_dir(cwd)
         // airband's own hooks say nothing for a program the tower runs for itself
@@ -125,18 +125,18 @@ fn answer(line: &str) -> Option<Vec<Said>> {
 /// Every skill and command written in a file that Claude Code reads for this folder: the project's, from the
 /// agent's folder up to the top of its repository; his own; and his plugins'.
 fn written(cwd: &Path, home: &Path, watch: &mut Vec<PathBuf>) -> Vec<Written> {
-    let project = crate::adapters::row_says(HARNESS, "project_folder");
-    let (skills_dir, commands_dir) = (crate::adapters::row_says(HARNESS, "skills_folder"), crate::adapters::row_says(HARNESS, "commands_folder"));
+    let project = crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::ProjectFolder);
+    let (skills_dir, commands_dir) = (crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::SkillsFolder), crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::CommandsFolder));
     let mut found = Vec::new();
     for dir in upward(cwd) {
         let own = dir.join(&project);
         found.extend(skills(&own.join(&skills_dir), Source::Project, watch));
         found.extend(command_files(&own.join(&commands_dir), Source::Project, Naming::File, watch));
-        watch.push(own.join(crate::adapters::row_says(HARNESS, "hooks_file")));
+        watch.push(own.join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)));
     }
     found.extend(skills_below(&home.join(&skills_dir), Source::His, watch));
     found.extend(command_files(&home.join(&commands_dir), Source::His, Naming::File, watch));
-    watch.push(home.join(crate::adapters::row_says(HARNESS, "hooks_file")));
+    watch.push(home.join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)));
     found.extend(plugins(home, &skills_dir, &commands_dir, watch));
     found
 }
@@ -168,12 +168,12 @@ fn plugins(home: &Path, skills_dir: &str, commands_dir: &str, watch: &mut Vec<Pa
     struct Manifest {
         name: String,
     }
-    let record = home.join(crate::adapters::row_says(HARNESS, "plugins_installed"));
+    let record = home.join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::PluginsInstalled));
     watch.push(record.clone());
     let Some(installed) = airband_io::files::read_text(&record).ok().flatten().and_then(|t| serde_json::from_str::<Installed>(&t).ok()) else { return Vec::new() };
     let mut found = Vec::new();
     for at in installed.plugins.values().flatten().map(|i| &i.path) {
-        let Some(plugin) = airband_io::files::read_text(&at.join(crate::adapters::row_says(HARNESS, "plugin_manifest"))).ok().flatten().and_then(|t| serde_json::from_str::<Manifest>(&t).ok()) else { continue };
+        let Some(plugin) = airband_io::files::read_text(&at.join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::PluginManifest))).ok().flatten().and_then(|t| serde_json::from_str::<Manifest>(&t).ok()) else { continue };
         let own = skills(&at.join(skills_dir), Source::Plugin, watch).into_iter().chain(command_files(&at.join(commands_dir), Source::Plugin, Naming::File, watch));
         found.extend(own.map(|w| Written { name: format!("{}:{}", plugin.name, w.name), ..w }));
     }
@@ -201,7 +201,7 @@ fn listed(said: &[Said], written: &[Written], runs: airband_core::commands::Runs
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airband_core::commands::Kind;
+    use airband_core::commands::CommandKind;
 
     fn fixture() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/commands")
@@ -233,11 +233,11 @@ mod tests {
         let written = written(&root.join("project"), &home, &mut watch);
         let got = listed(&said, &written, airband_core::commands::Runs::Here);
         let by = |n: &str| got.iter().find(|c| c.name == n).unwrap().clone();
-        assert_eq!((by("greet").kind, by("greet").source, by("greet").hint.as_deref()), (Some(Kind::Skill), Some(Source::Project), Some("<name>")));
-        assert_eq!((by("deploy").kind, by("deploy").source), (Some(Kind::Command), Some(Source::Project)));
+        assert_eq!((by("greet").kind, by("greet").source, by("greet").hint.as_deref()), (Some(CommandKind::Skill), Some(Source::Project), Some("<name>")));
+        assert_eq!((by("deploy").kind, by("deploy").source), (Some(CommandKind::Command), Some(Source::Project)));
         // a synced skill is kept a folder down in his own
-        assert_eq!((by("notes").kind, by("notes").source), (Some(Kind::Skill), Some(Source::His)));
-        assert_eq!((by("lint:check").kind, by("lint:check").source), (Some(Kind::Command), Some(Source::Plugin)));
+        assert_eq!((by("notes").kind, by("notes").source), (Some(CommandKind::Skill), Some(Source::His)));
+        assert_eq!((by("lint:check").kind, by("lint:check").source), (Some(CommandKind::Command), Some(Source::Plugin)));
         // its own: no file of it, and no kind made up for it
         assert_eq!((by("compact").kind, by("compact").source, by("compact").hint.as_deref()), (None, Some(Source::Tool), Some("<instructions>")));
         assert_eq!((by("dataviz").kind, by("dataviz").source), (None, Some(Source::Tool)));
@@ -260,10 +260,7 @@ mod tests {
 
     #[test]
     fn its_row_says_how_to_ask_and_where_its_files_are() {
-        for fact in ["project_folder", "skills_folder", "commands_folder", "plugins_installed", "plugin_manifest"] {
-            assert!(!crate::adapters::row_says(HARNESS, fact).is_empty(), "{fact}");
-        }
-        let ask = crate::adapters::tool_row(HARNESS).unwrap().command("commands_ask", &[]);
+        let ask = crate::adapters::tool_row(HARNESS).unwrap().command(crate::adapters::tools::claude_code::Row::CommandsAsk, &[]);
         // nothing kept and no hook run: a look, not a session
         assert!(ask.iter().any(|a| a == "--no-session-persistence"));
     }

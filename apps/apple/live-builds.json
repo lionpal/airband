@@ -1,0 +1,6 @@
+{
+  "builds": [
+    { "app": "1.0 (105)", "where": "app-store", "radio": { "oldest": 8, "newest": 8 } },
+    { "app": "1.2 (113)", "where": "testflight", "radio": { "oldest": 8, "newest": 8 } }
+  ]
+}

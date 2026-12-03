@@ -234,7 +234,7 @@ mod tests {
         // every voice it offers speaks, and changing voice does not load the model again
         let mut took = Vec::new();
         let mut loaded: Option<Arc<Held>> = None;
-        for (name, _) in m.voices.clone() {
+        for airband_core::catalog::ModelVoice { name, .. } in m.voices.clone() {
             let held = mouth.held(&m, folder(&dir, &m));
             assert!(loaded.as_ref().is_none_or(|was| Arc::ptr_eq(was, &held)));
             loaded = Some(held.clone());
@@ -310,8 +310,8 @@ mod breaking_off {
             let _ = s.read_to_end(&mut Vec::new());
         });
         let mut with = airband_core::providers::Use::of("local", "voice-server");
-        with.set.insert(crate::models::field::URL.into(), serde_json::json!(at));
-        with.set.insert(crate::models::field::RATE.into(), serde_json::json!("24000"));
+        with.set.insert(crate::models::field::URL.name().into(), serde_json::json!(at));
+        with.set.insert(crate::models::field::RATE.name().into(), serde_json::json!("24000"));
         let mouth = Mouth::default();
         mouth.set(Some(Own::Service(with)));
         let host = Heard::default();

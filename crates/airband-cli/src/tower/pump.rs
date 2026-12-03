@@ -48,7 +48,7 @@ pub(super) fn aloud_line(inner: &Inner, e: &Entry) -> String {
 
 /// A line as a radio is handed it to read out: in its [`aloud_line`] words, whether it is news or a reminder.
 pub(super) fn transmission(inner: &Inner, e: &Entry, kind: Kind, waiting: u32) -> Transmission {
-    Transmission { id: e.id.clone(), agent: said_by(e), callsign: inner.sender_name(e), kind, say: aloud_line(inner, e), waiting }
+    Transmission { id: e.id.as_str().into(), agent: said_by(e).into(), callsign: inner.sender_name(e), kind, say: aloud_line(inner, e), waiting }
 }
 
 /// Who said a line, as a transmission names it: the agent's id, or the empty id the radio protocol gives

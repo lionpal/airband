@@ -266,7 +266,7 @@ pub(super) fn view(state: &State) -> Option<CommandsView> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use airband_core::commands::{Kind, Source};
+    use airband_core::commands::{CommandKind, Source};
 
     /// Hand the list an agent's computer gave, as if it had arrived.
     pub(in crate::desk) fn arrived(state: &mut State, agent: &str, items: Vec<Command>) {
@@ -277,7 +277,7 @@ pub(super) mod tests {
     }
 
     pub(in crate::desk) fn command(name: &str, runs: bool) -> Command {
-        Command { name: name.into(), about: format!("about {name}"), hint: None, kind: Some(Kind::Skill), source: Some(Source::Project), runs: if runs { Runs::Here } else { Runs::AtComputer } }
+        Command { name: name.into(), about: format!("about {name}"), hint: None, kind: Some(CommandKind::Skill), source: Some(Source::Project), runs: if runs { Runs::Here } else { Runs::AtComputer } }
     }
 
     #[test]

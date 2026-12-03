@@ -10,7 +10,8 @@ pub(super) fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> 
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
-pub(super) fn bearer(headers: &HeaderMap) -> &str {
+/// The bearer token a request shows; none when it shows none, or an empty one.
+pub(super) fn bearer(headers: &HeaderMap) -> Option<&str> {
     airband_core::token::bearer(header(headers, "authorization"))
 }
 

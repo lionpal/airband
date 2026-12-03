@@ -100,7 +100,7 @@ impl RadioHost for Mic {
 
 /// A listening model the host runs, whose row says the phone gets it ready before first use.
 fn host_model() -> Arc<crate::engines::Held> {
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     crate::engines::Held::of(&m, "/models/tiny/1".into())
 }
 

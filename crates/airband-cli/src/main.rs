@@ -84,6 +84,16 @@ pub(crate) fn words(command: &str, args: &[String], takes: &[&str], switches: &[
 struct Build {
     version: &'static str,
     features: Vec<Feature>,
+    /// The versions of each protocol it reads: what the release workflow checks against every app build that
+    /// is out, and writes into latest.json.
+    speaks: Speaks,
+}
+
+/// The versions of each protocol a build reads, oldest to newest.
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+struct Speaks {
+    radio: airband_core::schema::Range,
+    agent: airband_core::schema::Range,
 }
 
 /// A feature a build may be compiled with, by its name in Cargo.toml.
@@ -96,7 +106,7 @@ enum Feature {
 /// This build, as `airband version --json` states it.
 fn build() -> Build {
     let features = [(Feature::StandIns, cfg!(feature = "stand-ins"))].into_iter().filter(|(_, on)| *on).map(|(f, _)| f).collect();
-    Build { version: env!("CARGO_PKG_VERSION"), features }
+    Build { version: env!("CARGO_PKG_VERSION"), features, speaks: Speaks { radio: airband_core::radio::SPEAKS.range(), agent: airband_core::agent::SPEAKS.range() } }
 }
 
 /// `airband version`, plain or as JSON.
@@ -315,5 +325,8 @@ mod words_tests {
         assert_eq!(read["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
         let named: Vec<&str> = read["features"].as_array().unwrap().iter().filter_map(|f| f.as_str()).collect();
         assert_eq!(named.contains(&"stand-ins"), cfg!(feature = "stand-ins"));
+        // and what it speaks, as the release workflow reads it (scripts/release-speaks.py)
+        assert_eq!(read["speaks"]["radio"], serde_json::json!({ "oldest": airband_core::radio::SPEAKS.oldest, "newest": airband_core::radio::SPEAKS.newest }));
+        assert_eq!(read["speaks"]["agent"]["newest"], airband_core::agent::SPEAKS.newest);
     }
 }

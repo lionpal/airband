@@ -20,8 +20,8 @@ pub(super) struct Record {
 impl Record {
     /// The record of this session, where OpenCode keeps it on this computer.
     pub(super) fn of(session: &str) -> Record {
-        let data = crate::adapters::env(&crate::adapters::row_says(NAME, "data_env")).map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(crate::adapters::row_says(NAME, "data_home")));
-        Record { db: data.join(crate::adapters::row_says(NAME, "record")), session: session.to_string() }
+        let data = crate::adapters::env(&crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::DataEnv)).map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::DataHome)));
+        Record { db: data.join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::Record)), session: session.to_string() }
     }
 
     fn open(&self) -> Option<Connection> {

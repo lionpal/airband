@@ -101,7 +101,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     }
     if to.targets.is_empty() {
         // asked who among all of them, by id: a radio keeps his words as not delivered until he says
-        return if to.names.is_empty() { nobody_running() } else { Reply { ask: to.everyone.clone(), ..ask(Say::WhoFor(&to.names).said()) } };
+        return if to.names.is_empty() { nobody_running() } else { Reply { ask: to.everyone.iter().map(Into::into).collect(), ..ask(Say::WhoFor(&to.names).said()) } };
     }
     // words he said aloud to one agent may ask its tool to run one of its commands: given to it as the tool takes one
     if said.spoken && !wordless
@@ -133,7 +133,7 @@ fn button_words(act: Option<&Act>) -> Option<&'static str> {
 /// plain yes allows it; if his words do not settle it, nothing is decided. `None` when this was not about leave.
 async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
     let re = said.re.as_deref();
-    let over = || Reply { request_over: true, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
+    let over = || Reply { came: airband_core::radio::Came::RequestOver, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
     let verdict = match permit::asked_leave(app, re) {
         permit::Leave::No => None,
         // an answer to a request that is over answers nothing, and is not passed to the agent as if it did
@@ -302,7 +302,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone() });
                 let names: Vec<String> = { let inner = app.read(); options.iter().map(|s| inner.called(s).said).collect() };
                 log(format!("← radio: {} characters → unsure; asking between {}", text.chars().count(), options.iter().map(|s| short_id(&s.agent.id)).collect::<Vec<_>>().join(", ")));
-                return Err(Reply { ask: options.iter().map(|s| s.agent.id.clone()).collect(), question: Some(question.clone()), ..ask(Say::WhoFor(&names).said()) });
+                return Err(Reply { ask: options.iter().map(|s| s.agent.id.as_str().into()).collect(), question: Some(question.clone()), ..ask(Say::WhoFor(&names).said()) });
             }
         }
     };
@@ -461,7 +461,7 @@ mod tests {
         };
         let other = airband_core::radio::Other { id: "far".into(), callsign: "far one".into(), group: "far".into(), team: airband_core::ids::TeamId::new("/far"), badge: String::new(), said: String::new(), ago: 0 };
         let reply = said(&crate::tower::http::tests::app("unread-far"), vec![other]).await;
-        assert_eq!((reply.ask.as_slice(), reply.listen, reply.undelivered), (["a".to_string()].as_slice(), true, None), "he is asked");
+        assert_eq!((reply.ask.as_slice(), reply.listen, reply.undelivered), ([airband_core::ids::AgentId::from("a")].as_slice(), true, None), "he is asked");
         // with nobody elsewhere, the one agent here is all they can be for (and it has no way in)
         let reply = said(&crate::tower::http::tests::app("unread-near"), Vec::new()).await;
         assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::NoWayIn }] }));
@@ -485,12 +485,12 @@ mod tests {
         };
         let reply = after_stopping(&app, &handed);
         assert_eq!(reply.say, "Sent to shop one. Could not reach shop two and garden one.");
-        assert!(!reply.done);
+        assert!(reply.came != airband_core::radio::Came::Done);
         assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "b".into(), why: NotReachable::Failed }, Missed { agent: "c".into(), why: NotReachable::Untold }] }));
         // everyone it was for: it went
         let all = store::Handed { intended: Some(vec![("a".into(), "old a".into())]), reached: vec![(Some("a".into()), "old a".into())], failed: Vec::new() };
         let reply = after_stopping(&app, &all);
-        assert_eq!((reply.say.as_str(), reply.done, reply.undelivered), ("Sent to shop one.", true, None));
+        assert_eq!((reply.say.as_str(), (reply.came == airband_core::radio::Came::Done), reply.undelivered), ("Sent to shop one.", true, None));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -528,7 +528,7 @@ mod tests {
         let said = airband_core::radio::Utterance { text: "fifteen letters".into(), id: "u1".into(), to: vec!["c02ccdbf-1".into()], ..Default::default() };
         let reply = on_utterance(&app, "radio", "fifteen letters", &said).await;
         assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "c02ccdbf-1".into(), why: NotReachable::NoWayIn }] }));
-        assert!(!reply.done);
+        assert!(reply.came != airband_core::radio::Came::Done);
         let lines = crate::tower::logged::take();
         // no line reads as if it went: the one about it says it was not delivered, by id and kind
         assert!(lines.iter().all(|l| !l.contains("passed on") && !l.contains("None")), "{lines:?}");
@@ -564,7 +564,7 @@ mod tests {
             inner.check_in(a).unwrap();
         }
         fn reach(inner: &Inner, carried: &[String]) -> Vec<(String, Reach)> {
-            inner.roster_entries(&crate::tower::held::Holding { carried: carried.to_vec(), ..Default::default() }).into_iter().map(|r| (r.id, r.reach)).collect()
+            inner.roster_entries(&crate::tower::held::Holding { carried: carried.to_vec(), ..Default::default() }).into_iter().map(|r| (r.id.into_string(), r.reach)).collect()
         }
         assert_eq!(reach(&inner, &["test".into()]), [("a".into(), Reach::Reaches), ("b".into(), Reach::NoWayIn { take_over: true }), ("c".into(), Reach::NoWayIn { take_over: false })]);
         assert_eq!(reach(&inner, &[])[1], ("b".into(), Reach::NoWayIn { take_over: false }));

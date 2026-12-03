@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 /// One way to start a new agent.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Launcher {
     /// What it is called: where he sets the usual one, and what the tower remembers an agent was started by.
     /// In his own settings the name is the key it is written under, and this is filled in from that.
@@ -72,6 +73,7 @@ impl Launcher {
 
 /// One thing a new agent can be set to: a model, or an effort.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Choice {
     /// What the tool calls it, and takes.
     pub id: String,
@@ -83,6 +85,7 @@ pub struct Choice {
 /// launcher's row lists. An agent that speaks the Agent Client Protocol lists its own when a session opens,
 /// and its holder passes that on (`airband hold`), so the tower offers what the tool itself last offered.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Offers {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<Choice>,
@@ -92,6 +95,7 @@ pub struct Offers {
 
 /// How a held agent is driven: the two things a holder knows how to do. A row says which, by name (`by`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 #[serde(tag = "by", rename_all = "kebab-case")]
 pub enum Held {
     /// A program that reads one message a line on its standard input for as long as it runs, and reports by

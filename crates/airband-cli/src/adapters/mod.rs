@@ -78,12 +78,16 @@ pub(crate) struct Harness {
     /// session, for a tool that lists them that way (held through the Agent Client Protocol). Nothing when the
     /// tool cannot say. Blocks: it may start the tool for a moment to ask it.
     pub(crate) commands: Option<Commands>,
+    /// What its row says that only its own code reads, by name: each tool's `Row`. A row is held to these and
+    /// `airband_core::catalog::ToolKey` by a test, which is all that reads it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) row: &'static [&'static str],
 }
 
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, accounts: None, commands: None }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, accounts: None, commands: None, row: &[] }
     }
 }
 
@@ -296,7 +300,7 @@ pub(crate) struct AccountBook {
 
 /// What a coding tool's row tells the code that speaks to it (`Tool::with`): the program's name, an address.
 /// Always from the rows this build came with. Empty when the row does not say.
-pub(crate) fn row_says(tool: &str, what: &str) -> String {
+pub(crate) fn row_says(tool: &str, what: impl airband_core::catalog::Key) -> String {
     tool_row(tool).map(|t| t.told(what).to_string()).unwrap_or_default()
 }
 
@@ -547,7 +551,7 @@ pub(crate) mod test_env {
 /// The folder a coding tool was told to keep its own files in instead of its usual one, by the variable its row
 /// names (`home_env`).
 pub(crate) fn moved_home(tool: &str) -> Option<std::path::PathBuf> {
-    env(&row_says(tool, "home_env")).map(std::path::PathBuf::from)
+    env(&row_says(tool, airband_core::catalog::ToolKey::HomeEnv)).map(std::path::PathBuf::from)
 }
 /// Where a coding tool keeps its own files: the moved folder, or its usual one under his home (`home`), as its
 /// row has them. The one rule for every tool.
@@ -555,7 +559,7 @@ pub(crate) fn tool_home(tool: &str) -> std::path::PathBuf {
     home_given(tool, moved_home(tool))
 }
 fn home_given(tool: &str, moved: Option<std::path::PathBuf>) -> std::path::PathBuf {
-    moved.unwrap_or_else(|| crate::config::home().join(row_says(tool, "home")))
+    moved.unwrap_or_else(|| crate::config::home().join(row_says(tool, airband_core::catalog::ToolKey::Home)))
 }
 
 /// `airband hook <harness>`: read the harness's notification from standard input, translate it, post it.
@@ -700,7 +704,7 @@ mod for_phone_tests {
         }
         assert!(printed("antigravity-cli", &started("antigravity-cli")).is_none());
         // a script's `claude -p` is no session of his
-        test_env::set(&row_says("claude-code", "entry_env"), &row_says("claude-code", "headless_entry"));
+        test_env::set(&row_says("claude-code", tools::claude_code::Row::EntryEnv), &row_says("claude-code", tools::claude_code::Row::HeadlessEntry));
         assert!(printed("claude-code", &started("claude-code")).is_none());
         test_env::clear();
         // turned off again: the next session is told nothing
@@ -807,7 +811,14 @@ mod rows {
         assert_eq!(adapters, sorted);
         // each is called something, by its row and not by this code
         assert!(rows.iter().all(|id| !called(id).0.is_empty()));
-        // and a row that says nothing of a thing says nothing: no name is made up for it
-        assert_eq!(row_says(rows[0], "no such thing"), "");
+        // and a row says only what its tool's code reads, under the names that code knows, and all of them
+        for row in &airband_core::catalog::built().tools {
+            let known = harness(&row.id).expect("every tool row has an adapter").row;
+            let unknown = airband_core::catalog::unknown(row.with.keys(), &[<airband_core::catalog::ToolKey as airband_core::catalog::Key>::NAMES, known]);
+            assert!(unknown.is_empty(), "the row of {} says what nothing reads: {unknown:?}", row.id);
+            for name in known {
+                assert!(row.with.contains_key(*name), "the row of {} says nothing for {name}", row.id);
+            }
+        }
     }
 }

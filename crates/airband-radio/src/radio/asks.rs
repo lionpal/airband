@@ -30,16 +30,16 @@ impl Radio {
     /// Put an agent in another team: one that exists, or a new one of that name. Returns what the agent is
     /// called now and the team it is in. Blocks: call it off the main thread.
     pub(crate) fn move_agent(&self, agent: String, to: airband_core::radio::TeamPick) -> Result<airband_core::radio::Moved, RadioError> {
-        Ok(self.link.call::<at::Team>(None, &Nothing {}, &airband_core::radio::MoveAgent { agent, to })?)
+        Ok(self.link.call::<at::Team>(None, &Nothing {}, &airband_core::radio::MoveAgent { agent: agent.into(), to })?)
     }
 
     /// Stop what an agent the tower runs is doing, now. Blocks: call it off the main thread.
     pub(crate) fn stop_agent(&self, agent: String) -> Result<(), RadioError> {
-        self.done::<at::Stop>(&airband_core::radio::StopAgent { agent })
+        self.done::<at::Stop>(&airband_core::radio::StopAgent { agent: agent.into() })
     }
     /// End an agent the tower runs. Blocks: call it off the main thread.
     pub(crate) fn end_agent(&self, agent: String) -> Result<(), RadioError> {
-        self.done::<at::End>(&airband_core::radio::EndAgent { agent })
+        self.done::<at::End>(&airband_core::radio::EndAgent { agent: agent.into() })
     }
     /// Tell this computer which names his other computers' agents go by. Blocks.
     pub(crate) fn taken(&self, callsigns: &[airband_core::routing::Callsign]) -> bool {
@@ -47,7 +47,7 @@ impl Radio {
     }
     /// Let a question go without answering it. Blocks: call it off the main thread.
     pub(crate) fn dismiss(&self, message: String) -> Result<(), RadioError> {
-        self.done::<at::Dismiss>(&airband_core::radio::Dismiss { message })
+        self.done::<at::Dismiss>(&airband_core::radio::Dismiss { message: message.into() })
     }
     /// Choose what reads for this tower. Blocks while the tower tries it with a real call.
     pub(crate) fn set_reads(&self, wanted: &airband_core::radio::SetReads) -> Result<(), RadioError> {
@@ -70,7 +70,7 @@ impl Radio {
     }
     /// The commands and skills an agent's tool takes, each with whether it runs from here. Blocks.
     pub(crate) fn commands(&self, agent: String) -> Result<airband_core::commands::Commands, RadioError> {
-        Ok(self.link.call::<at::Commands>(None, &airband_core::commands::CommandsQuery { agent }, &Nothing {})?)
+        Ok(self.link.call::<at::Commands>(None, &airband_core::commands::CommandsQuery { agent: agent.into() }, &Nothing {})?)
     }
     /// The folders the coding tools on this computer have had sessions in, newest first. Blocks.
     pub(crate) fn recent(&self) -> Result<airband_core::radio::Recent, RadioError> {
@@ -79,18 +79,18 @@ impl Radio {
     /// Make a new team on this computer, or start another agent in one that is there. Blocks.
     /// Answers with the team's id on the computer.
     pub(crate) fn new_project(&self, name: String, folder: String, make: bool, tool: Option<String>) -> Result<String, RadioError> {
-        Ok(self.link.call::<at::Project>(None, &Nothing {}, &airband_core::radio::NewProject { name, folder, make, tool })?.id)
+        Ok(self.link.call::<at::Project>(None, &Nothing {}, &airband_core::radio::NewProject { name, folder, make, tool })?.id.into_string())
     }
 
     /// Take back something he said that is still waiting its turn. Blocks: call it off the main thread.
     pub(crate) fn unsend(&self, message: String) -> Result<(), RadioError> {
-        self.done::<at::Unsend>(&airband_core::radio::Unsend { message })
+        self.done::<at::Unsend>(&airband_core::radio::Unsend { message: message.into() })
     }
 
     /// Have the tower take over an agent he started in a terminal: that session ends there and carries on in a
     /// process the tower holds. Blocks: call it off the main thread.
     pub(crate) fn take_over(&self, agent: String) -> Result<(), RadioError> {
-        self.done::<at::TakeOver>(&airband_core::radio::TakeOver { agent })
+        self.done::<at::TakeOver>(&airband_core::radio::TakeOver { agent: agent.into() })
     }
 
     /// Tell the tower which coding tools he uses, the one he uses most first.

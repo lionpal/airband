@@ -65,7 +65,7 @@ fn same_start(began: Began, created: u64) -> bool {
 }
 
 /// What Claude Code's row says, under `what`.
-fn said(what: &str) -> String {
+fn said(what: impl airband_core::catalog::Key) -> String {
     crate::adapters::row_says(super::HARNESS, what)
 }
 
@@ -74,7 +74,7 @@ pub(super) fn record(claude: &std::path::Path, pid: &str) -> Option<Value> {
     if !pid.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    airband_io::files::read_bytes(&claude.join(said("sessions")).join(format!("{pid}.json"))).ok().flatten().and_then(|b| first_object(&b))
+    airband_io::files::read_bytes(&claude.join(said(crate::adapters::tools::claude_code::Row::Sessions)).join(format!("{pid}.json"))).ok().flatten().and_then(|b| first_object(&b))
 }
 
 /// A session record or key file as Claude Code left it: the one JSON object it starts with. Claude Code rewrites
@@ -128,7 +128,7 @@ pub(super) type Running = dyn Fn(&[(u32, Began)]) -> std::collections::HashSet<u
 /// read, makes the listing less than whole: no session is taken to have ended on that look. A file that is no
 /// JSON at all (the system's own, an editor's) is no record of Claude Code's, and is passed over.
 pub(super) fn open_in(claude: &std::path::Path, running: &Running) -> Option<crate::adapters::Listing> {
-    let dir = claude.join(said("sessions"));
+    let dir = claude.join(said(crate::adapters::tools::claude_code::Row::Sessions));
     // no folder of records at all: Claude Code cannot say what is open
     if !dir.is_dir() {
         return None;
@@ -138,7 +138,7 @@ pub(super) fn open_in(claude: &std::path::Path, running: &Running) -> Option<cra
     let read: Vec<(std::path::PathBuf, Held)> = airband_io::files::entries(&dir).ok()?.into_iter().map(|p| { let v = held(&p); (p, v) }).collect();
     let whole = !read.iter().any(|(_, v)| matches!(v, Held::Unfinished));
     let files: Vec<(std::path::PathBuf, Value)> = read.into_iter().filter_map(|(p, v)| match v { Held::Object(v) => Some((p, v)), _ => None }).collect();
-    let his = |v: &Value| v["kind"].as_str() == Some(said("session_kind").as_str()) && v["entrypoint"].as_str() == Some(said("session_entry").as_str());
+    let his = |v: &Value| v["kind"].as_str() == Some(said(crate::adapters::tools::claude_code::Row::SessionKind).as_str()) && v["entrypoint"].as_str() == Some(said(crate::adapters::tools::claude_code::Row::SessionEntry).as_str());
     // whether each named process still runs, asked once for all of them
     let named: Vec<(u32, Began)> = files.iter().filter(|(_, v)| his(v)).filter_map(|(_, v)| Some((v["pid"].as_u64()? as u32, Began::of(v)?))).collect();
     let runs = running(&named);
@@ -184,14 +184,14 @@ pub(super) fn transcript_of(claude: &std::path::Path, session: &str) -> Option<S
     if !super::file_safe(session) {
         return None;
     }
-    airband_io::files::entries(&claude.join(said("projects"))).ok()?.into_iter().map(|d| d.join(format!("{session}.jsonl"))).find(|p| p.is_file()).map(|p| p.display().to_string())
+    airband_io::files::entries(&claude.join(said(crate::adapters::tools::claude_code::Row::Projects))).ok()?.into_iter().map(|d| d.join(format!("{session}.jsonl"))).find(|p| p.is_file()).map(|p| p.display().to_string())
 }
 
 /// The folders Claude Code has had sessions in: it keeps a folder of transcripts for each, and a transcript
 /// says on its lines which folder the session was in. The newest transcript of each is asked, and only its
 /// first lines are read.
 pub(super) fn worked_in(claude: &std::path::Path) -> Vec<crate::adapters::Worked> {
-    let Ok(projects) = airband_io::files::entries(&claude.join(said("projects"))) else { return Vec::new() };
+    let Ok(projects) = airband_io::files::entries(&claude.join(said(crate::adapters::tools::claude_code::Row::Projects))) else { return Vec::new() };
     let found = projects.into_iter().filter_map(|project| {
         // newest first by when each was last written, read as a time: one whose time cannot be read is not it.
         // A transcript is known by what its lines say (the folder the session was in), never by its name's ending
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn a_file_that_is_no_json_at_all_leaves_the_listing_whole_and_one_being_written_does_not() {
         let claude = std::env::temp_dir().join(format!("airband-claude-{}", crate::config::random_hex(6)));
-        let sessions = claude.join(said("sessions"));
+        let sessions = claude.join(said(crate::adapters::tools::claude_code::Row::Sessions));
         std::fs::create_dir_all(&sessions).unwrap();
         let never = |_: &[(u32, Began)]| std::collections::HashSet::new();
         // the system's own file, and an editor's: no record of Claude Code's

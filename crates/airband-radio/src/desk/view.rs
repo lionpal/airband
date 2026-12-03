@@ -224,6 +224,7 @@ impl Desk {
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
             tools: used,
             cannot_reach: cannot_reach(&state),
+            update: to_update(&state),
             colours: state.colours.all(),
             paired: !state.computers.is_empty(),
             online: state.computers.iter().any(|s| s.online),
@@ -344,7 +345,7 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
     let room_of = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.room.clone());
     let named = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.callsign.clone()).unwrap_or_else(|| "an agent that has gone".into());
     // the agents it is about: the ones it was for, and the ones it did not reach
-    let about = |o: &Outgoing| -> Vec<String> { o.to.iter().cloned().chain(o.sent_from.agent.clone()).chain(o.undelivered.iter().flat_map(|u| u.missed().into_iter().map(|m| m.agent.clone()))).collect() };
+    let about = |o: &Outgoing| -> Vec<String> { o.to.iter().cloned().chain(o.sent_from.agent.clone()).chain(o.undelivered.iter().flat_map(|u| u.missed().into_iter().map(|m| m.agent.to_string()))).collect() };
     let here = |o: &Outgoing| match (room, agent) {
         (None, None) => true,
         (_, Some(a)) => about(o).iter().any(|x| x == a),
@@ -372,7 +373,7 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
         .iter()
         .map(|(o, whys)| {
             // the agent it did not reach for want of a way in, when its computer can take it over
-            let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.clone()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
+            let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.to_string()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
             let not_delivered = o.undelivered.is_some().then(|| format!("Not delivered. {}", whys.join(" ")).trim_end().to_string());
             let pick = matches!(o.undelivered, Some(crate::NotDelivered::WhoFor { .. } | crate::NotDelivered::Elsewhere { .. }));
             DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, ..DeskOutgoing::from(o) }
@@ -409,7 +410,21 @@ fn takes_shown(state: &State, takes: &crate::takes::Takes) -> Vec<DeskTake> {
 /// and the ones that do not answer as out of reach.
 fn cannot_reach(state: &State) -> String {
     let several = state.computers.len() > 1;
-    let refusing: Vec<String> = state.computers.iter().filter(|c| c.tried && !c.online).filter_map(|c| c.refused.as_ref().map(|why| if several { format!("{}: {why}", state.computer_name(&c.id())) } else { why.clone() })).collect();
+    let refusing: Vec<String> = state
+        .computers
+        .iter()
+        .filter(|c| c.tried && !c.online)
+        .filter_map(|c| {
+            let why = c.refused.as_ref()?;
+            let name = state.computer_name(&c.id());
+            // which side to update is said from its type, with the computer's name
+            Some(match why {
+                crate::link::LinkError::NoCommonVersion(Some(older)) => Update::of(*older).said(&name),
+                _ if several => format!("{name}: {}", why.said()),
+                _ => why.said(),
+            })
+        })
+        .collect();
     let silent: Vec<String> = state.computers.iter().filter(|c| c.tried && !c.online && c.refused.is_none()).map(|c| state.computer_name(&c.id())).collect();
     let silent = match (several, silent.is_empty()) {
         (_, true) if !refusing.is_empty() => None,
@@ -417,6 +432,19 @@ fn cannot_reach(state: &State) -> String {
         _ => Some(crate::UNREACHED.to_string()),
     };
     refusing.into_iter().chain(silent).collect::<Vec<_>>().join(" ")
+}
+
+/// The computers that cannot talk to this phone until one of the two is updated, and which.
+fn to_update(state: &State) -> Vec<DeskUpdate> {
+    state
+        .computers
+        .iter()
+        .filter(|c| c.tried && !c.online)
+        .filter_map(|c| match c.refused {
+            Some(crate::link::LinkError::NoCommonVersion(Some(older))) => Some(DeskUpdate { computer: c.id().to_string(), update: Update::of(older) }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Who his words that reached no agent may be for: the tower's guesses first, in its order; then everyone

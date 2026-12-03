@@ -14,7 +14,7 @@ pub struct Endpointer {
 
 /// What the endpointer makes of the audio so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Heard {
+pub enum Speech {
     /// Nothing yet; keep listening.
     Waiting,
     /// He is talking.
@@ -36,9 +36,9 @@ impl Endpointer {
     }
 
     /// Feed the next samples. Call with about a fiftieth of a second at a time.
-    pub fn feed(&mut self, frame: &[i16]) -> Heard {
+    pub fn feed(&mut self, frame: &[i16]) -> Speech {
         if frame.is_empty() {
-            return if self.speaking { Heard::Speaking } else { Heard::Waiting };
+            return if self.speaking { Speech::Speaking } else { Speech::Waiting };
         }
         let rms = (frame.iter().map(|s| (*s as f32) * (*s as f32)).sum::<f32>() / frame.len() as f32).sqrt();
         let n = frame.len() as u32;
@@ -68,13 +68,13 @@ impl Endpointer {
         }
         let secs = |samples: u32| samples as f32 / self.rate as f32;
         if self.speaking && (secs(self.quiet) >= Self::PAUSE || secs(self.heard) >= Self::LONGEST) {
-            Heard::Finished
+            Speech::Finished
         } else if !self.speaking && secs(self.heard) >= Self::OPEN {
-            Heard::Silence
+            Speech::Silence
         } else if self.speaking {
-            Heard::Speaking
+            Speech::Speaking
         } else {
-            Heard::Waiting
+            Speech::Waiting
         }
     }
 }
@@ -95,25 +95,25 @@ mod tests {
         let frame = |amp: f32, n: usize| -> Vec<i16> { (0..n).map(|i| ((i as f32 * 0.3).sin() * amp) as i16).collect() };
         let run = |parts: &[(f32, f32)]| {
             let mut e = Endpointer::new(rate);
-            let mut last = Heard::Waiting;
+            let mut last = Speech::Waiting;
             for (amp, secs) in parts {
                 for _ in 0..(secs * 50.0) as usize {
                     last = e.feed(&frame(*amp, 320));
-                    if matches!(last, Heard::Finished | Heard::Silence) {
+                    if matches!(last, Speech::Finished | Speech::Silence) {
                         return last;
                     }
                 }
             }
             last
         };
-        assert_eq!(run(&[(40.0, 0.5), (6000.0, 1.0), (40.0, 2.0)]), Heard::Finished);
-        assert_eq!(run(&[(40.0, 0.5), (6000.0, 1.0), (40.0, 0.5)]), Heard::Speaking); // a short pause is not the end
-        assert_eq!(run(&[(40.0, 7.0)]), Heard::Silence);
+        assert_eq!(run(&[(40.0, 0.5), (6000.0, 1.0), (40.0, 2.0)]), Speech::Finished);
+        assert_eq!(run(&[(40.0, 0.5), (6000.0, 1.0), (40.0, 0.5)]), Speech::Speaking); // a short pause is not the end
+        assert_eq!(run(&[(40.0, 7.0)]), Speech::Silence);
         // steady road noise is not speech
-        assert_eq!(run(&[(900.0, 7.0)]), Heard::Silence);
+        assert_eq!(run(&[(900.0, 7.0)]), Speech::Silence);
         // speech over road noise still starts and ends
-        assert_eq!(run(&[(900.0, 0.6), (7000.0, 1.0), (900.0, 2.0)]), Heard::Finished);
+        assert_eq!(run(&[(900.0, 0.6), (7000.0, 1.0), (900.0, 2.0)]), Speech::Finished);
         // a recording that opens on speech, with no quiet lead-in to learn the room from
-        assert_eq!(run(&[(6000.0, 1.0), (40.0, 2.0)]), Heard::Finished);
+        assert_eq!(run(&[(6000.0, 1.0), (40.0, 2.0)]), Speech::Finished);
     }
 }

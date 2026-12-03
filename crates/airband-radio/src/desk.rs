@@ -129,9 +129,9 @@ pub(crate) struct Computer {
     /// paired, the one its pairing link carried. Empty when neither said one.
     model: String,
     pub(crate) online: bool,
-    /// It answered, and the answer was that it will not talk to this phone as things are (another version of
-    /// airband, or it no longer knows this phone): what he is to do, in words for him. Nothing while it talks.
-    refused: Option<String>,
+    /// It answered, and the answer was that it will not talk to this phone as things are (no version of airband's
+    /// in common, or it no longer knows this phone): why, as the link said it. Nothing while it talks.
+    refused: Option<crate::link::LinkError>,
     /// It has been asked at least once and has answered or failed.
     tried: bool,
     /// When it last answered, and how many times in a row it has not since.
@@ -739,7 +739,7 @@ impl Desk {
         let found = found.ok_or_else(|| crate::choices::told(UNPAIRED))?;
         // one that answered and will not talk to this phone says what he is to do, not that it is out of reach
         if let Some(why) = &found.refused {
-            return Err(crate::choices::told(why));
+            return Err(crate::choices::told(why.said()));
         }
         if !found.online {
             return Err(RadioError::Offline);

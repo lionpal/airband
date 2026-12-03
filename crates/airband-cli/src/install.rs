@@ -31,6 +31,9 @@ fn in_lasting(installer: &airband_core::catalog::Installer, lasting: &Path, real
 
 pub(crate) fn install() -> Result<(), String> {
     let cfg = config::load()?;
+    // a tower of this build must still talk to every phone paired with this computer: one whose phone last spoke
+    // a version of the radio protocol it does not read is not put in place, and the one running is left as it is
+    refuse_unanswered(&crate::tower::unanswered(&cfg)?)?;
     // the PATH the tower is started with, and what of the programs it is set up to run is
     // not found on it. Each fails when it is needed, which is said here and in `airband status`; it does not stop the
     // rest (the folder of a tool he no longer has may still be here)
@@ -402,3 +405,21 @@ mod xml_tests {
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") && xml.contains("<LogonType>InteractiveToken</LogonType>"));
     }
 }
+
+/// Why this build is not put in place of the tower: the phones it could not talk to, each by name with the
+/// version of the radio protocol it last spoke.
+fn refuse_unanswered(unanswered: &[(String, u32)]) -> Result<(), String> {
+    if unanswered.is_empty() {
+        return Ok(());
+    }
+    let speaks = airband_core::radio::SPEAKS;
+    let phones: Vec<String> = unanswered.iter().map(|(name, v)| format!("{name} (version {v})")).collect();
+    Err(format!(
+        "This airband speaks versions {} to {} of the radio protocol, and {} last spoke another: it could not talk to {}. Update the app there first, or install an airband that still speaks it. The airband running now is left as it is.",
+        speaks.oldest,
+        speaks.newest,
+        phones.join(", "),
+        if unanswered.len() == 1 { "it" } else { "them" }
+    ))
+}
+

@@ -9,7 +9,7 @@ use serde_json::json;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
 
-pub(super) const LISTENER: Listener = Listener { is: Interface { name: "bidi", can: &[], told: &[crate::models::field::STREAM, crate::models::field::PASS, crate::models::field::AUTH] }, wire: &WIRE, pass, once: false };
+pub(super) const LISTENER: Listener = Listener { is: Interface { name: "bidi", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: false };
 
 const WIRE: Wire = Wire { connect, audio, end: |_| Message::text(json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()), read, header: false, reopens: false };
 
@@ -30,14 +30,14 @@ fn connect(grant: &Pass, _request: &str) -> Result<Socket, ()> {
     let url = super::with_query(&url, &[("access_token", &grant.token)]);
     let mut socket = dial(&host, url.into_client_request().map_err(|_| ())?)?;
     let mut hearing = json!({ "mode": "VERBATIM" });
-    if !grant.get(crate::models::field::LANGUAGE).is_empty() {
-        hearing["languageCodes"] = json!([grant.get(crate::models::field::LANGUAGE)]);
+    if !grant.get(crate::models::field::LANGUAGE.name()).is_empty() {
+        hearing["languageCodes"] = json!([grant.get(crate::models::field::LANGUAGE.name())]);
     }
     if !grant.phrases.is_empty() {
         // it does best with a hundred or fewer
         hearing["customVocabulary"] = json!(grant.phrases.iter().take(100).collect::<Vec<_>>());
     }
-    let setup = json!({ "setup": { "model": format!("models/{}", grant.get(crate::models::field::MODEL)), "generationConfig": { "responseModalities": ["TEXT"] }, "inputAudioTranscription": hearing } });
+    let setup = json!({ "setup": { "model": format!("models/{}", grant.get(crate::models::field::MODEL.name())), "generationConfig": { "responseModalities": ["TEXT"] }, "inputAudioTranscription": hearing } });
     socket.send(Message::text(setup.to_string())).map_err(|_| ())?;
     // it says when it is ready, and nothing may be sent before
     loop {

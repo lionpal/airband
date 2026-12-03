@@ -58,8 +58,6 @@ impl Permit {
 /// Why a request was not put to him, as the log says it. The harness then asks at its own keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NotAsked {
-    /// It came in a shape this tower does not read.
-    OtherSchema,
     /// His settings say requests are not put to him (`permission_wait` is 0).
     TurnedOff,
     /// No radio is following the chat or on a call, and no phone has said where it can be woken.
@@ -73,7 +71,6 @@ pub(super) enum NotAsked {
 impl NotAsked {
     fn said(self) -> &'static str {
         match self {
-            NotAsked::OtherSchema => "it came in a shape this tower does not read",
             NotAsked::TurnedOff => "putting requests to him is turned off (permission_wait is 0)",
             NotAsked::NobodyToAsk => "no radio is there and no phone can be woken",
             NotAsked::NoAgent => "the agent it is for could not be put on the radio",
@@ -102,9 +99,6 @@ pub(super) fn ask(app: &Arc<App>, ask: PermissionAsk) -> PermissionState {
 }
 
 fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch>) -> Result<PermissionState, NotAsked> {
-    if ask.schema != agent::SCHEMA {
-        return Err(NotAsked::OtherSchema);
-    }
     if app.cfg().permission_wait == 0 {
         return Err(NotAsked::TurnedOff);
     }
@@ -210,8 +204,8 @@ pub(super) async fn state(app: &Arc<App>, id: &str, wait: u64) -> PermissionStat
 
 /// The harness has stopped waiting: it asks in its own way, or the request was settled there. The question in
 /// the feed is no longer one he can answer from here, and says which.
-pub(super) fn withdraw(app: &App, id: &str, why: airband_core::radio::wire::Withdrawn) {
-    use airband_core::radio::wire::Withdrawn;
+pub(super) fn withdraw(app: &App, id: &str, why: airband_core::agent::LeaveWithdrawn) {
+    use airband_core::agent::LeaveWithdrawn as Withdrawn;
     let mut inner = app.change();
     if let Some(p) = inner.permits.get(id) {
         let agent = p.agent_id.clone();

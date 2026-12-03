@@ -25,8 +25,8 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
                 let status = res.status().as_u16();
                 // what the relay says, typed
                 match res.body_mut().read_json::<PushAnswer>() {
-                    Ok(answer) if answer.sent => "sent".into(),
-                    Ok(PushAnswer { why: Some(NotPushed::Gone), .. }) => {
+                    Ok(PushAnswer::Sent) => "sent".into(),
+                    Ok(PushAnswer::NotSent(NotPushed::Gone)) => {
                         let mut all = crate::lock::held(&app.push.targets);
                         if let Some(mine) = all.get_mut(radio) {
                             mine.retain(|t| t != target);
@@ -37,9 +37,9 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
                         app.push.keep_targets(&all);
                         format!("{}; forgotten", NotPushed::Gone)
                     }
-                    Ok(PushAnswer { why: Some(why), .. }) => format!("not sent: {why}"),
+                    Ok(PushAnswer::NotSent(why)) => format!("not sent: {why}"),
                     // no answer of the push route's shape: what the status says, and nothing more is claimed
-                    Ok(_) => format!("the relay answered {status} with no word on whether it was sent"),
+                    Ok(PushAnswer::Unsaid) => format!("the relay answered {status} with no word on whether it was sent"),
                     Err(_) => format!("the relay answered {:?} with no push answer", crate::tower::RelaySaid::of(status)),
                 }
             }

@@ -10,7 +10,7 @@ use serde_json::json;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
 
-pub(super) const LISTENER: Listener = Listener { is: Interface { name: "chunks", can: &[], told: &[crate::models::field::STREAM, crate::models::field::PASS, crate::models::field::AUTH] }, wire: &WIRE, pass, once: true };
+pub(super) const LISTENER: Listener = Listener { is: Interface { name: "chunks", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: true };
 
 const WIRE: Wire = Wire { connect, audio: |_, bytes| chunk(bytes, false), end: |_| chunk(&[0u8; 3200], true), read, header: false, reopens: false };
 
@@ -30,11 +30,11 @@ fn primary_subtag(tag: &str) -> Option<&str> {
 /// The pass goes in the address, with the model, the language and the names he is likely to say.
 fn connect(grant: &Pass, _request: &str) -> Result<Socket, ()> {
     let (stream, host) = grant.stream()?;
-    let model = grant.get(crate::models::field::MODEL);
+    let model = grant.get(crate::models::field::MODEL.name());
     let format = format!("pcm_{}", crate::ears::RATE);
     let mut query: Vec<(&str, &str)> = vec![("model_id", model), ("audio_format", &format), ("commit_strategy", "manual"), ("token", &grant.token)];
     // its language codes are the primary subtag ("en") of the tag a setting gives ("en-US")
-    if let Some(language) = primary_subtag(grant.get(crate::models::field::LANGUAGE)) {
+    if let Some(language) = primary_subtag(grant.get(crate::models::field::LANGUAGE.name())) {
         query.push(("language_code", language));
     }
     // the names he is likely to say, so "shop two" is not heard as something else

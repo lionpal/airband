@@ -139,7 +139,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
         Err(e) if e.retry() == Retry::Never => {
             computer.tried = true;
             computer.online = false;
-            computer.refused = Some(e.said());
+            computer.refused = Some(e.clone());
             round.refused = true;
         }
         // one request lost is not a computer out of reach: it is asked again at once, and only a second failure

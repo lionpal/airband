@@ -17,8 +17,9 @@ const DEVICES: &[(&str, DeviceKind)] = &[("cpu", DeviceKind::Cpu), ("auto", Devi
 
 /// What the row says for `field`, as one of the engine's own values. A row that does not say, or says
 /// something this build does not know, does not load: nothing is assumed for it.
-fn told<T: Copy>(m: &Model, field: &str, known: &[(&str, T)]) -> Result<T, String> {
+fn told<T: Copy>(m: &Model, field: crate::models::field::Field, known: &[(&str, T)]) -> Result<T, String> {
     let said = m.told(field);
+    let field = field.name();
     known.iter().find(|(name, _)| *name == said).map(|(_, v)| *v).ok_or_else(|| if said.is_empty() { format!("its row does not say its {field}") } else { format!("this version of airband does not know the {field} \"{said}\"") })
 }
 

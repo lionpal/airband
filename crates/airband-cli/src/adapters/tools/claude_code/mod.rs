@@ -9,6 +9,8 @@ use airband_core::agent::{Agent, AgentEvent, Deliver, Event, PermissionAsk};
 use serde::Deserialize;
 use serde_json::Value;
 
+mod keys;
+pub(crate) use keys::Row;
 pub(crate) mod accounts;
 mod commands;
 mod inbox;
@@ -19,7 +21,7 @@ use sessions::*;
 use transcript::*;
 
 /// The value of the variable the row names for `what`; nothing when the row names none.
-fn row_env(what: &str) -> Option<String> {
+fn row_env(what: Row) -> Option<String> {
     Some(crate::adapters::row_says(HARNESS, what)).filter(|name| !name.is_empty()).and_then(|name| env(&name))
 }
 
@@ -27,7 +29,7 @@ fn row_env(what: &str) -> Option<String> {
 /// (`/remote-control shop 2`). A title Claude Code made up by itself is not used: those go stale.
 fn session_name(hook: &Value) -> Option<String> {
     // Claude Code keeps one small file per running session, by process
-    let renamed = row_env("pid_env")
+    let renamed = row_env(crate::adapters::tools::claude_code::Row::PidEnv)
         .and_then(|pid| record(&claude_home(), &pid))
         .filter(|s| s["sessionId"].as_str() == hook["session_id"].as_str())
         .and_then(|s| named_by_him(&s));
@@ -47,9 +49,9 @@ fn agent_of(hook: &Value) -> Option<Agent> {
         name: env(crate::vars::NAME),
         // one the tower holds keeps the name it has (`crate::adapters::as_held`)
         title: session_name(hook),
-        pid: row_env("pid_env").and_then(|p| p.parse().ok()),
+        pid: row_env(crate::adapters::tools::claude_code::Row::PidEnv).and_then(|p| p.parse().ok()),
         // one the tower started and holds is reached through the input it holds, and no other way (`crate::adapters::as_held`)
-        deliver: row_env("inbox_env").and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, "inbox_scheme").as_str()).map(|path| inbox(path.to_string(), row_env("inbox_token_env"), &claude_home()))),
+        deliver: row_env(crate::adapters::tools::claude_code::Row::InboxEnv).and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::InboxScheme).as_str()).map(|path| inbox(path.to_string(), row_env(crate::adapters::tools::claude_code::Row::InboxTokenEnv), &claude_home()))),
         // where its transcript is, so the tower can ask what it is doing without a hook on every step
         meta: text(hook, "transcript_path").map(|t| serde_json::Map::from_iter([("transcript".to_string(), Value::String(t))])).unwrap_or_default(),
         ..crate::adapters::agent_with(text(hook, "session_id")?, HARNESS)
@@ -88,7 +90,7 @@ fn call_record(hook: &Value) -> Option<airband_core::agent::CallRecord> {
     let (tool, input) = crate::adapters::hooks::permission_hook(HOOKS, hook)?;
     let main = std::path::PathBuf::from(text(hook, "transcript_path")?);
     let path = match text(hook, "agent_id") {
-        Some(agent) if file_safe(&agent) => main.with_extension("").join(crate::adapters::row_says(HARNESS, "subagent_transcript").replace("{agent}", &agent)),
+        Some(agent) if file_safe(&agent) => main.with_extension("").join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::SubagentTranscript).replace("{agent}", &agent)),
         Some(_) => return None,
         None => main,
     };
@@ -378,13 +380,13 @@ fn made_artifact(hook: &Value) -> Option<Event> {
     let answer = &hook["tool_response"];
     let address = answer["url"].as_str().filter(|a| airband_core::links::secure(a))?;
     let title = answer["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
-    Some(Event::Made { address: address.to_string(), title, kind: Some(crate::adapters::row_says(HARNESS, "artifact_link")) })
+    Some(Event::Made { address: address.to_string(), title, kind: Some(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::ArtifactLink)) })
 }
 
 /// Is this a script calling `claude -p`? Those have nobody waiting on them, unless he asked to hear them or the
 /// tower runs it.
 fn headless() -> bool {
-    row_env("entry_env") == Some(crate::adapters::row_says(HARNESS, "headless_entry")) && crate::adapters::stand_in("AIRBAND_INCLUDE_HEADLESS").is_none() && !crate::adapters::held()
+    row_env(crate::adapters::tools::claude_code::Row::EntryEnv) == Some(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HeadlessEntry)) && crate::adapters::stand_in("AIRBAND_INCLUDE_HEADLESS").is_none() && !crate::adapters::held()
 }
 
 /// A session id that can name a file: nothing in it may leave the folder.
@@ -461,6 +463,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     record: Some(&crate::adapters::Record { touched, told, steps }),
     accounts: Some(&ACCOUNTS),
     commands: Some(|agent, _listed| commands::commands(agent)),
+    row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(HARNESS)
 };
 
@@ -475,7 +478,7 @@ fn context(hook: &Value, words: &str) -> Option<String> {
 
 /// Its hooks, in its own settings file.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
-    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, "hooks_file")), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
+    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
 }
 
 #[cfg(test)]
@@ -540,7 +543,7 @@ mod tests {
     #[test]
     fn a_moved_home_is_where_hooks_and_sessions_are_looked_for_as_the_accounts_look() {
         // the variable is the row's, the same one the accounts and a sign-in use
-        assert_eq!(crate::adapters::row_says(HARNESS, "home_env"), "CLAUDE_CONFIG_DIR");
+        assert_eq!(crate::adapters::row_says(HARNESS, airband_core::catalog::ToolKey::HomeEnv), "CLAUDE_CONFIG_DIR");
         assert_eq!(crate::adapters::home_given(HARNESS, Some("/elsewhere/claude".into())), std::path::PathBuf::from("/elsewhere/claude"));
         assert_eq!(crate::adapters::home_given(HARNESS, None), crate::config::home().join(".claude"));
     }
@@ -559,10 +562,10 @@ mod tests {
         // a session record under the given home names the session; nothing is read from his own
         std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
         std::fs::write(home.join(".claude/sessions/77.json"), json!({ "sessionId": "s1", "name": "shop", "nameSource": "user" }).to_string()).unwrap();
-        crate::adapters::test_env::set(&crate::adapters::row_says(HARNESS, "pid_env"), "77");
+        crate::adapters::test_env::set(&crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::PidEnv), "77");
         assert_eq!(agent_of(&hook).unwrap().title.as_deref(), Some("shop"));
         // a one-off run, by what the test says, reports nothing
-        crate::adapters::test_env::set(&crate::adapters::row_says(HARNESS, "entry_env"), &crate::adapters::row_says(HARNESS, "headless_entry"));
+        crate::adapters::test_env::set(&crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::EntryEnv), &crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HeadlessEntry));
         assert!(events(&hook).is_empty());
         crate::adapters::test_env::clear();
         assert_eq!(events(&hook).len(), 1);

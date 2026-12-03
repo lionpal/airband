@@ -83,7 +83,7 @@ impl CannotRun {
 
 pub(crate) fn cannot_run(m: &Model, device: &HostDevice) -> Option<CannotRun> {
     let engine = HERE.iter().any(|(name, _)| *name == m.engine) || device.engines.contains(&m.engine);
-    let system = match m.with.get(crate::models::field::MIN_OS) {
+    let system = match m.said(crate::models::field::MIN_OS) {
         None => Ok(()),
         Some(needs) => match needs.get(&device.os).and_then(|v| v.as_u64()) {
             None => Err(CannotRun::NotHere),
