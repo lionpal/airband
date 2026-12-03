@@ -207,7 +207,9 @@ fn reading(cfg: &Config, item: &Item) -> String {
          when something broke, was lost or went wrong that the user has to know now. It is a question to the user \
          or a stop, never a report that happens to mention something the user will have to do elsewhere, later \
          (pay a bill, create an account, try the new build): an agent that has answered and gone on, or finished, \
-         is not waiting, and that is a \"report\" however much is left for the user to do.\n\
+         is not waiting, and that is a \"report\" however much is left for the user to do. Nor is an agent \
+         waiting on something other than the user (its own tests, a build, another agent, a service): that is not \
+         \"needs-you\" however the agent words it.\n\
          - \"report\": it finished a piece of work, or found or decided something the user would want to know: a \
          result, a choice the user might disagree with, something it left undone.\n\
          - \"stalled\": it has stopped part way. It says what it will do next (\"Next I will…\", \"I'll now…\"), \

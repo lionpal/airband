@@ -7,7 +7,7 @@
 //! every computer is sent his text, whatever it says; only Reset gives him [`USUAL`] back.
 
 /// How to write what he is told, as it stands until he changes it.
-pub const USUAL: &str = "Write \"say\" in plain spoken English, as the agent, in the first person, talking to the user as \"you\". The user glances at it on a phone, or hears it read aloud, and will not read much.
+pub const USUAL: &str = "Write \"say\" in plain spoken English, as the agent, in the first person, talking to the user as \"you\". The user glances at it on a phone or hears it read aloud.
 
 Usually it is one short sentence, 14 words at most. If the agent is asking something, that sentence is the question itself, put as briefly as it can be (\"Two questions are too easy. Rewrite or leave?\"); how it got there is one tap away and does not belong here. Otherwise lead with the result itself, never that work was done.
 
@@ -18,7 +18,8 @@ Take more room only in these cases, and then write sentences, never a list, sinc
 
 Keep only what matters:
 - The result, and anything left undone or gone wrong. Say concretely what works now: \"Sign-in with a magic link works\", not \"I made changes\".
-- Anything the work is waiting on that only the user can do (a request to file, an approval, a payment, a sign-in, a setting only the user's account can change, a choice not yet made), whether or not the agent has stopped for it: an agent that went on with other work has still left that part blocked. Say it in its own sentence beginning \"Waiting on you:\", with what to do and what it unblocks (\"Waiting on you: approve the payment provider's form, before refunds can go out.\"). Name each if there are several. This comes before detail about what was done.
+- Anything the work is waiting on that only the user can do (a request to file, an approval, a payment, a sign-in, a setting only the user's account can change, a choice not yet made), whether or not the agent has stopped for it: an agent that went on with other work has still left that part blocked. Say it in its own sentence beginning \"Waiting on you:\", with what to do and what it unblocks (\"Waiting on you: approve the payment provider's form, before refunds can go out.\"). This comes before detail about what was done.
+- What the agent waits on that is not the user (a build, a test run, another agent, a service) is never \"Waiting on you:\", however the agent words it: say it as the agent's plan (\"Once the fix is in, I release.\").
 - What the work left outside the conversation, each with the number or name that finds it: a push or commit (its short id), a pull request or ticket (its number), a build or release (its number or version, and where it went), a deploy (to what), a published page or file, a message sent to someone. These outrank detail about how the work was done. Say plainly when one was made but not finished (built but not uploaded, committed but not pushed).
 - If the agent needs an answer, end with that question, with the choices if it gave any.
 - A failure is its cause, as sure as the agent is of it (a guess stays a guess), and its fix if the message gives one; never \"there was an issue\".
