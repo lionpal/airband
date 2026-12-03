@@ -288,3 +288,161 @@ fn answering_hands_free_reads_the_question_then_opens_the_microphone_for_that_ag
     desk.shared.state.lock().unwrap().mic = Mic::Open(99);
     assert_eq!(desk.answer_aloud("shop two".into()), MicTap::Nothing);
 }
+
+/// A tower reached over a slow link: every request waits `delay` before the stand-in answers it, and with
+/// `never` it never answers at all (each request gives up after the delay, as one that timed out).
+struct SlowLink {
+    tower: Arc<FakeTower>,
+    delay: Duration,
+    never: std::sync::atomic::AtomicBool,
+}
+impl crate::link::Transport for SlowLink {
+    fn exchange(&self, asked: crate::link::Asked) -> Result<(u16, serde_json::Value), crate::link::LinkError> {
+        thread::sleep(self.delay);
+        if self.never.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::link::LinkError::Unreachable(crate::link::Way::Paired));
+        }
+        self.tower.exchange(asked)
+    }
+}
+
+/// A phone whose listening model on the device hears "ship it", noting when the microphone opened and when
+/// his words were first shown.
+#[derive(Default)]
+struct Timed {
+    phone: Phone,
+    began: Mutex<Option<std::time::Instant>>,
+    opened: Mutex<Option<u128>>,
+    shown: Mutex<Option<u128>>,
+}
+impl Timed {
+    fn ms(&self) -> u128 {
+        self.began.lock().unwrap().map_or(0, |b| b.elapsed().as_millis())
+    }
+}
+impl DeskHost for Timed {
+    fn secret(&self, _: String) -> Option<String> {
+        None
+    }
+    fn keep_secret(&self, _: String, _: Option<String>) {}
+    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+    fn record_start(&self, rate: u32) -> bool {
+        self.opened.lock().unwrap().get_or_insert(self.ms());
+        self.phone.record_start(rate)
+    }
+    fn record_read(&self) -> Vec<u8> {
+        self.phone.record_read()
+    }
+    fn record_stop(&self) {
+        self.phone.record_stop();
+    }
+    fn changed(&self) {}
+    fn status(&self, _: RadioStatus) {}
+    fn note(&self, _: String) {}
+    fn hearing(&self, text: String) {
+        if !text.is_empty() {
+            let at = self.ms();
+            self.shown.lock().unwrap().get_or_insert(at);
+        }
+    }
+    fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
+    fn watching(&self) -> bool {
+        true
+    }
+    fn device(&self) -> HostDevice {
+        HostDevice::default()
+    }
+    fn run_model(&self, _: String, _: String, job: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+        (job == ChoiceJob::Ears).then(|| b"ship it".to_vec())
+    }
+}
+
+/// He taps, talks for a second and taps again, with the listening model on the device and his computer
+/// reached over `link`: when the microphone opened and when his words were first shown, in ms from his tap,
+/// and the desk, its phone and the folder its takes are kept in.
+fn talk_over(delay: Duration, never: bool) -> (u128, u128, Desk, Arc<Timed>, Arc<SlowLink>, crate::takes::tests::Folder) {
+    use airband_core::radio::wire::at;
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Timed::default());
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::Utterance>(&airband_core::radio::Outcome::Taken);
+    let link = Arc::new(SlowLink { tower, delay, never: std::sync::atomic::AtomicBool::new(never) });
+    let (takes, _) = crate::takes::Takes::open(&dir.path());
+    let to = link.clone();
+    let dial: Dial = Arc::new(move |_: &str| to.clone() as Arc<dyn crate::link::Transport>);
+    let chooser = crate::choices::Chooser::open(&dir.path(), phone.device());
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: phone.clone(), chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: Some(dial), given: Mutex::default() }), data_dir: dir.path() };
+    ready_listening_chosen(&desk);
+    desk.set_links(vec![LINK.into()]);
+    *phone.began.lock().unwrap() = Some(std::time::Instant::now());
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    phone.phone.wait_open();
+    // he talks for a second, while his words are read again as he goes
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.phone.close();
+    let (opened, shown) = (phone.opened.lock().unwrap().expect("the microphone never opened"), phone.shown.lock().unwrap().expect("his words were never shown"));
+    (opened, shown, desk, phone, link, dir)
+}
+
+#[test]
+fn with_the_listening_model_on_the_phone_a_slow_or_silent_link_never_slows_his_words() {
+    use airband_core::radio::wire::at;
+    let (opened, shown, desk, ..) = talk_over(Duration::ZERO, false);
+    println!("instant tower: microphone open at {opened} ms, his words shown at {shown} ms");
+    assert!(within(|| desk.view().mic == MicState::Shut));
+    // a tower that takes three seconds to answer anything, and one that never answers
+    for never in [false, true] {
+        let (slow_opened, slow_shown, desk, _phone, link, _dir) = talk_over(Duration::from_secs(3), never);
+        println!("tower {}: microphone open at {slow_opened} ms, his words shown at {slow_shown} ms", if never { "that never answers" } else { "three seconds slow" });
+        // the microphone opens and his words show as soon as with a tower that answers at once
+        assert!(slow_opened <= opened + 150, "the microphone waited on the link: {slow_opened} ms against {opened} ms");
+        assert!(slow_shown <= shown + 250, "his words waited on the link: {slow_shown} ms against {shown} ms");
+        // and the microphone is done with as soon: what he said waits in the outbox, not on the screen
+        assert!(within(|| desk.view().mic == MicState::Shut), "the microphone waited on the link");
+        // what he said is kept until his computer has it, and goes once the link is back
+        assert_eq!(desk.shared.senses.takes.all().len(), 1, "what he said was not kept");
+        link.never.store(false, std::sync::atomic::Ordering::SeqCst);
+        let delivered = (0..30).any(|_| {
+            thread::sleep(Duration::from_millis(500));
+            link.tower.asked_on::<at::Utterance>() >= 1 && desk.shared.senses.takes.all().is_empty()
+        });
+        assert!(delivered, "what he said never reached his computer once the link was back");
+    }
+}
+
+#[test]
+fn what_the_listening_service_could_not_be_reached_for_is_heard_by_itself_once_it_can_be_and_goes() {
+    use airband_core::radio::wire::at;
+    use crate::takes::Unheard;
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::Utterance>(&airband_core::radio::Outcome::Taken);
+    let desk = keeping_through(phone.clone(), &dir.path(), tower.clone());
+    desk.set_links(vec![LINK.into()]);
+    // two recordings: the line went for one, and the service said no to the other
+    let take = |why: Unheard| {
+        let capture = desk.shared.senses.takes.capture(crate::takes::Aim::default());
+        thread::scope(|s| {
+            s.spawn(|| capture.record(&desk.shared.senses.takes, &DeskMicOf(&phone)));
+            phone.wait_open();
+            thread::sleep(Duration::from_millis(300));
+            phone.close();
+        });
+        let Listened::Unheard { take, .. } = capture.ended(&desk.shared.senses.takes, crate::ears::Got::Failed(why)) else { panic!("it was taken as heard") };
+        take
+    };
+    let dropped = take(Unheard::Dropped);
+    let refused = take(Unheard::Service { why: "Fixture service: that key is not valid.".into() });
+    // the listening he chose can be reached now (here a model, which always can)
+    ready_listening_chosen(&desk);
+    crate::desk::takes::hear_when_back(&desk.shared);
+    // the one the service could not hear is heard by it and goes to his computer, with nothing more told him
+    assert!(within(|| tower.asked_on::<at::Utterance>() == 1), "it was never heard again");
+    assert!(within(|| !desk.shared.senses.takes.all().iter().any(|t| t.id == dropped)), "its recording was kept after his computer had it");
+    assert!(phone.notes.lock().unwrap().is_empty(), "{:?}", phone.notes.lock().unwrap());
+    // the one it said no to waits for him: trying it again by itself would only be told no again
+    assert!(desk.shared.senses.takes.all().iter().any(|t| t.id == refused && matches!(t.stage, crate::takes::Stage::Unheard { .. })));
+    assert!(within(|| !desk.shared.senses.ears.retrying.load(std::sync::atomic::Ordering::SeqCst)));
+}

@@ -248,6 +248,9 @@ pub(crate) struct State {
     turns: u64,
     /// What the radio shown last said is that it is listening.
     listening: bool,
+    /// How many whole seconds of what he is saying have not reached the live listening service yet, while it is
+    /// catching up ([`crate::Screen::behind`]).
+    behind: Option<u32>,
     pub(crate) computers: Vec<Computer>,
     /// Answered here a moment ago: hidden from "waiting" before the tower confirms.
     answered: HashSet<String>,
@@ -561,6 +564,8 @@ impl Desk {
                 shared.chooser.prepare_chosen(todo, &*shared.host, &shared.senses);
                 // what he said while it was getting ready, before the app last closed, is heard now
                 hear_held_back(&shared);
+                // and what the listening service could not be reached for is heard once it can be
+                takes::hear_when_back(&shared);
             }
         });
         desk

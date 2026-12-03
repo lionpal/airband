@@ -21,8 +21,8 @@ pub(super) const SESSION_RATE: u32 = 24000;
 /// A client secret for one session: what it is to be (transcription only, by the model he chose, of sound at
 /// the session's rate, ended by the phone and never by the service's own idea of a pause), good for as long as
 /// the row says.
-fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, String> {
-    let seconds = by.said(crate::models::field::LASTS).and_then(Value::as_u64).ok_or_else(crate::ears::cannot_listen)?;
+fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, Unheard> {
+    let seconds = by.said(crate::models::field::LASTS).and_then(Value::as_u64).ok_or_else(|| Unheard::Cannot { why: crate::ears::cannot_listen() })?;
     let body = json!({
         "expires_after": { "anchor": "created_at", "seconds": seconds },
         "session": { "type": "transcription", "audio": { "input": {

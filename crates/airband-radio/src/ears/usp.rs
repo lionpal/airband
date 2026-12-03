@@ -65,7 +65,7 @@ fn read(m: &Message) -> Vec<Piece> {
 
 /// The service's token for a key: asked for with nothing in the request, and the answer is the token itself,
 /// a signed token that says when it ends.
-fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, String> {
+fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, Unheard> {
     let token = pass_whole(by, service, set, key)?;
     Ok(Ticket { until: signed_until(&token), token })
 }

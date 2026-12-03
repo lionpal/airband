@@ -183,6 +183,10 @@ pub trait Screen: Send + Sync {
     /// (`elsewhere`, its id), or the tower could not tell who it is for (`ask`: who it might be by id, likeliest
     /// first). A host with a screen offers the choice; nothing more is sent until he makes it.
     fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>);
+    /// While he talks to a live listening service: how many whole seconds of what he has said have not reached
+    /// it yet, once that is enough to see (the line is slow, or not up yet), so what is shown is catching up.
+    /// Nothing once it has caught up, and when he is done. All of it is recorded on the phone either way.
+    fn behind(&self, _seconds: Option<u32>) {}
 }
 
 /// The engines the host runs models with. A host with none runs nothing.
@@ -249,6 +253,9 @@ impl Screen for Over<'_> {
     }
     fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
         self.host.unplaced(message, elsewhere, ask);
+    }
+    fn behind(&self, seconds: Option<u32>) {
+        self.host.behind(seconds);
     }
 }
 impl Engine for Over<'_> {
