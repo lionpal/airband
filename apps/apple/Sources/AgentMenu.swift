@@ -37,6 +37,10 @@ struct AgentMenuButton: View {
                     Button { taking = model.member(menu.agent)?.agent } label: { Label("Take over", systemImage: "arrow.down.to.line") }
                 case .giveBack:
                     Button { if let agent = model.member(menu.agent)?.agent { model.giveBack(agent) { givenBack = $0 } } } label: { Label("Give back to the terminal", systemImage: "arrow.up.to.line") }
+                case .pin:
+                    Button { model.pin(menu.agent, true) } label: { Label("Pin", systemImage: "pin") }
+                case .unpin:
+                    Button { model.pin(menu.agent, false) } label: { Label("Unpin", systemImage: "pin.slash") }
                 case .archive:
                     Button { model.archive(menu.agent, true) } label: { Label("Archive", systemImage: "archivebox") }
                 case .unarchive:

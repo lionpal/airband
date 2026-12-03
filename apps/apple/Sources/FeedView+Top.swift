@@ -127,6 +127,12 @@ extension FeedView {
                 } else {
                     Button { model.look() } label: { chip("all", on: true) }
                         .buttonStyle(.plain).id("all").accessibilityLabel("all agents").accessibilityAddTraits(.isSelected)
+                    // the agents he pinned, as the core gives them (on this view only): a tap opens its chat
+                    ForEach(model.view.pinned, id: \.agent) { pin in
+                        Button { model.look(agent: pin.agent) } label: { PinnedAgent(pin: pin) }
+                            .buttonStyle(.plain).id("pin:" + pin.agent)
+                            .accessibilityLabel("\(pin.callsign), \(RadioModel.spoken(state: pin.state))\(pin.unread > 0 ? ", \(pin.unread) unread" : "")")
+                    }
                 }
                 ForEach(team == nil ? model.view.rooms : [], id: \.id) { room in
                     let on = model.room == room.id

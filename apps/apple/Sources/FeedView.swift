@@ -182,6 +182,12 @@ struct FeedView: View {
                 draft = Dev.text("devSlashTyped") ?? "/"
             }
         }
+        // `-airband.devLook <agent id>`: once that agent is there, look at its chat, for a screenshot
+        .task {
+            guard let agent = Dev.text("devLook") else { return }
+            while model.member(agent) == nil { try? await Task.sleep(for: .milliseconds(300)) }
+            model.look(agent: agent)
+        }
         // and once his computers are reached, so it opens with them known
         .onChange(of: model.online) { _, online in
             if online, Dev.text("devNewAgent") != nil {
