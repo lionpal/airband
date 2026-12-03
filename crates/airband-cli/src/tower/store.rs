@@ -36,6 +36,104 @@ pub(super) enum Receipt {
 /// A value kept under its key in the state table, in place of what was there.
 const KEEP_UNDER: &str = "insert into state (key, value) values (?1, ?2) on conflict (key) do update set value = excluded.value";
 
+/// Whether a column of `messages` is written again when its line changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// It says which line the row is: written once, never over.
+    Once,
+    /// It is written again whenever the line changes.
+    Always,
+}
+
+/// The columns of `messages`, each with how the table declares it and whether it is written again. The table is
+/// made, written and read from this one list.
+const MESSAGE_COLUMNS: [(&str, &str, Written); 27] = [
+    ("seq", "integer primary key", Written::Once),
+    ("id", "text not null unique", Written::Once),
+    ("at", "integer not null", Written::Always),
+    ("sender", "text not null", Written::Always),
+    ("grp", "text not null", Written::Always),
+    ("recipients", "text not null", Written::Always),
+    ("kind", "text", Written::Always),
+    ("short", "text", Written::Always),
+    ("full", "text not null", Written::Always),
+    ("detail", "text", Written::Always),
+    ("options", "text", Written::Always),
+    ("recommended", "integer", Written::Always),
+    ("pictures", "text", Written::Always),
+    ("agent", "text", Written::Always),
+    ("to_agents", "text", Written::Always),
+    ("rev", "integer", Written::Always),
+    ("read", "text", Written::Always),
+    ("waiting", "text", Written::Always),
+    ("own_session", "integer", Written::Always),
+    ("seen", "integer", Written::Always),
+    ("aloud", "text", Written::Always),
+    ("notice", "integer", Written::Always),
+    ("request", "text", Written::Always),
+    ("note", "text", Written::Always),
+    ("his", "integer", Written::Always),
+    ("more", "integer", Written::Always),
+    ("background", "integer", Written::Always),
+];
+
+/// The `messages` table, made from its columns.
+static CREATE_MESSAGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("create table if not exists messages ({})", MESSAGE_COLUMNS.map(|(name, decl, _)| format!("{name} {decl}")).join(", ")));
+
+/// The newest messages first, every column by its name.
+static SELECT_MESSAGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("select {} from messages order by seq desc limit ?1", MESSAGE_COLUMNS.map(|(name, ..)| name).join(", ")));
+
+/// One message written: added, or written over by its number in every column written [`Written::Always`]. One under
+/// another line's id is not written.
+static PUT_MESSAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let names = MESSAGE_COLUMNS.map(|(name, ..)| name);
+    let changed: Vec<String> = MESSAGE_COLUMNS.iter().filter(|(.., written)| *written == Written::Always).map(|(name, ..)| format!("{name} = excluded.{name}")).collect();
+    format!(
+        "insert into messages ({}) values ({}) on conflict (seq) do update set {} on conflict do nothing",
+        names.join(", "),
+        names.map(|name| format!(":{name}")).join(", "),
+        changed.join(", ")
+    )
+});
+
+/// What a message writes under each of [`MESSAGE_COLUMNS`], by the column's name.
+fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 27] {
+    use rusqlite::types::Value;
+    let text = |t: Option<String>| t.map_or(Value::Null, Value::Text);
+    let json = |v: String| Value::Text(v);
+    let number = |n: Option<i64>| n.map_or(Value::Null, Value::Integer);
+    let flag = |b: bool| Value::Integer(b as i64);
+    [
+        ("seq", Value::Integer(e.seq as i64)),
+        ("id", Value::Text(e.id.clone())),
+        ("at", Value::Integer(e.at as i64)),
+        ("sender", Value::Text(e.from.clone())),
+        ("grp", Value::Text(e.team.as_ref().map_or("", |t| t.as_str()).to_string())),
+        ("recipients", json(serde_json::to_string(&e.to).unwrap())),
+        ("kind", text(e.kind.as_ref().and_then(word))),
+        ("short", text(e.short.clone())),
+        ("full", Value::Text(e.full.clone())),
+        ("detail", text(e.detail.clone())),
+        ("options", json(serde_json::to_string(&e.options).unwrap())),
+        ("recommended", number(e.recommended.map(i64::from))),
+        ("pictures", json(serde_json::to_string(&e.pictures).unwrap())),
+        ("agent", text(e.agent.clone())),
+        ("to_agents", json(serde_json::to_string(&e.to_agents).unwrap())),
+        ("rev", Value::Integer(e.rev as i64)),
+        ("read", text(e.read.clone())),
+        ("waiting", text(e.held.as_ref().and_then(word))),
+        ("own_session", flag(e.own_session)),
+        ("seen", number(e.seen.map(|t| t as i64))),
+        ("aloud", json(serde_json::to_string(&e.aloud).unwrap())),
+        ("notice", flag(e.notice)),
+        ("request", text(e.leave.as_ref().map(|r| serde_json::to_string(r).unwrap()))),
+        ("note", text(e.note.as_ref().and_then(word))),
+        ("his", flag(e.his)),
+        ("more", flag(e.more)),
+        ("background", flag(e.background)),
+    ]
+}
+
 impl Store {
     /// The database file, and the log and index the database keeps beside it (`-wal`, `-shm`), readable by him
     /// alone. Each that is not there yet is made so when it is; the database makes them on its first write.
@@ -58,20 +156,18 @@ impl Store {
         let db = Connection::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         // the database and the two files the database writes beside it, which hold the same lines
         Store::private(path)?;
-        db.execute_batch(
+        db.execute_batch(&format!(
             "pragma journal_mode = wal;
              pragma cache_size = -256;
-             create table if not exists messages (seq integer primary key, id text not null unique, at integer not null, sender text not null,
-                 grp text not null, recipients text not null, kind text, short text, full text not null, detail text, options text,
-                 recommended integer, pictures text, agent text, to_agents text, rev integer, read text, waiting text, own_session integer,
-                 seen integer, aloud text, notice integer, request text, note text, his integer, more integer, background integer);
+             {messages};
              create table if not exists events (n integer primary key autoincrement, at integer not null, agent text not null, harness text not null, event text not null, agent_doc text);
              create table if not exists receipts (id text primary key, at integer not null, reply text);
              create table if not exists deliveries (n integer primary key autoincrement, at integer not null, message text not null, callsign text not null, ok integer not null, error text, utterance text);
              create table if not exists state (key text primary key, value text not null);
              create table if not exists replays (id text primary key, at integer not null);
              create table if not exists tower_here (one integer primary key check (one = 1), id text not null, machine text not null);",
-        )
+            messages = *CREATE_MESSAGES
+        ))
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         // its log and index are there now that it has been written to
         Store::private(path)?;
@@ -119,39 +215,40 @@ impl Store {
     /// The newest `keep` messages, oldest first. A row this build cannot read, or a column of one that does not
     /// read as what it should be, is said in the log with the message's number, never passed over in silence.
     fn messages(db: &Connection, keep: usize) -> Vec<Entry> {
-        let Some(mut q) = Self::warn("reading messages", db.prepare("select seq, id, at, sender, grp, recipients, kind, short, full, detail, options, recommended, pictures, agent, to_agents, rev, read, waiting, seen, own_session, aloud, notice, request, note, his, more, background from messages order by seq desc limit ?1")) else { return Vec::new() };
+        let Some(mut q) = Self::warn("reading messages", db.prepare(&SELECT_MESSAGES)) else { return Vec::new() };
         let rows = q.query_map(params![keep as i64], |r| {
-            let seq = r.get::<_, i64>(0)? as u64;
-            let column = |n: usize| r.get::<_, Option<String>>(n);
+            let seq = r.get::<_, i64>("seq")? as u64;
+            let column = |name: &str| r.get::<_, Option<String>>(name);
+            let flag = |name: &str| r.get::<_, Option<i64>>(name).map(|n| n.is_some_and(|n| n != 0));
             Ok(Entry {
                 seq,
-                id: r.get(1)?,
-                at: r.get::<_, i64>(2)? as u64,
-                from: r.get(3)?,
-                team: Some(r.get::<_, String>(4)?).filter(|t| !t.is_empty()).map(TeamId::new),
-                to: read_json(seq, "recipients", column(5)?).unwrap_or_default(),
-                kind: read_word(seq, "kind", column(6)?),
-                short: r.get(7)?,
-                full: r.get(8)?,
-                detail: r.get(9)?,
-                options: read_json(seq, "options", column(10)?).unwrap_or_default(),
-                recommended: r.get::<_, Option<i64>>(11)?.map(|n| n as u32),
-                pictures: read_json(seq, "pictures", column(12)?).unwrap_or_default(),
-                agent: r.get(13)?,
-                his: r.get::<_, Option<bool>>(24)?.unwrap_or(false),
-                more: r.get::<_, Option<bool>>(25)?.unwrap_or(false),
-                to_agents: read_json(seq, "to_agents", column(14)?).unwrap_or_default(),
-                rev: r.get::<_, Option<i64>>(15)?.unwrap_or(0) as u64,
-                read: r.get(16)?,
-                own_session: r.get::<_, Option<i64>>(19)?.unwrap_or(0) != 0,
-                background: r.get::<_, Option<bool>>(26)?.unwrap_or(false),
-                held: read_word(seq, "waiting", column(17)?),
-                seen: r.get::<_, Option<i64>>(18)?.map(|t| t as u64),
+                id: r.get("id")?,
+                at: r.get::<_, i64>("at")? as u64,
+                from: r.get("sender")?,
+                team: Some(r.get::<_, String>("grp")?).filter(|t| !t.is_empty()).map(TeamId::new),
+                to: read_json(seq, "recipients", column("recipients")?).unwrap_or_default(),
+                kind: read_word(seq, "kind", column("kind")?),
+                short: r.get("short")?,
+                full: r.get("full")?,
+                detail: r.get("detail")?,
+                options: read_json(seq, "options", column("options")?).unwrap_or_default(),
+                recommended: r.get::<_, Option<i64>>("recommended")?.map(|n| n as u32),
+                pictures: read_json(seq, "pictures", column("pictures")?).unwrap_or_default(),
+                agent: r.get("agent")?,
+                his: flag("his")?,
+                more: flag("more")?,
+                to_agents: read_json(seq, "to_agents", column("to_agents")?).unwrap_or_default(),
+                rev: r.get::<_, Option<i64>>("rev")?.unwrap_or(0) as u64,
+                read: r.get("read")?,
+                own_session: flag("own_session")?,
+                background: flag("background")?,
+                held: read_word(seq, "waiting", column("waiting")?),
+                seen: r.get::<_, Option<i64>>("seen")?.map(|t| t as u64),
                 permit: None,
-                leave: read_json(seq, "request", column(22)?),
-                aloud: read_json(seq, "aloud", column(20)?).unwrap_or_default(),
-                notice: r.get::<_, Option<i64>>(21)? == Some(1),
-                note: read_word(seq, "note", column(23)?),
+                leave: read_json(seq, "request", column("request")?),
+                aloud: read_json(seq, "aloud", column("aloud")?).unwrap_or_default(),
+                notice: flag("notice")?,
+                note: read_word(seq, "note", column("note")?),
             })
         });
         let Some(rows) = Self::warn("reading messages", rows) else { return Vec::new() };
@@ -223,14 +320,12 @@ impl Store {
         self.write(&Batch { messages: entries.to_vec(), ..Batch::default() }).unwrap();
     }
 
+    /// Write one message: a new line, or every column of one already there but what says which line it is.
     fn put_one(db: &Connection, e: &Entry) -> rusqlite::Result<usize> {
-        let kind = e.kind.as_ref().and_then(word);
-        db.execute(
-            "insert into messages (seq, id, at, sender, grp, recipients, kind, short, full, detail, options, recommended, pictures, agent, to_agents, rev, read, waiting, seen, own_session, aloud, notice, request, note, his, more, background) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
-             on conflict (seq) do update set background = excluded.background, grp = excluded.grp, kind = excluded.kind, short = excluded.short, full = excluded.full, detail = excluded.detail, options = excluded.options, recommended = excluded.recommended, rev = excluded.rev, read = excluded.read, waiting = excluded.waiting, seen = excluded.seen, request = excluded.request, own_session = excluded.own_session, aloud = excluded.aloud, more = excluded.more
-             on conflict do nothing",
-            params![e.seq as i64, e.id, e.at as i64, e.from, e.team.as_ref().map_or("", |t| t.as_str()), serde_json::to_string(&e.to).unwrap(), kind, e.short, e.full, e.detail, serde_json::to_string(&e.options).unwrap(), e.recommended.map(|n| n as i64), serde_json::to_string(&e.pictures).unwrap(), e.agent, serde_json::to_string(&e.to_agents).unwrap(), e.rev as i64, e.read, e.held.as_ref().and_then(word), e.seen.map(|t| t as i64), e.own_session as i64, serde_json::to_string(&e.aloud).unwrap(), e.notice as i64, e.leave.as_ref().map(|r| serde_json::to_string(r).unwrap()), e.note.as_ref().and_then(word), e.his, e.more, e.background],
-        )
+        let values = message_values(e);
+        let named: Vec<(String, &dyn rusqlite::ToSql)> = values.iter().map(|(name, value)| (format!(":{name}"), value as &dyn rusqlite::ToSql)).collect();
+        let named: Vec<(&str, &dyn rusqlite::ToSql)> = named.iter().map(|(name, value)| (name.as_str(), *value)).collect();
+        db.execute(&PUT_MESSAGE, named.as_slice())
     }
 
     /// The highest message number and change count ever used, so both carry on after a restart even past what
@@ -412,6 +507,25 @@ mod tests {
         s.put_messages(&[Entry { seq: 1, id: "a".into(), short: Some("Waiting on the build.".into()), background: true, ..Entry::default() }]);
         assert!(s.load(10).unwrap().1[0].background);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn every_column_of_a_line_that_changed_is_kept_across_a_restart() {
+        let (s, path) = store("changed");
+        let picture = |id: &str| airband_core::radio::Picture { id: id.into(), width: 1, height: 1, bytes: 1 };
+        s.put_messages(&[Entry { seq: 1, id: "a".into(), to: vec!["Ada".into(), "Bo".into()], to_agents: vec!["ada".into(), "bo".into()], pictures: vec![picture("p1")], agent: Some("ada".into()), ..Entry::default() }]);
+        // an agent turned his words away: it is no longer among those they went to, and the line is touched
+        let changed = Entry { seq: 1, id: "a".into(), to: vec!["Bo".into()], to_agents: vec!["bo".into()], pictures: vec![picture("p2")], agent: Some("bo".into()), note: Some(airband_core::radio::Note::TurnFailed), notice: true, his: true, rev: 2, ..Entry::default() };
+        s.put_messages(std::slice::from_ref(&changed));
+        drop(s);
+        let kept = Store::open(&path).unwrap().load(10).unwrap().1.remove(0);
+        assert_eq!(serde_json::to_value(&kept).unwrap(), serde_json::to_value(&changed).unwrap());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_message_writes_each_of_its_columns_by_name() {
+        assert_eq!(message_values(&Entry::default()).map(|(name, _)| name), MESSAGE_COLUMNS.map(|(name, ..)| name));
     }
 
     #[test]
