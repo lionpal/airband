@@ -93,9 +93,13 @@ struct AccountsView: View {
         .contentShape(RoundedRectangle(cornerRadius: 20))
     }
 
+    /// How much of an allowance used is most of it, and nearly all of it.
+    private static let mostUsed = 0.75
+    private static let nearlyAllUsed = 0.9
+
     /// Green with room, amber when most of it is gone, red when nearly all.
     private static func colour(_ used: Double) -> Color {
-        used >= 0.9 ? .red : used >= 0.75 ? Palette.ask : Palette.signal
+        used >= nearlyAllUsed ? .red : used >= mostUsed ? Palette.ask : Palette.signal
     }
 }
 

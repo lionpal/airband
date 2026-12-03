@@ -42,11 +42,13 @@ struct AgentMarks: View {
 }
 /// How many things have been said somewhere he is not looking: a small count. Nothing when there are none.
 struct Unread: View {
+    /// The highest count written out; past it, it is written with a plus.
+    private static let mostWritten: UInt32 = 99
     let count: UInt32
 
     var body: some View {
         if count > 0 {
-            Text(count > 99 ? "99+" : "\(count)").font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(count > Self.mostWritten ? "\(Self.mostWritten)+" : "\(count)").font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
                 .foregroundStyle(Palette.ground).padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
                 .background(Palette.ink, in: Capsule()).accessibilityHidden(true)
         }

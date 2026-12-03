@@ -332,13 +332,13 @@ impl Desk {
 #[uniffi::export]
 impl Desk {
     /// What was said between him and an agent just before one of its messages, oldest first: the context for
-    /// a question.
+    /// a question, the last [`THREAD_BEFORE`] of it.
     pub fn thread(&self, message_id: String) -> Vec<ChatMessage> {
         let state = self.shared.state.lock().unwrap();
         let Some((computer, m)) = state.message(&message_id) else { return Vec::new() };
         let Some(agent) = m.agent.as_ref() else { return Vec::new() };
         let before: Vec<ChatMessage> = computer.messages.iter().filter(|b| b.seq < m.seq && (b.agent.as_ref() == Some(agent) || (b.his && b.to_agents.contains(agent)))).cloned().collect();
-        before[before.len().saturating_sub(5)..].to_vec()
+        before[before.len().saturating_sub(THREAD_BEFORE)..].to_vec()
     }
 }
 
@@ -621,6 +621,12 @@ fn to_update(state: &State) -> Vec<DeskUpdate> {
         .collect()
 }
 
+/// How many messages before a question are shown with it, as what led to it.
+const THREAD_BEFORE: usize = 5;
+
+/// How many agents are offered for his words that reached no agent.
+const ASK_CHOICES: usize = 8;
+
 /// Who his words that reached no agent may be for: the tower's guesses first, in its order; then everyone
 /// else, whoever spoke last first.
 fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
@@ -630,7 +636,7 @@ fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
     let guessed = asking.guesses.iter().filter_map(|id| agents.iter().copied().find(|a| a.id == *id));
     DeskAsk {
         text: asking.message.shown(),
-        choices: guessed.chain(rest).take(8).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
+        choices: guessed.chain(rest).take(ASK_CHOICES).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
     }
 }
 

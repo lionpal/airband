@@ -147,15 +147,22 @@ extension FeedView {
         .padding(.horizontal, 8)
     }
 
+    /// How often the words the voice is saying are lit again, in seconds.
+    private static let captionEvery = 0.06
+    /// How much of a long message stays in view behind the word being said, and how much is shown in all, in
+    /// characters.
+    private static let captionBehind = 70
+    private static let captionShown = 140
+
     /// Above the buttons while he is not typing: what the voice is saying, what he is saying, or where his words go.
     @ViewBuilder private var talkingStatus: some View {
         if let caption = model.caption, model.hearing.isEmpty, !model.micOpen {
             // what the voice is saying, the words lighting up as it says them
-            TimelineView(.periodic(from: .now, by: 0.06)) { _ in
+            TimelineView(.periodic(from: .now, by: Self.captionEvery)) { _ in
                 let said = min(model.captionReached(), caption.text.count)
                 // a long message is followed along: the words just said, and the ones coming
-                let from = max(0, said - 70)
-                let shown = String(caption.text.dropFirst(from).prefix(140))
+                let from = max(0, said - Self.captionBehind)
+                let shown = String(caption.text.dropFirst(from).prefix(Self.captionShown))
                 (Text(shown.prefix(said - from)).foregroundColor(Palette.ink) + Text(shown.dropFirst(said - from)).foregroundColor(Palette.quiet))
                     .font(.system(size: 15, weight: .medium)).lineLimit(2).multilineTextAlignment(.center)
                     .frame(minHeight: 18).padding(.horizontal, 14).padding(.vertical, 4)

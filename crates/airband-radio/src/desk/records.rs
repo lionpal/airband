@@ -571,10 +571,13 @@ pub struct DeskTake {
     pub busy: bool,
 }
 
-/// Whether how the tries at sending it go is worth showing him: only once they have gone on for ten seconds and
-/// said something, while it has not been turned away.
+/// How long the tries at sending something go on before how they go is shown to him, in milliseconds.
+const TRYING_SHOWN_AFTER_MS: u64 = 10_000;
+
+/// Whether how the tries at sending it go is worth showing him: only once they have gone on for
+/// [`TRYING_SHOWN_AFTER_MS`] and said something, while it has not been turned away.
 pub(crate) fn still_trying(o: &crate::Outgoing) -> bool {
-    o.undelivered.is_none() && !o.trail.is_empty() && o.last_tried >= o.at + 10_000
+    o.undelivered.is_none() && !o.trail.is_empty() && o.last_tried >= o.at + TRYING_SHOWN_AFTER_MS
 }
 
 impl From<&crate::Outgoing> for DeskOutgoing {
