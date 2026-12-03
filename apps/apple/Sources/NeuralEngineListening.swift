@@ -58,10 +58,10 @@ final class NeuralEngineListening: @unchecked Sendable {
     private let lock = NSLock()
 
     /// The words in `pcm`, or nothing when the model could not be loaded or run (why is logged, by its code; never
-    /// his words or his sound). The first call for a folder loads the model with every encoder it has: Core ML
-    /// compiles each for this phone the first time on each build of the system, a minute or more apiece, which
-    /// the core has done when it gets the model ready, and never while he is talking. After that a load is a
-    /// moment.
+    /// his words or his sound). The first call for a folder loads the model's 15 s encoder ([`load`]): Core ML
+    /// prepares it for this phone's Neural Engine the first time after each install or update of the app, minutes
+    /// of work, which the core has done when it gets the model ready, and never while he is talking. After that
+    /// a load is a moment.
     func hear(folder: String, pcm: Data) -> Data? {
         let slot = self.slot(folder)
         slot.lock.lock()
@@ -88,25 +88,26 @@ final class NeuralEngineListening: @unchecked Sendable {
     }
 
     private func load(_ folder: String) throws -> Transcriber {
-        // no encoder is loaded by the init: each is loaded below, one at a time, so the core can be told as each
-        // is done (the first time, Core ML compiles each for this phone's Neural Engine, minutes apiece)
+        // The 15 s encoder first, alone: it hears a recording of any length (up to 15 s in one go, longer ones in
+        // windows of it), so he can talk once it is loaded. The smaller ones, which only make short recordings
+        // quicker, are loaded after it on a queue of the package's own while he talks; until each is, the 15 s one
+        // hears what it would have (the words are the same). Core ML's work for the Neural Engine is thrown away
+        // with every update of the app, and each encoder is minutes of it, so this is the wait he has after an
+        // update: one encoder's, not three. That one step is all the core is told of.
         var options = self.options
-        options.eagerFunctions = []
+        options.eagerFunctions = [15]
+        options.backgroundLoad = true
+        steps(folder, 0, 1)
+        let began = Date()
         let model = try Transcriber(bundle: URL(fileURLWithPath: folder), options: options)
-        let encoders = model.functionSeconds
-        steps(folder, 0, encoders.count)
-        // An encoder is loaded by its first run, which also takes a second or two more than any after it
-        // (tools/phonon-live.sh measured 1.1 to 1.8 s on a Mac's Neural Engine, once for each: his first words,
-        // and again as he passed 5 and 10 s). Each is run once here, while the model is got ready or loaded at
-        // launch, on a quiet tone just shorter than it, which the smallest encoder that holds it runs (silence
-        // is skipped without running anything).
-        for (i, seconds) in encoders.enumerated() {
-            let tone = (0..<Int((seconds - 0.5) * 16000)).map { Float(sin(Double($0) * 0.07)) * 0.01 }
-            _ = try model.transcribe(tone)
-            steps(folder, i + 1, encoders.count)
-        }
-        // any encoder no tone above landed on: a recording of any length runs on one ready now
-        try model.preloadAllFunctions()
+        // An encoder's first run also takes a second or two more than any after it (tools/phonon-live.sh measured
+        // 1.1 to 1.8 s on a Mac's Neural Engine): run once here, on a quiet tone just shorter than it, so his
+        // first words do not pay it (silence is skipped without running anything)
+        let tone = (0..<Int((15 - 0.5) * 16000)).map { Float(sin(Double($0) * 0.07)) * 0.01 }
+        _ = try model.transcribe(tone)
+        // how long it took, never what was heard: a second or so means the system had kept its work
+        NSLog("airband: the listening model's 15 s encoder was ready in \(Int(Date().timeIntervalSince(began))) s")
+        steps(folder, 1, 1)
         return model
     }
 }
