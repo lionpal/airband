@@ -207,7 +207,7 @@ impl Inner {
 
 /// `agent` did not get his words, for `why`: among what the answer says was not delivered.
 fn missed(reply: &mut Reply, agent: &str, why: NotReachable) {
-    let one = Missed { agent: agent.to_string(), why };
+    let one = Missed { agent: agent.into(), why };
     match reply.undelivered.as_deref_mut() {
         Some(Undelivered::Missed { missed }) => missed.push(one),
         _ => reply.undelivered = Some(Box::new(Undelivered::Missed { missed: vec![one] })),

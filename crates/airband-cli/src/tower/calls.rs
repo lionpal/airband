@@ -179,7 +179,7 @@ impl Inner {
     /// What came of something he said: told to the radio that said it, in its feed.
     pub(super) fn settle(&mut self, radio: &str, id: &str, outcome: airband_core::radio::Outcome) {
         let rev = self.next_rev();
-        self.settled.push_back(SettledFor { rev, radio: radio.to_string(), settled: airband_core::radio::Settled { id: id.to_string(), outcome } });
+        self.settled.push_back(SettledFor { rev, radio: radio.to_string(), settled: airband_core::radio::Settled { id: id.into(), outcome } });
         while self.settled.len() > SETTLED_KEEP {
             self.settled.pop_front();
         }

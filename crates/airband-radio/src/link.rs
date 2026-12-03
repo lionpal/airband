@@ -632,7 +632,7 @@ impl Link {
     /// Only through a relay; a tower reached directly is simply tried again.
     fn hold(&self, u: &Utterance, steps: &mut Vec<Step>) -> Result<(), LinkError> {
         let Route::Relay { relay, keys } = &self.route else { return Err(LinkError::Unreachable(Way::Paired)) };
-        let id = &u.id;
+        let id = u.id.as_str();
         let began = std::time::Instant::now();
         let path = at::Utterance::PATH;
         let sealed = keys.seal_call(&self.sealed_call(Method::Post, path, serde_json::to_value(u).unwrap()));
@@ -698,9 +698,9 @@ impl Link {
     /// person on a call would. `Taken`, when the tower has it and has not said what came of it in that time: it
     /// is in the chat when it does. `Left`, when the relay keeps it for his computer: it is not there yet.
     pub(crate) fn say_and_wait(&self, u: &Utterance) -> Result<Sent, LinkError> {
-        self.awaited.lock().unwrap().insert(u.id.clone(), None);
+        self.awaited.lock().unwrap().insert(u.id.to_string(), None);
         let got = self.keep_trying(u);
-        self.awaited.lock().unwrap().remove(&u.id);
+        self.awaited.lock().unwrap().remove(u.id.as_str());
         got
     }
     fn keep_trying(&self, u: &Utterance) -> Result<Sent, LinkError> {

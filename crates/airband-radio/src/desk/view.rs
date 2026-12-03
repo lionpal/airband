@@ -319,7 +319,7 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
     let room_of = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.room.clone());
     let named = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.callsign.clone()).unwrap_or_else(|| "an agent that has gone".into());
     // the agents it is about: the ones it was for, and the ones it did not reach
-    let about = |o: &Outgoing| -> Vec<String> { o.to.iter().cloned().chain(o.sent_from.agent.clone()).chain(o.undelivered.iter().flat_map(|u| u.missed().into_iter().map(|m| m.agent.clone()))).collect() };
+    let about = |o: &Outgoing| -> Vec<String> { o.to.iter().cloned().chain(o.sent_from.agent.clone()).chain(o.undelivered.iter().flat_map(|u| u.missed().into_iter().map(|m| m.agent.to_string()))).collect() };
     let here = |o: &Outgoing| match (room, agent) {
         (None, None) => true,
         (_, Some(a)) => about(o).iter().any(|x| x == a),
@@ -347,7 +347,7 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
         .iter()
         .map(|(o, whys)| {
             // the agent it did not reach for want of a way in, when its computer can take it over
-            let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.clone()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
+            let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.to_string()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
             let not_delivered = o.undelivered.is_some().then(|| format!("Not delivered. {}", whys.join(" ")).trim_end().to_string());
             let pick = matches!(o.undelivered, Some(crate::NotDelivered::WhoFor { .. } | crate::NotDelivered::Elsewhere { .. }));
             DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, ..DeskOutgoing::from(o) }

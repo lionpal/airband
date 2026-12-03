@@ -106,7 +106,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
             .map(|hit| {
                 // as it is now: it may just have been given its short version
                 let mut m = inner.message(inner.log.iter().find(|e| e.id == hit.id).unwrap_or(hit));
-                m.open = open.contains(&m.id);
+                m.open = open.contains(m.id.as_str());
                 m
             })
             .collect();

@@ -29,7 +29,7 @@ pub(super) async fn heard(State(app): State<Arc<App>>, RadioId(radio): RadioId, 
 
 /// A radio has these lines on screen in front of him ([`calls::on_screen`]).
 pub(super) async fn seen(State(app): State<Arc<App>>, RadioId(radio): RadioId, Sent(s): Sent<at::Seen>) -> Answer<at::Seen> {
-    calls::on_screen(&app, &radio, &s.ids);
+    calls::on_screen(&app, &radio, &s.ids.iter().map(|i| i.to_string()).collect::<Vec<_>>());
     done()
 }
 

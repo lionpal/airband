@@ -474,8 +474,8 @@ impl Radio {
     /// protocol spoken with it ([`OnScreen::of`]).
     pub(crate) fn seen(&self, lines: &[ChatMessage]) {
         match OnScreen::of(self.link.speaks(), self.calling.load(Ordering::SeqCst), lines) {
-            OnScreen::Seen(ids) if !ids.is_empty() => self.link.tell::<at::Seen>(&airband_core::radio::Seen { ids }),
-            OnScreen::Heard(ids) => ids.into_iter().for_each(|id| self.link.tell::<at::Heard>(&Heard { id })),
+            OnScreen::Seen(ids) if !ids.is_empty() => self.link.tell::<at::Seen>(&airband_core::radio::Seen { ids: ids.into_iter().map(Into::into).collect() }),
+            OnScreen::Heard(ids) => ids.into_iter().for_each(|id| self.link.tell::<at::Heard>(&Heard { id: id.into() })),
             OnScreen::Seen(_) => {}
         }
     }

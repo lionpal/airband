@@ -92,10 +92,10 @@ pub enum Kind {
 /// One thing an agent has to say.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Transmission {
-    pub id: String,
+    pub id: crate::ids::MessageId,
     /// The agent that said it, by id; empty for airband's own words.
     #[serde(default)]
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
     pub callsign: String,
     pub kind: Kind,
     /// The words to speak, callsign first.
@@ -108,21 +108,21 @@ pub struct Transmission {
 /// `POST heard`: that transmission was read out to him to the end.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Heard {
-    pub id: String,
+    pub id: crate::ids::MessageId,
 }
 
 /// `POST seen` (new in `airband.radio/9`): these lines of the chat are on screen in front of him. What that does
 /// is the tower's to say ([`rules::seen_is_read`]); a radio says only what is on screen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
-    pub ids: Vec<String>,
+    pub ids: Vec<crate::ids::MessageId>,
 }
 
 /// `POST unheard`: that transmission made no sound on this radio, and why, in words for the log. The tower keeps
 /// it queued and hands this radio nothing more for a minute.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Unheard {
-    pub id: String,
+    pub id: crate::ids::MessageId,
     pub why: String,
 }
 
@@ -131,15 +131,15 @@ pub struct Utterance {
     pub text: String,
     /// Random, the same on every retry of this utterance: the tower takes each id once, and tells what came
     /// of it under this id.
-    pub id: String,
+    pub id: crate::ids::UtteranceId,
     /// The message this answers, when the radio knows: the transmission just spoken, or the chat line he
     /// replied to. With it the tower need not work out who it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub re: Option<String>,
+    pub re: Option<crate::ids::MessageId>,
     /// The team whose room he was looking at when he said it, by the team's id. With it, and no tag or `re`, the
     /// tower chooses only among that team's agents. Left out, it chooses among all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
+    pub scope: Option<crate::ids::TeamId>,
     /// When this is a quick message: the two words on the button he tapped. `text` is then the whole
     /// instruction it stands for. The chat shows the label; the agent gets the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,7 +154,7 @@ pub struct Utterance {
     /// The agents he addressed by picking them on his screen, by id. With these the tower reads nothing to
     /// find who it is for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub to: Vec<String>,
+    pub to: Vec<crate::ids::AgentId>,
     /// What he did, when it was a button and not words. Words are never read as one of these: text is only
     /// ever what he said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -258,7 +258,7 @@ pub enum Rejected {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settled {
     /// The utterance's id.
-    pub id: String,
+    pub id: crate::ids::UtteranceId,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
@@ -355,12 +355,12 @@ pub struct Reply {
     /// screen offers them to tap; `say` asks the same thing in words for one without.
     /// By agent id; each is one this tower has, or one of the utterance's `others`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ask: Vec<String>,
+    pub ask: Vec<crate::ids::AgentId>,
     /// His words are for this agent, which another of his computers has (one of the utterance's `others`).
     /// Nothing was delivered: the radio sends them there.
     /// By the agent's id, as `others` gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub elsewhere: Option<String>,
+    pub elsewhere: Option<crate::ids::AgentId>,
     /// The tower asked him something back ("Which project is that for?"): its id. The next thing he says to
     /// this computer carries it as `Utterance::answers`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -375,7 +375,7 @@ pub struct Reply {
     /// computer for him to let in there, or turn them away. By id. The radio keeps the message until the tower
     /// answers the same utterance again with none of these left: then each is among `undelivered` or got it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending: Vec<String>,
+    pub pending: Vec<crate::ids::AgentId>,
     /// What he said answered this "Who is that for?" of the tower's (`question` of an earlier answer), and the
     /// words he was asked it about went with it: the radio lets go of them, kept as not delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -399,7 +399,7 @@ pub enum Undelivered {
 /// One agent words of his did not reach.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Missed {
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
     pub why: NotReachable,
 }
 

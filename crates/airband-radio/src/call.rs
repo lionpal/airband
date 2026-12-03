@@ -168,7 +168,7 @@ pub(crate) fn poll(with: Polling) {
                 online = true;
                 wait = 1;
                 if let Some(t) = next {
-                    have = t.id.clone();
+                    have = t.id.to_string();
                     if jobs.send(Job::Transmission(t)).is_err() {
                         return;
                     }
@@ -221,7 +221,7 @@ pub(crate) fn work(with: Working) {
                 // he is speaking, or has yet to hear that what he said went: this waits
                 turn.wait(&|| stop.load(Ordering::SeqCst) || !calling.load(Ordering::SeqCst));
                 // speaking from its first sound, not while its voice is being made
-                let speaking = RadioStatus::Speaking { agent: Some(t.agent.clone()).filter(|a| !a.is_empty()), callsign: Some(t.callsign.clone()) };
+                let speaking = RadioStatus::Speaking { agent: Some(t.agent.to_string()).filter(|a| !a.is_empty()), callsign: Some(t.callsign.clone()) };
                 let heard = voice::say_until(&*host, &senses.mouth, &t.say, &|| !calling.load(Ordering::SeqCst), &|| host.status(speaking.clone()));
                 // "heard" is what takes it off the tower's list: if this is lost, he hears it once more, never zero
                 // times. What made no sound was not heard: the tower is told why and keeps it.

@@ -101,7 +101,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     }
     if to.targets.is_empty() {
         // asked who among all of them, by id: a radio keeps his words as not delivered until he says
-        return if to.names.is_empty() { nobody_running() } else { Reply { ask: to.everyone.clone(), ..ask(Say::WhoFor(&to.names).said()) } };
+        return if to.names.is_empty() { nobody_running() } else { Reply { ask: to.everyone.iter().map(Into::into).collect(), ..ask(Say::WhoFor(&to.names).said()) } };
     }
     // words he said aloud to one agent may ask its tool to run one of its commands: given to it as the tool takes one
     if said.spoken && !wordless
@@ -289,7 +289,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
             Routed::Sure(t) => t,
             Routed::Elsewhere(other) => {
                 log(format!("← radio: {} characters → {}, on another computer", text.chars().count(), short_id(&other.id)));
-                return Err(Reply { elsewhere: Some(other.id), ..Reply::default() });
+                return Err(Reply { elsewhere: Some(other.id.into()), ..Reply::default() });
             }
             Routed::New(mut idea) => {
                 idea.task.push_str(&files);
@@ -302,7 +302,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone() });
                 let names: Vec<String> = { let inner = app.read(); options.iter().map(|s| inner.called(s).said).collect() };
                 log(format!("← radio: {} characters → unsure; asking between {}", text.chars().count(), options.iter().map(|s| short_id(&s.agent.id)).collect::<Vec<_>>().join(", ")));
-                return Err(Reply { ask: options.iter().map(|s| s.agent.id.clone()).collect(), question: Some(question.clone()), ..ask(Say::WhoFor(&names).said()) });
+                return Err(Reply { ask: options.iter().map(|s| s.agent.id.as_str().into()).collect(), question: Some(question.clone()), ..ask(Say::WhoFor(&names).said()) });
             }
         }
     };
@@ -461,7 +461,7 @@ mod tests {
         };
         let other = airband_core::radio::Other { id: "far".into(), callsign: "far one".into(), group: "far".into(), team: airband_core::ids::TeamId::new("/far"), badge: String::new(), said: String::new(), ago: 0 };
         let reply = said(&crate::tower::http::tests::app("unread-far"), vec![other]).await;
-        assert_eq!((reply.ask.as_slice(), reply.listen, reply.undelivered), (["a".to_string()].as_slice(), true, None), "he is asked");
+        assert_eq!((reply.ask.as_slice(), reply.listen, reply.undelivered), ([airband_core::ids::AgentId::from("a")].as_slice(), true, None), "he is asked");
         // with nobody elsewhere, the one agent here is all they can be for (and it has no way in)
         let reply = said(&crate::tower::http::tests::app("unread-near"), Vec::new()).await;
         assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::NoWayIn }] }));
@@ -564,7 +564,7 @@ mod tests {
             inner.check_in(a).unwrap();
         }
         fn reach(inner: &Inner, carried: &[String]) -> Vec<(String, Reach)> {
-            inner.roster_entries(&crate::tower::held::Holding { carried: carried.to_vec(), ..Default::default() }).into_iter().map(|r| (r.id, r.reach)).collect()
+            inner.roster_entries(&crate::tower::held::Holding { carried: carried.to_vec(), ..Default::default() }).into_iter().map(|r| (r.id.into_string(), r.reach)).collect()
         }
         assert_eq!(reach(&inner, &["test".into()]), [("a".into(), Reach::Reaches), ("b".into(), Reach::NoWayIn { take_over: true }), ("c".into(), Reach::NoWayIn { take_over: false })]);
         assert_eq!(reach(&inner, &[])[1], ("b".into(), Reach::NoWayIn { take_over: false }));

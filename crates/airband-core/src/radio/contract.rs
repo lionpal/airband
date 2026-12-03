@@ -105,7 +105,7 @@ pub fn run(on: &mut impl Answers) {
     // words that do not say whom they are for, with more than one there: he is asked whom, by name, never
     // guessed
     let who = reply(on, &said("u-1", "how is it going"));
-    let mut asked: Vec<&str> = who.ask.iter().map(String::as_str).collect();
+    let mut asked: Vec<&str> = who.ask.iter().map(|a| a.as_str()).collect();
     asked.sort_unstable();
     assert_eq!(asked, ["agent-a", "agent-b"]);
     // each by what it is called, as it is said

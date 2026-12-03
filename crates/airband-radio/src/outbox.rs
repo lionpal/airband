@@ -235,7 +235,7 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
             });
             host.outbox(waiting, None);
             // the agents it might be for, by id
-            host.unplaced(Outgoing { undelivered: Some(why), ..was }, reply.elsewhere, reply.ask);
+            host.unplaced(Outgoing { undelivered: Some(why), ..was }, reply.elsewhere.map(|a| a.into_string()), reply.ask.into_iter().map(|a| a.into_string()).collect());
         }
         // Handed over, and a tool it went to may still hold it at his computer or turn it away: it stays, never
         // sent again and holding up nothing, until his computer answers again with what came of it.
@@ -256,8 +256,8 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
 fn kept_for(reply: &Reply) -> Option<NotDelivered> {
     match (&reply.undelivered, &reply.elsewhere) {
         (Some(why), _) => Some(NotDelivered::Agents { why: (**why).clone() }),
-        (None, Some(agent)) => Some(NotDelivered::Elsewhere { agent: agent.clone() }),
-        (None, None) if !reply.ask.is_empty() => Some(NotDelivered::WhoFor { guesses: reply.ask.clone(), question: reply.question.as_ref().map(|q| q.as_str().to_string()) }),
+        (None, Some(agent)) => Some(NotDelivered::Elsewhere { agent: agent.to_string() }),
+        (None, None) if !reply.ask.is_empty() => Some(NotDelivered::WhoFor { guesses: reply.ask.iter().map(|a| a.to_string()).collect(), question: reply.question.as_ref().map(|q| q.as_str().to_string()) }),
         (None, None) => None,
     }
 }

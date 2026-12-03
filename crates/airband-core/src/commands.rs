@@ -81,7 +81,7 @@ pub struct Commands {
 /// `GET commands`: whose.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandsQuery {
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
 }
 
 /// What a tool calls these, from its row: the list as a whole, and each kind. Shown as written.

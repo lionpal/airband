@@ -167,7 +167,7 @@ impl Chat {
     /// read out to him.
     fn seen(&mut self, ids: &[String]) {
         let read: Vec<&String> = ids.iter().filter(|id| self.lines.iter().any(|m| m.id == **id && rules::seen_is_read(m.kind))).collect();
-        self.to_read.retain(|t| !read.contains(&&t.id));
+        self.to_read.retain(|t| !read.iter().any(|r| r.as_str() == t.id.as_str()));
     }
     /// What his radio is to be handed, when it last got `have`: what it was handed and never got, or the next.
     fn to_hand(&self, have: Option<&str>) -> Option<&Transmission> {
@@ -181,7 +181,7 @@ impl Chat {
 
 /// A line with nothing in it but its words and whose it is.
 fn line(id: String, at: u64, text: String) -> Message {
-    Message { seq: 0, id, at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, delivery: airband_core::radio::Delivery::Free, seen: None, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
+    Message { seq: 0, id: id.into(), at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, delivery: airband_core::radio::Delivery::Free, seen: None, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
 }
 
 impl DemoTower {
@@ -226,7 +226,7 @@ impl DemoTower {
                     (false, Some(_)) => AgentState::Working,
                     (false, None) => AgentState::Idle,
                 };
-                RosterEntry { id: a.id.to_string(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()) }
+                RosterEntry { id: a.id.to_string().into(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()) }
             })
             .collect()
     }
@@ -246,7 +246,7 @@ impl DemoTower {
             seq: chat.lines.len() as u64,
             quick: airband_core::radio::quick_defaults(),
             station: self.script.computer.clone(),
-            open: chat.lines.iter().filter(|m| m.open).map(|m| m.id.clone()).collect(),
+            open: chat.lines.iter().filter(|m| m.open).map(|m| m.id.to_string()).collect(),
             // nothing reads its agents' lines: each is shown as the script wrote it
             reading: Some(airband_core::radio::Reading::Nothing),
             ..Feed::default()
@@ -272,11 +272,11 @@ impl DemoTower {
     /// Something he said or tapped.
     fn utterance(&self, u: &Utterance) -> Outcome {
         let mut chat = self.chat.lock().unwrap();
-        if let Some(before) = chat.outcomes.get(&u.id) {
+        if let Some(before) = chat.outcomes.get(u.id.as_str()) {
             return before.clone();
         }
         let outcome = Outcome::Answered { reply: self.did(&mut chat, u) };
-        chat.outcomes.insert(u.id.clone(), outcome.clone());
+        chat.outcomes.insert(u.id.to_string(), outcome.clone());
         outcome
     }
 
@@ -334,14 +334,14 @@ impl DemoTower {
             let could: Vec<&Agent> = agents.iter().filter(|a| u.scope.as_ref().is_none_or(|team| a.team.as_str() == team)).collect();
             match could.as_slice() {
                 [_] => could,
-                _ => return Reply { say: rules::who_for(&could.iter().map(|a| a.callsign().text()).collect::<Vec<_>>()), listen: true, ask: could.iter().map(|a| a.id.to_string()).collect(), ..Reply::default() },
+                _ => return Reply { say: rules::who_for(&could.iter().map(|a| a.callsign().text()).collect::<Vec<_>>()), listen: true, ask: could.iter().map(|a| a.id.to_string().into()).collect(), ..Reply::default() },
             }
         };
         // his own words answer what he picked to answer, and any question of the agents they are for
         if let Some(l) = waiting {
             chat.close(&l.id);
         }
-        let asked: Vec<String> = chat.lines.iter().filter(|m| m.open && !m.permission && to.iter().any(|a| m.agent.as_deref() == Some(a.id.as_str()))).map(|m| m.id.clone()).collect();
+        let asked: Vec<String> = chat.lines.iter().filter(|m| m.open && !m.permission && to.iter().any(|a| m.agent.as_deref() == Some(a.id.as_str()))).map(|m| m.id.to_string()).collect();
         asked.iter().for_each(|id| chat.close(id));
         self.went(chat, u, &to, &self.script.reply)
     }
@@ -363,11 +363,11 @@ impl DemoTower {
             to: to.iter().map(|a| a.callsign().shown()).collect(),
             to_agents: to.iter().map(|a| a.id.to_string()).collect(),
             seen: Some(now),
-            ..line(u.id.clone(), now, u.label.clone().unwrap_or_else(|| u.text.clone()))
+            ..line(u.id.to_string(), now, u.label.clone().unwrap_or_else(|| u.text.clone()))
         });
         for a in to {
             let id = format!("demo-{}", chat.lines.len() + 1);
-            chat.to_read.push_back(Transmission { id: id.clone(), agent: a.id.to_string(), callsign: a.callsign().shown(), kind: Kind::Report, say: aloud(a, reply), waiting: 0 });
+            chat.to_read.push_back(Transmission { id: id.as_str().into(), agent: a.id.to_string().into(), callsign: a.callsign().shown(), kind: Kind::Report, say: aloud(a, reply), waiting: 0 });
             chat.add(said(a, id, now, reply.to_string()));
         }
         self.moved.notify_all();
@@ -420,7 +420,7 @@ impl DemoTower {
 /// Something this agent said.
 fn said(agent: &Agent, id: String, at: u64, text: String) -> Message {
     let callsign = agent.callsign();
-    Message { from: callsign.shown(), badge: callsign.badge(), group: agent.project.clone(), team: Some(agent.team.clone()), kind: Some(Kind::Report), agent: Some(agent.id.to_string()), ..line(id, at, text) }
+    Message { from: callsign.shown(), badge: callsign.badge(), group: agent.project.clone(), team: Some(agent.team.clone()), kind: Some(Kind::Report), agent: Some(agent.id.to_string().into()), ..line(id, at, text) }
 }
 /// A line as it is read out, as the tower reads it ([`rules::aloud`]).
 fn aloud(agent: &Agent, text: &str) -> String {
@@ -473,7 +473,7 @@ impl Transport for DemoTower {
                 Ok(wire::ReadyAnswer { waiting: u32::try_from(chat.to_read.len()).unwrap_or(u32::MAX) })
             }))
             .or_else(|| on::<at::Presence>(&asked, |_, _| Ok(Done {})))
-            .or_else(|| on::<at::Seen>(&asked, |_, seen| self.change(|c| c.seen(&seen.ids))))
+            .or_else(|| on::<at::Seen>(&asked, |_, seen| self.change(|c| c.seen(&seen.ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()))))
             .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.dismiss(&gone.message)))
             .or_else(|| on::<at::Stop>(&asked, |_, stop| self.stop(&stop.agent)))
             .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))

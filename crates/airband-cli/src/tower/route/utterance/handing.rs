@@ -150,11 +150,11 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
     });
     let reply = say(Say::SentTo { sent: &sent_names, failed: &failed_names }.said());
     // the ones it did not reach, each with why: the radio keeps his words for them
-    let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.clone(), why: *why }).collect() }));
+    let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.as_str().into(), why: *why }).collect() }));
     // it reached everyone it was for: the words only confirm that
     // the words he was asked "Who is that for?" about reached everyone: the radio lets go of them
     let settles = (failed.is_empty() && !sent.is_empty()).then(|| to.settles.clone()).flatten();
-    let reply = Reply { came: if failed.is_empty() && !sent_names.is_empty() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, pending, settles, ..reply };
+    let reply = Reply { came: if failed.is_empty() && !sent_names.is_empty() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, pending: pending.into_iter().map(Into::into).collect(), settles, ..reply };
     inner.due(said, radio, &reply);
     reply
 }

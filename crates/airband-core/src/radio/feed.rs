@@ -27,7 +27,7 @@ pub enum NotRead {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Other {
     /// The agent's id on the computer that has it: what the tower answers with when the words are for it.
-    pub id: String,
+    pub id: crate::ids::AgentId,
     pub callsign: String,
     pub group: String,
     /// Its team's id on the computer that has it: what is kept and sent about the team. `group` is only shown.
@@ -176,7 +176,7 @@ pub struct PicturePart {
 pub struct Message {
     /// Position in the tower's log; pass the highest one seen as `after`.
     pub seq: u64,
-    pub id: String,
+    pub id: crate::ids::MessageId,
     /// Milliseconds since 1970.
     pub at: u64,
     /// What to show it as coming from: its sender's callsign as a screen shows it.
@@ -243,7 +243,7 @@ pub struct Message {
     /// The agent that said it: the same id as in the roster, and the same for as long as that agent runs.
     /// `from` is only what it is called, which can change and can later belong to another agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
+    pub agent: Option<crate::ids::AgentId>,
     /// When this message last changed (its short version was made, its sender was renamed), as a count that
     /// only goes up. Pass the feed's `rev` back as `since` to get everything changed after it.
     #[serde(default)]
@@ -311,7 +311,7 @@ pub enum AgentState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RosterEntry {
     /// The agent's id: stable while it runs. What messages refer to.
-    pub id: String,
+    pub id: crate::ids::AgentId,
     /// What it is called, as its typed parts: its team's name, and what tells it from the others of its team
     /// (a number the tower handed out, or a name he gave it). Every form it is shown in is made from these.
     pub callsign: crate::routing::Callsign,

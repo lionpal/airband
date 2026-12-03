@@ -329,7 +329,7 @@ impl Inner {
         Message {
             seq: e.seq,
             his: e.his,
-            id: e.id.clone(),
+            id: e.id.as_str().into(),
             at: e.at,
             from: sender.map(|s| self.called(s).shown).unwrap_or_else(|| e.from.clone()),
             badge,
@@ -357,7 +357,7 @@ impl Inner {
             permission: e.leave.is_some() && e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.decided.is_none())),
             pictures: e.pictures.clone(),
             links: if e.his { Vec::new() } else { self.links.links(&airband_core::catalog::current().links, &e.id, &e.full) },
-            agent: e.agent.clone(),
+            agent: e.agent.as_deref().map(Into::into),
             rev: e.rev,
             open: false,
             not_read: e.aloud.not_read(),
