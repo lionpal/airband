@@ -30,7 +30,7 @@ const PICTURES_TOLD: usize = 4;
 /// How much of the end of a transcript is read, in bytes, for what a session has lately touched and where its
 /// turn stands.
 const LATELY_READ: u64 = 256 * 1024;
-/// How much of the end of a transcript is read, in bytes, for its permission mode and its steps, which reach
+/// How much of the end of a transcript is read, in bytes, for what it runs with and its steps, which reach
 /// further back.
 const LONGER_READ: u64 = 1024 * 1024;
 /// How many things a session touched are given, and how long each may be in characters.
@@ -327,7 +327,7 @@ pub(super) fn engine_ids_in(tail: &str) -> Option<(String, Option<String>)> {
 /// that says none was made with none set. Nothing said of either before its first answer.
 pub(super) fn engine_written(agent: &Agent) -> (crate::adapters::Said, crate::adapters::Said) {
     use crate::adapters::Said;
-    match tail_of(agent, 1024 * 1024).and_then(|tail| engine_ids_in(&tail)) {
+    match tail_of(agent, LONGER_READ).and_then(|tail| engine_ids_in(&tail)) {
         None => (Said::Unsaid, Said::Unsaid),
         Some((model, effort)) => (Said::Is(model), effort.map_or(Said::Unset, Said::Is)),
     }
