@@ -219,6 +219,9 @@ pub enum Withdrawn {
     /// The tool settled it itself, by its own rules, with nobody's answer: refused it (Claude Code blocking a
     /// request at the end of its countdown, rather than hold up a session it takes for unattended).
     RefusedByTool,
+    /// The tool could no longer be heard (its connection ended) while the request was on his phone: whether it
+    /// still waits is not known, so it is put to him again once the tool can be heard.
+    ToolLost,
 }
 
 /// `GET permission/{id}`: how many seconds to wait for his answer.
