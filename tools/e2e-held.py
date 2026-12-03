@@ -493,7 +493,7 @@ try:
     check("it can be stopped, and what he said meanwhile is then its next prompt", http("POST", "/v1/radio/stop", {"agent": acp["id"]})[1] == {} and until(lambda: [m for m in from_it() if m["text"] == "AFTER THE STOP"], 8), (noted(), [m["text"] for m in from_it()]))
     say(call + "ask")
     card = until(lambda: [m for m in feed()["messages"] if m.get("permission")], 8)
-    check("its request for leave is put to him as the command itself", card and card[0]["text"] == "Wants to run `make deploy`. Allow?" and card[0]["options"] == ["Allow", "Deny"], card)
+    check("its request for leave is put to him as its own title with what it was given, nothing guessed of a tool with no row", card and card[0]["text"] == "Wants to deploy the shop {\"command\":\"make deploy\"}. Allow?" and card[0]["options"] == ["Allow", "Deny"], card)
     say("Allow", re=card[0]["id"], act={"kind": "verdict", "allow": True})
     check("his yes picks the agent's own choice for this once, never the one for always", until(lambda: "answer this-once" in noted(), 8), noted())
     until(lambda: one()["state"] != "working")

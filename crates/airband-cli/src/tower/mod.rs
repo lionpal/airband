@@ -139,9 +139,8 @@ const STILL_ITS_OWN_WORK_MS: u64 = 20 * 60 * 1000;
 
 /// What he is told when the agent his words or his tap were for has gone.
 const NOT_RUNNING: &str = "That agent is no longer running.";
-/// The variable an agent airband itself runs (a model on this computer) carries: whatever starts an agent for
-/// him takes it out, so the new agent reports to the tower.
-const INTERNAL_ENV: &str = "AIRBAND_INTERNAL";
+/// The variable an agent airband itself runs (a model on this computer) carries (`vars::INTERNAL`).
+const INTERNAL_ENV: &str = crate::vars::INTERNAL;
 
 /// An answer that says `s`, and waits for his next words when `listen`.
 fn reply(s: impl Into<String>, listen: bool) -> Reply {

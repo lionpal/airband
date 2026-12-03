@@ -409,42 +409,35 @@ fn ask_leave(held: &Held, params: Value, request: Value, me: Agent) {
             // No answer chooses nothing: waiting never becomes a yes.
             None => json!({ "outcome": "cancelled" }),
         } } });
-        if let Some(to) = to_program.lock().unwrap().as_mut() {
+        if let Some(to) = crate::lock::held(&to_program).as_mut() {
             use std::io::Write;
             writeln!(to, "{answer}").and_then(|()| to.flush()).ok();
         }
     });
 }
 
-/// A request for leave of the agent's, as he is asked it. For a command (the protocol's `execute` kind, with
-/// the command in its input) what he reads is the command itself; for anything else, the agent's own title
-/// for the call with exactly what the call was given, so what he reads is what will run, not only a title.
-/// With it goes everything the agent said about the request. Nothing when it is too long to put in front of
-/// him whole.
+/// A request for leave of the agent's, as he is asked it: in its tool's row's words for the protocol's kind of
+/// call (`execute`, `edit`, …), filled from what the call was given (`rawInput`), when the row has words for
+/// it; else the agent's own title for the call with exactly what the call was given, so what he reads is what
+/// will run, not only a title. With it goes everything the agent said about the request. Nothing when it says
+/// nothing he could answer, or is too long to put in front of him whole: it is then not asked, and so not
+/// allowed.
 fn leave(params: &Value, agent: Agent) -> Option<airband_core::agent::PermissionAsk> {
     let call = &params["toolCall"];
+    let (input, kind) = (&call["rawInput"], call["kind"].as_str().filter(|k| !k.is_empty()));
     let title = call["title"].as_str().map(str::trim).filter(|t| !t.is_empty());
-    let command = match &call["rawInput"]["command"] {
-        Value::String(line) => Some(line.trim().to_string()),
-        Value::Array(parts) => Some(parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
-        _ => None,
-    };
-    let what = match command.filter(|c| !c.is_empty() && call["kind"] == "execute") {
-        Some(command) => adapters::hooks::to_run(&agent.harness, &command),
-        // with neither a command nor a title it says nothing he could answer, and nothing is made up for it: it is
-        // not asked, and so not allowed
-        None => {
-            let title = title.and_then(|t| t.chars().next().map(|c| c.to_lowercase().collect::<String>() + &t[c.len_utf8()..]))?;
-            match &call["rawInput"] {
-                // a call given nothing is all in its title
-                Value::Null => title,
-                input => format!("{title} {input}"),
-            }
-        }
+    // the title as it finishes "wants to …", with what the call was given; a call given nothing is all in its title
+    let own = title.and_then(|t| t.chars().next().map(|c| c.to_lowercase().collect::<String>() + &t[c.len_utf8()..])).map(|title| match input {
+        Value::Null => title,
+        input => format!("{title} {input}"),
+    });
+    let what = match kind {
+        Some(kind) => adapters::leave::what(&agent.harness, kind, input, own)?,
+        None => own?,
     };
     // what the request is called: its title, or with none the protocol's own kind for the call
-    let tool = title.or_else(|| call["kind"].as_str())?;
-    adapters::hooks::leave(agent, tool, what, &call["rawInput"], "", None)
+    let tool = title.or(kind)?;
+    adapters::leave::ask(agent, tool, what, input, "", None)
 }
 
 /// The one of the agent's own choices that is his answer: this once, never for always.
@@ -498,9 +491,16 @@ mod tests {
         let me = airband_core::agent::Agent { deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a", "some-tool") };
         let ask = leave(&params, me.clone()).unwrap();
         assert_eq!(ask.what, r#"run echo hi {"command":"echo hi"}"#);
-        let command = json!({ "toolCall": { "title": "echo hi", "kind": "execute", "rawInput": { "command": ["bash", "-lc", "echo hi"] } } });
-        assert_eq!(leave(&command, me.clone()).unwrap().what, "run `bash -lc echo hi`");
         assert!(ask.detail.contains("echo hi"));
+        // a command is put as the command itself only where its tool's row says which field holds it: nothing
+        // is guessed of a tool that says nothing
+        let command = json!({ "toolCall": { "title": "echo hi", "kind": "execute", "rawInput": { "command": ["bash", "-lc", "echo hi"] } } });
+        assert_eq!(leave(&command, me.clone()).unwrap().what, r#"echo hi {"command":["bash","-lc","echo hi"]}"#);
+        let with_row = |harness: &str| airband_core::agent::Agent { deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a", harness) };
+        let tool = airband_core::catalog::built().tools.iter().find(|t| t.with["tools"]["execute"]["asks"].is_string()).expect("a row with words for a command it runs");
+        assert_eq!(leave(&command, with_row(&tool.id)).unwrap().what, "run `bash -lc echo hi`");
+        // and one that does not give what its row's words need is not asked
+        assert!(leave(&json!({ "toolCall": { "title": "echo hi", "kind": "execute", "rawInput": { "cmd": "echo hi" } } }), with_row(&tool.id)).is_none());
         assert!(leave(&json!({ "toolCall": { "title": "x".repeat(5000) } }), me).is_none());
     }
 

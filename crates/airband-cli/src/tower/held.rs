@@ -198,12 +198,12 @@ fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &std::path::Pa
     }
     // AIRBAND_INTERNAL must not leak in: the agent has to report to the tower. AIRBAND_HELD tells its adapter
     // that this tower holds it, so it says so when it reports in.
-    holder.unset = vec![INTERNAL_ENV.into(), "AIRBAND_HELD_ID".into()];
-    holder.set.push(("AIRBAND_HELD".into(), "1".into()));
+    holder.unset = vec![crate::vars::INTERNAL.into(), crate::vars::HELD_ID.into()];
+    holder.set.push((crate::vars::HELD.into(), "1".into()));
     // a program that does not know the id reports under whatever its tool calls the session: its adapter is
     // told the id to report under
     if !given_id && matches!(held, config::Held::Lines { .. }) {
-        holder.set.push(("AIRBAND_HELD_ID".into(), kept.id.clone()));
+        holder.set.push((crate::vars::HELD_ID.into(), kept.id.clone()));
     }
     Ok((holder, program))
 }

@@ -34,8 +34,34 @@ pub(crate) const MAC_NAME: &str = "dev.airband.tower";
 /// process given the same number. None when there is no such process.
 #[cfg(unix)]
 pub(crate) fn started(pid: u32) -> Option<u64> {
-    let out = airband_io::child::command(PS).args(["-p", &pid.to_string(), "-o", "lstart="]).env("LC_ALL", "C").env("TZ", "UTC").output().ok().filter(|o| o.status.success())?;
-    lstart(&String::from_utf8_lossy(&out.stdout))
+    started_all(&[pid]).remove(&pid)
+}
+
+/// When each of these processes started, as [`started`] says, asked of the system once for all of them. A
+/// process that is not there is not in the answer.
+#[cfg(unix)]
+pub(crate) fn started_all(pids: &[u32]) -> std::collections::HashMap<u32, u64> {
+    if pids.is_empty() {
+        return Default::default();
+    }
+    let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    // ps says nothing of a process that is not there, and its status does not say which were
+    let Ok(out) = airband_io::child::command(PS).args(["-p", &list, "-o", "pid=,lstart="]).env("LC_ALL", "C").env("TZ", "UTC").output() else { return Default::default() };
+    // a number it does not take at all (past the system's highest) stops the whole question, and it says so: then
+    // each is asked alone, so one such number never hides the others
+    if !out.status.success() && !out.stderr.is_empty() && pids.len() > 1 {
+        return pids.iter().filter_map(|pid| Some((*pid, started(*pid)?))).collect();
+    }
+    started_in(&String::from_utf8_lossy(&out.stdout))
+}
+/// `ps -o pid=,lstart=` read: each line a process's number, then when it started.
+#[cfg(unix)]
+fn started_in(said: &str) -> std::collections::HashMap<u32, u64> {
+    said.lines().filter_map(|line| {
+        let line = line.trim_start();
+        let (pid, at) = line.split_once(char::is_whitespace)?;
+        Some((pid.parse().ok()?, lstart(at)?))
+    }).collect()
 }
 
 #[cfg(windows)]
@@ -79,6 +105,19 @@ pub(crate) fn lstart(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn when_each_process_started_is_asked_once_for_all_and_one_not_there_is_left_out() {
+        let said = "    1 Sun Nov 22 10:01:02 2026\n  4321 Sun Nov 22 10:01:03 2026\nnot a line\n";
+        let read = started_in(said);
+        assert_eq!((read.len(), read.get(&1), read.get(&4321).map(|at| at - read[&1])), (2, lstart("Sun Nov 22 10:01:02 2026").as_ref(), Some(1)));
+        // this process, asked with one that cannot be there: it is still found
+        let me = std::process::id();
+        let both = started_all(&[me, u32::MAX - 1]);
+        assert!(both.contains_key(&me) && both.len() == 1, "{both:?}");
+        assert!(started_all(&[]).is_empty());
+    }
 
     #[test]
     fn a_start_time_is_read_as_the_moment_it_names_and_anything_else_as_none() {

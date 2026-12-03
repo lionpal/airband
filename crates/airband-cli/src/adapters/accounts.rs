@@ -7,7 +7,7 @@ use airband_core::identity::{AccountIdentity, IdSource, Place, Under};
 /// Every account of every harness that has them.
 pub(crate) fn accounts() -> Accounts {
     let (mut all, mut notes) = (Vec::new(), Vec::new());
-    for book in HARNESSES.iter().filter_map(|h| h.accounts()) {
+    for book in HARNESSES.iter().filter_map(|h| h.accounts) {
         let (accounts, note) = (book.list)();
         all.extend(accounts);
         notes.extend(note);
@@ -16,7 +16,7 @@ pub(crate) fn accounts() -> Accounts {
     Accounts { schema: airband_core::radio::SCHEMA.into(), accounts: all, note: (!notes.is_empty()).then(|| notes.join(" ")), checked_at }
 }
 fn book(harness: &str) -> Result<&'static AccountBook, String> {
-    self::harness(harness).and_then(|h| h.accounts()).ok_or_else(|| format!("{} has no accounts to switch between.", called(harness).0))
+    self::harness(harness).and_then(|h| h.accounts).ok_or_else(|| format!("{} has no accounts to switch between.", called(harness).0))
 }
 pub(crate) fn use_account(harness: &str, id: &str) -> Result<std::thread::JoinHandle<()>, String> {
     (book(harness)?.switch)(id)
@@ -122,11 +122,9 @@ fn by_tower(sent: Result<airband_io::http::Said<Accounts>, airband_io::http::Err
 
 /// The tool whose accounts the command is about: the one he names with `--tool`, or the only one that has
 /// accounts.
-fn which_tool(args: &mut Vec<String>) -> Result<&'static str, String> {
-    let with: Vec<&'static str> = HARNESSES.iter().filter(|h| h.accounts().is_some()).map(|h| h.name()).collect();
-    if let Some(at) = args.iter().position(|a| a == "--tool") {
-        let named = args.get(at + 1).cloned().ok_or("Which tool? --tool <id>")?;
-        args.drain(at..=at + 1);
+fn which_tool(named: Option<&str>) -> Result<&'static str, String> {
+    let with: Vec<&'static str> = HARNESSES.iter().filter(|h| h.accounts.is_some()).map(|h| h.name).collect();
+    if let Some(named) = named {
         return with.iter().copied().find(|t| *t == named).ok_or_else(|| format!("{named} has no accounts to switch between here. These do: {}.", with.join(", ")));
     }
     match with.as_slice() {
@@ -139,11 +137,10 @@ fn which_tool(args: &mut Vec<String>) -> Result<&'static str, String> {
 /// `airband accounts`: list them. `save`, `add`, `use <account>`, `forget <account>`. With a tower running,
 /// listing and switching go through it, so there is one keeper of the saved logins at a time.
 pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<(), String> {
-    let mut args = args.to_vec();
     // `--json`: the list as data, for a program to read, wherever it comes in the command
-    let json = args.iter().any(|a| a == "--json");
-    args.retain(|a| a != "--json");
-    let harness = which_tool(&mut args)?;
+    let read = crate::words("accounts", args, &["--tool"], &["--json"])?;
+    let (json, args) = (read.is_on("json"), &read.rest);
+    let harness = which_tool(read.flag("tool"))?;
     let here = super::TowerHere::here(cfg, Duration::from_secs(60));
     let show = |a: &Accounts| print!("{}", shown(a, json));
     match args.first().map(String::as_str) {
@@ -196,7 +193,7 @@ pub(crate) mod tests {
             schema: "s".into(),
             accounts: vec![airband_core::radio::Account {
                 id: "1".into(),
-                harness: "claude-code".into(),
+                harness: "some-tool".into(),
                 label: "a@example.com".into(),
                 identity: Default::default(),
                 live: true,

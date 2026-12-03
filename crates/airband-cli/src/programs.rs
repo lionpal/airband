@@ -38,7 +38,7 @@ pub(crate) struct Program {
 }
 
 impl Program {
-    /// "claude (for Claude Code and summaries)".
+    /// "<program> (for <tool> and summaries)".
     pub(crate) fn words(&self) -> String {
         let uses: Vec<String> = self.uses.iter().map(Use::words).collect();
         let uses = match uses.as_slice() {
@@ -385,8 +385,10 @@ mod tests {
     fn install_names_each_program_the_path_does_not_have() {
         let home = home("refuse");
         config::tests_home::set(home.clone());
-        let claude = airband_core::catalog::built().tools.iter().find(|t| t.told("program") == "claude").expect("a row runs claude");
-        airband_io::files::make_folder(&crate::adapters::tool_home(&claude.id)).unwrap();
+        // any tool whose row names its program
+        let tool = airband_core::catalog::built().tools.iter().find(|t| !t.told("program").is_empty()).expect("a row that names its program");
+        let program_of = tool.told("program");
+        airband_io::files::make_folder(&crate::adapters::tool_home(&tool.id)).unwrap();
         let mut cfg: Config = serde_json::from_str("{}").unwrap();
         cfg.launchers = built_launchers();
         cfg.summarizer = crate::providers::Use::of("command", "own");
@@ -396,13 +398,13 @@ mod tests {
         let path = std::env::join_paths([&bin]).unwrap();
         let unfound = unfound(&cfg, &path);
         let names: Vec<&str> = unfound.iter().map(|p| p.program.as_str()).collect();
-        assert!(names.contains(&"claude") && names.contains(&"my-reader"), "{names:?}");
+        assert!(names.contains(&program_of) && names.contains(&"my-reader"), "{names:?}");
         // no other tool's folder is here, so none of theirs is asked for
-        for t in airband_core::catalog::built().tools.iter().filter(|t| t.id != claude.id) {
+        for t in airband_core::catalog::built().tools.iter().filter(|t| t.id != tool.id) {
             assert!(unfound.iter().all(|p| p.uses.iter().all(|u| *u != Use::Tool { tool: t.id.clone() })), "{}", t.id);
         }
         let said = missing(Path::new("/bin/zsh"), &unfound);
-        assert!(said.contains("works without them") && said.contains("/bin/zsh") && said.contains(&format!("claude (for {})", crate::adapters::called(&claude.id).0)) && said.contains("my-reader (for summaries)"), "{said}");
+        assert!(said.contains("works without them") && said.contains("/bin/zsh") && said.contains(&format!("{program_of} (for {})", crate::adapters::called(&tool.id).0)) && said.contains("my-reader (for summaries)"), "{said}");
         // with every one of them on the PATH, nothing is missing
         for p in &unfound {
             program(&bin, &p.program);
@@ -417,15 +419,16 @@ mod tests {
     fn only_his_usual_launcher_of_a_tool_is_needed() {
         let home = home("usual");
         config::tests_home::set(home.clone());
-        let claude = airband_core::catalog::built().tools.iter().find(|t| t.told("program") == "claude").unwrap();
-        airband_io::files::make_folder(&crate::adapters::tool_home(&claude.id)).unwrap();
+        // any tool with a launcher it holds and others beside it
+        let tool = airband_core::catalog::built().tools.iter().find(|t| t.launchers.len() > 1 && t.launchers.iter().any(|l| l.held.is_some())).expect("a row with a held launcher and others");
+        airband_io::files::make_folder(&crate::adapters::tool_home(&tool.id)).unwrap();
         let mut cfg: Config = serde_json::from_str("{}").unwrap();
         cfg.launchers = built_launchers();
         let all: Vec<String> = needed(&cfg).into_iter().map(|p| p.program).collect();
-        let (name, held) = claude.launchers.iter().find(|l| l.held.is_some()).map(|l| (l.name.clone(), l.clone())).unwrap();
+        let (name, held) = tool.launchers.iter().find(|l| l.held.is_some()).map(|l| (l.name.clone(), l.clone())).unwrap();
         cfg.launcher = Some(airband_core::ids::LauncherId::new(name.as_str()));
         let usual: Vec<String> = needed(&cfg).into_iter().map(|p| p.program).collect();
-        let others: Vec<&str> = claude.launchers.iter().filter(|l| l.name != name).filter_map(starts).filter(|p| Some(*p) != starts(&held) && *p != claude.told("program")).collect();
+        let others: Vec<&str> = tool.launchers.iter().filter(|l| l.name != name).filter_map(starts).filter(|p| Some(*p) != starts(&held) && *p != tool.told("program")).collect();
         for other in &others {
             assert!(all.iter().any(|p| p == other) && !usual.iter().any(|p| p == other), "{other}");
         }
