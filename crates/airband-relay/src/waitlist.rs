@@ -100,7 +100,7 @@ pub(super) async fn waitlist(State(relay): State<Arc<Relay>>, headers: HeaderMap
     if sent["company"].as_str().is_some_and(|c| !c.is_empty()) {
         return answer(StatusCode::OK, KEPT);
     }
-    if !relay.signups.lock().unwrap().allow(&caller(&headers), Instant::now()) {
+    if !held(&relay.signups).allow(&caller(&headers), Instant::now()) {
         return answer(StatusCode::TOO_MANY_REQUESTS, "Too many sign-ups right now. Try again later.");
     }
     {
@@ -120,7 +120,7 @@ pub(super) async fn waitlist(State(relay): State<Arc<Relay>>, headers: HeaderMap
 mod tests {
     use super::*;
     fn at(a: &str) -> Caller {
-        Caller::At(a.into())
+        Caller::Unread(a.into())
     }
 
     /// A relay on a folder of its own; the sign-up as the homepage sends it.
@@ -196,7 +196,7 @@ mod tests {
         let mut h = HeaderMap::new();
         assert_eq!(caller(&h), Caller::Unseen);
         h.insert("x-forwarded-for", "9.9.9.9, 203.0.113.7".parse().unwrap()); // the first is whatever the caller sent
-        assert_eq!(caller(&h), Caller::At("203.0.113.7".into()));
+        assert_eq!(caller(&h), Caller::At("203.0.113.7".parse().unwrap()));
     }
 
     #[test]
