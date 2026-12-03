@@ -36,7 +36,7 @@ answers it in them too.
 """
 import http.server, json, os, shutil, subprocess, sys, threading, urllib.parse, wave
 
-import harness, wire
+import harness, simulator, wire
 from harness import Suite, Stop, until
 from stand_ins import agent as stand_in
 from stand_ins.listening import Listening
@@ -288,47 +288,33 @@ with Suite("phone") as s:
 
     control = s.serve(Control)
 
+    # first, so no simulator idles while it is built: the Rust core for the simulator, the Swift it is reached by, and the Xcode project
+    built = subprocess.run([os.path.join(ROOT, "scripts", "build-apple.sh")], env=dict(os.environ, CARGO_TARGET_DIR=TARGET, AIRBAND_STAND_INS="1"), stdout=open(s.log("build"), "w"), stderr=subprocess.STDOUT)
+    s.must("the app is built for the simulator, with the stand-ins", built.returncode == 0)
     # the newest iOS this Xcode has, and a simulator of its own on it: an iPhone it supports, or the one asked for
-    simctl = lambda *what: json.loads(subprocess.run(["xcrun", "simctl", "list", *what, "-j"], capture_output=True, text=True, check=True).stdout)
-    runtimes = [r for r in simctl("runtimes")["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
-    s.must("this Mac has an iOS simulator runtime", runtimes)
-    runtime = max(runtimes, key=lambda r: tuple(int(p) for p in r["version"].split(".")))
+    runtime = simulator.newest_ios()
+    s.must("this Mac has an iOS simulator runtime", runtime)
     iphones = [t["identifier"] for t in runtime["supportedDeviceTypes"] if t.get("productFamily") == "iPhone"]
     sim_type = os.environ.get("AIRBAND_E2E_SIMULATOR") or (iphones[-1] if iphones else None)
     s.must(f"iOS {runtime['version']} has the iPhone to run on", sim_type in iphones, f"{sim_type} is not one of {iphones}")
-    if not os.path.isdir(SIMS_IMAGE):
-        subprocess.run(["hdiutil", "create", "-size", "60g", "-type", "SPARSEBUNDLE", "-fs", "APFS", "-volname", "airband-e2e-sims", SIMS_IMAGE], check=True, capture_output=True)
-    sims = s.folder("sims")
-    subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", sims, SIMS_IMAGE], check=True, capture_output=True)
-    s.on_end(lambda: subprocess.run(["hdiutil", "detach", sims], capture_output=True))
-    sim = subprocess.run(["xcrun", "simctl", "create", "airband-e2e-" + os.urandom(4).hex(), sim_type, runtime["identifier"]], capture_output=True, text=True, check=True).stdout.strip()
-    state["sim"] = sim
+    # made only with room to spare on the Mac's disk, Spotlight off inside it, the disk watched while it runs, and
+    # shut down and deleted however this ends (tools/simulator.py)
+    phone = simulator.Simulator(s, sim_type, runtime["identifier"], image=SIMS_IMAGE)
+    sim = state["sim"] = phone.udid
 
-    def end_sim():
-        # what the app logged of its own (codes and ids only), for a failure
+    def app_log():
+        # what the app logged of its own (codes and ids only), for a failure; before the simulator is ended
         shown = subprocess.run(["xcrun", "simctl", "spawn", sim, "log", "show", "--last", "1h", "--style", "compact", "--predicate", 'eventMessage CONTAINS "airband:"'], capture_output=True, text=True)
         with open(os.path.join(s.work, "app.log"), "w") as f:
             f.write(shown.stdout + shown.stderr)
-        subprocess.run(["xcrun", "simctl", "shutdown", sim], capture_output=True)
-        subprocess.run(["xcrun", "simctl", "delete", sim], capture_output=True)
-        shutil.rmtree(os.path.join(sims, sim), ignore_errors=True)
 
-    s.on_end(end_sim)
-    # its data (what fills up) in the image; xcodebuild reaches only simulators in the usual set, so the device
-    # stays listed there (deleted at the end), and its data folder points into the image
-    data = os.path.expanduser(f"~/Library/Developer/CoreSimulator/Devices/{sim}/data")
-    kept = os.path.join(sims, sim)
-    shutil.move(data, kept)
-    os.symlink(kept, data)
+    s.on_end(app_log)
+    phone.boot()
     # no Siri and no dictation: nothing here uses Apple's speech recognition, and left on, a new simulator fetches
     # gigabytes of its assets
-    subprocess.run(["xcrun", "simctl", "boot", sim], check=True, capture_output=True)
     for key in ("Assistant Enabled", "Dictation Enabled"):
         subprocess.run(["xcrun", "simctl", "spawn", sim, "defaults", "write", "com.apple.assistant.support", key, "-bool", "false"], capture_output=True)
     subprocess.run(["xcrun", "simctl", "spawn", sim, "defaults", "write", "com.apple.keyboard.preferences", "KeyboardDictationEnabled", "-bool", "false"], capture_output=True)
-    # the Rust core for the simulator, the Swift it is reached by, and the Xcode project
-    built = subprocess.run([os.path.join(ROOT, "scripts", "build-apple.sh")], env=dict(os.environ, CARGO_TARGET_DIR=TARGET, AIRBAND_STAND_INS="1"), stdout=open(s.log("build"), "w"), stderr=subprocess.STDOUT)
-    s.must("the app is built for the simulator, with the stand-ins", built.returncode == 0)
     # what he says to the listening checks (ListeningEndToEndTests): this Mac's own voice saying it, as the
     # microphone gives it to the core (16 kHz, 16-bit, mono, no header)
     words = "please ship the new build to the store today"
@@ -364,3 +350,5 @@ with Suite("phone") as s:
     for case in ran:
         s.check(case.get("nodeIdentifier") or case.get("name"), case.get("result") == "Passed", "; ".join(failures(case)))
     s.check("xcodebuild test ended well", r.returncode == 0, f"it ended with {r.returncode}")
+    s.check(f"the Mac's disk kept more than {simulator.FLOOR_GB} GB free throughout", not phone.low.is_set())
+    print(f"  the simulator's own data came to {phone.data_gb():.1f} GB", flush=True)
