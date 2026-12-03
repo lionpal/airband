@@ -1,5 +1,6 @@
 //! The holder itself: the program it keeps, the socket it listens on, and the two drivers (see `hold.rs`).
-use super::{Answer, By, Line, NotStarted, State, Tell, ToHolder, version_of};
+use super::{Answer, By, HeldSetting, Line, NotSet, NotStarted, State, Tell, ToHolder, version_of};
+use airband_core::tools::LinesSettings;
 use serde_json::Value;
 use std::io::{BufRead, Read, Write};
 use std::process::{ChildStdin, Stdio};
@@ -27,6 +28,9 @@ pub(crate) enum Msg {
     /// A file in a folder the driver watches has changed: where the agent's tool keeps a record the driver
     /// reads (`acp.rs`).
     Changed,
+    /// Change one of the agent's settings, by id, to a value: the driver answers on the sender once its program
+    /// has.
+    Set(String, String, mpsc::Sender<Answer>),
 }
 
 /// What a driver is given.
@@ -53,7 +57,20 @@ impl Held {
         *crate::lock::held(&self.to_program) = None;
     }
     pub(crate) fn ready(&self, session: Option<String>, offers: airband_core::tools::Offers) {
-        *crate::lock::held(&self.state) = State::Ready { session, offers };
+        *crate::lock::held(&self.state) = State::Ready { session, offers, settings: Vec::new() };
+    }
+    /// Its settings as its program now says them.
+    pub(crate) fn settings(&self, now: Vec<HeldSetting>) {
+        if let State::Ready { settings, .. } = &mut *crate::lock::held(&self.state) {
+            *settings = now;
+        }
+    }
+    /// Its settings as they were last said.
+    pub(crate) fn settings_now(&self) -> Vec<HeldSetting> {
+        match &*crate::lock::held(&self.state) {
+            State::Ready { settings, .. } => settings.clone(),
+            _ => Vec::new(),
+        }
     }
     /// Why it failed, with what the program itself had to say.
     pub(crate) fn why(&self, what: &str) -> String {
@@ -67,21 +84,78 @@ impl Held {
 /// is said to be there as soon as it runs with its input open, which is all that is known: what is written to
 /// it waits in its input until it reads it. One that ends before it was given anything did not start, and why
 /// is said in its own words.
-fn lines(held: &Held, line: &str, stop: Option<&str>) -> Result<(), String> {
+fn lines(held: &Held, line: &str, stop: Option<&str>, settings: &LinesSettings) -> Result<(), String> {
     held.ready(None, Default::default());
+    held.settings(settings.set.keys().chain(settings.reads.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().map(|id| HeldSetting { id: id.clone(), now: None, choices: Vec::new() }).collect());
     let mut given = false;
+    // changes written and not yet answered, by the id of the request
+    let mut asked: Vec<(String, String, String, mpsc::Sender<Answer>)> = Vec::new();
+    let mut made = 0usize;
     loop {
         match held.rx.recv() {
             Ok(Msg::Tell(tell)) => {
                 given = true;
                 told(held, tell, line, stop);
             }
-            Ok(Msg::Out(_) | Msg::Changed) => {}
+            Ok(Msg::Set(setting, value, reply)) => match settings.set.get(&setting) {
+                None => {
+                    reply.send(Answer::NotSet { why: NotSet::NoSuchSetting }).ok();
+                }
+                Some(template) => {
+                    // its own id for each request: the answer is the one that carries it
+                    let id = format!("airband-set-{made}");
+                    made += 1;
+                    held.write(&airband_core::template::filled(template, &[("id", &id), ("value", &Value::String(value.clone()).to_string())]));
+                    asked.push((id, setting, value, reply));
+                }
+            },
+            Ok(Msg::Out(out)) => read_out(held, settings, &out, &mut asked),
+            Ok(Msg::Changed) => {}
             Ok(Msg::Gone) | Err(_) if !given => return Err(held.why("it ended before it was given anything")),
             Ok(Msg::Gone) | Err(_) => return Ok(()),
         }
     }
 }
+/// A line the program printed, read for what its row says to read: the answer to a change it was asked, or a
+/// setting's value. Nothing else of it is kept.
+fn read_out(held: &Held, settings: &LinesSettings, out: &str, asked: &mut Vec<(String, String, String, mpsc::Sender<Answer>)>) {
+    if settings.is_empty() {
+        return;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(out) else { return };
+    let at = |path: &[String]| path.iter().try_fold(&v, |v, k| v.get(k)).and_then(Value::as_str).map(String::from);
+    let mut now = held.settings_now();
+    let mut moved = false;
+    if let Some(answer) = &settings.answer
+        && let Some(id) = at(&answer.id)
+        && let Some(i) = asked.iter().position(|a| a.0 == id)
+    {
+        let (_, setting, value, reply) = asked.remove(i);
+        if at(&answer.ok).as_deref() == Some(answer.ok_is.as_str()) {
+            if let Some(s) = now.iter_mut().find(|s| s.id == setting) {
+                s.now = Some(value);
+                moved = true;
+            }
+            reply.send(Answer::Taken).ok();
+        } else {
+            reply.send(Answer::NotSet { why: NotSet::ToolRefused }).ok();
+        }
+    }
+    for (id, read) in &settings.reads {
+        let matches = read.when.iter().all(|(field, value)| v.get(field).and_then(Value::as_str) == Some(value.as_str()));
+        if let (true, Some(value)) = (matches, at(&read.at))
+            && let Some(s) = now.iter_mut().find(|s| s.id == *id)
+            && s.now.as_ref() != Some(&value)
+        {
+            s.now = Some(value);
+            moved = true;
+        }
+    }
+    if moved {
+        held.settings(now);
+    }
+}
+
 /// The row's line for his words, his words and the receipt each put in once, as JSON strings: words of his that
 /// read like a place (`{receipt}`) stay his words.
 fn said_line(line: &str, text: &str, receipt: &str) -> String {
@@ -97,6 +171,8 @@ fn told(held: &Held, tell: Tell, line: &str, stop: Option<&str>) {
             }
         }
         Tell::End => held.close_input(),
+        // a change comes as `Msg::Set`, with somewhere to answer
+        Tell::Set { .. } => {}
     }
 }
 
@@ -109,7 +185,7 @@ impl By {
 /// Run a coding tool's program held for the tower (`airband hold --sock … --by … -- program args`), driving it
 /// as `--by` says until it ends.
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort"], &[])?;
+    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort", "--settings"], &[])?;
     let (named, argv) = (|flag: &str| read.flag(flag).map(String::from), &read.after);
     if let Some(word) = read.rest.first() {
         return Err(format!("airband hold does not take \"{word}\""));
@@ -129,6 +205,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let cwd = named("cwd").ok_or("airband hold needs --cwd")?;
     let (id, harness) = (named("id").ok_or("airband hold needs --id")?, named("harness").ok_or("airband hold needs --harness")?);
     // all it needs is known before the program starts: one started and then given up on would be left running
+    let settings: LinesSettings = match read.flag("settings") {
+        Some(json) => serde_json::from_str(json).map_err(|e| format!("airband hold could not read --settings: {e}"))?,
+        None => LinesSettings::default(),
+    };
     let line = match by {
         By::Lines => Some(named("line").ok_or("airband hold --by lines needs --line")?),
         By::Acp => None,
@@ -153,12 +233,12 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let outcome = match command.spawn() {
         Err(e) => Err(NotStarted::Failed(format!("{program} did not start: {e}"))),
         Ok(mut child) => {
-            pass_output(&mut child, tx.clone(), by == By::Acp);
+            pass_output(&mut child, tx.clone(), by == By::Acp || !settings.is_empty());
             keep_errors(&mut child, errors.clone());
             let held = Held { id, harness, cwd, rx, tx, to_program: Arc::new(Mutex::new(child.stdin.take())), state: state.clone(), errors };
             // a line to write is what a program driven by lines has, and only that
             let done = match &line {
-                Some(line) => lines(&held, line, read.flag("stop")).map_err(NotStarted::Failed),
+                Some(line) => lines(&held, line, read.flag("stop"), &settings).map_err(NotStarted::Failed),
                 None => crate::acp::run(&held, named("session"), read.flag("mode"), crate::acp::Asked { model: named("model"), effort: named("effort") }),
             };
             held.close_input();
@@ -212,8 +292,21 @@ fn answer(conn: impl Read + Write, state: &Mutex<State>, tx: &mpsc::Sender<Msg>)
     if let Some(other) = Answer::other_version(&version_of(line.trim_end())) {
         return said(conn.get_mut(), &other.line());
     }
+    // answered in the version it was asked in
+    let asked_in = match version_of(line.trim_end()) {
+        airband_core::schema::Said::Speaks(v) => v,
+        _ => 1,
+    };
     let tell = match serde_json::from_str::<Line<ToHolder>>(line.trim_end()).map(|l| l.said) {
-        Ok(ToHolder::Status) => return said(conn.get_mut(), &Line::written(crate::lock::held(state).clone())),
+        Ok(ToHolder::Status) => return said(conn.get_mut(), &Line::written_in(asked_in, crate::lock::held(state).clone())),
+        Ok(ToHolder::Set { setting, value }) => {
+            let (reply, answered) = mpsc::channel();
+            let answer = match tx.send(Msg::Set(setting, value, reply)) {
+                Ok(()) => answered.recv_timeout(SET_WAIT).unwrap_or(Answer::NotSet { why: NotSet::NotNow }),
+                Err(_) => Answer::Refused { why: "it has ended".into() },
+            };
+            return said(conn.get_mut(), &Line::written_in(asked_in, answer));
+        }
         Ok(ToHolder::Say { text, receipt }) => Tell::Say(text, receipt),
         Ok(ToHolder::Stop) => Tell::Stop,
         Ok(ToHolder::End) => Tell::End,
@@ -230,6 +323,9 @@ fn answer(conn: impl Read + Write, state: &Mutex<State>, tx: &mpsc::Sender<Msg>)
 fn said(conn: &mut impl Write, answer: &str) {
     writeln!(conn, "{answer}").and_then(|()| conn.flush()).ok();
 }
+
+/// How long a change of a setting is waited for: its program answers at once, or it is not taken now.
+pub(crate) const SET_WAIT: Duration = Duration::from_secs(8);
 
 /// The most one line to a holder may be: his words, however long, are well within it.
 const MOST: u64 = 16 * 1024 * 1024;
@@ -334,7 +430,7 @@ mod by_tests {
 
     #[test]
     fn the_holder_kind_is_read_back_as_the_row_named_it() {
-        let lines = airband_core::tools::Held::Lines { fresh: Vec::new(), resume: Vec::new(), line: "{text}".into(), stop: None };
+        let lines = airband_core::tools::Held::Lines { fresh: Vec::new(), resume: Vec::new(), line: "{text}".into(), stop: None, settings: Default::default() };
         assert_eq!(By::read(By::of(&lines).word()), Some(By::Lines));
         assert_eq!(By::read("lines "), None);
     }
@@ -363,12 +459,57 @@ mod lines_tests {
         let (h, tx) = held();
         tx.send(Msg::Gone).unwrap();
         // said to be there with no wait on a clock: what is known is that it runs and its input is open
-        assert_eq!(lines(&h, "{text}", None).unwrap_err(), "it ended before it was given anything: not signed in");
+        assert_eq!(lines(&h, "{text}", None, &LinesSettings::default()).unwrap_err(), "it ended before it was given anything: not signed in");
         assert!(matches!(*crate::lock::held(&h.state), State::Ready { .. }));
         let (h, tx) = held();
         tx.send(Msg::Tell(Tell::Say("hi".into(), "r1".into()))).unwrap();
         tx.send(Msg::Gone).unwrap();
-        assert!(lines(&h, "{text}", None).is_ok(), "one that took his words and then ended ended as an agent does");
+        assert!(lines(&h, "{text}", None, &LinesSettings::default()).is_ok(), "one that took his words and then ended ended as an agent does");
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    /// A program driven by lines, held as the Claude Code row says, with what it prints given in order.
+    fn claude_held() -> (Held, mpsc::Sender<Msg>, LinesSettings) {
+        let row = airband_core::catalog::built().tools.iter().find(|t| t.id == "claude-code").unwrap().launchers.iter().find_map(|l| match &l.held {
+            Some(airband_core::tools::Held::Lines { settings, .. }) if !settings.is_empty() => Some(settings.clone()),
+            _ => None,
+        });
+        let (tx, rx) = mpsc::channel();
+        let held = Held { id: "a".into(), harness: "claude-code".into(), cwd: "/x".into(), rx, tx: tx.clone(), to_program: Arc::new(Mutex::new(None)), state: Arc::new(Mutex::new(State::Starting)), errors: Arc::new(Mutex::new(String::new())) };
+        (held, tx, row.expect("the held Claude Code launcher says how its settings change"))
+    }
+
+    #[test]
+    fn a_change_is_taken_when_the_program_answers_its_request_by_id_and_values_are_read_from_its_own_fields() {
+        let (h, tx, settings) = claude_held();
+        let (yes, answered) = mpsc::channel();
+        let (no, refused) = mpsc::channel();
+        let (none, nothing) = mpsc::channel();
+        // it says the mode it opens in, and the model
+        tx.send(Msg::Out(r#"{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default","cwd":"/x"}"#.into())).unwrap();
+        tx.send(Msg::Set("model".into(), "sonnet".into(), yes)).unwrap();
+        // an answer to another request is not this one's
+        tx.send(Msg::Out(r#"{"type":"control_response","response":{"subtype":"success","request_id":"someone-else"}}"#.into())).unwrap();
+        tx.send(Msg::Out(r#"{"type":"control_response","response":{"subtype":"success","request_id":"airband-set-0"}}"#.into())).unwrap();
+        tx.send(Msg::Set("mode".into(), "bypassPermissions".into(), no)).unwrap();
+        tx.send(Msg::Out(r#"{"type":"control_response","response":{"subtype":"error","request_id":"airband-set-1","error":"not allowed"}}"#.into())).unwrap();
+        tx.send(Msg::Set("colour".into(), "blue".into(), none)).unwrap();
+        // a mode changed by the program itself is read from its status line
+        tx.send(Msg::Out(r#"{"type":"system","subtype":"status","permissionMode":"plan"}"#.into())).unwrap();
+        tx.send(Msg::Tell(Tell::Say("hi".into(), "r".into()))).unwrap();
+        tx.send(Msg::Gone).unwrap();
+        lines(&h, "{text}", None, &settings).unwrap();
+        assert_eq!(answered.try_recv().unwrap(), Answer::Taken);
+        assert_eq!(refused.try_recv().unwrap(), Answer::NotSet { why: NotSet::ToolRefused });
+        assert_eq!(nothing.try_recv().unwrap(), Answer::NotSet { why: NotSet::NoSuchSetting });
+        let now: std::collections::BTreeMap<String, Option<String>> = h.settings_now().into_iter().map(|s| (s.id, s.now)).collect();
+        assert_eq!(now["model"].as_deref(), Some("sonnet"));
+        assert_eq!(now["mode"].as_deref(), Some("plan"));
+        assert_eq!(now["effort"], None, "an effort it never said is not known");
     }
 }
 
@@ -429,11 +570,35 @@ mod version_tests {
 
     #[test]
     fn a_line_in_a_version_the_holder_does_not_read_is_answered_other_version_and_not_passed_on() {
-        let (answered, passed) = asked(r#"{"schema":"airband.hold/2","line":"say","text":"hi","receipt":"r1"}"#);
+        let (answered, passed) = asked(r#"{"schema":"airband.hold/3","line":"say","text":"hi","receipt":"r1"}"#);
         let answer: Answer = serde_json::from_value::<Line<Answer>>(answered).unwrap().said;
         assert_eq!(answer, Answer::OtherVersion { speaks: super::super::HOLD.range(), older: Older::Answerer });
         assert!(passed.is_none());
         assert_eq!(serde_json::from_value::<Line<Answer>>(asked(r#"{"schema":"another/1","line":"stop"}"#).0).unwrap().said, Answer::OtherVersion { speaks: super::super::HOLD.range(), older: Older::Asker });
+    }
+
+    #[test]
+    fn a_change_of_setting_is_said_in_2_and_everything_else_still_in_1() {
+        for line in [Tell::Say("hi".into(), "r1".into()).line(), Tell::Stop.line(), Tell::End.line(), super::super::status_line()] {
+            assert_eq!(version_of(&line), airband_core::schema::Said::Speaks(1), "{line}");
+        }
+        let set = Tell::Set { setting: "mode".into(), value: "plan".into() }.line();
+        assert_eq!(version_of(&set), airband_core::schema::Said::Speaks(2));
+        // a status asked in 2 is answered in 2, with its settings
+        let (answered, _) = asked(&super::super::status_line_with_settings());
+        assert_eq!(answered["schema"], "airband.hold/2");
+        // a change that its program does not answer in time is not taken now, and said so
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok(Msg::Set(_, _, reply)) = rx.recv() {
+                reply.send(Answer::NotSet { why: NotSet::NoSuchValue }).ok();
+            }
+        });
+        let state = Mutex::new(State::Starting);
+        let mut conn = Conn { said: std::io::Cursor::new(format!("{set}\n").into_bytes()), answered: Vec::new() };
+        answer(&mut conn, &state, &tx);
+        let back: Line<Answer> = serde_json::from_slice(&conn.answered).unwrap();
+        assert_eq!(back.said, Answer::NotSet { why: NotSet::NoSuchValue });
     }
 
     #[test]

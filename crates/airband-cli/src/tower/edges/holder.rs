@@ -21,13 +21,17 @@ pub(in crate::tower) fn socket(id: &str) -> std::path::PathBuf {
 /// Say one line to a held agent's holder and read the line it answers. Fails when there is none listening: it
 /// has ended, or was never started.
 pub(in crate::tower) async fn say(id: &str, line: &[u8]) -> Result<String, String> {
+    say_waiting(id, line, Duration::from_secs(5)).await
+}
+/// The same, waiting as long as `wait` for the answer.
+async fn say_waiting(id: &str, line: &[u8], wait: Duration) -> Result<String, String> {
     use tokio::io::AsyncBufReadExt;
     let mut to = tokio::io::BufReader::new(connect(id).await?);
     to.get_mut().write_all(line).await.map_err(|e| e.to_string())?;
     // the end of what is said, for a holder from before one line was all it read
     to.get_mut().shutdown().await.map_err(|e| e.to_string())?;
     let mut answer = String::new();
-    tokio::time::timeout(Duration::from_secs(5), to.read_line(&mut answer)).await.map_err(|_| "its holder did not answer".to_string())?.map_err(|e| e.to_string())?;
+    tokio::time::timeout(wait, to.read_line(&mut answer)).await.map_err(|_| "its holder did not answer".to_string())?.map_err(|e| e.to_string())?;
     Ok(answer)
 }
 #[cfg(unix)]
@@ -121,7 +125,47 @@ pub(in crate::tower) fn taken(answer: &str) -> Result<(), String> {
         Ok(Answer::Taken) => Ok(()),
         Ok(Answer::Refused { why }) => Err(why),
         Ok(Answer::OtherVersion { speaks, older }) => Err(Answer::why_other_version(speaks, older)),
+        Ok(Answer::NotSet { why }) => Err(format!("its holder did not change a setting ({why:?})")),
         Err(e) => Err(format!("its holder's answer does not read: {e}")),
+    }
+}
+
+/// A held agent's settings as its holder last heard them from its program. A holder from before settings
+/// could be changed says it does not read the question: [`Unanswered::OtherVersion`].
+pub(in crate::tower) async fn settings(id: &str) -> Result<Vec<crate::hold::HeldSetting>, Unanswered> {
+    let answer = say(id, format!("{}\n", crate::hold::status_line_with_settings()).as_bytes()).await.map_err(Unanswered::NotThere)?;
+    match state(&answer)? {
+        crate::hold::State::Ready { settings, .. } => Ok(settings),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// How a change of a held agent's setting went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::tower) enum SetAnswer {
+    Taken,
+    NotSet(crate::hold::NotSet),
+    /// Its holder is from before settings could be changed.
+    TooOld,
+    /// Its holder could not be reached, or said something that does not read: why, for the log.
+    Unanswered(String),
+}
+
+/// Change one of a held agent's settings, waiting for its program's answer.
+pub(in crate::tower) async fn set(id: &str, setting: &str, value: &str) -> SetAnswer {
+    use crate::hold::{Answer, Line};
+    let line = crate::hold::Tell::Set { setting: setting.to_string(), value: value.to_string() }.line();
+    let answer = match say_waiting(id, format!("{line}\n").as_bytes(), crate::hold::SET_WAIT + Duration::from_secs(2)).await {
+        Ok(answer) => answer,
+        Err(why) => return SetAnswer::Unanswered(why),
+    };
+    match serde_json::from_str::<Line<Answer>>(answer.trim()).map(|l| l.said) {
+        Ok(Answer::Taken) => SetAnswer::Taken,
+        Ok(Answer::NotSet { why }) => SetAnswer::NotSet(why),
+        Ok(Answer::OtherVersion { .. }) => SetAnswer::TooOld,
+        // a holder from before versions said 2 does not read: it refuses a line it cannot read
+        Ok(Answer::Refused { why }) => SetAnswer::Unanswered(why),
+        Err(e) => SetAnswer::Unanswered(format!("its holder's answer does not read: {e}")),
     }
 }
 
@@ -142,14 +186,14 @@ mod tests {
         use airband_core::schema::Older;
         // a holder the tower before this one started says no version: its answers are read as 1
         assert!(taken(r#"{"answer":"taken"}"#).is_ok());
-        assert_eq!(state(r#"{"state":"ready","offers":{}}"#), Ok(State::Ready { session: None, offers: Default::default() }));
+        assert_eq!(state(r#"{"state":"ready","offers":{}}"#), Ok(State::Ready { session: None, offers: Default::default(), settings: Vec::new() }));
         assert_eq!(state(r#"{"state":"starting"}"#), Ok(State::Starting));
         // one of this build says its version
         assert_eq!(state(r#"{"schema":"airband.hold/1","state":"starting"}"#), Ok(State::Starting));
         // a newer holder's answer, or one saying this tower's line was in a version it does not read, is not taken
-        assert!(taken(r#"{"schema":"airband.hold/2","answer":"taken"}"#).is_err());
+        assert!(taken(r#"{"schema":"airband.hold/3","answer":"taken"}"#).is_err());
         // which side is older, typed: a holder newer than this tower, or one that says this tower is the older
-        assert_eq!(state(r#"{"schema":"airband.hold/2","state":"starting"}"#), Err(Unanswered::OtherVersion(Older::Asker)));
+        assert_eq!(state(r#"{"schema":"airband.hold/3","state":"starting"}"#), Err(Unanswered::OtherVersion(Older::Asker)));
         let other = r#"{"schema":"airband.hold/1","answer":"other-version","speaks":{"oldest":2,"newest":3},"older":"asker"}"#;
         assert!(taken(other).is_err());
         assert_eq!(state(other), Err(Unanswered::OtherVersion(Older::Asker)));

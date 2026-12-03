@@ -28,7 +28,7 @@
 //! listens on a socket file only this user can open on unix, and on a named pipe only this account can open on
 //! Windows.
 mod holder;
-pub(crate) use holder::{Held, Msg, run};
+pub(crate) use holder::{Held, Msg, SET_WAIT, run};
 
 /// What the tower says to a holder.
 pub(crate) enum Tell {
@@ -38,10 +38,15 @@ pub(crate) enum Tell {
     Stop,
     /// Finish: the program's input is closed, and it ends.
     End,
+    /// Change one of the agent's settings, by its id, to this value. New in `airband.hold/2`.
+    Set { setting: String, value: String },
 }
 
 /// The versions of the hold protocol this build reads, and the one it writes.
-pub(crate) const HOLD: Speaks = Speaks { name: "airband.hold", oldest: 1, newest: 1 };
+pub(crate) const HOLD: Speaks = Speaks { name: "airband.hold", oldest: 1, newest: 2 };
+/// The version that added changing a setting ([`Tell::Set`], [`Answer::NotSet`]). Every other line is written
+/// in version 1, which has it, so a holder of a build before 2 still takes it.
+const SET: u32 = 2;
 use airband_core::schema::{Older, Range, Said, Speaks};
 
 /// One line of the hold protocol as it is written: what it says, with the version it says it in.
@@ -56,7 +61,11 @@ pub(crate) struct Line<T> {
 impl<T: serde::Serialize> Line<T> {
     /// `said`, in the version this build writes, as one line of JSON.
     pub(crate) fn written(said: T) -> String {
-        serde_json::to_string(&Line { schema: Some(HOLD.schema()), said }).expect("a line of the hold protocol writes as JSON")
+        Line::written_in(1, said)
+    }
+    /// `said`, in version `version`, as one line of JSON.
+    pub(crate) fn written_in(version: u32, said: T) -> String {
+        serde_json::to_string(&Line { schema: Some(HOLD.at(version)), said }).expect("a line of the hold protocol writes as JSON")
     }
 }
 /// The version a line says it is in, read alone: before the rest of it, which another version may shape
@@ -84,6 +93,8 @@ enum ToHolder {
     End,
     /// Where it has got to: answered with a [`State`].
     Status,
+    /// New in 2.
+    Set { setting: String, value: String },
 }
 
 impl Tell {
@@ -92,6 +103,7 @@ impl Tell {
             Tell::Say(text, receipt) => ToHolder::Say { text: text.clone(), receipt: receipt.clone() },
             Tell::Stop => ToHolder::Stop,
             Tell::End => ToHolder::End,
+            Tell::Set { setting, value } => return Line::written_in(SET, ToHolder::Set { setting: setting.clone(), value: value.clone() }),
         };
         Line::written(line)
     }
@@ -106,6 +118,22 @@ pub(crate) enum Answer {
     /// What it was told is in a version of the protocol it does not read: the versions it reads, and which side
     /// is to be updated. Nothing was done.
     OtherVersion { speaks: Range, older: Older },
+    /// A setting was not changed, and why. New in 2: only ever the answer to [`Tell::Set`].
+    NotSet { why: NotSet },
+}
+
+/// Why a setting was not changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum NotSet {
+    /// The agent has no such setting.
+    NoSuchSetting,
+    /// The setting has no such value.
+    NoSuchValue,
+    /// The agent's tool would not take it: its own words go to the log alone.
+    ToolRefused,
+    /// Not now: it is still starting, or it did not answer in time.
+    NotNow,
 }
 
 impl Answer {
@@ -130,6 +158,11 @@ impl Answer {
 pub(crate) fn status_line() -> String {
     Line::written(ToHolder::Status)
 }
+/// The same, in version 2: a holder that reads it answers in 2, and says its settings; one before 2 says it
+/// does not read it.
+pub(crate) fn status_line_with_settings() -> String {
+    Line::written_in(SET, ToHolder::Status)
+}
 
 /// Where a holder has got to with its program.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -144,12 +177,27 @@ pub(crate) enum State {
         session: Option<String>,
         #[serde(default)]
         offers: airband_core::tools::Offers,
+        /// Its settings as it last said them, by id. Read by a tower of 2; one of 1 passes over it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        settings: Vec<HeldSetting>,
     },
     /// It did not start, and never will: why, in the program's own words where it had any.
     Failed { why: String },
     /// It did not start because the agent has no such setting as he asked for: airband's own refusal, which
     /// he is told.
     NoSuch(NoSuch),
+}
+
+/// One of a held agent's settings, as its tool says it: its id (the protocol's word for its kind, for an agent
+/// that speaks the Agent Client Protocol; its row's id, for one driven by lines), its value now when said, and
+/// the values it lists, when it lists them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct HeldSetting {
+    pub(crate) id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) now: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) choices: Vec<airband_core::tools::Choice>,
 }
 
 /// Which of an agent's settings he asked for.
