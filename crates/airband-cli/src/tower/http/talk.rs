@@ -3,8 +3,8 @@
 use super::*;
 
 /// The next transmission for this radio ([`calls::next_line`]): none (`null`) when nothing came.
-pub(super) async fn next(State(app): State<Arc<App>>, RadioId(radio): RadioId, Ask(q): Ask<at::Next>) -> Answer<at::Next> {
-    Ok(Json(calls::next_line(&app, &radio, q).await))
+pub(super) async fn next(State(app): State<Arc<App>>, RadioId(radio): RadioId, Speaking(version): Speaking, Ask(q): Ask<at::Next>) -> Answer<at::Next> {
+    Ok(Json(calls::next_line(&app, &radio, q).await.in_version(version)))
 }
 
 /// A radio was handed something to read out and no sound came of it ([`calls::not_heard`]).
@@ -33,9 +33,9 @@ pub(super) async fn ready(State(app): State<Arc<App>>, RadioId(radio): RadioId) 
 }
 
 /// Something he said ([`route::take`]): answered at once, with what comes of it told in the feed.
-pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): RadioId, headers: HeaderMap, Sent(u): Sent<at::Utterance>) -> Answer<at::Utterance> {
+pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): RadioId, Speaking(version): Speaking, headers: HeaderMap, Sent(u): Sent<at::Utterance>) -> Answer<at::Utterance> {
     // how it came: through the relay, straight over his own network, kept by the relay while the tower was
     // away, or from this computer
     let via = headers.get(VIA_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("this computer").to_string();
-    route::take(&app, radio, via, u).await.map(Json).map_err(No)
+    route::take(&app, radio, via, u).await.map(|outcome| Json(outcome.in_version(version))).map_err(No)
 }

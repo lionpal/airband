@@ -929,9 +929,9 @@ fn a_refusal_without_words_and_one_for_another_version_are_each_told_as_what_the
     // a no with no reason is a no, said by its kind, never something that goes when it can
     let gone = radio_at(tower_saying(404, r#"{"refusal":"gone"}"#));
     assert_eq!(gone.recent().err(), Some(RadioError::from(crate::link::LinkError::Refused(airband_core::radio::wire::Refusal::Gone))));
-    // a computer that speaks another version: he is asked to update
-    let other = radio_at(tower_saying(426, r#"{"refusal":"other_version","speaks":"airband.radio/9"}"#));
-    assert_eq!(other.recent().err(), Some(RadioError::from(crate::link::LinkError::Refused(airband_core::radio::wire::Refusal::OtherVersion { speaks: "airband.radio/9".into() }))));
+    // a computer older than any version this phone reads: he is asked to update airband on it
+    let other = radio_at(tower_saying(426, r#"{"refusal":"other_version","speaks":"airband.radio/7"}"#));
+    assert_eq!(other.recent().err(), Some(RadioError::from(crate::link::LinkError::NoCommonVersion(Some(airband_core::schema::Older::Answerer)))));
     // a 4xx that carries no refusal is a no, not an answer and not trouble that passes
     let bare = radio_at(tower_saying(400, "{}"));
     assert_eq!(bare.recent().err(), Some(RadioError::from(crate::link::LinkError::Trouble(400))));
@@ -1082,8 +1082,8 @@ fn two_computers_with_one_name_are_two_lines_on_the_connection_page() {
 
 #[test]
 fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
-    let read = station("mini", tower_answering(r#"{"schema":"","accounts":[{"id":"1","harness":"h","label":"me@example.com","limits":[{"name":"week","used":0.5}]}]}"#), &[], vec![]);
-    let unread = station("laptop", tower_answering(r#"{"schema":"","accounts":[{"id":"7","harness":"h","label":"me@example.com","problem":"Could not read it."}]}"#), &[], vec![]);
+    let read = station("mini", tower_answering(r#"{"schema":"airband.radio/9","accounts":[{"id":"1","harness":"h","label":"me@example.com","limits":[{"name":"week","used":0.5}]}]}"#), &[], vec![]);
+    let unread = station("laptop", tower_answering(r#"{"schema":"airband.radio/9","accounts":[{"id":"7","harness":"h","label":"me@example.com","problem":"Could not read it."}]}"#), &[], vec![]);
     let desk = desk_of(State { computers: vec![read, unread], ..State::default() });
     let all = desk.accounts(false);
     let laptop = &all[1].accounts[0];

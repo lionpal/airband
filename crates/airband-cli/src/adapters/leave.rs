@@ -1,7 +1,7 @@
 //! A request for leave as he is asked it, whatever tool it came from and whatever way it came: a hook, a
 //! tool's own server, or an agent held through the Agent Client Protocol. One rule for what he reads, and the
 //! one set of length rules for every tool.
-use airband_core::agent::{Agent, PermissionAsk, SCHEMA};
+use airband_core::agent::{Agent, PermissionAsk};
 use serde_json::Value;
 
 /// What a call asks leave to do, as he reads it: the thing itself (the command, the file, the address), whole.
@@ -49,7 +49,7 @@ pub(crate) fn ask(agent: Agent, tool: &str, what: String, input: &Value, elsewhe
         _ => whole,
     };
     // none of these tools says how long it waits on a request: it waits as long as he takes
-    Some(PermissionAsk { schema: SCHEMA.into(), agent, what, detail: format!("{tool}\n{detail}"), question, until: None, settled_in: None })
+    Some(PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what, detail: format!("{tool}\n{detail}"), question, until: None, settled_in: None })
 }
 
 #[cfg(test)]

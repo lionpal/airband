@@ -1,4 +1,5 @@
 use super::*;
+use serde::de::DeserializeOwned;
 
 /// What a tower's query reader does with an address: axum's `Query` is `serde_urlencoded`.
 fn read_query<Q: DeserializeOwned>(q: &str) -> Q {
@@ -28,7 +29,7 @@ fn every_endpoints_query_reads_back_and_every_one_is_listed() {
     let n = every!(
         Next, Heard, Unheard, Presence, Ready, Utterance, Feed, Picture, ReadsOffered, Reads, Message, Attachment, Accounts,
         UseAccount, Team, RenameTeam, Folders, Recent, Project, TakeOver, Stop, Unsend, Dismiss, Taken, End, Push, Tools, Brief,
-        Commands, Events, Permission, PermissionAnswer, PermissionWithdraw, ForPhone,
+        Commands, ForPhone,
     );
     assert_eq!(n, at::ALL.len(), "an endpoint is missing from this test");
 }
@@ -37,7 +38,7 @@ fn every_endpoints_query_reads_back_and_every_one_is_listed() {
 fn no_two_routes_share_a_method_and_path_and_radio_routes_are_under_the_radio_path() {
     for (i, (name, m, p)) in at::ALL.iter().enumerate() {
         assert!(!at::ALL[..i].iter().any(|(_, m2, p2)| m2 == m && p2 == p), "{name} repeats a route");
-        assert!(p.starts_with(crate::radio::PATH) || p.starts_with("/v1/agent/"), "{name} is outside the known paths");
+        assert!(p.starts_with(crate::radio::PATH), "{name} is outside the radio's path");
     }
 }
 
@@ -60,7 +61,7 @@ fn an_address_puts_the_id_in_its_place_and_the_query_after() {
 
 #[test]
 fn a_refusal_says_what_it_is_and_one_this_build_does_not_have_is_not_read() {
-    for r in [Refusal::told("no"), Refusal::BadAsk { reason: "x".into() }, Refusal::OtherVersion { speaks: "airband.radio/9".into() }, Refusal::NotNow { reason: "later".into() }, Refusal::TooBig, Refusal::Gone, Refusal::NotAllowed, Refusal::NotPaired] {
+    for r in [Refusal::told("no"), Refusal::BadAsk { reason: "x".into() }, Refusal::other_version("airband.radio/7"), Refusal::NotNow { reason: "later".into() }, Refusal::TooBig, Refusal::Gone, Refusal::NotAllowed, Refusal::NotPaired] {
         assert_eq!(round(&r), r);
         // a no is a 4xx; "not now" is the one refusal that is not a no
         assert!((400..500).contains(&r.status()) || matches!(r, Refusal::NotNow { .. }) && r.status() == 503);
@@ -84,7 +85,45 @@ fn answers_round_trip() {
 fn the_protocol_page_lists_every_route_and_the_version() {
     let page = include_str!("../../../../../docs/protocols.md");
     assert!(page.contains(crate::radio::SCHEMA), "docs/protocols.md does not name {}", crate::radio::SCHEMA);
-    for (name, m, p) in at::ALL {
+    for (name, m, p) in at::ALL.iter().chain(crate::agent::at::ALL) {
         assert!(page.contains(&format!("{} {p}", m.as_str())), "docs/protocols.md does not list {name}: {} {p}", m.as_str());
     }
+}
+
+#[test]
+fn a_refusal_for_another_version_says_what_this_tower_reads_and_an_old_radio_still_reads_it() {
+    use crate::schema::Older;
+    let ours = crate::radio::SPEAKS;
+    let no = Refusal::other_version("airband.radio/99");
+    assert_eq!(no, Refusal::OtherVersion { speaks: ours.schema(), reads: Some(ours.range()), older: Some(Older::Answerer) });
+    assert_eq!(Refusal::other_version(""), Refusal::OtherVersion { speaks: ours.schema(), reads: Some(ours.range()), older: Some(Older::Asker) });
+    // a radio of version 8 reads the same refusal by its one field, and what it does not know is passed over
+    #[derive(Deserialize)]
+    #[serde(tag = "refusal", rename_all = "snake_case")]
+    enum Eight {
+        OtherVersion { speaks: String },
+    }
+    let Eight::OtherVersion { speaks } = serde_json::from_value(serde_json::to_value(&no).unwrap()).unwrap();
+    assert_eq!(speaks, ours.schema());
+    // and this build reads a tower of version 8's, which says only the version it speaks
+    let eight: Refusal = serde_json::from_str(r#"{"refusal":"other_version","speaks":"airband.radio/8"}"#).unwrap();
+    assert_eq!(eight, Refusal::OtherVersion { speaks: "airband.radio/8".into(), reads: None, older: None });
+    }
+
+#[test]
+fn a_radio_speaks_the_newest_version_both_read_or_says_which_side_to_update() {
+    use crate::schema::{Older, Range};
+    let ours = crate::radio::SPEAKS;
+    let range = |oldest, newest| Some(Range { oldest, newest });
+    // a tower that reads only 8, as one older than 9 says it
+    assert_eq!(OtherVersion::agree(ours.newest, "airband.radio/8", None, None), OtherVersion::Speak(8));
+    // a newer one that still reads this radio's newest
+    assert_eq!(OtherVersion::agree(ours.oldest, "airband.radio/12", range(9, 12), None), OtherVersion::Speak(ours.newest));
+    // nothing in common: the side to update, from the versions themselves
+    assert_eq!(OtherVersion::agree(ours.newest, "airband.radio/7", None, None), OtherVersion::Update(Some(Older::Answerer)));
+    assert_eq!(OtherVersion::agree(ours.newest, "airband.radio/20", range(15, 20), Some(Older::Asker)), OtherVersion::Update(Some(Older::Asker)));
+    // the version it was asked in is one it says it reads: which side is older is not known
+    assert_eq!(OtherVersion::agree(ours.newest, &ours.schema(), None, None), OtherVersion::Update(None));
+    assert_eq!(OtherVersion::agree(ours.newest, "something else", None, Some(Older::Answerer)), OtherVersion::Update(Some(Older::Answerer)));
+    assert_eq!(OtherVersion::agree(ours.newest, "something else", None, None), OtherVersion::Update(None));
 }

@@ -109,7 +109,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
                 m
             })
             .collect();
-        return Feed { schema: airband_core::radio::SCHEMA.into(), rev: upto, messages, roster: inner.roster_entries(&carried), roster_rev: inner.roster_rev(&carried), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq, open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), answers: inner.settled_for(radio, since) };
+        return Feed { schema: airband_core::schema::Schema::newest(), rev: upto, messages, roster: inner.roster_entries(&carried), roster_rev: inner.roster_rev(&carried), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq, open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), answers: inner.settled_for(radio, since) };
     }
 }
 

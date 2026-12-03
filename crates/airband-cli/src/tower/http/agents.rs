@@ -49,17 +49,17 @@ pub(super) async fn unsend(State(app): State<Arc<App>>, Sent(to): Sent<at::Unsen
     done()
 }
 
-pub(super) async fn permission_ask(State(app): State<Arc<App>>, Sent(ask): Sent<at::Permission>) -> Answer<at::Permission> {
+pub(super) async fn permission_ask(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Permission>) -> Answer<agent::at::Permission> {
     Ok(Json(permit::ask(&app, ask)))
 }
 
 /// His answer to a request, waiting up to `wait` seconds for it. A value that is not a number is refused,
 /// never read as none.
-pub(super) async fn permission_state(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(wire::WaitQuery { wait }): Ask<at::PermissionAnswer>) -> Answer<at::PermissionAnswer> {
+pub(super) async fn permission_state(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(agent::WaitQuery { wait }): Ask<agent::at::PermissionAnswer>) -> Answer<agent::at::PermissionAnswer> {
     Ok(Json(permit::state(&app, &id, wait).await))
 }
 
-pub(super) async fn permission_withdraw(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(wire::WithdrawQuery { why }): Ask<at::PermissionWithdraw>) -> Answer<at::PermissionWithdraw> {
+pub(super) async fn permission_withdraw(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(agent::WithdrawQuery { why }): Ask<agent::at::PermissionWithdraw>) -> Answer<agent::at::PermissionWithdraw> {
     permit::withdraw(&app, &id, why);
     done()
 }

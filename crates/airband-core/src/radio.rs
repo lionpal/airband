@@ -25,9 +25,11 @@ use serde::{Deserialize, Serialize};
 
 mod asks;
 mod feed;
+mod versions;
 pub mod wire;
 pub use asks::*;
 pub use feed::*;
+pub use versions::InVersion;
 
 /// The versions of this protocol this build reads and answers in. A tower answers a radio in the version the
 /// radio said; a radio speaks the newest version its tower reads (docs/protocols.md, "Compatibility").

@@ -1,7 +1,7 @@
 //! `airband report`: the adapter for everything that has no adapter of its own. Any script can put an agent on
 //! the radio with it.
 use super::{Posted, post};
-use airband_core::agent::{AgentEvent, Deliver, Event, SCHEMA};
+use airband_core::agent::{AgentEvent, Deliver, Event};
 use std::io::Read;
 
 /// `airband report`: the adapter for everything else. Any script can put an agent on the radio:
@@ -80,7 +80,7 @@ pub(crate) fn run(args: &[String]) -> Result<Answer, String> {
             return Err("say what it wants to do: permission \"run the production migration\"".into());
         }
         let until = within.map(|s| airband_core::clock::now_secs() + s);
-        let ask = airband_core::agent::PermissionAsk { schema: SCHEMA.into(), agent, what, detail: String::new(), question: None, until, settled_in: None };
+        let ask = airband_core::agent::PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what, detail: String::new(), question: None, until, settled_in: None };
         return Ok(match super::ask_him(&ask) {
             Some((true, _)) => Answer::Allowed,
             Some((false, reason)) => Answer::Refused(reason),
@@ -91,7 +91,7 @@ pub(crate) fn run(args: &[String]) -> Result<Answer, String> {
         Some("checkin") => Event::Checkin,
         Some("working") => Event::Working,
         Some("said") => Event::Said { text: body()?, kind: None, turn: None },
-        Some("asked") => Event::Said { text: body()?, kind: Some(airband_core::radio::Kind::NeedsYou), turn: None },
+        Some("asked") => Event::Said { text: body()?, kind: Some(airband_core::agent::Kind::NeedsYou), turn: None },
         Some("notice") => Event::Notice { text: body()?, leave: false },
         // a picture goes with the next thing the agent says: `show` for one he should see, `picture` for one it only looked at
         Some(word @ ("picture" | "show")) => Event::Picture { path: std::path::absolute(rest.get(1).ok_or("give the picture's file")?).map_err(|e| e.to_string())?.display().to_string(), shown: word == "show" },

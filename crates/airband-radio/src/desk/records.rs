@@ -204,9 +204,43 @@ pub struct DeskView {
     pub tools: Vec<CodingTool>,
     /// What to say when a computer cannot be reached: which ones, when he has several.
     pub cannot_reach: String,
+    /// The computers that will not talk to this phone until one of the two is updated, and which one:
+    /// `cannot_reach` says the same in words.
+    pub update: Vec<DeskUpdate>,
     /// He is looking at an agent his words cannot reach: said where he types, before he does. What he sends it
     /// anyway is kept in the chat as not delivered.
     pub no_way_in: Option<DeskNoWayIn>,
+}
+/// A computer that reads no version of airband's radio protocol that this phone reads.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskUpdate {
+    /// The computer, by its [`DeskComputer::id`].
+    pub computer: String,
+    pub update: Update,
+}
+/// Which is to be updated so a computer and this phone can talk again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Update {
+    /// This app: the computer runs a newer airband.
+    App,
+    /// airband on the computer: it is older than this app.
+    Computer,
+}
+impl Update {
+    /// From which side of the conversation is older: this phone asks, the computer answers.
+    pub(crate) fn of(older: airband_core::schema::Older) -> Update {
+        match older {
+            airband_core::schema::Older::Asker => Update::App,
+            airband_core::schema::Older::Answerer => Update::Computer,
+        }
+    }
+    /// What he is told, with the computer's name.
+    pub(crate) fn said(self, computer: &str) -> String {
+        match self {
+            Update::App => format!("Update the app to reach {computer}."),
+            Update::Computer => format!("Update airband on {computer}."),
+        }
+    }
 }
 /// An agent his words cannot reach, as the place he types says so.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

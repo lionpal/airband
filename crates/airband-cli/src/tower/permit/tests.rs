@@ -7,7 +7,7 @@ async fn a_phone_that_can_be_woken_is_someone_to_ask_with_no_radio_there() {
     let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-wake", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
-    let ask = || PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None };
+    let ask = || PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None };
     super::super::logged::take();
     assert_eq!(super::ask(&app, ask()).state, agent::Leave::Nobody, "nobody there and nothing to wake");
     // and the log says so, by the agent and why: the keyboard asks, and it is never silent
@@ -32,7 +32,7 @@ async fn a_phone_that_can_be_woken_is_someone_to_ask_with_no_radio_there() {
     // settled at the tool's own keyboard: the card says so at once, and an answer to it now does nothing
     let again = super::ask(&app, ask());
     let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(again.id.as_str())).map(|e| e.id.clone()).unwrap();
-    super::withdraw(&app, &again.id, airband_core::radio::wire::Withdrawn::SettledThere);
+    super::withdraw(&app, &again.id, airband_core::agent::LeaveWithdrawn::SettledThere);
     let line = app.read().log.iter().find(|e| e.id == card).cloned().unwrap();
     assert_eq!((line.short.as_deref(), line.options.is_empty()), (Some("Wants to run `ls`. Settled at the keyboard."), true));
     assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request for leave is taken back: it was settled at the keyboard")));
@@ -55,7 +55,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-line-id", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
-    let ask = || PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None };
+    let ask = || PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None };
     let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let his = || app.read().log.iter().filter(|e| e.his).map(|e| (e.id.clone(), e.full.clone())).collect::<Vec<_>>();
     let card = card_of(&super::ask(&app, ask()).id);
@@ -80,7 +80,7 @@ async fn a_request_waits_no_longer_than_its_tool_gives_it() {
     let app = super::super::http::tests::app_with("permit-until", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
     let now = airband_core::clock::now_secs();
-    let ask = |until: Option<u64>| PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make release`".into(), detail: String::new(), question: None, until, settled_in: None };
+    let ask = |until: Option<u64>| PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make release`".into(), detail: String::new(), question: None, until, settled_in: None };
     assert_eq!(super::ask(&app, ask(None)).wait_seconds, 30, "a tool that gives no time: his setting");
     let asked = super::ask(&app, ask(Some(now + 10)));
     assert!((9..=10).contains(&asked.wait_seconds), "{}", asked.wait_seconds);
@@ -92,7 +92,7 @@ async fn a_request_waits_no_longer_than_its_tool_gives_it() {
     // its time ran out: the harness says so, and the card says how it ended
     let brief = super::ask(&app, ask(Some(now + 10)));
     let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(brief.id.as_str())).map(|e| e.id.clone()).unwrap();
-    super::withdraw(&app, &brief.id, airband_core::radio::wire::Withdrawn::RanOut);
+    super::withdraw(&app, &brief.id, airband_core::agent::LeaveWithdrawn::RanOut);
     let line = app.read().log.iter().find(|e| e.id == card).cloned().unwrap();
     assert_eq!((line.short.as_deref(), line.options.is_empty()), (Some("Wants to run `make release`. Its time ran out."), true));
     assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request for leave is taken back: the time its tool gave it ran out")));
@@ -114,10 +114,10 @@ async fn a_request_its_tool_refused_itself_is_over_as_that() {
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-stopped", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 180 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
-    let asked = super::ask(&app, PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in: None });
+    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in: None });
     let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
     super::super::logged::take();
-    super::withdraw(&app, &asked.id, airband_core::radio::wire::Withdrawn::RefusedByTool);
+    super::withdraw(&app, &asked.id, airband_core::agent::LeaveWithdrawn::RefusedByTool);
     let line = app.read().log.iter().find(|e| e.id == card).cloned().unwrap();
     assert_eq!((line.short.as_deref(), line.options.is_empty()), (Some("Wants to run `rm -rf build`. Its tool refused it."), true));
     assert_eq!(line.leave.as_ref().and_then(|r| r.ended), Some(RequestEnded::RefusedByTool));
@@ -144,7 +144,7 @@ async fn a_request_settled_at_its_tool_is_seen_there_whatever_became_of_the_hook
     let asking = |record: &std::path::Path| {
         let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "claude-code") };
         let settled_in = Some(airband_core::agent::CallRecord { record: record.display().to_string(), tool: "Bash".into(), input: input.clone() });
-        super::ask(&app, PermissionAsk { schema: agent::SCHEMA.into(), agent, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in })
+        super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in })
     };
     let line_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let short = |line: &str| app.read().log.iter().find(|e| e.id == line).and_then(|e| e.short.clone()).unwrap_or_default();
@@ -171,7 +171,7 @@ async fn a_request_settled_at_its_tool_is_seen_there_whatever_became_of_the_hook
     std::fs::write(&second, used("t2")).unwrap();
     let asked = asking(&second);
     let line = line_of(&asked.id);
-    super::withdraw(&app, &asked.id, airband_core::radio::wire::Withdrawn::Unanswered);
+    super::withdraw(&app, &asked.id, airband_core::agent::LeaveWithdrawn::Unanswered);
     assert_eq!(short(&line), "Wants to run `rm -rf build`. It's asking at the keyboard now.");
     std::fs::write(&second, used("t2") + &blocked("t2")).unwrap();
     assert!(becomes(&line, "Wants to run `rm -rf build`. Its tool refused it."), "{}", short(&line));
@@ -187,10 +187,10 @@ async fn a_request_whose_tool_could_no_longer_be_heard_says_so() {
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-lost", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 180 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
-    let asked = super::ask(&app, PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None });
+    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None });
     let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
     super::super::logged::take();
-    super::withdraw(&app, &asked.id, airband_core::radio::wire::Withdrawn::ToolLost);
+    super::withdraw(&app, &asked.id, airband_core::agent::LeaveWithdrawn::ToolLost);
     let line = app.read().log.iter().find(|e| e.id == card).cloned().unwrap();
     assert_eq!((line.short.as_deref(), line.options.is_empty()), (Some("Wants to run `make`. Lost touch with its tool."), true));
     assert_eq!(line.leave.as_ref().and_then(|r| r.ended), Some(RequestEnded::ToolLost));
@@ -208,7 +208,7 @@ async fn a_nudge_and_its_request_make_one_card_in_whichever_order_they_come() {
     let app = super::super::http::tests::app_with("permit-nudge", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
     let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") };
-    let ask = |question: Option<airband_core::agent::Asked>| PermissionAsk { schema: agent::SCHEMA.into(), agent: agent.clone(), what: "run `ls`".into(), detail: String::new(), question, until: None, settled_in: None };
+    let ask = |question: Option<airband_core::agent::Asked>| PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: agent.clone(), what: "run `ls`".into(), detail: String::new(), question, until: None, settled_in: None };
     let nudge = || -> airband_core::agent::AgentEvent {
         serde_json::from_value(serde_json::json!({ "schema": agent::SCHEMA, "agent": agent, "event": { "type": "notice", "text": "Claude needs your permission", "leave": true } })).unwrap()
     };
@@ -223,7 +223,7 @@ async fn a_nudge_and_its_request_make_one_card_in_whichever_order_they_come() {
     assert_eq!(after, [(before[0].0.clone(), true)], "one line, and it is the card");
     assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request takes the place of its tool's nudge that it asks at the keyboard")));
     assert!(app.read().pushed.contains(&after[0].0), "the card is sent as a notification of its own");
-    super::withdraw(&app, &asked.id, airband_core::radio::wire::Withdrawn::SettledThere);
+    super::withdraw(&app, &asked.id, airband_core::agent::LeaveWithdrawn::SettledThere);
     // a question of the agent's waiting: a nudge about leave is still shown
     super::ask(&app, ask(Some(airband_core::agent::Asked { text: "Which one?".into(), choices: Vec::new() })));
     let lines = app.read().log.len();

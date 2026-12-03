@@ -200,7 +200,7 @@ impl DemoTower {
         let (chat, _) = self.moved.wait_timeout_while(chat, ask.wait_for(), nothing_new).unwrap();
         let messages = chat.lines.iter().filter(|m| ask.since.map_or(m.seq > ask.after, |since| m.rev > since)).cloned().collect();
         Feed {
-            schema: airband_core::radio::SCHEMA.into(),
+            schema: airband_core::schema::Schema::newest(),
             rev: chat.rev,
             roster_rev: chat.rev,
             messages,
@@ -385,6 +385,10 @@ fn refused(refusal: &Refusal) -> (u16, Value) {
 
 impl Transport for DemoTower {
     fn exchange(&self, asked: Asked) -> Result<(u16, Value), LinkError> {
+        // it is a computer of this build's, and reads what a tower of this build reads
+        if !airband_core::radio::SPEAKS.reads(asked.speaks) {
+            return Ok(refused(&Refusal::other_version(&airband_core::radio::SPEAKS.at(asked.speaks))));
+        }
         let id = asked.id.unwrap_or_default();
         let answer = on::<at::Feed>(&asked, |ask, _| Ok(self.feed(&ask)))
             .or_else(|| on::<at::Utterance>(&asked, |_, u| Ok(self.utterance(&u))))

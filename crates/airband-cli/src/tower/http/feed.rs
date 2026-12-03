@@ -2,8 +2,8 @@
 use super::*;
 
 /// Chat mode: the log, each message cut to a line or two, as [`follow::page`] reads it for this radio.
-pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, Ask(q): Ask<at::Feed>) -> Answer<at::Feed> {
-    Ok(Json(follow::page(&app, &radio, q).await))
+pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, Speaking(version): Speaking, Ask(q): Ask<at::Feed>) -> Answer<at::Feed> {
+    Ok(Json(follow::page(&app, &radio, q).await.in_version(version)))
 }
 
 /// One message: its whole words, as read aloud (`form=spoken`, or `part=asked` for its line as a call reads it),

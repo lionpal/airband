@@ -2,13 +2,13 @@
 use super::*;
 
 /// The accounts the harnesses here can run under, and how full each is. `fresh=true` asks again now.
-pub(super) async fn accounts_list(State(app): State<Arc<App>>, Ask(q): Ask<at::Accounts>) -> Answer<at::Accounts> {
-    Ok(Json(accounts::list(&app, q.fresh).await))
+pub(super) async fn accounts_list(State(app): State<Arc<App>>, Speaking(version): Speaking, Ask(q): Ask<at::Accounts>) -> Answer<at::Accounts> {
+    Ok(Json(airband_core::radio::Accounts { schema: airband_core::schema::Schema::at(version).unwrap_or_default(), ..accounts::list(&app, q.fresh).await }))
 }
 
 /// Switch a harness's sessions to another account. Answers with the accounts as they now stand, or why not.
-pub(super) async fn accounts_use(State(app): State<Arc<App>>, Sent(to): Sent<at::UseAccount>) -> Answer<at::UseAccount> {
-    accounts::switch(&app, to).await.map(Json).map_err(no)
+pub(super) async fn accounts_use(State(app): State<Arc<App>>, Speaking(version): Speaking, Sent(to): Sent<at::UseAccount>) -> Answer<at::UseAccount> {
+    accounts::switch(&app, to).await.map(|a| Json(airband_core::radio::Accounts { schema: airband_core::schema::Schema::at(version).unwrap_or_default(), ..a })).map_err(no)
 }
 
 /// A radio says where it can be woken when it is not listening (its address at a push service), or takes that back.

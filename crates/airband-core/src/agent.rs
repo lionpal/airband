@@ -1,17 +1,33 @@
 //! `airband.agent/1`: what an agent's harness tells the tower, and how the tower can speak back to it.
 //!
+//! Its own protocol, versioned apart from the radio's: nothing here is a radio type, so a change to what a
+//! radio is told ([`crate::radio::SPEAKS`]) never changes what an agent may say. What both carry is
+//! [`crate::wire`]'s, and versioned with both. Its routes are [`at`].
+//!
 //! One JSON document per event, `POST /v1/agent/events`. An adapter is whatever turns a harness's own
 //! notifications into these: `airband hook <tool>` does it for a coding tool with hooks; `airband report` does it from any
 //! script. The adapters are the tower's own binary, so this is read as written: a `type` or `kind` the tower
 //! does not have is refused, never skipped.
 use serde::{Deserialize, Serialize};
 
+/// The versions of this protocol this build reads.
+pub const SPEAKS: crate::schema::Speaks = crate::schema::Speaks { name: "airband.agent", oldest: 1, newest: 1 };
+/// What this build writes: [`SPEAKS`] at its newest.
 pub const SCHEMA: &str = "airband.agent/1";
+
+/// The agent protocol, for a [`crate::schema::Schema`] field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Protocol;
+impl crate::schema::Versioned for Protocol {
+    const SPEAKS: crate::schema::Speaks = SPEAKS;
+}
+
+pub use crate::wire::{Task, TaskStatus};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentEvent {
-    /// Always `airband.agent/1`.
-    pub schema: String,
+    /// The version it is in: one this build reads, or it is not read.
+    pub schema: crate::schema::Schema<Protocol>,
     /// Random, made when the event is: a report sent again after a timeout is the same report, and the tower
     /// takes it once.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -27,7 +43,7 @@ pub struct AgentEvent {
 impl AgentEvent {
     /// A new event of this agent's, with a fresh id.
     pub fn new(agent: Agent, event: Event) -> Self {
-        AgentEvent { schema: SCHEMA.into(), id: crate::encode::random_hex(12), agent, event, via: None }
+        AgentEvent { schema: crate::schema::Schema::newest(), id: crate::encode::random_hex(12), agent, event, via: None }
     }
     /// Reported this way.
     pub fn via(mut self, via: Via) -> Self {
@@ -122,8 +138,8 @@ impl std::fmt::Debug for Deliver {
 /// as a question with Allow and Deny, and never decides it itself.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermissionAsk {
-    /// Always `airband.agent/1`.
-    pub schema: String,
+    /// The version it is in: one this build reads, or it is not read.
+    pub schema: crate::schema::Schema<Protocol>,
     pub agent: Agent,
     /// What the agent wants to do, as words that finish "wants to …": "run `npm run deploy`". This is what he
     /// reads before he says yes, so it must say exactly what will happen, not a summary of it.
@@ -208,7 +224,7 @@ pub enum Event {
     Said {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<crate::radio::Kind>,
+        kind: Option<Kind>,
         /// The tool's own id for the turn this ends, when it has one. A tool that can be heard from two ways
         /// (its hooks and its server) says the same turn by both: the tower takes what a turn said once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -285,26 +301,81 @@ pub enum Event {
     Signoff,
 }
 
-/// Where one task on an agent's list stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskStatus {
-    Todo,
-    Active,
-    Done,
+/// How much what an agent said deserves his attention, as its harness knows it: the agent protocol's own values,
+/// spelled as they go on the wire. A value the radio protocol gains is not one an agent can say until this
+/// protocol has it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// It is stopped until he answers or acts.
+    NeedsYou,
+    /// It finished a piece of work, or found something he would want to know.
+    Report,
+    /// Chatter he would not miss.
+    Fyi,
+    /// It said what it would do next and stopped.
+    Stalled,
+    /// Nothing read it: shown as written.
+    Unjudged,
 }
 
-/// One task on an agent's list: its tool's id for it, what it is called, and where it stands.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Task {
-    pub id: String,
-    pub title: String,
-    pub status: TaskStatus,
+impl From<Kind> for crate::radio::Kind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::NeedsYou => crate::radio::Kind::NeedsYou,
+            Kind::Report => crate::radio::Kind::Report,
+            Kind::Fyi => crate::radio::Kind::Fyi,
+            Kind::Stalled => crate::radio::Kind::Stalled,
+            Kind::Unjudged => crate::radio::Kind::Unjudged,
+        }
+    }
 }
 
-impl std::fmt::Debug for Task {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Task").field("id", &self.id).field("title", &crate::redact::Withheld(&self.title)).field("status", &self.status).finish()
+/// `DELETE permission/{id}`: why the harness takes its request back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawQuery {
+    #[serde(default)]
+    pub why: LeaveWithdrawn,
+}
+
+/// Why a request for leave is taken back before he answered it from the phone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LeaveWithdrawn {
+    /// He did not answer in the time allowed: the tool asks at its own keyboard now.
+    #[default]
+    Unanswered,
+    /// The tool says the request is settled already: answered at its keyboard, or refused by the tool itself.
+    SettledThere,
+    /// The time the tool gave the request ran out (its [`PermissionAsk::until`]): the tool
+    /// settles it itself.
+    RanOut,
+    /// The tool settled it itself, by its own rules, with nobody's answer: refused it (Claude Code blocking a
+    /// request at the end of its countdown, rather than hold up a session it takes for unattended).
+    RefusedByTool,
+    /// The tool could no longer be heard (its connection ended) while the request was on his phone: whether it
+    /// still waits is not known, so it is put to him again once the tool can be heard.
+    ToolLost,
+}
+
+/// `GET permission/{id}`: how many seconds to wait for his answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitQuery {
+    #[serde(default)]
+    pub wait: u64,
+}
+
+/// The agent protocol's routes, one type each.
+pub mod at {
+    use super::*;
+    use crate::wire::{Done, Nothing};
+
+    crate::wire::endpoints! {
+        /// An agent's reporter: one event.
+        Events: Post "/v1/agent/events", Nothing, AgentEvent => Done;
+        Permission: Post "/v1/agent/permission", Nothing, PermissionAsk => PermissionState;
+        PermissionAnswer: Get "/v1/agent/permission/{id}", WaitQuery, Nothing => PermissionState;
+        PermissionWithdraw: Delete "/v1/agent/permission/{id}", WithdrawQuery, Nothing => Done;
     }
 }
 
@@ -383,6 +454,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_an_agent_may_say_is_the_agent_protocols_own_and_spelled_as_version_1_spells_it() {
+        // matched whole: a value added here does not build until it is spelled here, and the radio's own values
+        // are not this list
+        for kind in [Kind::NeedsYou, Kind::Report, Kind::Fyi, Kind::Stalled, Kind::Unjudged] {
+            let one = match kind {
+                Kind::NeedsYou => "needs-you",
+                Kind::Report => "report",
+                Kind::Fyi => "fyi",
+                Kind::Stalled => "stalled",
+                Kind::Unjudged => "unjudged",
+            };
+            assert_eq!(serde_json::to_value(kind).unwrap(), one);
+            // and each is the radio value of the same name
+            assert_eq!(serde_json::to_value(crate::radio::Kind::from(kind)).unwrap(), one);
+        }
+        // the agent protocol's routes are its own table, under its own path
+        assert!(at::ALL.iter().all(|(_, _, p)| p.starts_with("/v1/agent/")));
+        assert!(crate::radio::wire::at::ALL.iter().all(|(_, _, p)| p.starts_with(crate::radio::PATH)));
+    }
+
+    #[test]
     fn a_task_list_is_kept_by_each_change_and_a_change_to_a_task_it_does_not_have_changes_nothing() {
         let task = |id: &str, title: &str, status| Task { id: id.into(), title: title.into(), status };
         let mut list = Vec::new();
@@ -411,11 +503,14 @@ mod tests {
         let e: AgentEvent = serde_json::from_str(j).unwrap();
         assert_eq!(e.agent.deliver, Some(Deliver::Keys { terminal: "tmux".into(), pane: "%3".into() }));
         assert_eq!(e.agent.meta["model"], "gpt-5");
-        assert_eq!(e.event, Event::Said { text: "Done.".into(), kind: Some(crate::radio::Kind::Report), turn: None });
+        assert_eq!(e.event, Event::Said { text: "Done.".into(), kind: Some(Kind::Report), turn: None });
         for odd in [
             r#"{"schema":"airband.agent/1","agent":{"id":"a1","harness":"x","deliver":{"kind":"carrier-pigeon"}},"event":{"type":"checkin"}}"#,
             r#"{"schema":"airband.agent/1","agent":{"id":"a1","harness":"x"},"event":{"type":"molting"}}"#,
             r#"{"schema":"airband.agent/1","agent":{"id":"a1","harness":"x"},"event":{"type":"said","text":"Done.","kind":"celebration"}}"#,
+            // a version this build does not read is not read
+            r#"{"schema":"airband.agent/2","agent":{"id":"a1","harness":"x"},"event":{"type":"checkin"}}"#,
+            r#"{"schema":"airband.radio/9","agent":{"id":"a1","harness":"x"},"event":{"type":"checkin"}}"#,
         ] {
             assert!(serde_json::from_str::<AgentEvent>(odd).is_err(), "{odd}");
         }

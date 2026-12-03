@@ -81,7 +81,7 @@ impl Serve {
             Some(Ok(call)) => Some(call),
             // opened with this pairing's key, in a version this tower cannot read: answered so, not dropped
             Some(Err(unread)) => {
-                let no = Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() };
+                let no = Refusal::other_version("");
                 let sealed = self.keys.seal_answer_for_relay(&Answer { id: unread.id, status: no.status(), body: serde_json::to_value(&no).unwrap_or_default() });
                 return self.send_back(&request_id, kept, Some(sealed)).await;
             }

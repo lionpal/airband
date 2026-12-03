@@ -39,8 +39,8 @@ pub(in crate::tower) fn look_at_records(app: &Arc<App>) {
             continue;
         };
         let (why, ended) = match how {
-            Settled::There => (airband_core::radio::wire::Withdrawn::SettledThere, RequestEnded::SettledThere),
-            Settled::RefusedByTool => (airband_core::radio::wire::Withdrawn::RefusedByTool, RequestEnded::RefusedByTool),
+            Settled::There => (airband_core::agent::LeaveWithdrawn::SettledThere, RequestEnded::SettledThere),
+            Settled::RefusedByTool => (airband_core::agent::LeaveWithdrawn::RefusedByTool, RequestEnded::RefusedByTool),
         };
         match still_open(app, &id, &entry) {
             (true, _) => withdraw(app, &id, why),

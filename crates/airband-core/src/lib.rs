@@ -40,6 +40,7 @@ pub mod summary;
 pub mod template;
 pub mod token;
 pub mod tools;
+pub mod wire;
 
 /// How long a request that waits for something new is held open before it is answered with nothing, wherever
 /// one is: a tower's pull at the relay, a radio's wait at its tower. One number, so a proxy's idle limit has one

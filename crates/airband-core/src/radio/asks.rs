@@ -66,7 +66,8 @@ pub struct Limit {
 /// `GET accounts`: every account the tower can switch between, for every harness that has them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Accounts {
-    pub schema: String,
+    /// The version of the radio protocol it is in.
+    pub schema: crate::schema::Schema<Protocol>,
     #[serde(default)]
     pub accounts: Vec<Account>,
     /// Something he should know about the list as a whole: why it is empty, or why it cannot be switched here.

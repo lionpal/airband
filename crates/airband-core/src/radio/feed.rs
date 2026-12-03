@@ -368,8 +368,8 @@ fn is_zero(n: &u64) -> bool {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Feed {
-    /// Always [`crate::radio::SCHEMA`].
-    pub schema: String,
+    /// The version of the radio protocol it is in: the one the radio asked in.
+    pub schema: crate::schema::Schema<Protocol>,
     /// The log's change count as of this answer: pass it back as `since`. Lower than the one a client holds
     /// means the tower's log was reset, and the client should start again from nothing.
     #[serde(default)]
