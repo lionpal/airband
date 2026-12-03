@@ -219,6 +219,8 @@ pub(crate) struct NoSuch {
 }
 
 impl NoSuch {
+    /// What it can be is named when it is this many or fewer: few enough to say.
+    const NAMED_MOST: usize = 8;
     /// Why it cannot be had, in words for him. What it can be is named when that is few enough to say.
     pub(crate) fn said(&self) -> String {
         let (noun, what) = match self.setting {
@@ -228,7 +230,7 @@ impl NoSuch {
         let asked = &self.asked;
         match self.can_be.len() {
             0 => format!("it cannot be given {what}"),
-            1..=8 => format!("it has no {noun} called {asked}. It can be {}", self.can_be.join(", ")),
+            1..=Self::NAMED_MOST => format!("it has no {noun} called {asked}. It can be {}", self.can_be.join(", ")),
             _ => format!("it has no {noun} called {asked}"),
         }
     }

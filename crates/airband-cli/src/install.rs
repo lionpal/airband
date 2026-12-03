@@ -163,12 +163,15 @@ fn start_at_login(start: &Start) -> Result<(), String> {
     // stopping the old one takes a moment, and starting before it has gone fails ("Input/output error"): this left
     // the tower down for some minutes once. Try again until it takes.
     let start = || airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootstrap", &format!("gui/{uid}"), &plist_path().display().to_string()]).output().map_err(|e| e.to_string());
+    /// How many times, and how far apart, the start is tried again: four seconds in all.
+    const TRIES: u32 = 8;
+    const APART: std::time::Duration = std::time::Duration::from_millis(500);
     let mut out = start()?;
-    for _ in 0..8 {
+    for _ in 0..TRIES {
         if out.status.success() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(APART);
         out = start()?;
     }
     if !out.status.success() {
@@ -304,9 +307,11 @@ fn start_at_login(start: &Start) -> Result<(), String> {
     let made = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &file.display().to_string()]);
     airband_io::files::remove(&file).ok();
     made.map_err(|why| format!("airband could not be set to start when you sign in: {why}"))?;
+    /// How long the one stopped is given to end before the new one starts.
+    const ENDING: std::time::Duration = std::time::Duration::from_millis(500);
     // the one running is stopped (its launcher, and with it the tower), and the one just put in place started
     schtasks(&["/End", "/TN", TASK]).ok();
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(ENDING);
     schtasks(&["/Run", "/TN", TASK]).map_err(|why| format!("airband is set to start when you sign in, but did not start now: {why}"))?;
     println!("airband is running, and starts again when you sign in to Windows. Its log: {}", log.display());
     Ok(())

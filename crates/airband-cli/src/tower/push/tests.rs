@@ -364,3 +364,177 @@ fn a_notice_says_what_its_agent_is_doing_as_the_roster_does() {
     let stray = Entry { id: "x".into(), agent: Some("gone".into()), ..Entry::default() };
     assert_eq!(notice(&inner, &stray, "mini").state, None);
 }
+
+/// A tower with two agents his words could be for, each reachable, and one phone paired through a relay that has
+/// said where it can be woken: the tower, the phone's channel (the radio's id), the pairing's keys, and every
+/// delivery made.
+fn asking_tower(name: &str) -> (Arc<App>, String, Keys, Arc<crate::tower::edges::deliver::FakeWays>) {
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let (radio, keys) = (channel_of(&phone).unwrap(), Keys::derive(&phone.secret).unwrap());
+    let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+    let settings = serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()] });
+    let app = super::super::http::tests::app_on(name, settings, Arc::new(crate::tower::edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+    {
+        let mut inner = app.change();
+        for id in ["agent-alpha", "agent-bravo"] {
+            let a = airband_core::agent::Agent { cwd: Some("/x/warehouse".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+            inner.check_in(&a).unwrap();
+        }
+    }
+    register(&app, &radio, PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    (app, radio, keys, ways)
+}
+
+/// What he says from `radio`, answered as the receipt answers it: put in that radio's feed.
+async fn said(app: &Arc<App>, radio: &str, said: airband_core::radio::Utterance) -> airband_core::radio::Reply {
+    let reply = crate::tower::route::on_utterance(app, radio, said.text.trim(), &said).await;
+    app.change().settle(radio, said.id.as_str(), airband_core::radio::Outcome::Answered { reply: reply.clone() });
+    reply
+}
+
+/// What came of considering a phone for this question, once that is decided.
+async fn considered(app: &App, question: &airband_core::ids::QuestionId) -> who_for::Considered {
+    for _ in 0..800 {
+        if let Some((_, came)) = crate::lock::held(&app.push.who_for).iter().find(|(q, _)| q == question) {
+            return came.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("never decided");
+}
+
+const HIS_WORDS: &str = "move the umbrella order to friday";
+
+/// The tower could not tell who his words were for while he was away from the app: his phone is woken once,
+/// with the question, its candidates in the tower's order and his words, all sealed; nothing in what the relay
+/// and Apple are handed names an agent or says a word of his. His answer from the notification sends the
+/// words held to the agent he picked, once; a second answer sends nothing and says why; and the notification is
+/// taken down once the question is settled.
+#[tokio::test(flavor = "multi_thread")]
+async fn words_he_has_to_say_who_they_are_for_reach_him_as_one_sealed_notification_and_go_once() {
+    let (app, radio, keys, ways) = asking_tower("who-for-away");
+    let asked = said(&app, &radio, airband_core::radio::Utterance { text: HIS_WORDS.into(), id: "u1".into(), ..Default::default() }).await;
+    let question = asked.question.clone().expect("he is asked who it is for");
+    assert_eq!(considered(&app, &question).await, who_for::Considered::Woken);
+    let pushes = crate::lock::held(&app.push.asked).clone();
+    assert_eq!(pushes.len(), 1, "exactly one notification");
+    let (to, push) = &pushes[0];
+    assert_eq!(to, &radio);
+    // what the phone opens
+    let opened: Pushed = serde_json::from_slice(&keys.open(Direction::Push, &airband_core::encode::unbase64(&push.sealed).unwrap()).unwrap()).unwrap();
+    let Pushed::Show { notice } = opened else { panic!("a notification to show") };
+    let who_for = notice.who_for.expect("it asks who for, as data");
+    assert_eq!((notice.id.as_str(), &who_for.held, who_for.words.as_str(), who_for.cut), (question.as_str(), &question, HIS_WORDS, false));
+    let candidates: Vec<&airband_core::ids::AgentId> = who_for.candidates.iter().map(|c| &c.agent).collect();
+    assert_eq!(candidates, asked.ask.iter().collect::<Vec<_>>(), "in the order the tower ranks them");
+    {
+        let inner = app.read();
+        let shown: Vec<(String, String, String)> = inner.sessions.iter().map(|s| (inner.called(s).shown, s.callsign.badge(), config::station(&app.cfg()))).collect();
+        let mut theirs: Vec<(String, String, String)> = who_for.candidates.iter().map(|c| (c.name.clone(), c.badge.clone(), c.computer.clone())).collect();
+        theirs.sort();
+        let mut ours = shown;
+        ours.sort();
+        assert_eq!(theirs, ours, "each by its name as shown, its badge and its computer");
+    }
+    // nothing in the clear: not in the sealed bytes, not in what goes beside them, and the tag is not the id
+    let sealed = airband_core::encode::unbase64(&push.sealed).unwrap();
+    let clear = |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+    for what in [HIS_WORDS, "umbrella", "warehouse", "agent-alpha", "agent-bravo", question.as_str()] {
+        assert!(!clear(&sealed, what), "the sealed bytes carry {what} in the clear");
+    }
+    let beside = serde_json::to_string(&PushRequest { sealed: String::new(), ..push.clone() }).unwrap();
+    for what in ["umbrella", "warehouse", "agent-alpha", "agent-bravo", question.as_str()] {
+        assert!(!beside.contains(what), "{beside}");
+    }
+    assert_eq!(push.replaces.as_deref(), Some(keys.notice_tag(question.as_str()).as_str()));
+    // he picks the second from the notification: the words held go to it, once
+    let pick = |id: &str, agent: &airband_core::ids::AgentId| airband_core::radio::Utterance { id: id.into(), answers: Some(question.clone()), to: vec![agent.clone()], ..Default::default() };
+    let answered = said(&app, &radio, pick("u2", &asked.ask[1])).await;
+    assert_eq!(answered.effect.as_deref(), Some(&airband_core::radio::Effect::Sent { to: vec![asked.ask[1].to_string()] }));
+    assert_eq!((answered.settles.as_ref(), answered.stale_answer.as_ref()), (Some(&question), None));
+    let delivered = crate::lock::held(&ways.0).clone();
+    assert!(matches!(delivered.as_slice(), [(agent, words)] if *agent == asked.ask[1].as_str() && words.ends_with(HIS_WORDS)), "the words held, to the agent picked");
+    // and the notification is taken down: there is nothing left to answer
+    assert!(app.read().ended.iter().any(|e| e.id == question.as_str() && e.why == Withdrawn::NotRead { reason: airband_core::radio::NotRead::Answered }));
+    // a second answer, for the other: nothing goes, and he is told why by kind
+    let again = said(&app, &radio, pick("u3", &asked.ask[0])).await;
+    assert_eq!(again.stale_answer, Some(airband_core::radio::StaleAnswer { question: question.clone(), why: airband_core::radio::Stale::Sent }));
+    assert_eq!((again.effect.as_deref(), again.settles.as_ref()), (None, None));
+    assert_eq!(crate::lock::held(&ways.0).len(), 1, "sent once");
+    assert_eq!(crate::lock::held(&app.push.asked).len(), 1, "and woken once");
+}
+
+/// With the answer in front of him (the app shows the chat and has asked past it), or on a call that reads it
+/// out, the phone is not woken.
+#[tokio::test(flavor = "multi_thread")]
+async fn he_is_not_woken_to_say_who_his_words_are_for_while_he_has_the_answer_in_front_of_him() {
+    for (presence, why) in [(airband_core::radio::Presence { on_call: false, showing_chat: true }, NotWoken::HasIt), (airband_core::radio::Presence { on_call: true, showing_chat: false }, NotWoken::OnCall)] {
+        let (app, radio, _, _) = asking_tower("who-for-watching");
+        app.change().radio_says(&radio, presence);
+        let words = airband_core::radio::Utterance { text: HIS_WORDS.into(), id: "u1".into(), ..Default::default() };
+        let reply = crate::tower::route::on_utterance(&app, &radio, HIS_WORDS, &words).await;
+        let question = reply.question.clone().expect("he is asked who it is for");
+        {
+            // the answer goes in his feed, and the app showing it asks for what follows it
+            let mut inner = app.change();
+            inner.settle(&radio, "u1", airband_core::radio::Outcome::Answered { reply });
+            let rev = inner.rev();
+            if presence.showing_chat {
+                inner.call(&radio).has = rev;
+            }
+        }
+        assert_eq!(considered(&app, &question).await, who_for::Considered::NotWoken(why));
+        assert!(crate::lock::held(&app.push.asked).is_empty(), "{why:?}: nothing sent");
+    }
+}
+
+/// He answered in the app: an answer from the notification after it sends nothing, and says why by kind:
+/// the words went, or new words of his took their place, or the tower holds nothing under that id.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_the_notification_after_one_in_the_app_is_refused_by_kind() {
+    use airband_core::radio::{Stale, StaleAnswer, Utterance};
+    let (app, radio, _, ways) = asking_tower("who-for-in-app");
+    let ask = |id: &str| Utterance { text: HIS_WORDS.into(), id: id.into(), ..Default::default() };
+    let pick = |id: &str, question: &airband_core::ids::QuestionId, agent: &airband_core::ids::AgentId, text: &str| Utterance { id: id.into(), text: text.into(), answers: Some(question.clone()), to: vec![agent.clone()], ..Default::default() };
+    // he picks in the app; the notification's answer comes after
+    let asked = said(&app, &radio, ask("u1")).await;
+    let q1 = asked.question.clone().unwrap();
+    assert!(said(&app, &radio, pick("u2", &q1, &asked.ask[0], "")).await.settles.is_some());
+    let late = said(&app, &radio, pick("u3", &q1, &asked.ask[1], "")).await;
+    assert_eq!(late.stale_answer, Some(StaleAnswer { question: q1.clone(), why: Stale::Sent }));
+    assert_eq!(crate::lock::held(&ways.0).len(), 1);
+    // in the app he gave new words to an agent in their place
+    let asked = said(&app, &radio, ask("u4")).await;
+    let q2 = asked.question.clone().unwrap();
+    let other = said(&app, &radio, pick("u5", &q2, &asked.ask[0], "never mind, check the tests")).await;
+    assert_eq!(other.settles, None);
+    let late = said(&app, &radio, pick("u6", &q2, &asked.ask[1], "")).await;
+    assert_eq!(late.stale_answer, Some(StaleAnswer { question: q2, why: Stale::LetGo }));
+    // a question the tower never held, or no longer does
+    let unknown = airband_core::ids::QuestionId::new("q-unknown");
+    let late = said(&app, &radio, pick("u7", &unknown, &asked.ask[1], "")).await;
+    assert_eq!(late.stale_answer, Some(StaleAnswer { question: unknown, why: Stale::NotHeld }));
+    assert_eq!(crate::lock::held(&ways.0).len(), 2, "only the first answer and his new words went");
+}
+
+/// His words in a "Who is that for?" are cut to fit one push, before the question is, and it is still sent.
+#[test]
+fn long_words_he_is_asked_who_for_are_cut_to_fit_and_still_sent() {
+    let mut inner = tower();
+    let _ = inner.check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("b", "test") });
+    let options = inner.sessions.clone();
+    let words = "move the order along and tell me when it lands. ".repeat(60);
+    let mut note = who_for::who_for_notice(&inner, "mini", &airband_core::ids::QuestionId::new("q1"), &words, &options);
+    assert!(note.who_for.as_ref().is_some_and(|w| w.cut && w.words.chars().count() < words.chars().count()), "the opening is what a notification carries");
+    // however much of them came in it, what is sent fits
+    if let Some(w) = note.who_for.as_mut() {
+        (w.words, w.cut) = (words.clone(), false);
+    }
+    let keys = Keys::derive(&airband_core::relay::new_secret()).unwrap();
+    let target = PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) };
+    let [push] = requests(&keys, Pushed::Show { notice: note.clone() }, std::slice::from_ref(&target)).expect("it fits once cut").try_into().unwrap();
+    let Pushed::Show { notice } = serde_json::from_slice(&keys.open(Direction::Push, &airband_core::encode::unbase64(&push.sealed).unwrap()).unwrap()).unwrap() else { panic!() };
+    let who_for = notice.who_for.unwrap();
+    assert!(who_for.cut && words.starts_with(who_for.words.trim_end_matches('…')), "the opening of his words, marked cut");
+    assert_eq!((notice.text, who_for.candidates.len()), (note.text, 2), "the question and every candidate whole");
+}

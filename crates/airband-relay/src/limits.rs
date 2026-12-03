@@ -155,6 +155,10 @@ pub(super) const PUSHES_AN_ADDRESS: u32 = push::PUSHES * 4;
 pub(super) const OPENED_AN_ADDRESS_A_DAY: u32 = 10;
 
 pub(super) const OPENED_AN_HOUR: u32 = 300;
+/// The spans the limits above count in, in seconds.
+const A_MINUTE: u64 = 60;
+const AN_HOUR: u64 = 3600;
+const A_DAY: u64 = 86_400;
 
 pub(super) struct Limits {
     /// For each of [`Asks`]: by channel, then by address.
@@ -167,8 +171,8 @@ pub(super) struct Limits {
 
 impl Limits {
     pub(super) fn new() -> Limits {
-        let pair = |most: u32| (Limiter::new(most, 60), Limiter::new(most * 2, 60));
-        Limits { radio: [pair(CALLS_A_MINUTE), pair(KEPT_A_MINUTE)], push_by_address: Limiter::new(PUSHES_AN_ADDRESS, 600), opened_by_address: Limiter::new(OPENED_AN_ADDRESS_A_DAY, 86_400), opened: Limiter::new(OPENED_AN_HOUR, 3600) }
+        let pair = |most: u32| (Limiter::new(most, A_MINUTE), Limiter::new(most * 2, A_MINUTE));
+        Limits { radio: [pair(CALLS_A_MINUTE), pair(KEPT_A_MINUTE)], push_by_address: Limiter::new(PUSHES_AN_ADDRESS, push::PUSHES_IN.as_secs()), opened_by_address: Limiter::new(OPENED_AN_ADDRESS_A_DAY, A_DAY), opened: Limiter::new(OPENED_AN_HOUR, AN_HOUR) }
     }
     pub(super) fn channel(&mut self, asks: Asks, channel: &str, now: Instant) -> bool {
         self.radio[asks as usize].0.allow(&channel.to_string(), now)

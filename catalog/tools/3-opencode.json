@@ -11,6 +11,14 @@
           "opencode",
           "acp"
         ]
+      },
+      "in_terminal": {
+        "argv": [
+          "opencode",
+          "-s",
+          "{session}"
+        ],
+        "session_keeps": true
       }
     }
   ],

@@ -7,6 +7,7 @@ airband_core::row_keys! {
         ControlSocket = "control_socket",
         Deliver = "deliver",
         HooksFile = "hooks_file",
+        Modes = "modes",
         PluginManifest = "plugin_manifest",
         PluginsCache = "plugins_cache",
         Sessions = "sessions",

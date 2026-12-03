@@ -13,6 +13,45 @@
           "-y",
           "@agentclientprotocol/codex-acp@2.8.0"
         ]
+      },
+      "in_terminal": {
+        "argv": [
+          "codex",
+          "resume",
+          "{session}",
+          "{options}"
+        ],
+        "with_model": [
+          "-m",
+          "{model}"
+        ],
+        "with_effort": [
+          "-c",
+          "model_reasoning_effort={effort}"
+        ],
+        "with_mode": {
+          "read-only": [
+            "-a",
+            "on-request",
+            "-s",
+            "read-only"
+          ],
+          "workspace-write": [
+            "-a",
+            "on-request",
+            "-s",
+            "workspace-write"
+          ],
+          "agent": [
+            "--approve-for-me"
+          ],
+          "agent-full-access": [
+            "-a",
+            "never",
+            "-s",
+            "danger-full-access"
+          ]
+        }
       }
     }
   ],
@@ -109,7 +148,43 @@
     "agents_skills": ".agents/skills",
     "system_skills": ".system",
     "plugins_cache": "plugins/cache",
-    "plugin_manifest": ".codex-plugin/plugin.json"
+    "plugin_manifest": ".codex-plugin/plugin.json",
+    "modes": {
+      "read-only": {
+        "approval_policy": "on-request",
+        "approvals_reviewer": "user",
+        "sandbox_policy": {
+          "type": "read-only"
+        }
+      },
+      "workspace-write": {
+        "approval_policy": "on-request",
+        "approvals_reviewer": "user",
+        "sandbox_policy": {
+          "type": "workspace-write",
+          "network_access": false,
+          "exclude_tmpdir_env_var": false,
+          "exclude_slash_tmp": false
+        }
+      },
+      "agent": {
+        "approval_policy": "on-request",
+        "approvals_reviewer": "auto_review",
+        "sandbox_policy": {
+          "type": "workspace-write",
+          "network_access": false,
+          "exclude_tmpdir_env_var": false,
+          "exclude_slash_tmp": false
+        }
+      },
+      "agent-full-access": {
+        "approval_policy": "never",
+        "approvals_reviewer": "user",
+        "sandbox_policy": {
+          "type": "danger-full-access"
+        }
+      }
+    }
   },
   "settings": [
     {

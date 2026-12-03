@@ -15,6 +15,7 @@
 use super::*;
 use edges::holder::{say, socket, status};
 
+mod back;
 mod carry;
 mod starting;
 #[cfg(test)]
@@ -22,18 +23,19 @@ use carry::*;
 use starting::*;
 pub(super) use carry::{can_take_over, carried_on, carry_on, take_over};
 pub(super) use starting::start;
+pub(super) use back::{Report, end_copies, give_back, gives_back, pass_on, say_back, sorted};
 pub(super) use crate::hold::NotStarted;
 
 /// One held agent, as remembered across restarts.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Kept {
     /// Its session's id, which is also its agent id.
     pub(super) id: String,
     pub(super) cwd: String,
     /// The launcher that started it, by name.
     pub(super) launcher: String,
-    /// The model and effort he asked for when he started it, if he did: what it is set to again each time
-    /// it is carried on.
+    /// The model and effort he asked for when he started it, if he did, or those it ran with when he took it
+    /// over from his terminal: what it is set to again each time it is carried on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,17 +44,21 @@ pub(crate) struct Kept {
     /// tower knows a session it sees elsewhere (a tool's own server) is this agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) session: Option<String>,
-    /// The permission mode it ran in when he took it over from his terminal, by its tool's name for it: it is
-    /// carried on in that mode every time (`Launcher::with_mode`). Nothing for one started here, which runs in
-    /// whatever its tool starts in.
+    /// The permission mode it ran in when he took it over from his terminal, by its held launcher's id for it:
+    /// it is carried on in that mode every time (`Launcher::with_mode`, or the mode an agent of the Agent Client
+    /// Protocol is set to). Nothing for one started here, which runs in whatever its tool starts in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::tower) mode: Option<String>,
+    /// He has taken its session back to a terminal of his own: its held copy is only waited for to end, and
+    /// takes none of his words (`back`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::tower) back: Option<back::Back>,
 }
 
 /// Is this session, as its own tool calls it, an agent the tower holds? Asked by a watcher that sees every
 /// session of its tool, so that one the tower runs is reported by its driver and by nothing else.
 pub(super) fn holds(inner: &Inner, session: &str) -> bool {
-    inner.held.iter().any(|k| k.session.as_deref() == Some(session))
+    inner.held.iter().any(|k| k.session.as_deref() == Some(session) && k.back.is_none())
 }
 
 /// What a new agent of this launcher can be started on. A program started with arguments takes what its row
@@ -156,13 +162,15 @@ pub(super) async fn flush(app: &Arc<App>, id: &str) {
 pub(in crate::tower) struct Holding {
     pub(in crate::tower) carried: Vec<String>,
     pub(in crate::tower) stoppable: Vec<String>,
+    /// Every launcher here, by name: how each carries a session on in a terminal of his own.
+    pub(in crate::tower) launchers: BTreeMap<String, config::Launcher>,
 }
 
 impl Holding {
     pub(in crate::tower) fn of(cfg: &config::Config) -> Holding {
         // a program that reads lines can be stopped only if its launcher says what line stops it
         let stoppable = cfg.launchers.iter().filter(|(_, l)| !matches!(l.held.as_ref(), None | Some(config::Held::Lines { stop: None, .. }))).map(|(name, _)| name.clone()).collect();
-        Holding { carried: carried_on(cfg), stoppable }
+        Holding { carried: carried_on(cfg), stoppable, launchers: cfg.launchers.clone() }
     }
 }
 
@@ -229,9 +237,10 @@ pub(super) fn unsend(app: &App, line: &str) -> Result<(), String> {
 }
 
 impl Inner {
-    /// What is kept about an agent the tower runs, by its id.
+    /// What is kept about an agent the tower runs, by its id. Not one he has taken back to his terminal, whose
+    /// held copy is only waited for to end.
     pub(super) fn kept_held(&self, id: &str) -> Option<Kept> {
-        self.held.iter().find(|k| k.id == id).cloned()
+        self.held.iter().find(|k| k.id == id && k.back.is_none()).cloned()
     }
 }
 
@@ -314,7 +323,7 @@ mod tests {
     #[test]
     fn what_is_kept_of_a_held_agent_off_the_radio_is_let_go() {
         let mut inner = Inner::default();
-        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None };
+        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None };
         inner.held = vec![kept("on"), kept("off")];
         let on = airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("on", "test") };
         inner.check_in(&on).expect("taken in");
@@ -436,7 +445,7 @@ mod tests {
                 let deliver = launcher.map(|_| Deliver::Held);
                 inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver, ..crate::adapters::agent_with(id, "test") }).unwrap();
                 if let Some(launcher) = launcher {
-                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None, mode: None });
+                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None, mode: None, back: None });
                 }
             }
         }
@@ -454,7 +463,7 @@ mod tests {
     use edges::folders::FakeFolders;
 
     fn kept(id: &str, cwd: &str) -> Kept {
-        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None }
+        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None }
     }
 
     #[test]
@@ -485,37 +494,74 @@ mod tests {
         assert!(holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/b.sock"), &unknown, false).is_err());
     }
 
-    /// A Claude Code session he ran in a terminal is carried on in the permission mode it ran in, as its transcript
-    /// or its last hook says, and at its effort; one in the usual mode with no flag; never in a mode airband picks.
+    /// A Claude Code session he ran in a terminal is carried on with everything it ran with, as its own records
+    /// say: its permission mode (its transcript, or its last hook after it), and the model and effort of its
+    /// latest answer, passed on the command line (`-p --resume` brings none of them back). One in the usual mode
+    /// gets no mode flag; one with a setting not known, or not listed, is never carried on with one airband picks.
     #[test]
-    fn a_session_taken_over_is_carried_on_in_the_permission_mode_it_ran_in() {
+    fn a_session_taken_over_is_carried_on_with_the_mode_model_and_effort_it_ran_with() {
         let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
         // the launchers that come with airband, as a tower reads them
         cfg.launchers = airband_core::catalog::built().tools.iter().flat_map(|t| t.launchers.iter()).map(|l| (l.name.clone(), l.clone())).collect();
         let launcher = cfg.launchers.values().find(|l| l.harness == "claude-code" && l.held.is_some()).unwrap().name.clone();
-        let session = |meta: Vec<(&str, &str)>, effort: Option<&str>| {
+        let agent = |meta: Vec<(&str, &str)>| {
             let meta = meta.into_iter().map(|(k, v)| (k.to_string(), serde_json::Value::String(v.into()))).collect();
-            let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), meta, ..crate::adapters::agent_with("s1", "claude-code") };
-            Session { effort: effort.map(String::from), ..Session::new(agent, Callsign { project: "shop".into(), number: "1".into(), named: false }, TeamId::new("/w/shop")) }
+            airband_core::agent::Agent { cwd: Some("/w/shop".into()), meta, ..crate::adapters::agent_with("s1", "claude-code") }
         };
-        let program = |mode: Option<String>, effort: Option<String>| {
-            let kept = Kept { launcher: launcher.clone(), mode, effort, ..kept("s1", "/w/shop") };
+        let program = |c: &Carried| {
+            let kept = Kept { launcher: launcher.clone(), model: c.model.clone(), mode: c.mode.clone(), effort: c.effort.clone(), ..kept("s1", "/w/shop") };
             holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept, false).map(|(_, program)| program)
         };
-        let transcript = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/modes/bypass.jsonl").display().to_string();
-        // its transcript says it ran with no prompts: it is carried on so, at the effort it ran at
-        let (mode, effort) = carried_as(&cfg, &launcher, &session(vec![("transcript", &transcript)], Some("max"))).unwrap();
-        assert_eq!((mode.as_deref(), effort.as_deref()), (Some("bypassPermissions"), Some("max")));
-        let bypass = program(mode, effort).unwrap();
-        assert!(bypass.windows(2).any(|w| w == ["--permission-mode", "bypassPermissions"]) && bypass.windows(2).any(|w| w == ["--effort", "max"]), "{bypass:?}");
-        // its last hook says the usual mode, after its transcript: no flag
-        let (mode, _) = carried_as(&cfg, &launcher, &session(vec![("transcript", &transcript), ("permission_mode", "default")], None)).unwrap();
-        assert_eq!(mode.as_deref(), Some("default"));
-        assert!(!program(mode, None).unwrap().iter().any(|a| a == "--permission-mode"));
-        // a mode its launcher does not carry, or none known: left running in its terminal
-        assert!(carried_as(&cfg, &launcher, &session(vec![("permission_mode", "someday")], None)).is_err());
-        assert!(carried_as(&cfg, &launcher, &session(vec![], None)).is_err());
-        assert!(program(Some("someday".into()), None).is_err(), "a kept mode no longer listed is not carried on in another");
+        let fixture = |name: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures").join(name).display().to_string();
+        let (bypass, transcript) = (fixture("modes/bypass.jsonl"), fixture("transcript.jsonl"));
+        // its transcript says it ran with no prompts, on Opus 4.7 with no effort set: carried on so
+        let c = carried_as(&cfg.launchers, &launcher, &crate::adapters::ran(&agent(vec![("transcript", &bypass)]))).unwrap();
+        assert_eq!(c, Carried { model: Some("claude-opus-4-7".into()), effort: None, mode: Some("bypassPermissions".into()) });
+        let argv = program(&c).unwrap();
+        let has = |pair: [&str; 2]| argv.windows(2).any(|w| w == pair);
+        assert!(has(["--permission-mode", "bypassPermissions"]) && has(["--model", "claude-opus-4-7"]) && !argv.iter().any(|a| a == "--effort"), "{argv:?}");
+        // its last hook says the usual mode, and its latest answer was made by Opus with no effort, past a line
+        // the harness wrote itself
+        let c = carried_as(&cfg.launchers, &launcher, &crate::adapters::ran(&agent(vec![("transcript", &transcript), ("permission_mode", "default")]))).unwrap();
+        assert_eq!(c, Carried { model: Some("claude-opus-4-7".into()), effort: None, mode: Some("default".into()) });
+        // one whose latest answer was made by Fable at high effort, past a subagent's line on another model
+        let high = std::env::temp_dir().join(format!("airband-ran-{}.jsonl", config::random_hex(6)));
+        std::fs::write(&high, concat!(
+            r#"{"type":"assistant","isSidechain":false,"effort":"high","message":{"model":"claude-fable-5-2","content":[]}}"#, "\n",
+            r#"{"type":"assistant","isSidechain":true,"effort":"low","message":{"model":"claude-haiku-4-5-20251001","content":[]}}"#, "\n",
+        )).unwrap();
+        let c = carried_as(&cfg.launchers, &launcher, &crate::adapters::ran(&agent(vec![("transcript", &high.display().to_string()), ("permission_mode", "default")]))).unwrap();
+        std::fs::remove_file(&high).ok();
+        assert_eq!(c, Carried { model: Some("claude-fable-5-2".into()), effort: Some("high".into()), mode: Some("default".into()) });
+        let argv = program(&c).unwrap();
+        assert!(!argv.iter().any(|a| a == "--permission-mode") && argv.windows(2).any(|w| w == ["--effort", "high"]), "{argv:?}");
+        // a mode its launcher does not carry, or none known, or no answer yet: left running in its terminal
+        use airband_core::tools::Setting;
+        let not = |meta| carried_as(&cfg.launchers, &launcher, &crate::adapters::ran(&agent(meta))).unwrap_err();
+        assert_eq!(not(vec![("transcript", &transcript), ("permission_mode", "someday")]), NotCarried::NotListed(Setting::Mode, "someday".into()));
+        assert_eq!(not(vec![("permission_mode", "default")]), NotCarried::Unsaid(Setting::Model));
+        assert_eq!(not(vec![]), NotCarried::Unsaid(Setting::Model));
+        assert!(program(&Carried { mode: Some("someday".into()), ..Carried::default() }).is_err(), "a kept mode no longer listed is not carried on in another");
+    }
+
+    /// An agent of a tool held through the Agent Client Protocol is carried on with what its records say, each
+    /// set by the agent itself as it opens; one whose records say nothing of a setting is left where it is.
+    #[test]
+    fn a_session_of_a_tool_held_through_the_agent_client_protocol_is_carried_on_with_what_it_ran_with() {
+        use crate::adapters::{Ran, Said};
+        use airband_core::tools::Setting;
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        cfg.launchers = airband_core::catalog::built().tools.iter().flat_map(|t| t.launchers.iter()).map(|l| (l.name.clone(), l.clone())).collect();
+        let launcher = cfg.launchers.values().find(|l| l.says_its_settings()).unwrap().name.clone();
+        let ran = Ran { model: Said::Is("m-1".into()), effort: Said::Unset, mode: Said::Is("agent-full-access".into()) };
+        let c = carried_as(&cfg.launchers, &launcher, &ran).unwrap();
+        let kept = Kept { launcher: launcher.clone(), model: c.model, effort: c.effort, mode: c.mode, session: Some("t-9".into()), ..kept("s1", "/w/shop") };
+        let (run, _) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept, false).unwrap();
+        let args: Vec<String> = run.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let has = |pair: [&str; 2]| args.windows(2).any(|w| w == pair);
+        assert!(has(["--mode", "agent-full-access"]) && has(["--model", "m-1"]) && has(["--session", "t-9"]) && !args.iter().any(|a| a == "--effort"), "{args:?}");
+        assert_eq!(carried_as(&cfg.launchers, &launcher, &Ran { mode: Said::Unlisted, ..ran.clone() }), Err(NotCarried::Unlisted(Setting::Mode)));
+        assert_eq!(carried_as(&cfg.launchers, &launcher, &Ran { effort: Said::Unsaid, ..ran }), Err(NotCarried::Unsaid(Setting::Effort)));
     }
 
     /// A holder that is started, and answers in a version of `airband.hold` newer than this tower reads.

@@ -14,6 +14,20 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::OnceLock;
 
+/// The model's server listens this many ports up from the tower's own.
+const PORT_ABOVE_TOWER: u16 = 10;
+/// How long the fetch of the program that runs a model has to reach its host, and to start coming.
+const FETCH_CONNECT: Duration = Duration::from_secs(15);
+const FETCH_FIRST: Duration = Duration::from_secs(30);
+/// How long the model's server has to say it is healthy when asked.
+const HEALTH_WITHIN: Duration = Duration::from_secs(2);
+/// How long a caller that waits ([`Patience::Long`]) waits for the server to be ready: a first start fetches
+/// the model, which takes minutes. Any other caller waits a moment, then is told it is getting ready.
+const READY_WITHIN_LONG: Duration = Duration::from_secs(45 * 60);
+const READY_WITHIN_MOMENT: Duration = Duration::from_secs(2);
+/// How often a server not yet ready is asked again.
+const READY_ASKED_EVERY: Duration = Duration::from_millis(500);
+
 /// The model run on this computer for one set of settings ([`Settings`]): where its server listens, the server
 /// this run started, and the fetch of its program.
 #[derive(Default)]
@@ -44,7 +58,7 @@ impl Local {
     }
 
     pub(crate) fn listen_after(&self, tower_port: u16) {
-        self.port.set(tower_port.saturating_add(10)).ok();
+        self.port.set(tower_port.saturating_add(PORT_ABOVE_TOWER)).ok();
     }
 
     /// The port the model's server listens on: set from the tower's own when it starts ([`Local::listen_after`]). Never
@@ -82,7 +96,7 @@ fn fetch(server: &airband_core::catalog::Server) -> Result<PathBuf, String> {
     airband_io::files::make_folder(&dir()).map_err(|e| e.to_string())?;
     let url = format!("{}/{}", server.base, archive.file);
     log(format!("local model: fetching the program that runs it ({})", archive.file));
-    let client = airband_io::http::Client::download(Duration::from_secs(15), Duration::from_secs(30));
+    let client = airband_io::http::Client::download(FETCH_CONNECT, FETCH_FIRST);
     let mut res = client.send(airband_io::http::Ask::get(&url)).map_err(|e| format!("the program that runs the model could not be fetched: {e}"))?;
     if res.status().as_u16() != 200 {
         return Err(format!("the program that runs the model could not be fetched (status {})", res.status().as_u16()));
@@ -110,7 +124,7 @@ fn ended(child: &mut Child) -> bool {
 
 impl Local {
     fn healthy(&self) -> bool {
-        let client = airband_io::http::Client::new(Duration::from_secs(2));
+        let client = airband_io::http::Client::new(HEALTH_WITHIN);
         self.address().is_ok_and(|at| crate::adapters::taken(client.send(airband_io::http::Ask::get(format!("{at}/health")))).is_some())
     }
 
@@ -215,7 +229,7 @@ impl Local {
                 *running = Some((model.to_string(), child));
             }
         }
-        let until = Instant::now() + if patience == Patience::Long { Duration::from_secs(45 * 60) } else { Duration::from_secs(2) };
+        let until = Instant::now() + if patience == Patience::Long { READY_WITHIN_LONG } else { READY_WITHIN_MOMENT };
         loop {
             if self.healthy() {
                 return Ok(format!("{at}/v1"));
@@ -226,7 +240,7 @@ impl Local {
             if Instant::now() >= until {
                 return Err("the model on this computer is still getting ready".into());
             }
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(READY_ASKED_EVERY);
         }
     }
 

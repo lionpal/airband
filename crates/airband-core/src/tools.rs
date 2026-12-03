@@ -46,6 +46,84 @@ pub struct Launcher {
     /// (`airband hold`) and gives it his words as his own turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<Held>,
+    /// How a session of one of its agents is carried on in a terminal of his own, for him to type when he takes
+    /// it back from airband. Nothing when its row does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_terminal: Option<InTerminal>,
+}
+
+/// The command that carries a session on in a terminal of his own, with the arguments that keep it on the
+/// model, effort and permission mode it had.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct InTerminal {
+    /// The command: `{session}` is the tool's own id for the session, and `{options}` is where the arguments for
+    /// its model, effort and mode go.
+    pub argv: Vec<String>,
+    /// The arguments that choose a model, with `{model}` filled in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with_model: Vec<String>,
+    /// The arguments that choose an effort, with `{effort}` filled in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with_effort: Vec<String>,
+    /// Each permission mode by the held launcher's own id for it, with the arguments that give a session in a
+    /// terminal the same (none for the one it starts in by itself).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub with_mode: BTreeMap<String, Vec<String>>,
+    /// The tool keeps a session's model, effort and mode with the session itself, so carrying it on says none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_keeps: bool,
+}
+
+/// Why a session cannot be carried on in a terminal with the settings it had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotInTerminal {
+    /// Its tool's row does not say how.
+    NoCommand,
+    /// It has this setting and the command has no way to give it.
+    NoWay(Setting),
+    /// Its permission mode is this one, which the command does not list.
+    UnknownMode(String),
+    /// Which permission mode it runs in is not known.
+    ModeNotKnown,
+}
+
+/// One of the settings a session runs with, by airband's own list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Setting {
+    Model,
+    Effort,
+    Mode,
+}
+
+impl InTerminal {
+    /// The command for him to type, for `session` on `model` and `effort` (none for what its tool starts on) in
+    /// permission mode `mode`. `mode` is `None` when the session runs in whatever its tool starts in: with modes
+    /// listed and none known, it is refused, never given one.
+    pub fn command(&self, session: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>) -> Result<Vec<String>, NotInTerminal> {
+        let mut options: Vec<String> = Vec::new();
+        if !self.session_keeps {
+            if let Some(m) = model {
+                if self.with_model.is_empty() {
+                    return Err(NotInTerminal::NoWay(Setting::Model));
+                }
+                options.extend(self.with_model.iter().map(|a| crate::template::filled(a, &[("model", m)])));
+            }
+            if let Some(e) = effort {
+                if self.with_effort.is_empty() {
+                    return Err(NotInTerminal::NoWay(Setting::Effort));
+                }
+                options.extend(self.with_effort.iter().map(|a| crate::template::filled(a, &[("effort", e)])));
+            }
+            match mode {
+                Some(mode) => options.extend(self.with_mode.get(mode).ok_or_else(|| NotInTerminal::UnknownMode(mode.to_string()))?.iter().cloned()),
+                None if !self.with_mode.is_empty() => return Err(NotInTerminal::ModeNotKnown),
+                None => {}
+            }
+        }
+        Ok(self.argv.iter().flat_map(|a| if a == "{options}" { options.clone() } else { vec![crate::template::filled(a, &[("session", session)])] }).collect())
+    }
 }
 
 impl Launcher {
@@ -73,6 +151,20 @@ impl Launcher {
     /// mode it does not list: never carried on in another.
     pub fn in_mode(&self, mode: &str) -> Result<&[String], UnknownMode> {
         self.with_mode.get(mode).map(Vec::as_slice).ok_or_else(|| UnknownMode(mode.to_string()))
+    }
+
+    /// The permission mode an agent it starts runs in when it carries none: the one it lists with no arguments,
+    /// for a program it starts itself with arguments. Nothing for one that speaks the Agent Client Protocol,
+    /// whose own program picks, or one that lists no such mode.
+    pub fn starts_in(&self) -> Option<&str> {
+        if matches!(self.held, Some(Held::Acp { .. })) {
+            return None;
+        }
+        let mut bare = self.with_mode.iter().filter(|(_, args)| args.is_empty());
+        match (bare.next(), bare.next()) {
+            (Some((mode, _)), None) => Some(mode.as_str()),
+            _ => None,
+        }
     }
 
     /// Its agents say for themselves what they can be set to (they speak the Agent Client Protocol): what one

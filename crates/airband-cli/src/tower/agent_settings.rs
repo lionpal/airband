@@ -118,14 +118,19 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Str
     } else {
         None
     };
-    // one in a terminal of his: what its tool last said it runs on, and the mode its adapter reads
+    // one in a terminal of his: what its tool's own records say it runs with (the reader a take-over carries it
+    // on by); a model or effort they do not say is what it last reported, and a mode they do not say is not known
     let watched = if of.held {
         Vec::new()
     } else {
         let agent = of.watched.clone();
-        let mode = tokio::task::spawn_blocking(move || crate::adapters::mode(&agent)).await.ok().flatten();
+        let ran = tokio::task::spawn_blocking(move || crate::adapters::ran(&agent)).await.unwrap_or_default();
+        let is = |said: crate::adapters::Said| match said {
+            crate::adapters::Said::Is(v) => Some(v),
+            _ => None,
+        };
         use airband_core::settings::Role;
-        vec![(Role::Model, of.model.clone()), (Role::Effort, of.effort.clone()), (Role::Access, mode)]
+        vec![(Role::Model, is(ran.model).or(of.model.clone())), (Role::Effort, is(ran.effort).or(of.effort.clone())), (Role::Access, is(ran.mode))]
     };
     Ok(AgentSettings { agent: agent.into(), settings: shown(&of, &rows, held.as_deref(), &watched) })
 }
@@ -287,7 +292,7 @@ mod tests {
         let mut inner = state::Inner::default();
         let a = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a1", "some-tool") };
         inner.check_in(&a).expect("taken in");
-        inner.held = vec![held::Kept { id: "a1".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None }];
+        inner.held = vec![held::Kept { id: "a1".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None }];
         let launcher = config::Launcher { with_mode: [("plan".to_string(), vec!["--plan".to_string()])].into(), ..lines_launcher(&["mode"]) };
         let count = |inner: &state::Inner| inner.roster_entries(&held::Holding::default())[0].settings;
         assert_eq!(count(&inner), 0);

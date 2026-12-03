@@ -11,6 +11,37 @@
           "agy",
           "acp"
         ]
+      },
+      "in_terminal": {
+        "argv": [
+          "agy",
+          "--conversation",
+          "{session}",
+          "{options}"
+        ],
+        "with_model": [
+          "--model",
+          "{model}"
+        ],
+        "with_effort": [
+          "--effort",
+          "{effort}"
+        ],
+        "with_mode": {
+          "default": [],
+          "accept-edits": [
+            "--mode",
+            "accept-edits"
+          ],
+          "auto": [
+            "--mode",
+            "auto"
+          ],
+          "plan": [
+            "--mode",
+            "plan"
+          ]
+        }
       }
     }
   ],

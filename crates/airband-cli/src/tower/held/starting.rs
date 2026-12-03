@@ -18,6 +18,8 @@ pub(super) fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airban
 /// How long a new agent is given to be there. One that speaks the Agent Client Protocol through a program
 /// fetched on first use takes a while the first time.
 pub(super) const STARTS_WITHIN: Duration = Duration::from_secs(150);
+/// How often a starting holder is asked where it has got to.
+const ASKED_EVERY: Duration = Duration::from_millis(150);
 
 /// Start the program for `kept`, new or carried on, in a holder of its own (`airband hold`): a process apart
 /// from the tower, so the agent goes on when the tower is restarted. Returns once the agent is there (the
@@ -65,7 +67,8 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
             argv.into_iter().chain(session).collect()
         }
         config::Held::Acp { program, mode } => {
-            if let Some(mode) = mode {
+            // the mode it ran in when he took it over, else the one its launcher opens its agents in
+            if let Some(mode) = kept.mode.as_ref().or(mode.as_ref()) {
                 holder.arg("--mode").arg(mode);
             }
             // set by its holder from what the agent itself lists, or it does not start
@@ -125,7 +128,7 @@ pub(super) async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, 
             Err(_) if listening => return Err(format!("{called} did not start").into()),
             Err(_) => {}
         }
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(ASKED_EVERY).await;
     }
     // not there in time: it is not left to turn up later as an agent nobody was told about
     // a holder that turns up late and cannot be told to end is said: it may run on with nobody told of it
@@ -158,7 +161,7 @@ pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, m
     if !a_team_can_hold(&app.read(), cwd) {
         return Err(NotStarted::Told("That folder has no name a team could have.".into()));
     }
-    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode: None };
+    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode: None, back: None };
     let started = spawn(app, &kept, true).await?;
     kept.session = started.session;
     let taken = {

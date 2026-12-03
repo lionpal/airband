@@ -61,6 +61,9 @@ impl Screen for Terminal {
     }
 }
 
+/// How many seconds a typed reply is waited for, unless he says (`--window`).
+const WINDOW: u64 = 20;
+
 pub(crate) fn run(cfg: &Config, args: &[String]) -> Result<(), String> {
     let read = crate::words("radio", args, &["--link", "--window"], &[])?;
     let link = link_from(cfg, read.flag("link"))?;
@@ -72,7 +75,7 @@ pub(crate) fn run(cfg: &Config, args: &[String]) -> Result<(), String> {
     // how long a typed reply is waited for; one he typed that is not a number is said, never taken as the usual one
     let window = match read.flag("window") {
         Some(s) => s.parse().map_err(|_| format!("--window takes a number of seconds, not {s}"))?,
-        None => 20,
+        None => WINDOW,
     };
     let (tx, rx) = channel();
     let listening = Arc::new(AtomicBool::new(false));

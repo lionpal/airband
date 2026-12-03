@@ -263,9 +263,17 @@ pub(crate) struct StatusAgent {
     /// His words can be got to it.
     pub(crate) reachable: bool,
     pub(crate) meta: serde_json::Map<String, Value>,
-    /// For one he took over: the permission mode it is carried on in, by its tool's name for it.
+    /// For one airband runs: the permission mode it is carried on in, by its held launcher's id for it; for one
+    /// he took over, the one it ran in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mode: Option<String>,
+    /// For one airband runs: the model it is carried on on, by its tool's id for it, as he asked for it or as it
+    /// ran when he took it over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) carried_model: Option<String>,
+    /// For one airband runs: the effort it is carried on at, as the model above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) carried_effort: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -321,7 +329,7 @@ impl Status {
             answering: inner.answering.len(),
             projects: inner.launchable(&worked).into_iter().map(|p| (p.name, p.folder)).collect(),
             kept,
-            sessions: inner.sessions.iter().map(|s| StatusAgent { callsign: s.callsign.text(), harness: s.agent.harness.clone(), cwd: s.agent.cwd.clone(), state: inner.state_of(s, &open), reachable: s.agent.deliver.is_some(), meta: s.agent.meta.clone(), mode: inner.held.iter().find(|k| k.id == s.agent.id).and_then(|k| k.mode.clone()) }).collect(),
+            sessions: inner.sessions.iter().map(|s| StatusAgent { callsign: s.callsign.text(), harness: s.agent.harness.clone(), cwd: s.agent.cwd.clone(), state: inner.state_of(s, &open), reachable: s.agent.deliver.is_some(), meta: s.agent.meta.clone(), mode: inner.kept_held(&s.agent.id).and_then(|k| k.mode), carried_model: inner.kept_held(&s.agent.id).and_then(|k| k.model), carried_effort: inner.kept_held(&s.agent.id).and_then(|k| k.effort) }).collect(),
             pending: inner.unheard().map(|e| Pending { callsign: inner.sender_name(e), kind: e.kind, say: e.short.clone(), aloud: e.aloud.clone() }).collect(),
             aloud: inner.aloud_trail.clone(),
             leave: {

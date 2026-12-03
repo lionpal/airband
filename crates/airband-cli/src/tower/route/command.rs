@@ -20,6 +20,9 @@ impl Shaped for Out {
     }
 }
 
+/// How much of what a command says of itself the model reads.
+const ABOUT_READ: usize = 120;
+
 /// The command his words ask this agent's tool to run, as the tool takes it; nothing when they ask none, when
 /// none of its commands runs from here, or when no model could read them.
 pub(super) async fn read(app: &Arc<App>, agent: &Session, words: &str) -> Option<String> {
@@ -27,7 +30,7 @@ pub(super) async fn read(app: &Arc<App>, agent: &Session, words: &str) -> Option
     if items.is_empty() {
         return None;
     }
-    let listed = judge::numbered_lines(items.iter().map(|c| format!("/{}: {}", c.name, airband_core::prose::clip(&c.about, 120))));
+    let listed = judge::numbered_lines(items.iter().map(|c| format!("/{}: {}", c.name, airband_core::prose::clip(&c.about, ABOUT_READ))));
     let prompt = format!(
         "He said this aloud to a coding agent: \"{words}\"\n\nThe agent's tool can run these commands and skills, each listed under a number:\n{listed}\n\n\
          Does he ask the tool to run one of them by its name? He may say \"slash\" and the name, \"run the … command\", \

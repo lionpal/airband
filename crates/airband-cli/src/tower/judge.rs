@@ -18,6 +18,22 @@ pub(in crate::tower) use later::{JUDGE_NOW, judge_for_request, judge_later, judg
 pub(in crate::tower) use chosen::*;
 pub(crate) use models::*;
 
+/// How much of a message a model reads, from its end: an agent ends with what it found and what it asks.
+const MESSAGE_READ: usize = 12_000;
+/// How much of what he last told an agent a model is shown beside its report, from its end.
+const ASKED_READ: usize = 2000;
+/// How much of his answer to a request for leave a model reads, from its end.
+const ANSWER_READ: usize = 1000;
+/// How many answers he can give with one tap, and how long each may be to fit on its button.
+const OPTIONS: usize = 3;
+const OPTION_LONGEST: usize = 24;
+/// How long the name of what there is to read may be: a few words.
+const READ_LONGEST: usize = 32;
+/// A line of progress this long is not the one sentence asked for, and is not passed on.
+const PROGRESS_LONGEST: usize = 400;
+/// How much of a message he is given in its place when no model gives the fuller version.
+const DETAIL_INSTEAD: usize = 900;
+
 /// A model that did not answer: why, and anything more for this computer's own log. The second part is never
 /// sent to a phone.
 pub(crate) struct Failed(pub Trouble, pub String);
@@ -166,7 +182,7 @@ impl Shaped for Answer {
         object(&[
             ("say", text()),
             ("kind", one_of(&Verdict::words())),
-            ("options", texts(3)),
+            ("options", texts(OPTIONS)),
             ("recommended", number()),
             ("read", words_or_null()),
             ("background", flag()),
@@ -234,11 +250,11 @@ fn reading(cfg: &Config, item: &Item) -> String {
          \"background\": true when it has stopped only to wait for work of its own that is still running and will \
          bring it back by itself (a build, a test run, a background agent or task it started): it is still at work.\n\n\
          {asked}<message>\n{msg}\n</message>",
-        asked = item.asked.as_deref().map(|a| format!("The last thing he told this agent was:\n<asked>\n{}\n</asked>\nIf the message below says that is done, or cannot be done, that is at least a report.\n\n", airband_core::prose::tail(a, 2000))).unwrap_or_default(),
+        asked = item.asked.as_deref().map(|a| format!("The last thing he told this agent was:\n<asked>\n{}\n</asked>\nIf the message below says that is done, or cannot be done, that is at least a report.\n\n", airband_core::prose::tail(a, ASKED_READ))).unwrap_or_default(),
         name = cfg.name,
         kinds = Verdict::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
         how = airband_core::summary::how(cfg.summary_brief.as_deref()),
-        msg = airband_core::prose::tail(&item.full, 12000)
+        msg = airband_core::prose::tail(&item.full, MESSAGE_READ)
     )
 }
 
@@ -254,13 +270,13 @@ fn judged(item: &Item, o: Answer) -> Judged {
     let kind = item.kind.unwrap_or(judged);
     let own_session = o.own_session && kind == Kind::NeedsYou;
     // each kept answer with where the model had it, so the one it recommended is the one marked, whatever was dropped before it
-    let kept: Vec<(usize, String)> = if kind == Kind::NeedsYou && !own_session { o.options.iter().map(|c| c.trim().to_string()).enumerate().filter(|(_, c)| !c.is_empty() && c.chars().count() <= 24).take(3).collect() } else { Vec::new() };
+    let kept: Vec<(usize, String)> = if kind == Kind::NeedsYou && !own_session { o.options.iter().map(|c| c.trim().to_string()).enumerate().filter(|(_, c)| !c.is_empty() && c.chars().count() <= OPTION_LONGEST).take(OPTIONS).collect() } else { Vec::new() };
     let recommended = o.recommended.and_then(|r| kept.iter().position(|(at, _)| *at == r as usize)).and_then(|i| u32::try_from(i).ok());
     let options = kept.into_iter().map(|(_, c)| c).collect();
     // only for a message with more in it than its line: a name of a few words, and nothing for chatter
     // cut down by the model: its own verdict, never read from the words
     let cut = !o.as_written;
-    let read = o.read.map(|r| r.trim().to_string()).filter(|r| !r.is_empty() && r.chars().count() <= 32 && kind != Kind::Fyi && cut);
+    let read = o.read.map(|r| r.trim().to_string()).filter(|r| !r.is_empty() && r.chars().count() <= READ_LONGEST && kind != Kind::Fyi && cut);
     Judged { kind, say, cut, options, recommended, read, background: o.background && kind != Kind::NeedsYou, own_session }
 }
 
@@ -296,7 +312,7 @@ pub(super) async fn progress(model: &dyn Model, name: &str, steps: &[String]) ->
     }
     let out: Out = ask_for(model, prompt).await.ok()?;
     let said = out.say.trim();
-    (out.tell && !said.is_empty() && said.chars().count() < 400).then(|| said.to_string())
+    (out.tell && !said.is_empty() && said.chars().count() < PROGRESS_LONGEST).then(|| said.to_string())
 }
 
 /// He answered a request for permission in his own words. Did he say yes? `Some(true)` only for a plain yes;
@@ -320,7 +336,7 @@ pub(super) async fn consent(model: &dyn Model, name: &str, said: &str) -> Option
          - unclear: only when his words give the agent nothing to go on: he hands the choice back (\"whatever you \
          think\"), asks a question, or speaks of some other matter and not of what was asked.\n\
          When in doubt between allow and anything else, it is not allow.",
-        said = airband_core::prose::tail(said, 1000)
+        said = airband_core::prose::tail(said, ANSWER_READ)
     );
     #[derive(Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -354,7 +370,7 @@ pub(super) async fn detail(model: &dyn Model, name: &str, item: &Item) -> Result
          Start with what he must decide or do, if anything; else with the result. Say what now works in concrete terms. Say something that failed as its cause, as sure as the agent is of it, and the fix only if the message gives one. \
          Name five things at most. No opener and no closing line. No file paths, code, lists or markdown. Do not repeat the short version word for word. Say only what the message says. Output only the words to be spoken.\n\n<message>\n{msg}\n</message>",
         say = item.say.as_deref().unwrap_or(""),
-        msg = airband_core::prose::tail(&item.full, 12000)
+        msg = airband_core::prose::tail(&item.full, MESSAGE_READ)
     );
     model.ask(prompt, None).await.map(|t| spoken(&t))
 }
@@ -384,7 +400,7 @@ pub(super) async fn detail_by(app: &Arc<App>, model: &dyn Model, id: &str) -> Op
         }
         Err(e) => {
             log(format!("no detail, reading the message instead: {e}"));
-            Some(airband_core::prose::clip(&spoken(&item.full), 900))
+            Some(airband_core::prose::clip(&spoken(&item.full), DETAIL_INSTEAD))
         }
     }
 }

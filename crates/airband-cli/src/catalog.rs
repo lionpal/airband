@@ -31,6 +31,9 @@ pub(crate) fn refresh() -> (bool, Vec<String>) {
 
 
 
+/// How many days a catalogue exported without `--expires-in-days` is good for.
+const EXPIRES_IN_DAYS: u64 = 180;
+
 const USAGE: &str = "  airband catalog export [--expires-in-days 180]\n  airband catalog sign <key file> <document>\n  airband catalog check <document> [<signature>] [--against <the copy published now>]\n  airband catalog stamp <catalog/rev>";
 
 /// `airband catalog export` prints the catalogue built into this program, as it is published.
@@ -42,9 +45,9 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
     let words = &read.rest;
     match args.first().map(String::as_str) {
         Some("export") => {
-            let days: u64 = read.flag("expires-in-days").map(|d| d.parse().map_err(|_| "--expires-in-days takes a number")).transpose()?.unwrap_or(180);
+            let days: u64 = read.flag("expires-in-days").map(|d| d.parse().map_err(|_| "--expires-in-days takes a number")).transpose()?.unwrap_or(EXPIRES_IN_DAYS);
             let now = airband_core::clock::now_secs();
-            println!("{}", catalog::built_in(now + days * 86400));
+            println!("{}", catalog::built_in(now + days * 86_400));
             Ok(())
         }
         Some("sign") => {

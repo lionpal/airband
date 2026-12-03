@@ -18,10 +18,18 @@ pub(in crate::tower) fn socket(id: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(at)
 }
 
+/// How long a holder has to answer one line.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
+/// How many times, and how far apart, a pipe busy with another connection is tried again: a second in all.
+#[cfg(windows)]
+const BUSY_TRIES: u32 = 40;
+#[cfg(windows)]
+const BUSY_WAIT: Duration = Duration::from_millis(25);
+
 /// Say one line to a held agent's holder and read the line it answers. Fails when there is none listening: it
 /// has ended, or was never started.
 pub(in crate::tower) async fn say(id: &str, line: &[u8]) -> Result<String, String> {
-    say_waiting(id, line, Duration::from_secs(5)).await
+    say_waiting(id, line, ANSWERS_WITHIN).await
 }
 /// The same, waiting as long as `wait` for the answer.
 async fn say_waiting(id: &str, line: &[u8], wait: Duration) -> Result<String, String> {
@@ -48,9 +56,9 @@ async fn connect(id: &str) -> Result<tokio::net::windows::named_pipe::NamedPipeC
         match tokio::net::windows::named_pipe::ClientOptions::new().open(&name) {
             Ok(pipe) => break pipe,
             // another connection has the one waiting instance: the next is there in a moment
-            Err(e) if e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) && busy < 40 => {
+            Err(e) if e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) && busy < BUSY_TRIES => {
                 busy += 1;
-                tokio::time::sleep(Duration::from_millis(25)).await;
+                tokio::time::sleep(BUSY_WAIT).await;
             }
             Err(e) => return Err(format!("it is not running: {e}")),
         }

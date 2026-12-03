@@ -215,6 +215,22 @@ pub struct TakeOver {
     pub agent: crate::ids::AgentId,
 }
 
+/// `POST giveback`: give an agent airband runs back to a terminal of his own. Its held copy is ended once it is
+/// between turns (never in the middle of one), and the answer is the command that carries the same session on
+/// there, on the model, effort and permission mode it had. A [`wire::Refusal`] when that cannot be said.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GiveBack {
+    pub agent: crate::ids::AgentId,
+}
+
+/// What carries a session given back on in a terminal of his own: in folder `cwd`, the command `argv`, word
+/// by word, for him to type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenBack {
+    pub cwd: String,
+    pub argv: Vec<String>,
+}
+
 /// `POST stop`: stop what an agent is doing, now. Only for one the tower runs itself (`held`). Whatever he said
 /// to it meanwhile, and has not taken back, it then reads together as its next turn. `Done`, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]

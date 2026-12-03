@@ -11,6 +11,8 @@ use super::*;
 use airband_core::links::{Link, LinkKind};
 use std::collections::BTreeMap;
 
+/// How many of the newest messages keep what their agent's tool made: only the newest few hundred are ever shown.
+const MESSAGES_KEPT: usize = 400;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 struct Known {
@@ -65,8 +67,7 @@ impl Book {
         let rest: Vec<String> = made.into_iter().filter(|a| !written.contains(a)).collect();
         if !rest.is_empty() {
             self.with.insert(message.to_string(), rest);
-            // only the newest few hundred messages are ever shown
-            while self.with.len() > 400 {
+            while self.with.len() > MESSAGES_KEPT {
                 self.with.pop_first();
             }
         }

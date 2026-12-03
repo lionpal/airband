@@ -32,12 +32,19 @@ pub(super) enum Sent {
     NoAnswer,
 }
 
+/// The most events kept for the tower at once.
+const KEPT_MOST: usize = 500;
+/// How long the tower has to take an event before it is kept for later.
+const TAKEN_WITHIN: Duration = Duration::from_millis(1500);
+/// A kept event older than this is thrown away: no longer news to act on.
+const NEWS_FOR: Duration = Duration::from_secs(600);
+
 /// Keep an event the tower did not take in `dir`, under a name that sorts by when it was made. A full folder
-/// (500 waiting) or one that cannot be written keeps nothing.
+/// ([`KEPT_MOST`] waiting) or one that cannot be written keeps nothing.
 pub(super) fn spool(dir: &std::path::Path, event: &AgentEvent) -> Posted {
     let Ok(()) = airband_io::files::make_folder(dir) else { return Posted::Lost };
     let Ok(waiting) = airband_io::files::entries(dir).map(|d| d.iter().filter(|p| spooled(p)).count()) else { return Posted::Lost };
-    if waiting >= 500 {
+    if waiting >= KEPT_MOST {
         return Posted::Lost;
     }
     let Ok(at) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else { return Posted::Lost };
@@ -50,7 +57,7 @@ pub(super) fn spool(dir: &std::path::Path, event: &AgentEvent) -> Posted {
 
 pub(super) fn send(event: &AgentEvent) -> Sent {
     let Ok(Some(reach)) = config::reach() else { return Sent::NoAnswer };
-    match TowerHere::reached(&reach, Duration::from_millis(1500)).call::<at::Events>(None, &Nothing {}, Some(event)) {
+    match TowerHere::reached(&reach, TAKEN_WITHIN).call::<at::Events>(None, &Nothing {}, Some(event)) {
         Ok(Said::Took(_)) => Sent::Taken,
         // it read the event and said no, saying why; one it cannot take now is kept for later
         Ok(Said::No(no)) if (400..500).contains(&no.status()) => Sent::Refused(no.reason().map_or_else(|| format!("it answered {}", no.status()), String::from)),
@@ -88,7 +95,7 @@ pub(super) fn drain(dir: &std::path::Path, take: impl Fn(AgentEvent) -> Result<(
     let Ok(mut kept) = airband_io::files::entries(dir).map(|d| d.into_iter().filter(|p| spooled(p)).collect::<Vec<_>>()) else { return };
     kept.sort();
     for path in kept {
-        let old = airband_io::files::age(&path).is_some_and(|age| age > Duration::from_secs(600));
+        let old = airband_io::files::age(&path).is_some_and(|age| age > NEWS_FOR);
         if let Some(event) = airband_io::files::read_bytes(&path).ok().flatten().and_then(|b| serde_json::from_slice::<AgentEvent>(&b).ok()).filter(|_| !old) {
             match take(event) {
                 Ok(()) => {}

@@ -110,6 +110,45 @@
             }
           }
         }
+      },
+      "in_terminal": {
+        "argv": [
+          "claude",
+          "--resume",
+          "{session}",
+          "{options}"
+        ],
+        "with_model": [
+          "--model",
+          "{model}"
+        ],
+        "with_effort": [
+          "--effort",
+          "{effort}"
+        ],
+        "with_mode": {
+          "default": [],
+          "acceptEdits": [
+            "--permission-mode",
+            "acceptEdits"
+          ],
+          "auto": [
+            "--permission-mode",
+            "auto"
+          ],
+          "bypassPermissions": [
+            "--permission-mode",
+            "bypassPermissions"
+          ],
+          "dontAsk": [
+            "--permission-mode",
+            "dontAsk"
+          ],
+          "plan": [
+            "--permission-mode",
+            "plan"
+          ]
+        }
       }
     },
     {
