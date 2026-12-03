@@ -389,6 +389,32 @@ pub struct Reply {
     /// Boxed, as `undelivered` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<Box<Effect>>,
+    /// What he said answered a "Who is that for?" (`Utterance::answers`) whose words the tower no longer
+    /// holds, and why: nothing was sent. Added within `airband.radio/9`; a radio that does not read it reads
+    /// `say`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_answer: Option<StaleAnswer>,
+}
+
+/// An answer to a "Who is that for?" that came after its words were no longer held.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaleAnswer {
+    /// The question it answered, by its id.
+    pub question: crate::ids::QuestionId,
+    pub why: Stale,
+}
+
+/// Why the words a "Who is that for?" held are no longer there to send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stale {
+    /// An earlier answer to it sent them on, to the agent it named (in the app, or from a notification).
+    Sent,
+    /// An earlier answer settled it without them: new words of his took their place, or a button did.
+    LetGo,
+    /// The tower holds nothing under that id: let go after newer questions, or the tower started again since.
+    /// Whether they went is not known.
+    NotHeld,
 }
 
 /// What came of something he said, as data, for whatever reads the answer without reading `say`.

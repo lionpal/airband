@@ -49,6 +49,11 @@ fn same_start(began: Began, created: u64) -> bool {
     /// .NET counts its ticks (the same tenths of a microsecond) from the year 1, Windows from 1601.
     const TICKS_AT_1601: u64 = 504_911_232_000_000_000;
     const SECOND: i128 = 10_000_000;
+    /// A time zone is a whole number of quarter hours from Windows' own time, at most 14 hours (56 quarters)
+    /// either way; the two ways of asking when a process began can be up to two seconds apart.
+    const QUARTER: i128 = 15 * 60 * SECOND;
+    const QUARTERS_MOST: i128 = 56;
+    const ASKED_APART: i128 = 2 * SECOND;
     match began {
         Began::FileTime(at) => at == created,
         // the moment at the computer's time zone: the same as Windows' own to within the two seconds the two ways
@@ -56,9 +61,8 @@ fn same_start(began: Began, created: u64) -> bool {
         // either way) is taken away
         Began::Ticks(ticks) => {
             let off = i128::from(ticks) - i128::from(TICKS_AT_1601) - i128::from(created);
-            let quarter = 15 * 60 * SECOND;
-            let zone = (off + quarter / 2).div_euclid(quarter);
-            zone.abs() <= 56 && (off - zone * quarter).abs() <= 2 * SECOND
+            let zone = (off + QUARTER / 2).div_euclid(QUARTER);
+            zone.abs() <= QUARTERS_MOST && (off - zone * QUARTER).abs() <= ASKED_APART
         }
         Began::Seconds(_) => false,
     }
@@ -187,6 +191,9 @@ pub(super) fn transcript_of(claude: &std::path::Path, session: &str) -> Option<S
     airband_io::files::entries(&claude.join(said(crate::adapters::tools::claude_code::Row::Projects))).ok()?.into_iter().map(|d| d.join(format!("{session}.jsonl"))).find(|p| p.is_file()).map(|p| p.display().to_string())
 }
 
+/// How many of a transcript's first lines are read for the folder its session was in.
+const FIRST_LINES: usize = 40;
+
 /// The folders Claude Code has had sessions in: it keeps a folder of transcripts for each, and a transcript
 /// says on its lines which folder the session was in. The newest transcript of each is asked, and only its
 /// first lines are read.
@@ -198,7 +205,7 @@ pub(super) fn worked_in(claude: &std::path::Path) -> Vec<crate::adapters::Worked
         let mut files: Vec<(u64, std::path::PathBuf)> = airband_io::files::entries(&project).ok()?.into_iter().filter_map(|p| Some((crate::adapters::written(&p)?, p))).collect();
         files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         files.into_iter().find_map(|(at, file)| {
-            let lines = airband_io::files::first_lines(&file, 40).ok()?;
+            let lines = airband_io::files::first_lines(&file, FIRST_LINES).ok()?;
             let folder = lines.iter().find_map(|line| serde_json::from_str::<Value>(line).ok()?["cwd"].as_str().filter(|c| !c.is_empty()).map(String::from))?;
             Some(crate::adapters::Worked { folder, at })
         })

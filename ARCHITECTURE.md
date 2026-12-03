@@ -120,7 +120,10 @@ stopped, and what he says while it works waits until it stops (`tower/held/`). E
 `airband hold`, a process apart from the tower, so it goes on while the tower restarts.
 
 `POST takeover` ends a terminal session and carries it on as a held one, with a held launcher of the agent's own
-harness. A holder tells the program it runs that it is held (`AIRBAND_HELD`) and, when the program is not
+harness, and with the model, effort and permission mode it ran with, each read from its tool's own records by its
+adapter (`Harness::ran`); one that cannot be read leaves it in its terminal (`held/carry.rs`). The other way:
+`POST giveback`, or his carrying a held session on in a terminal himself, makes it his terminal's, and its held
+copy is ended once it is between turns (`held/back.rs`). A holder tells the program it runs that it is held (`AIRBAND_HELD`) and, when the program is not
 started under the id the tower gave it, that id (`AIRBAND_HELD_ID`) (`tower/held/starting.rs`; each name once,
 in `vars.rs`). `airband hook` then puts the `held` delivery on every event, drops a title the tool made up, and
 reports under that id (`adapters/mod.rs`, `as_held`).

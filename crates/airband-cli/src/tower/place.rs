@@ -26,10 +26,16 @@ pub(super) fn by_him(app: &App, agent: &str, to: &airband_core::radio::TeamPick)
 /// How many of the folders his tools have worked in, newest first, the model is offered as projects.
 const FOLDERS_SHOWN: usize = 20;
 
+/// The reports looked at first, and how many apart those after them are.
+const LOOKED_AT: [u32; 3] = [1, 3, 6];
+const THEN_EVERY: u32 = 12;
+/// How many of an agent's latest lines the model reads to say where it belongs.
+const LINES_READ: usize = 3;
+
 /// Is this report one to look at where the agent belongs on? Its first, so one in the wrong team is not left
 /// there long; then a few more as it settles into its work; then now and then.
 pub(super) fn due(reports: u32) -> bool {
-    matches!(reports, 1 | 3 | 6) || (reports > 0 && reports.is_multiple_of(12))
+    LOOKED_AT.contains(&reports) || (reports > 0 && reports.is_multiple_of(THEN_EVERY))
 }
 
 /// Look at what an agent has been doing and move it if its work is plainly part of another project.
@@ -42,7 +48,7 @@ pub(super) async fn look(app: Arc<App>, agent_id: String) {
         let inner = app.read();
         // one he placed himself is where he wants it
         let Some(s) = inner.find(&agent_id).filter(|s| s.moved != Some(Mover::Him)).cloned() else { return };
-        let said: Vec<String> = inner.log.iter().rev().filter(|e| e.worth_from(&agent_id)).take(3).map(Entry::line).collect();
+        let said: Vec<String> = inner.log.iter().rev().filter(|e| e.worth_from(&agent_id)).take(LINES_READ).map(Entry::line).collect();
         // his teams by id, each with what it is called and its folder when it has one
         let teams: Vec<(TeamId, Team)> = inner.teams.iter().map(|(id, t)| (id.clone(), t.clone())).collect();
         // the folders his tools have worked in that no team works in yet, newest first: a project picked from

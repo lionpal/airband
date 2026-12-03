@@ -42,8 +42,11 @@ fn service() -> Option<(String, String)> {
     Some((v["url"].as_str()?.trim_end_matches('/').to_string(), v["password"].as_str()?.to_string()))
 }
 
+/// How long OpenCode's server on this computer has to answer.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(4);
+
 fn client() -> airband_io::http::Client {
-    airband_io::http::Client::new(Duration::from_secs(4))
+    airband_io::http::Client::new(ANSWERS_WITHIN)
 }
 
 /// The newest sessions the server lists (`PAGE` of them).
@@ -275,6 +278,35 @@ fn put_away(session: &str) -> Result<(), String> {
     }
 }
 
+/// What a session runs with, as OpenCode's server keeps it with the session (`GET /api/session/<id>`): its
+/// model as `<provider>/<model>`, the variant of it it runs (its effort; none set for the model's own, which
+/// OpenCode calls [`NO_VARIANT`]), and its agent (Build, Plan, or one of his own), which is what its permissions
+/// go by. Nothing said when the server cannot be asked.
+fn ran(agent: &Agent) -> crate::adapters::Ran {
+    get(&format!("/api/session/{}", agent.id)).map(|v| ran_of(&v["data"])).unwrap_or_default()
+}
+
+/// The variant OpenCode gives a session that has chosen none: the model's own.
+const NO_VARIANT: &str = "default";
+
+fn ran_of(session: &Value) -> crate::adapters::Ran {
+    use crate::adapters::Said;
+    let said = |v: &Value| v.as_str().filter(|t| !t.is_empty()).map(String::from);
+    let model = &session["model"];
+    crate::adapters::Ran {
+        model: match (said(&model["providerID"]), said(&model["id"])) {
+            (Some(provider), Some(id)) => Said::Is(format!("{provider}/{id}")),
+            _ => Said::Unsaid,
+        },
+        effort: match said(&model["variant"]) {
+            _ if model.is_null() => Said::Unsaid,
+            Some(variant) if variant != NO_VARIANT => Said::Is(variant),
+            _ => Said::Unset,
+        },
+        mode: said(&session["agent"]).map_or(Said::Unsaid, Said::Is),
+    }
+}
+
 /// What OpenCode can do: be watched through its own server, list its open sessions, take his words into one and
 /// put one away, and say in its own record when a turn of one held through the Agent Client Protocol is over.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
@@ -282,6 +314,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open, worked }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away) }),
     acp: Some(&crate::adapters::Acp { leave: None, record: Some(|session| Box::new(record::Record::of(session))) }),
+    ran: Some(ran),
     commands: Some(commands::commands),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
@@ -290,6 +323,21 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What an OpenCode session runs with is what its server keeps with it (a real answer of `GET
+    /// /api/session/<id>` from OpenCode 2.3.2 in a throwaway home): its model, its variant (none set when it
+    /// runs the model's own), and its agent.
+    #[test]
+    fn what_an_opencode_session_runs_with_is_what_its_server_keeps_with_it() {
+        use crate::adapters::{Ran, Said};
+        let session: Value = serde_json::from_str(include_str!("fixtures/session.json")).unwrap();
+        assert_eq!(ran_of(&session["data"]), Ran { model: Said::Is("opencode/big-pickle".into()), effort: Said::Unset, mode: Said::Is("plan".into()) });
+        let mut high = session["data"].clone();
+        high["model"]["variant"] = "high".into();
+        assert_eq!(ran_of(&high).effort, Said::Is("high".into()));
+        // a session that has not been given a model or an agent yet says neither
+        assert_eq!(ran_of(&json!({ "id": "ses_1" })), Ran::default());
+    }
 
     #[test]
     fn a_session_that_began_and_ended_between_two_looks_has_its_answer_said() {

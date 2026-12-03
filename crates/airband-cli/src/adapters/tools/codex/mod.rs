@@ -37,6 +37,10 @@ fn agent_of(hook: &Value) -> Option<Agent> {
     if let Some(model) = text(hook, "model") {
         meta.insert("model".into(), Value::String(model));
     }
+    // where its record of the session is, for what it runs with to be read there
+    if let Some(record) = text(hook, "transcript_path") {
+        meta.insert(RECORD.into(), Value::String(record));
+    }
     Some(Agent {
         // What he says is queued for the session with the tool's own command (`deliver` below). The session takes
         // it as a turn of his. One the tower holds is reached through its holder (`crate::adapters::as_held`).
@@ -54,6 +58,50 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
         _ => Vec::new(),
     });
     crate::adapters::hooks::from_agent(agent_of(hook), events)
+}
+
+/// Where a session's record (its rollout file) is kept among what it reports (`Agent::meta`).
+const RECORD: &str = "transcript";
+
+/// How much of the end of a session's record is read for what it runs with: its newest turn's settings are
+/// near the end, after that turn's own lines.
+const RAN_TAIL: u64 = 1024 * 1024;
+
+/// What a session runs with, from the newest turn's settings in its record (`turn_context`): its model, its
+/// reasoning effort (none when the record names none), and its approval and sandbox as the one mode of the
+/// held program's that has exactly those (its row's `modes`). An approval and sandbox that no mode has exactly
+/// is not carried on in the nearest.
+fn ran(agent: &Agent) -> crate::adapters::Ran {
+    let Some(path) = agent.meta.get(RECORD).and_then(Value::as_str) else { return crate::adapters::Ran::default() };
+    let path = std::path::Path::new(path);
+    let Ok(size) = airband_io::files::metadata(path).map(|m| m.len()) else { return crate::adapters::Ran::default() };
+    let tail = airband_io::files::read_part(path, size.saturating_sub(RAN_TAIL), RAN_TAIL).unwrap_or_default();
+    ran_in(&String::from_utf8_lossy(&tail))
+}
+
+fn ran_in(tail: &str) -> crate::adapters::Ran {
+    use crate::adapters::Said;
+    let Some(turn) = tail.lines().rev().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|l| l["type"] == "turn_context").map(|l| l["payload"].clone()) else {
+        return crate::adapters::Ran::default();
+    };
+    let model = turn["model"].as_str().filter(|m| !m.is_empty()).map_or(Said::Unsaid, |m| Said::Is(m.to_string()));
+    let effort = match &turn["effort"] {
+        Value::Null => Said::Unset,
+        Value::String(e) if !e.is_empty() => Said::Is(e.clone()),
+        _ => Said::Unsaid,
+    };
+    let mode = if turn["approval_policy"].is_null() || turn["sandbox_policy"].is_null() {
+        Said::Unsaid
+    } else {
+        // the one mode every field of which the turn has exactly as written
+        let modes = crate::adapters::tool_row(NAME).and_then(|t| t.said(Row::Modes)).and_then(Value::as_object);
+        let mut matching = modes.into_iter().flatten().filter(|(_, fields)| fields.as_object().is_some_and(|f| !f.is_empty() && f.iter().all(|(k, v)| turn[k] == *v)));
+        match (matching.next(), matching.next()) {
+            (Some((id, _)), None) => Said::Is(id.clone()),
+            _ => Said::Unlisted,
+        }
+    };
+    crate::adapters::Ran { model, effort, mode }
 }
 
 /// What it runs on, which every event of its says. What it is doing is not known without reading its record.
@@ -93,6 +141,22 @@ type Stream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
 type Stream = uds_windows::UnixStream;
 
+/// How long Codex's server has to take or give one message.
+const SOCKET_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+/// How many messages the server sends of its own accord are passed over while an answer is waited for, and
+/// while a thread's pending request is looked for: it cannot go on for ever.
+const PASSED_OVER_MOST: usize = 400;
+const PENDING_LOOKED_AT_MOST: usize = 200;
+/// The most pages of loaded threads asked for.
+const PAGES_MOST: usize = 20;
+/// The id the request to follow a thread goes under: far above the ids `Server::ask` counts up from one.
+const RESUME_ID: u64 = 1_000_000;
+/// While a request waits on him, how long one read of what the server says may take: the tool is asked every few
+/// seconds whether it still waits, and a read never holds that up.
+const HEARD_WITHIN: std::time::Duration = std::time::Duration::from_millis(200);
+/// How many of the newest session files are read for the folder each was in.
+const FILES_READ: usize = 300;
+
 /// A conversation with Codex's own server on this computer: one request and its answer at a time.
 struct Server {
     socket: tungstenite::WebSocket<Stream>,
@@ -103,8 +167,8 @@ impl Server {
     /// Nothing when the server is not running: it is Codex that starts it, never the tower.
     fn connect() -> Option<Server> {
         let stream = Stream::connect(control_socket()).ok()?;
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
-        stream.set_write_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
+        stream.set_read_timeout(Some(SOCKET_WITHIN)).ok()?;
+        stream.set_write_timeout(Some(SOCKET_WITHIN)).ok()?;
         let (socket, _) = tungstenite::client("ws://localhost/", stream).ok()?;
         let mut server = Server { socket, asked: 0 };
         server.ask("initialize", serde_json::json!({ "clientInfo": { "name": "airband", "title": "airband", "version": env!("CARGO_PKG_VERSION") } }))?;
@@ -116,7 +180,7 @@ impl Server {
         self.asked += 1;
         self.socket.send(tungstenite::Message::text(serde_json::json!({ "jsonrpc": "2.0", "id": self.asked, "method": method, "params": params }).to_string())).ok()?;
         // what it says meanwhile of its own accord is passed over; it cannot go on for ever
-        for _ in 0..400 {
+        for _ in 0..PASSED_OVER_MOST {
             let tungstenite::Message::Text(text) = self.socket.read().ok()? else { continue };
             let said: Value = serde_json::from_str(text.as_str()).ok()?;
             if said["id"].as_u64() == Some(self.asked) {
@@ -131,7 +195,7 @@ impl Server {
 /// not be read just now: one that cannot be read is not one that has gone.
 fn threads(server: &mut Server) -> Option<Vec<Value>> {
     let (mut threads, mut cursor) = (Vec::new(), Value::Null);
-    for _ in 0..20 {
+    for _ in 0..PAGES_MOST {
         let page = server.ask("thread/loaded/list", serde_json::json!({ "cursor": cursor }))?;
         for id in page["data"].as_array()?.iter().filter_map(Value::as_str) {
             threads.push(server.ask("thread/read", serde_json::json!({ "threadId": id }))?["thread"].clone());
@@ -164,6 +228,9 @@ fn open_of(thread: &Value) -> Option<crate::adapters::Open> {
     let mut meta = serde_json::Map::new();
     if let Some(model) = text(thread, "model") {
         meta.insert("model".into(), Value::String(model));
+    }
+    if let Some(record) = text(thread, "path") {
+        meta.insert(RECORD.into(), Value::String(record));
     }
     Some(crate::adapters::Open {
         agent: Agent { deliver: Some(Deliver::Harness { name: NAME.into(), session: id.clone() }), cwd: text(thread, "cwd"), meta, ..crate::adapters::agent_with(id, NAME) },
@@ -236,12 +303,12 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
     let outcome = (|| {
         let mut server = Server::connect()?;
         // following the thread is what makes the server send its pending request here too
-        server.socket.send(tungstenite::Message::text(serde_json::json!({ "jsonrpc": "2.0", "id": 1_000_000, "method": "thread/resume", "params": { "threadId": thread, "excludeTurns": true } }).to_string())).ok()?;
+        server.socket.send(tungstenite::Message::text(serde_json::json!({ "jsonrpc": "2.0", "id": RESUME_ID, "method": "thread/resume", "params": { "threadId": thread, "excludeTurns": true } }).to_string())).ok()?;
         let mut request = None;
-        for _ in 0..200 {
+        for _ in 0..PENDING_LOOKED_AT_MOST {
             let tungstenite::Message::Text(text) = server.socket.read().ok()? else { continue };
             let said: Value = serde_json::from_str(text.as_str()).ok()?;
-            if said["id"] == 1_000_000 && said.get("error").is_some() {
+            if said["id"] == RESUME_ID && said.get("error").is_some() {
                 return None;
             }
             // one of this thread's requests that was not answered or left already
@@ -253,7 +320,7 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
         let request = request?;
         key = request_key(&request, &thread);
         let Some(ask) = leave_of(agent.clone(), &request) else { return Some(crate::adapters::Answer::Unanswered) };
-        server.socket.get_ref().set_read_timeout(Some(std::time::Duration::from_millis(200))).ok();
+        server.socket.get_ref().set_read_timeout(Some(HEARD_WITHIN)).ok();
         let (server, heard) = (RefCell::new(server), Cell::new(Still::Waiting));
         // read what the server has said since: it says so when the request was answered somewhere else
         let still = || {
@@ -385,7 +452,7 @@ fn worked_in(codex: &std::path::Path) -> Vec<crate::adapters::Worked> {
     // session's file is known by its first line (`session_meta`), never by its name's ending
     let mut files: Vec<(u64, PathBuf)> = inside(inside(inside(inside(vec![codex.join(crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::Sessions))])))).into_iter().filter_map(|p| Some((crate::adapters::written(&p)?, p))).collect();
     files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    let found = files.iter().take(300).filter_map(|(at, file)| {
+    let found = files.iter().take(FILES_READ).filter_map(|(at, file)| {
         let first = airband_io::files::first_lines(file, 1).ok()?.into_iter().next()?;
         let line: Value = serde_json::from_str(&first).ok()?;
         let folder = line["payload"]["cwd"].as_str().filter(|c| !c.is_empty() && line["type"] == "session_meta")?.to_string();
@@ -449,6 +516,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
     glance: Some(glance),
+    ran: Some(ran),
     commands: Some(commands::commands),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
@@ -463,6 +531,31 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a Codex session runs with is read from its record's newest turn, as Codex 0.171 writes it (each
+    /// fixture is a real `turn_context` from a session run in a throwaway home with each approval and sandbox,
+    /// its folder renamed): each approval and sandbox that is one of the held program's modes exactly is that
+    /// mode, and one that is not (`never` with a workspace sandbox) is none of them, never the nearest.
+    #[test]
+    fn what_a_codex_session_runs_with_is_its_newest_turns_settings_and_its_approval_and_sandbox_as_one_mode_exactly() {
+        use crate::adapters::{Ran, Said};
+        let fixture = |name: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/codex/fixtures/rollouts").join(format!("{name}.jsonl"))).unwrap();
+        for mode in ["read-only", "workspace-write", "agent"] {
+            assert_eq!(ran_in(&fixture(mode)), Ran { model: Said::Is("gpt-test".into()), effort: Said::Unset, mode: Said::Is(mode.into()) }, "{mode}");
+        }
+        assert_eq!(ran_in(&fixture("agent-full-access")), Ran { model: Said::Is("gpt-test".into()), effort: Said::Is("high".into()), mode: Said::Is("agent-full-access".into()) });
+        assert_eq!(ran_in(&fixture("unlisted")).mode, Said::Unlisted);
+        // the newest turn is the one read
+        assert_eq!(ran_in(&format!("{}{}", fixture("read-only"), fixture("agent-full-access"))).mode, Said::Is("agent-full-access".into()));
+        // a sandbox wider than the mode's (a folder added to it) is not that mode
+        let wider = fixture("workspace-write").replace("\"network_access\": false", "\"network_access\": true");
+        assert_eq!(ran_in(&wider).mode, Said::Unlisted);
+        // a record with no turn yet says nothing
+        assert_eq!(ran_in(""), Ran::default());
+        // and where the record is comes with each hook
+        let hook = serde_json::json!({ "session_id": "t1", "cwd": "/x/shop", "model": "gpt-test", "transcript_path": "/x/rollout.jsonl", "hook_event_name": "Stop" });
+        assert_eq!(agent_of(&hook).unwrap().meta[RECORD], "/x/rollout.jsonl");
+    }
 
     #[test]
     fn a_thread_that_began_and_ended_between_two_looks_has_what_it_came_to_said() {

@@ -4,6 +4,9 @@ use crate::config::{self, Config};
 use serde::Serialize;
 use airband_core::pairing::Pairing;
 
+/// How long the tower has to answer with its page.
+const STATUS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// `airband relay <url> [--admission <key>]` / `airband relay off`
 pub(crate) fn relay(cfg: Config, args: &[String]) -> Result<(), String> {
     let read = crate::words("relay", args, &["--admission"], &[])?;
@@ -212,14 +215,19 @@ pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
 /// wait until one does, so he is told it worked. A code shown before and never used is shown again.
 pub(crate) fn first_phone() -> Result<(), String> {
     let cfg = config::load()?;
-    let here = || crate::adapters::TowerHere::here(&cfg, std::time::Duration::from_secs(5)).status();
+    /// The tower was only just started: it is asked this often, this many times (twenty seconds in all), until it
+    /// answers. Then whether a phone has connected is asked every `PHONE_ASKED_EVERY`.
+    const ASKED_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+    const ASKED_TIMES: u32 = 40;
+    const PHONE_ASKED_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+    let here = || crate::adapters::TowerHere::here(&cfg, STATUS_WITHIN).status();
     // the tower was only just started: until it answers there is nothing a phone could reach
     let mut status = here();
-    for _ in 0..40 {
+    for _ in 0..ASKED_TIMES {
         if status.is_some() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(ASKED_EVERY);
         status = here();
     }
     let Some(status) = status else {
@@ -238,7 +246,7 @@ pub(crate) fn first_phone() -> Result<(), String> {
     }
     println!("\nWaiting for your phone. Ctrl-C stops waiting; airband keeps running.");
     loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::thread::sleep(PHONE_ASKED_EVERY);
         if here().is_some_and(|s| s.paired.iter().any(|p| p.reached)) {
             println!("Your phone is connected.");
             return Ok(());
@@ -317,7 +325,7 @@ struct Standing<'a> {
 }
 
 pub(crate) fn status(cfg: &Config, json: bool) {
-    let status = crate::adapters::TowerHere::here(cfg, std::time::Duration::from_secs(5)).status();
+    let status = crate::adapters::TowerHere::here(cfg, STATUS_WITHIN).status();
     if json {
         println!("{}", serde_json::to_string(&Standing { answers: status.is_some(), status: status.as_ref() }).expect("the tower's page writes as JSON"));
         return;

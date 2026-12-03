@@ -81,6 +81,8 @@ fn settle_keys() {
 /// What has been handed to the database's writer is written first, as far as it can be in a moment: a receipt
 /// already answered must not lose its chat line.
 fn stop_whole_on_failure() {
+    /// How long what was handed to the database's writer has to be written before the tower stops.
+    const FLUSH_WITHIN: Duration = Duration::from_secs(3);
     std::panic::set_hook(Box::new(move |info| {
         // where, never what: a panic's message can hold anything it was formatting, his words among them
         let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_else(|| "an unknown place".into());
@@ -88,7 +90,7 @@ fn stop_whole_on_failure() {
         let job = tasks::current().map(|job| format!(" in '{job}'")).unwrap_or_default();
         log(format!("the tower stopped itself after an internal failure{job} at {at}"));
         if let Some(saver) = SAVER.get() {
-            saver.flush_within(Duration::from_secs(3));
+            saver.flush_within(FLUSH_WITHIN);
         }
         std::process::exit(101);
     }));

@@ -172,7 +172,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             NotStarted::NoSuch(no) => State::NoSuch(no.clone()),
             other => State::Failed { why: other.to_string() },
         };
-        std::thread::sleep(Duration::from_secs(15));
+        std::thread::sleep(FAILED_SAID_FOR);
     }
     #[cfg(unix)]
     {
@@ -193,7 +193,7 @@ fn listen(sock: &str, state: Arc<Mutex<State>>, tx: mpsc::Sender<Msg>) -> Result
                 Ok(conn) => answer(conn, &state, &tx),
                 // a connection that failed as it came is no reason to stop listening; one failing over and over
                 // is not looked at in a tight loop
-                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => std::thread::sleep(FAILED_ACCEPT_PAUSE),
             }
         }
     });
@@ -233,6 +233,17 @@ fn said(conn: &mut impl Write, answer: &str) {
 
 /// The most one line to a holder may be: his words, however long, are well within it.
 const MOST: u64 = 16 * 1024 * 1024;
+/// A program that never became an agent says why for this long, so the tower, which asks every moment while it
+/// starts one, has asked.
+const FAILED_SAID_FOR: Duration = Duration::from_secs(15);
+/// The pause after a connection that failed as it came, so one failing over and over is not looked at in a
+/// tight loop.
+const FAILED_ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+/// How much of the end of what the program writes as errors is kept: the last of it says why it failed.
+const ERRORS_KEPT: usize = 600;
+/// A program asked to finish is looked at this often, this many times (three seconds in all), before it is ended.
+const ENDING_LOOKED_AT: Duration = Duration::from_millis(20);
+const ENDING_LOOKS: u32 = 150;
 
 /// Where the holder listens: a socket file of mode 600 on unix.
 #[cfg(unix)]
@@ -286,7 +297,7 @@ fn keep_errors(child: &mut std::process::Child, errors: Arc<Mutex<String>>) {
                 kept.push_str(&line);
                 kept.push('\n');
                 // the last of it is what says why
-                let over = kept.chars().count().saturating_sub(600);
+                let over = kept.chars().count().saturating_sub(ERRORS_KEPT);
                 if over > 0 {
                     *kept = kept.chars().skip(over).collect();
                 }
@@ -297,11 +308,11 @@ fn keep_errors(child: &mut std::process::Child, errors: Arc<Mutex<String>>) {
 
 /// Asked to finish, it is given a moment to; then it is ended.
 fn end(child: &mut std::process::Child) {
-    for _ in 0..150 {
+    for _ in 0..ENDING_LOOKS {
         if child.try_wait().is_ok_and(|ended| ended.is_some()) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(ENDING_LOOKED_AT);
     }
     child.kill().ok();
     child.wait().ok();

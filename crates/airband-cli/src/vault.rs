@@ -208,7 +208,9 @@ mod file {
                 // the hardware's own id, from the system call for it (the IOPlatformUUID), as upper-case hex
                 // in the usual 8-4-4-4-12 groups so what was sealed before still opens
                 let mut id = [0u8; 16];
-                let wait = libc::timespec { tv_sec: 5, tv_nsec: 0 };
+                /// How long the system has to give the hardware's id.
+                const ID_WITHIN_SECS: libc::time_t = 5;
+                let wait = libc::timespec { tv_sec: ID_WITHIN_SECS, tv_nsec: 0 };
                 // SAFETY: gethostuuid writes exactly 16 bytes into `id` and reads `wait`; both outlive the call.
                 if unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) } != 0 {
                     return String::new();

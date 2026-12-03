@@ -1,6 +1,9 @@
 //! The chat as a radio reads it: the feed, one message whole, its pictures, and the computer's status.
 use super::*;
 
+/// The most of a message a radio that asks for all of it is given to read out, in characters.
+const WHOLE_MOST: usize = 3000;
+
 /// Chat mode: the log, each message cut to a line or two, as [`follow::page`] reads it for this radio, in the
 /// version of the protocol it speaks.
 pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, Speaking(version): Speaking, Ask(q): Ask<at::Feed>) -> Answer<at::Feed> {
@@ -21,7 +24,7 @@ pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>,
                 wire::MessageText { text: airband_core::radio::rules::aloud(&asked.from, &asked.words), asked: Some(asked) }
             }
             // the whole of it, read from its blocks: no mark is said, a table goes row by row, code is passed over
-            None => wire::MessageText { text: airband_core::prose::clip(&spoken(&e.full), 3000), asked: None },
+            None => wire::MessageText { text: airband_core::prose::clip(&spoken(&e.full), WHOLE_MOST), asked: None },
         });
         return said.map(Json).ok_or(No(Refusal::Gone));
     }
