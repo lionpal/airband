@@ -51,7 +51,7 @@ pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, r
     let (agent_id, entry) = (inner.permits[&id].agent_id.clone(), inner.permits[&id].entry.clone());
     inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), radio: radio.to_string() });
     let Some(session) = inner.find(&agent_id).cloned() else { return say("That agent has gone.") };
-    log(format!("← radio: {} characters → {} is {} {}", text.chars().count(), short_id(&session.agent.id), if question { "answered" } else if allow { "allowed" } else { "refused" }, if reason.is_empty() || question { String::new() } else { "with his reason".into() }));
+    log(format!("← radio: {} characters → {} is {} {}", text.chars().count(), short_id(&session.agent.id), if question { "answered" } else if allow { "allowed" } else { "refused" }, if reason.is_empty() || question { String::new() } else { "with a reason".into() }));
     let shown = if allow { ALLOW.to_string() } else if reason.is_empty() { DENY.into() } else { reason };
     // under the id the radio sent it with, as any line of his: the radio shows it as on its way until the chat
     // has that id, and would otherwise show his answer twice

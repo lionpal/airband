@@ -131,7 +131,7 @@ mod mac {
 
     pub(crate) fn get() -> Result<Map<String, Value>, String> {
         if !at_home() {
-            return Err("the keychain is not used outside his own home folder".into());
+            return Err("the keychain is used only from your own home folder".into());
         }
         // never a question on the screen: there may be nobody at it
         let _quiet = SecKeychain::disable_user_interaction().map_err(|e| e.to_string())?;
@@ -144,7 +144,7 @@ mod mac {
 
     pub(crate) fn put(kept: &Map<String, Value>) -> Result<(), String> {
         if !at_home() {
-            return Err("the keychain is not used outside his own home folder".into());
+            return Err("the keychain is used only from your own home folder".into());
         }
         let _quiet = SecKeychain::disable_user_interaction().map_err(|e| e.to_string())?;
         not_over_newer(get_generic_password(SERVICE, ACCOUNT).map_err(|e| e.to_string()).and_then(|bytes| raw(&bytes)))?;

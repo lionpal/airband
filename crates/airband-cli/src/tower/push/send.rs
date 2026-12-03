@@ -11,7 +11,7 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
     let Ok(keys) = Keys::derive(&pairing.secret) else { return };
     let what = match &pushed {
         Pushed::Withdraw { id, .. } => format!("line {id} (no longer news)"),
-        Pushed::Show { notice: n } if n.who_for.is_some() => format!("question {} (who his words are for)", n.id),
+        Pushed::Show { notice: n } if n.who_for.is_some() => format!("question {} (who the words are for)", n.id),
         Pushed::Show { notice: n } => format!("line {} ({}{})", n.id, if n.permission { "permission" } else if n.kind == Some(Kind::NeedsYou) { "question" } else { "report" }, if n.replacing { ", in newer words, quietly in place of the one shown" } else { "" }),
     };
     let (line, withdraw) = match &pushed {

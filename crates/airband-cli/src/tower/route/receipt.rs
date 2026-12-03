@@ -16,7 +16,7 @@ const SLOW: Duration = Duration::from_secs(10);
 pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<status::Via>, u: Utterance) -> Result<Outcome, Refusal> {
     let via = came.map_or("a way it did not say", status::Via::words);
     if u.id.is_empty() {
-        return Err(Refusal::BadAsk { reason: "what he said has to come with an id".into() });
+        return Err(Refusal::BadAsk { reason: "a message has to come with an id".into() });
     }
     // The id is taken before anything is done: held among those being answered under the state's lock, so the
     // same utterance arriving twice (a retry, or two ways at once) is taken once. The record is then read
