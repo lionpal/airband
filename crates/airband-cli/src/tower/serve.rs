@@ -262,6 +262,12 @@ async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
     }
     // read once: `airband lan` says a restart is needed, and the feed tells radios only what is bound here
     let lan = app.cfg().lan;
+    // The end-to-end suite that times opening the app (tools/e2e-reopen.py) has the phone given an address of
+    // this computer's that nothing answers at, first, as a phone away from his network is. Only a build with the
+    // `stand-ins` feature reads it; the airband he installs never does.
+    if let Some(addr) = crate::adapters::stand_in("AIRBAND_STAND_IN_UNREACHABLE").and_then(|a| a.parse().ok()) {
+        app.listening.lock().unwrap().push(addr);
+    }
     let mut bound = HashSet::new();
     loop {
         for (addr, sealed_only) in config::direct_addrs(lan) {

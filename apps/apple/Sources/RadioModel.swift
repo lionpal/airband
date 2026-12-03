@@ -76,6 +76,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     var connecting: Bool { view.connecting }
 
     init() {
+        Timings.mark("init")
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("radio")
         voiceDir = dir.path
         engines = [NeuralEngineListening.name: { [ownListening] folder, job, input in job == .ears ? ownListening.hear(folder: folder, pcm: input) : nil }]
@@ -83,6 +84,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         loadCatalog(dir: dir.path)
         Self.protectTakes(dataDir: dir.path)
         desk = Desk.open(dataDir: dir.path, host: self)
+        Timings.mark("desk-open")
         // a model's files come with the system's own transfers, which go on while the app is in the background
         ModelTransfers.shared.model = self
         ModelTransfers.shared.open()
@@ -118,7 +120,9 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         }
         #endif
         let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in Timings.mark("foreground") }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Timings.mark("active")
             self?.setFront(true)
             // a request left open when the app went away is dead by now: ask the computers again, at once
             DispatchQueue.global(qos: .userInitiated).async { self?.desk.wake() }
@@ -131,6 +135,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
             self.connect(links)
         }
         if let links { connect(links) }
+        Timings.mark("linked")
     }
 
     /// The kept pairing links, or nil when the Keychain could not be read: then nothing is connected and nothing
@@ -278,6 +283,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         // only when something he can see has changed: the chat is not laid out again for nothing
         let now = desk.view()
         if now != view {
+            if Timings.on, let newest = now.feed.last?.id, newest != view.feed.last?.id { Timings.mark("newest \(newest)") }
             // a team given its colour just now: the notification extension shows it the same
             if now.colours != view.colours { Together.keepTeamColours(now.colours) }
             view = now
