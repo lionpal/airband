@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn a_pairing_is_in_use_only_once_a_radio_has_reached_the_tower_with_it() {
         let app = super::super::http::tests::app("status-reached");
-        let pairing = config::PairedRadio { name: "phone".into(), secret: "cd".repeat(32) };
+        let pairing = config::PairedRadio { name: "phone".into(), secret: "cd".repeat(32).into() };
         app.settings.change(|cfg| cfg.pairings.push(pairing.clone())).unwrap();
         let reached = || Status::of(&app).paired.iter().map(|p| p.reached).collect::<Vec<_>>();
         assert_eq!(reached(), [false], "its code was shown, and nothing came");
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn a_radio_on_a_call_is_shown_by_its_pairings_name_not_its_channel() {
         let app = super::super::http::tests::app("status-names");
-        let pairing = config::PairedRadio { name: "phone".into(), secret: "ab".repeat(32) };
+        let pairing = config::PairedRadio { name: "phone".into(), secret: "ab".repeat(32).into() };
         let channel = super::super::push::channel_of(&pairing).unwrap();
         app.settings.change(|cfg| cfg.pairings.push(pairing.clone())).unwrap();
         {

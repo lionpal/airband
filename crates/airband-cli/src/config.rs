@@ -17,8 +17,8 @@ pub(crate) struct Config {
     pub(crate) token: String,
     /// What a radio paired directly is given instead: good for `/v1/radio/` and nothing else, so a pairing link
     /// cannot be used to report as an agent (an agent can name a command for the tower to run).
-    #[serde(default = "new_token")]
-    pub(crate) radio_token: String,
+    #[serde(default = "new_secret_token")]
+    pub(crate) radio_token: Secret,
     /// What sessions are told his name is.
     #[serde(default = "default_name")]
     pub(crate) name: String,
@@ -33,15 +33,16 @@ pub(crate) struct Config {
     /// What cuts a long message down to a sentence or two: the one he chose, on his phone or in `airband
     /// setup`. Until he has chosen, nothing does, and he gets each message as it was written. When it does not
     /// answer he is told so; no other model is asked in its place, and nothing is ever worked out from the
-    /// words themselves in place of a model.
-    #[serde(default)]
+    /// words themselves in place of a model. Its key is its provider's kept key (`keys`), and is written there
+    /// only.
+    #[serde(default, serialize_with = "without_key")]
     pub(crate) summarizer: Summarizer,
     /// How the model that writes his summaries is to write them, in his own words, set on his phone; nothing
     /// for the usual text (`airband_core::summary`). Only that part of the question is his. Never logged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) summary_brief: Option<String>,
     /// The keys he has given, each under the id of the provider it is for. What uses a key (summaries) holds
-    /// its value here in memory; the settings file writes that as `key:<name>`.
+    /// its value in memory, and is read with it from here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) keys: BTreeMap<String, StoredKey>,
     /// The relay radios reach this tower through: airband's own unless he names another (`airband relay <url>`)
@@ -51,7 +52,7 @@ pub(crate) struct Config {
     pub(crate) relay: Option<String>,
     /// The key the relay asks for before it opens a channel, if it asks for one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) relay_admission: Option<String>,
+    pub(crate) relay_admission: Option<Secret>,
     /// How to start a new agent, by name. The ones for the coding tools airband knows come with it (a tool's
     /// row, `catalog/tools/`), are here whenever the settings are read, and are never written to the file: a
     /// later version's correction to one reaches every computer. The file holds only the ones he added, under
@@ -113,7 +114,7 @@ fn his_own<S: serde::Serializer>(all: &BTreeMap<String, Launcher>, to: S) -> Res
 pub(crate) struct StoredKey {
     /// The provider it is for, by the name its row in `catalog/providers/` gives it.
     pub(crate) provider: String,
-    pub(crate) secret: String,
+    pub(crate) secret: Secret,
 }
 
 impl Config {
@@ -126,7 +127,7 @@ impl Config {
     }
     /// The key he gave for a provider. The one rule: a provider has one key here, kept under the provider's id.
     pub(crate) fn key_of(&self, provider: &str) -> Option<String> {
-        self.keys.get(provider).map(|k| k.secret.clone())
+        self.keys.get(provider).map(|k| k.secret.to_string())
     }
     /// Keep a provider's key, under the provider's own id. A new one takes the place of the one before, wherever
     /// that one was in use.
@@ -135,7 +136,7 @@ impl Config {
         if self.summarizer.kind == provider && Some(&self.summarizer.key) == was.as_ref() {
             self.summarizer.key = secret.clone();
         }
-        self.keys.insert(provider.to_string(), StoredKey { provider: provider.to_string(), secret });
+        self.keys.insert(provider.to_string(), StoredKey { provider: provider.to_string(), secret: secret.into() });
     }
     /// The harnesses a new agent can be started with, each once. Which starts one is `launch::starter`'s alone to
     /// say, and never by where it stands here.
@@ -147,14 +148,27 @@ impl Config {
     }
 }
 
-mod keys;
-pub(crate) use keys::*;
+pub(crate) mod secret;
+pub(crate) use secret::Secret;
+
+/// The summarizer as the settings file has it: without its key, which is its provider's kept key.
+fn without_key<S: serde::Serializer>(using: &Summarizer, to: S) -> Result<S::Ok, S::Error> {
+    Summarizer { key: String::new(), ..using.clone() }.serialize(to)
+}
 
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct PairedRadio {
     pub(crate) name: String,
     /// 32 random bytes as hex, shared with that radio and nobody else, the relay included.
-    pub(crate) secret: String,
+    pub(crate) secret: Secret,
+}
+
+#[cfg(test)]
+impl PairedRadio {
+    /// It as a settings file written by hand has it, secret and all: for a test's settings.
+    pub(crate) fn in_the_clear(&self) -> serde_json::Value {
+        serde_json::json!({ "name": self.name, "secret": &*self.secret })
+    }
 }
 
 impl std::fmt::Debug for Config {
@@ -217,6 +231,10 @@ pub(crate) use airband_core::encode::random_hex;
 fn default_permission_wait() -> u64 {
     180
 }
+/// A new token, kept as a secret.
+fn new_secret_token() -> Secret {
+    new_token().into()
+}
 fn new_token() -> String {
     random_hex(24)
 }
@@ -226,7 +244,7 @@ fn new_token() -> String {
 pub(crate) fn home() -> PathBuf {
     #[cfg(test)]
     return tests_home::get();
-    // Windows' own say first there: HOME is often unset, and set by a shell (Git Bash, which runs Claude Code's
+    // Windows' own say first there: HOME is often unset, and set by a shell (Git Bash, which runs some coding tools'
     // hooks) it can be somewhere else, and a hook and the tower would then keep their files apart
     #[cfg(all(not(test), windows))]
     return std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).expect("no home directory (USERPROFILE or HOME)");
@@ -264,7 +282,7 @@ mod tests {
         assert!(reach().unwrap().is_none(), "no file: nothing to reach");
         std::fs::create_dir_all(dir()).unwrap();
         // the keys' places hold marks the vault would have to open; reaching the tower never asks it
-        std::fs::write(file(), serde_json::json!({ "port": 7400, "token": "own", "radio_token": crate::vault::MARK }).to_string()).unwrap();
+        std::fs::write(file(), serde_json::json!({ "port": 7400, "token": "own", "radio_token": { "kept": "radio_token" } }).to_string()).unwrap();
         let r = reach().unwrap().unwrap();
         assert_eq!((r.port, r.token.as_str()), (7400, "own"));
         std::fs::write(file(), "not json").unwrap();
@@ -339,7 +357,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("vault")).unwrap();
         crate::vault::tests_folder::set(dir.join("vault"));
         let path = dir.join("config.json");
-        let key = |provider: &str| StoredKey { provider: provider.into(), secret: format!("sk-{provider}-0123456789") };
+        let key = |provider: &str| StoredKey { provider: provider.into(), secret: format!("sk-{provider}-0123456789").into() };
         let mut cfg = parse("{}", &path).unwrap();
         cfg.keys.insert("one".into(), key("one"));
         cfg.keys.insert("two".into(), key("two"));
@@ -377,7 +395,33 @@ mod tests {
         // his usual, once he has one, is read and written as its id
         let cfg = parse(r#"{"launcher":"mine"}"#, &file()).unwrap();
         assert_eq!(cfg.launcher, Some(airband_core::ids::LauncherId::new("mine")));
-        assert_eq!(serde_json::to_value(&cfg).unwrap()["launcher"], "mine");
+        assert_eq!(secret::seal(&cfg).unwrap().0["launcher"], "mine");
+    }
+
+    #[test]
+    fn no_secret_of_the_settings_is_ever_written_in_the_clear() {
+        let dir = std::env::temp_dir().join(format!("airband-cfg-clear-{}", random_hex(4)));
+        std::fs::create_dir_all(dir.join("vault")).unwrap();
+        crate::vault::tests_folder::set(dir.join("vault"));
+        let path = dir.join("config.json");
+        let mut cfg = parse("{}", &path).unwrap();
+        cfg.radio_token = "SECRET-ONE".into();
+        cfg.relay_admission = Some("SECRET-TWO".into());
+        cfg.pairings.push(PairedRadio { name: "phone".into(), secret: "SECRET-THREE".into() });
+        cfg.keep_key("maker", "SECRET-FOUR".into());
+        cfg.summarizer = crate::providers::Use { kind: "other".into(), offer: "small".into(), key: "SECRET-FIVE".into(), set: Default::default() };
+        // the settings are written sealed or not at all
+        assert!(serde_json::to_string(&cfg).is_err());
+        save_at(&cfg, &path, &hold_at(&path).unwrap()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for secret in ["SECRET-ONE", "SECRET-TWO", "SECRET-THREE", "SECRET-FOUR", "SECRET-FIVE"] {
+            assert!(!text.contains(secret), "{secret} is in the file");
+        }
+        // and read back whole, the summarizer's key as its provider's kept key
+        let back = parse(&text, &path).unwrap();
+        assert_eq!((&*back.radio_token, back.relay_admission.as_deref(), &*back.pairings[0].secret, back.key_of("maker").as_deref()), ("SECRET-ONE", Some("SECRET-TWO"), "SECRET-THREE", Some("SECRET-FOUR")));
+        assert_eq!((back.summarizer.key.as_str(), back.key_of("other").as_deref()), ("SECRET-FIVE", Some("SECRET-FIVE")));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -385,7 +429,7 @@ mod tests {
         let mut cfg = parse("{}", &file()).unwrap();
         assert_eq!(cfg.key_of("maker"), None);
         cfg.keep_key("maker", "first".into());
-        cfg.summarizer = Use { kind: "maker".into(), offer: "small".into(), key: "first".into(), set: Default::default() };
+        cfg.summarizer = crate::providers::Use { kind: "maker".into(), offer: "small".into(), key: "first".into(), set: Default::default() };
         cfg.keep_key("maker", "second".into());
         assert_eq!((cfg.key_of("maker").as_deref(), cfg.keys.len(), cfg.summarizer.key.as_str()), (Some("second"), 1, "second"));
         // another provider's key is its own

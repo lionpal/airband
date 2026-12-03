@@ -480,9 +480,9 @@ mod tests {
     /// With no radio heard from lately, a request for leave is put to him only when a phone can be woken.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_phone_that_can_be_woken_is_someone_to_ask_with_no_radio_there() {
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = push::channel_of(&phone).unwrap();
-        let app = super::super::http::tests::app_with("permit-wake", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone], "permission_wait": 30 }));
+        let app = super::super::http::tests::app_with("permit-wake", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
         let ask = || PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None };
         super::super::logged::take();
         assert_eq!(super::ask(&app, ask()).state, agent::Leave::Nobody, "nobody there and nothing to wake");
@@ -527,9 +527,9 @@ mod tests {
     /// until the chat has that id, so a line under any other id would show his answer twice.
     #[tokio::test(flavor = "multi_thread")]
     async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with() {
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = push::channel_of(&phone).unwrap();
-        let app = super::super::http::tests::app_with("permit-line-id", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone], "permission_wait": 30 }));
+        let app = super::super::http::tests::app_with("permit-line-id", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
         push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
         let ask = || PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None };
         let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
@@ -551,9 +551,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_waits_no_longer_than_its_tool_gives_it() {
         // a phone that can be woken: someone to ask
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = push::channel_of(&phone).unwrap();
-        let app = super::super::http::tests::app_with("permit-until", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone], "permission_wait": 30 }));
+        let app = super::super::http::tests::app_with("permit-until", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
         push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
         let now = airband_core::clock::now_secs();
         let ask = |until: Option<u64>| PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make release`".into(), detail: String::new(), question: None, until, settled_in: None };
@@ -586,9 +586,9 @@ mod tests {
     /// phone afterwards does nothing.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_its_tool_refused_itself_is_over_as_that() {
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = push::channel_of(&phone).unwrap();
-        let app = super::super::http::tests::app_with("permit-stopped", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone], "permission_wait": 180 }));
+        let app = super::super::http::tests::app_with("permit-stopped", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 180 }));
         push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
         let asked = super::ask(&app, PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in: None });
         let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
@@ -608,9 +608,9 @@ mod tests {
     /// once while it is on his phone, and on the card still after it moved to the keyboard.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_settled_at_its_tool_is_seen_there_whatever_became_of_the_hook() {
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = push::channel_of(&phone).unwrap();
-        let app = super::super::http::tests::app_with("permit-record", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone], "permission_wait": 180 }));
+        let app = super::super::http::tests::app_with("permit-record", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 180 }));
         push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
         let dir = std::env::temp_dir().join(format!("airband-record-{}", config::random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
@@ -649,9 +649,9 @@ mod tests {
     /// question of the agent's waiting does not hide a nudge about something else.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_nudge_and_its_request_make_one_card_in_whichever_order_they_come() {
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = push::channel_of(&phone).unwrap();
-        let app = super::super::http::tests::app_with("permit-nudge", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone], "permission_wait": 30 }));
+        let app = super::super::http::tests::app_with("permit-nudge", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
         push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
         let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") };
         let ask = |question: Option<airband_core::agent::Asked>| PermissionAsk { schema: agent::SCHEMA.into(), agent: agent.clone(), what: "run `ls`".into(), detail: String::new(), question, until: None, settled_in: None };

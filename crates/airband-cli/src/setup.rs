@@ -140,7 +140,7 @@ pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
         now.summarizer = cfg.summarizer.clone();
         // a key he gave is the provider's one key: it takes the place of the one before, under any name
         for key in cfg.keys.iter().filter(|(name, key)| before.keys.get(*name) != Some(*key)).map(|(_, key)| key) {
-            now.keep_key(&key.provider, key.secret.clone());
+            now.keep_key(&key.provider, key.secret.to_string());
         }
         Ok(())
     })?;
@@ -165,12 +165,14 @@ fn used_for(cfg: &Config, secret: &str) -> Vec<&'static str> {
 
 /// `airband keys [add <provider> | remove <name>]`. A key is never shown.
 pub(crate) fn keys(args: &[String]) -> Result<(), String> {
-    let cfg = config::load();
+    let cfg = config::load()?;
     if let Some(why) = cfg.keyless.clone() {
         return Err(format!("The keys cannot be read from here: {why}"));
     }
-    match args.first().map(String::as_str) {
-        None => {
+    let read = crate::words("keys", args, &[], &[])?;
+    let words: Vec<&str> = read.rest.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        [] => {
             println!("Kept encrypted, {}. The settings file holds none.", crate::vault::place());
             if cfg.keys.is_empty() {
                 println!("No keys yet. Add them with:  airband setup");
@@ -181,8 +183,7 @@ pub(crate) fn keys(args: &[String]) -> Result<(), String> {
             }
             println!("Change them:  airband setup  |  airband keys add <provider>  |  airband keys remove <name>");
         }
-        Some("add") => {
-            let provider = args.get(1).ok_or("airband keys add <provider>")?;
+        ["add", provider] => {
             let p = providers::provider(provider).filter(|p| p.key).ok_or_else(|| format!("no provider called \"{provider}\" takes a key: {}", airband_core::catalog::current().providers.iter().filter(|p| p.key).map(|p| p.id.as_str()).collect::<Vec<_>>().join(", ")))?;
             let pasted = secret("Paste the key (it will not show): ");
             if pasted.is_empty() {
@@ -195,14 +196,13 @@ pub(crate) fn keys(args: &[String]) -> Result<(), String> {
             })?;
             println!("Kept as \"{}\". Choose what uses it with:  airband setup", p.id);
         }
-        Some("remove") => {
-            let name = args.get(1).ok_or("airband keys remove <name>")?;
-            let k = cfg.keys.get(name).ok_or_else(|| format!("there is no key called \"{name}\""))?;
+        ["remove", name] => {
+            let k = cfg.keys.get(*name).ok_or_else(|| format!("there is no key called \"{name}\""))?;
             let uses = used_for(&cfg, &k.secret);
             if !uses.is_empty() {
                 return Err(format!("\"{name}\" is used for {}. Choose something else for that first:  airband setup", uses.join(", ")));
             }
-            let name = name.clone();
+            let name = name.to_string();
             config::change(|now| {
                 now.keys.remove(&name);
                 Ok(())
@@ -210,12 +210,12 @@ pub(crate) fn keys(args: &[String]) -> Result<(), String> {
             println!("Removed.");
         }
         // before installing a copy signed with another certificate, which the keychain would take for a stranger
-        Some("carry") => match crate::vault::carry() {
+        ["carry"] => match crate::vault::carry() {
             Ok(true) => println!("The keys are out of the keychain and kept in an encrypted file. Install the new copy of airband now: it puts them back in the keychain."),
             Ok(false) => println!("There is nothing in the keychain to move."),
             Err(why) => println!("{}", crate::vault::after_failed_carry(&why)?),
         },
-        Some(other) => return Err(format!("airband keys takes add, remove or carry, not \"{other}\"")),
+        _ => return Err("airband keys  |  airband keys add <provider>  |  airband keys remove <name>  |  airband keys carry".into()),
     }
     Ok(())
 }

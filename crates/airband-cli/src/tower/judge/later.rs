@@ -169,9 +169,9 @@ mod tests {
     /// A tower with one phone to wake (through a relay that answers nothing) and one agent's line waiting to be
     /// heard, as it is recorded; the phone's keys, to open what it was sent.
     fn waking(name: &str) -> (Arc<App>, airband_core::relay::Keys) {
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let keys = airband_core::relay::Keys::derive(&phone.secret).unwrap();
-        let app = crate::tower::http::tests::app_with(name, serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone] }));
+        let app = crate::tower::http::tests::app_with(name, serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()] }));
         push::register(&app, &keys.channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
         {
             let mut inner = app.change();

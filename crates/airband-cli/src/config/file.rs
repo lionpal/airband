@@ -50,7 +50,7 @@ pub(super) fn kept(path: &Path) -> Result<serde_json::Map<String, serde_json::Va
     type Last = Option<(PathBuf, std::time::SystemTime, serde_json::Map<String, serde_json::Value>)>;
     static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
     let stamp = stamp_of(path);
-    let mut last = LAST.lock().unwrap();
+    let mut last = crate::lock::held(&LAST);
     if let (Some(stamp), Some((of, at, map))) = (stamp, last.as_ref())
         && of == path && *at == stamp {
             return Ok(map.clone());
@@ -66,26 +66,41 @@ pub(super) fn kept(path: &Path) -> Result<serde_json::Map<String, serde_json::Va
 /// Where the keychain cannot be read (a shell over SSH) the settings still come back, with marks where the
 /// keys are and [`Config::keyless`] saying why: a command that needs no key goes on working.
 pub(super) fn parse(text: &str, path: &Path) -> Result<Config, String> {
-    let mut doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let missing = match crate::vault::sealed(text).then(|| kept(path)) {
-        Some(Ok(kept)) => {
-            crate::vault::open(&mut doc, &kept)?;
-            None
-        }
-        Some(Err(e)) => Some(e),
-        None => None,
-    };
-    if missing.is_none() {
-        fill_keys(&mut doc)?;
-    }
+    let mut doc = document(text)?;
     // a launcher in the file under a name airband uses is not read at all: that name is airband's own
     if let Some(his) = doc.get_mut("launchers").and_then(|l| l.as_object_mut()) {
         his.retain(|name, _| !built_in().any(|b| b.name == *name));
     }
-    let mut cfg: Config = serde_json::from_value(doc).map_err(|e| e.to_string())?;
+    // read first without the keys: whether any secret is kept in the vault is known by reading the settings
+    let (mut cfg, needs_keys) = secret::open::<Config>(doc.clone(), None)?;
+    let mut missing = None;
+    if needs_keys {
+        match kept(path) {
+            Ok(kept) => cfg = secret::open::<Config>(doc, Some(&kept))?.0,
+            Err(e) => missing = Some(e),
+        }
+    }
     cfg.launchers = with_built_in(std::mem::take(&mut cfg.launchers));
+    // the summarizer's key is its provider's kept key
+    if cfg.summarizer.key.is_empty()
+        && let Some(key) = cfg.key_of(&cfg.summarizer.kind)
+    {
+        cfg.summarizer.key = key;
+    }
     cfg.keyless = missing;
     Ok(cfg)
+}
+
+/// The settings file's text as a document, written the way it is written now (`vault::from_before`).
+fn document(text: &str) -> Result<serde_json::Value, String> {
+    let mut doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    crate::vault::from_before(&mut doc);
+    Ok(doc)
+}
+/// Do these settings keep a secret in the vault? Read as settings, never by looking at the text. Text that is
+/// not settings keeps none.
+fn keeps_secrets(text: &str) -> bool {
+    document(text).and_then(|doc| secret::open::<Config>(doc, None)).is_ok_and(|(_, needs_keys)| needs_keys)
 }
 
 /// The file's text for these settings, and the keys to keep once it is written. The keys are never in it: they
@@ -96,16 +111,20 @@ pub(super) fn render(cfg: &Config, path: &Path) -> Result<(String, Option<serde_
     cfg.keys_read().map_err(|why| format!("the settings cannot be changed from here: {why}"))?;
     // a file that is there and cannot be read is never taken as one without keys: that would write over it
     let existing = airband_io::files::read_text(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.unwrap_or_default();
-    let mut doc = serde_json::to_value(cfg).unwrap();
-    name_keys(&mut doc);
-    let before = if crate::vault::sealed(&existing) { kept(path)? } else { Default::default() };
-    let now = crate::vault::seal(&mut doc, &before);
+    // a provider has one key here: the summarizer's is kept as its provider's
+    let mut cfg = cfg.clone();
+    if !cfg.summarizer.key.is_empty() && cfg.key_of(&cfg.summarizer.kind).as_deref() != Some(cfg.summarizer.key.as_str()) {
+        let (kind, key) = (cfg.summarizer.kind.clone(), cfg.summarizer.key.clone());
+        cfg.keep_key(&kind, key);
+    }
+    let (doc, now) = secret::seal(&cfg)?;
+    let before = if keeps_secrets(&existing) { kept(path)? } else { Default::default() };
     let mut both = before.clone();
     both.extend(now.clone());
     if both != before {
         crate::vault::put(&both)?;
     }
-    Ok((format!("{}\n", serde_json::to_string_pretty(&doc).unwrap()), (now != both).then_some(now)))
+    Ok((format!("{}\n", serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?), (now != both).then_some(now)))
 }
 
 /// Once the file is written: only the keys it marks are kept.
@@ -113,12 +132,8 @@ pub(super) fn keep_only(keys: Option<serde_json::Map<String, serde_json::Value>>
     keys.map_or(Ok(()), |keys| crate::vault::put(&keys))
 }
 
-/// Held while the settings are read, changed and written, by every airband process: a change made from
-/// another one in between is never written over.
-pub(crate) fn hold() -> Result<crate::lock::Held, String> {
-    hold_at(&file())
-}
-/// Hold the settings file at `path` while it is read, changed and written.
+/// Hold the settings file at `path` while it is read, changed and written, by every airband process: a change
+/// made from another one in between is never written over.
 pub(crate) fn hold_at(path: &Path) -> Result<crate::lock::Held, String> {
     crate::lock::take(&path.with_extension("lock"))
 }
@@ -160,36 +175,48 @@ pub(super) fn existing(path: &std::path::Path) -> Result<Option<(String, Config)
     }
 }
 
-/// Read the config, creating it (with a fresh token) on first use.
-pub(crate) fn load() -> Config {
-    let path = file();
-    airband_io::files::make_folder(&dir()).expect("cannot create ~/.airband");
+/// Read the config, creating it (with a fresh token) on first use. What keeps it from being read, or from being
+/// written when it is new or out of date, is said to whoever asked: nothing here ends the program.
+pub(crate) fn load() -> Result<Config, String> {
+    load_at(&file())
+}
+
+pub(super) fn load_at(path: &Path) -> Result<Config, String> {
+    let folder = path.parent().ok_or_else(|| format!("{} is in no folder", path.display()))?;
+    airband_io::files::make_folder(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     // read and, when it is new or out of date, written while no other airband process is changing it
-    let _held = hold().unwrap_or_else(|why| {
-        eprintln!("airband: {why}");
-        std::process::exit(2);
-    });
-    let (existing, cfg) = match existing(&path) {
-        Ok(Some((text, cfg))) => (Some(text), cfg),
-        Ok(None) => (None, parse("{}", &path).unwrap()),
-        Err(why) => {
-            eprintln!("{why}");
-            std::process::exit(2);
-        }
+    let _held = hold_at(path)?;
+    let (existing, cfg) = match existing(path)? {
+        Some((text, cfg)) => (Some(text), cfg),
+        None => (None, parse("{}", path)?),
     };
     // without the keys nothing is rewritten: the file is left exactly as it is
-    let (text, keys) = match render(&cfg, &path) {
+    let (text, keys) = match render(&cfg, path) {
         Ok(rendered) => rendered,
-        Err(_) if cfg.keyless.is_some() => return cfg,
-        Err(e) => {
-            eprintln!("airband: {e}");
-            std::process::exit(2);
-        }
+        Err(_) if cfg.keyless.is_some() => return Ok(cfg),
+        Err(e) => return Err(e),
     };
     if existing.as_deref() != Some(text.as_str()) {
-        write_private(&path, &text).expect("cannot write ~/.airband/config.json");
+        write_private(path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         // the keys it no longer marks are let go; one that cannot be is harmless, and kept until the next save
         keep_only(keys).ok();
     }
-    cfg
+    Ok(cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_that_cannot_be_read_are_said_to_whoever_asked_and_left_as_they_are() {
+        let dir = std::env::temp_dir().join(format!("airband-load-{}", random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, "{ not settings").unwrap();
+        // an error to the command that asked, which says so and ends as it ends; never the process stopped here
+        assert!(load_at(&path).unwrap_err().contains("cannot be read"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not settings");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

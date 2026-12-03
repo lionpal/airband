@@ -31,7 +31,7 @@ pub(crate) fn relay(cfg: Config, args: &[String]) -> Result<(), String> {
             }
             config::change(|now| {
                 now.relay = Some(url.trim_end_matches('/').to_string());
-                now.relay_admission = read.flag("admission").map(String::from);
+                now.relay_admission = read.flag("admission").map(config::Secret::from);
                 Ok(())
             })?;
             println!("Relay set to {url}. If airband is running it picks this up within ten seconds. Next: airband pair");
@@ -118,16 +118,18 @@ pub(crate) fn model(cfg: Config, args: &[String]) -> Result<(), String> {
 
 /// `airband lan [on | off]`: whether a paired phone on the same network may reach this computer straight.
 pub(crate) fn lan(cfg: Config, args: &[String]) -> Result<(), String> {
-    match args.first().map(String::as_str) {
-        None => {
-            println!("{}", if cfg.lan { "On: a paired phone on the same network reaches this computer directly, encrypted. Away from that network it goes through the relay." } else { "Off: a paired phone always goes through the relay." });
-            println!("Change it:  airband lan on  |  airband lan off");
-            return Ok(());
-        }
-        Some("on" | "off") => {}
-        Some(other) => return Err(format!("airband lan takes on or off, not \"{other}\"")),
-    }
-    let on = args.first().map(String::as_str) == Some("on");
+    let read = crate::words("lan", args, &[], &[])?;
+    let on = match read.rest.as_slice() {
+        [] => None,
+        [one] if one == "on" => Some(true),
+        [one] if one == "off" => Some(false),
+        _ => return Err("airband lan takes on or off".into()),
+    };
+    let Some(on) = on else {
+        println!("{}", if cfg.lan { "On: a paired phone on the same network reaches this computer directly, encrypted. Away from that network it goes through the relay." } else { "Off: a paired phone always goes through the relay." });
+        println!("Change it:  airband lan on  |  airband lan off");
+        return Ok(());
+    };
     config::change(|now| {
         now.lan = on;
         Ok(())
@@ -146,10 +148,10 @@ pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
     // two made at once under one name share one secret
     let secret = config::change(|now| {
         Ok(match now.pairings.iter().find(|p| p.name == name) {
-            Some(p) => p.secret.clone(),
+            Some(p) => p.secret.to_string(),
             None => {
                 let secret = airband_core::relay::new_secret();
-                now.pairings.push(config::PairedRadio { name: name.into(), secret: secret.clone() });
+                now.pairings.push(config::PairedRadio { name: name.into(), secret: secret.clone().into() });
                 secret
             }
         })
@@ -186,7 +188,8 @@ pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
 /// The last step of `airband start` and `airband setup`: with no phone that has ever connected, show the code and
 /// wait until one does, so he is told it worked. A code shown before and never used is shown again.
 pub(crate) fn first_phone() -> Result<(), String> {
-    let here = || crate::adapters::TowerHere::here(&config::load(), std::time::Duration::from_secs(5)).status();
+    let cfg = config::load()?;
+    let here = || crate::adapters::TowerHere::here(&cfg, std::time::Duration::from_secs(5)).status();
     // the tower was only just started: until it answers there is nothing a phone could reach
     let mut status = here();
     for _ in 0..40 {
@@ -206,7 +209,7 @@ pub(crate) fn first_phone() -> Result<(), String> {
     // the code of the pairing that waits for its phone, when there is one
     let name = status.paired.first().map_or("phone".to_string(), |p| p.name.clone());
     println!("\nOpen airband on your phone and scan this.");
-    pair(config::load(), &name)?;
+    pair(config::load()?, &name)?;
     if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         return Ok(());
     }
@@ -248,22 +251,25 @@ pub(crate) fn unpair(cfg: Config, name: Option<&str>) -> Result<(), String> {
 ///   airband quick add "Anti-AI" "Reread the writing style guide and fix what breaks it."
 ///   airband quick remove "Make no mistakes"
 pub(crate) fn quick(cfg: Config, args: &[String]) -> Result<(), String> {
-    match (args.first().map(String::as_str), args.get(1)) {
-        (None, _) => {
+    let read = crate::words("quick", args, &[], &[])?;
+    let words: Vec<&str> = read.rest.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        [] => {
             for q in airband_core::radio::quick_defaults().iter().chain(&cfg.quick) {
                 println!("{:<18} {}", q.label, q.text);
             }
             return Ok(());
         }
-        (Some("add"), Some(label)) => {
-            let text = args.get(2).cloned().unwrap_or_else(|| format!("{}.", label.trim_end_matches('.')));
+        ["add", label, text @ ..] if text.len() <= 1 => {
+            let label = label.to_string();
+            let text = text.first().map_or_else(|| format!("{}.", label.trim_end_matches('.')), |t| t.to_string());
             config::change(|now| {
-                now.quick.retain(|q| q.label != *label);
+                now.quick.retain(|q| q.label != label);
                 now.quick.push(airband_core::radio::Quick { label: label.clone(), text });
                 Ok(())
             })?;
         }
-        (Some("remove"), Some(label)) => config::change(|now| {
+        ["remove", label] => config::change(|now| {
             let before = now.quick.len();
             now.quick.retain(|q| q.label != *label);
             if now.quick.len() == before { Err(format!("no quick message of yours is called \"{label}\"")) } else { Ok(()) }

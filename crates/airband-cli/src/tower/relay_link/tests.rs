@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pairing_undone_is_never_opened_on_the_relay_again() {
     let app = crate::tower::http::tests::app("unpaired-link");
-    let phone = crate::config::PairedRadio { name: "phone".into(), secret: "11".repeat(32) };
+    let phone = crate::config::PairedRadio { name: "phone".into(), secret: "11".repeat(32).into() };
     app.settings.change(|c| c.pairings.push(phone.clone())).unwrap();
     // a relay nothing listens on: were it asked, the link would wait on it, not end
     let serve = Serve::new(&app, Some("http://127.0.0.1:9".into()), &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
@@ -37,7 +37,7 @@ async fn a_channel_the_relay_keeps_closed_is_opened_once_and_never_again() {
         }
     });
     let app = crate::tower::http::tests::app("closed-link");
-    let phone = crate::config::PairedRadio { name: "phone".into(), secret: "22".repeat(32) };
+    let phone = crate::config::PairedRadio { name: "phone".into(), secret: "22".repeat(32).into() };
     app.settings.change(|c| {
         c.pairings.push(phone.clone());
         c.relay = Some(relay.clone());
@@ -268,7 +268,7 @@ async fn a_kept_message_whose_answer_failed_is_let_go_without_waiting_out_the_pu
 async fn a_link_started_again_pulls_under_the_same_tower_id() {
     use airband_core::relay::TOWER_HEADER;
     let app = crate::tower::http::tests::app("tower-id");
-    let phone = crate::config::PairedRadio { name: "phone".into(), secret: "77".repeat(32) };
+    let phone = crate::config::PairedRadio { name: "phone".into(), secret: "77".repeat(32).into() };
     let tower = |relay: &str| {
         let serve = Serve::new(&app, Some(relay.into()), &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
         let said = serve.pulling.lock().unwrap().headers();

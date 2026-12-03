@@ -51,7 +51,7 @@ pairing link carries, opens `/v1/radio/` only.
 
 | `deliver.kind` | How the tower gets his reply to the agent |
 |---|---|
-| `socket` | A socket at `path` on the tower's machine that takes a turn as one line of JSON, after a line showing `token` when it asks for one. Claude Code's per-session inbox is one. |
+| `socket` | A socket at `path` on the tower's machine (a named pipe on Windows) that takes his words in the lines the agent's tool reads, after a line showing `token` when it asks for one. What those lines are, and how the session says back what came of each message (with `replies`, the folder the tower's own socket has to be in), is the tool's adapter's to say: a `harness` with no adapter that writes to a socket cannot be reached this way. Claude Code's per-session inbox is one. |
 | `command` | Runs `argv` with the message on standard input and `AIRBAND_AGENT_ID` in the environment. |
 | `keys` | Types the message into a terminal's `pane` and presses Enter, as the terminal's row in `catalog/terminals/` says. Works for anything in a terminal. |
 | `held` | The tower runs this agent and holds its input: his words are written there as his own turn. |
@@ -483,13 +483,13 @@ It is given no tools. `airband setup` or `airband model` chooses it; it is `summ
 
 ```json
 { "kind": "command", "offer": "own", "argv": ["claude", "-p", "--model", "haiku", "…"] }
-{ "kind": "gemini", "offer": "flash-lite", "key": "key:gemini", "model": "gemini-flash-latest" }
-{ "kind": "openai", "offer": "luna", "url": "https://api.openai.com/v1", "key": "key:openai", "model": "…" }
+{ "kind": "gemini", "offer": "flash-lite", "model": "gemini-flash-latest" }
+{ "kind": "openai", "offer": "luna", "url": "https://api.openai.com/v1", "model": "…" }
 { "kind": "none" }
 ```
 
 `kind` is a provider's id and `offer` is which of its offers (a provider can do one job more than one way).
-The key is the provider's: one key serves all its offers.
+The key is the provider's, kept in `keys` under its id and never written here: one key serves all its offers.
 
 A provider's row says how its key is tested, under `key.check`: `{ method, url, auth: { header, prefix },
 headers, good, wrong_key, refused, paid }`. It is one request that costs nothing and that a wrong key fails
