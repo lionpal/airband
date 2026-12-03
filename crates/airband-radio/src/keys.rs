@@ -2,9 +2,12 @@
 //! the provider's row names (`airband_core::providers::Check`): one that costs nothing and that a wrong key
 //! fails. What came of it is read from the status alone, by the row's lists, and said to him in the words
 //! here. Nothing the service writes back is read, and a key that did not pass is not kept anywhere.
-use airband_core::providers::{Check, KeyCheck, Method, Provider};
+use airband_core::providers::{Check, KeyCheck, Method, Provider, Unfilled};
 use std::collections::BTreeMap;
 use std::time::Duration;
+
+/// How long a service is given to answer a key's test.
+const TEST_WAIT: Duration = Duration::from_secs(20);
 
 /// How a key is tested: [`check`], or a stand-in for it where no service may be called.
 pub(crate) type Test = fn(&Check, &str, &BTreeMap<String, String>) -> KeyCheck;
@@ -23,7 +26,7 @@ pub(crate) fn check(check: &Check, key: &str, settings: &BTreeMap<String, String
     let url = match check.address(settings) {
         // one that does not name a place to reach (a setting that made it no address) is his setting to fix,
         // not a connection that failed
-        Ok(url) if airband_core::links::web(&url).is_none() => return KeyCheck::BadSetting { why: format!("“{url}” is not an address. Check the settings for this service.") },
+        Ok(url) if airband_core::links::web(&url).is_none() => return KeyCheck::BadSetting { why: Unfilled::NoPlace { address: url } },
         Ok(url) => url,
         Err(bad_setting) => return bad_setting,
     };
@@ -32,7 +35,7 @@ pub(crate) fn check(check: &Check, key: &str, settings: &BTreeMap<String, String
         Method::Get => crate::net::Verb::Get,
     };
     let ask = crate::net::Ask::to(verb, url).header(check.auth.header.as_str(), check.auth.value(key)).headers(check.headers.iter());
-    let answered = crate::net::Client::new(Duration::from_secs(20)).send(ask);
+    let answered = crate::net::Client::new(TEST_WAIT).send(ask);
     match answered {
         Ok(res) => check.read(res.status().as_u16()),
         Err(_) => KeyCheck::Unreachable,
@@ -52,6 +55,8 @@ mod tests {
     fn an_address_that_names_no_place_is_his_setting_to_fix_and_not_no_connection() {
         let set = BTreeMap::new();
         assert!(matches!(check(&row("{region}"), "good", &[("region".to_string(), "not an address".to_string())].into()), KeyCheck::BadSetting { .. }));
+        // an address that fills and names no place
+        assert_eq!(check(&row("mailto:{region}"), "good", &[("region".to_string(), "x".to_string())].into()), KeyCheck::BadSetting { why: Unfilled::NoPlace { address: "mailto:x".into() } });
         assert_eq!(check(&row("http://127.0.0.1:9/models"), "good", &set), KeyCheck::Unreachable);
     }
     use std::io::{Read, Write};
@@ -115,9 +120,8 @@ mod tests {
         assert_eq!(check(&row("http://127.0.0.1:9/models"), "good", &set), KeyCheck::Unreachable);
         // a setting the address names that he has not filled in is said as that, never as no connection
         let unset = check(&row("https://{region}.example/models"), "good", &set);
-        assert!(matches!(&unset, KeyCheck::BadSetting { why } if why.contains("region")), "{unset:?}");
-        let p = airband_core::catalog::current().providers[0].clone();
-        assert!(!unset.said(&p.name).unwrap().contains("connection"));
+        assert!(matches!(&unset, KeyCheck::BadSetting { why: Unfilled::NotAPart { field, .. } } if field == "region"), "{unset:?}");
+        assert_eq!(unset.trouble(), Some(airband_core::providers::Trouble::NotSet));
     }
 
     #[test]

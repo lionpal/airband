@@ -32,7 +32,7 @@ pub(crate) fn say_until(host: &dyn RadioHost, mouth: &crate::mouth::Mouth, text:
     // When the voice he chose cannot speak, it stays the one he chose and he is told: nothing else speaks in
     // its place.
     if mouth.ready() {
-        return match mouth.say(host, text, stop, begun) {
+        return match mouth.say(host, text, stop, begun).map_err(|why| why.said()) {
             Ok(()) => Said::Aloud,
             Err(why) => {
                 host.told(why.clone());

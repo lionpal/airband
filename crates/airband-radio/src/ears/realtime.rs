@@ -3,26 +3,28 @@
 //! (`input_audio_buffer.append`) at 24 kHz, the only rate the session takes; what it has heard so far comes
 //! back as pieces of text added to the end (`…input_audio_transcription.delta`), and the whole of a stretch once
 //! it is asked to finish it (`input_audio_buffer.commit`, answered by `…completed`). Where the service is, where
-//! its secret is asked for and how the key is presented are its row's to say (`stream`, `pass`, `auth`).
+//! its secret is asked for, how the key is presented and how long a secret is to last are its row's to say
+//! (`stream`, `pass`, `auth`, `lasts`).
 #![expect(clippy::disallowed_macros, reason = "a listening service's own messages")]
 use super::*;
-use crate::ears_stream::{Socket, Wire, dial, read_briefly};
+use crate::ears_stream::{Opening, Piece, Wire, json};
 use serde_json::json;
 use tungstenite::Message;
-use tungstenite::client::IntoClientRequest;
 
-pub(super) const LISTENER: Listener = Listener { is: Interface { name: "realtime", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: true };
+pub(super) const LISTENER: Listener = Listener { is: Interface { name: "realtime", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name(), crate::models::field::LASTS.name()] }, wire: &WIRE, pass, once: true };
 
-const WIRE: Wire = Wire { connect, audio, end: |_| Message::text(json!({ "type": "input_audio_buffer.commit" }).to_string()), read, header: false, reopens: false };
+const WIRE: Wire = Wire { opening, audio, end: |_| Message::text(json!({ "type": "input_audio_buffer.commit" }).to_string()), read, header: false, reopens: false };
 
-/// The one rate the session takes sound at.
+/// The one rate the session takes sound at: the dialect's own, whatever service speaks it.
 pub(super) const SESSION_RATE: u32 = 24000;
 
 /// A client secret for one session: what it is to be (transcription only, by the model he chose, of sound at
-/// the session's rate, ended by the phone and never by the service's own idea of a pause), good for ten minutes.
+/// the session's rate, ended by the phone and never by the service's own idea of a pause), good for as long as
+/// the row says.
 fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, String> {
+    let seconds = by.said(crate::models::field::LASTS).and_then(Value::as_u64).ok_or_else(crate::ears::cannot_listen)?;
     let body = json!({
-        "expires_after": { "anchor": "created_at", "seconds": 600 },
+        "expires_after": { "anchor": "created_at", "seconds": seconds },
         "session": { "type": "transcription", "audio": { "input": {
             "format": { "type": "audio/pcm", "rate": SESSION_RATE },
             "transcription": { "model": set.get(crate::models::field::MODEL.name()).cloned().unwrap_or_default() },
@@ -36,13 +38,8 @@ fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) 
 }
 
 /// The secret goes in the request's own header; the session was described when it was made.
-fn connect(grant: &Pass, _request: &str) -> Result<Socket, ()> {
-    let (url, host) = grant.stream()?;
-    let mut req = url.into_client_request().map_err(|_| ())?;
-    req.headers_mut().insert("Authorization", airband_core::token::as_bearer(&grant.token).parse().map_err(|_| ())?);
-    let socket = dial(&host, req)?;
-    read_briefly(&socket);
-    Ok(socket)
+fn opening(_grant: &Pass, _request: &str) -> Opening {
+    Opening { bearer: true, ..Opening::default() }
 }
 
 fn audio(_request: &str, bytes: &[u8]) -> Message {
@@ -69,19 +66,12 @@ pub(super) fn resample(input: &[i16], from: u32, to: u32) -> Vec<i16> {
 }
 
 /// A piece of text adds to the stretch so far; the whole of it, once finished, is kept and ends its turn.
-fn read(m: &Message, kept: &mut Vec<String>, ended: &mut bool, so_far: &str) -> Option<String> {
-    let v: Value = serde_json::from_slice(&m.clone().into_data()).ok()?;
-    match v["type"].as_str()? {
-        "conversation.item.input_audio_transcription.delta" => Some(format!("{so_far}{}", v["delta"].as_str()?)),
-        "conversation.item.input_audio_transcription.completed" => {
-            let done = v["transcript"].as_str()?.trim();
-            if !done.is_empty() {
-                kept.push(done.to_string());
-            }
-            *ended = true;
-            Some(String::new())
-        }
-        _ => None,
+fn read(m: &Message) -> Vec<Piece> {
+    let Some(v) = json(m) else { return Vec::new() };
+    match (v["type"].as_str(), v["delta"].as_str(), v["transcript"].as_str()) {
+        (Some("conversation.item.input_audio_transcription.delta"), Some(more), _) => vec![Piece::More(more.into())],
+        (Some("conversation.item.input_audio_transcription.completed"), _, Some(done)) => vec![Piece::Finished(done.into()), Piece::TurnEnded],
+        _ => Vec::new(),
     }
 }
 
@@ -91,15 +81,10 @@ mod tests {
 
     #[test]
     fn its_pieces_add_up_and_the_finished_stretch_is_kept_and_ends_its_turn() {
-        let (mut kept, mut ended) = (Vec::new(), false);
         let delta = |d: &str| Message::text(json!({ "type": "conversation.item.input_audio_transcription.delta", "item_id": "i", "content_index": 0, "delta": d }).to_string());
-        let now = read(&delta("ship"), &mut kept, &mut ended, "").unwrap();
-        let now = read(&delta(" it"), &mut kept, &mut ended, &now).unwrap();
-        assert_eq!(now, "ship it");
-        assert!(kept.is_empty() && !ended);
+        assert_eq!(read(&delta(" it")), [Piece::More(" it".into())]);
         let done = Message::text(json!({ "type": "conversation.item.input_audio_transcription.completed", "item_id": "i", "content_index": 0, "transcript": "Ship it." }).to_string());
-        assert_eq!(read(&done, &mut kept, &mut ended, &now), Some(String::new()));
-        assert_eq!((kept, ended), (vec!["Ship it.".to_string()], true));
+        assert_eq!(read(&done), [Piece::Finished("Ship it.".into()), Piece::TurnEnded]);
     }
 
     #[test]

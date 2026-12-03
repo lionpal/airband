@@ -4,10 +4,19 @@
 //! way, over the part of the ring it will fill, until the engine says it is done.
 use super::*;
 
-/// The part of the ring a download fills, for a model that is got ready after it. Its 343 MB take a minute or
-/// two on a good connection, and getting it ready after that took 5 to 12 minutes on a phone (`docs/state.md`):
-/// the rest is the engine's, each of its steps an equal part.
-const DOWNLOAD_PART: f64 = 0.2;
+/// Where on the ring each part of getting a model ready lies: its download, then the engine's work. A model
+/// whose row says how the two compare ([`crate::models::download_part`]) has them share the ring in that
+/// measure. One with nothing to do after its download has the download fill it. One whose row does not say has
+/// each fill the whole ring in turn: how they compare is not known, and is not guessed.
+/// Returns how much of the ring the download fills, from its start, and where the engine's work starts (it
+/// fills the rest).
+fn parts(m: &Model) -> (f64, f64) {
+    match (crate::models::needs_preparing(m), crate::models::download_part(m)) {
+        (false, _) => (1.0, 1.0),
+        (true, Some(part)) => (part, part),
+        (true, None) => (1.0, 0.0),
+    }
+}
 
 /// Where getting the model ready has got.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
@@ -43,7 +52,8 @@ pub struct Readying {
 
 impl Readying {
     pub(super) fn of(step: ReadyStep, m: &Model) -> Readying {
-        let download = if crate::models::needs_preparing(m) { DOWNLOAD_PART } else { 1.0 };
+        let (download, engine_at) = parts(m);
+        let engine = 1.0 - engine_at;
         let (done, step_ends) = match step {
             ReadyStep::WaitingTurn | ReadyStep::WaitingNetwork => (0.0, download),
             ReadyStep::Downloading { got, of } => {
@@ -51,10 +61,10 @@ impl Readying {
                 (d, d)
             }
             // how many steps there are is not said yet: the whole of the engine's part is under way
-            ReadyStep::Preparing { of: 0, .. } => (download, 1.0),
+            ReadyStep::Preparing { of: 0, .. } => (engine_at, engine_at + engine),
             ReadyStep::Preparing { done, of } => {
-                let each = (1.0 - download) / of as f64;
-                (download + each * done as f64, (download + each * (done + 1) as f64).min(1.0))
+                let each = engine / of as f64;
+                (engine_at + each * done as f64, (engine_at + each * (done + 1) as f64).min(1.0))
             }
         };
         let percent = (done * 100.0).floor() as u32;
@@ -125,8 +135,11 @@ impl Chooser {
 mod tests {
     use super::*;
 
+    /// The part of the ring the test model's row says its download is.
+    const DOWNLOAD_PART: f64 = 0.2;
+
     fn model(prepare: bool) -> Model {
-        let with = if prepare { [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() } else { Default::default() };
+        let with = if prepare { [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready")), (crate::models::field::DOWNLOAD_PART.name().to_string(), serde_json::json!(DOWNLOAD_PART))].into() } else { Default::default() };
         Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with }
     }
 
@@ -155,6 +168,27 @@ mod tests {
         // a model with nothing to get ready after its download: the download is the whole ring
         let plain = Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &model(false));
         assert_eq!(plain.done, 0.5);
+    }
+
+    #[test]
+    fn how_a_download_and_getting_ready_share_the_ring_is_the_rows_and_never_guessed() {
+        // a row that says another measure is shown in it (it was one model's ratio, written in the code)
+        let mut m = model(true);
+        m.with.insert(crate::models::field::DOWNLOAD_PART.name().into(), serde_json::json!(0.5));
+        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &m).done, 0.25);
+        assert_eq!(Readying::of(ReadyStep::Preparing { done: 1, of: 2 }, &m).done, 0.75);
+        // one that does not say: each fills the whole ring in turn
+        m.with.remove(crate::models::field::DOWNLOAD_PART.name());
+        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &m).done, 0.5);
+        assert_eq!(Readying::of(ReadyStep::Preparing { done: 1, of: 2 }, &m).done, 0.5);
+        assert_eq!((Readying::of(ReadyStep::Preparing { done: 0, of: 0 }, &m).done, Readying::of(ReadyStep::Preparing { done: 0, of: 0 }, &m).step_ends), (0.0, 1.0));
+    }
+
+    #[test]
+    fn every_model_got_ready_after_its_download_says_how_the_two_compare() {
+        for m in &airband_core::catalog::built().models {
+            assert!(!crate::models::needs_preparing(m) || crate::models::download_part(m).is_some(), "{}", m.kind);
+        }
     }
 
     #[test]

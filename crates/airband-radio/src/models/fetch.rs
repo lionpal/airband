@@ -61,6 +61,14 @@ pub(crate) const PIECE: u64 = 16 << 20;
 /// own. The host's transfer keeps its own count.
 const AT_ONCE: usize = 4;
 
+/// How long a download is given to connect.
+const CONNECT_WAIT: Duration = Duration::from_secs(15);
+/// How long a download is given to send more each time it is read.
+const READ_WAIT: Duration = Duration::from_secs(30);
+
+/// How much of a piece is read and written at a time, in bytes.
+const WRITTEN_AT_ONCE: usize = 256 * 1024;
+
 /// The host's own way to move a file's bytes, which goes on while the app is in the background or closed.
 #[uniffi::export(with_foreign)]
 pub trait Transfers: Send + Sync {
@@ -368,7 +376,7 @@ impl Fetching {
                 }
                 None => {
                     let queue = Arc::new(Mutex::new(wanted.iter().cloned().collect::<VecDeque<Piece>>()));
-                    let client = crate::net::Client::download(Duration::from_secs(15), Duration::from_secs(30));
+                    let client = crate::net::Client::download(CONNECT_WAIT, READ_WAIT);
                     for _ in 0..AT_ONCE.min(wanted.len()) {
                         let (queue, client, tx, stop) = (queue.clone(), client.clone(), tx.clone(), &stop);
                         let sizes: Vec<u64> = m.files.iter().map(|f| f.size).collect();
@@ -554,7 +562,7 @@ fn fetch_own(client: &crate::net::Client, p: &Piece, size: u64, tx: &mpsc::Sende
     answered(res.status().as_u16(), start, p.until, size)?;
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&p.to).map_err(|_| FetchFailed::NotWritten)?;
     let mut body = res.body_mut().as_reader();
-    let mut buf = vec![0u8; 256 * 1024];
+    let mut buf = vec![0u8; WRITTEN_AT_ONCE];
     let mut got = have;
     while got < p.len() {
         if stop.load(Ordering::SeqCst) {

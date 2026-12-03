@@ -87,6 +87,7 @@
         "with": {
           "pass": "https://api.elevenlabs.io/v1/single-use-token/realtime_scribe",
           "stream": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+          "most_phrases": 50,
           "auth": {
             "header": "xi-api-key"
           }

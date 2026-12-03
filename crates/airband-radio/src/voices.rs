@@ -22,13 +22,62 @@ pub(crate) trait Synth: Send + Sync {
     /// says when each word is spoken tells `mark` so, before the sound of that word: where the word starts in
     /// `text` (in characters) and how many milliseconds into the clip. Once `stop` says so, nothing more of the
     /// service's answer is read: what was asked for is let go, and it returns.
-    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String>;
+    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), Unsaid>;
     /// The service, for telling him what went wrong.
     fn service(&self) -> &Answering;
 }
 
-/// A voice made ready to speak, or why it cannot be, in words for him.
-type Made = Result<Box<dyn Synth>, String>;
+/// A voice made ready to speak, or why it cannot be.
+type Made = Result<Box<dyn Synth>, Unsaid>;
+
+/// Why a voice made no sound, or not all of it. Put in words for him by [`Unsaid::said`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Unsaid {
+    /// What he chose cannot speak as things are, or nothing is chosen.
+    Cannot(Cannot),
+    /// A radio in a terminal: it shows what is said and makes no sound.
+    Prints,
+    /// Nothing says the rate of its sound: a service's row (`model` is nothing), or a model's row, by its name.
+    NoRate { model: Option<String> },
+    /// A rate that is not one a voice can be played at, as it is written.
+    NotARate { written: String },
+    /// A setting or its row that cannot make the request, in the words of what said so.
+    Setting { why: String },
+    /// The service could not be reached or would not answer, in the words its row gives for that.
+    Service { why: String },
+    /// The service stopped with an error: its name, and what it said when it said it in words.
+    Stopped { service: String, said: Option<String> },
+    /// The service sent something this build cannot read, or nothing at all: its name.
+    Unreadable { service: String },
+    /// The line to the service broke while its sound came: its name.
+    Broke { service: String },
+    /// A model on the device that would not run, as its engine said.
+    Model { why: String },
+    /// It ran and nothing came of it.
+    NoSound,
+    /// Some of it was heard, and then it stopped, and why.
+    Partway(Box<Unsaid>),
+}
+
+impl Unsaid {
+    /// In words for him.
+    pub(crate) fn said(&self) -> String {
+        match self {
+            Unsaid::Cannot(why) => why.told(),
+            Unsaid::Prints => "This radio shows what is said and makes no sound.".into(),
+            Unsaid::NoRate { model: None } => "That voice service's row does not say the rate of its sound.".into(),
+            Unsaid::NoRate { model: Some(model) } => format!("{model} does not say what rate it speaks at."),
+            Unsaid::NotARate { written } => format!("{written} is not a rate a voice can be played at. It is a number like 24000."),
+            Unsaid::Setting { why } | Unsaid::Service { why } | Unsaid::Model { why } => why.clone(),
+            Unsaid::Stopped { service, said: Some(said) } => format!("{service}: {said}"),
+            Unsaid::Stopped { service, said: None } => format!("{service}: it stopped with an error."),
+            Unsaid::Unreadable { service } => format!("{service} sent something this version of airband cannot read."),
+            Unsaid::Broke { service } => format!("The line to {service} broke."),
+            Unsaid::NoSound => "The voice you chose made no sound.".into(),
+            Unsaid::Partway(why) => format!("The voice you chose stopped partway. {}", why.said()),
+        }
+    }
+}
 
 /// One way of reaching a voice service.
 struct Voicing {
@@ -51,62 +100,68 @@ pub(crate) struct Reach {
     client: crate::net::Client,
 }
 
+/// How long a voice service is given to answer each sentence.
+const SENTENCE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How much of a service's sound is handed on at a time, in bytes: a tenth of a second at 24 kHz.
+const HANDED: usize = 4800;
+
 /// The rates a voice's sound can be played at.
 const RATES: std::ops::RangeInclusive<u32> = 8000..=48000;
 
-/// Said when a voice service's row does not say the rate of its sound.
-const UNSAID_RATE: &str = "That voice service's row does not say the rate of its sound.";
-
-/// The rate a voice's sound is played at, from what the row or his setting says (`given`): Err in words for
-/// him when nothing says it, or it is not a rate a voice can be played at. The one rule, for every voice.
-pub(crate) fn rate_of(given: Option<u64>) -> Result<u32, String> {
+/// The rate a voice's sound is played at, from what the row or his setting says (`given`): Err when it is not a
+/// rate a voice can be played at. The one rule, for every voice. `unsaid` is why when nothing says it.
+pub(crate) fn rate_of(given: Option<u64>, unsaid: Unsaid) -> Result<u32, Unsaid> {
     match given {
-        None => Err(UNSAID_RATE.into()),
-        Some(r) => u32::try_from(r).ok().filter(|r| RATES.contains(r)).ok_or_else(|| format!("{r} is not a rate a voice can be played at. It is a number like 24000.")),
+        None => Err(unsaid),
+        Some(r) => u32::try_from(r).ok().filter(|r| RATES.contains(r)).ok_or_else(|| Unsaid::NotARate { written: r.to_string() }),
     }
 }
 /// The rate a setting or a model's row writes as text: `unsaid` when it writes none, and a rate written as
 /// anything but a number is told as written.
-pub(crate) fn rate_written(given: &str, unsaid: impl FnOnce() -> String) -> Result<u32, String> {
+pub(crate) fn rate_written(given: &str, unsaid: Unsaid) -> Result<u32, Unsaid> {
     match given.trim() {
-        "" => Err(unsaid()),
-        r => r.parse::<u64>().map_err(|_| format!("\"{r}\" is not a rate a voice can be played at. It is a number like 24000.")).and_then(|r| rate_of(Some(r))),
+        "" => Err(unsaid),
+        r => r.parse::<u64>().map_err(|_| Unsaid::NotARate { written: format!("\"{r}\"") }).and_then(|n| rate_of(Some(n), unsaid)),
     }
 }
 /// The rate a row gives: a rate written as anything but a number (`"24000"`) is told as written, not as one
 /// that is missing.
-fn rate_in(given: Option<&serde_json::Value>) -> Result<u32, String> {
+fn rate_in(given: Option<&serde_json::Value>) -> Result<u32, Unsaid> {
     match given {
-        Some(v) if v.as_u64().is_none() => Err(format!("{v} is not a rate a voice can be played at. It is a number like 24000.")),
-        given => rate_of(given.and_then(serde_json::Value::as_u64)),
+        Some(v) if v.as_u64().is_none() => Err(Unsaid::NotARate { written: v.to_string() }),
+        given => rate_of(given.and_then(serde_json::Value::as_u64), Unsaid::NoRate { model: None }),
     }
 }
 
-/// What he is told when a voice service stopped with an error: what it said, when it said it in words
-/// (`message`, or the error itself as a line), and that it stopped with one when it did not.
-fn service_said(service: &Answering, error: &serde_json::Value) -> String {
+/// A voice service stopped with an error: what it said, when it said it in words (`message`, or the error
+/// itself as a line).
+fn service_said(service: &Answering, error: &serde_json::Value) -> Unsaid {
     let said = error.get("message").and_then(serde_json::Value::as_str).or_else(|| error.as_str());
-    match said {
-        Some(said) => format!("{}: {said}", service.name),
-        None => format!("{}: it stopped with an error.", service.name),
-    }
+    Unsaid::Stopped { service: service.name.clone(), said: said.map(String::from) }
 }
 
-/// What he is told when a voice service's answer holds something this build cannot read.
-fn unreadable(service: &Answering) -> String {
-    format!("{} sent something this version of airband cannot read.", service.name)
+/// A voice service's answer holds something this build cannot read.
+fn unreadable(service: &Answering) -> Unsaid {
+    Unsaid::Unreadable { service: service.name.clone() }
+}
+
+/// The line to a voice service broke while its answer came.
+fn broke(service: &Answering) -> Unsaid {
+    Unsaid::Broke { service: service.name.clone() }
 }
 
 use crate::services::key_header;
 
 /// Hand a service's sound on as it arrives, a tenth of a second at a time, until it ends or `stop` says so.
-fn pump(mut sound: impl std::io::Read, sink: &mut dyn FnMut(&[u8]), stop: &dyn Fn() -> bool) -> Result<(), String> {
-    let mut buf = [0u8; 4800];
+/// Err when the line broke.
+fn pump(mut sound: impl std::io::Read, sink: &mut dyn FnMut(&[u8]), stop: &dyn Fn() -> bool) -> Result<(), std::io::Error> {
+    let mut buf = [0u8; HANDED];
     loop {
         if stop() {
             return Ok(());
         }
-        match sound.read(&mut buf).map_err(|e| e.to_string())? {
+        match sound.read(&mut buf)? {
             0 => return Ok(()),
             n => sink(&buf[..n]),
         }
@@ -115,15 +170,15 @@ fn pump(mut sound: impl std::io::Read, sink: &mut dyn FnMut(&[u8]), stop: &dyn F
 
 impl Reach {
     /// A service reached as its row says, given `timeout` to answer each sentence.
-    fn of(voice: &Use, by: &By, provider: &Provider, timeout: std::time::Duration) -> Result<Reach, String> {
-        let url = airband_core::providers::fill(by.text(crate::models::field::URL), &|field| voice.get(Job::Voice, field))?;
+    fn of(voice: &Use, by: &By, provider: &Provider, timeout: std::time::Duration) -> Result<Reach, Unsaid> {
+        let url = airband_core::providers::fill(by.text(crate::models::field::URL), &|field| voice.get(Job::Voice, field)).map_err(|why| Unsaid::Setting { why: why.said() })?;
         let rate = rate_in(by.said(crate::models::field::RATE))?;
         Reach::at(url, voice, by, provider, rate, timeout)
     }
     /// The same at `url`, at `rate`: the key in the header its row names and whatever else the row says to
     /// send, from the row alone.
-    fn at(url: String, voice: &Use, by: &By, provider: &Provider, rate: u32, timeout: std::time::Duration) -> Result<Reach, String> {
-        let auth = key_header(by, &voice.key)?;
+    fn at(url: String, voice: &Use, by: &By, provider: &Provider, rate: u32, timeout: std::time::Duration) -> Result<Reach, Unsaid> {
+        let auth = key_header(by, &voice.key).map_err(|why| Unsaid::Setting { why })?;
         let headers = by.said(crate::models::field::HEADERS).and_then(serde_json::Value::as_object).map(|h| h.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default();
         Ok(Reach { url, auth, headers, rate, service: Answering::of(provider), client: crate::net::Client::new(timeout) })
     }
@@ -133,9 +188,14 @@ impl Reach {
         crate::net::Ask::post(&self.url).headers(self.auth.iter().chain(self.headers.iter()).map(|(k, v)| (k, v)))
     }
 
-    /// The request, sent: its answer when it gives the sound, else what went wrong, in words for him.
-    fn sent(&self, ask: crate::net::Ask) -> Result<crate::net::Response, String> {
-        airband_io::http::sent(&self.service, self.client.send(ask))
+    /// The request, sent: its answer when it gives the sound, else what went wrong.
+    fn sent(&self, ask: crate::net::Ask) -> Result<crate::net::Response, Unsaid> {
+        airband_io::http::sent(&self.service, self.client.send(ask)).map_err(|why| Unsaid::Service { why })
+    }
+
+    /// A service's sound handed on as it arrives ([`pump`]): Err when the line broke.
+    fn pump(&self, sound: impl std::io::Read, sink: &mut dyn FnMut(&[u8]), stop: &dyn Fn() -> bool) -> Result<(), Unsaid> {
+        pump(sound, sink, stop).map_err(|_| broke(&self.service))
     }
 }
 
@@ -147,13 +207,13 @@ pub fn speaks(offer: &Offer) -> bool {
     offer.job == Job::Voice && VOICES.iter().any(|v| v.is.fits(offer))
 }
 
-/// The voice a setting names, through whichever interface its row says. Err says why not, in words for him.
+/// The voice a setting names, through whichever interface its row says. Err says why not.
 pub(crate) fn synth(voice: &Use) -> Made {
     if voice.is_none() {
-        return Err(crate::voice::nothing_chosen());
+        return Err(Unsaid::Cannot(Cannot::NothingChosen(Sense::Voice)));
     }
-    let (provider, offer) = voice.offer(Job::Voice).ok_or_else(|| Cannot::UnknownService(Sense::Voice).told())?;
-    let voicing = VOICES.iter().find(|v| v.is.fits(&offer)).ok_or_else(|| Cannot::ServiceNotUsed(Sense::Voice).told())?;
+    let (provider, offer) = voice.offer(Job::Voice).ok_or(Unsaid::Cannot(Cannot::UnknownService(Sense::Voice)))?;
+    let voicing = VOICES.iter().find(|v| v.is.fits(&offer)).ok_or(Unsaid::Cannot(Cannot::ServiceNotUsed(Sense::Voice)))?;
     (voicing.make)(voice, &offer.by, &provider)
 }
 
@@ -196,17 +256,18 @@ mod tests {
         // and a key it does not know is said by the service's own name, from its row
         with.key = "airband-not-a-key".into();
         let why = super::synth(&with).unwrap().speak("Shop two.", &mut |_| {}, &mut |_, _| {}, &|| false).unwrap_err();
-        println!("  with a broken key: {why}");
-        assert!(why.starts_with(&provider.name));
+        println!("  with a broken key: {}", why.said());
+        assert!(matches!(why, Unsaid::Service { .. }), "{why:?}");
     }
 
     #[test]
     fn a_rate_written_as_text_is_read_by_the_one_rule() {
-        let unsaid = || "unsaid".to_string();
-        assert_eq!(rate_written(" 24000 ", unsaid), Ok(24000));
-        assert_eq!(rate_written("", unsaid), Err("unsaid".into()));
-        assert_eq!(rate_written("fast", unsaid), Err("\"fast\" is not a rate a voice can be played at. It is a number like 24000.".into()));
-        assert_eq!(rate_written("5", unsaid), rate_of(Some(5)));
+        let unsaid = || Unsaid::NoRate { model: Some("M".into()) };
+        assert_eq!(rate_written(" 24000 ", unsaid()), Ok(24000));
+        assert_eq!(rate_written("", unsaid()), Err(unsaid()));
+        assert_eq!(rate_written("fast", unsaid()), Err(Unsaid::NotARate { written: "\"fast\"".into() }));
+        assert_eq!(rate_written("5", unsaid()), rate_of(Some(5), unsaid()));
+        assert_eq!(Unsaid::NotARate { written: "\"fast\"".into() }.said(), "\"fast\" is not a rate a voice can be played at. It is a number like 24000.");
     }
 
     #[test]
@@ -219,11 +280,24 @@ mod tests {
     }
 
     #[test]
+    fn what_a_voice_service_is_sent_besides_the_words_is_its_rows() {
+        // an SSML service's own client name was written in the code
+        for p in &airband_core::catalog::built().providers {
+            for o in p.offers.iter().filter(|o| o.job == Job::Voice && o.by.interface == "ssml") {
+                let mut with = Use::of(&p.id, &o.id);
+                with.set.insert("region".into(), serde_json::json!("eastus"));
+                let reach = Reach::of(&with, &o.by, p, std::time::Duration::from_secs(1)).unwrap();
+                assert!(reach.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("user-agent")), "{}", p.id);
+            }
+        }
+    }
+
+    #[test]
     fn a_services_error_is_told_in_its_words_and_a_stop_ends_its_answer() {
         let service = Answering { name: "Voices".into(), check: None };
-        assert_eq!(service_said(&service, &serde_json::json!({ "message": "quota used up" })), "Voices: quota used up");
-        assert_eq!(service_said(&service, &serde_json::json!("voice not found")), "Voices: voice not found");
-        assert_eq!(service_said(&service, &serde_json::json!({ "code": 7 })), "Voices: it stopped with an error.");
+        assert_eq!(service_said(&service, &serde_json::json!({ "message": "quota used up" })).said(), "Voices: quota used up");
+        assert_eq!(service_said(&service, &serde_json::json!("voice not found")).said(), "Voices: voice not found");
+        assert_eq!(service_said(&service, &serde_json::json!({ "code": 7 })), Unsaid::Stopped { service: "Voices".into(), said: None });
         // a stream he stopped is let go of, not read to its end
         let (mut got, reads) = (0usize, std::cell::Cell::new(0));
         let stop = || reads.get() >= 2;
@@ -232,7 +306,24 @@ mod tests {
             reads.set(reads.get() + 1);
         }, &stop)
         .unwrap();
-        assert_eq!(got, 2 * 4800);
+        assert_eq!(got, 2 * HANDED);
+    }
+
+    #[test]
+    fn a_line_that_breaks_is_told_by_the_service_and_never_in_the_systems_words() {
+        // it was told as the system's own error text
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("os error 54: connection reset by peer"))
+            }
+        }
+        let by = By { interface: "speech".into(), with: Default::default() };
+        let provider = Provider { id: "p".into(), name: "Voices".into(), key: false, key_name: String::new(), keys_at: String::new(), check: None, offers: Vec::new(), offered: true };
+        let reach = Reach::at("http://127.0.0.1:9/audio/speech".into(), &Use::of("p", "o"), &by, &provider, 24000, std::time::Duration::from_secs(1)).unwrap();
+        let why = reach.pump(Broken, &mut |_| {}, &|| false).unwrap_err();
+        assert_eq!(why, Unsaid::Broke { service: "Voices".into() });
+        assert_eq!(why.said(), "The line to Voices broke.");
     }
 
     #[test]
@@ -245,10 +336,10 @@ mod tests {
         assert!(!speaks(&needs) && !speaks(&untold));
         // a rate that is not one is said, not replaced with a guess
         let odd = Use { kind: "local".into(), offer: "voice-server".into(), key: String::new(), set: [("rate".to_string(), serde_json::json!("fast"))].into_iter().collect() };
-        assert!(synth(&odd).is_err_and(|why| why.contains("rate")));
+        assert!(matches!(synth(&odd), Err(Unsaid::NotARate { .. })));
         // a rate the row writes as text is told as written, not as missing
-        assert_eq!(rate_in(Some(&serde_json::json!("24000"))), Err("\"24000\" is not a rate a voice can be played at. It is a number like 24000.".into()));
+        assert_eq!(rate_in(Some(&serde_json::json!("24000"))), Err(Unsaid::NotARate { written: "\"24000\"".into() }));
         assert_eq!(rate_in(Some(&serde_json::json!(24000))), Ok(24000));
-        assert!(rate_in(None).is_err_and(|why| why.contains("does not say")));
+        assert_eq!(rate_in(None), Err(Unsaid::NoRate { model: None }));
     }
 }

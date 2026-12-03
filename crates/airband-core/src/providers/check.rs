@@ -47,8 +47,8 @@ pub struct Check {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum KeyCheck {
     /// A setting the address is built from is not set, or is not something it can be: nothing was sent. `why`
-    /// says which, in words for him ([`fill`]).
-    BadSetting { why: String },
+    /// says which ([`fill`]).
+    BadSetting { why: Unfilled },
     /// The service took it. `paid`: the request was one it charges for.
     Good { paid: bool },
     /// The service does not know this key.
@@ -77,8 +77,33 @@ impl KeyCheck {
     /// for one that did.
     pub fn said(&self, service: &str) -> Option<String> {
         match self {
-            KeyCheck::BadSetting { why } => Some(format!("{why} The key was not kept.")),
+            KeyCheck::BadSetting { why } => Some(format!("{} The key was not kept.", why.said())),
             other => other.trouble().map(|t| t.said_of_key(service)),
+        }
+    }
+}
+
+/// Why an address could not be made from a row and his settings ([`fill`]).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Unfilled {
+    /// The row's address is not well formed.
+    Malformed,
+    /// A setting the address starts with is not the whole address of a service: which, and what it is.
+    NotAnAddress { field: String, value: String },
+    /// A setting inside the address is not letters and digits: which, and what it is.
+    NotAPart { field: String, value: String },
+    /// The address made names no place that can be reached, as it was made.
+    NoPlace { address: String },
+}
+
+impl Unfilled {
+    /// In words for him.
+    pub fn said(&self) -> String {
+        match self {
+            Unfilled::Malformed => "An address in the catalog is not well formed.".into(),
+            Unfilled::NotAnAddress { field, value } => format!("\"{value}\" is not something the setting {field} can be. It is the address of a service, like the usual one."),
+            Unfilled::NotAPart { field, value } => format!("\"{value}\" is not something the setting {field} can be. It is letters and digits, like the usual one."),
+            Unfilled::NoPlace { address } => format!("\u{201c}{address}\u{201d} is not an address. Check the settings for this service."),
         }
     }
 }
@@ -92,15 +117,15 @@ impl KeyCheck {
 /// - A setting the address starts with is the whole address of a service (`{url}/models`): an `http://` or
 ///   `https://` address with a host and a path and nothing else, no login, question mark or fragment.
 ///
-/// Err says which setting is not that, in words for him.
-pub fn fill(template: &str, setting: &dyn Fn(&str) -> String) -> Result<String, String> {
+/// Err says which setting is not that.
+pub fn fill(template: &str, setting: &dyn Fn(&str) -> String) -> Result<String, Unfilled> {
     use crate::template::Piece;
     let part = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':');
     let mut out = String::new();
     for (i, piece) in crate::template::pieces(template).enumerate() {
         match piece {
             Piece::Text(text) => out.push_str(text),
-            Piece::Unclosed(_) => return Err("An address in the catalog is not well formed.".into()),
+            Piece::Unclosed(_) => return Err(Unfilled::Malformed),
             Piece::Place(field) => {
                 let value = setting(field).trim().to_string();
                 if i == 0 {
@@ -109,12 +134,12 @@ pub fn fill(template: &str, setting: &dyn Fn(&str) -> String) -> Result<String, 
                     let whole = crate::links::web(value).filter(|u| u.username().is_empty() && u.password().is_none() && u.query().is_none() && u.fragment().is_none());
                     let plain = value.bytes().all(|b| part(b) || matches!(b, b'/' | b'[' | b']'));
                     if whole.is_none() || !plain {
-                        return Err(format!("\"{value}\" is not something the setting {field} can be. It is the address of a service, like the usual one."));
+                        return Err(Unfilled::NotAnAddress { field: field.into(), value: value.into() });
                     }
                     out.push_str(value);
                 } else {
                     if value.is_empty() || !value.bytes().all(part) {
-                        return Err(format!("\"{value}\" is not something the setting {field} can be. It is letters and digits, like the usual one."));
+                        return Err(Unfilled::NotAPart { field: field.into(), value });
                     }
                     out.push_str(&value);
                 }
