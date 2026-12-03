@@ -156,6 +156,8 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
                 round.seen = feed.messages.clone();
             }
             state.name_everyone();
+            // what came in, for the live panel while it is open
+            state.live_take();
             round.colours = colour_teams(&mut state, station);
         }
         // it answered, and will never talk to this phone as things are: he is told what to do, at once
