@@ -25,6 +25,7 @@ pub mod catalog;
 pub mod clock;
 pub mod commands;
 pub mod encode;
+pub mod facts;
 pub mod identity;
 pub mod ids;
 pub mod links;

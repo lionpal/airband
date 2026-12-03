@@ -35,8 +35,31 @@ pub const FRESH_MS: u64 = 120_000;
 /// a tower's answer. The relay refuses anything larger, and a tower never sends a larger answer
 /// ([`Keys::seal_answer_for_relay`]).
 pub const MAX_MESSAGE: usize = 256 * 1024;
+/// How long the random nonce in front of every sealed message is, in bytes.
+pub const NONCE: usize = 12;
 /// What sealing adds to a message: its nonce and its tag.
-const SEALING: usize = 12 + 16;
+const SEALING: usize = NONCE + 16;
+
+/// What each key a pairing's secret makes is derived under (HKDF-SHA256 with [`SCHEMA`] as its salt, and this as
+/// its info): written once, for both ends.
+pub mod label {
+    /// The channel's name on the relay: the first 16 bytes of what this makes.
+    pub const CHANNEL: &str = "channel";
+    /// The tower's token for pulling.
+    pub const PULL: &str = "pull";
+    /// The radio's token at the relay.
+    pub const RADIO: &str = "radio";
+    /// The key a radio's requests are sealed with.
+    pub const TO_TOWER: &str = "to tower";
+    /// The key the tower's answers are sealed with.
+    pub const TO_RADIO: &str = "to radio";
+    /// The key a notification is sealed with.
+    pub const PUSH: &str = "push";
+    /// What a line's notification tag is made with: HKDF-SHA256 keyed with this, the line's id as salt and
+    /// [`NOTICE`] as info, 16 bytes.
+    pub const NOTICE_TAG: &str = "notice tag";
+    pub const NOTICE: &str = "notice";
+}
 
 /// The hash of the radio's own key, on a tower's opening of a channel: which radio the channel is for.
 pub const RADIO_HASH_HEADER: &str = "x-airband-radio-hash";
@@ -251,9 +274,9 @@ pub enum Direction {
 impl Direction {
     fn label(self) -> &'static str {
         match self {
-            Direction::ToTower => "to tower",
-            Direction::ToRadio => "to radio",
-            Direction::Push => "push",
+            Direction::ToTower => label::TO_TOWER,
+            Direction::ToRadio => label::TO_RADIO,
+            Direction::Push => label::PUSH,
         }
     }
 }
@@ -293,7 +316,7 @@ impl Keys {
             hk.expand(label.as_bytes(), &mut out).expect("32 bytes is a valid length");
             out
         };
-        Ok(Keys { channel: hex(&take("channel")[..16]), pull_token: hex(&take("pull")), radio_token: hex(&take("radio")), to_tower: take(Direction::ToTower.label()), to_radio: take(Direction::ToRadio.label()), push: take(Direction::Push.label()), tag: take("notice tag") })
+        Ok(Keys { channel: hex(&take(label::CHANNEL)[..16]), pull_token: hex(&take(label::PULL)), radio_token: hex(&take(label::RADIO)), to_tower: take(Direction::ToTower.label()), to_radio: take(Direction::ToRadio.label()), push: take(Direction::Push.label()), tag: take(label::NOTICE_TAG) })
     }
 
     fn cipher(&self, dir: Direction) -> ChaCha20Poly1305 {
@@ -309,9 +332,9 @@ impl Keys {
         format!("{SCHEMA} {} {}", self.channel, dir.label()).into_bytes()
     }
 
-    /// nonce (12 bytes) followed by the ciphertext.
+    /// nonce ([`NONCE`] bytes) followed by the ciphertext.
     pub fn seal(&self, dir: Direction, plain: &[u8]) -> Vec<u8> {
-        let mut nonce = [0u8; 12];
+        let mut nonce = [0u8; NONCE];
         getrandom::fill(&mut nonce).expect("the system has no random source");
         let sealed = self.cipher(dir).encrypt(Nonce::from_slice(&nonce), Payload { msg: plain, aad: &self.bound(dir) }).expect("sealing cannot fail");
         [nonce.as_slice(), &sealed].concat()
@@ -321,7 +344,7 @@ impl Keys {
         if sealed.len() < SEALING {
             return Err("too short to be a sealed message".into());
         }
-        let (nonce, body) = sealed.split_at(12);
+        let (nonce, body) = sealed.split_at(NONCE);
         self.cipher(dir).decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: &self.bound(dir) }).map_err(|_| "not sealed with this pairing's key".to_string())
     }
 
@@ -331,7 +354,7 @@ impl Keys {
     /// id, or that two pairings' notifications are about one line. 32 hex characters.
     pub fn notice_tag(&self, line: &str) -> String {
         let mut out = [0u8; 16];
-        Hkdf::<Sha256>::new(Some(&self.tag), line.as_bytes()).expand(b"notice", &mut out).expect("16 bytes is a valid length");
+        Hkdf::<Sha256>::new(Some(&self.tag), line.as_bytes()).expand(label::NOTICE.as_bytes(), &mut out).expect("16 bytes is a valid length");
         hex(&out)
     }
 
