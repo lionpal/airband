@@ -77,23 +77,81 @@ pub(in crate::tower) fn can_take_over(inner: &Inner, s: &Session, carried: &[Str
     s.agent.deliver != Some(Deliver::Held) && carried.contains(&s.agent.harness) && s.agent.pid.is_some() && s.agent.cwd.as_deref().is_some_and(|cwd| a_team_can_hold(inner, cwd))
 }
 
-/// How an agent he ran in a terminal is carried on by `launcher`, as he ran it: in the permission mode its tool
-/// says it runs in, and at the effort it ran at. Its tool keeps the model itself when the session is carried on.
-/// `Err`, in words for him, when its launcher cannot carry that mode, or carries modes and its tool has not said
-/// which it runs in: it is never carried on in one airband picks.
-pub(super) fn carried_as(cfg: &config::Config, launcher: &str, s: &Session) -> Result<(Option<String>, Option<String>), String> {
-    let l = cfg.launchers.get(launcher).ok_or_else(|| format!("no launcher called {launcher} is configured"))?;
-    let mode = match crate::adapters::mode(&s.agent) {
-        Some(mode) => match l.in_mode(&mode) {
-            Ok(_) => Some(mode),
-            Err(unknown) => return Err(format!("{}, so it was left running in its terminal.", super::starting::not_in_mode(&unknown))),
-        },
-        None if !l.with_mode.is_empty() => return Err("airband cannot tell which permission mode it runs in, so it was left running in its terminal.".into()),
-        None => None,
+/// What an agent he ran in a terminal is carried on with by a held launcher: its model, effort and permission
+/// mode, each its tool's own id, or none where none was set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::tower) struct Carried {
+    pub(in crate::tower) model: Option<String>,
+    pub(in crate::tower) effort: Option<String>,
+    pub(in crate::tower) mode: Option<String>,
+}
+
+/// Why an agent he ran in a terminal is left running there rather than carried on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::tower) enum NotCarried {
+    /// No launcher of that name is configured.
+    NoLauncher(String),
+    /// Its tool's records do not say this setting of it.
+    Unsaid(Setting),
+    /// They say it, and it is none its held launcher has.
+    Unlisted(Setting),
+    /// Its launcher has no way to give a session this setting.
+    NoWay(Setting),
+    /// Its launcher does not list this value of the setting.
+    NotListed(Setting, String),
+}
+use airband_core::tools::Setting;
+
+impl NotCarried {
+    /// Why, in words for him: it is left running in its terminal.
+    pub(in crate::tower) fn said(&self) -> String {
+        let name = |s: &Setting| match s {
+            Setting::Model => "model",
+            Setting::Effort => "effort",
+            Setting::Mode => "permission mode",
+        };
+        match self {
+            NotCarried::NoLauncher(l) => format!("no launcher called {l} is configured"),
+            NotCarried::Unsaid(s) => format!("airband cannot tell which {} it runs with, so it was left running in its terminal.", name(s)),
+            NotCarried::Unlisted(s) => format!("airband cannot carry it on with the {} it runs with, so it was left running in its terminal.", name(s)),
+            NotCarried::NoWay(s) => format!("airband has no way to give it its {} if it carried it on, so it was left running in its terminal.", name(s)),
+            NotCarried::NotListed(s, v) => format!("airband cannot carry it on with the {} it runs with ({v}), so it was left running in its terminal.", name(s)),
+        }
+    }
+}
+
+/// How an agent he ran in a terminal is carried on by `launcher`: with every setting it ran with, as its tool's
+/// records say (`ran`), or not at all. One that cannot be read, or that its launcher cannot give, leaves it in
+/// its terminal: it is never carried on with one airband picks, wider or narrower. A program started with
+/// arguments is held to what its launcher lists; one that speaks the Agent Client Protocol to what the agent
+/// lists as it opens (`hold::NoSuch`).
+pub(in crate::tower) fn carried_as(launchers: &BTreeMap<String, config::Launcher>, launcher: &str, ran: &crate::adapters::Ran) -> Result<Carried, NotCarried> {
+    use crate::adapters::Said;
+    let l = launchers.get(launcher).ok_or_else(|| NotCarried::NoLauncher(launcher.to_string()))?;
+    let own = !l.says_its_settings();
+    let one = |setting: Setting, said: &Said| -> Result<Option<String>, NotCarried> {
+        let value = match said {
+            Said::Is(value) => value.clone(),
+            Said::Unset => return Ok(None),
+            Said::Unsaid => return Err(NotCarried::Unsaid(setting)),
+            Said::Unlisted => return Err(NotCarried::Unlisted(setting)),
+        };
+        if own {
+            let (way, listed) = match setting {
+                Setting::Model => (!l.with_model.is_empty(), true),
+                Setting::Effort => (!l.with_effort.is_empty(), l.efforts.contains(&value)),
+                Setting::Mode => (true, l.in_mode(&value).is_ok()),
+            };
+            if !way {
+                return Err(NotCarried::NoWay(setting));
+            }
+            if !listed {
+                return Err(NotCarried::NotListed(setting, value));
+            }
+        }
+        Ok(Some(value))
     };
-    // the effort it ran at, as its tool takes it: one its launcher does not list is left to the tool
-    let effort = s.effort.clone().filter(|e| l.efforts.contains(e));
-    Ok((mode, effort))
+    Ok(Carried { model: one(Setting::Model, &ran.model)?, effort: one(Setting::Effort, &ran.effort)?, mode: one(Setting::Mode, &ran.mode)? })
 }
 
 /// Take over an agent he started in a terminal of his own: end that process and carry the same session on in
@@ -123,8 +181,11 @@ pub(in crate::tower) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), 
     if !session.waiting {
         return Err("It is in the middle of something. Take it over when it has stopped.".into());
     }
-    // carried on as he ran it, or not at all: nothing is ended before that is known
-    let (mode, effort) = carried_as(&app.cfg(), &launcher, &session)?;
+    // carried on as he ran it, or not at all: nothing is ended before that is known. What it ran with is read
+    // from its tool's own records, which may mean asking the tool
+    let agent = session.agent.clone();
+    let ran = tokio::task::spawn_blocking(move || crate::adapters::ran(&agent)).await.map_err(|_| "airband could not read what it runs with.".to_string())?;
+    let carried = carried_as(&app.cfg().launchers, &launcher, &ran).map_err(|why| why.said())?;
     // nothing is ended that the tower could not then hold: a team must be there for it before its terminal
     // session goes
     if !a_team_can_hold(&app.read(), &cwd) {
@@ -137,7 +198,8 @@ pub(in crate::tower) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), 
     if edges::procs::end_and_wait(&*app.procs, pid).await.is_err() {
         return Err("Its terminal session did not end. Close it there, then try again.".into());
     }
-    let mut kept = Kept { id: id.to_string(), cwd, launcher, model: None, effort, session: Some(id.to_string()), mode, back: None };
+    // kept with it, so it is carried on with the same each time, after a restart too
+    let mut kept = Kept { id: id.to_string(), cwd, launcher, model: carried.model, effort: carried.effort, session: Some(id.to_string()), mode: carried.mode, back: None };
     // ending it signed it off; it reports in again from the new process, under the same id
     let started = spawn(app, &kept, false).await.map_err(|e| format!("Its terminal session ended, but airband could not carry it on: {e}"))?;
     kept.session = started.session.or(kept.session);

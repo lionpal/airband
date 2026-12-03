@@ -71,6 +71,9 @@ pub(crate) struct Harness {
     pub(crate) record: Option<&'static Record>,
     /// For a tool held through the Agent Client Protocol that reads some of it in a way of its own.
     pub(crate) acp: Option<&'static Acp>,
+    /// What one of its sessions runs with (model, effort, permission mode), as its own typed records say: what a
+    /// take-over carries it on with. Blocks: it may read the tool's files or ask its server.
+    pub(crate) ran: Option<fn(&Agent) -> Ran>,
     /// For a tool whose sessions can be moved between logins while they run.
     pub(crate) accounts: Option<&'static AccountBook>,
     /// The commands and skills an agent of this tool takes as a turn of his that starts with `/` and a name, for
@@ -88,7 +91,7 @@ pub(crate) struct Harness {
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, accounts: None, commands: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, commands: None, row: &[] }
     }
 }
 
@@ -158,9 +161,35 @@ pub(crate) struct Record {
     /// Where its latest turn stands, by what the tool's record says last: for a turn whose end the tool sent no
     /// word of. Read only of one thought at work that has written nothing for a while.
     pub(crate) turn: fn(&Agent) -> Turn,
-    /// The permission mode its session runs in, by the tool's own name for it, when the tool says: what a
-    /// take-over carries it on in.
-    pub(crate) mode: fn(&Agent) -> Option<String>,
+}
+
+/// What a session runs with, each as its tool's own records say: what a take-over carries it on with, and
+/// never anything in place of what they do not say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Ran {
+    pub(crate) model: Said,
+    pub(crate) effort: Said,
+    pub(crate) mode: Said,
+}
+
+/// One of the settings a session runs with, as its tool's records say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Said {
+    /// This one, by its tool's own id for it: for a permission mode, the id the tool's held launcher has for it.
+    Is(String),
+    /// None is set: it runs with what its tool gives a session that sets none, as one carried on with none does.
+    Unset,
+    /// Its records do not say.
+    #[default]
+    Unsaid,
+    /// They say, and it is none that its held launcher has: for Codex, an approval and sandbox that are not one
+    /// of the modes its held program offers.
+    Unlisted,
+}
+
+/// What this agent's session runs with, as its tool's records say. Nothing is said for a tool that cannot.
+pub(crate) fn ran(agent: &Agent) -> Ran {
+    harness(&agent.harness).and_then(|h| h.ran).map(|ran| ran(agent)).unwrap_or_default()
 }
 
 /// Where an agent's latest turn stands, by its tool's record.
@@ -392,11 +421,6 @@ pub(crate) fn touched(agent: &Agent) -> Vec<String> {
 /// The steps this agent has taken since `since`, if its harness's adapter can tell.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.steps)(agent, since)).unwrap_or_default()
-}
-
-/// The permission mode this agent's session runs in, if its harness's adapter can tell.
-pub(crate) fn mode(agent: &Agent) -> Option<String> {
-    harness(&agent.harness).and_then(|h| h.record).and_then(|r| (r.mode)(agent))
 }
 
 /// Where this agent's latest turn stands, if its harness's adapter can tell.

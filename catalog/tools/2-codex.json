@@ -148,6 +148,42 @@
     "agents_skills": ".agents/skills",
     "system_skills": ".system",
     "plugins_cache": "plugins/cache",
-    "plugin_manifest": ".codex-plugin/plugin.json"
+    "plugin_manifest": ".codex-plugin/plugin.json",
+    "modes": {
+      "read-only": {
+        "approval_policy": "on-request",
+        "approvals_reviewer": "user",
+        "sandbox_policy": {
+          "type": "read-only"
+        }
+      },
+      "workspace-write": {
+        "approval_policy": "on-request",
+        "approvals_reviewer": "user",
+        "sandbox_policy": {
+          "type": "workspace-write",
+          "network_access": false,
+          "exclude_tmpdir_env_var": false,
+          "exclude_slash_tmp": false
+        }
+      },
+      "agent": {
+        "approval_policy": "on-request",
+        "approvals_reviewer": "auto_review",
+        "sandbox_policy": {
+          "type": "workspace-write",
+          "network_access": false,
+          "exclude_tmpdir_env_var": false,
+          "exclude_slash_tmp": false
+        }
+      },
+      "agent-full-access": {
+        "approval_policy": "never",
+        "approvals_reviewer": "user",
+        "sandbox_policy": {
+          "type": "danger-full-access"
+        }
+      }
+    }
   }
 }

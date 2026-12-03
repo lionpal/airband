@@ -62,7 +62,8 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
             argv.into_iter().chain(session).collect()
         }
         config::Held::Acp { program, mode } => {
-            if let Some(mode) = mode {
+            // the mode it ran in when he took it over, else the one its launcher opens its agents in
+            if let Some(mode) = kept.mode.as_ref().or(mode.as_ref()) {
                 holder.arg("--mode").arg(mode);
             }
             // set by its holder from what the agent itself lists, or it does not start

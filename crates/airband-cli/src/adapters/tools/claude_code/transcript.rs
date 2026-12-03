@@ -281,14 +281,31 @@ pub(super) fn touched_in(tail: &str) -> Vec<String> {
 /// The model and effort of the latest answer in a piece of a transcript. A subagent's lines are passed over: it
 /// may run on another model.
 pub(super) fn engine_in(tail: &str) -> Option<(String, Option<String>)> {
+    engine_ids_in(tail).and_then(|(id, effort)| Some((model_name(&id)?, effort)))
+}
+
+/// The model of the latest answer in a piece of a transcript by its id as written, and the effort the answer
+/// was made at when its record says one. A subagent's lines, and lines the harness wrote itself, are passed
+/// over.
+pub(super) fn engine_ids_in(tail: &str) -> Option<(String, Option<String>)> {
     tail.lines().rev().filter(|l| l.contains("\"model\"") && l.contains("\"assistant\"")).find_map(|line| {
         let entry: Value = serde_json::from_str(line).ok()?;
         if entry["type"] != "assistant" || entry["isSidechain"] == true {
             return None;
         }
-        let model = model_name(entry["message"]["model"].as_str()?)?;
-        Some((model, entry["effort"].as_str().map(str::trim).filter(|e| !e.is_empty()).map(str::to_string)))
+        let id = entry["message"]["model"].as_str().filter(|id| model_name(id).is_some())?;
+        Some((id.to_string(), entry["effort"].as_str().map(str::trim).filter(|e| !e.is_empty()).map(str::to_string)))
     })
+}
+
+/// What a session runs on, from its transcript's latest answer: its model by id, and its effort, which a record
+/// that says none was made with none set. Nothing said of either before its first answer.
+pub(super) fn engine_written(agent: &Agent) -> (crate::adapters::Said, crate::adapters::Said) {
+    use crate::adapters::Said;
+    match tail_of(agent, 1024 * 1024).and_then(|tail| engine_ids_in(&tail)) {
+        None => (Said::Unsaid, Said::Unsaid),
+        Some((model, effort)) => (Said::Is(model), effort.map_or(Said::Unset, Said::Is)),
+    }
 }
 
 /// What a model is called, from its id: the name its row gives it (`model_names` in the tool's row), in the

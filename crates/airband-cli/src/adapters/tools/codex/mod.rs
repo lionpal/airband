@@ -37,6 +37,10 @@ fn agent_of(hook: &Value) -> Option<Agent> {
     if let Some(model) = text(hook, "model") {
         meta.insert("model".into(), Value::String(model));
     }
+    // where its record of the session is, for what it runs with to be read there
+    if let Some(record) = text(hook, "transcript_path") {
+        meta.insert(RECORD.into(), Value::String(record));
+    }
     Some(Agent {
         // What he says is queued for the session with the tool's own command (`deliver` below). The session takes
         // it as a turn of his. One the tower holds is reached through its holder (`crate::adapters::as_held`).
@@ -54,6 +58,50 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
         _ => Vec::new(),
     });
     crate::adapters::hooks::from_agent(agent_of(hook), events)
+}
+
+/// Where a session's record (its rollout file) is kept among what it reports (`Agent::meta`).
+const RECORD: &str = "transcript";
+
+/// How much of the end of a session's record is read for what it runs with: its newest turn's settings are
+/// near the end, after that turn's own lines.
+const RAN_TAIL: u64 = 1024 * 1024;
+
+/// What a session runs with, from the newest turn's settings in its record (`turn_context`): its model, its
+/// reasoning effort (none when the record names none), and its approval and sandbox as the one mode of the
+/// held program's that has exactly those (its row's `modes`). An approval and sandbox that no mode has exactly
+/// is not carried on in the nearest.
+fn ran(agent: &Agent) -> crate::adapters::Ran {
+    let Some(path) = agent.meta.get(RECORD).and_then(Value::as_str) else { return crate::adapters::Ran::default() };
+    let path = std::path::Path::new(path);
+    let Ok(size) = airband_io::files::metadata(path).map(|m| m.len()) else { return crate::adapters::Ran::default() };
+    let tail = airband_io::files::read_part(path, size.saturating_sub(RAN_TAIL), RAN_TAIL).unwrap_or_default();
+    ran_in(&String::from_utf8_lossy(&tail))
+}
+
+fn ran_in(tail: &str) -> crate::adapters::Ran {
+    use crate::adapters::Said;
+    let Some(turn) = tail.lines().rev().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|l| l["type"] == "turn_context").map(|l| l["payload"].clone()) else {
+        return crate::adapters::Ran::default();
+    };
+    let model = turn["model"].as_str().filter(|m| !m.is_empty()).map_or(Said::Unsaid, |m| Said::Is(m.to_string()));
+    let effort = match &turn["effort"] {
+        Value::Null => Said::Unset,
+        Value::String(e) if !e.is_empty() => Said::Is(e.clone()),
+        _ => Said::Unsaid,
+    };
+    let mode = if turn["approval_policy"].is_null() || turn["sandbox_policy"].is_null() {
+        Said::Unsaid
+    } else {
+        // the one mode every field of which the turn has exactly as written
+        let modes = crate::adapters::tool_row(NAME).and_then(|t| t.said(Row::Modes)).and_then(Value::as_object);
+        let mut matching = modes.into_iter().flatten().filter(|(_, fields)| fields.as_object().is_some_and(|f| !f.is_empty() && f.iter().all(|(k, v)| turn[k] == *v)));
+        match (matching.next(), matching.next()) {
+            (Some((id, _)), None) => Said::Is(id.clone()),
+            _ => Said::Unlisted,
+        }
+    };
+    crate::adapters::Ran { model, effort, mode }
 }
 
 /// What it runs on, which every event of its says. What it is doing is not known without reading its record.
@@ -164,6 +212,9 @@ fn open_of(thread: &Value) -> Option<crate::adapters::Open> {
     let mut meta = serde_json::Map::new();
     if let Some(model) = text(thread, "model") {
         meta.insert("model".into(), Value::String(model));
+    }
+    if let Some(record) = text(thread, "path") {
+        meta.insert(RECORD.into(), Value::String(record));
     }
     Some(crate::adapters::Open {
         agent: Agent { deliver: Some(Deliver::Harness { name: NAME.into(), session: id.clone() }), cwd: text(thread, "cwd"), meta, ..crate::adapters::agent_with(id, NAME) },
@@ -449,6 +500,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
     glance: Some(glance),
+    ran: Some(ran),
     commands: Some(commands::commands),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
@@ -463,6 +515,31 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a Codex session runs with is read from its record's newest turn, as Codex 0.171 writes it (each
+    /// fixture is a real `turn_context` from a session run in a throwaway home with each approval and sandbox,
+    /// its folder renamed): each approval and sandbox that is one of the held program's modes exactly is that
+    /// mode, and one that is not (`never` with a workspace sandbox) is none of them, never the nearest.
+    #[test]
+    fn what_a_codex_session_runs_with_is_its_newest_turns_settings_and_its_approval_and_sandbox_as_one_mode_exactly() {
+        use crate::adapters::{Ran, Said};
+        let fixture = |name: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/codex/fixtures/rollouts").join(format!("{name}.jsonl"))).unwrap();
+        for mode in ["read-only", "workspace-write", "agent"] {
+            assert_eq!(ran_in(&fixture(mode)), Ran { model: Said::Is("gpt-test".into()), effort: Said::Unset, mode: Said::Is(mode.into()) }, "{mode}");
+        }
+        assert_eq!(ran_in(&fixture("agent-full-access")), Ran { model: Said::Is("gpt-test".into()), effort: Said::Is("high".into()), mode: Said::Is("agent-full-access".into()) });
+        assert_eq!(ran_in(&fixture("unlisted")).mode, Said::Unlisted);
+        // the newest turn is the one read
+        assert_eq!(ran_in(&format!("{}{}", fixture("read-only"), fixture("agent-full-access"))).mode, Said::Is("agent-full-access".into()));
+        // a sandbox wider than the mode's (a folder added to it) is not that mode
+        let wider = fixture("workspace-write").replace("\"network_access\": false", "\"network_access\": true");
+        assert_eq!(ran_in(&wider).mode, Said::Unlisted);
+        // a record with no turn yet says nothing
+        assert_eq!(ran_in(""), Ran::default());
+        // and where the record is comes with each hook
+        let hook = serde_json::json!({ "session_id": "t1", "cwd": "/x/shop", "model": "gpt-test", "transcript_path": "/x/rollout.jsonl", "hook_event_name": "Stop" });
+        assert_eq!(agent_of(&hook).unwrap().meta[RECORD], "/x/rollout.jsonl");
+    }
 
     #[test]
     fn a_thread_that_began_and_ended_between_two_looks_has_what_it_came_to_said() {
