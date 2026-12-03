@@ -308,12 +308,33 @@ struct ChoicePicker: View {
     }
 
     /// What a card shows under its name when it is the one chosen, or is being set up.
+    /// Settings, a listener that can hear him while the one he chose gets ready: the way to make it the backup,
+    /// under "Use it", or to stop.
+    @ViewBuilder private func backupButton(_ c: Choice) -> some View {
+        if mode == .settings && (c.backup || c.canBackUp) {
+            Button {
+                wrong = nil
+                model.chooseBackup(job, c.backup ? nil : c.id) { wrong = $0 }
+                open = nil
+            } label: {
+                Text(c.backup ? "Stop using as backup" : "Use as backup")
+                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.dim, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     @ViewBuilder private func extra(_ c: Choice) -> some View {
         // what leaves for whom: there before "Use it" or Continue agrees to it
         if let sends = c.sends, open == c.id || c.chosen { Text(sends).font(.system(size: 13)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true) }
         if open == c.id {
             // what he is typing stays on screen while it is tried
             ServiceEntry(choice: c) { key, settings, done in choose(c, key: key, settings: settings, done: done) }
+            backupButton(c)
+        } else if c.backup {
+            backupButton(c)
         } else if case .working(let label, let fraction) = c.state {
             Fetching(label: label, progress: fraction)
         } else if c.chosen {

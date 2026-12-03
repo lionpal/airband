@@ -10,9 +10,10 @@ struct FeedView: View {
     /// What he sent from the box, as its button shows it: on its way (a small spinner), there (a tick for a
     /// moment), or not sent (try again). Nothing once the button is the microphone again.
     @State var boxSend: BoxSend?
-    /// What he just sent from the box, for a moment: the keyboard can hand back words it was still composing
-    /// (an autocorrection, a prediction) just after the box was emptied, and those are what was sent.
-    @State var justSent: String?
+    /// Raised each time the box sends: the text field is made anew, empty. Emptying what it is bound to
+    /// was not always drawn (iOS kept showing what he sent, with the binding already empty: the button
+    /// beside it said microphone).
+    @State var boxMade = 0
     enum BoxSend: Equatable { case going, there, failed }
     /// The first run: shown once, until he has been through it.
     @State private var onboarding = !UserDefaults.standard.bool(forKey: "airband.onboarded")

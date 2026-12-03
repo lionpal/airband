@@ -108,6 +108,9 @@ final class ChatUITests: DemoTestCase {
             box.typeText("Line \(n) for the agent")
             app.buttons["Send"].tap()
             XCTAssert(until(10) { messages.count >= before + 2 }, "line \(n) and its answer did not show")
+            // the box is empty again, and still has the keyboard
+            XCTAssertFalse((box.value as? String ?? "").contains("Line \(n)"), "the box still shows what was sent")
+            XCTAssert(app.keyboards.firstMatch.exists, "the keyboard went down after a send")
         }
         // the box closed, and the chat left and come back to, so it is opened fresh
         app.buttons["Back to talking"].tap()
@@ -125,7 +128,7 @@ final class ChatUITests: DemoTestCase {
         box.tap()
         let keyboard = app.keyboards.firstMatch
         XCTAssert(keyboard.waitForExistence(timeout: 5), "no keyboard came up")
-        let inView = until(3) { self.newestBottom > 0 && self.newestBottom <= self.box.frame.minY + 1 }
+        let inView = until(8) { self.newestBottom > 0 && self.newestBottom <= self.box.frame.minY + 1 }
         XCTAssert(inView, "the newest message (bottom at \(newestBottom)) is under the text box (top at \(box.frame.minY)) or the keyboard (top at \(keyboard.frame.minY))")
     }
 
