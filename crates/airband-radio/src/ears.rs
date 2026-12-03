@@ -120,6 +120,9 @@ pub(crate) struct Chosen {
     /// Recordings the listening service could not be reached for are being tried again ([`heard_when_back`]):
     /// one thread does that at a time.
     pub(crate) retrying: std::sync::atomic::AtomicBool,
+    /// Starts hearing again what is waiting for the listening service ([`heard_when_back`]): set by the desk,
+    /// so a call's reply not heard for that reason is heard once the service can be reached, as a turn's is.
+    pub(crate) when_back: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// Goes up each time he chooses again, with `moved` told: the warmer of passes looks again then.
     turn: Mutex<u64>,
     moved: std::sync::Condvar,
@@ -251,6 +254,16 @@ pub(crate) struct Ears {
 impl Ears {
     pub(crate) fn new(chosen: Arc<Senses>) -> Ears {
         Ears { chosen }
+    }
+
+    /// Not heard for `why`: when it is only that the listening service could not be reached, it is heard once
+    /// it can be, by what the desk set going ([`Chosen::when_back`]).
+    pub(crate) fn unheard(&self, why: &Unheard) {
+        if heard_when_back(why)
+            && let Some(again) = self.chosen.ears.when_back.get()
+        {
+            again();
+        }
     }
 
     /// What he has said, kept until his computer has it.

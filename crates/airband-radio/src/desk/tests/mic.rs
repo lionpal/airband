@@ -446,3 +446,45 @@ fn what_the_listening_service_could_not_be_reached_for_is_heard_by_itself_once_i
     assert!(desk.shared.senses.takes.all().iter().any(|t| t.id == refused && matches!(t.stage, crate::takes::Stage::Unheard { .. })));
     assert!(within(|| !desk.shared.senses.ears.retrying.load(std::sync::atomic::Ordering::SeqCst)));
 }
+
+/// A call's reply the listening service could not be reached for is heard once it can be, as a turn's is: the
+/// call tells its ears, and the desk set them to start hearing it again. And what the app closed on while he
+/// spoke is heard once when the desk looks, and goes.
+#[test]
+fn a_calls_reply_and_a_recording_the_app_closed_on_are_heard_by_themselves() {
+    use airband_core::radio::wire::at;
+    use crate::takes::Unheard;
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::Utterance>(&airband_core::radio::Outcome::Taken);
+    let desk = keeping_through(phone.clone(), &dir.path(), tower.clone());
+    // as the app's desk is made
+    crate::desk::takes::when_back_on_calls(&desk.shared);
+    desk.set_links(vec![LINK.into()]);
+    let take = |why: Unheard| {
+        let capture = desk.shared.senses.takes.capture(crate::takes::Aim::default());
+        thread::scope(|s| {
+            s.spawn(|| capture.record(&desk.shared.senses.takes, &DeskMicOf(&phone)));
+            phone.wait_open();
+            thread::sleep(Duration::from_millis(300));
+            phone.close();
+        });
+        let Listened::Unheard { take, .. } = capture.ended(&desk.shared.senses.takes, crate::ears::Got::Failed(why)) else { panic!("it was taken as heard") };
+        take
+    };
+    ready_listening_chosen(&desk);
+    // on a call: the line to the service went
+    let on_call = take(Unheard::Dropped);
+    crate::ears::Ears::new(desk.shared.senses.clone()).unheard(&Unheard::Dropped);
+    assert!(within(|| tower.asked_on::<at::Utterance>() == 1), "a call's reply was never heard again");
+    assert!(within(|| !desk.shared.senses.takes.all().iter().any(|t| t.id == on_call)));
+    // the app closed while he spoke
+    let cut = take(Unheard::Interrupted);
+    crate::desk::takes::hear_cut_off(&desk.shared);
+    // heard, and in an outbox on its way to his computer (which sends it once the one before has settled)
+    let stage = |id: &str| desk.shared.senses.takes.all().into_iter().find(|t| t.id == id).map(|t| t.stage);
+    assert!(matches!(stage(&cut), Some(crate::takes::Stage::Sent { .. })), "what the app closed on was never heard: {:?}", stage(&cut));
+    assert!(desk.view().feed.iter().any(|m| m.id == cut && m.his), "and it is his line in the chat");
+    assert!(phone.notes.lock().unwrap().is_empty(), "{:?}", phone.notes.lock().unwrap());
+}

@@ -301,7 +301,11 @@ pub(crate) fn converse(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears,
         let (text, take) = match ears.hear(host, false, crate::takes::Aim { re: re.clone(), ..Default::default() }) {
             Listened::Said { text, take } => (text, take),
             // he was told why with the tone (`ears.rs`); on a call he may not be looking, so it is said too
-            Listened::Unheard { .. } => return speak(UNHEARD_ON_CALL),
+            // and what the listening service could not be reached for is heard once it can be
+            Listened::Unheard { why, .. } => {
+                ears.unheard(&why);
+                return speak(UNHEARD_ON_CALL);
+            }
             Listened::Nothing | Listened::Cannot => return,
         };
         host.status(RadioStatus::Sending);

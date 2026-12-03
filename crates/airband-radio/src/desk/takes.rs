@@ -70,7 +70,7 @@ pub(crate) fn hear_when_back(shared: &Arc<Shared>) {
     thread::spawn(move || {
         let mut backoff = crate::retry::Backoff::new(BACK_FIRST, BACK_MOST);
         loop {
-            let waiting = || shared.senses.takes.all().into_iter().filter(|t| matches!(&t.stage, crate::takes::Stage::Unheard { why } if crate::ears::heard_when_back(why))).map(|t| t.id).collect::<Vec<_>>();
+            let waiting = || shared.senses.takes.all().into_iter().filter(heard_by_itself).map(|t| t.id).collect::<Vec<_>>();
             if waiting().is_empty() {
                 break;
             }
@@ -83,10 +83,42 @@ pub(crate) fn hear_when_back(shared: &Arc<Shared>) {
         }
         shared.senses.ears.retrying.store(false, Ordering::SeqCst);
         // one may have failed again just as this stopped looking
-        if shared.senses.takes.all().iter().any(|t| matches!(&t.stage, crate::takes::Stage::Unheard { why } if crate::ears::heard_when_back(why))) {
+        if shared.senses.takes.all().iter().any(heard_by_itself) {
             hear_when_back(&shared);
         }
     });
+}
+
+/// A call's reply the listening service could not be reached for is heard once it can be, as a turn's is: the
+/// call tells its ears ([`crate::ears::Ears::unheard`]), and they start [`hear_when_back`] on this desk.
+pub(crate) fn when_back_on_calls(shared: &Arc<Shared>) {
+    let back = Arc::downgrade(shared);
+    // set once, as the desk is made: a second time keeps the first, which does the same
+    let _first = shared.senses.ears.when_back.set(Box::new(move || {
+        if let Some(shared) = back.upgrade() {
+            hear_when_back(&shared);
+        }
+    }));
+}
+
+/// Whether a take is heard again by itself, over and over ([`hear_when_back`]): the listening service could not
+/// be reached for it.
+fn heard_by_itself(t: &crate::takes::Take) -> bool {
+    matches!(&t.stage, crate::takes::Stage::Unheard { why } if crate::ears::heard_when_back(why))
+}
+
+/// What the app closed on while he was speaking, found when it opens: each heard once, quietly, by what he has
+/// chosen, and sent as he aimed it (one found with no record of its aim goes as words picked for no one, which
+/// his computer places). One the listening service could not be reached for is then heard once it can be
+/// ([`hear_when_back`]); one that could not be heard for any other reason waits in the chat for him, as before.
+/// Blocks while they are heard.
+pub(crate) fn hear_cut_off(shared: &Arc<Shared>) {
+    let cut: Vec<String> = shared.senses.takes.all().into_iter().filter(|t| matches!(t.stage, crate::takes::Stage::Unheard { why: crate::takes::Unheard::Interrupted })).map(|t| t.id).collect();
+    for id in cut {
+        if let Again::Hear { aim } = shared.senses.takes.again(&id, false) {
+            hear_and_send_quietly(shared, &id, aim);
+        }
+    }
 }
 
 /// [`hear_and_send`], telling him nothing: the chat shows how it goes.
