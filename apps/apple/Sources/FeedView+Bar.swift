@@ -103,7 +103,7 @@ extension FeedView {
                     // round, as tall as the box and the send button beside it
                     .frame(width: 54, height: 54).background(showQuick ? Palette.ink : Palette.field, in: Circle())
             }
-            .buttonStyle(.plain).accessibilityLabel("Attach, or quick messages")
+            .buttonStyle(.plain).accessibilityLabel("Attach")
             TextField("", text: $draft, prompt: Text(placeholder).foregroundColor(Palette.quiet), axis: .vertical)
                 .lineLimit(1...4).focused($typing).font(.system(size: 17))
                 // room above and below, so lines never touch the box's edge; one line is as tall as the buttons
@@ -262,11 +262,11 @@ extension FeedView {
             Button {
                 if model.talkCancellable { model.cancelTalk() } else { withAnimation(.snappy(duration: 0.2)) { showQuick.toggle() } }
             } label: { PlusButtonLabel(open: showQuick || model.talkCancellable) }
-                .buttonStyle(.plain).accessibilityLabel(model.talkCancellable ? "Cancel" : "Attach, or quick messages").accessibilityAddTraits(showQuick ? .isSelected : [])
+                .buttonStyle(.plain).accessibilityLabel(model.talkCancellable ? "Cancel" : "Attach").accessibilityAddTraits(showQuick ? .isSelected : [])
                 // something copied and not yet pasted: a small paste button over its corner
                 .overlay(alignment: .topTrailing) {
                     if model.view.composer.paste, !model.listening, !model.talkCancellable {
-                        PasteOffer().offset(x: 28, y: -28).transition(.scale(scale: 0.5).combined(with: .opacity))
+                        PasteOffer().offset(x: 27, y: -27).transition(.scale(scale: 0.5).combined(with: .opacity))
                     }
                 }
                 .animation(.snappy(duration: 0.2), value: model.view.composer.paste)
@@ -339,18 +339,12 @@ extension FeedView {
         }
     }
 
-    /// What the + opens above the buttons: recent pictures, the way to attach, the quick messages, and the
-    /// commands. A swipe down on it closes it; it follows his finger down until he lets go.
+    /// What the + opens above the buttons: recent pictures, the way to attach, and the commands. A swipe down on it closes it; it follows his finger down until he lets go.
     private var quickGrid: some View {
         VStack(spacing: 8) {
             RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             AttachTile { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
-            if !model.view.quick.isEmpty {
-                QuickMessages(quick: model.view.quick) { q in
-                    model.quick(q)
-                    withAnimation(.snappy(duration: 0.2)) { showQuick = false }
-                }
-            }
+            // the quick messages ("Ship it", "Status?") are left out for now: he asked
             // what is in the box would be lost to a "/": the way in is there while the box is empty or names one
             if draft.isBlank || draft.hasPrefix("/") {
                 CommandsTile(title: model.view.composer.commandsTitle) { openCommands() }

@@ -4,6 +4,7 @@
 // button, so iOS never asks to allow pasting.
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 extension RadioModel {
     /// Tell the core what the clipboard holds, without reading it: its change count, and whether it holds text or
@@ -28,7 +29,7 @@ struct PasteOffer: View {
 
     var body: some View {
         // text, or a link copied on its own (some apps put only the link on the clipboard)
-        PasteButton(supportedContentTypes: [.plainText, .url]) { providers in
+        RoundPaste(side: 40, background: UIColor(Palette.raised), glyph: UIColor(Palette.ink)) { providers in
             Task { @MainActor in
                 var parts: [String] = []
                 for provider in providers {
@@ -37,12 +38,7 @@ struct PasteOffer: View {
                 if !parts.isEmpty { model.paste(parts.joined(separator: "\n")) }
             }
         }
-        // round: the system draws its own bordered paste button as a pill, so it is drawn with no border of its own
-        // over a circle, whole and never clipped (iOS refuses a paste button it cannot see whole)
-        .labelStyle(.iconOnly).buttonStyle(.borderless).tint(Palette.ink)
-        .font(.system(size: 15, weight: .semibold))
-        .frame(width: 42, height: 42) // the least iOS lets it be across
-        .background(Palette.raised, in: Circle())
+        .frame(width: 40, height: 40)
         .contextMenu { Button("Hide", systemImage: "eye.slash") { model.putPasteAside() } }
         .accessibilityHint("Adds what you copied to your next message")
     }
@@ -96,5 +92,43 @@ extension PasteOffer {
             return await withCheckedContinuation { done in _ = provider.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url?.absoluteString) } }
         }
         return nil
+    }
+}
+
+/// The system's own paste control, round: UIKit's, which takes a corner style, colours and any size (SwiftUI's
+/// paste button is a pill at any size it allows). Reading the clipboard through it asks nothing.
+struct RoundPaste: UIViewRepresentable {
+    let side: CGFloat
+    let background: UIColor
+    let glyph: UIColor
+    let pasted: ([NSItemProvider]) -> Void
+
+    func makeUIView(context: Context) -> Holder {
+        let holder = Holder()
+        holder.pasted = pasted
+        holder.pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.url.identifier])
+        let config = UIPasteControl.Configuration()
+        config.displayMode = .iconOnly
+        config.cornerStyle = .capsule
+        config.baseBackgroundColor = background
+        config.baseForegroundColor = glyph
+        let control = UIPasteControl(configuration: config)
+        control.target = holder
+        control.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(control)
+        // as wide as it is tall: a capsule that is a circle
+        NSLayoutConstraint.activate([
+            control.centerXAnchor.constraint(equalTo: holder.centerXAnchor), control.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            control.widthAnchor.constraint(equalToConstant: side), control.heightAnchor.constraint(equalToConstant: side),
+        ])
+        return holder
+    }
+    func updateUIView(_ holder: Holder, context: Context) { holder.pasted = pasted }
+
+    /// Where what is pasted lands.
+    final class Holder: UIView {
+        var pasted: ([NSItemProvider]) -> Void = { _ in }
+        override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool { true }
+        override func paste(itemProviders: [NSItemProvider]) { pasted(itemProviders) }
     }
 }

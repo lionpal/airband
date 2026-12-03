@@ -155,7 +155,7 @@ final class ComposerUITests: DemoTestCase {
         launch()
         let paste = app.buttons["Paste"]
         guard paste.waitForExistence(timeout: 10) else { throw XCTSkip("the system's paste button did not show for what the test copied") }
-        let plus = app.buttons["Attach, or quick messages"]
+        let plus = app.buttons["Attach"]
         XCTAssert(plus.exists, "no + button")
         // round, and touching the + button's circle without covering it
         XCTAssertEqual(paste.frame.width, paste.frame.height, accuracy: 1, "the paste button is not round: \(paste.frame)")
