@@ -951,7 +951,7 @@ mod tests {
         assert_eq!(asked.question, Some(airband_core::agent::Asked { text: "Free space on which disk?".into(), choices: vec!["The NAS".into(), "The internal disk".into()] }));
         let answered: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "The NAS", asked.question.is_some())).unwrap();
         assert_eq!(answered["hookSpecificOutput"]["decision"]["behavior"], "deny");
-        assert!(answered["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().contains("His answer: The NAS"));
+        assert!(answered["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().contains("from the phone: The NAS"));
         let yes: Value = serde_json::from_str(&crate::adapters::hooks::decision(true, "", plain.question.is_some())).unwrap();
         assert_eq!(yes["hookSpecificOutput"]["decision"], json!({ "behavior": "allow" }));
         let no: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "use staging", plain.question.is_some())).unwrap();

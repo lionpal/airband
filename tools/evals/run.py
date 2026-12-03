@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The summary eval: how well the tower turns an agent's message into his one line, its kind and its question
-card, for one build's prompts against another's.
+"""The summary eval: how well the tower turns an agent's message into the user's one line, its kind and its
+question card, for one build's prompts against another's.
 
 Each answer is made by the tower's own summarizing path (`airband triage --json`, which asks what the tower asks
 when a message comes in) in a throwaway home with settings of this run's own, so none of the operator's settings
-or his summary instructions are read. The model is pinned (`claude_reader.py`). A blind judge then scores the
+or summary instructions are read. The model is pinned (`claude_reader.py`). A blind judge then scores the
 conditions' answers to each case side by side against `rubric.md`.
 
     tools/evals/run.py validate
@@ -16,7 +16,7 @@ conditions' answers to each case side by side against `rubric.md`.
 Every step is resumable: run it again after a failure and what is done already is skipped. Each step stops before
 its budget is spent: it is checked before every model call, from what each call reported it cost.
 
-A build is any `airband` with `triage --json` (from this commit on). The cases are made up; none is his.
+A build is any `airband` with `triage --json` (from this commit on). The cases are made up; none is a real user's.
 """
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 
@@ -73,9 +73,9 @@ def generate(a):
     home = os.path.join(work, "home")
     os.makedirs(os.path.join(home, ".airband"))
     reader = [sys.executable, os.path.join(HERE, "claude_reader.py"), "--model", SUMMARY_MODEL, "--cost-log", log, "--real-home", REAL_HOME]
-    # settings of this run's own: his name as the prompts use it, the pinned reader, nothing of the operator's
+    # settings of this run's own: the pinned reader, nothing of the operator's
     with open(os.path.join(home, ".airband", "config.json"), "w") as f:
-        json.dump({"token": "eval-own", "radio_token": "eval-radio", "relay": None, "lan": False, "name": "Sam",
+        json.dump({"token": "eval-own", "radio_token": "eval-radio", "relay": None, "lan": False,
                    "summarizer": {"kind": "command", "offer": "own", "argv": reader}}, f)
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR",)}
     env.update(HOME=home)
@@ -142,8 +142,8 @@ def judge(a):
         order = labels_for(f"{case_id}/{trial}", conditions)
         letters = [chr(ord("A") + i) for i in range(len(order))]
         answers = "\n\n".join(f"Answer {l}:\n{shown(got[cond])}" for l, cond in zip(letters, order))
-        asked = f"The last thing he told this agent:\n<asked>\n{c['asked']}\n</asked>\n\n" if c.get("asked") else ""
-        prompt = (f"You judge how a dispatcher summarised a coding agent's message for a man who reads it on his phone.\n\n{rubric}\n\n"
+        asked = f"The last thing the user told this agent:\n<asked>\n{c['asked']}\n</asked>\n\n" if c.get("asked") else ""
+        prompt = (f"You judge how a dispatcher summarised a coding agent's message for a user who reads it on a phone.\n\n{rubric}\n\n"
                   f"{asked}The agent's message:\n<message>\n{c['message']}\n</message>\n\n"
                   f"A good line keeps: {'; '.join(c['must_keep'])}.\nA good line never: {'; '.join(c['must_not'])}.\n"
                   f"The kind it should have: {c['kind']}." + (f" The card's answers should be: {', '.join(c['options'])}." if c.get("options") else "") +

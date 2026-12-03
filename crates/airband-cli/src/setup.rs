@@ -125,18 +125,12 @@ pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
     if let Some(why) = cfg.keyless.clone() {
         return Err(format!("Setup needs the keys, which cannot be read from here: {why}"));
     }
-    // what his agents are told his name is: the one this computer's account has for him until he gives another
-    let name = line(&format!("Your name, as your agents are told it [{}]: ", cfg.name));
-    if !name.is_empty() {
-        cfg.name = name;
-    }
     println!("One choice, then your phone. What listens to you and what speaks are chosen in the app. A key you give stays on this computer, {}.\nIt goes to the service it is for and nowhere else: never to airband's servers.", crate::vault::place());
     let before = cfg.clone();
     choose(&mut cfg, "Summaries", "What reads your agents' messages and tells you the short of them.", "None: you get every message in full");
     // what he answered goes into the settings as they are now: questions take a while, and what another
     // airband process changed meanwhile (a pairing) is kept
     config::change(|now| {
-        now.name = cfg.name.clone();
         now.summarizer = cfg.summarizer.clone();
         // a key he gave is the provider's one key: it takes the place of the one before, under any name
         for key in cfg.keys.iter().filter(|(name, key)| before.keys.get(*name) != Some(*key)).map(|(_, key)| key) {

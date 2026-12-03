@@ -8,7 +8,7 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
     let files = &to.files;
     let many = if to.targets.len() > 1 { format!(" Sent to {} agents.", to.targets.len()) } else { String::new() };
     let rest = if wordless { WORDLESS } else { to.rest.as_str() };
-    let content = format!("From {name}, on his phone.{many}\n\n{rest}{files}", name = app.cfg().name);
+    let content = format!("{}{many}\n\n{rest}{files}", deliver::FROM_PHONE);
     let answering = answering(app, re);
     let (mut sent, mut failed, mut queued, mut saying) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // who they are for is written down before they are handed to any: a tower that stops part way can then say
@@ -98,7 +98,7 @@ fn answering(app: &App, re: Option<&str>) -> impl Fn(&str) -> String {
         let since = inner.log[at + 1..].iter().any(|e| e.worth_from(&agent) || e.to_agents.contains(&agent));
         since.then(|| (agent, asked.line()))
     });
-    move |agent: &str| answers.as_ref().filter(|(a, _)| a == agent).map(|(_, q)| format!("This answers what you asked earlier (as he was shown it): \"{q}\"\n\n")).unwrap_or_default()
+    move |agent: &str| answers.as_ref().filter(|(a, _)| a == agent).map(|(_, q)| format!("This answers what you asked earlier (as the user was shown it): \"{q}\"\n\n")).unwrap_or_default()
 }
 
 /// What reached its agents is kept in the chat as his, they are no longer waiting on him, and he is told who it

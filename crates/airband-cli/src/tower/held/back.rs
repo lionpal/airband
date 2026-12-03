@@ -123,7 +123,7 @@ pub(in crate::tower) async fn pass_on(app: &Arc<App>, id: &str) {
         // them as his turn
         let content = match how {
             Deliver::Harness { .. } => words.clone(),
-            _ => format!("From {}, on his phone.\n\n{words}", app.cfg().name),
+            _ => format!("{}\n\n{words}", deliver::FROM_PHONE),
         };
         let outcome = deliver::deliver(app, &how, id, &content, std::slice::from_ref(&line)).await.map(|_| ());
         {

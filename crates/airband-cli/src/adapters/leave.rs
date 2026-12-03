@@ -23,7 +23,7 @@ pub(crate) fn as_given(call: &str, input: &Value) -> String {
 
 /// What he said when he said no from his phone, for the tool to read.
 pub(crate) fn said_no(reason: &str) -> String {
-    if reason.is_empty() { "He said no from his phone.".to_string() } else { format!("He said no from his phone: {reason}") }
+    if reason.is_empty() { "The user said no from the phone.".to_string() } else { format!("The user said no from the phone: {reason}") }
 }
 
 /// Where the rest of a request too long to show is: at the tool's own keyboard.

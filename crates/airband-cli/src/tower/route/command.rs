@@ -32,11 +32,11 @@ pub(super) async fn read(app: &Arc<App>, agent: &Session, words: &str) -> Option
     }
     let listed = judge::numbered_lines(items.iter().map(|c| format!("/{}: {}", c.name, airband_core::prose::clip(&c.about, ABOUT_READ))));
     let prompt = format!(
-        "He said this aloud to a coding agent: \"{words}\"\n\nThe agent's tool can run these commands and skills, each listed under a number:\n{listed}\n\n\
-         Does he ask the tool to run one of them by its name? He may say \"slash\" and the name, \"run the … command\", \
-         or \"use the … skill\", and speech may write a name as words that sound like it. Work he asks for that one of \
-         them happens to fit, or a remark about one, is not a request to run it. {REPLY_WITH} {{\"command\": the number of the one he asks to run, or null, \"arguments\": what he gives it to work on, \
-         in his words, without the words that name it, else \"\"}}"
+        "The user said this aloud to a coding agent: \"{words}\"\n\nThe agent's tool can run these commands and skills, each listed under a number:\n{listed}\n\n\
+         Does the user ask the tool to run one of them by its name? The user may say \"slash\" and the name, \"run the … command\", \
+         or \"use the … skill\", and speech may write a name as words that sound like it. Work the user asks for that one of \
+         them happens to fit, or a remark about one, is not a request to run it. {REPLY_WITH} {{\"command\": the number of the one the user asks to run, or null, \"arguments\": what the user gives it to work on, \
+         in the user's words, without the words that name it, else \"\"}}"
     );
     let out = judge::ask_for::<Out>(&app.settings, prompt).await.ok()?;
     let chosen = judge::listed(out.command, &items)?;
