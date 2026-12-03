@@ -192,7 +192,7 @@ extension RadioModel {
         guard (try? data.write(to: still)) != nil else { return nil }
         let (width, height) = (thumb.size.width * thumb.scale, thumb.size.height * thumb.scale)
         let seconds = video ? (try? await AVURLAsset(url: file).load(.duration)).map(CMTimeGetSeconds) : nil
-        return DeskLook(still: still.path, width: UInt32(width), height: UInt32(height), seconds: seconds.flatMap { $0.isFinite ? $0 : nil })
+        return DeskLook(still: still.path, width: UInt32(width), height: UInt32(height), seconds: seconds.flatMap { $0.isFinite ? $0 : nil }, video: video)
     }
 
     /// Stop sending something that is on its way, without taking it out of the tray.
@@ -284,6 +284,12 @@ extension RadioModel {
     func moveAgent(_ agent: DeskMember, to pick: DeskTeamPick) {
         if case .new(let name) = pick, teamName(written: name).isEmpty { return }
         tell("It did not move.", { try self.desk.moveAgent(agent: agent.id, to: pick) }) {}
+    }
+
+    /// Play a video: the core says where it plays from, the phone or his computer, and how fetching it stands
+    /// (`view.videos`); asked again only after a failure.
+    func openVideo(_ m: ChatMessage, _ video: ChatVideo) {
+        desk.openVideo(messageId: m.id, video: video)
     }
 
     /// Fetch a picture, once. The core keeps the file, so after the first time this is immediate and works offline.

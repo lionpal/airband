@@ -1,6 +1,8 @@
 // Pictures that come with a message: a row of small ones under the text, and a full-screen view with zoom.
 // The Rust core fetches each picture once and keeps it as a file; what is shown here is decoded from that file
 // at the size it is drawn, so a row of screenshots costs a few hundred kilobytes of memory and not tens of megabytes.
+// A video shows as its first frame in the row and plays in the full-screen view, from the file the core says.
+import AVFoundation
 import ImageIO
 import SwiftUI
 import UIKit
@@ -90,6 +92,13 @@ struct PictureStrip: View {
                                     .padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.5), in: Capsule()).padding(5)
                             }
                         }
+                        // a video: a play mark in the middle, once it is not on its way
+                        .overlay {
+                            if p.video != nil, p.sent == nil {
+                                Image(systemName: "play.fill").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                                    .frame(width: 36, height: 36).background(.black.opacity(0.45), in: Circle())
+                            }
+                        }
                         .overlay {
                             if let sent = p.sent {
                                 ZStack {
@@ -100,7 +109,7 @@ struct PictureStrip: View {
                             }
                         }
                 }
-                .buttonStyle(.plain).accessibilityLabel("Picture. Opens full screen.")
+                .buttonStyle(.plain).accessibilityLabel(p.video == nil ? "Picture. Opens full screen." : "Video. Plays full screen.")
             }
         }
     }
@@ -129,7 +138,16 @@ struct PictureViewer: View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(1 - 0.75 * away).ignoresSafeArea()
             TabView(selection: $start) {
-                ForEach(m.pictures, id: \.id) { p in Zoomable(m: m, p: p, pull: $pull, close: { dismiss() }).tag(p.id) }
+                ForEach(m.pictures, id: \.id) { p in
+                    Group {
+                        if let video = p.video {
+                            VideoPage(m: m, p: p, video: video, current: start == p.id, pull: $pull, close: { dismiss() })
+                        } else {
+                            Zoomable(m: m, p: p, pull: $pull, close: { dismiss() })
+                        }
+                    }
+                    .tag(p.id)
+                }
             }
             .tabViewStyle(.page(indexDisplayMode: m.pictures.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
@@ -206,6 +224,160 @@ private struct Zoomable: View {
             // one tap anywhere closes it; SwiftUI waits a moment first to see whether it is the first of two
             .onTapGesture { close() }
     }
+}
+
+/// A video, full screen: its first frame while the file is fetched from his computer, with how much has come,
+/// then the video, playing from the start, with its sound as the phone plays sound. A tap plays or pauses it;
+/// below it, the button that does the same and the bar to move through it. A swipe up or down closes the viewer,
+/// as for a picture.
+private struct VideoPage: View {
+    @EnvironmentObject var model: RadioModel
+    let m: ChatMessage
+    let p: ChatPicture
+    let video: ChatVideo
+    /// It is the page he is on: only that one plays.
+    let current: Bool
+    @Binding var pull: CGFloat
+    let close: () -> Void
+    @State private var upDown: Bool?
+    @State private var player: AVPlayer?
+    @State private var playing = false
+    /// Where in it the player is, and how long it is, in seconds.
+    @State private var at: Double = 0
+    @State private var length: Double = 0
+    @State private var scrubbing = false
+    @State private var watch: Any?
+
+    /// The file it plays from: the one on the phone, or the one the core has fetched.
+    private var file: String? {
+        if case .here(let path) = model.view.videos[video.id] { return path }
+        return nil
+    }
+
+    var body: some View {
+        ZStack {
+            if let player {
+                PlayerSurface(player: player)
+            } else {
+                PictureImage(m: m, p: p, side: 1600, fill: false)
+                switch model.view.videos[video.id] {
+                case .loading(let got):
+                    ZStack {
+                        Circle().stroke(.white.opacity(0.3), lineWidth: 3)
+                        Circle().trim(from: 0, to: got).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 44, height: 44).animation(.linear(duration: 0.25), value: got)
+                    .accessibilityLabel("Loading the video")
+                case .failed(let why):
+                    VStack(spacing: 10) {
+                        Text(why).font(.system(size: 14)).foregroundStyle(.white).multilineTextAlignment(.center)
+                        Button("Try again") { model.openVideo(m, video) }.font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).buttonStyle(.plain)
+                    }
+                    .padding(16).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 32)
+                default:
+                    EmptyView()
+                }
+            }
+        }
+        .offset(y: pull).scaleEffect(1 - min(abs(pull) / 1600, 0.12))
+        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+        // a drag up or down takes it away and closes the viewer; a sideways one belongs to the page swipe
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { g in
+            if upDown == nil { upDown = abs(g.translation.height) > abs(g.translation.width) }
+            if upDown == true { pull = g.translation.height }
+        }.onEnded { g in
+            let going = upDown == true && (abs(pull) > 110 || abs(g.predictedEndTranslation.height) > 500)
+            upDown = nil
+            if going { close() } else { withAnimation(.snappy) { pull = 0 } }
+        })
+        .onTapGesture { toggle() }
+        .overlay(alignment: .bottom) {
+            if player != nil {
+                HStack(spacing: 12) {
+                    Button { toggle() } label: {
+                        Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain).accessibilityLabel(playing ? "Pause" : "Play")
+                    Text(time(at)).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.8))
+                    Slider(value: $at, in: 0...max(length, 0.1)) { editing in
+                        scrubbing = editing
+                        if !editing { player?.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+                    }
+                    .tint(.white)
+                    .onChange(of: at) { _, now in
+                        if scrubbing { player?.seek(to: CMTime(seconds: now, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+                    }
+                    Text(time(length)).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.8))
+                }
+                .padding(.horizontal, 16).padding(.bottom, 150).opacity(1 - min(abs(pull) / 260, 1))
+            }
+        }
+        .onAppear {
+            model.openVideo(m, video)
+            if let file { start(file) }
+        }
+        .onChange(of: file) { _, now in if let now, player == nil { start(now) } }
+        .onChange(of: current) { _, now in
+            if now { player?.play(); playing = player != nil } else { player?.pause(); playing = false }
+        }
+        .onDisappear { stop() }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
+            // at its end it waits at the start, to play again
+            guard let item = note.object as? AVPlayerItem, item == player?.currentItem else { return }
+            playing = false
+            player?.seek(to: .zero)
+        }
+    }
+
+    private func start(_ path: String) {
+        let player = AVPlayer(url: URL(fileURLWithPath: path))
+        length = p.seconds ?? 0
+        watch = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { now in
+            MainActor.assumeIsolated {
+                if !scrubbing { at = max(0, CMTimeGetSeconds(now)) }
+                if let d = player.currentItem?.duration, d.isNumeric, CMTimeGetSeconds(d) > 0 { length = CMTimeGetSeconds(d) }
+            }
+        }
+        self.player = player
+        if current {
+            player.play()
+            playing = true
+        }
+    }
+
+    private func stop() {
+        if let watch { player?.removeTimeObserver(watch) }
+        watch = nil
+        player?.pause()
+        player = nil
+        playing = false
+    }
+
+    private func toggle() {
+        guard let player else { return }
+        if playing { player.pause() } else { player.play() }
+        playing.toggle()
+    }
+
+    private func time(_ seconds: Double) -> String {
+        Duration.seconds(seconds.isFinite ? seconds : 0).formatted(.time(pattern: .minuteSecond))
+    }
+}
+
+/// The picture a player draws, filling its space at the video's own shape.
+private struct PlayerSurface: UIViewRepresentable {
+    let player: AVPlayer
+    final class Surface: UIView {
+        override static var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer? { layer as? AVPlayerLayer }
+    }
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        view.playerLayer?.videoGravity = .resizeAspect
+        view.playerLayer?.player = player
+        return view
+    }
+    func updateUIView(_ view: Surface, context: Context) { view.playerLayer?.player = player }
 }
 
 /// The web addresses that go with a message. One whose maker's tool said what it is (a pull request, a
