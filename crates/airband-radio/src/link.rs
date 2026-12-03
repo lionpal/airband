@@ -50,7 +50,7 @@ pub(crate) trait Transport: Send + Sync {
 }
 
 /// Which way a request was tried.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Way {
     /// Through the relay.
     Relay,
@@ -388,9 +388,30 @@ impl Link {
     pub(crate) fn trail(&self) -> Vec<String> {
         self.trail.lines.lock().unwrap().lines.iter().map(Line::told).collect()
     }
-    /// How the last try each way went: for showing him whether this computer can be reached, and how.
-    pub(crate) fn last_by(&self, way: Way) -> Option<Step> {
-        self.trail.last_by(way)
+
+    /// How the tower can be reached each way, from the last try each way since the app opened: through the relay
+    /// (off when this pairing has none), and straight to it, at its own addresses or where it was paired; and
+    /// the way the last request that worked went.
+    pub(crate) fn reach(&self) -> (DeskPath, DeskPath, Option<DeskWay>) {
+        let path = |step: Option<Step>| match step {
+            Some(Step { outcome: Ok(_), .. }) => DeskPath::Working,
+            Some(Step { outcome: Err(e), .. }) => DeskPath::Failed { why: e.said() },
+            None => DeskPath::Untried,
+        };
+        let straight = match self.route {
+            Route::Relay { .. } | Route::Near { .. } => Way::Near,
+            Route::Direct { .. } | Route::Through(_) => Way::Paired,
+        };
+        let relay = if self.by_relay() { path(self.trail.latest(Way::Relay)) } else { DeskPath::Off };
+        let near = if self.direct.lock().unwrap().trying { DeskPath::Trying } else { path(self.trail.latest(straight)) };
+        let worked = |way: Way| self.trail.latest(way).filter(|s| s.outcome.is_ok()).map(|s| s.at);
+        let now = match (worked(Way::Relay), worked(straight)) {
+            (Some(relay), Some(near)) if relay > near => Some(DeskWay::Relay),
+            (Some(_), None) => Some(DeskWay::Relay),
+            (_, Some(_)) => Some(DeskWay::Near),
+            (None, None) => None,
+        };
+        (relay, near, now)
     }
 
     /// Where this radio stands now. True when that is news.
@@ -816,7 +837,7 @@ mod tests {
         // the address that did not answer is left alone for a while: the next try goes by the relay only
         let (_, again) = link.utterance_once(&said("0123456789ab", "ship it"));
         assert_eq!(again.iter().map(|s| s.way).collect::<Vec<_>>(), [Way::Relay]);
-        assert_eq!(link.last_by(Way::Near).map(|s| s.outcome.is_err()), Some(true));
+        assert_eq!(link.trail.last_by(Way::Near).map(|s| s.outcome.is_err()), Some(true));
     }
 
     #[cfg(unix)]
@@ -1041,6 +1062,37 @@ mod tests {
         let (got, took) = opening_feed(&link);
         assert_eq!(got.ok().as_deref(), Some("by relay"));
         assert!(took < Duration::from_secs(2), "{took:?}");
+    }
+
+    #[test]
+    fn the_connection_screen_is_told_each_way_as_it_stands_and_the_way_in_use() {
+        let secret = "ed".repeat(32);
+        let keys = Keys::derive(&secret).unwrap();
+        // nothing tried yet since the app opened
+        let relay = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0;
+        let link = Link::new(Pairing::Relay { relay, secret: secret.clone() }, "test", Trail::open(None)).unwrap();
+        assert_eq!(link.reach(), (DeskPath::Untried, DeskPath::Untried, None));
+        // away from his network: the relay answers, and his computer's own address is still being tried
+        link.set_direct(vec![sealed_tower(keys.clone(), "straight", None).0]);
+        assert_eq!(opening_feed(&link).0.ok().as_deref(), Some("by relay"));
+        assert_eq!(link.reach(), (DeskPath::Working, DeskPath::Trying, Some(DeskWay::Relay)));
+        // an address nothing answers at: it failed, and says why
+        let dead = Link::new(Pairing::Relay { relay: sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0, secret: secret.clone() }, "test", Trail::open(None)).unwrap();
+        dead.set_direct(vec!["http://127.0.0.1:9".into()]);
+        assert_eq!(opening_feed(&dead).0.ok().as_deref(), Some("by relay"));
+        let (relay, near, now) = dead.reach();
+        assert_eq!((relay, now), (DeskPath::Working, Some(DeskWay::Relay)));
+        let why = LinkError::Unreachable(Way::Near).said();
+        assert!(matches!(&near, DeskPath::Failed { why: w } if *w == why || *w == LinkError::TimedOut(Way::Near).said()), "{near:?}");
+        // a relay nobody is at fails too, and nothing is in use
+        let nowhere = nowhere();
+        let _ = nowhere.utterance_once(&said("0123456789ab", "ship it"));
+        let (relay, _, now) = nowhere.reach();
+        assert_eq!((relay, now), (DeskPath::Failed { why: LinkError::Unreachable(Way::Relay).said() }, None));
+        // paired without the relay: there is no such way, and his own network is the one in use
+        let near = Link::new(Pairing::Near { at: vec![sealed_tower(keys, "straight", Some(Duration::ZERO)).0], secret }, "test", Trail::open(None)).unwrap();
+        assert_eq!(opening_feed(&near).0.ok().as_deref(), Some("straight"));
+        assert_eq!(near.reach(), (DeskPath::Off, DeskPath::Working, Some(DeskWay::Near)));
     }
 
     #[test]

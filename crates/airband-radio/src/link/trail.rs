@@ -6,6 +6,8 @@ use super::*;
 pub(crate) struct Trail {
     pub(super) lines: Mutex<Lines>,
     file: crate::kept::File<Lines>,
+    /// The last try each way since the app opened, whether it worked or not: what the connection screen draws.
+    latest: Mutex<std::collections::HashMap<Way, Step>>,
 }
 
 /// What `trail.json` holds (`airband.kept.trail/1`). Version 0, from before versions, was the list of lines
@@ -31,7 +33,7 @@ impl Trail {
         if let Some(told) = file.opened.clone() {
             kept.lines.push_back(Line::Remark { at: now_ms(), what: told });
         }
-        Arc::new(Trail { lines: Mutex::new(kept), file })
+        Arc::new(Trail { lines: Mutex::new(kept), file, latest: Mutex::default() })
     }
 
     /// Write a step down: in `steps` for whoever is following this one request, and in the trail itself when
@@ -42,6 +44,7 @@ impl Trail {
         if step.outcome.is_err() || ordered || recovered {
             self.keep(Line::Step(step.clone()));
         }
+        self.latest.lock().unwrap().insert(way, step.clone());
         steps.push(step);
     }
 
@@ -64,7 +67,12 @@ impl Trail {
         }
     }
 
-    /// How the last try each way went.
+    /// How the last try this way went since the app opened, whether it worked or not.
+    pub(super) fn latest(&self, way: Way) -> Option<Step> {
+        self.latest.lock().unwrap().get(&way).cloned()
+    }
+
+    /// How the last try each way went, as the trail has it.
     pub(super) fn last_by(&self, way: Way) -> Option<Step> {
         self.lines.lock().unwrap().lines.iter().rev().find_map(|l| match l {
             Line::Step(s) if s.way == way => Some(s.clone()),
