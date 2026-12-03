@@ -11,16 +11,16 @@ use judge::{Shaped, REPLY_WITH, flag, number, object, words_or_null};
 pub(super) fn by_him(app: &App, agent: &str, to: &airband_core::radio::TeamPick) -> Result<airband_core::radio::Moved, String> {
     let mut inner = app.change();
     if inner.find(agent).is_none() {
-        return Err(NOT_RUNNING.into());
+        return Err(Say::NotRunning.said());
     }
     let team = match to {
         airband_core::radio::TeamPick::Team { id } if inner.teams.contains_key(id) => id.clone(),
-        airband_core::radio::TeamPick::Team { .. } => return Err("That team is not on this computer any more.".into()),
+        airband_core::radio::TeamPick::Team { .. } => return Err(Say::TeamGone.said()),
         airband_core::radio::TeamPick::New { name } => inner.team_he_named(name)?,
     };
     inner.move_to(agent, &team, Mover::Him);
     inner.tell();
-    inner.find(agent).map(|s| airband_core::radio::Moved { callsign: s.callsign.clone(), team: s.team.clone() }).ok_or_else(|| NOT_RUNNING.into())
+    inner.find(agent).map(|s| airband_core::radio::Moved { callsign: s.callsign.clone(), team: s.team.clone() }).ok_or_else(|| Say::NotRunning.said())
 }
 
 /// How many of the folders his tools have worked in, newest first, the model is offered as projects.

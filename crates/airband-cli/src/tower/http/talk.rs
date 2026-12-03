@@ -155,7 +155,7 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
         Receipt::Unknown(why) => {
             app.change().answering.remove(&u.id);
             log(format!("utterance {} from {} by {via}: whether it was answered could not be read ({why})", u.id, radio_tag(&radio)));
-            return Err(No(Refusal::NotNow { reason: "This computer could not check its records just now. It is sent again in a moment.".into() }));
+            return Err(No(Refusal::NotNow { reason: Say::RecordsUnchecked.said() }));
         }
     }
     // answered in the order it came from this radio: several can arrive in one moment (what the relay kept

@@ -1,6 +1,6 @@
 //! A radio's sealed request, opened, checked and run through the same routes the local port serves, and its
 //! answer sealed: one pulled from the relay and one that came straight are answered by the same code.
-use super::super::{PRESENCE_HEADER, VIA_HEADER, log, now_ms};
+use super::super::{PRESENCE_HEADER, Say, VIA_HEADER, log, now_ms};
 use super::Serve;
 use super::pull::Answering;
 use super::said::RelaySaid;
@@ -20,7 +20,7 @@ fn wrong_clock() -> String {
 /// What a radio is told when whether its request was seen before cannot be read: it is not run, since it could
 /// be a second time.
 fn unchecked() -> Refusal {
-    Refusal::NotNow { reason: "This computer could not check its records just now. It is sent again in a moment.".into() }
+    Refusal::NotNow { reason: Say::RecordsUnchecked.said() }
 }
 
 /// Whether a request was seen before.

@@ -11,7 +11,7 @@ pub(in crate::tower) async fn set_reader(settings: &Settings, wanted: airband_co
     // one of this tower's own list, named by its provider and its own id
     let (p, offer) = crate::providers::in_order(Job::Summary).into_iter().find(|(p, o)| p.id == wanted.kind && o.id == wanted.offer).ok_or("That is not something that can be chosen to read here.")?;
     if let Some(why) = settings.unread() {
-        return Err(format!("This computer's settings cannot be read right now: {why}"));
+        return Err(Say::SettingsUnread(&why).said());
     }
     let cfg = settings.current();
     let key = match (p.key, wanted.key.trim()) {

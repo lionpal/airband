@@ -77,7 +77,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         }
         control = None;
         // shown as it is sent: there is nothing more behind it to open
-        to.rest = "Keep going.".into();
+        to.rest = airband_core::routing::KEEP_GOING.into();
         shown = None;
     }
     if let Some(control) = control {
@@ -95,7 +95,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     }
     if to.targets.is_empty() {
         // asked who among all of them, by id: a radio keeps his words as not delivered until he says
-        return if to.names.is_empty() { nobody_running() } else { Reply { ask: to.everyone.clone(), ..ask(format!("Who is that for? {}.", either(&to.names))) } };
+        return if to.names.is_empty() { nobody_running() } else { Reply { ask: to.everyone.clone(), ..ask(Say::WhoFor(&to.names).said()) } };
     }
     // words he said aloud to one agent may ask its tool to run one of its commands: given to it as the tool takes one
     if said.spoken && !wordless
@@ -170,7 +170,7 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
             Ok(None) => app.change().call(radio).resolve_unplaced(&question),
             Err(why) => {
                 log(format!("which project he named could not be read: {why}"));
-                return Some(Reply { say: "That could not be read just now, so the idea is still waiting. Say the project again.".into(), listen: true, question: Some(question.clone()), ..Reply::default() });
+                return Some(Reply { say: Say::Unread(Waiting::Project).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
             }
         }
     }
@@ -195,14 +195,14 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
             Ok(None) => app.change().call(radio).resolve_unstarted(&question),
             Err(why) => {
                 log(format!("which launcher he named could not be read: {why}"));
-                return Some(Reply { say: "That could not be read just now, so the idea is still waiting. Say which again.".into(), listen: true, question: Some(question.clone()), ..Reply::default() });
+                return Some(Reply { say: Say::Unread(Waiting::Launcher).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
             }
         }
     }
     let Some(Act::Launch(new)) = &said.act else { return None };
     // the team he picked, by its id, and the folder it works in
     let Some(place) = app.read().team_place(&new.team) else {
-        return Some(Reply { undelivered: Some(Box::new(Undelivered::TeamGone)), ..say("That team is not on this computer any more, or its folder is gone.".into()) });
+        return Some(Reply { undelivered: Some(Box::new(Undelivered::TeamGone)), ..say(Say::TeamOrFolderGone.said()) });
     };
     let idea = Idea { tool: new.tool.clone(), project: Some(place), model: new.model.clone().map(Pick::Id), effort: new.effort.clone().map(Pick::Id), task: format!("{}{files}", new.task) };
     Some(start(app, radio, text, idea, projects).await)
@@ -223,7 +223,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         // the agents he picked are none of them here: his words are kept for him, as not delivered to them
         if !said.to.is_empty() && named.is_empty() {
             let missed = said.to.iter().map(|id| Missed { agent: id.clone(), why: NotReachable::Gone }).collect();
-            return Err(Reply { undelivered: Some(Box::new(Undelivered::Missed { missed })), ..say(NOT_RUNNING.into()) });
+            return Err(Reply { undelivered: Some(Box::new(Undelivered::Missed { missed })), ..say(Say::NotRunning.said()) });
         }
         if let [one] = named.as_slice() {
             inner.call(radio).focus = Some(one.agent.id.clone());
@@ -254,7 +254,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 Ok(None) => {}
                 Err(why) => {
                     log(format!("who he meant could not be read: {why}"));
-                    return Err(Reply { say: "That could not be read just now, so what you said first is still waiting. Say who it is for again.".into(), listen: true, question: Some(question.clone()), ..Reply::default() });
+                    return Err(Reply { say: Say::Unread(Waiting::FirstWords).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
                 }
             }
         }
@@ -287,7 +287,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone() });
                 let names: Vec<String> = { let inner = app.read(); options.iter().map(|s| inner.called(s).said).collect() };
                 log(format!("← radio: {} characters → unsure; asking between {}", text.chars().count(), options.iter().map(|s| short_id(&s.agent.id)).collect::<Vec<_>>().join(", ")));
-                return Err(Reply { ask: options.iter().map(|s| s.agent.id.clone()).collect(), question: Some(question.clone()), ..ask(format!("Who is that for? {}.", either(&names))) });
+                return Err(Reply { ask: options.iter().map(|s| s.agent.id.clone()).collect(), question: Some(question.clone()), ..ask(Say::WhoFor(&names).said()) });
             }
         }
     };
@@ -296,7 +296,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
 
 /// His words were for agents, and none is running here: they are kept for him, as not delivered.
 fn nobody_running() -> Reply {
-    Reply { undelivered: Some(Box::new(Undelivered::NobodyRunning)), ..say("No agents are running.".into()) }
+    Reply { undelivered: Some(Box::new(Undelivered::NobodyRunning)), ..say(Say::NobodyRunning.said()) }
 }
 
 /// Agents for the log: by the start of each id, never by what they are called.
@@ -305,11 +305,11 @@ fn ids_of(agents: &[Session]) -> String {
 }
 
 /// The one agent a control that reads one agent's line is for: none, or several, is said back to him.
-fn one_named(targets: &[Session]) -> Result<&Session, &'static str> {
+fn one_named(targets: &[Session]) -> Result<&Session, String> {
     match targets {
-        [] => Err("Nothing to repeat yet."),
+        [] => Err(Say::NothingToRepeat.said()),
         [one] => Ok(one),
-        _ => Err("Say which one: more than one agent is named."),
+        _ => Err("Say which one: more than one agent is named.".into()),
     }
 }
 
@@ -333,10 +333,10 @@ async fn controlled(app: &Arc<App>, radio: &str, control: Control, to: &Addresse
             // one agent's last line: with several named, which one is not picked by the order they were named in
             let one = match one_named(&to.targets) {
                 Ok(one) => one,
-                Err(why) => return say(why.into()),
+                Err(why) => return say(why),
             };
             let last = Some(one).and_then(|s| s.last_heard.clone().map(|l| (s.clone(), l))).and_then(|(s, id)| app.read().log.iter().find(|e| e.id == id).map(|e| (s, id, e.line())));
-            let Some((s, last, said)) = last else { return say("Nothing to repeat yet.".into()) };
+            let Some((s, last, said)) = last else { return say(Say::NothingToRepeat.said()) };
             let body = match c {
                 Control::Repeat => said,
                 _ => match detail_of(app, &last).await {
@@ -490,7 +490,7 @@ fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, 
         (true, false) => format!("not delivered: {}", missed_of(&failed)),
         (false, false) => format!("delivered to {}; not delivered: {}", ids_of(&sent), missed_of(&failed)),
     });
-    let reply = say(sent_to(&sent_names, &failed_names));
+    let reply = say(Say::SentTo { sent: &sent_names, failed: &failed_names }.said());
     // the ones it did not reach, each with why: the radio keeps his words for them
     let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.clone(), why: *why }).collect() }));
     // it reached everyone it was for: the words only confirm that
@@ -499,16 +499,6 @@ fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, 
     let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, settles, ..reply };
     inner.due(said, radio, &reply);
     reply
-}
-
-/// Who his words reached and who they did not, by name, as he is told it.
-fn sent_to(sent: &[String], failed: &[String]) -> String {
-    match (sent.len(), failed.len()) {
-        (0, _) => format!("Could not reach {}.", list(failed)),
-        (n, 0) if n > 3 => format!("Sent to all {n}."),
-        (_, 0) => format!("Sent to {}.", list(sent)),
-        _ => format!("Sent to {}. Could not reach {}.", list(sent), list(failed)),
-    }
 }
 
 /// What he is told of words the tower had handed over part way when it stopped (`store::Handed`): the agents
@@ -530,7 +520,7 @@ pub(in crate::tower) fn after_stopping(app: &App, handed: &store::Handed) -> Rep
         .collect();
     let failed: Vec<String> = missed.iter().map(|(_, n)| n.clone()).collect();
     let undelivered = (!missed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: missed.into_iter().map(|(m, _)| m).collect() }));
-    Reply { done: undelivered.is_none(), undelivered, ..say(sent_to(&sent, &failed)) }
+    Reply { done: undelivered.is_none(), undelivered, ..say(Say::SentTo { sent: &sent, failed: &failed }.said()) }
 }
 
 /// Agents his words did not reach, for the log: each by the start of its id, with why by kind.

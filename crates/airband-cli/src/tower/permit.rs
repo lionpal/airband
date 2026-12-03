@@ -303,16 +303,6 @@ impl Ended {
 
 /// What the Allow and Deny buttons send: the two answers that need no reading.
 pub(super) use airband_core::radio::{ALLOW, DENY};
-/// How the line of a request for leave ends while it waits, and what takes its place once it is over.
-const ASKS: &str = " Allow?";
-const MOVED: &str = " It's asking at the keyboard now.";
-const SETTLED: &str = " Settled at the keyboard.";
-const RAN_OUT: &str = " Its time ran out.";
-const TOOL_REFUSED: &str = " Its tool refused it.";
-const TOOL_LOST: &str = " Lost touch with its tool.";
-const REPLACED: &str = " It asked something newer.";
-const GONE: &str = " It stopped waiting for your answer.";
-const RESTARTED: &str = " airband restarted before you answered.";
 
 /// A line that is, or was, a request for leave: what it asked to do, and how it ended once it is over. The
 /// line's words are made from this, so its ending is never read back out of its text.
@@ -358,20 +348,7 @@ impl Request {
     }
     /// The line he sees for it, when what it asked is known.
     pub(super) fn line(&self) -> Option<String> {
-        let ending = match self.ended {
-            None => ASKS,
-            Some(RequestEnded::AtKeyboard) => MOVED,
-            Some(RequestEnded::SettledThere) => SETTLED,
-            Some(RequestEnded::RanOut) => RAN_OUT,
-            Some(RequestEnded::RefusedByTool) => TOOL_REFUSED,
-            Some(RequestEnded::ToolLost) => TOOL_LOST,
-            Some(RequestEnded::Replaced) => REPLACED,
-            Some(RequestEnded::Gone) => GONE,
-            Some(RequestEnded::TowerRestarted) => RESTARTED,
-            Some(RequestEnded::Allowed) => " Allowed.",
-            Some(RequestEnded::Refused) => " Refused.",
-        };
-        self.what.as_ref().map(|what| format!("Wants to {what}.{ending}"))
+        self.what.as_deref().map(|what| Say::Leave { what, ended: self.ended }.said())
     }
 }
 
@@ -433,7 +410,7 @@ pub(super) fn answer(app: &App, radio: &str, text: &str, said: &str, re: Option<
     inner.record(Entry::his(line, std::slice::from_ref(&session), shown));
     inner.touch(&entry);
     // his answer was taken as he gave it, and is in the chat as his own line: the words only confirm it
-    say(if question { "Sent to it." } else if allow { "Allowed." } else { "Refused." }).map(|r| Reply { done: true, ..r })
+    say(&if question { Say::SentToIt } else { Say::Answered { allow } }.said()).map(|r| Reply { done: true, ..r })
 }
 
 impl Inner {

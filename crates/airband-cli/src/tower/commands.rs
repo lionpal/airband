@@ -34,7 +34,7 @@ fn stamped(files: impl IntoIterator<Item = std::path::PathBuf>) -> Vec<(std::pat
 
 /// What this agent's tool takes now. Held while it is asked, so two asks at once start the tool once.
 pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<Commands, String> {
-    let (me, listed) = app.read().find(agent).map(|s| (s.agent.clone(), s.tool_commands.clone())).ok_or(NOT_RUNNING)?;
+    let (me, listed) = app.read().find(agent).map(|s| (s.agent.clone(), s.tool_commands.clone())).ok_or_else(|| Say::NotRunning.said())?;
     let mut kept = app.commands.0.lock().await;
     if let Some(found) = kept.get(agent) {
         let now = Read { cwd: me.cwd.clone(), deliver: me.deliver.clone(), listed: listed.clone(), files: stamped(found.from.files.iter().map(|(f, _)| f.clone())) };

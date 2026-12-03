@@ -140,7 +140,7 @@ pub(super) fn for_message(seen: Vec<Seen>, named: Vec<Picture>) -> Vec<Picture> 
 /// is there and cannot be read is trouble on this computer, said as such: the phone may ask again.
 pub(super) fn part(id: &str, from: usize) -> Result<PicturePart, Refusal> {
     let path = file(id).ok_or(Refusal::Gone)?;
-    let trouble = |e: std::io::Error| Refusal::NotNow { reason: format!("airband could not read that picture ({e}).") };
+    let trouble = |e: std::io::Error| Refusal::NotNow { reason: Say::PictureUnread(&e.to_string()).said() };
     let gone_or = |e: std::io::Error| if e.kind() == std::io::ErrorKind::NotFound { Refusal::Gone } else { trouble(e) };
     let len = airband_io::files::metadata(&path).map_err(gone_or)?.len() as usize;
     if from > len {
