@@ -29,7 +29,7 @@ impl Synth for Generated {
     fn service(&self) -> &super::Answering {
         &self.reach.service
     }
-    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
+    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), super::Unsaid> {
         // The words go in bare, and how to say them goes beside them in `speech_metadata`. Put the direction in the
         // text and the model reads it aloud: the first version here opened every message with "Read this aloud
         // exactly as written", found by transcribing its own output.
@@ -43,7 +43,7 @@ impl Synth for Generated {
             if stop() {
                 return Ok(());
             }
-            let line = line.map_err(|e| e.to_string())?;
+            let line = line.map_err(|_| super::broke(&self.reach.service))?;
             let Some(data) = line.strip_prefix("data: ") else { continue };
             // an event that is not JSON is the service saying something else: it is told, never taken for silence
             let v = serde_json::from_str::<Value>(data).map_err(|_| super::unreadable(&self.reach.service))?;

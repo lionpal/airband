@@ -341,7 +341,7 @@ impl Chooser {
                 // why it cannot speak is kept as the voice said it: a rate that is not one is told as that
                 match crate::voices::synth(&with) {
                     Ok(_) => crate::mouth::Own::Service(with),
-                    Err(why) => crate::mouth::Own::Cannot(Cannot::BadSetting { why }),
+                    Err(why) => crate::mouth::Own::Cannot(Cannot::BadSetting { why: why.said() }),
                 }
             }
         }));
@@ -691,7 +691,6 @@ mod tests {
         let all = list(ChoiceJob::Reads, &failing, &facts(HERE, &|id| id == "maker"));
         assert_eq!(chosen(&all), vec!["maker/small"]);
         assert_eq!(all.iter().map(|c| c.state.clone()).collect::<Vec<_>>(), vec![ChoiceState::Failed { why: airband_core::providers::Trouble::WrongKey.said(&all[0].title) }, ChoiceState::Ready]);
-        assert!(matches!(&all[0].state, ChoiceState::Failed { why } if why.ends_with("did not accept the key.")));
 
         // the same through the desk, for a job done on this device: a key typed for one offer is kept under
         // the provider and is the key the other offer finds
@@ -943,7 +942,7 @@ mod tests {
             assert!(desk.shared.senses.mouth.ready());
             let tape = crate::ears_stream::Tape::of(&[], false);
             let why = desk.shared.senses.mouth.say(&tape, "Shop two is waiting.", &|| false, &|| {}).unwrap_err();
-            assert_eq!(why, format!("{} is not on this phone yet.", m.name));
+            assert_eq!(why, crate::voices::Unsaid::Cannot(Cannot::NotDownloaded { sense: Sense::Voice, model: m.name.clone() }));
             let card = desk.choices(ChoiceJob::Voice).into_iter().find(|c| c.id == m.kind).unwrap();
             assert!(matches!(card.state, ChoiceState::NeedsDownload { megabytes } if card.action == Some(format!("Download ({megabytes}\u{a0}MB)"))), "{card:?}");
             // and a first run asks once to download it, with its size
@@ -964,11 +963,11 @@ mod tests {
         // summaries, with no computer to ask: it waits, with its key kept by the host and not by the core
         let (reads, provider) = desk.choices(ChoiceJob::Reads).into_iter().find(|c| c.key).map(|c| (c.id, c.provider)).unwrap();
         // a key its service does not take is not kept, nothing is chosen with it, and he is told which key
-        let refused = desk.choose_for(ChoiceJob::Reads, reads.clone(), Some("sk-broken".into()), none(), false);
-        assert!(matches!(&refused, Err(RadioError::Told { reason }) if reason.contains("did not accept the key")), "{refused:?}");
+        let refused = desk.choose_typed(ChoiceJob::Reads, reads.clone(), Some("sk-broken".into()), none(), false);
+        assert!(matches!(&refused, Err(crate::choices::desk::NotChosen::Key { outcome: airband_core::providers::KeyCheck::WrongKey, .. })), "{refused:?}");
         assert!(host.secret(provider.clone()).is_none() && chosen(&desk.choices(ChoiceJob::Reads)).iter().all(|c| *c != reads));
         // and with no key at all it is asked for, before anything is tried
-        assert!(matches!(desk.choose_for(ChoiceJob::Reads, reads.clone(), None, none(), false), Err(RadioError::Told { reason }) if reason.starts_with("Enter your ")));
+        assert!(matches!(desk.choose_typed(ChoiceJob::Reads, reads.clone(), None, none(), false), Err(crate::choices::desk::NotChosen::NoKey { .. })));
         desk.choose_for(ChoiceJob::Reads, reads.clone(), Some(" sk-test ".into()), none(), false).unwrap();
         assert_eq!(state(ChoiceJob::Reads, &reads), (true, ChoiceState::Waiting));
         assert_eq!(desk.chosen_label(ChoiceJob::Reads), "Waiting for your computer");

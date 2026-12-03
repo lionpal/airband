@@ -103,7 +103,7 @@ pub(super) fn pass_whole(by: &By, service: &Provider, set: &BTreeMap<String, Str
 /// answer comes back for the dialect to take its pass from. Err says why not, in words for him, naming the
 /// service as its row does.
 pub(super) fn ask_pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str, body: Option<Value>) -> Result<crate::net::Response, String> {
-    let url = airband_core::providers::fill(by.text(crate::models::field::PASS), &|field| set.get(field).cloned().unwrap_or_default())?;
+    let url = airband_core::providers::fill(by.text(crate::models::field::PASS), &|field| set.get(field).cloned().unwrap_or_default()).map_err(|why| why.said())?;
     let req = crate::services::keyed(crate::net::Ask::post(&url), by, key)?;
     let req = match body {
         Some(body) => req.json(&body),

@@ -11,7 +11,7 @@ fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
     let set = |field: &str| voice.get(Job::Voice, field);
     // the interface does not say the rate in a way every service agrees on, so the row or his setting does
     // nothing given is said as that, never as an empty rate
-    let rate = super::rate_written(&set(crate::models::field::RATE.name()), || super::UNSAID_RATE.into())?;
+    let rate = super::rate_written(&set(crate::models::field::RATE.name()), super::Unsaid::NoRate { model: None })?;
     let reach = super::Reach::at(format!("{}/audio/speech", set(crate::models::field::URL.name()).trim_end_matches('/')), voice, by, provider, rate, super::SENTENCE_WAIT)?;
     Ok(Box::new(SpeechServer { reach, model: set(crate::models::field::MODEL.name()), voice: set(crate::models::field::VOICE.name()) }))
 }
@@ -33,9 +33,9 @@ impl Synth for SpeechServer {
     fn service(&self) -> &super::Answering {
         &self.reach.service
     }
-    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
+    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), super::Unsaid> {
         let body = json!({ "model": self.model, "voice": self.voice, "input": text, "response_format": "pcm" });
         let res = self.reach.sent(self.reach.post().json(&body))?;
-        super::pump(res.into_body().into_reader(), sink, stop)
+        self.reach.pump(res.into_body().into_reader(), sink, stop)
     }
 }

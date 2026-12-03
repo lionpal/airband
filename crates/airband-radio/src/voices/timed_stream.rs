@@ -32,7 +32,7 @@ impl Synth for Timed {
     fn service(&self) -> &super::Answering {
         &self.reach.service
     }
-    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
+    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), super::Unsaid> {
         let res = self.reach.sent(self.reach.post().json(&json!({ "text": text, "model_id": self.model })))?;
         // where in the text the service has got to, and whether the character before was a gap between words
         let (mut at, mut gap, mut sounded) = (0u32, true, false);
@@ -40,7 +40,7 @@ impl Synth for Timed {
             if stop() {
                 return Ok(());
             }
-            let line = line.map_err(|e| e.to_string())?;
+            let line = line.map_err(|_| super::broke(&self.reach.service))?;
             if line.trim().is_empty() {
                 continue;
             }

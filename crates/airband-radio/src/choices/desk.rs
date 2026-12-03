@@ -109,131 +109,7 @@ impl Desk {
     /// computers took it and others said no, it says which, and those that took it keep it. Blocks: call it
     /// off the main thread.
     pub fn choose_for(&self, job: ChoiceJob, id: String, key: Option<String>, settings: HashMap<String, String>, later: bool) -> Result<(), RadioError> {
-        let chooser = &self.shared.chooser;
-        let host = &*self.shared.host;
-        let choice = self.choices(job).into_iter().find(|c| c.id == id).ok_or_else(|| told("That is not offered here."))?;
-        if let ChoiceState::CannotRun { why } = &choice.state {
-            return Err(told(why.clone()));
-        }
-        let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
-        let set: BTreeMap<String, String> = settings.into_iter().map(|(k, v)| (k, v.trim().to_string())).filter(|(_, v)| !v.is_empty()).collect();
-        let done = |r: Result<(), RadioError>| {
-            chooser.rest(job);
-            if r.is_ok() {
-                chooser.apply(host, &self.shared.senses);
-            }
-            host.changed();
-            r
-        };
-        // a key is kept under its provider's id, whichever of the provider's offers it was given for
-        let (provider, offer) = (choice.provider.clone(), choice.offer.clone());
-        // the key he gave now, else the one kept for that provider
-        let the_key = || key.clone().or_else(|| kept_key(host, &provider)).unwrap_or_default();
-        // A service that takes a key is asked, by this device, whether it takes this one: the request its row
-        // names, which costs nothing. A key that does not pass is not kept and goes nowhere else.
-        // A summary service whose key his computer keeps: that key is the computer's own, and the phone has none
-        // to test or send.
-        let kept_there = job == ChoiceJob::Reads && key.is_none() && kept_key(host, &provider).is_none() && choice.has_key;
-        let row = airband_core::providers::provider(&provider).filter(|p| p.key && choice.place == ChoicePlace::Service && !kept_there);
-        if let Some(p) = &row {
-            let with = crate::services::service_of(&provider, &offer, &the_key(), set.clone().into_iter().collect());
-            if with.key.is_empty() {
-                return done(Err(told(format!("Enter your {}.", p.key_name))));
-            }
-            chooser.work(job, &id, "Testing the key", false);
-            host.changed();
-            let Some(check) = p.check.as_ref() else { return done(Err(told("This version of airband cannot test that key."))) };
-            let outcome = (self.shared.key_test)(check, &with.key, &with.settings(job.job()));
-            if let Some(why) = outcome.said(&p.name) {
-                return done(Err(told(why)));
-            }
-            if outcome == (airband_core::providers::KeyCheck::Good { paid: true }) {
-                host.note(crate::keys::charged(p));
-            }
-        }
-        if job == ChoiceJob::Reads {
-            if let Some(key) = &key
-                && let Err(why) = keep(host, &provider, key) {
-                    return done(Err(why));
-                }
-            let wanted = ReadsWanted { id: provider.clone(), offer: offer.clone(), set: set.clone(), his: true };
-            let phone_key = kept_key(host, &provider);
-            let (online, everyone, main) = {
-                let state = self.shared.state.lock().unwrap();
-                let online = state.computers.iter().filter(|s| s.online && s.his()).map(|s| (s.id(), s.radio.clone())).collect::<Vec<_>>();
-                (online, state.computers.iter().filter(|s| s.his()).map(|s| s.id()).collect::<Vec<_>>(), state.main().map(|s| s.id()))
-            };
-            if !online.is_empty() {
-                chooser.work(job, &id, "Asking your computer to switch", false);
-                host.changed();
-            }
-            // sent by this alone until what came of it is kept: a computer reached meanwhile is not sent it too
-            let _sending = SendingReads::wait_for(&self.shared, online.iter().map(|(c, _)| c.clone()).collect());
-            // every computer it can reach is asked at once, each with what it needs: a key only where it has none
-            let per = fan_out(online, |radio| match radio.reads_offered() {
-                // he is choosing now: nothing newer can be waiting
-                Ok(offered) => send_reads(&wanted, phone_key.as_deref(), radio, offered, || true).unwrap_or(Reach::Unreachable),
-                Err(e) => Reach::of(Err(e)),
-            });
-            // every computer it reached said no: nothing changed anywhere, and he is told why
-            if !per.is_empty() && per.values().all(|r| r.why_not().is_some()) {
-                let state = self.shared.state.lock().unwrap();
-                let why: Vec<String> = per.iter().map(|(c, r)| if per.len() == 1 { r.why_not().unwrap_or_default() } else { format!("{}: {}", state.computer_name(c), r.why_not().unwrap_or_default()) }).collect();
-                return done(Err(told(why.join(" "))));
-            }
-            // what is offered and in use is the main computer's: the one he chose, or the only one
-            let offered = main.and_then(|m| match per.get(&m) { Some(Reach::Done(o)) => Some(o.clone()), _ => None });
-            // each computer's answer is kept: one that said no is shown with why and not asked again, one not
-            // reached is sent it when it is, and the ones that took it keep it. It is kept after every computer
-            // has it too, for a computer paired later.
-            return done(chooser.change(|s| {
-                per.iter().for_each(|(c, r)| if let Reach::Done(o) = r { s.heard_from(c, o) });
-                let mut intent = Intent::after(s.reads.as_ref(), wanted.clone());
-                everyone.iter().for_each(|c| intent.record(c, per.get(c).unwrap_or(&Reach::Unreachable)));
-                s.reads = Some(intent);
-                if offered.is_some() {
-                    s.offered = offered;
-                }
-            }));
-        }
-        let pick = match choice.place {
-            ChoicePlace::Service => {
-                let with = crate::services::service_of(&provider, &offer, &the_key(), set.clone().into_iter().collect());
-                // one with no key (a server of his own) has nothing to test but itself: one short real call
-                if row.is_none() {
-                    let tried = match job {
-                        ChoiceJob::Voice => crate::mouth::check(&with),
-                        _ => crate::ears::check(&with),
-                    };
-                    if let Err(why) = tried {
-                        return done(Err(told(why)));
-                    }
-                }
-                if let Some(key) = key
-                    && let Err(why) = keep(host, &provider, &key) {
-                        return done(Err(why));
-                    }
-                Pick { place: ChoicePlace::Service, id: provider, offer, set, voice: String::new() }
-            }
-            ChoicePlace::Phone => {
-                let m = chooser.model(&id).ok_or_else(|| told("This app has no such model."))?;
-                if !later
-                    && let Err(why) = chooser.make_ready(job, &m, host) {
-                        return done(Err(why));
-                    }
-                // the same model again keeps the voice he had picked for it
-                let before = chooser.saved().pick(job);
-                Pick { place: ChoicePlace::Phone, voice: before.filter(|b| b.place == ChoicePlace::Phone && b.id == id).map(|b| b.voice).unwrap_or_default(), id, offer: String::new(), set: BTreeMap::new() }
-            }
-        };
-        let went = done(chooser.change(|s| match job {
-            ChoiceJob::Ears => s.ears = Some(pick),
-            _ => s.voice = Some(pick),
-        }));
-        if job == ChoiceJob::Ears {
-            crate::desk::hear_held_back(&self.shared);
-        }
-        went
+        self.choose_typed(job, id, key, settings, later).map_err(|why| why.told())
     }
 
     /// A short clip of one of a voice model's voices, for him to hear before choosing it: fetched from where
@@ -472,4 +348,172 @@ pub struct SummaryTool {
     pub can: Vec<String>,
     /// He is to be asked which, now.
     pub ask: bool,
+}
+
+/// Why what he chose was not taken.
+#[derive(Debug)]
+pub(crate) enum NotChosen {
+    /// It is not one of the choices offered here.
+    NotOffered,
+    /// This device cannot run it, and why, as its card says.
+    CannotRun { why: String },
+    /// It takes a key and none was given or kept: what the key is called.
+    NoKey { key_name: String },
+    /// Its row says no way to test a key.
+    KeyUntestable,
+    /// The key was tested and did not pass: the service's name, and what came of the test.
+    Key { service: String, outcome: airband_core::providers::KeyCheck },
+    /// Something else, already in words for him.
+    Other(RadioError),
+}
+
+impl From<RadioError> for NotChosen {
+    fn from(why: RadioError) -> NotChosen {
+        NotChosen::Other(why)
+    }
+}
+
+impl NotChosen {
+    /// As it is told to him.
+    fn told(self) -> RadioError {
+        match self {
+            NotChosen::NotOffered => told("That is not offered here."),
+            NotChosen::CannotRun { why } => told(why),
+            NotChosen::NoKey { key_name } => told(format!("Enter your {key_name}.")),
+            NotChosen::KeyUntestable => told("This version of airband cannot test that key."),
+            NotChosen::Key { service, outcome } => told(outcome.said(&service).unwrap_or_default()),
+            NotChosen::Other(why) => why,
+        }
+    }
+}
+
+impl Desk {
+    /// [`Desk::choose_for`], with why it was not taken as what it is.
+    pub(crate) fn choose_typed(&self, job: ChoiceJob, id: String, key: Option<String>, settings: HashMap<String, String>, later: bool) -> Result<(), NotChosen> {
+        let chooser = &self.shared.chooser;
+        let host = &*self.shared.host;
+        let choice = self.choices(job).into_iter().find(|c| c.id == id).ok_or(NotChosen::NotOffered)?;
+        if let ChoiceState::CannotRun { why } = &choice.state {
+            return Err(NotChosen::CannotRun { why: why.clone() });
+        }
+        let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+        let set: BTreeMap<String, String> = settings.into_iter().map(|(k, v)| (k, v.trim().to_string())).filter(|(_, v)| !v.is_empty()).collect();
+        let done = |r: Result<(), NotChosen>| {
+            chooser.rest(job);
+            if r.is_ok() {
+                chooser.apply(host, &self.shared.senses);
+            }
+            host.changed();
+            r
+        };
+        // a key is kept under its provider's id, whichever of the provider's offers it was given for
+        let (provider, offer) = (choice.provider.clone(), choice.offer.clone());
+        // the key he gave now, else the one kept for that provider
+        let the_key = || key.clone().or_else(|| kept_key(host, &provider)).unwrap_or_default();
+        // A service that takes a key is asked, by this device, whether it takes this one: the request its row
+        // names, which costs nothing. A key that does not pass is not kept and goes nowhere else.
+        // A summary service whose key his computer keeps: that key is the computer's own, and the phone has none
+        // to test or send.
+        let kept_there = job == ChoiceJob::Reads && key.is_none() && kept_key(host, &provider).is_none() && choice.has_key;
+        let row = airband_core::providers::provider(&provider).filter(|p| p.key && choice.place == ChoicePlace::Service && !kept_there);
+        if let Some(p) = &row {
+            let with = crate::services::service_of(&provider, &offer, &the_key(), set.clone().into_iter().collect());
+            if with.key.is_empty() {
+                return done(Err(NotChosen::NoKey { key_name: p.key_name.clone() }));
+            }
+            chooser.work(job, &id, "Testing the key", false);
+            host.changed();
+            let Some(check) = p.check.as_ref() else { return done(Err(NotChosen::KeyUntestable)) };
+            let outcome = (self.shared.key_test)(check, &with.key, &with.settings(job.job()));
+            if outcome.trouble().is_some() {
+                return done(Err(NotChosen::Key { service: p.name.clone(), outcome }));
+            }
+            if outcome == (airband_core::providers::KeyCheck::Good { paid: true }) {
+                host.note(crate::keys::charged(p));
+            }
+        }
+        if job == ChoiceJob::Reads {
+            if let Some(key) = &key
+                && let Err(why) = keep(host, &provider, key) {
+                    return done(Err(why.into()));
+                }
+            let wanted = ReadsWanted { id: provider.clone(), offer: offer.clone(), set: set.clone(), his: true };
+            let phone_key = kept_key(host, &provider);
+            let (online, everyone, main) = {
+                let state = self.shared.state.lock().unwrap();
+                let online = state.computers.iter().filter(|s| s.online && s.his()).map(|s| (s.id(), s.radio.clone())).collect::<Vec<_>>();
+                (online, state.computers.iter().filter(|s| s.his()).map(|s| s.id()).collect::<Vec<_>>(), state.main().map(|s| s.id()))
+            };
+            if !online.is_empty() {
+                chooser.work(job, &id, "Asking your computer to switch", false);
+                host.changed();
+            }
+            // sent by this alone until what came of it is kept: a computer reached meanwhile is not sent it too
+            let _sending = SendingReads::wait_for(&self.shared, online.iter().map(|(c, _)| c.clone()).collect());
+            // every computer it can reach is asked at once, each with what it needs: a key only where it has none
+            let per = fan_out(online, |radio| match radio.reads_offered() {
+                // he is choosing now: nothing newer can be waiting
+                Ok(offered) => send_reads(&wanted, phone_key.as_deref(), radio, offered, || true).unwrap_or(Reach::Unreachable),
+                Err(e) => Reach::of(Err(e)),
+            });
+            // every computer it reached said no: nothing changed anywhere, and he is told why
+            if !per.is_empty() && per.values().all(|r| r.why_not().is_some()) {
+                let state = self.shared.state.lock().unwrap();
+                let why: Vec<String> = per.iter().map(|(c, r)| if per.len() == 1 { r.why_not().unwrap_or_default() } else { format!("{}: {}", state.computer_name(c), r.why_not().unwrap_or_default()) }).collect();
+                return done(Err(told(why.join(" ")).into()));
+            }
+            // what is offered and in use is the main computer's: the one he chose, or the only one
+            let offered = main.and_then(|m| match per.get(&m) { Some(Reach::Done(o)) => Some(o.clone()), _ => None });
+            // each computer's answer is kept: one that said no is shown with why and not asked again, one not
+            // reached is sent it when it is, and the ones that took it keep it. It is kept after every computer
+            // has it too, for a computer paired later.
+            return done(chooser.change(|s| {
+                per.iter().for_each(|(c, r)| if let Reach::Done(o) = r { s.heard_from(c, o) });
+                let mut intent = Intent::after(s.reads.as_ref(), wanted.clone());
+                everyone.iter().for_each(|c| intent.record(c, per.get(c).unwrap_or(&Reach::Unreachable)));
+                s.reads = Some(intent);
+                if offered.is_some() {
+                    s.offered = offered;
+                }
+            }).map_err(NotChosen::from));
+        }
+        let pick = match choice.place {
+            ChoicePlace::Service => {
+                let with = crate::services::service_of(&provider, &offer, &the_key(), set.clone().into_iter().collect());
+                // one with no key (a server of his own) has nothing to test but itself: one short real call
+                if row.is_none() {
+                    let tried = match job {
+                        ChoiceJob::Voice => crate::mouth::check(&with).map_err(|why| why.said()),
+                        _ => crate::ears::check(&with),
+                    };
+                    if let Err(why) = tried {
+                        return done(Err(told(why).into()));
+                    }
+                }
+                if let Some(key) = key
+                    && let Err(why) = keep(host, &provider, &key) {
+                        return done(Err(why.into()));
+                    }
+                Pick { place: ChoicePlace::Service, id: provider, offer, set, voice: String::new() }
+            }
+            ChoicePlace::Phone => {
+                let m = chooser.model(&id).ok_or_else(|| told("This app has no such model."))?;
+                if !later
+                    && let Err(why) = chooser.make_ready(job, &m, host) {
+                        return done(Err(why.into()));
+                    }
+                // the same model again keeps the voice he had picked for it
+                let before = chooser.saved().pick(job);
+                Pick { place: ChoicePlace::Phone, voice: before.filter(|b| b.place == ChoicePlace::Phone && b.id == id).map(|b| b.voice).unwrap_or_default(), id, offer: String::new(), set: BTreeMap::new() }
+            }
+        };
+        let went = done(chooser.change(|s| match job {
+            ChoiceJob::Ears => s.ears = Some(pick),
+            _ => s.voice = Some(pick),
+        }).map_err(NotChosen::from));
+        if job == ChoiceJob::Ears {
+            crate::desk::hear_held_back(&self.shared);
+        }
+        went
+    }
 }

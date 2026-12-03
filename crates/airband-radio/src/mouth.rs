@@ -11,8 +11,7 @@
 use super::*;
 use crate::engines::{ByHost, Held};
 
-/// Said when the voice he chose ran and nothing came of it.
-const NO_SOUND: &str = "The voice you chose made no sound.";
+use crate::voices::Unsaid;
 
 /// How many times a second sound is handed to the host: a quarter of a second at a time, so a slow moment in
 /// the making is not heard.
@@ -38,17 +37,17 @@ pub(crate) enum Own {
 pub(crate) struct Mouth {
     using: Mutex<Option<Own>>,
     /// Why what he chose did not speak the last time it was tried. Cleared when it next does.
-    failed: Mutex<Option<String>>,
+    failed: Mutex<Option<Unsaid>>,
     /// The voice service he chose, made ready once and kept while it is the one chosen, with its connection.
     service: Mutex<Option<(airband_core::providers::Use, Arc<dyn crate::voices::Synth>)>>,
 }
 
 /// Why what is chosen makes no sound: for everything but a service or a model.
-fn silent(own: Option<Own>) -> String {
+fn silent(own: Option<Own>) -> Unsaid {
     match own {
-        Some(Own::Cannot(why)) => why.told(),
-        Some(Own::Host) => "This radio shows what is said and makes no sound.".into(),
-        _ => crate::voice::nothing_chosen(),
+        Some(Own::Cannot(why)) => Unsaid::Cannot(why),
+        Some(Own::Host) => Unsaid::Prints,
+        _ => Unsaid::Cannot(crate::senses::Cannot::NothingChosen(crate::senses::Sense::Voice)),
     }
 }
 
@@ -83,14 +82,18 @@ impl Mouth {
         }
     }
 
-    /// Why what he chose did not speak the last time, if it did not.
+    /// Why what he chose did not speak the last time, if it did not, in words for him.
     pub(crate) fn failed(&self) -> Option<String> {
+        self.failure().map(|why| why.said())
+    }
+    /// The same, as what it is.
+    pub(crate) fn failure(&self) -> Option<Unsaid> {
         self.failed.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The voice service `with`, as it was made ready the last time it spoke: made again only when what he chose
     /// changed.
-    fn synth(&self, with: &airband_core::providers::Use) -> Result<Arc<dyn crate::voices::Synth>, String> {
+    fn synth(&self, with: &airband_core::providers::Use) -> Result<Arc<dyn crate::voices::Synth>, Unsaid> {
         let mut kept = self.service.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((was, synth)) = kept.as_ref()
             && was == with
@@ -109,11 +112,11 @@ impl Mouth {
 }
 
 /// Does the service speak with this key and these settings? One short real call. Blocks.
-pub(crate) fn check(with: &airband_core::providers::Use) -> Result<(), String> {
+pub(crate) fn check(with: &airband_core::providers::Use) -> Result<(), Unsaid> {
     let synth = crate::voices::synth(with)?;
     let mut bytes = 0usize;
     synth.speak("Ready.", &mut |pcm| bytes += pcm.len(), &mut |_, _| {}, &|| false)?;
-    if bytes == 0 { Err(synth.service().no_answer()) } else { Ok(()) }
+    if bytes == 0 { Err(Unsaid::Service { why: synth.service().no_answer() }) } else { Ok(()) }
 }
 
 /// A clip of sound: 16-bit little-endian mono PCM at `rate` samples a second.
@@ -127,34 +130,33 @@ impl Mouth {
     /// A sentence in the device's own voice as it is now set, for a "hear it" button. Blocks while it is made.
     pub(crate) fn sample(&self, host: ByHost) -> Result<VoiceSample, RadioError> {
         const SAMPLE: &str = "Shop two is waiting. The build passed, and it wants to know whether to push.";
-        let told = |reason: String| crate::choices::told(reason);
+        let told = |why: Unsaid| crate::choices::told(why.said());
         let rate = self.rate().map_err(told)?;
         let mut pcm = Vec::new();
         self.speak(host, SAMPLE, &mut |part| pcm.extend_from_slice(part), &mut |_, _| {}, &|| false).map_err(told)?;
         if pcm.is_empty() {
-            return Err(told(NO_SOUND.into()));
+            return Err(told(Unsaid::NoSound));
         }
         Ok(VoiceSample { rate, pcm })
     }
 
-    /// Make `text` into sound with the voice of the device's own that he chose. Err says why it could not,
-    /// in words for him.
-    fn speak(&self, host: ByHost, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
+    /// Make `text` into sound with the voice of the device's own that he chose. Err says why it could not.
+    fn speak(&self, host: ByHost, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), Unsaid> {
         match self.using() {
             // a service's answer is read until he says stop, and let go of then
             Some(Own::Service(with)) => self.synth(&with)?.speak(text, sink, mark, stop),
-            Some(Own::Model { held, voice }) => held.run(|m| m.speak(host, &voice, text, sink, stop)).map_err(|fault| fault.told(&held.m.name)),
+            Some(Own::Model { held, voice }) => held.run(|m| m.speak(host, &voice, text, sink, stop)).map_err(|fault| Unsaid::Model { why: fault.told(&held.m.name) }),
             other => Err(silent(other)),
         }
     }
 
     /// The rate what he chose speaks at: its service's, or what its model's row says. Err says why there is
-    /// none, in words for him.
-    fn rate(&self) -> Result<u32, String> {
+    /// none.
+    fn rate(&self) -> Result<u32, Unsaid> {
         match self.using() {
             Some(Own::Service(with)) => self.synth(&with).map(|s| s.rate()),
             // the same rule as a service's: a rate a voice can be played at, or why not
-            Some(Own::Model { held, .. }) => crate::voices::rate_written(&held.m.told(crate::models::field::RATE), || format!("{} does not say what rate it speaks at.", held.m.name)),
+            Some(Own::Model { held, .. }) => crate::voices::rate_written(&held.m.told(crate::models::field::RATE), Unsaid::NoRate { model: Some(held.m.name.clone()) }),
             other => Err(silent(other)),
         }
     }
@@ -166,7 +168,7 @@ impl Mouth {
     /// spoken has that passed on, for showing the words as they are said.
     /// `begun` is called once, as the first of its sound is handed over to be heard: not while the voice is
     /// still being made, which can take a while.
-    pub(crate) fn say(&self, host: &dyn RadioHost, text: &str, stop: &dyn Fn() -> bool, begun: &dyn Fn()) -> Result<(), String> {
+    pub(crate) fn say(&self, host: &dyn RadioHost, text: &str, stop: &dyn Fn() -> bool, begun: &dyn Fn()) -> Result<(), Unsaid> {
         use std::cell::RefCell;
         if matches!(self.using(), Some(Own::Host)) {
             begun();
@@ -175,7 +177,7 @@ impl Mouth {
         }
         // what is waiting to be handed over, whether anything has been, and word timings not yet passed on
         let state = RefCell::new((Vec::<u8>::new(), false, Vec::<(u32, u32)>::new(), false));
-        let fail = |why: String| {
+        let fail = |why: Unsaid| {
             *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(why.clone());
             Err(why)
         };
@@ -220,7 +222,7 @@ impl Mouth {
             host.play(rate, held, true);
             // a voice that broke off partway was not heard whole: it is not counted as heard
             if let Err(why) = made {
-                return fail(format!("The voice you chose stopped partway. {why}"));
+                return fail(Unsaid::Partway(Box::new(why)));
             }
             *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = None;
             return Ok(());
@@ -228,7 +230,7 @@ impl Mouth {
         fail(match made {
             // a service's reason names it, and a model's names the model: said as it is
             Err(why) => why,
-            Ok(_) => NO_SOUND.into(),
+            Ok(_) => Unsaid::NoSound,
         })
     }
 }
@@ -329,7 +331,8 @@ mod breaking_off {
         server.join().unwrap();
         // what came out was played, but it was not heard whole: it counts as not heard, and he is told
         assert!(*host.played.lock().unwrap() > 0);
-        assert!(matches!(said, crate::voice::Said::Nothing(ref why) if why.starts_with("The voice you chose stopped partway")));
+        assert!(matches!(said, crate::voice::Said::Nothing(_)));
+        assert!(matches!(mouth.failure(), Some(Unsaid::Partway(_))), "{:?}", mouth.failure());
         assert_eq!(host.told.lock().unwrap().len(), 1);
     }
 }
