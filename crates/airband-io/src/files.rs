@@ -385,12 +385,12 @@ pub fn hold(path: &Path) -> std::io::Result<Option<Lock>> {
     {
         drop(file);
         let whole = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        // named by a hash of its whole path, as Windows compares paths (without regard to case). The std hasher's
-        // keys are fixed, so every airband process names it the same
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        whole.to_string_lossy().to_lowercase().hash(&mut hasher);
-        lock(&std::env::temp_dir().join(format!("airband-hold-{:016x}.lock", hasher.finish()))).map(Some)
+        // Named by a hash of its whole path, as Windows compares paths (without regard to case). The hash is
+        // FNV-1a, written out here, so every airband process names it the same, whichever Rust built it: the
+        // standard library's own hasher may change from one release to the next, and a tower still running
+        // while a newer airband is installed would then hold another file.
+        let hash = whole.to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
+        lock(&std::env::temp_dir().join(format!("airband-hold-{hash:016x}.lock"))).map(Some)
     }
     #[cfg(not(windows))]
     {
