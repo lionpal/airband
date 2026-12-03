@@ -10,8 +10,8 @@
 #
 # Needs python3 and the aws CLI signed in to the relay's account.
 set -euo pipefail
-NAME="airband/admin"                # infra/cdk.mjs: ADMIN_SECRET
-REGION="${AWS_REGION:-us-west-2}"   # where the relay's server is (.github/workflows/deploy-relay.yml)
+AIRBAND_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; . "$AIRBAND_ROOT/scripts/aws.sh"
+NAME="$(deployment relay.secrets.admin)"
 
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
@@ -34,11 +34,4 @@ with os.fdopen(fd, "w") as out:
     json.dump({"email": email, "password": {"iterations": rounds, "salt": salt.hex(), "hash": hashed.hex()}}, out)
 PY
 
-there="$(aws secretsmanager list-secrets --region "$REGION" --filters Key=name,Values="$NAME" --query "length(SecretList[?Name=='$NAME'])" --output text)"
-if [[ "$there" == "0" ]]; then
-  version="$(aws secretsmanager create-secret --region "$REGION" --name "$NAME" --description "The one address allowed into the airband admin page, and its hashed password" --secret-string "file://$dir/secret.json" --query VersionId --output text)"
-  echo "✓ made the secret $NAME in $REGION (version $version)"
-else
-  version="$(aws secretsmanager put-secret-value --region "$REGION" --secret-id "$NAME" --secret-string "file://$dir/secret.json" --query VersionId --output text)"
-  echo "✓ replaced the address and password in $NAME in $REGION (version $version)"
-fi
+put_secret "$NAME" "The one address allowed into the airband admin page, and its hashed password" "$dir/secret.json"

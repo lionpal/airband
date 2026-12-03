@@ -16,11 +16,13 @@ name: Deploy relay.airband.dev
 # run setup.sh. The relay is off the air for the few seconds its restart takes; towers and phones try again.
 # No SSH and no keys: the server is asked through SSM, by a role that can ask it for this one thing.
 #
-# The same by hand, with the `aws` command set up for the account:
+# The names it goes by (region, stack, bucket, role, document, the server's tag) are in infra/deployment.json, read
+# into the job's environment by its first step. The same by hand, with the `aws` command set up for the account and
+# those names from that file:
 #   cargo zigbuild --release -p airband-relay --target aarch64-unknown-linux-musl     (pip install cargo-zigbuild)
-#   mkdir pack && cp target/aarch64-unknown-linux-musl/release/airband-relay infra/host/* pack/ && tar -czf relay.tar.gz -C pack .
-#   aws s3 cp relay.tar.gz s3://airband-relay-ship-<account>-us-west-2/relay/relay.tar.gz
-#   aws ssm send-command --region us-west-2 --document-name airband-relay-deploy --targets Key=tag:Name,Values=airband-relay
+#   mkdir pack && cp target/aarch64-unknown-linux-musl/release/airband-relay infra/host/* infra/deployment.json pack/ && tar -czf relay.tar.gz -C pack .
+#   aws s3 cp relay.tar.gz s3://<bucket>-<account>-<region>/relay/relay.tar.gz
+#   aws ssm send-command --region <region> --document-name <document> --targets Key=tag:Name,Values=<host>
 #
 on:
   push:
@@ -29,7 +31,6 @@ on:
 # a running deploy is never cancelled; a waiting run GitHub drops loses nothing (above)
 concurrency: { group: deploy-relay, cancel-in-progress: false }
 permissions: { id-token: write, contents: read }
-env: { REGION: us-west-2 }
 jobs:
   changed:
     name: Did this push change what the relay is made from
@@ -64,6 +65,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
+      - name: The names the deployment goes by (infra/deployment.json)
+        run: |
+          python3 -I - infra/deployment.json >> "$GITHUB_ENV" <<'PY'
+          import json, sys
+          relay = json.load(open(sys.argv[1]))["relay"]
+          for name, value in [("REGION", relay["region"]), ("STACK", relay["stack"]), ("BUCKET", relay["bucket"]), ("SHIP_ROLE", relay["shipRole"]), ("DOCUMENT", relay["document"]), ("HOST_TAG", relay["host"])]:
+              print(f"{name}={value}")
+          PY
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: aarch64-unknown-linux-musl }
       - name: Test the core and the relay here, so a broken build fails before anything is deployed
@@ -72,7 +81,7 @@ jobs:
         run: |
           pip install --quiet cargo-zigbuild
           cargo zigbuild --release -p airband-relay --target aarch64-unknown-linux-musl
-          mkdir pack && cp target/aarch64-unknown-linux-musl/release/airband-relay infra/host/* pack/
+          mkdir pack && cp target/aarch64-unknown-linux-musl/release/airband-relay infra/host/* infra/deployment.json pack/
           tar -czf relay.tar.gz -C pack .
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
@@ -81,19 +90,19 @@ jobs:
       - name: Bring the infrastructure up to date
         working-directory: infra
         env: { AIRBAND_INFRA: '${{ secrets.AIRBAND_INFRA }}', AIRBAND_APNS: '${{ vars.AIRBAND_APNS }}' }
-        run: npm ci --no-audit --no-fund && npx cdk deploy AirbandRelayUs --require-approval never
+        run: npm ci --no-audit --no-fund && npx cdk deploy "$STACK" --require-approval never
       - name: The role that ships (in the same account as the one that deploys)
         id: ship
         env: { DEPLOY_ROLE: '${{ vars.AWS_DEPLOY_ROLE_ARN }}' }
         run: |
-          echo "role=${DEPLOY_ROLE%/*}/airband-relay-us-deploy" >> "$GITHUB_OUTPUT"
-          echo "bucket=airband-relay-ship-$(aws sts get-caller-identity --query Account --output text)-$REGION" >> "$GITHUB_OUTPUT"
+          echo "role=${DEPLOY_ROLE%/*}/$SHIP_ROLE" >> "$GITHUB_OUTPUT"
+          echo "bucket=$BUCKET-$(aws sts get-caller-identity --query Account --output text)-$REGION" >> "$GITHUB_OUTPUT"
       - uses: aws-actions/configure-aws-credentials@v4
         with: { role-to-assume: '${{ steps.ship.outputs.role }}', aws-region: '${{ env.REGION }}', unset-current-credentials: true }
       - name: Ship it and have the server put it in service
         run: |
           aws s3 cp --only-show-errors relay.tar.gz "s3://${{ steps.ship.outputs.bucket }}/relay/relay.tar.gz"
-          id=$(aws ssm send-command --document-name airband-relay-deploy --targets Key=tag:Name,Values=airband-relay --query Command.CommandId --output text)
+          id=$(aws ssm send-command --document-name "$DOCUMENT" --targets "Key=tag:Name,Values=$HOST_TAG" --query Command.CommandId --output text)
           for i in $(seq 1 60); do
             sleep 5
             status=$(aws ssm list-command-invocations --command-id "$id" --query 'CommandInvocations[0].Status' --output text)

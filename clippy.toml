@@ -62,6 +62,12 @@ disallowed-types = [
   { path = "ureq::config::Config", reason = "make a client through airband_io::http::Client" },
   { path = "ureq::Body", reason = "read an answer through airband_io::http::Body" },
   { path = "ureq::Error", reason = "a request's failure is airband_io::http::Error" },
+  # the relay's async HTTP/2 client (Apple's push service takes HTTP/2 only), held in its web.rs alone
+  { path = "reqwest::Client", reason = "the relay reaches the network through its web::Web" },
+  { path = "reqwest::ClientBuilder", reason = "the relay makes a client through web::Web::new" },
+  { path = "reqwest::RequestBuilder", reason = "the relay builds a request as a web::Ask" },
+  { path = "reqwest::Response", reason = "the relay reads an answer as a web::Answer" },
+  { path = "reqwest::Error", reason = "a request's failure is web::Unsent" },
 ]
 disallowed-macros = [
   { path = "serde_json::json", reason = "wire and file bodies are typed; build them from their types" },

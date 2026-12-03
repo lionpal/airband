@@ -15,6 +15,7 @@
 # released: no other build is kept working) would take it in that copy's place. Needs the AWS CLI signed in to
 # the account that holds the site.
 set -e
+AIRBAND_ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$AIRBAND_ROOT/scripts/aws.sh"
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 key="${AIRBAND_CATALOG_KEY:-$HOME/code/keys/airband-catalog.key}"
@@ -36,7 +37,7 @@ if [ "$1" = "--dry-run" ]; then
   echo "Rev $(head -1 catalog/rev) is made, signed and checked. Nothing was uploaded."
   exit 0
 fi
-bucket=$(aws cloudformation describe-stack-resources --stack-name AirbandSite --region us-east-1 --query "StackResources[?ResourceType=='AWS::S3::Bucket'].PhysicalResourceId" --output text)
+bucket=$(site_bucket)
 aws s3 cp --only-show-errors --cache-control "public, max-age=300" --content-type application/json "$out/catalog.json" "s3://$bucket/catalog/catalog.json"
 aws s3 cp --only-show-errors --cache-control "public, max-age=300" --content-type text/plain "$out/catalog.json.sig" "s3://$bucket/catalog/catalog.json.sig"
 echo "Published rev $(head -1 catalog/rev). It is served within five minutes."

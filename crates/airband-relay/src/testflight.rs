@@ -7,23 +7,25 @@
 //!                               {"keyId": "…", "issuerId": "…", "key": "<the .p8 file's text>"}
 //!                               (scripts/testflight-invite-key.sh puts it there). Without this setting, or
 //!                               while the secret is not there, no invite is sent, and the admin page is told so.
+//!   AIRBAND_TESTFLIGHT_APP      the app's bundle id, and
+//!   AIRBAND_TESTFLIGHT_GROUP    the name of its external TestFlight group, both needed with the secret
+//!                               (infra/deployment.json names them; the stack puts them in the relay's settings)
 //!
 //! What it asks of Apple, each answer read into its own type: the app by its bundle id, its group by name (both
 //! once, then kept), then `POST /v1/betaTesters` with the address and that group. A 409 is not taken on its word:
 //! Apple's own list then says whether the address is already a tester in the group (done before), a tester of
 //! the team outside it (added to the group, which sends the invite), or neither (refused, with Apple's codes).
 //! Nothing here logs or returns the address or the key.
-use crate::dynamo::Dynamo;
+use crate::dynamo::{self, Dynamo};
+use crate::secret::{Read, Source};
+use crate::sign::{self, NotAKey};
 use crate::store::Invited;
-use airband_core::encode::base64_url;
-use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+use crate::web::{Answer, Ask, Unsent, Web};
+use ring::signature::EcdsaKeyPair;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::time::Duration;
 
-/// The app whose testers these are, and its external TestFlight group.
-pub(crate) const APP: &str = "dev.airband.app";
-pub(crate) const GROUP: &str = "airband pilot";
 const API: &str = "https://api.appstoreconnect.apple.com";
 /// A token's life. Apple refuses one that lives more than twenty minutes.
 const TOKEN_LIFE: u64 = 19 * 60;
@@ -40,21 +42,28 @@ pub(crate) enum NotSetUp {
     SecretAbsent,
 }
 
-/// Why an invite was asked for and did not go out. The address stays on the list without one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why an invite was asked for and did not go out. The address stays on the list without one. The admin page is
+/// told it as this type (`kind`, and the fields that are facts), and words it itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Failure {
-    /// Secrets Manager did not give the secret (its own name for why).
-    SecretUnreadable(String),
-    /// The secret is there but is not the three fields, or its key is not a P-256 .p8 key.
-    KeyUnusable(&'static str),
+    /// Secrets Manager did not give the secret (its own name for why, for the log).
+    SecretUnreadable {
+        #[serde(skip)]
+        why: dynamo::Kind,
+    },
+    /// The secret is there but is not the three fields.
+    NotThreeFields,
+    /// Its key is not one the relay can sign with.
+    KeyUnusable { why: KeyFault },
     CannotSign,
     TimedOut,
     Unreachable,
     /// Apple refused the key's token, again after a fresh secret and token.
     Unauthorized,
-    /// Apple has no app with the bundle id [`APP`] that this key can see.
+    /// Apple has no app with the bundle id it was given that this key can see.
     AppNotFound,
-    /// The app has no group named [`GROUP`].
+    /// The app has no group by the name it was given.
     GroupNotFound,
     /// That group is an internal one: Apple does not invite addresses to it.
     GroupIsInternal,
@@ -63,18 +72,47 @@ pub(crate) enum Failure {
     /// Apple's answer was not the shape its API documents.
     Unreadable { status: u16 },
 }
+
+/// Why the secret's key cannot sign ([`NotAKey`], as the page is told it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum KeyFault {
+    NotP8,
+    NotP256,
+}
+
+impl From<NotAKey> for KeyFault {
+    fn from(why: NotAKey) -> KeyFault {
+        match why {
+            NotAKey::NotP8 => KeyFault::NotP8,
+            NotAKey::NotP256 => KeyFault::NotP256,
+        }
+    }
+}
+
+impl From<Unsent> for Failure {
+    fn from(why: Unsent) -> Failure {
+        match why {
+            Unsent::TimedOut => Failure::TimedOut,
+            Unsent::Unreachable(_) => Failure::Unreachable,
+        }
+    }
+}
+
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Failure::SecretUnreadable(kind) => write!(f, "the secret could not be read ({kind})"),
-            Failure::KeyUnusable(why) => write!(f, "the secret's key cannot be used: {why}"),
+            Failure::SecretUnreadable { why } => write!(f, "the secret could not be read ({why})"),
+            Failure::NotThreeFields => f.write_str("the secret is not {keyId, issuerId, key}"),
+            Failure::KeyUnusable { why: KeyFault::NotP8 } => write!(f, "the secret's key cannot be used: {}", NotAKey::NotP8),
+            Failure::KeyUnusable { why: KeyFault::NotP256 } => write!(f, "the secret's key cannot be used: {}", NotAKey::NotP256),
             Failure::CannotSign => f.write_str("the key could not sign a token"),
             Failure::TimedOut => f.write_str("App Store Connect did not answer in time"),
             Failure::Unreachable => f.write_str("App Store Connect could not be reached"),
             Failure::Unauthorized => f.write_str("App Store Connect refused the key (401)"),
-            Failure::AppNotFound => write!(f, "App Store Connect has no app {APP} for this key"),
-            Failure::GroupNotFound => write!(f, "the app has no TestFlight group named \"{GROUP}\""),
-            Failure::GroupIsInternal => write!(f, "the group \"{GROUP}\" is an internal one"),
+            Failure::AppNotFound => f.write_str("App Store Connect has no app by that bundle id for this key"),
+            Failure::GroupNotFound => f.write_str("the app has no TestFlight group by that name"),
+            Failure::GroupIsInternal => f.write_str("the TestFlight group is an internal one"),
             Failure::Refused { status, codes } => write!(f, "App Store Connect said no (status {status}: {})", codes.join(", ")),
             Failure::Unreadable { status } => write!(f, "App Store Connect's answer could not be read (status {status})"),
         }
@@ -89,15 +127,6 @@ pub(crate) enum Outcome {
     Failed(Failure),
 }
 
-/// Where the key comes from.
-enum Source {
-    Unnamed,
-    Named { aws: Dynamo, name: String },
-    /// A test's: the secret's text, or nothing for one that is not there.
-    #[cfg(test)]
-    Given(Option<String>),
-}
-
 /// The secret's text.
 #[derive(Deserialize)]
 struct Secret {
@@ -108,57 +137,72 @@ struct Secret {
     key: String,
 }
 
+/// The app the invites are to, and its external TestFlight group, by the names App Store Connect knows them by.
+#[derive(Debug, Clone)]
+pub(crate) struct Group {
+    /// The app's bundle id.
+    pub(crate) app: String,
+    /// The group's name.
+    pub(crate) name: String,
+}
+
 /// Every invite the relay sends goes through here, one at a time.
 pub(crate) struct Invites {
     source: Source,
+    group: Option<Group>,
     api: String,
-    http: reqwest::Client,
+    http: Web,
     /// The key once read, its token and the group's id once found: kept until Apple refuses the key.
     asc: tokio::sync::Mutex<Option<Asc>>,
 }
 
-fn client() -> reqwest::Client {
-    reqwest::Client::builder().timeout(Duration::from_secs(10)).connect_timeout(Duration::from_secs(4)).build().expect("an HTTP client can be made")
+fn client() -> Web {
+    Web::new(Duration::from_secs(10), Duration::from_secs(4), Duration::from_secs(90))
 }
 
 impl Invites {
-    /// Set up as the environment says. Fails, with the reason, when a secret is named but no region is.
-    pub(crate) fn from_env() -> Result<Invites, String> {
-        let Some(name) = super::var("AIRBAND_TESTFLIGHT_SECRET") else { return Ok(Invites::unnamed()) };
-        let region = super::var("AWS_REGION").or_else(|| super::var("AWS_DEFAULT_REGION")).ok_or("AIRBAND_TESTFLIGHT_SECRET is set, so set AWS_REGION to the region the secret is in")?;
-        Ok(Invites { source: Source::Named { aws: Dynamo::new(region), name }, api: API.into(), http: client(), asc: tokio::sync::Mutex::new(None) })
+    fn with(source: Source, group: Option<Group>, api: &str) -> Invites {
+        Invites { source, group, api: api.into(), http: client(), asc: tokio::sync::Mutex::new(None) }
+    }
+    /// Set up as the environment says. Fails, with the reason, when a secret is named but no region is, or not
+    /// the app and group it is for.
+    pub(crate) fn from_env(aws: Option<&Arc<Dynamo>>) -> Result<Invites, String> {
+        let source = Source::from_env("AIRBAND_TESTFLIGHT_SECRET", aws)?;
+        if source.name().is_none() {
+            return Ok(Invites::unnamed());
+        }
+        let named = |setting: &str| crate::var(setting).ok_or_else(|| format!("AIRBAND_TESTFLIGHT_SECRET is set, so set {setting} too"));
+        let group = Group { app: named("AIRBAND_TESTFLIGHT_APP")?, name: named("AIRBAND_TESTFLIGHT_GROUP")? };
+        Ok(Invites::with(source, Some(group), API))
     }
     /// A relay that sends no invites.
     pub(crate) fn unnamed() -> Invites {
-        Invites { source: Source::Unnamed, api: API.into(), http: client(), asc: tokio::sync::Mutex::new(None) }
+        Invites::with(Source::Unnamed, None, API)
     }
     #[cfg(test)]
     pub(crate) fn given(secret: Option<String>, api: &str) -> Invites {
-        Invites { source: Source::Given(secret), api: api.into(), http: client(), asc: tokio::sync::Mutex::new(None) }
+        Invites::with(Source::Given(secret), Some(tests::group()), api)
     }
     pub(crate) fn describe(&self) -> String {
-        match &self.source {
-            Source::Unnamed => "sends no TestFlight invites (AIRBAND_TESTFLIGHT_SECRET is not set)".into(),
-            Source::Named { name, .. } => format!("sends TestFlight invites with the key in the secret {name}"),
-            #[cfg(test)]
-            Source::Given(_) => "a test's".into(),
+        match (self.source.name(), &self.group) {
+            (Some(name), Some(group)) => format!("sends TestFlight invites to {} ({}) with the key in the secret {name}", group.app, group.name),
+            _ => "sends no TestFlight invites (AIRBAND_TESTFLIGHT_SECRET is not set)".into(),
         }
     }
 
     /// The key, read from its secret. Nothing when there is none to read.
     async fn read(&self) -> Result<Asc, Outcome> {
-        let text = match &self.source {
-            Source::Unnamed => return Err(Outcome::NotSetUp(NotSetUp::NoSecretNamed)),
-            Source::Named { aws, name } => aws.secret(name).await.map_err(|e| Outcome::Failed(Failure::SecretUnreadable(e.kind)))?,
-            #[cfg(test)]
-            Source::Given(text) => text.clone(),
-        };
-        let text = text.ok_or(Outcome::NotSetUp(NotSetUp::SecretAbsent))?;
-        Asc::new(&text).map_err(|why| Outcome::Failed(Failure::KeyUnusable(why)))
+        match self.source.read().await {
+            Ok(Read::Unnamed) => Err(Outcome::NotSetUp(NotSetUp::NoSecretNamed)),
+            Ok(Read::Absent) => Err(Outcome::NotSetUp(NotSetUp::SecretAbsent)),
+            Ok(Read::Text(text)) => Asc::new(&text).map_err(Outcome::Failed),
+            Err(e) => Err(Outcome::Failed(Failure::SecretUnreadable { why: e.kind })),
+        }
     }
 
     /// Ask Apple to invite `email`. A key Apple refuses is read again from its secret, with a new token, once.
     pub(crate) async fn invite(&self, email: &str) -> Outcome {
+        let Some(group) = &self.group else { return Outcome::NotSetUp(NotSetUp::NoSecretNamed) };
         let mut have = self.asc.lock().await;
         for last in [false, true] {
             let asc = match have.take() {
@@ -168,7 +212,7 @@ impl Invites {
                     Err(outcome) => return outcome,
                 },
             };
-            match have.insert(asc).invite(&self.http, &self.api, email).await {
+            match have.insert(asc).invite(&self.http, &self.api, group, email).await {
                 Ok(how) => return Outcome::Invited(how),
                 Err(Failure::Unauthorized) if !last => *have = None,
                 Err(failure) => {
@@ -273,11 +317,7 @@ struct TokenClaims<'a> {
     aud: &'static str,
 }
 
-/// One answer from Apple: its status and body.
-struct Answer {
-    status: u16,
-    body: Vec<u8>,
-}
+/// One answer from Apple, read as its API documents it.
 impl Answer {
     fn read<T: serde::de::DeserializeOwned>(&self) -> Result<T, Failure> {
         serde_json::from_slice(&self.body).map_err(|_| Failure::Unreadable { status: self.status })
@@ -292,11 +332,9 @@ impl Answer {
 }
 
 impl Asc {
-    fn new(secret: &str) -> Result<Asc, &'static str> {
-        let secret: Secret = serde_json::from_str(secret).map_err(|_| "the secret is not {keyId, issuerId, key}")?;
-        let text = secret.key.replace("\\n", "\n");
-        let der = rustls_pemfile::pkcs8_private_keys(&mut text.as_bytes()).next().and_then(Result::ok).ok_or("its key is not a .p8 key file's text")?;
-        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der.secret_pkcs8_der(), &SystemRandom::new()).map_err(|_| "its key is not a P-256 signing key")?;
+    fn new(secret: &str) -> Result<Asc, Failure> {
+        let secret: Secret = serde_json::from_str(secret).map_err(|_| Failure::NotThreeFields)?;
+        let key = sign::p8(&secret.key).map_err(|why| Failure::KeyUnusable { why: why.into() })?;
         Ok(Asc { key, key_id: secret.key_id, issuer_id: secret.issuer_id, token: None, group: None })
     }
 
@@ -308,36 +346,31 @@ impl Asc {
             return Ok(token.clone());
         }
         let ends = now + TOKEN_LIFE;
-        let signed = format!("{}.{}", part(&TokenHead { alg: "ES256", kid: &self.key_id, typ: "JWT" }), part(&TokenClaims { iss: &self.issuer_id, iat: now, exp: ends, aud: "appstoreconnect-v1" }));
-        let signature = self.key.sign(&SystemRandom::new(), signed.as_bytes()).map_err(|_| Failure::CannotSign)?;
-        let token = format!("{signed}.{}", base64_url(signature.as_ref()));
+        let token = sign::es256(&self.key, &TokenHead { alg: "ES256", kid: &self.key_id, typ: "JWT" }, &TokenClaims { iss: &self.issuer_id, iat: now, exp: ends, aud: "appstoreconnect-v1" }).map_err(|_| Failure::CannotSign)?;
         self.token = Some((token.clone(), ends));
         Ok(token)
     }
 
-    async fn send(&mut self, req: reqwest::RequestBuilder) -> Result<Answer, Failure> {
+    async fn send(&mut self, http: &Web, ask: Ask) -> Result<Answer, Failure> {
         let token = self.token(airband_core::clock::now_secs())?;
-        let res = req.bearer_auth(token).send().await.map_err(|e| if e.is_timeout() { Failure::TimedOut } else { Failure::Unreachable })?;
-        let status = res.status().as_u16();
-        let body = res.bytes().await.map_err(|e| if e.is_timeout() { Failure::TimedOut } else { Failure::Unreachable })?.to_vec();
-        Ok(Answer { status, body })
+        Ok(http.send(ask.header("authorization", format!("Bearer {token}"))).await?)
     }
 
     /// The group's id: found once, by the app's bundle id and the group's name, then kept.
-    async fn group(&mut self, http: &reqwest::Client, api: &str) -> Result<String, Failure> {
+    async fn group(&mut self, http: &Web, api: &str, named: &Group) -> Result<String, Failure> {
         if let Some(group) = &self.group {
             return Ok(group.clone());
         }
-        let apps = self.send(http.get(format!("{api}/v1/apps")).query(&[("filter[bundleId]", APP), ("fields[apps]", "bundleId"), ("limit", "10")])).await?;
+        let apps = self.send(http, Ask::get(format!("{api}/v1/apps")).query(&[("filter[bundleId]", &named.app), ("fields[apps]", "bundleId"), ("limit", "10")])).await?;
         if apps.status != 200 {
             return Err(apps.refused());
         }
-        let app = apps.read::<List<AppFields>>()?.data.into_iter().find(|a| a.attributes.bundle_id == APP).ok_or(Failure::AppNotFound)?;
-        let groups = self.send(http.get(format!("{api}/v1/betaGroups")).query(&[("filter[app]", app.id.as_str()), ("filter[name]", GROUP), ("fields[betaGroups]", "name,isInternalGroup"), ("limit", "50")])).await?;
+        let app = apps.read::<List<AppFields>>()?.data.into_iter().find(|a| a.attributes.bundle_id == named.app).ok_or(Failure::AppNotFound)?;
+        let groups = self.send(http, Ask::get(format!("{api}/v1/betaGroups")).query(&[("filter[app]", app.id.as_str()), ("filter[name]", &named.name), ("fields[betaGroups]", "name,isInternalGroup"), ("limit", "50")])).await?;
         if groups.status != 200 {
             return Err(groups.refused());
         }
-        let group = groups.read::<List<GroupFields>>()?.data.into_iter().find(|g| g.attributes.name == GROUP).ok_or(Failure::GroupNotFound)?;
+        let group = groups.read::<List<GroupFields>>()?.data.into_iter().find(|g| g.attributes.name == named.name).ok_or(Failure::GroupNotFound)?;
         if group.attributes.internal {
             return Err(Failure::GroupIsInternal);
         }
@@ -346,12 +379,12 @@ impl Asc {
     }
 
     /// The team's testers with this address, in the group when one is named.
-    async fn testers(&mut self, http: &reqwest::Client, api: &str, email: &str, in_group: Option<&str>) -> Result<Vec<String>, Failure> {
+    async fn testers(&mut self, http: &Web, api: &str, email: &str, in_group: Option<&str>) -> Result<Vec<String>, Failure> {
         let mut query = vec![("filter[email]", email), ("fields[betaTesters]", "email"), ("limit", "10")];
         if let Some(group) = in_group {
             query.push(("filter[betaGroups]", group));
         }
-        let found = self.send(http.get(format!("{api}/v1/betaTesters")).query(&query)).await?;
+        let found = self.send(http, Ask::get(format!("{api}/v1/betaTesters")).query(&query)).await?;
         if found.status != 200 {
             return Err(found.refused());
         }
@@ -359,10 +392,10 @@ impl Asc {
         Ok(found.read::<List<TesterFields>>()?.data.into_iter().filter(|t| t.attributes.email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(email))).map(|t| t.id).collect())
     }
 
-    async fn invite(&mut self, http: &reqwest::Client, api: &str, email: &str) -> Result<Invited, Failure> {
-        let group = self.group(http, api).await?;
+    async fn invite(&mut self, http: &Web, api: &str, named: &Group, email: &str) -> Result<Invited, Failure> {
+        let group = self.group(http, api, named).await?;
         let body = NewTester { data: NewTesterData { kind: "betaTesters", attributes: NewTesterFields { email }, relationships: NewTesterLinks { groups: Linkage { data: vec![Ref { kind: "betaGroups", id: &group }] } } } };
-        let made = self.send(http.post(format!("{api}/v1/betaTesters")).json(&body)).await?;
+        let made = self.send(http, Ask::post(format!("{api}/v1/betaTesters")).json(&body)).await?;
         match made.status {
             201 => return Ok(Invited::New),
             409 => {}
@@ -373,17 +406,12 @@ impl Asc {
             return Ok(Invited::AlreadyTester);
         }
         let Some(tester) = self.testers(http, api, email, None).await?.into_iter().next() else { return Err(made.refused()) };
-        let added = self.send(http.post(format!("{api}/v1/betaGroups/{group}/relationships/betaTesters")).json(&Linkage { data: vec![Ref { kind: "betaTesters", id: &tester }] })).await?;
+        let added = self.send(http, Ask::post(format!("{api}/v1/betaGroups/{group}/relationships/betaTesters")).json(&Linkage { data: vec![Ref { kind: "betaTesters", id: &tester }] })).await?;
         match added.status {
             204 => Ok(Invited::New),
             _ => Err(added.refused()),
         }
     }
-}
-
-/// One of a token's two JSON parts, as it is sent.
-fn part<T: Serialize>(v: &T) -> String {
-    base64_url(serde_json::to_string(v).expect("JSON can be written").as_bytes())
 }
 
 #[cfg(test)]
@@ -394,9 +422,15 @@ pub(crate) mod tests {
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::{IntoResponse, Response};
     use axum::routing::{get, post};
-    use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
+
+    /// The app and group the tests invite to.
+    pub(crate) const APP: &str = "dev.example.app";
+    pub(crate) const GROUP: &str = "example pilot";
+    pub(crate) fn group() -> Group {
+        Group { app: APP.into(), name: GROUP.into() }
+    }
 
     /// A pretend App Store Connect: one app, its groups, and the team's testers. It checks every token as
     /// Apple does and answers as its API documents.
@@ -443,14 +477,10 @@ pub(crate) mod tests {
     /// Is this a token Apple would take: ES256, signed by the key, for App Store Connect, alive at most 20 minutes?
     fn checked(apple: &mut Apple, headers: &HeaderMap) -> Result<(), Box<Response>> {
         let token = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").to_string();
-        let parts: Vec<&str> = token.split('.').collect();
-        let read = |p: &str| airband_core::encode::unbase64_url(p).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
-        let good = parts.len() == 3 && {
-            let (head, claims) = (read(parts[0]), read(parts[1]));
+        let good = crate::sign::tests::verified(&token, &apple.public).is_some_and(|(head, claims)| {
             let life = claims["exp"].as_u64().unwrap_or(0).saturating_sub(claims["iat"].as_u64().unwrap_or(u64::MAX));
             head["alg"] == "ES256" && head["kid"] == "KEY123" && head["typ"] == "JWT" && claims["iss"] == "ISSUER" && claims["aud"] == "appstoreconnect-v1" && life > 0 && life <= 1200
-                && airband_core::encode::unbase64_url(parts[2]).is_some_and(|s| UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &apple.public).verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &s).is_ok())
-        };
+        });
         if !good || apple.unauthorized > 0 {
             apple.unauthorized = apple.unauthorized.saturating_sub(1);
             return Err(Box::new(error(401, "NOT_AUTHORIZED")));
@@ -467,7 +497,7 @@ pub(crate) mod tests {
             return *r;
         }
         apple.lookups += 1;
-        let found = if q.get("filter[bundleId]").map(String::as_str) == Some(APP) { r#"[{"type":"apps","id":"app1","attributes":{"bundleId":"dev.airband.app"}}]"# } else { "[]" };
+        let found = if q.get("filter[bundleId]").map(String::as_str) == Some(APP) { r#"[{"type":"apps","id":"app1","attributes":{"bundleId":"dev.example.app"}}]"# } else { "[]" };
         reply(200, format!(r#"{{"data":{found}}}"#))
     }
     async fn groups(State(apple): State<Shared>, headers: HeaderMap, uri: Uri) -> Response {
@@ -538,7 +568,7 @@ pub(crate) mod tests {
 
     /// A key made for a test, as the secret's text, with a pretend Apple that knows its public half.
     pub(crate) fn key_and_apple() -> (String, Shared) {
-        let (p8, public) = crate::push::tests::test_key();
+        let (p8, public) = crate::sign::tests::test_key();
         let secret = serde_json::to_string(&serde_json::json!({ "keyId": "KEY123", "issuerId": "ISSUER", "key": p8 })).unwrap();
         (secret, Arc::new(Mutex::new(Apple { public, group: Some((GROUP, false)), ..Apple::default() })))
     }
@@ -584,9 +614,9 @@ pub(crate) mod tests {
     async fn no_secret_named_none_there_or_a_bad_one_each_say_so() {
         assert_eq!(Invites::unnamed().invite("a@example.com").await, Outcome::NotSetUp(NotSetUp::NoSecretNamed));
         assert_eq!(Invites::given(None, "http://127.0.0.1:1").invite("a@example.com").await, Outcome::NotSetUp(NotSetUp::SecretAbsent));
-        assert!(matches!(Invites::given(Some("{}".into()), "http://127.0.0.1:1").invite("a@example.com").await, Outcome::Failed(Failure::KeyUnusable(_))));
+        assert_eq!(Invites::given(Some("{}".into()), "http://127.0.0.1:1").invite("a@example.com").await, Outcome::Failed(Failure::NotThreeFields));
         let not_a_key = serde_json::to_string(&serde_json::json!({ "keyId": "K", "issuerId": "I", "key": "not a key" })).unwrap();
-        assert!(matches!(Invites::given(Some(not_a_key), "http://127.0.0.1:1").invite("a@example.com").await, Outcome::Failed(Failure::KeyUnusable(_))));
+        assert_eq!(Invites::given(Some(not_a_key), "http://127.0.0.1:1").invite("a@example.com").await, Outcome::Failed(Failure::KeyUnusable { why: KeyFault::NotP8 }));
         let (secret, _) = key_and_apple();
         assert_eq!(Invites::given(Some(secret), "http://127.0.0.1:1").invite("a@example.com").await, Outcome::Failed(Failure::Unreachable));
     }

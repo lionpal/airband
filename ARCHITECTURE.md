@@ -51,7 +51,7 @@ The compiler keeps some of them, so they cannot drift:
 | Adapters | `crates/airband-cli/src/adapters/` | Turning one harness's notifications into `airband.agent/1` events, and setting that harness up to send them (`airband install` asks each adapter) | Hold a harness up, or decide anything |
 | The radio | `crates/airband-radio` | The whole client side. `desk`: every paired computer as one, what is waiting and done, where his messages go, who has the floor on a call. Under it, per computer: reaching the tower (`link`), the call loop (`call`), sending over bad connections (`outbox`), what is kept on the device (`store`), sound in and out (`voice`, `ears`), and what he says kept from first sample to last until his computer has it (`takes`). What the tile outside the app shows (Home Screen, lock screen, a car's dashboard), from the chat and from each notification as it opens, kept in the folder the app shares with its extensions (`tile`) | Draw, make sound or capture it |
 | Hosts | `apps/apple`, `crates/airband-cli/src/terminal.rs` | Drawing the view the desk gives, playing and capturing audio, keeping pairing links and a speech key of his own safe | Decide order, routing, retries, or what counts as waiting or done |
-| The relay | `crates/airband-relay` | Passing sealed bytes between a radio and its tower; remembering which channels exist; handing a sealed notification to a push service; the homepage's waiting list | Hold a pairing key or read a message |
+| The relay | `crates/airband-relay` | Passing sealed bytes between a radio and its tower; remembering which channels exist; handing a sealed notification to a push service. Behind its `admin` feature (on by default): the admin page, the waiting list it reads and the TestFlight invites it sends | Hold a pairing key or read a message |
 | Deployment | `infra/`, `.github/workflows/` | Running the relay: one small server in us-west-2 with DynamoDB behind it (`AirbandRelayUs` in `infra/cdk.mjs`, what runs on the server in `infra/host/`), deployed by `deploy-relay.yml` on a push when what changed since the last deploy that answered (the `relay-deployed` tag, moved only by a deploy) touches what the relay is built from, as cargo says (`scripts/relay-sources.py`) | |
 
 ## Where a new thing goes
@@ -350,9 +350,8 @@ refresh token changes each time it is used, so airband has to be the only keeper
 
 `site/index.html` is the whole of airband.dev: one static page (`AirbandSite` in `infra/cdk.mjs`), deployed by
 its own workflow. It links to the app on the App Store. Before that it had a waiting-list form, which posted an
-email address to the relay. The relay still has `POST /v1/waitlist`: it takes an address from the homepage's
-origin only, limits how many it takes, and keeps it with the time. Nothing is sent then.
-Charles chooses who gets an invite on the admin page the relay serves (relay.airband.dev/admin, which
+email address to the relay; the relay keeps the addresses it took, with the time, and takes no more.
+Charles chooses who of them gets an invite on the admin page the relay serves (relay.airband.dev/admin, which
 airband.dev/admin points to; `admin.rs`): it lists every request and sends the ones he picks, through App Store
 Connect, to the app's external TestFlight group, so Apple emails the invite (`testflight.rs`). Only one address
 can sign in, with its password; both live in AWS Secrets Manager (`scripts/admin-password.sh`), and a sign-in is

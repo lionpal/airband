@@ -7,9 +7,10 @@
 # version, once phones have it, is never changed: a different file is a new version. Needs the AWS CLI signed
 # in to the account that holds the site.
 set -e
+AIRBAND_ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$AIRBAND_ROOT/scripts/aws.sh"
 from="$1"; name="$2"; version="$3"
 [ -d "$from" ] && [ -n "$name" ] && [ -n "$version" ] || { echo "usage: $0 <folder> <name> <version>"; exit 2; }
-bucket=$(aws cloudformation describe-stack-resources --stack-name AirbandSite --region us-east-1 --query "StackResources[?ResourceType=='AWS::S3::Bucket'].PhysicalResourceId" --output text)
+bucket=$(site_bucket)
 find "$from" -name '._*' -delete
 aws s3 cp --recursive --only-show-errors --cache-control "public, max-age=31536000, immutable" "$from" "s3://$bucket/models/$name/$version/"
 (cd "$from" && find . -type f | sed 's|^\./||' | sort | while read -r f; do

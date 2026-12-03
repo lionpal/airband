@@ -12,8 +12,10 @@ Environment=HOME=/tmp
 ExecStart=/opt/airband/start
 Restart=always
 RestartSec=1
-# stopped at once: a request held open for a tower would otherwise keep the old relay alive for half a minute
-KillSignal=SIGKILL
+# asked to stop (SIGTERM, systemd's own): the relay stops taking requests, lets go of every pull and call it holds
+# open, and ends within a second or two (main.rs); one that has not ended by then is killed
+KillSignal=SIGTERM
+TimeoutStopSec=10s
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
