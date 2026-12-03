@@ -37,7 +37,8 @@ link_shown() { grep '^airband://' "$out/last" || true; }
 
 run relay off
 run start
-[ "$(standing)" = unreached ] || fail 'start did not set it running, with no phone yet'
+# the pairing `start` makes is written to the settings file, which the tower looks at every second
+until_standing unreached 10 || fail 'start did not set it running, with no phone yet'
 link=$(link_shown)
 [ -n "$link" ] || fail 'start showed no code'
 ok 'start sets airband running and shows a code, and a code nobody used is not a phone'
