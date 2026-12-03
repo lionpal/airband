@@ -1,8 +1,8 @@
 //! Who an untagged reply is for, or that it asks for a new agent. What is certain without reading comes first (the
 //! message he tapped). After that a model reads his words: against what each agent has been saying, and against the
 //! projects, models and efforts a new agent could be started with.
-#![expect(clippy::disallowed_macros, reason = "the model's answer shapes")]
 use super::*;
+use judge::{Shaped, Followup, REPLY_WITH, flag, number, numbers, object, or_null, text, words_or_null};
 
 /// The room as the model is shown it: who has spoken since he last did, who he last spoke with, and the rest.
 struct Scene {
@@ -114,27 +114,21 @@ struct Out {
     new: Option<New>,
 }
 
-/// The shape of [`Out`], as the model is held to it.
-fn out_shape() -> Value {
-    let number = json!({ "type": ["integer", "null"] });
-    let numbers = json!({ "type": "array", "items": { "type": "integer" } });
-    let word = json!({ "type": ["string", "null"] });
-    let new = json!({
-        "type": "object",
-        "properties": {
-            "tool": number, "tool_said": word, "project": number, "project_said": word,
-            "model": numbers, "model_said": word, "effort": numbers, "effort_said": word,
-            "task": { "type": "string" }
-        },
-        "required": ["tool", "tool_said", "project", "project_said", "model", "model_said", "effort", "effort_said", "task"],
-        "additionalProperties": false
-    });
-    json!({
-        "type": "object",
-        "properties": { "to": { "type": "array", "items": { "type": "integer" } }, "all": { "type": "boolean" }, "sure": { "type": "boolean" }, "new": { "anyOf": [new, { "type": "null" }] } },
-        "required": ["to", "all", "sure", "new"],
-        "additionalProperties": false
-    })
+impl Shaped for Out {
+    fn shape() -> Value {
+        let new = object(&[
+            ("tool", number()),
+            ("tool_said", words_or_null()),
+            ("project", number()),
+            ("project_said", words_or_null()),
+            ("model", numbers()),
+            ("model_said", words_or_null()),
+            ("effort", numbers()),
+            ("effort_said", words_or_null()),
+            ("task", text()),
+        ]);
+        object(&[("to", numbers()), ("all", flag()), ("sure", flag()), ("new", or_null(new))])
+    }
 }
 
 /// `projects` are the places a new agent can be started in, listed once for what he said.
@@ -166,8 +160,8 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     // the other thing his words can be: a request for a new agent, on a model and at an effort he may name
     let starting = if can_start { starting(app, &menus, projects, room.as_deref()) } else { String::new() };
     let prompt = prompt(app, &lines, &last_said(&scene.focus, &scene.names, now), rest, &starting, can_start);
-    let Ok(judged) = judge::ask_json::<Out>(&app.settings, prompt, Some(out_shape())).await else {
-        return no_answer(app, &scene.all, can_start);
+    let Ok(judged) = judge::ask_for::<Out>(&app.settings, prompt).await else {
+        return no_answer(app, &scene.all, can_start, !others.is_empty());
     };
     answered(judged, &scene, &listed, &menus, projects, can_start)
 }
@@ -287,7 +281,7 @@ fn menus(app: &App) -> Menus {
 
 /// A numbered list on one line, for the model to answer with a number from.
 fn numbered(names: &[String]) -> String {
-    names.iter().enumerate().map(|(i, n)| format!("{}. {n}", i + 1)).collect::<Vec<_>>().join(", ")
+    judge::numbered(names).join(", ")
 }
 
 /// The part of the question about starting a new agent: when his words ask for one, and what it is started with.
@@ -296,14 +290,10 @@ fn numbered(names: &[String]) -> String {
 fn starting(app: &App, menus: &Menus, projects: &[Place], room: Option<&str>) -> String {
     let lately: Vec<String> = {
         let inner = app.read();
-        projects
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let said: Vec<String> = inner.lately(&p.folder);
-                format!("{}. {}{}", i + 1, p.name, if said.is_empty() { String::new() } else { format!(": lately, {}", said.join(" / ")) })
-            })
-            .collect()
+        judge::numbered(projects.iter().map(|p| {
+            let said: Vec<String> = inner.lately(&p.folder);
+            format!("{}{}", p.name, if said.is_empty() { String::new() } else { format!(": lately, {}", said.join(" / ")) })
+        }))
     };
     let (tools, models, efforts) = (&menus.tools, &menus.models.names, &menus.efforts.names);
     // the example is written with a tool he has, by the name its row gives it
@@ -375,7 +365,7 @@ fn prompt(app: &App, lines: &[String], last: &str, rest: &str, starting: &str, c
          pull main\") is each of that team's agents, and every agent there is (\"everyone, stop\", \"all of you, \
          commit what you have\") is \"all\":true. A sentence that only mentions them all (\"everyone is waiting on \
          the deploy\") addresses whoever its words are for, not all of them.{starting}\n\
-         Reply with one line of JSON and nothing else: {{\"to\":[the number each agent it is for is listed under, at the start of its line],\"all\":true or false,\"sure\":true or false{shape}}}\n\
+         {REPLY_WITH} {{\"to\":[the number each agent it is for is listed under, at the start of its line],\"all\":true or false,\"sure\":true or false{shape}}}\n\
          \"sure\": false if a careful assistant would check with him before passing this on.",
         name = app.cfg().name,
         lines = if lines.is_empty() { "(none are running)".to_string() } else { lines.join("\n") },
@@ -387,14 +377,15 @@ fn prompt(app: &App, lines: &[String], last: &str, rest: &str, starting: &str, c
     )
 }
 
-/// No model answered. Nothing is read into his words. With one agent there is only one thing they can be for,
-/// unless words could also have started a new one: that takes a model to read them, so it is so only where one is
-/// set up to read and did not answer. Then he is asked.
-fn no_answer(app: &App, all: &[Session], can_start: bool) -> Routed {
+/// No model answered. Nothing is read into his words. With one agent here there is only one thing they can be
+/// for, unless they could also be for an agent on another of his computers (`elsewhere`), or could have started
+/// a new one: that takes a model to read them, so it is so only where one is set up to read and did not answer.
+/// Then he is asked.
+fn no_answer(app: &App, all: &[Session], can_start: bool, elsewhere: bool) -> Routed {
     let could_be_new = can_start && !app.settings.reader().is_none();
     match all {
         [] => Routed::Ask(Vec::new()),
-        [only] if !could_be_new => Routed::Sure(vec![only.clone()]),
+        [only] if !could_be_new && !elsewhere => Routed::Sure(vec![only.clone()]),
         several => Routed::Ask(several.iter().take(3).cloned().collect()),
     }
 }
@@ -450,19 +441,19 @@ pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope:
         let inner = app.read();
         (inner.sessions.iter().filter(|s| s.in_room(scope)).cloned().collect::<Vec<Session>>(), inner.names())
     };
-    let prompt = format!(
-        "{name} said this to his coding agents: \"{first}\"\nIt was not clear who it was for, and he was asked. The agents:\n{list}\n\n\
-         He now says: \"{said}\"\n\n\
-         Does that answer the question, and if so who does he mean? An answer does little more than name who: a \
-         callsign, an agent's letters, a number (speech may write these apart or as words that sound like them), \
-         \"the first one\", \"both\", all of them, perhaps with a word or two around it. Anything that asks for \
-         work, gives an instruction or says something of its own is a new message and not an answer, even when it \
-         is about what one of the agents is working on.\n\
-         Reply with one line of JSON and nothing else: {{\"to\":[the number each agent he means is listed under],\"all\":true or false}}\n\
-         \"all\" is true when he means all of them. \"to\" is empty if he names nobody listed, or has gone on to say something else.",
-        name = app.cfg().name,
-        list = all.iter().enumerate().map(|(i, s)| { let called = names.called(&s.callsign); format!("{}. {} ({})", i + 1, called.said, known_by(&s.callsign, &called)) }).collect::<Vec<_>>().join("\n"),
-    );
+    let prompt = Followup {
+        before: format!("{name} said this to his coding agents: \"{first}\"\nIt was not clear who it was for, and he was asked. The agents:", name = app.cfg().name),
+        choices: all.iter().map(|s| { let called = names.called(&s.callsign); format!("{} ({})", called.said, known_by(&s.callsign, &called)) }).collect(),
+        said,
+        which: "who does he mean",
+        names: "who: a callsign, an agent's letters, a number (speech may write these apart or as words that sound like them), \
+                \"the first one\", \"both\", all of them, perhaps with a word or two around it",
+        new_message: "asks for work, gives an instruction or says something of its own",
+        even: ", even when it is about what one of the agents is working on",
+        form: "{\"to\":[the number each agent he means is listed under],\"all\":true or false}",
+        fields: "\"all\" is true when he means all of them. \"to\" is empty if he names nobody listed, or has gone on to say something else.",
+    }
+    .question();
     #[derive(Deserialize)]
     struct Out {
         #[serde(default)]
@@ -470,13 +461,12 @@ pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope:
         #[serde(default)]
         all: bool,
     }
-    let shape = json!({
-        "type": "object",
-        "properties": { "to": { "type": "array", "items": { "type": "integer" } }, "all": { "type": "boolean" } },
-        "required": ["to", "all"],
-        "additionalProperties": false
-    });
-    let judged: Out = judge::ask_json(&app.settings, prompt, Some(shape)).await?;
+    impl Shaped for Out {
+        fn shape() -> Value {
+            object(&[("to", numbers()), ("all", flag())])
+        }
+    }
+    let judged: Out = judge::ask_for(&app.settings, prompt).await?;
     let meant: Vec<Session> = if judged.all { all } else { judged.to.iter().filter_map(|n| judge::listed(Some(*n), &all).cloned()).collect() };
     Ok((!meant.is_empty()).then_some(meant))
 }

@@ -3,8 +3,8 @@
 //! one himself from a radio, and it stays where he put it. The tower also looks, on some of an agent's reports,
 //! at the files and commands of its latest steps, and has a model say which project that work is part of; one
 //! that is plainly working somewhere else is moved, and he is told.
-#![expect(clippy::disallowed_macros, reason = "the model's answer shape")]
 use super::*;
+use judge::{Shaped, REPLY_WITH, flag, number, object, words_or_null};
 
 /// He moved an agent to a team, from a radio: one of his teams by its id, or a new one he named. Returns what it
 /// is called now, and the team it is in: what that is called and its id.
@@ -71,23 +71,17 @@ pub(super) async fn look(app: Arc<App>, agent_id: String) {
          tell, answer with that team. If it is plainly working on a different project, answer with that project's \
          team when he has one; otherwise with that project's folder when it is listed; and otherwise with a short \
          lowercase name for the project, as its folder is called.\n\
-         Reply with one line of JSON and nothing else: {{\"team\":<the number that team is listed under, or null>,\"folder\":<the number that folder is listed under, or null>,\"new_team\":<a name for a project that is none of his teams and none of the folders, or null>,\"sure\":true or false}}\n\
+         {REPLY_WITH} {{\"team\":<the number that team is listed under, or null>,\"folder\":<the number that folder is listed under, or null>,\"new_team\":<a name for a project that is none of his teams and none of the folders, or null>,\"sure\":true or false}}\n\
          \"sure\": true only when its steps leave no doubt.",
         name = app.cfg().name,
         callsign = session.callsign.text(),
         folder = session.agent.cwd.as_deref().unwrap_or("a folder the tower does not know"),
         said = if said.is_empty() { "- nothing yet".to_string() } else { said.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n") },
         touched = touched.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"),
-        teams = teams.iter().enumerate().map(|(i, (_, t))| match &t.folder { Some(folder) => format!("{}. {} (in {folder})", i + 1, t.name), None => format!("{}. {}", i + 1, t.name) }).collect::<Vec<_>>().join("\n"),
-        folders = if folders.is_empty() { "- none".to_string() } else { folders.iter().enumerate().map(|(i, f)| format!("{}. {} (in {})", i + 1, f.name, f.folder)).collect::<Vec<_>>().join("\n") },
+        teams = judge::numbered_lines(teams.iter().map(|(_, t)| match &t.folder { Some(folder) => format!("{} (in {folder})", t.name), None => t.name.to_string() })),
+        folders = if folders.is_empty() { "- none".to_string() } else { judge::numbered_lines(folders.iter().map(|f| format!("{} (in {})", f.name, f.folder))) },
     );
-    let shape = json!({
-        "type": "object",
-        "properties": { "team": { "type": ["integer", "null"] }, "folder": { "type": ["integer", "null"] }, "new_team": { "type": ["string", "null"] }, "sure": { "type": "boolean" } },
-        "required": ["team", "folder", "new_team", "sure"],
-        "additionalProperties": false
-    });
-    let Ok(out) = judge::ask_json::<Out>(&app.settings, prompt, Some(shape)).await else { return };
+    let Ok(out) = judge::ask_for::<Out>(&app.settings, prompt).await else { return };
     let mut inner = app.change();
     if settle(&mut inner, &agent_id, &team_id, &out, &teams, &folders) {
         inner.tell();
@@ -105,6 +99,12 @@ struct Out {
     new_team: Option<String>,
     #[serde(default)]
     sure: bool,
+}
+
+impl Shaped for Out {
+    fn shape() -> Value {
+        object(&[("team", number()), ("folder", number()), ("new_team", words_or_null()), ("sure", flag())])
+    }
 }
 
 /// Move the agent where the model said, among the `teams` and `folders` it was shown, numbered from one; it was

@@ -1,40 +1,28 @@
 //! Starting a new agent he asked for: where an idea goes when he named no place, and his answer to which.
-#![expect(clippy::disallowed_macros, reason = "the model's answer shape")]
 use super::*;
+use judge::{Followup, Picked};
 
-/// A model's answer that picks one place from a numbered list, or none.
-#[derive(Deserialize)]
-pub(super) struct Picked {
-    project: Option<usize>,
-}
-
-/// The shape of [`Picked`], as the model is held to it.
-fn picked_shape() -> Value {
-    json!({
-        "type": "object",
-        "properties": { "project": { "type": ["integer", "null"] } },
-        "required": ["project"],
-        "additionalProperties": false
-    })
-}
+/// What he is told to reply with when he names one of a list, and what it means.
+const PICK_ONE: &str = "{\"number\":<the number it is listed under, or null>}";
+const NONE_PICKED: &str = "Null if he names none of them, rules one out without choosing another, or has gone on to say something else.";
 
 /// He was asked which place an idea belongs in, and has said something. The place his words name, or nothing
 /// when they are not an answer to that. `Err` when no model could say: then nothing is known either way.
 pub(super) async fn named_project(app: &Arc<App>, idea: &str, said: &str, projects: &[Place]) -> Result<Option<Place>, String> {
-    let prompt = format!(
-        "{name} wanted a new coding agent started on this: \"{idea}\"\nHe was asked which of his projects it is for:\n{list}\n\n\
-         He now says: \"{said}\"\n\n\
-         Does that answer the question, and if so with which project? An answer does little more than name one \
-         (speech may write a name apart or misspell it). Anything that asks for other work or says something of \
-         its own is a new message and not an answer, even when it mentions a project.\n\
-         Reply with one line of JSON and nothing else: {{\"project\":<the number it is listed under, or null>}}\n\
-         Null if he names none of them, rules one out without choosing another, or has gone on to \
-         say something else.",
-        name = app.cfg().name,
-        list = projects.iter().enumerate().map(|(i, p)| format!("{}. {}", i + 1, p.name)).collect::<Vec<_>>().join("\n"),
-    );
-    let picked: Picked = judge::ask_json(&app.settings, prompt, Some(picked_shape())).await?;
-    Ok(judge::listed(picked.project, projects).cloned())
+    let prompt = Followup {
+        before: format!("{name} wanted a new coding agent started on this: \"{idea}\"\nHe was asked which of his projects it is for:", name = app.cfg().name),
+        choices: projects.iter().map(|p| p.name.clone()).collect(),
+        said,
+        which: "with which project",
+        names: "one (speech may write a name apart or misspell it)",
+        new_message: "asks for other work or says something of its own",
+        even: ", even when it mentions a project",
+        form: PICK_ONE,
+        fields: NONE_PICKED,
+    }
+    .question();
+    let picked: Picked = judge::ask_for(&app.settings, prompt).await?;
+    Ok(judge::listed(picked.number, projects).cloned())
 }
 
 /// Start the new agent he asked for. Where it goes was read with his words (`understand`): a place he named or
@@ -69,19 +57,20 @@ pub(super) async fn start(app: &Arc<App>, radio: &str, text: &str, idea: Idea, p
 /// He was asked which of several ways of starting an agent should start one, and has said something. The one
 /// his words name, or nothing when they are not an answer to that. `Err` when no model could say.
 pub(super) async fn named_launcher(app: &Arc<App>, asked: &str, said: &str, among: &[(LauncherId, String)]) -> Result<Option<LauncherId>, String> {
-    let prompt = format!(
-        "{name} wanted a new coding agent started, and was asked: \"{asked}\" The choices:\n{list}\n\n\
-         He now says: \"{said}\"\n\n\
-         Does that answer the question, and if so with which choice? An answer does little more than name one \
-         (speech may write a name apart or misspell it). Anything that asks for other work or says something of \
-         its own is a new message and not an answer.\n\
-         Reply with one line of JSON and nothing else: {{\"project\":<the number it is listed under, or null>}}\n\
-         Null if he names none of them, rules one out without choosing another, or has gone on to say something else.",
-        name = app.cfg().name,
-        list = among.iter().enumerate().map(|(i, (_, n))| format!("{}. {n}", i + 1)).collect::<Vec<_>>().join("\n"),
-    );
-    let picked: Picked = judge::ask_json(&app.settings, prompt, Some(picked_shape())).await?;
-    Ok(judge::listed(picked.project, among).map(|(id, _)| id.clone()))
+    let prompt = Followup {
+        before: format!("{name} wanted a new coding agent started, and was asked: \"{asked}\" The choices:", name = app.cfg().name),
+        choices: among.iter().map(|(_, n)| n.clone()).collect(),
+        said,
+        which: "with which choice",
+        names: "one (speech may write a name apart or misspell it)",
+        new_message: "asks for other work or says something of its own",
+        even: "",
+        form: PICK_ONE,
+        fields: NONE_PICKED,
+    }
+    .question();
+    let picked: Picked = judge::ask_for(&app.settings, prompt).await?;
+    Ok(judge::listed(picked.number, among).map(|(id, _)| id.clone()))
 }
 
 /// The question when the place a new agent is for is not known.

@@ -5,12 +5,14 @@ use super::*;
 use crate::providers::{By, Interface, Job, Offer};
 use super::edges::models::Model;
 
+mod asked;
 mod brief;
 #[cfg(test)]
 mod eval;
 mod chosen;
 mod later;
 mod models;
+pub(in crate::tower) use asked::*;
 use brief::*;
 pub(in crate::tower) use later::{JUDGE_NOW, judge_for_request, judge_later, judge_marked};
 pub(in crate::tower) use chosen::*;
@@ -38,7 +40,7 @@ pub(super) fn json_of<T: serde::de::DeserializeOwned>(out: &str) -> Option<T> {
 
 /// Ask the model and read its answer as JSON of one shape. What was asked and what came back hold his words, and
 /// are never logged, in any build. Err says why there is no answer.
-pub(super) async fn ask_json<T: serde::de::DeserializeOwned>(model: &dyn Model, prompt: String, shape: Option<Value>) -> Result<T, String> {
+async fn ask_json<T: serde::de::DeserializeOwned>(model: &dyn Model, prompt: String, shape: Option<Value>) -> Result<T, String> {
     json_of(&model.ask(prompt, shape).await?).ok_or_else(|| "the answer was not JSON of the shape asked for".to_string())
 }
 
@@ -95,7 +97,7 @@ pub(super) async fn summarize_by(model: &dyn Model, cfg: &Config, item: &Item) -
     if item.notice {
         return Some(Judged::as_written(item, Kind::NeedsYou));
     }
-    let parsed = ask_json::<Answer>(model, reading(cfg, item), Some(answer_shape())).await;
+    let parsed = ask_for::<Answer>(model, reading(cfg, item)).await;
     match parsed {
         // a kind the model made up does not read, and is no verdict: he gets the message as written
         Ok(o) if !o.say.trim().is_empty() => Some(judged(item, o)),
@@ -108,10 +110,40 @@ pub(super) async fn summarize_by(model: &dyn Model, cfg: &Config, item: &Item) -
     }
 }
 
+/// What a model that read a message may call it: every kind but [`Kind::Unjudged`], which says no model read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Verdict {
+    #[serde(rename = "needs-you")]
+    NeedsYou,
+    #[serde(rename = "report")]
+    Report,
+    #[serde(rename = "stalled")]
+    Stalled,
+    #[serde(rename = "fyi")]
+    Fyi,
+}
+
+impl Verdict {
+    /// Every one, in the order the model is told of them.
+    const ALL: [Verdict; 4] = [Verdict::NeedsYou, Verdict::Report, Verdict::Stalled, Verdict::Fyi];
+    fn kind(self) -> Kind {
+        match self {
+            Verdict::NeedsYou => Kind::NeedsYou,
+            Verdict::Report => Kind::Report,
+            Verdict::Stalled => Kind::Stalled,
+            Verdict::Fyi => Kind::Fyi,
+        }
+    }
+    /// Each as the model writes it.
+    fn words() -> Vec<String> {
+        Verdict::ALL.iter().filter_map(airband_core::encode::word).collect()
+    }
+}
+
 /// What the model reading a message for him answers.
 #[derive(Deserialize)]
 struct Answer {
-    kind: Kind,
+    kind: Verdict,
     say: String,
     #[serde(default)]
     options: Vec<String>,
@@ -125,6 +157,23 @@ struct Answer {
     own_session: bool,
     #[serde(default)]
     as_written: bool,
+}
+
+impl Shaped for Answer {
+    /// The words come before the verdict: a small model that has just written what the message says judges it
+    /// better than one that judges first.
+    fn shape() -> Value {
+        object(&[
+            ("say", text()),
+            ("kind", one_of(&Verdict::words())),
+            ("options", texts(3)),
+            ("recommended", number()),
+            ("read", words_or_null()),
+            ("background", flag()),
+            ("own_session", flag()),
+            ("as_written", flag()),
+        ])
+    }
 }
 
 /// The question put to the model that reads what an agent wrote when it stopped: how much it deserves his
@@ -180,41 +229,22 @@ fn reading(cfg: &Config, item: &Item) -> String {
          And \"as_written\": true only when the whole message is already one or two short plain sentences that \
          can be shown to him exactly as the agent wrote them, with nothing lost and nothing to cut: no list, no \
          code, no file path, no table. Then \"say\" is those words. Otherwise false.\n\n\
-         Reply with one line of JSON and nothing else: \
-         {{\"kind\":\"needs-you\" or \"report\" or \"stalled\" or \"fyi\",\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"own_session\":false,\"as_written\":false}}\n\
+         {REPLY_WITH} \
+         {{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"own_session\":false,\"as_written\":false}}\n\
          \"background\": true when it has stopped only to wait for work of its own that is still running and will \
          bring it back by itself (a build, a test run, a background agent or task it started): it is still at work.\n\n\
          {asked}<message>\n{msg}\n</message>",
         asked = item.asked.as_deref().map(|a| format!("The last thing he told this agent was:\n<asked>\n{}\n</asked>\nIf the message below says that is done, or cannot be done, that is at least a report.\n\n", airband_core::prose::tail(a, 2000))).unwrap_or_default(),
         name = cfg.name,
+        kinds = Verdict::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
         how = airband_core::summary::how(cfg.summary_brief.as_deref()),
         msg = airband_core::prose::tail(&item.full, 12000)
     )
 }
 
-/// The shape of the answer, for a service that can be held to one. The words come before the verdict: a
-/// small model that has just written what the message says judges it better than one that judges first.
-fn answer_shape() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "say": { "type": "string" },
-            "kind": { "type": "string", "enum": ["needs-you", "report", "stalled", "fyi"] },
-            "options": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
-            "recommended": { "type": ["integer", "null"] },
-            "read": { "type": ["string", "null"] },
-            "background": { "type": "boolean" },
-            "own_session": { "type": "boolean" },
-            "as_written": { "type": "boolean" }
-        },
-        "required": ["say", "kind", "options", "recommended", "read", "background", "own_session", "as_written"],
-        "additionalProperties": false
-    })
-}
-
 /// The model's answer, as what he is shown.
 fn judged(item: &Item, o: Answer) -> Judged {
-    let judged = o.kind;
+    let judged = o.kind.kind();
     // His agent's own words beat a rewording of them, when the model that read the message says they
     // are already short and plain enough to show as they are. That is its verdict, never a guess made
     // here from the look of the text. Anything longer is cut down, because a card he has to read
@@ -246,7 +276,7 @@ pub(super) async fn progress(model: &dyn Model, name: &str, steps: &[String]) ->
          a pull request or ticket, a message sent to someone, something installed or restarted on a machine, something deleted \
          or moved for good), or a sign the work has hit trouble (the same thing tried again and again, something undone, \
          a hunt for why something failed). Reading, searching, editing and running tests along the way are not.\n\n\
-         Reply with one line of JSON and nothing else: {{\"tell\":true or false,\"say\":\"…\"}}\n\
+         {REPLY_WITH} {{\"tell\":true or false,\"say\":\"…\"}}\n\
          \"tell\" is false when nothing in them is, and \"say\" is then empty. Otherwise \"say\" is one sentence of at most 24 words, \
          in the first person as the agent, saying what it is doing or \
          has set going, with any number or name from the labels that finds it (a build number, a commit id, where a deploy goes). \
@@ -259,13 +289,12 @@ pub(super) async fn progress(model: &dyn Model, name: &str, steps: &[String]) ->
         #[serde(default)]
         say: String,
     }
-    let shape = json!({
-        "type": "object",
-        "properties": { "tell": { "type": "boolean" }, "say": { "type": "string" } },
-        "required": ["tell", "say"],
-        "additionalProperties": false
-    });
-    let out: Out = ask_json(model, prompt, Some(shape)).await.ok()?;
+    impl Shaped for Out {
+        fn shape() -> Value {
+            object(&[("tell", flag()), ("say", text())])
+        }
+    }
+    let out: Out = ask_for(model, prompt).await.ok()?;
     let said = out.say.trim();
     (out.tell && !said.is_empty() && said.chars().count() < 400).then(|| said.to_string())
 }
@@ -283,7 +312,7 @@ pub(super) async fn consent(model: &dyn Model, name: &str, said: &str) -> Option
         "A coding agent asked {name} for permission to do one thing on his computer. He was shown exactly what, \
          and answered it in his own words, in reply to that request itself: his words are said to it, and \
          \"it\", \"that\" or \"this\" in them is what was asked.\n\nHis answer:\n<answer>\n{said}\n</answer>\n\n\
-         Reply with one line of JSON and nothing else, {{\"verdict\": one of \"allow\", \"refuse\", \"unclear\"}}:\n\
+         {REPLY_WITH} {{\"verdict\": one of \"allow\", \"refuse\", \"unclear\"}}. Each means:\n\
          - allow: he plainly says yes to exactly what was asked, with no condition and no change.\n\
          - refuse: he says no, or tells it what to do instead or first, or attaches a condition or a change \
          (\"run it on staging first\", \"not that folder\", \"only the tests\", \"yes but skip the migration\"). An \
@@ -293,28 +322,27 @@ pub(super) async fn consent(model: &dyn Model, name: &str, said: &str) -> Option
          When in doubt between allow and anything else, it is not allow.",
         said = airband_core::prose::tail(said, 1000)
     );
-    #[derive(Deserialize)]
+    #[derive(Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
-    enum Verdict {
+    enum Consent {
         Allow,
         Refuse,
         Unclear,
     }
     #[derive(Deserialize)]
     struct Out {
-        verdict: Verdict,
+        verdict: Consent,
     }
-    let shape = json!({
-        "type": "object",
-        "properties": { "verdict": { "type": "string", "enum": ["allow", "refuse", "unclear"] } },
-        "required": ["verdict"],
-        "additionalProperties": false
-    });
+    impl Shaped for Out {
+        fn shape() -> Value {
+            object(&[("verdict", one_of(&[Consent::Allow, Consent::Refuse, Consent::Unclear].iter().filter_map(airband_core::encode::word).collect::<Vec<_>>()))])
+        }
+    }
     // anything that is not exactly this shape with one of these three values settles nothing
-    match ask_json::<Out>(model, prompt, Some(shape)).await.ok()?.verdict {
-        Verdict::Allow => Some(true),
-        Verdict::Refuse => Some(false),
-        Verdict::Unclear => None,
+    match ask_for::<Out>(model, prompt).await.ok()?.verdict {
+        Consent::Allow => Some(true),
+        Consent::Refuse => Some(false),
+        Consent::Unclear => None,
     }
 }
 
@@ -425,19 +453,32 @@ mod tests {
         assert_eq!((judged.kind, judged.say.as_str(), judged.cut), (Kind::Report, "Sir, the bug is fixed and pushed.", true));
     }
 
+    /// The kinds a model may answer with are listed once: in the question, in the shape it is held to, and in
+    /// what is read back. "unjudged" says no model read it, so no model may answer with it.
+    #[tokio::test]
+    async fn a_model_that_calls_a_message_unjudged_gave_no_verdict() {
+        let item = Item { notice: false, full: "Done.".into(), kind: None, say: None, asked: None };
+        let cfg = crate::tower::http::tests::app("unjudged").cfg().as_ref().clone();
+        let answer = |kind: &str| format!(r#"{{"say":"Done.","kind":"{kind}","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":true}}"#);
+        assert!(summarize_by(&FakeModel::answers(Ok(&answer("unjudged"))), &cfg, &item).await.is_none());
+        assert_eq!(summarize_by(&FakeModel::answers(Ok(&answer("fyi"))), &cfg, &item).await.map(|j| j.kind), Some(Kind::Fyi));
+        assert_eq!(Answer::shape()["properties"]["kind"]["enum"], json!(["needs-you", "report", "stalled", "fyi"]));
+        assert!(reading(&cfg, &item).contains(r#"{"kind":"needs-you" or "report" or "stalled" or "fyi","say""#));
+    }
+
     #[test]
     fn the_answer_the_model_recommended_stays_marked_when_an_answer_before_it_is_dropped() {
         let item = Item { notice: false, full: "Which?".into(), kind: Some(Kind::NeedsYou), say: None, asked: None };
-        let answer = Answer { kind: Kind::NeedsYou, say: "Which one?".into(), options: vec!["".into(), "Ship it".into(), "Wait".into()], recommended: Some(2), read: None, background: false, own_session: false, as_written: false };
+        let answer = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["".into(), "Ship it".into(), "Wait".into()], recommended: Some(2), read: None, background: false, own_session: false, as_written: false };
         let j = judged(&item, answer);
         assert_eq!(j.options, vec!["Ship it".to_string(), "Wait".to_string()]);
         assert_eq!(j.recommended, Some(1), "\"Wait\" is the one recommended");
-        let dropped = Answer { kind: Kind::NeedsYou, say: "Which one?".into(), options: vec!["a very long answer that is far too long".into(), "Wait".into()], recommended: Some(0), read: None, background: false, own_session: false, as_written: false };
+        let dropped = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["a very long answer that is far too long".into(), "Wait".into()], recommended: Some(0), read: None, background: false, own_session: false, as_written: false };
         let dropped = judged(&item, dropped);
         assert_eq!(dropped.recommended, None, "the one recommended was dropped: nothing is marked");
         // whether there is more to read is the model's verdict: cut unless it said the words stand as written
         assert!(dropped.cut);
-        let whole = Answer { kind: Kind::NeedsYou, say: "Which?".into(), options: Vec::new(), recommended: None, read: None, background: false, own_session: false, as_written: true };
+        let whole = Answer { kind: Verdict::NeedsYou, say: "Which?".into(), options: Vec::new(), recommended: None, read: None, background: false, own_session: false, as_written: true };
         assert!(!judged(&item, whole).cut);
     }
     #[test]

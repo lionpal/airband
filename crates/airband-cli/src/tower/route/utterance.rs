@@ -585,6 +585,27 @@ mod tests {
         }
     }
 
+    /// With no model to read his words, they go to the one agent here only when nothing else could be meant: an
+    /// agent on another of his computers could be, so he is asked.
+    #[tokio::test(flavor = "current_thread")]
+    async fn with_no_model_his_words_wait_for_him_when_another_computer_has_agents() {
+        let said = |app: &Arc<App>, others: Vec<airband_core::radio::Other>| {
+            {
+                let mut inner = app.change();
+                let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+                inner.check_in(&a).unwrap();
+            }
+            let app = app.clone();
+            async move { on_utterance(&app, "radio", "ship it", &airband_core::radio::Utterance { text: "ship it".into(), id: "u1".into(), others, ..Default::default() }).await }
+        };
+        let other = airband_core::radio::Other { id: "far".into(), callsign: "far one".into(), group: "far".into(), team: airband_core::ids::TeamId::new("/far"), badge: String::new(), said: String::new(), ago: 0 };
+        let reply = said(&crate::tower::http::tests::app("unread-far"), vec![other]).await;
+        assert_eq!((reply.ask.as_slice(), reply.listen, reply.undelivered), (["a".to_string()].as_slice(), true, None), "he is asked");
+        // with nobody elsewhere, the one agent here is all they can be for (and it has no way in)
+        let reply = said(&crate::tower::http::tests::app("unread-near"), Vec::new()).await;
+        assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::NoWayIn }] }));
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn his_agents_names_are_never_written_in_the_log() {
         // an agent named for its folder, that cannot be reached, and then is found gone
