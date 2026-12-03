@@ -8,11 +8,15 @@
 //!   PORT                     port to listen on (7474 when not set)
 //!   HOST                     address to listen on (0.0.0.0 when not set)
 //!   AIRBAND_RELAY_DATA       folder kept in when no database is set (./relay-data when not set): channels.json,
-//!                            waitlist.json, sessions.json, and held/ with the messages kept for towers that are away
+//!                            closed.json, held/ with the messages kept for towers that are away, and the admin
+//!                            page's waitlist.json and sessions.json
 //!   DB_HOST and friends      keep all of it in Postgres instead (store.rs)
 //!   AIRBAND_RELAY_DYNAMO     keep all of it in Amazon DynamoDB instead: the tables' prefix (store.rs), with AWS_REGION
+//!   AWS_REGION               the region of everything the relay reaches in AWS: one client, made once (dynamo.rs)
+//!   APNS_KEY and friends     Apple's push service (push.rs): all of them, or none
 //!   AIRBAND_TESTFLIGHT_SECRET  the App Store Connect key that TestFlight invites are sent with, by its name in
-//!                            AWS Secrets Manager (testflight.rs). Without it the admin page cannot send invites
+//!                            AWS Secrets Manager, with AIRBAND_TESTFLIGHT_APP and AIRBAND_TESTFLIGHT_GROUP
+//!                            (testflight.rs). Without it the admin page cannot send invites
 //!   AIRBAND_ADMIN_SECRET     the admin page's allowlisted address and password, by its name in AWS Secrets
 //!                            Manager (admin.rs). Without it nobody can sign in
 //!   AIRBAND_RELAY_ADMISSION  if set, a tower must present this to open a channel; without it, anyone may,
@@ -36,11 +40,8 @@
 //!   POST   /v1/channels/{c}/push        tower: a sealed notification for a push service to wake the phone with (push.rs)
 //!   POST   /v1/channels/{c}/call        radio: a sealed request; the response is the sealed answer (Bearer radio token)
 //!   POST   /v1/channels/{c}/queue       radio: a sealed message to keep for a tower that is away (x-airband-id names it)
-//!   POST   /v1/waitlist                 the homepage's request for an invite: {"email": "…"} (airband.dev only, by
-//!                                       CORS); the address and the time are kept, and nothing is sent (waitlist.rs)
-//!   OPTIONS /v1/waitlist                the browser's question before that request (CORS)
 //!   GET    /admin and /admin/…          the admin page, for Charles alone: who asked, and the TestFlight invites he
-//!                                       chooses to send (admin.rs)
+//!                                       chooses to send (admin.rs; with the `admin` feature, on by default)
 //!   GET    /healthz
 #![warn(clippy::let_underscore_must_use)]
 // test code may touch files and build JSON by hand to stand in for the outside
@@ -59,21 +60,25 @@ use tokio::sync::{Notify, oneshot};
 use airband_core::relay::{HELD_MOST, MAX_MESSAGE, NotPushed, PushAnswer, PushRequest, token_hash};
 use airband_core::encode::random_hex;
 
+#[cfg(feature = "admin")]
 mod admin;
 mod auth;
 mod dynamo;
 mod handlers;
 mod limits;
 mod push;
+#[cfg(feature = "admin")]
+mod secret;
+mod sign;
 mod state;
 mod store;
+#[cfg(feature = "admin")]
 mod testflight;
-mod waitlist;
+mod web;
 use auth::*;
 use handlers::*;
 use limits::*;
 use state::*;
-use waitlist::*;
 
 /// A lock of the relay's, taken: the one way every `Mutex` here is locked, under one policy. A lock whose holder
 /// panicked is taken as that holder left it. What these guard is what the relay holds in memory for requests in
@@ -88,20 +93,20 @@ fn var(k: &str) -> Option<String> {
     std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-fn invites_from_env() -> testflight::Invites {
-    let invites = testflight::Invites::from_env().unwrap_or_else(|e| {
+/// What the environment sets up, or the reason it cannot be: said, and the relay ends.
+fn or_exit<T>(set_up: Result<T, String>) -> T {
+    set_up.unwrap_or_else(|e| {
         eprintln!("airband-relay: {e}");
         std::process::exit(2);
-    });
-    println!("airband-relay: {}", invites.describe());
-    invites
+    })
 }
 
-async fn relay_from_env() -> Arc<Relay> {
-    let store = store::from_env().unwrap_or_else(|e| {
-        eprintln!("airband-relay: {e}");
-        std::process::exit(2);
-    });
+/// The relay, and the admin page's routes when it has them.
+async fn relay_from_env() -> (Arc<Relay>, Router) {
+    // one AWS client, for the region the environment names, shared by everything that reaches AWS
+    let aws = dynamo::region_from_env().map(|region| Arc::new(dynamo::Dynamo::new(region)));
+    let chosen = or_exit(store::from_env(aws.as_ref()));
+    let store = chosen.channels;
     // the database may be waking up or briefly unreachable at start: wait for it rather than start empty
     let mut saved = store.load().await;
     for attempt in 1..=10 {
@@ -121,15 +126,20 @@ async fn relay_from_env() -> Arc<Relay> {
     let channels = saved.open.into_iter().map(|(c, saved)| (c, Channel::from(saved))).collect::<HashMap<_, _>>();
     let admission = var("AIRBAND_RELAY_ADMISSION");
     println!("airband-relay: {} channels known; opening a channel {}", channels.len(), if admission.is_some() { "needs the admission key" } else { "is open to anyone" });
-    let push = push::Push::from_env();
+    let push = or_exit(push::Push::from_env());
     println!("airband-relay: {}", push.describe());
-    let invites = invites_from_env();
-    let admin = admin::Admin::from_env().unwrap_or_else(|e| {
-        eprintln!("airband-relay: {e}");
-        std::process::exit(2);
-    });
-    println!("airband-relay: {}", admin.describe());
-    let relay = Arc::new(Relay::new(push, channels, store, admission, invites).with_ended(saved.ended).with_admin(admin));
+    #[cfg(feature = "admin")]
+    let office = {
+        let office = or_exit(admin::Office::from_env(chosen.admin, aws.as_ref()));
+        println!("airband-relay: {}", office.describe());
+        admin::routes(Arc::new(office))
+    };
+    #[cfg(not(feature = "admin"))]
+    let office = {
+        let _unused = aws;
+        Router::new()
+    };
+    let relay = Arc::new(Relay::new(push, channels, store, admission).with_ended(saved.ended));
     // what a tower never came back for is cleared at start and then every hour, not only at start
     let purging = relay.clone();
     tokio::spawn(async move {
@@ -140,7 +150,7 @@ async fn relay_from_env() -> Arc<Relay> {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
-    relay
+    (relay, office)
 }
 
 fn routes(relay: Arc<Relay>) -> Router {
@@ -151,14 +161,6 @@ fn routes(relay: Arc<Relay>) -> Router {
         .route(Route::Call.pattern(), post(call))
         .route(Route::Queue.pattern(), post(hold))
         .route(Route::Push.pattern(), post(wake_phone))
-        .route("/v1/waitlist", post(waitlist).options(waitlist_preflight))
-        .route("/admin", get(admin::page))
-        .route("/admin/admin.js", get(admin::script))
-        .route("/admin/admin.css", get(admin::style))
-        .route("/admin/sign-in", post(admin::sign_in))
-        .route("/admin/sign-out", post(admin::sign_out))
-        .route("/admin/requests", get(admin::requests))
-        .route("/admin/invites", post(admin::invites))
         .route("/healthz", get(|| async { "ok" }))
         .layer(DefaultBodyLimit::max(MAX_MESSAGE))
         .with_state(relay)
@@ -177,8 +179,8 @@ async fn main() {
             std::process::exit(1)
         }),
     };
-    let relay = relay_from_env().await;
-    let app = routes(relay.clone());
+    let (relay, office) = relay_from_env().await;
+    let app = routes(relay.clone()).merge(office.layer(DefaultBodyLimit::max(MAX_MESSAGE)));
     let host = var("HOST").unwrap_or_else(|| "0.0.0.0".into());
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await.expect("cannot listen");
     println!("airband-relay on port {port}");
@@ -204,5 +206,18 @@ async fn asked_to_stop() {
     #[cfg(not(unix))]
     {
         let _stopped = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The server's setup (infra/host/setup.sh), run against a stand-in server: a deploy whose relay or Caddy
+    /// does not take its new files puts back every file it changed, not only the relay's binary.
+    #[cfg(unix)]
+    #[test]
+    fn a_deploy_that_fails_puts_back_every_file_it_changed() {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../infra/test-host-setup.sh");
+        let ran = std::process::Command::new("bash").arg(&script).output().expect("bash runs");
+        assert!(ran.status.success(), "{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
     }
 }

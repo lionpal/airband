@@ -311,15 +311,7 @@ pub(super) struct Relay {
     /// closed, which is for ever.
     pub(super) ended: Mutex<HashMap<String, String>>,
     pub(super) store: store::Store,
-    /// TestFlight invites, sent from the admin page to the addresses Charles chooses.
-    pub(super) invites: testflight::Invites,
-    /// Who may sign in to the admin page.
-    pub(super) admin: admin::Admin,
     pub(super) admission: Option<String>,
-    /// How many sign-ups the waiting list has taken lately.
-    pub(super) signups: Mutex<Signups>,
-    /// At most two sign-ups are being written to the database at any moment.
-    pub(super) writing: tokio::sync::Semaphore,
     /// How much each channel and each internet address has asked for lately.
     pub(super) limits: Mutex<Limits>,
 }
@@ -346,8 +338,8 @@ pub(super) fn failed_line(route: &str, channel: &str, status: u16, took: Duratio
 }
 
 impl Relay {
-    pub(super) fn new(push: push::Push, channels: HashMap<String, Channel>, store: store::Store, admission: Option<String>, invites: testflight::Invites) -> Relay {
-        Relay { push, channels: Mutex::new(channels), ended: Mutex::new(HashMap::new()), store, admission, invites, admin: admin::Admin::unnamed(), signups: Mutex::new(Signups::default()), writing: tokio::sync::Semaphore::new(2), limits: Mutex::new(Limits::new()) }
+    pub(super) fn new(push: push::Push, channels: HashMap<String, Channel>, store: store::Store, admission: Option<String>) -> Relay {
+        Relay { push, channels: Mutex::new(channels), ended: Mutex::new(HashMap::new()), store, admission, limits: Mutex::new(Limits::new()) }
     }
 
     /// The same relay, knowing these channels as closed, each with its radio's token hash.
@@ -363,10 +355,6 @@ impl Relay {
         println!("airband-relay: closing down: {} channels' pulls and calls answered", channels.len());
     }
 
-    /// The same relay, with this admin sign-in.
-    pub(super) fn with_admin(self, admin: admin::Admin) -> Relay {
-        Relay { admin, ..self }
-    }
 
     /// Is this request from the channel's radio, and within what a radio may ask? Every route a radio uses
     /// starts here.

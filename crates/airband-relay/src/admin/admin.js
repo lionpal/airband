@@ -24,12 +24,31 @@
     $("email").focus();
   }
 
+  // why an invite didn't go out, by the kind the relay gave (testflight.rs, Failure)
+  function failureText(why) {
+    switch (why && why.kind) {
+      case "secret_unreadable": return "the relay couldn't read its App Store Connect key.";
+      case "not_three_fields": return "the App Store Connect secret isn't keyId, issuerId and key.";
+      case "key_unusable": return "the App Store Connect key can't sign.";
+      case "cannot_sign": return "the App Store Connect key couldn't sign.";
+      case "timed_out": return "App Store Connect didn't answer in time.";
+      case "unreachable": return "App Store Connect couldn't be reached.";
+      case "unauthorized": return "App Store Connect refused the key.";
+      case "app_not_found": return "App Store Connect has no such app for this key.";
+      case "group_not_found": return "the app has no such TestFlight group.";
+      case "group_is_internal": return "the TestFlight group is an internal one.";
+      case "refused": return "App Store Connect said no (" + why.status + (why.codes.length ? ": " + why.codes.join(", ") : "") + ").";
+      case "unreadable": return "App Store Connect's answer couldn't be read.";
+      default: return "the relay didn't say why.";
+    }
+  }
+
   // the note under an invite, by the outcome the relay gave
   function noteFor(result) {
     switch (result.outcome) {
-      case "not_recorded": return "Apple has it, but it wasn't saved here: " + result.why;
+      case "not_recorded": return "Apple has it, but it wasn't saved here. Sending it again is safe.";
       case "not_set_up": return "The relay has no App Store Connect key.";
-      case "failed": return "Didn't go out: " + result.why;
+      case "failed": return "Didn't go out: " + failureText(result.why);
       case "not_on_list": return "Not on the list.";
       default: return null;
     }

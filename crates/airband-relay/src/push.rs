@@ -12,10 +12,10 @@
 //!   APNS_HOST      where to send (default https://api.push.apple.com; a development build needs the sandbox)
 #![expect(clippy::disallowed_macros, reason = "Apple's own token and notification shapes")]
 use airband_core::relay::{PushRequest, PushService};
-use airband_core::encode::base64_url;
-use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+use ring::signature::EcdsaKeyPair;
 use crate::held;
+use crate::sign::{self, NotAKey};
+use crate::web::{self, Ask, Web};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -84,18 +84,26 @@ pub(crate) struct Push {
 use super::var;
 
 impl Push {
-    pub(crate) fn from_env() -> Push {
-        let apns = match (var("APNS_KEY"), var("APNS_KEY_ID"), var("APNS_TEAM_ID"), var("APNS_TOPIC")) {
-            (Some(key), Some(key_id), Some(team), Some(topic)) => match Apns::new(&key, &key_id, &team, &topic, &var("APNS_HOST").unwrap_or_else(|| "https://api.push.apple.com".into())) {
-                Ok(apns) => Some(apns),
-                Err(e) => {
-                    eprintln!("airband-relay: Apple's push key cannot be used: {e}");
-                    None
-                }
-            },
-            _ => None,
+    /// The services the environment sets up. Apple's is set up by all four of its settings, or none: some of them
+    /// without the rest, or a key that cannot sign, is an error, with the reason, never a relay that quietly
+    /// wakes no phones.
+    pub(crate) fn from_env() -> Result<Push, String> {
+        Push::from_settings(var)
+    }
+    fn from_settings(setting: impl Fn(&str) -> Option<String>) -> Result<Push, String> {
+        let names = ["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC"];
+        let apns = match names.map(&setting) {
+            [Some(key), Some(key_id), Some(team), Some(topic)] => {
+                let host = setting("APNS_HOST").unwrap_or_else(|| "https://api.push.apple.com".into());
+                Some(Apns::new(&key, &key_id, &team, &topic, &host).map_err(|e| format!("Apple's push key cannot be used: {e}"))?)
+            }
+            [None, None, None, None] => None,
+            set => {
+                let missing: Vec<&str> = names.iter().zip(&set).filter(|(_, v)| v.is_none()).map(|(n, _)| *n).collect();
+                return Err(format!("Apple's push service is half set up: set {} too, or none of its settings", missing.join(", ")));
+            }
         };
-        Push { apns }
+        Ok(Push { apns })
     }
     #[cfg(test)]
     pub(crate) fn with_apns(apns: Apns) -> Push {
@@ -138,13 +146,10 @@ fn apple_body(ask: &PushRequest, now: u64) -> (String, u64) {
     (serde_json::json!({ "aps": aps, "sealed": ask.sealed }).to_string(), until)
 }
 
-/// The header that has Apple keep only the newest notification under one id.
-fn collapse(ask: &PushRequest) -> reqwest::header::HeaderMap {
-    let mut headers = reqwest::header::HeaderMap::new();
-    if let Some(id) = ask.replaces.as_deref().and_then(|r| reqwest::header::HeaderValue::from_str(r).ok()) {
-        headers.insert("apns-collapse-id", id);
-    }
-    headers
+/// The id under which Apple keeps only the newest notification (`apns-collapse-id`), if the tower gave one. A
+/// request is taken only when it is short and plain ([`PushRequest::well_formed`]), so it is a header as it is.
+fn collapse(ask: &PushRequest) -> Option<&str> {
+    ask.replaces.as_deref()
 }
 
 /// Apple's push service, with a signing key (token-based authentication, HTTP/2).
@@ -154,7 +159,7 @@ pub(crate) struct Apns {
     team: String,
     topic: String,
     host: String,
-    http: reqwest::Client,
+    http: Web,
     /// The signed pass in use and when it was made. Apple wants the same one used for a while: it refuses one
     /// older than an hour, and a relay that makes a new one more often than every twenty minutes.
     pass: Mutex<Option<(String, Instant)>>,
@@ -164,12 +169,9 @@ const PASS_FOR: Duration = Duration::from_secs(40 * 60);
 
 impl Apns {
     /// `key` is the text of the .p8 file: PKCS#8, base64, between its two marker lines.
-    pub(crate) fn new(key: &str, key_id: &str, team: &str, topic: &str, host: &str) -> Result<Apns, String> {
-        // however the lines were kept (an environment variable may hold them joined, or with "\n" written out)
-        let text = key.replace("\\n", "\n");
-        let der = rustls_pemfile::pkcs8_private_keys(&mut text.as_bytes()).next().and_then(Result::ok).ok_or("it is not a .p8 key file's text")?;
-        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der.secret_pkcs8_der(), &SystemRandom::new()).map_err(|_| "it is not a P-256 signing key")?;
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).pool_idle_timeout(Duration::from_secs(600)).build().map_err(|e| e.to_string())?;
+    pub(crate) fn new(key: &str, key_id: &str, team: &str, topic: &str, host: &str) -> Result<Apns, NotAKey> {
+        let key = sign::p8(key)?;
+        let http = Web::new(Duration::from_secs(15), Duration::from_secs(15), Duration::from_secs(600));
         Ok(Apns { key, key_id: key_id.into(), team: team.into(), topic: topic.into(), host: host.trim_end_matches('/').into(), http, pass: Mutex::new(None) })
     }
 
@@ -181,10 +183,7 @@ impl Apns {
                 return Ok(made.clone());
             }
         let now = airband_core::clock::now_secs();
-        let part = |v: serde_json::Value| base64_url(v.to_string().as_bytes());
-        let signed = format!("{}.{}", part(serde_json::json!({ "alg": "ES256", "kid": self.key_id })), part(serde_json::json!({ "iss": self.team, "iat": now })));
-        let signature = self.key.sign(&SystemRandom::new(), signed.as_bytes()).map_err(|_| Unsent::CannotSign)?;
-        let made = format!("{signed}.{}", base64_url(signature.as_ref()));
+        let made = sign::es256(&self.key, &serde_json::json!({ "alg": "ES256", "kid": self.key_id }), &serde_json::json!({ "iss": self.team, "iat": now })).map_err(|_| Unsent::CannotSign)?;
         *pass = Some((made.clone(), Instant::now()));
         Ok(made)
     }
@@ -198,29 +197,28 @@ impl Apns {
                 Ok(pass) => pass,
                 Err(e) => return Outcome::Failed(e),
             };
-            let sent = self
-                .http
-                .post(format!("{}/3/device/{to}", self.host))
+            let mut sending = Ask::post(format!("{}/3/device/{to}", self.host))
                 .header("authorization", format!("bearer {pass}"))
-                .header("apns-topic", &self.topic)
+                .header("apns-topic", self.topic.as_str())
                 .header("apns-push-type", "alert")
                 .header("apns-priority", "10")
                 .header("apns-expiration", until.to_string())
                 .header("content-type", "application/json")
-                .headers(collapse(ask))
-                .body(body.clone())
-                .send()
-                .await;
-            let res = match sent {
+                .body(body.clone().into_bytes());
+            if let Some(id) = collapse(ask) {
+                sending = sending.header("apns-collapse-id", id);
+            }
+            let res = match self.http.send(sending).await {
                 Ok(res) => res,
-                Err(e) => return Outcome::Failed(if e.is_timeout() { Unsent::TimedOut } else { Unsent::Unreachable }),
+                Err(web::Unsent::TimedOut) => return Outcome::Failed(Unsent::TimedOut),
+                Err(web::Unsent::Unreachable(_)) => return Outcome::Failed(Unsent::Unreachable),
             };
-            let status = res.status().as_u16();
+            let status = res.status;
             if status == 200 {
                 return Outcome::Sent;
             }
             // Apple's answer names its reason in a field of its own, from a list it publishes
-            let reason = res.json::<serde_json::Value>().await.ok().and_then(|v| v["reason"].as_str().map(String::from));
+            let reason = serde_json::from_slice::<serde_json::Value>(&res.body).ok().and_then(|v| v["reason"].as_str().map(String::from));
             return match (status, reason.as_deref()) {
                 // the pass went stale between two notifications: make another and try once more
                 (403, Some("ExpiredProviderToken")) if !tried_again => {
@@ -248,26 +246,11 @@ pub(crate) fn allow(slot: &mut Option<(Instant, u32)>, now: Instant) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use ring::signature::{ECDSA_P256_SHA256_FIXED, KeyPair, UnparsedPublicKey};
-
-    /// A signing key made for a test, as a .p8 file's text, and its public half.
-    pub(crate) fn test_key() -> (String, Vec<u8>) {
-        let made = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new()).unwrap();
-        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, made.as_ref(), &SystemRandom::new()).unwrap();
-        let text = airband_core::encode::base64(made.as_ref());
-        // as the file has it: marker lines, and the base64 broken into lines
-        let lines: Vec<&str> = text.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap()).collect();
-        (format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n")), pair.public_key().as_ref().to_vec())
-    }
+    use crate::sign::tests::{test_key, verified};
 
     /// Is this the pass Apple would accept: the right fields, signed by the key?
     pub(crate) fn pass_is_good(pass: &str, public: &[u8], key_id: &str, team: &str) -> bool {
-        let parts: Vec<&str> = pass.split('.').collect();
-        let [head, claims, signature] = parts.as_slice() else { return false };
-        let read = |part: &str| airband_core::encode::unbase64_url(part).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
-        let (head_json, claims_json) = (read(head), read(claims));
-        let Some(signature) = airband_core::encode::unbase64_url(signature) else { return false };
-        head_json["alg"] == "ES256" && head_json["kid"] == key_id && claims_json["iss"] == team && claims_json["iat"].as_u64().is_some() && UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public).verify(format!("{head}.{claims}").as_bytes(), &signature).is_ok()
+        verified(pass, public).is_some_and(|(head, claims)| head["alg"] == "ES256" && head["kid"] == key_id && claims["iss"] == team && claims["iat"].as_u64().is_some())
     }
 
     #[test]
@@ -280,7 +263,7 @@ pub(crate) mod tests {
         assert_eq!(apns.pass().unwrap(), pass);
         // the key's text with its lines joined by a written-out "\n", as an environment variable may hold it
         assert!(Apns::new(&key.replace('\n', "\\n"), "K", "T", "t", "http://x").is_ok());
-        assert!(Apns::new("not a key", "K", "T", "t", "http://x").is_err());
+        assert_eq!(Apns::new("not a key", "K", "T", "t", "http://x").err().map(|_| ()), Some(()));
     }
 
     /// A notification that takes an earlier one down takes its place quietly, under the tag the tower gave; one about something with a deadline is not kept past it.
@@ -290,17 +273,32 @@ pub(crate) mod tests {
         let (body, until) = apple_body(&ask, 1000);
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!((v["aps"]["sound"].as_str(), v["aps"]["alert"]["body"].as_str(), until), (Some("default"), Some("An agent needs you"), 1000 + 86_400));
-        assert!(collapse(&ask).is_empty());
+        assert_eq!(collapse(&ask), None);
         let over = PushRequest { replaces: Some("c0ffee12".into()), quiet: true, until: Some(1100), ..ask };
         let (body, until) = apple_body(&over, 1000);
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert!(v["aps"].get("sound").is_none(), "{v}");
         assert_eq!(v["aps"]["interruption-level"].as_str(), Some("passive"));
         assert_eq!((v["aps"]["alert"]["body"].as_str(), v["sealed"].as_str(), until), (Some("An earlier message is out of date"), Some("c2VhbGVk"), 1100));
-        assert_eq!(collapse(&over).get("apns-collapse-id").unwrap(), "c0ffee12");
+        assert_eq!(collapse(&over), Some("c0ffee12"));
         // a replacing id that is not a short plain one is not passed on at all
         assert!(!PushRequest { replaces: Some("not plain!".into()), ..over.clone() }.well_formed());
         assert!(!PushRequest { replaces: Some("a".repeat(65)), ..over }.well_formed());
+    }
+
+    #[test]
+    fn apples_push_service_is_set_up_by_all_its_settings_or_none_and_never_half() {
+        let (key, _) = test_key();
+        let with = |set: &[(&str, &str)]| {
+            let set: std::collections::HashMap<String, String> = set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            Push::from_settings(move |name| set.get(name).cloned()).map(|p| p.describe())
+        };
+        assert_eq!(with(&[]), Ok("has no push service: phones are not woken"));
+        let all = [("APNS_KEY", key.as_str()), ("APNS_KEY_ID", "K"), ("APNS_TEAM_ID", "T"), ("APNS_TOPIC", "dev.example.app")];
+        assert_eq!(with(&all), Ok("can wake iPhones (Apple's push service)"));
+        let half = with(&all[..2]).unwrap_err();
+        assert!(half.contains("APNS_TEAM_ID, APNS_TOPIC"), "{half}");
+        assert!(with(&[("APNS_KEY", "not a key"), ("APNS_KEY_ID", "K"), ("APNS_TEAM_ID", "T"), ("APNS_TOPIC", "t")]).is_err());
     }
 
     #[test]

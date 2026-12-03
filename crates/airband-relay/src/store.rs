@@ -1,8 +1,9 @@
 //! Where the relay remembers which channels exist: the channel's name, the hash of its tower's pull token, the
 //! hash of its radio's token. With the sealed messages kept for
-//! a tower that is away, that is all it ever stores about anyone's traffic. It also keeps the homepage's waiting
-//! list: email addresses people gave to ask for a TestFlight invite, when each was given and whether its invite
-//! was sent, and nothing else about them; and the admin page's sign-ins, by their hashes. A folder
+//! a tower that is away, that is all it ever stores about anyone's traffic ([`ChannelStore`]). With the relay's
+//! `admin` feature it also keeps the admin page's records ([`AdminStore`]): the waiting list (email addresses
+//! people gave the homepage's old form to ask for a TestFlight invite, when each was given and whether its
+//! invite was sent, and nothing else about them) and the page's sign-ins, by their hashes. A folder
 //! when run on a machine with a disk (folder.rs); a Postgres database (postgres.rs) or Amazon DynamoDB
 //! (dynamo_store.rs) when run somewhere without one. This file chooses one and hands each job to it.
 //!
@@ -39,7 +40,6 @@
 //!   DB_SSL   `off` for a plain local database
 use std::collections::HashMap;
 use std::path::PathBuf;
-#[cfg(test)]
 use std::sync::Arc;
 use crate::dynamo::{self, Dynamo, n, s};
 use serde_json::{Value, json};
@@ -95,6 +95,12 @@ pub(crate) enum Added {
     Closed,
 }
 
+#[cfg(feature = "admin")]
+pub(crate) use admin_records::*;
+#[cfg(feature = "admin")]
+mod admin_records {
+use super::*;
+
 /// How an address on the waiting list came to have its TestFlight invite: the record kept once it has. An
 /// address with no such record has not had one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -133,8 +139,77 @@ pub(crate) struct Request {
 
 /// An [`Invited`] as a store keeps it in a text column: by its name, read back into the type. Anything else is
 /// an error, never taken for one or the other.
-fn invited_named(name: &str) -> Result<Invited, String> {
-    serde_json::from_value(Value::String(name.to_string())).map_err(|_| "an invite on record is of no known kind".to_string())
+pub(super) fn invited_named(name: &str) -> Result<Invited, StoreError> {
+    serde_json::from_value(Value::String(name.to_string())).map_err(|_| StoreError::Unreadable("an invite on record is of no known kind".into()))
+}
+
+/// The admin page's records (admin.rs): the waiting list and its invites, and the page's sign-ins. Each store
+/// keeps them beside its channels, its own way.
+#[async_trait::async_trait]
+pub(crate) trait AdminStore: Send + Sync {
+    /// Put an address on the waiting list. Returns only once it is kept; an address already there is left as it
+    /// is. Only tests add to the list: the homepage's form that did is gone.
+    #[cfg(test)]
+    async fn join_waitlist(&self, email: &str) -> Result<(), StoreError>;
+    /// Record that an address on the waiting list has had its TestFlight invite, at `at` (seconds since 1970).
+    /// An address not on the list is [`StoreError::NotOnList`]. Recorded again, the later record stands.
+    async fn invited(&self, email: &str, how: Invited, at: u64) -> Result<(), StoreError>;
+    /// Every address on the waiting list, with when it came and its invite if it has had one, in no particular order.
+    async fn waitlist(&self) -> Result<Vec<Request>, StoreError>;
+    /// Remember an admin sign-in by its token's hash, until `expires` (seconds since 1970). Returns once it is kept.
+    async fn session_start(&self, hash: &str, expires: u64) -> Result<(), StoreError>;
+    /// Is there a sign-in by this hash that has not run out at `now`?
+    async fn session_live(&self, hash: &str, now: u64) -> Result<bool, StoreError>;
+    /// Forget a sign-in. One not there is already forgotten.
+    async fn session_end(&self, hash: &str) -> Result<(), StoreError>;
+}
+}
+
+/// Why a store could not do a job. Every store says it this way, and the handlers answer each kind one way
+/// (handlers.rs, `store_failed`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StoreError {
+    /// It did not answer within the time it was given.
+    TimedOut,
+    /// It could not be reached, or could not do the job: its own words, for the log.
+    Failed(String),
+    /// A record it holds is not one the relay wrote (which, for the log). An error, never taken for nothing,
+    /// and never written over.
+    Unreadable(String),
+    /// The address is not on the waiting list.
+    #[cfg(feature = "admin")]
+    NotOnList,
+}
+
+impl StoreError {
+    pub(crate) fn failed(e: impl std::fmt::Display) -> StoreError {
+        StoreError::Failed(e.to_string())
+    }
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::TimedOut => f.write_str("the store did not answer in time"),
+            StoreError::Failed(why) => f.write_str(why),
+            StoreError::Unreadable(what) => write!(f, "a record could not be read: {what}"),
+            #[cfg(feature = "admin")]
+            StoreError::NotOnList => f.write_str("that address is not on the waiting list"),
+        }
+    }
+}
+
+/// What the file helpers say (airband_io): the store could not do the job.
+impl From<String> for StoreError {
+    fn from(why: String) -> StoreError {
+        StoreError::Failed(why)
+    }
+}
+
+impl From<dynamo::Failed> for StoreError {
+    fn from(e: dynamo::Failed) -> StoreError {
+        StoreError::failed(e)
+    }
 }
 
 /// What came of keeping a message.
@@ -148,6 +223,42 @@ pub(crate) enum Held {
     Closed,
 }
 
+/// What a store knows about a channel when it is asked to keep a message: the facts [`plan_hold`] decides on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HoldFacts {
+    /// Its tower closed it.
+    pub(crate) closed: bool,
+    /// A message under this id is kept already and still within its time.
+    pub(crate) kept_already: bool,
+    /// Whether the channel has room for one more: it has fewer than it may within their time.
+    pub(crate) room: bool,
+}
+
+/// What a store is to do with a message it was asked to keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HoldPlan {
+    /// Keep nothing, and say this.
+    Answer(Held),
+    /// Keep it: there is room, and it is new (or its id was kept before and is past its time).
+    Keep,
+}
+
+/// The one rule every store keeps a message by, given what it knows: a closed channel keeps nothing; an id
+/// kept already is kept once; a channel with as many as it may is full; anything else is kept. Each store finds
+/// the facts its own way (a folder reads its list, Postgres counts under a lock, DynamoDB asks for each as a
+/// condition of one transaction) and does what this says.
+pub(crate) fn plan_hold(facts: HoldFacts) -> HoldPlan {
+    if facts.closed {
+        HoldPlan::Answer(Held::Closed)
+    } else if facts.kept_already {
+        HoldPlan::Answer(Held::Kept)
+    } else if !facts.room {
+        HoldPlan::Answer(Held::Full)
+    } else {
+        HoldPlan::Keep
+    }
+}
+
 /// Every job the relay asks of the place it keeps its records. Each store does all of them its own way, in its
 /// own file; nothing outside a store knows which one is in use.
 #[async_trait::async_trait]
@@ -156,42 +267,35 @@ pub(crate) trait ChannelStore: Send + Sync {
     fn describe(&self) -> String;
     /// Every channel and what is remembered about it, open or closed. A store that needs its tables made makes
     /// them here.
-    async fn load(&self) -> Result<OnRecord, String>;
-    /// Put an address on the waiting list. Returns only once it is kept; an address already there is left as it is.
-    async fn join_waitlist(&self, email: &str) -> Result<(), String>;
-    /// Record that an address on the waiting list has had its TestFlight invite, at `at` (seconds since 1970).
-    /// An address not on the list is an error. Recorded again, the later record stands.
-    async fn invited(&self, email: &str, how: Invited, at: u64) -> Result<(), String>;
-    /// Every address on the waiting list, with when it came and its invite if it has had one, in no particular order.
-    async fn waitlist(&self) -> Result<Vec<Request>, String>;
-    /// Remember an admin sign-in by its token's hash, until `expires` (seconds since 1970). Returns once it is kept.
-    async fn session_start(&self, hash: &str, expires: u64) -> Result<(), String>;
-    /// Is there a sign-in by this hash that has not run out at `now`?
-    async fn session_live(&self, hash: &str, now: u64) -> Result<bool, String>;
-    /// Forget a sign-in. One not there is already forgotten.
-    async fn session_end(&self, hash: &str) -> Result<(), String>;
+    async fn load(&self) -> Result<OnRecord, StoreError>;
     /// Close a channel: it and everything kept for it are forgotten, and it is remembered as closed, with the
     /// hash of its radio's token (`radio_hash`), so a tower still running with that pairing cannot open it again
     /// and its radio is told the pairing was ended.
-    async fn remove(&self, channel: &str, radio_hash: &str) -> Result<(), String>;
+    ///
+    /// A closed channel is remembered for good, and is never given a time to run out. Forgotten, a tower still
+    /// running with that pairing could open the channel again, with the radio's hash its pairing holds, and the
+    /// radio that was cut off would be let back in; its radio would be refused as a stranger rather than told the
+    /// pairing ended (protocols.md promises 410 `ended` for good). What is kept is the channel's name and one hash,
+    /// a closed channel comes only from someone unpairing a phone, and none is ever kept for a stranger.
+    async fn remove(&self, channel: &str, radio_hash: &str) -> Result<(), StoreError>;
     /// Remember a new channel, with its radio's token hash. Returns only once it is durable, with what is on
     /// record: a channel already there is left as it is and its record given back, so two towers opening one
     /// name at once (or on two relays) agree on whose it is.
-    async fn add(&self, channel: &str, pull_hash: &str, radio_hash: &str) -> Result<Added, String>;
+    async fn add(&self, channel: &str, pull_hash: &str, radio_hash: &str) -> Result<Added, StoreError>;
 
     // Sealed requests kept for a tower that is away, to hand over in the order they came once it is back. The
     // relay cannot read them. Each has an id of the radio's choosing, so one sent twice is kept once.
 
     /// Keep one. An id kept before and past its time is kept again, as new.
-    async fn hold(&self, channel: &str, id: &str, sealed: &[u8], most: usize) -> Result<Held, String>;
+    async fn hold(&self, channel: &str, id: &str, sealed: &[u8], most: usize) -> Result<Held, StoreError>;
     /// The oldest one kept for a channel, if any.
-    async fn held_next(&self, channel: &str) -> Result<Option<(String, Vec<u8>)>, String>;
+    async fn held_next(&self, channel: &str) -> Result<Option<(String, Vec<u8>)>, StoreError>;
     /// The tower has taken one: it is kept no longer.
-    async fn held_done(&self, channel: &str, id: &str) -> Result<(), String>;
+    async fn held_done(&self, channel: &str, id: &str) -> Result<(), StoreError>;
     /// Nothing is kept for ever: what a tower never came back for is dropped once it is past [`HELD_FOR_SECS`].
     /// Until then every store passes over it (`held_next`, and the count in `hold`), so the stores agree on what
     /// is kept whenever this last ran. A store whose database drops old items by itself has nothing to do.
-    async fn held_purge(&self) -> Result<(), String> {
+    async fn held_purge(&self) -> Result<(), StoreError> {
         Ok(())
     }
     /// For the conformance test: make what is kept under `id` past its time, as it would be a week on.
@@ -202,21 +306,39 @@ pub(crate) trait ChannelStore: Send + Sync {
 /// The store the relay uses.
 pub(crate) type Store = Box<dyn ChannelStore>;
 
-/// The store chosen by the environment. Fails at once, with the reason, on a half-configured database.
-pub(crate) fn from_env() -> Result<Store, String> {
+/// The place the environment chooses, for each kind of record the relay keeps there.
+pub(crate) struct Chosen {
+    pub(crate) channels: Store,
+    #[cfg(feature = "admin")]
+    pub(crate) admin: Box<dyn AdminStore>,
+}
+
+#[cfg(feature = "admin")]
+fn chosen<S: ChannelStore + AdminStore + Clone + 'static>(store: S) -> Chosen {
+    Chosen { channels: Box::new(store.clone()), admin: Box::new(store) }
+}
+#[cfg(not(feature = "admin"))]
+fn chosen<S: ChannelStore + 'static>(store: S) -> Chosen {
+    Chosen { channels: Box::new(store) }
+}
+
+/// The store chosen by the environment, with the relay's AWS client if it has one. Fails at once, with the
+/// reason, on a half-configured database.
+pub(crate) fn from_env(aws: Option<&Arc<Dynamo>>) -> Result<Chosen, String> {
     if let Some(prefix) = var("AIRBAND_RELAY_DYNAMO") {
-        let region = var("AWS_REGION").or_else(|| var("AWS_DEFAULT_REGION")).ok_or("AIRBAND_RELAY_DYNAMO is set, so set AWS_REGION to the region its tables are in")?;
-        return Ok(Box::new(Dyn::new(region, &prefix)));
+        let aws = aws.ok_or("AIRBAND_RELAY_DYNAMO is set, so set AWS_REGION to the region its tables are in")?;
+        return Ok(chosen(Dyn::new(aws.clone(), &prefix)));
     }
     let Some(host) = var("DB_HOST") else {
         let dir = PathBuf::from(var("AIRBAND_RELAY_DATA").unwrap_or_else(|| "relay-data".into()));
         airband_io::files::make_folder(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        return Ok(folder(dir));
+        return Ok(chosen(Folder { dir }));
     };
-    Ok(Box::new(Pg::from_env(host)?))
+    Ok(chosen(Pg::from_env(host)?))
 }
 
 /// A store in a folder on this machine's disk.
+#[cfg(test)]
 pub(crate) fn folder(dir: PathBuf) -> Store {
     Box::new(Folder { dir })
 }
@@ -264,6 +386,11 @@ mod tests {
         store.remove(c, "radio").await.unwrap();
         assert_eq!(store.load().await.unwrap().ended[c], "radio");
         assert_eq!(store.held_next(c).await, Ok(None));
+    }
+
+    /// What every store must do with the admin page's records, the same way.
+    #[cfg(feature = "admin")]
+    async fn admin_conformance(store: &dyn AdminStore) {
         // an admin sign-in: kept until it runs out or is ended, and found by its hash alone
         let hash = airband_core::encode::random_hex(32);
         let now = airband_core::clock::now_secs();
@@ -276,11 +403,23 @@ mod tests {
         assert_eq!(store.session_live(&hash, now).await, Ok(false));
     }
 
+    #[test]
+    fn a_message_is_kept_by_one_rule_closed_first_then_once_then_within_the_channels_share() {
+        let facts = |closed, kept_already, room| plan_hold(HoldFacts { closed, kept_already, room });
+        assert_eq!(facts(true, true, true), HoldPlan::Answer(Held::Closed));
+        assert_eq!(facts(false, true, false), HoldPlan::Answer(Held::Kept));
+        assert_eq!(facts(false, false, false), HoldPlan::Answer(Held::Full));
+        assert_eq!(facts(false, false, true), HoldPlan::Keep);
+    }
+
     #[tokio::test]
     async fn the_folder_store_does_every_job_as_every_store_must() {
         let dir = std::env::temp_dir().join(format!("airband-relay-conform-{}", airband_core::encode::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
-        conformance(&*folder(dir.clone())).await;
+        let store = Folder { dir: dir.clone() };
+        conformance(&store).await;
+        #[cfg(feature = "admin")]
+        admin_conformance(&store).await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -293,6 +432,8 @@ mod tests {
         let pg = Pg::from_env(std::env::var("DB_HOST").expect("set DB_HOST to the test database")).unwrap();
         pg.load().await.unwrap();
         conformance(&pg).await;
+        #[cfg(feature = "admin")]
+        admin_conformance(&pg).await;
     }
 
     /// Against test tables, only when they are named: AIRBAND_TEST_DYNAMO=<prefix> AWS_REGION=<region>, with
@@ -300,7 +441,10 @@ mod tests {
     #[tokio::test]
     async fn the_dynamo_store_does_every_job_as_every_store_must() {
         let Ok(prefix) = std::env::var("AIRBAND_TEST_DYNAMO") else { return };
-        conformance(&Dyn::new(std::env::var("AWS_REGION").expect("set AWS_REGION"), &prefix)).await;
+        let store = Dyn::new(Arc::new(Dynamo::new(std::env::var("AWS_REGION").expect("set AWS_REGION"))), &prefix);
+        conformance(&store).await;
+        #[cfg(feature = "admin")]
+        admin_conformance(&store).await;
     }
 
     #[tokio::test]
@@ -321,10 +465,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(feature = "admin")]
     #[tokio::test]
     async fn the_folder_keeps_each_address_once_with_when_it_came_and_its_invite() {
         let dir = std::env::temp_dir().join(format!("airband-relay-invites-{}", airband_core::encode::random_hex(6)));
-        let store = folder(dir.clone());
+        let store = Folder { dir: dir.clone() };
         assert_eq!(store.waitlist().await, Ok(vec![]));
         let before = airband_core::clock::now_secs();
         for e in ["a@example.com", "b@example.com", "c@example.com", "a@example.com"] {
@@ -346,7 +491,7 @@ mod tests {
         store.join_waitlist("b@example.com").await.unwrap();
         assert_eq!(listed(store.waitlist().await.unwrap())[1], Request { email: "b@example.com".into(), joined_at: first, invite: Some(Invite { how: Invited::New, at: 100 }) });
         // only an address on the list is recorded
-        assert!(store.invited("nobody@example.com", Invited::New, 102).await.is_err());
+        assert_eq!(store.invited("nobody@example.com", Invited::New, 102).await, Err(StoreError::NotOnList));
         // only its owner can read the file
         #[cfg(unix)]
         {
@@ -402,7 +547,7 @@ mod tests {
     #[tokio::test]
     async fn a_lost_body_or_an_old_message_never_stops_a_channel_and_an_unreadable_waitlist_is_kept() {
         let dir = std::env::temp_dir().join(format!("airband-relay-lost-{}", airband_core::encode::random_hex(6)));
-        let store = folder(dir.clone());
+        let store = Folder { dir: dir.clone() };
         assert_eq!(store.hold("c", "a", b"one", 5).await, Ok(Held::Kept));
         assert_eq!(store.hold("c", "b", b"two", 5).await, Ok(Held::Kept));
         // the first one's body is gone: the next pull goes on to the second, and the list forgets the first
@@ -418,11 +563,14 @@ mod tests {
         assert_eq!(store.held_next("c").await, Ok(None));
         assert_eq!(store.hold("c", "d", b"four", 1).await, Ok(Held::Kept));
         // the waiting list: one that cannot be read is an error and stays as it was
-        store.join_waitlist("a@example.com").await.unwrap();
-        let waitlist = dir.join("waitlist.json");
-        std::fs::write(&waitlist, [0xff, 0xfe]).unwrap();
-        assert!(store.join_waitlist("b@example.com").await.is_err());
-        assert_eq!(std::fs::read(&waitlist).unwrap(), vec![0xff, 0xfe]);
+        #[cfg(feature = "admin")]
+        {
+            store.join_waitlist("a@example.com").await.unwrap();
+            let waitlist = dir.join("waitlist.json");
+            std::fs::write(&waitlist, [0xff, 0xfe]).unwrap();
+            assert!(store.join_waitlist("b@example.com").await.is_err());
+            assert_eq!(std::fs::read(&waitlist).unwrap(), vec![0xff, 0xfe]);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -525,7 +673,7 @@ mod tests {
     #[ignore]
     async fn dynamo_keeps_each_id_once_in_order_and_no_more_than_a_channel_may_have() {
         let prefix = std::env::var("AIRBAND_TEST_DYNAMO").expect("set AIRBAND_TEST_DYNAMO to the tables' prefix");
-        let d = &Dyn::new(std::env::var("AWS_REGION").expect("set AWS_REGION"), &prefix);
+        let d = &Dyn::new(Arc::new(Dynamo::new(std::env::var("AWS_REGION").expect("set AWS_REGION"))), &prefix);
         let store = d;
         let channel = airband_core::encode::random_hex(16);
         let channel = channel.as_str();

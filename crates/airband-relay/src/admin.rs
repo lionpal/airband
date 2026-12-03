@@ -12,6 +12,10 @@
 //!                          with the password as PBKDF2-HMAC-SHA256 (scripts/admin-password.sh puts it there).
 //!                          Without this setting, or while the secret is not there, nobody can sign in.
 //!
+//! The page, its routes and what they keep are behind the relay's `admin` feature (on by default) and hold their
+//! own state ([`Office`]): the relay's channels know nothing of them. The waiting list it shows was filled by the
+//! homepage's form, which is gone; the relay takes no more addresses.
+//!
 //! The secret is read at each sign-in, so a new password works at once. A sign-in lasts [`SESSION_DAYS`], and
 //! signing out ends it. Every route but the page and its two files answers 401 without a live sign-in: the
 //! data is what is locked, not only the page that shows it. Other sites: the cookie is SameSite=Strict, and
@@ -25,10 +29,12 @@
 //!
 //! The log says what happened, never an address, a password or a token.
 use super::*;
-use crate::dynamo::Dynamo;
-use crate::store::{Invite, Request};
-use crate::testflight::{Failure, Outcome};
+use crate::dynamo::{self, Dynamo};
+use crate::secret::{Read, Source};
+use crate::store::{AdminStore, Invite, Request, StoreError};
+use crate::testflight::{Failure, Invites, Outcome};
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use std::num::NonZeroU32;
 
 /// The cookie. `__Host-` makes the browser keep it only from HTTPS, for this host alone, for every path.
@@ -51,15 +57,6 @@ const STORE_WITHIN: Duration = Duration::from_secs(8);
 const PAGE: &str = include_str!("admin/page.html");
 const SCRIPT: &str = include_str!("admin/admin.js");
 const STYLE: &str = include_str!("admin/admin.css");
-
-/// Where the allowlisted address and its password come from.
-enum Source {
-    Unnamed,
-    Named { aws: Dynamo, name: String },
-    /// A test's: the secret's text, or nothing for one that is not there.
-    #[cfg(test)]
-    Given(Option<String>),
-}
 
 /// The secret's text.
 #[derive(Deserialize)]
@@ -85,68 +82,82 @@ enum Checked {
     No,
     /// No secret is named, or none is there.
     NotSetUp,
-    /// The secret could not be read or used: why, without anything from it.
-    Failed(String),
+    /// The secret could not be read or used.
+    Failed(SecretFault),
 }
 
-/// The admin's sign-in: where its secret is, and how many tries have been made lately.
-pub(crate) struct Admin {
-    source: Source,
+/// Why the secret could not be used to check a sign-in. Says nothing from the secret itself.
+#[derive(Debug, PartialEq, Eq)]
+enum SecretFault {
+    /// Secrets Manager did not give it (its own name for why).
+    Unreadable(dynamo::Kind),
+    NotEmailAndPassword,
+    NotRoundsSaltHash,
+    TooWeak,
+    /// The work checking the password ended before it said.
+    CheckEnded,
+}
+
+impl std::fmt::Display for SecretFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SecretFault::Unreadable(kind) => write!(f, "the secret could not be read ({kind})"),
+            SecretFault::NotEmailAndPassword => f.write_str("the secret is not an email and a password"),
+            SecretFault::NotRoundsSaltHash => f.write_str("the secret's password is not rounds, a salt and a hash"),
+            SecretFault::TooWeak => f.write_str("the secret's password was hashed too weakly"),
+            SecretFault::CheckEnded => f.write_str("the password could not be checked"),
+        }
+    }
+}
+
+/// Everything the admin page has: the records it keeps (the waiting list, sign-ins), where the allowed address
+/// and its password are, how many sign-ins have been tried lately, and the TestFlight invites it sends.
+pub(crate) struct Office {
+    store: Box<dyn AdminStore>,
+    signin: Source,
     tries: Mutex<(Limiter<Caller>, Limiter<()>)>,
+    invites: Invites,
+    /// At most two records are being written to the store at any moment.
+    writing: tokio::sync::Semaphore,
 }
 
-impl Admin {
-    fn with(source: Source) -> Admin {
-        Admin { source, tries: Mutex::new((Limiter::new(TRIES_PER_ADDRESS, 15 * 60), Limiter::new(TRIES_IN_ALL, 3600))) }
+impl Office {
+    pub(crate) fn new(store: Box<dyn AdminStore>, signin: Source, invites: Invites) -> Office {
+        Office { store, signin, tries: Mutex::new((Limiter::new(TRIES_PER_ADDRESS, 15 * 60), Limiter::new(TRIES_IN_ALL, 3600))), invites, writing: tokio::sync::Semaphore::new(2) }
     }
-    /// Set up as the environment says. Fails, with the reason, when a secret is named but no region is.
-    pub(crate) fn from_env() -> Result<Admin, String> {
-        let Some(name) = super::var("AIRBAND_ADMIN_SECRET") else { return Ok(Admin::unnamed()) };
-        let region = super::var("AWS_REGION").or_else(|| super::var("AWS_DEFAULT_REGION")).ok_or("AIRBAND_ADMIN_SECRET is set, so set AWS_REGION to the region the secret is in")?;
-        Ok(Admin::with(Source::Named { aws: Dynamo::new(region), name }))
-    }
-    /// Nobody can sign in.
-    pub(crate) fn unnamed() -> Admin {
-        Admin::with(Source::Unnamed)
-    }
-    #[cfg(test)]
-    pub(crate) fn given(secret: Option<String>) -> Admin {
-        Admin::with(Source::Given(secret))
+    /// Set up as the environment says, with the store the relay keeps its records in and its AWS client, if it
+    /// has one. Fails, with the reason, when a secret is named and cannot be read.
+    pub(crate) fn from_env(store: Box<dyn AdminStore>, aws: Option<&Arc<Dynamo>>) -> Result<Office, String> {
+        Ok(Office::new(store, Source::from_env("AIRBAND_ADMIN_SECRET", aws)?, Invites::from_env(aws)?))
     }
     pub(crate) fn describe(&self) -> String {
-        match &self.source {
-            Source::Unnamed => "has no admin sign-in (AIRBAND_ADMIN_SECRET is not set)".into(),
-            Source::Named { name, .. } => format!("signs the admin in with the secret {name}"),
-            #[cfg(test)]
-            Source::Given(_) => "a test's".into(),
-        }
+        let signin = match self.signin.name() {
+            Some(name) => format!("signs the admin in with the secret {name}"),
+            None => "has no admin sign-in (AIRBAND_ADMIN_SECRET is not set)".into(),
+        };
+        format!("{signin}; {}", self.invites.describe())
     }
 
     /// Is this the allowlisted address and its password? The password is checked whatever the address, so how
     /// long the answer takes says nothing about which was wrong.
     async fn check(&self, email: &str, password: &str) -> Checked {
-        let text = match &self.source {
-            Source::Unnamed => return Checked::NotSetUp,
-            Source::Named { aws, name } => match aws.secret(name).await {
-                Ok(text) => text,
-                Err(e) => return Checked::Failed(format!("the secret could not be read ({})", e.kind)),
-            },
-            #[cfg(test)]
-            Source::Given(text) => text.clone(),
+        let text = match self.signin.read().await {
+            Ok(Read::Unnamed | Read::Absent) => return Checked::NotSetUp,
+            Ok(Read::Text(text)) => text,
+            Err(e) => return Checked::Failed(SecretFault::Unreadable(e.kind)),
         };
-        let Some(text) = text else { return Checked::NotSetUp };
-        let Ok(secret) = serde_json::from_str::<Secret>(&text) else { return Checked::Failed("the secret is not an email and a password".into()) };
+        let Ok(secret) = serde_json::from_str::<Secret>(&text) else { return Checked::Failed(SecretFault::NotEmailAndPassword) };
         let p = &secret.password;
         let (Some(salt), Some(hash), Some(rounds)) = (airband_core::encode::unhex(&p.salt), airband_core::encode::unhex(&p.hash), NonZeroU32::new(p.iterations)) else {
-            return Checked::Failed("the secret's password is not rounds, a salt and a hash".into());
+            return Checked::Failed(SecretFault::NotRoundsSaltHash);
         };
         if p.iterations < LEAST_ROUNDS || salt.len() < 16 || hash.len() != 32 {
-            return Checked::Failed("the secret's password was hashed too weakly".into());
+            return Checked::Failed(SecretFault::TooWeak);
         }
         let given = password.to_string();
         let right_password = match tokio::task::spawn_blocking(move || ring::pbkdf2::verify(ring::pbkdf2::PBKDF2_HMAC_SHA256, rounds, &salt, given.as_bytes(), &hash).is_ok()).await {
             Ok(right) => right,
-            Err(_) => return Checked::Failed("the password could not be checked".into()),
+            Err(_) => return Checked::Failed(SecretFault::CheckEnded),
         };
         let right_email = same(&secret.email.trim().to_lowercase(), email);
         if right_email && right_password { Checked::Yes } else { Checked::No }
@@ -158,6 +169,31 @@ impl Admin {
         let (by_address, all) = &mut *tries;
         limits::all_or_none(&mut [&mut (by_address, from), &mut (all, &())], Instant::now()).is_ok()
     }
+}
+
+/// The admin page's routes, on their own state.
+pub(crate) fn routes(office: Arc<Office>) -> Router {
+    Router::new()
+        .route("/admin", get(page))
+        .route("/admin/admin.js", get(script))
+        .route("/admin/admin.css", get(style))
+        .route("/admin/sign-in", post(sign_in))
+        .route("/admin/sign-out", post(sign_out))
+        .route("/admin/requests", get(requests))
+        .route("/admin/invites", post(invites))
+        .with_state(office)
+}
+
+/// A job asked of the store, given [`STORE_WITHIN`]: what it came to, or why not.
+async fn in_time<T>(job: impl Future<Output = Result<T, StoreError>>) -> Result<T, StoreError> {
+    tokio::time::timeout(STORE_WITHIN, job).await.unwrap_or(Err(StoreError::TimedOut))
+}
+
+/// The store could not do what a request needed: why goes in the log (never an address), and the page is told
+/// to try again in `told`.
+fn store_failed(e: &StoreError, doing: &str, told: &str) -> Response {
+    eprintln!("airband-relay: admin: could not {doing}: {e}");
+    said(StatusCode::SERVICE_UNAVAILABLE, told)
 }
 
 /// A plain answer for the page: what to show.
@@ -192,15 +228,12 @@ fn token(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// A request is let through only with a live sign-in: the answer it gets otherwise, or nothing when it may go on.
-async fn refused(relay: &Relay, headers: &HeaderMap) -> Option<Response> {
+async fn refused(office: &Office, headers: &HeaderMap) -> Option<Response> {
     let Some(token) = token(headers) else { return Some(signed_out()) };
-    match tokio::time::timeout(STORE_WITHIN, relay.store.session_live(&token_hash(token), airband_core::clock::now_secs())).await {
-        Ok(Ok(true)) => None,
-        Ok(Ok(false)) => Some(signed_out()),
-        failed => {
-            eprintln!("airband-relay: admin: could not check a sign-in: {}", failed.map(|r| r.unwrap_err()).unwrap_or_else(|_| "the database did not answer in time".into()));
-            Some(said(StatusCode::SERVICE_UNAVAILABLE, "Couldn't check your sign-in just now. Try again in a minute."))
-        }
+    match in_time(office.store.session_live(&token_hash(token), airband_core::clock::now_secs())).await {
+        Ok(true) => None,
+        Ok(false) => Some(signed_out()),
+        Err(e) => Some(store_failed(&e, "check a sign-in", "Couldn't check your sign-in just now. Try again in a minute.")),
     }
 }
 
@@ -218,13 +251,13 @@ fn page_headers(content_type: &'static str) -> [(&'static str, &'static str); 7]
     ]
 }
 
-pub(super) async fn page() -> Response {
+async fn page() -> Response {
     (page_headers("text/html; charset=utf-8"), PAGE).into_response()
 }
-pub(super) async fn script() -> Response {
+async fn script() -> Response {
     (page_headers("text/javascript; charset=utf-8"), SCRIPT).into_response()
 }
-pub(super) async fn style() -> Response {
+async fn style() -> Response {
     (page_headers("text/css; charset=utf-8"), STYLE).into_response()
 }
 
@@ -232,7 +265,7 @@ fn cookie(token: &str, max_age: u64) -> [(&'static str, String); 2] {
     [("set-cookie", format!("{COOKIE}={token}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict")), ("cache-control", "no-store".into())]
 }
 
-pub(super) async fn sign_in(State(relay): State<Arc<Relay>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn sign_in(State(office): State<Arc<Office>>, headers: HeaderMap, body: Bytes) -> Response {
     #[derive(Deserialize)]
     struct Given {
         email: String,
@@ -244,11 +277,11 @@ pub(super) async fn sign_in(State(relay): State<Arc<Relay>>, headers: HeaderMap,
     let Some(given) = (body.len() <= 1024).then(|| serde_json::from_slice::<Given>(&body).ok()).flatten() else {
         return said(StatusCode::BAD_REQUEST, "Enter your email and password.");
     };
-    if !relay.admin.try_allowed(&caller(&headers)) {
+    if !office.try_allowed(&caller(&headers)) {
         println!("airband-relay: admin: sign-in refused, too many tries");
         return said(StatusCode::TOO_MANY_REQUESTS, "Too many tries. Wait a few minutes and try again.");
     }
-    match relay.admin.check(&given.email.trim().to_lowercase(), &given.password).await {
+    match office.check(&given.email.trim().to_lowercase(), &given.password).await {
         Checked::Yes => {}
         Checked::No => {
             println!("airband-relay: admin: sign-in refused");
@@ -265,29 +298,23 @@ pub(super) async fn sign_in(State(relay): State<Arc<Relay>>, headers: HeaderMap,
     }
     let token = airband_core::encode::random_hex(32);
     let expires = airband_core::clock::now_secs() + SESSION_DAYS * 86_400;
-    match tokio::time::timeout(STORE_WITHIN, relay.store.session_start(&token_hash(&token), expires)).await {
-        Ok(Ok(())) => {
+    match in_time(office.store.session_start(&token_hash(&token), expires)).await {
+        Ok(()) => {
             println!("airband-relay: admin: signed in");
             (StatusCode::NO_CONTENT, cookie(&token, SESSION_DAYS * 86_400)).into_response()
         }
-        failed => {
-            eprintln!("airband-relay: admin: could not keep a sign-in: {}", failed.map(|r| r.unwrap_err()).unwrap_or_else(|_| "the database did not answer in time".into()));
-            said(StatusCode::SERVICE_UNAVAILABLE, "Couldn't sign you in just now. Try again in a minute.")
-        }
+        Err(e) => store_failed(&e, "keep a sign-in", "Couldn't sign you in just now. Try again in a minute."),
     }
 }
 
-pub(super) async fn sign_out(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> Response {
+async fn sign_out(State(office): State<Arc<Office>>, headers: HeaderMap) -> Response {
     if !is_json(&headers) {
         return said(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send JSON.");
     }
     if let Some(token) = token(&headers) {
-        match tokio::time::timeout(STORE_WITHIN, relay.store.session_end(&token_hash(token))).await {
-            Ok(Ok(())) => println!("airband-relay: admin: signed out"),
-            failed => {
-                eprintln!("airband-relay: admin: could not end a sign-in: {}", failed.map(|r| r.unwrap_err()).unwrap_or_else(|_| "the database did not answer in time".into()));
-                return said(StatusCode::SERVICE_UNAVAILABLE, "Couldn't sign you out just now. Try again in a minute.");
-            }
+        match in_time(office.store.session_end(&token_hash(token))).await {
+            Ok(()) => println!("airband-relay: admin: signed out"),
+            Err(e) => return store_failed(&e, "end a sign-in", "Couldn't sign you out just now. Try again in a minute."),
         }
     }
     (StatusCode::NO_CONTENT, cookie("", 0)).into_response()
@@ -299,19 +326,16 @@ struct Requests {
     requests: Vec<Request>,
 }
 
-pub(super) async fn requests(State(relay): State<Arc<Relay>>, headers: HeaderMap) -> Response {
-    if let Some(refused) = refused(&relay, &headers).await {
+async fn requests(State(office): State<Arc<Office>>, headers: HeaderMap) -> Response {
+    if let Some(refused) = refused(&office, &headers).await {
         return refused;
     }
-    match tokio::time::timeout(STORE_WITHIN, relay.store.waitlist()).await {
-        Ok(Ok(mut requests)) => {
+    match in_time(office.store.waitlist()).await {
+        Ok(mut requests) => {
             requests.sort_by(|a, b| b.joined_at.cmp(&a.joined_at).then_with(|| a.email.cmp(&b.email)));
             (no_store(), axum::Json(Requests { requests })).into_response()
         }
-        failed => {
-            eprintln!("airband-relay: admin: could not read the waiting list: {}", failed.map(|r| r.unwrap_err()).unwrap_or_else(|_| "the database did not answer in time".into()));
-            said(StatusCode::SERVICE_UNAVAILABLE, "Couldn't read the list just now. Try again in a minute.")
-        }
+        Err(e) => store_failed(&e, "read the waiting list", "Couldn't read the list just now. Try again in a minute."),
     }
 }
 
@@ -321,31 +345,32 @@ pub(super) async fn requests(State(relay): State<Arc<Relay>>, headers: HeaderMap
 pub(crate) enum Sending {
     /// Apple has it, and it is recorded.
     Sent { email: String, invite: Invite },
-    /// Apple has it and it could not be recorded. Sending it again is safe: Apple then has it as a tester already.
-    NotRecorded { email: String, why: String },
+    /// Apple has it and it could not be recorded (the log says why). Sending it again is safe: Apple then has it as
+    /// a tester already.
+    NotRecorded { email: String },
     /// The relay has no App Store Connect key to send with.
     NotSetUp { email: String },
     /// Asked for and not sent.
-    Failed { email: String, why: String },
+    Failed { email: String, why: Failure },
     /// Not on the waiting list: nothing was asked of Apple.
     NotOnList { email: String },
 }
 
 /// Ask for one address's invite and record it once Apple has it. Logs what came of it, never the address.
-pub(crate) async fn send(relay: &Relay, email: &str) -> Sending {
+async fn send(office: &Office, email: &str) -> Sending {
     let email_ = || email.to_string();
     let began = Instant::now();
-    let outcome = tokio::time::timeout(INVITE_WITHIN, relay.invites.invite(email)).await.unwrap_or(Outcome::Failed(Failure::TimedOut));
+    let outcome = tokio::time::timeout(INVITE_WITHIN, office.invites.invite(email)).await.unwrap_or(Outcome::Failed(Failure::TimedOut));
     let ms = began.elapsed().as_millis();
     match outcome {
         Outcome::Invited(how) => {
             let invite = Invite { how, at: airband_core::clock::now_secs() };
-            let recorded = tokio::time::timeout(STORE_WITHIN, async {
-                let _turn = relay.writing.acquire().await.map_err(|e| e.to_string())?;
-                relay.store.invited(email, how, invite.at).await
+            let recorded = in_time(async {
+                // the semaphore is never closed, so a turn always comes
+                let _turn = office.writing.acquire().await;
+                office.store.invited(email, how, invite.at).await
             })
-            .await
-            .unwrap_or_else(|_| Err("the database did not answer in time".into()));
+            .await;
             match recorded {
                 Ok(()) => {
                     println!("airband-relay: admin: invite sent ({}, {ms} ms)", how.name());
@@ -353,7 +378,7 @@ pub(crate) async fn send(relay: &Relay, email: &str) -> Sending {
                 }
                 Err(why) => {
                     eprintln!("airband-relay: admin: invite sent ({}, {ms} ms) but not recorded: {why}", how.name());
-                    Sending::NotRecorded { email: email_(), why }
+                    Sending::NotRecorded { email: email_() }
                 }
             }
         }
@@ -363,7 +388,7 @@ pub(crate) async fn send(relay: &Relay, email: &str) -> Sending {
         }
         Outcome::Failed(why) => {
             eprintln!("airband-relay: admin: invite not sent ({ms} ms): {why}");
-            Sending::Failed { email: email_(), why: why.to_string() }
+            Sending::Failed { email: email_(), why }
         }
     }
 }
@@ -373,12 +398,12 @@ struct Results {
     results: Vec<Sending>,
 }
 
-pub(super) async fn invites(State(relay): State<Arc<Relay>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn invites(State(office): State<Arc<Office>>, headers: HeaderMap, body: Bytes) -> Response {
     #[derive(Deserialize)]
     struct Chosen {
         emails: Vec<String>,
     }
-    if let Some(refused) = refused(&relay, &headers).await {
+    if let Some(refused) = refused(&office, &headers).await {
         return refused;
     }
     if !is_json(&headers) {
@@ -390,17 +415,14 @@ pub(super) async fn invites(State(relay): State<Arc<Relay>>, headers: HeaderMap,
     if chosen.emails.is_empty() || chosen.emails.len() > MOST_AT_ONCE {
         return said(StatusCode::BAD_REQUEST, &format!("Choose between 1 and {MOST_AT_ONCE} people at a time."));
     }
-    let on_list: std::collections::HashSet<String> = match tokio::time::timeout(STORE_WITHIN, relay.store.waitlist()).await {
-        Ok(Ok(all)) => all.into_iter().map(|r| r.email).collect(),
-        failed => {
-            eprintln!("airband-relay: admin: could not read the waiting list: {}", failed.map(|r| r.unwrap_err()).unwrap_or_else(|_| "the database did not answer in time".into()));
-            return said(StatusCode::SERVICE_UNAVAILABLE, "Couldn't read the list just now. Try again in a minute.");
-        }
+    let on_list: std::collections::HashSet<String> = match in_time(office.store.waitlist()).await {
+        Ok(all) => all.into_iter().map(|r| r.email).collect(),
+        Err(e) => return store_failed(&e, "read the waiting list", "Couldn't read the list just now. Try again in a minute."),
     };
     let mut results = Vec::with_capacity(chosen.emails.len());
     for email in chosen.emails {
         let email = email.trim().to_lowercase();
-        results.push(if on_list.contains(&email) { send(&relay, &email).await } else { Sending::NotOnList { email } });
+        results.push(if on_list.contains(&email) { send(&office, &email).await } else { Sending::NotOnList { email } });
     }
     (no_store(), axum::Json(Results { results })).into_response()
 }
@@ -426,11 +448,14 @@ mod tests {
         serde_json::to_string(&Secret { email: email.into(), password: kept(password) }).unwrap()
     }
 
-    /// A relay on a folder of its own, with this admin secret and these invites.
-    fn relay(admin: Admin, invites: testflight::Invites) -> (Arc<Relay>, std::path::PathBuf) {
+    /// The admin page on a folder of its own, with this admin secret and these invites.
+    fn office(secret: Source, invites: Invites) -> (Arc<Office>, std::path::PathBuf) {
         let folder = std::env::temp_dir().join(format!("airband-relay-admin-{}", airband_core::encode::random_hex(6)));
         std::fs::create_dir_all(&folder).unwrap();
-        (Arc::new(Relay::new(push::Push::default(), HashMap::new(), store::folder(folder.clone()), None, invites).with_admin(admin)), folder)
+        (Arc::new(Office::new(Box::new(store::Folder { dir: folder.clone() }), secret, invites)), folder)
+    }
+    fn given(secret: Option<String>) -> Source {
+        Source::Given(secret)
     }
     fn json_headers(cookie: Option<&str>) -> HeaderMap {
         let mut h = HeaderMap::new();
@@ -444,7 +469,7 @@ mod tests {
         let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
         serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
     }
-    async fn sign_in_as(relay: &Arc<Relay>, email: &str, password: &str) -> Response {
+    async fn sign_in_as(relay: &Arc<Office>, email: &str, password: &str) -> Response {
         let body = serde_json::to_string(&serde_json::Map::from_iter([("email".to_string(), email.into()), ("password".to_string(), password.into())])).unwrap();
         sign_in(State(relay.clone()), json_headers(None), Bytes::from(body)).await
     }
@@ -457,7 +482,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_allowlisted_address_with_its_password_gets_in_and_the_data_is_locked_without_it() {
-        let (relay, folder) = relay(Admin::given(Some(secret("Charles@Example.com", "right horse battery"))), testflight::Invites::unnamed());
+        let (relay, folder) = office(given(Some(secret("Charles@Example.com", "right horse battery"))), Invites::unnamed());
         relay.store.join_waitlist("a@example.com").await.unwrap();
         // without a sign-in the list is not given, whatever the cookie
         assert_eq!(requests(State(relay.clone()), HeaderMap::new()).await.status(), StatusCode::UNAUTHORIZED);
@@ -488,32 +513,33 @@ mod tests {
 
     #[tokio::test]
     async fn without_a_secret_nobody_signs_in_and_a_weak_or_broken_one_is_refused() {
-        for admin in [Admin::unnamed(), Admin::given(None)] {
-            let (relay, folder) = relay(admin, testflight::Invites::unnamed());
+        for admin in [Source::Unnamed, given(None)] {
+            let (relay, folder) = office(admin, Invites::unnamed());
             assert_eq!(sign_in_as(&relay, "charles@example.com", "anything").await.status(), StatusCode::SERVICE_UNAVAILABLE);
             let _ = std::fs::remove_dir_all(&folder);
         }
-        assert!(matches!(Admin::given(Some("{not json".into())).check("c@example.com", "x").await, Checked::Failed(_)));
+        let check = |secret: String| async move { office(given(Some(secret)), Invites::unnamed()).0.check("c@example.com", "x").await };
+        assert_eq!(check("{not json".into()).await, Checked::Failed(SecretFault::NotEmailAndPassword));
         let weak = serde_json::to_string(&serde_json::Map::from_iter([
             ("email".to_string(), serde_json::Value::from("c@example.com")),
             ("password".to_string(), serde_json::to_value(Password { iterations: 1000, ..kept("x") }).unwrap()),
         ]))
         .unwrap();
-        assert!(matches!(Admin::given(Some(weak)).check("c@example.com", "x").await, Checked::Failed(_)));
+        assert_eq!(check(weak).await, Checked::Failed(SecretFault::TooWeak));
     }
 
     #[tokio::test]
     async fn a_password_kept_by_the_script_is_checked_as_the_script_hashed_it() {
         // made by scripts/admin-password.sh's own hashing: Python's hashlib.pbkdf2_hmac("sha256", …)
         let made = r#"{"email":"c@example.com","password":{"iterations":100000,"salt":"000102030405060708090a0b0c0d0e0f","hash":"c8d122ecdb9477cd48a6b1750c5985c0b8b05158d040d20517ccdb49865de436"}}"#;
-        let admin = Admin::given(Some(made.into()));
+        let (admin, _) = office(given(Some(made.into())), Invites::unnamed());
         assert_eq!(admin.check("c@example.com", "correct horse battery").await, Checked::Yes);
         assert_eq!(admin.check("c@example.com", "correct horse batter").await, Checked::No);
     }
 
     #[tokio::test]
     async fn sign_in_tries_are_limited_per_address_right_or_wrong() {
-        let (relay, folder) = relay(Admin::given(Some(secret("c@example.com", "pw"))), testflight::Invites::unnamed());
+        let (relay, folder) = office(given(Some(secret("c@example.com", "pw"))), Invites::unnamed());
         for _ in 0..TRIES_PER_ADDRESS {
             assert_eq!(sign_in_as(&relay, "c@example.com", "wrong").await.status(), StatusCode::UNAUTHORIZED);
         }
@@ -524,7 +550,7 @@ mod tests {
     #[tokio::test]
     async fn the_chosen_addresses_are_invited_and_recorded_and_no_others() {
         let (key, apple) = testflight::tests::key_and_apple();
-        let (relay, folder) = relay(Admin::given(Some(secret("c@example.com", "pw"))), testflight::Invites::given(Some(key), &testflight::tests::pretend_apple(apple.clone()).await));
+        let (relay, folder) = office(given(Some(secret("c@example.com", "pw"))), Invites::given(Some(key), &testflight::tests::pretend_apple(apple.clone()).await));
         for e in ["a@example.com", "b@example.com"] {
             relay.store.join_waitlist(e).await.unwrap();
         }
@@ -543,7 +569,7 @@ mod tests {
         held(&apple).refuse = Some((409, "STATE_ERROR"));
         let out = body(ask(r#"["b@example.com"]"#).await).await;
         assert_eq!(out["results"][0]["outcome"], "failed");
-        assert!(out["results"][0]["why"].as_str().unwrap().contains("STATE_ERROR"));
+        assert_eq!(out["results"][0]["why"], serde_json::json!({ "kind": "refused", "status": 409, "codes": ["STATE_ERROR"] }));
         assert_eq!(relay.store.waitlist().await.unwrap().iter().find(|r| r.email == "b@example.com").unwrap().invite, None);
         // none, or too many at once, is refused before anything is asked
         assert_eq!(ask("[]").await.status(), StatusCode::BAD_REQUEST);
@@ -552,7 +578,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_a_key_the_page_is_told_invites_are_not_set_up() {
-        let (relay, folder) = relay(Admin::given(Some(secret("c@example.com", "pw"))), testflight::Invites::unnamed());
+        let (relay, folder) = office(given(Some(secret("c@example.com", "pw"))), Invites::unnamed());
         relay.store.join_waitlist("a@example.com").await.unwrap();
         let cookie = cookie_from(&sign_in_as(&relay, "c@example.com", "pw").await);
         let out = body(invites(State(relay.clone()), json_headers(Some(&cookie)), Bytes::from(r#"{"emails":["a@example.com"]}"#)).await).await;
