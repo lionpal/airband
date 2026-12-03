@@ -6,7 +6,7 @@ struct SetupView: View {
     @Environment(\.dismiss) private var dismiss
     // development only: `-airband.devAccounts 1` opens the accounts page, for a screenshot
     @State private var showAccounts = Dev.flag("devAccounts")
-    // development only: `-airband.devPage Voice` opens Settings on that page (or `Settings` for the list itself)
+    // development only: `-airband.devPage Voice` opens Settings on that page (`Connection` too, or `Settings` for the list itself)
     @State private var devPage = Dev.text("devPage")
     @State private var scanning = false
 
@@ -116,6 +116,7 @@ struct SetupView: View {
             .navigationDestination(isPresented: Binding(get: { devJob != nil }, set: { if !$0 { devPage = nil } })) {
                 if let job = devJob { choicePage(job) }
             }
+            .navigationDestination(isPresented: Binding(get: { devPage == "Connection" }, set: { if !$0 { devPage = nil } })) { ConnectionPage().environmentObject(model) }
             .navigationDestination(isPresented: $showAccounts) { AccountsView().environmentObject(model) }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             // while Settings is open the core says what its choices show
