@@ -85,10 +85,6 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         Self.protectTakes(dataDir: dir.path)
         desk = Desk.open(dataDir: dir.path, host: self)
         Timings.mark("desk-open")
-        // a model's files come with the system's own transfers, which go on while the app is in the background
-        ModelTransfers.shared.model = self
-        ModelTransfers.shared.open()
-        desk.useTransfers(transfers: ModelTransfers.shared)
         #if DEBUG
         // development only: `-airband.devTools '("<a tool id>")'` opens as someone who uses those coding tools, for a screenshot
         if let tools = Dev.list("devTools") { desk.setTools(tools: tools) }
@@ -126,6 +122,8 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
             Timings.mark("foreground")
             self?.setFront(true)
             self?.showArrived()
+            // before the screen is drawn: whatever the computers have answered by now is on it from the first frame
+            self?.refresh()
             DispatchQueue.global(qos: .userInitiated).async { self?.desk.wake() }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -144,6 +142,12 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         if let links { connect(links) }
         showArrived()
         Timings.mark("linked")
+        // a model's files come with the system's own transfers, which go on while the app is in the background:
+        // set up once the computers are being asked, as nothing on the first screen waits on it
+        ModelTransfers.shared.model = self
+        ModelTransfers.shared.open()
+        desk.useTransfers(transfers: ModelTransfers.shared)
+        Timings.mark("transfers")
     }
 
     /// What the notifications that arrived while the app was away said, as the extension kept it: in the chat at
