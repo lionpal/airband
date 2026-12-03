@@ -58,11 +58,14 @@ pub trait Fetch {
     fn get(&self, address: &str) -> Result<Vec<u8>, NotFetched>;
 }
 
+/// How long the published catalogue has to come.
+const FETCHED_WITHIN: Duration = Duration::from_secs(6);
+
 /// The published catalogue, over the network: a few seconds at most.
 pub struct Published;
 impl Fetch for Published {
     fn get(&self, address: &str) -> Result<Vec<u8>, NotFetched> {
-        let mut res = crate::http::Client::new(Duration::from_secs(6)).send(crate::http::Ask::get(address)).map_err(|_| NotFetched::Unreachable)?;
+        let mut res = crate::http::Client::new(FETCHED_WITHIN).send(crate::http::Ask::get(address)).map_err(|_| NotFetched::Unreachable)?;
         match res.status().as_u16() {
             200 => res.body_mut().read_to_vec().map_err(|_| NotFetched::Unreachable),
             status => Err(NotFetched::Status(status)),

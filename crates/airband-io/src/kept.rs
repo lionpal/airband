@@ -333,12 +333,15 @@ fn read_trying(path: &Path) -> std::io::Result<Vec<u8>> {
 
 /// `bytes`, with a brief failure tried twice more, a moment apart.
 fn trying(mut bytes: impl FnMut() -> std::io::Result<Vec<u8>>) -> std::io::Result<Vec<u8>> {
+    /// How many more times a brief failure is tried, and the moment between: longer each time.
+    const AGAIN: u64 = 2;
+    const APART_MS: u64 = 20;
     let mut tries = 0;
     loop {
         match bytes() {
-            Err(e) if brief(&e) && tries < 2 => {
+            Err(e) if brief(&e) && tries < AGAIN => {
                 tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(20 * tries));
+                std::thread::sleep(std::time::Duration::from_millis(APART_MS * tries));
             }
             got => return got,
         }

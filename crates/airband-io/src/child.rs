@@ -108,8 +108,9 @@ fn registry_text(root: windows_sys::Win32::System::Registry::HKEY, key: &str, va
         if RegGetValueW(root, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), &mut bytes) != 0 {
             return None;
         }
-        // a value written between the two asks can be longer: asked again, a few times
-        for _ in 0..4 {
+        /// A value written between the two asks can be longer: it is asked for again, this many times.
+        const ASKED_AGAIN: u32 = 4;
+        for _ in 0..ASKED_AGAIN {
             let mut buf = vec![0u16; (bytes as usize).div_ceil(2) + 1];
             let mut size = (buf.len() * 2) as u32;
             match RegGetValueW(root, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size) {
