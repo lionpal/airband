@@ -388,6 +388,9 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     assert_eq!(open(vec![link(&laptop)], "not sealed".into(), Default::default()), Err(NoticeTrouble::NotSealed));
     assert_eq!(open_notice(vec![link(&laptop)], None, Default::default()), NoticeOpening::Plain { why: NoticeTrouble::NotSealed });
     assert_eq!(open(Vec::new(), seal(&question), Default::default()), Err(NoticeTrouble::NoPairings));
+    // a pairing that cannot be read may have been the one: said, unless another opens it
+    assert_eq!(open(vec!["not a pairing".into(), link(&stranger)], seal(&question), Default::default()), Err(NoticeTrouble::PairingUnreadable));
+    assert!(open(vec!["not a pairing".into(), link(&laptop)], seal(&question), Default::default()).is_ok());
     let wrong = airband_core::encode::base64(&keys.seal(Direction::Push, b"{\"not\": 1}"));
     assert_eq!(open(vec![link(&laptop)], wrong, Default::default()), Err(NoticeTrouble::NotANotice));
     assert_eq!(station_id(&link(&laptop)).as_str(), keys.channel);

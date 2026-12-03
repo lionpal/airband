@@ -590,7 +590,8 @@ impl Radio {
     /// Send this now, trying a few times, and say what became of it ([`AnswerOutcome`]).
     fn send_now(&self, out: Outgoing) -> AnswerOutcome {
         let u = out.utterance();
-        let mut failed = LinkError::Unreachable(Way::Relay);
+        const _: () = assert!(crate::retry::NOW_TRIES > 0, "sent now is tried at least once");
+        let mut failed = None;
         for attempt in 0..crate::retry::NOW_TRIES {
             if attempt > 0 {
                 thread::sleep(crate::retry::NOW_APART);
@@ -619,10 +620,11 @@ impl Radio {
                     self.enqueue(Outgoing { undelivered: Some(NotDelivered::Refused { why: why.clone() }), ..out });
                     return AnswerOutcome::Refused { why: format!("{why} {KEPT_IN_CHAT}") };
                 }
-                Err(e) => failed = e,
+                Err(e) => failed = Some(e),
             }
         }
         self.enqueue(out);
+        let failed = failed.expect("every try that did not return failed");
         AnswerOutcome::KeptForLater { why: format!("{} {KEPT_FOR_LATER}", failed.said()) }
     }
 
