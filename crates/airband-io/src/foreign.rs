@@ -2,7 +2,7 @@
 //! airband's part, so it is never set aside, never taken for empty when it cannot be read, and never written over
 //! then: only a file that is not there starts empty. It can be written only once it has been read, which the
 //! type makes sure of. A write keeps the permissions it had; a new one can be read only by its owner.
-use crate::files::write_keeping;
+use crate::files::{write_keeping, write_new_keeping};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 
@@ -26,17 +26,32 @@ impl<T: Serialize + DeserializeOwned + Default> Foreign<T> {
         };
         Ok(Foreign { path: path.to_path_buf(), read, value })
     }
-    /// Write it back whole, laid out for a person to read, as tools' own files are.
+    /// Write it back whole, laid out for a person to read, as tools' own files are. Another airband process
+    /// changing the same file waits: the file there is held while it is looked at and replaced (the system's own
+    /// lock on it, which every airband process asks for). One that was not there is written only while it is still
+    /// not there.
     pub fn write(&self) -> Result<(), String> {
-        if now(&self.path)? != self.read {
-            return Err(format!("{} changed while airband was changing it, so nothing was written; try again", self.path.display()));
-        }
+        let changed = || format!("{} changed while airband was changing it, so nothing was written; try again", self.path.display());
         let text = serde_json::to_string_pretty(&self.value).map_err(|e| e.to_string())?;
-        write_keeping(&self.path, format!("{text}\n")).map_err(|e| format!("{} could not be written ({e})", self.path.display()))
+        let text = format!("{text}\n");
+        let failed = |e: std::io::Error| format!("{} could not be written ({e})", self.path.display());
+        let Some(_) = &self.read else {
+            return write_new_keeping(&self.path, text).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { changed() } else { failed(e) });
+        };
+        let _held = held(&self.path)?;
+        if now(&self.path)? != self.read {
+            return Err(changed());
+        }
+        write_keeping(&self.path, text).map_err(failed)
     }
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// The system's lock on the file at `path` as it is now, held until dropped ([`crate::files::hold`]).
+fn held(path: &Path) -> Result<Option<crate::files::Lock>, String> {
+    crate::files::hold(path).map_err(|e| format!("{} cannot be held while it is changed ({e}), so nothing was changed", path.display()))
 }
 
 /// What the file holds now: none when it is not there.
@@ -77,6 +92,37 @@ mod tests {
         ours.value = json!({"a": 1, "ours": 3});
         assert!(ours.write().is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"a":1,"his":2}"#);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_another_airband_made_while_this_one_was_not_there_is_not_written_over() {
+        let dir = folder();
+        let file = dir.join("settings.json");
+        let mut ours = Foreign::<Value>::open(&file).unwrap();
+        crate::files::write_atomic(&file, r#"{"theirs":1}"#).unwrap();
+        ours.value = json!({"ours": 1});
+        assert!(ours.write().is_err());
+        assert_eq!(crate::files::read_text(&file).unwrap().as_deref(), Some(r#"{"theirs":1}"#));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_second_airband_changing_the_same_file_waits_for_the_first_and_then_finds_it_changed() {
+        let dir = folder();
+        let file = dir.join("settings.json");
+        crate::files::write_atomic(&file, r#"{"a":1}"#).unwrap();
+        let mut second = Foreign::<Value>::open(&file).unwrap();
+        // the first holds the file while it changes it
+        let first = crate::files::hold(&file).unwrap();
+        second.value = json!({"a": 2});
+        let writing = std::thread::spawn(move || second.write());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!writing.is_finished(), "the second waits while the first holds the file");
+        crate::files::write_atomic(&file, r#"{"a":1,"first":true}"#).unwrap();
+        drop(first);
+        assert!(writing.join().unwrap().is_err());
+        assert_eq!(crate::files::read_text(&file).unwrap().as_deref(), Some(r#"{"a":1,"first":true}"#));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
