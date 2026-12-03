@@ -81,8 +81,9 @@ with Suite("relay-e2e") as s:
         return json.loads(lines[-1]).get("sent") if lines else None
 
     def outbox():
-        """What the phone still holds of what he typed: [(words, stage)] (crates/airband-radio/src/store.rs)."""
-        path = os.path.join(phone_home, ".airband", "radio", "radio.json")
+        """What the phone still holds of what was typed: [(words, stage)], from `outbox.json`
+        (crates/airband-radio/src/store/on_disk.rs `Outbox`)."""
+        path = os.path.join(phone_home, ".airband", "radio", "outbox.json")
         if not os.path.exists(path):
             return []
         with open(path) as f:

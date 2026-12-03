@@ -44,9 +44,10 @@ def path(route, **parts):
     return p.replace("{id}", urllib.parse.quote(parts["id"], safe="")) if "id" in parts else p
 
 
-def agent_path(route):
-    """An agent route's path (its name as core's `agent::at` module has it: `Events`, `Permission`, ...)."""
-    return FACTS["agent"]["routes"][route]["path"]
+def agent_path(route, **parts):
+    """An agent route's path (its name as core's `agent::at` module has it: `Events`, `Permission`, ...), with `{id}` filled."""
+    p = FACTS["agent"]["routes"][route]["path"]
+    return p.replace("{id}", urllib.parse.quote(parts["id"], safe="")) if "id" in parts else p
 
 
 def relay_path(route, channel, **parts):

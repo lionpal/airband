@@ -43,7 +43,7 @@ def permission(e):
         s.check("a question an agent asks through its harness is shown as that question, with its own answers", card and card["text"] == "Which disk should I clear to make room?" and card["options"] == ["The NAS", "The internal disk"], card)
         if card and asked:
             told = e.said("The NAS", re=card["id"])
-            answer = e.own("GET", f"{wire.path('PermissionAnswer', id=asked['id'])}?wait=5")[1] or {}
+            answer = e.own("GET", f"{wire.agent_path('PermissionAnswer', id=asked['id'])}?wait=5")[1] or {}
             s.check("and his answer goes back to it as the answer", effect(told) == "answered" and answer.get("message") == "The NAS", (told, answer))
         t, out, card = asking("run `rm -rf build`")
         s.must("the third request reaches him as a card", card)
