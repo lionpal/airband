@@ -522,9 +522,9 @@ impl Radio {
         let out = Outgoing::new(random_hex(12), text, Some(re), None, None, Vec::new(), Vec::new()).with_act(act.as_ref());
         let u = out.utterance();
         let mut failed = LinkError::Unreachable(Way::Relay);
-        for attempt in 0..3 {
+        for attempt in 0..crate::retry::NOW_TRIES {
             if attempt > 0 {
-                thread::sleep(Duration::from_secs(2));
+                thread::sleep(crate::retry::NOW_APART);
             }
             match self.link.utterance_once(&u).0 {
                 // Left with the relay for a computer that is away, or behind earlier words of his: it will get

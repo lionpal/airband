@@ -64,7 +64,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
             Ok(_) => tell_taken(&shared, &radio, &station, &mut told_taken),
             // Not reached: asked again at once after one failure, then every few seconds. A timer standing in
             // for a fact: the phone is not told when its network or the computer comes back.
-            Err(_) => thread::sleep(Duration::from_millis(if round.fails <= 1 { 300 } else { 2500 })),
+            Err(_) => thread::sleep(if round.fails <= 1 { crate::retry::FOLLOW_FIRST } else { crate::retry::FOLLOW_AGAIN }),
         }
     }
 }

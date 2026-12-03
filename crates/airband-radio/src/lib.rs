@@ -56,6 +56,7 @@ mod catalog;
 mod models;
 mod mouth;
 mod outbox;
+mod retry;
 mod services;
 mod senses;
 mod session;

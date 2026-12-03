@@ -644,32 +644,27 @@ impl Link {
         got
     }
     fn keep_trying(&self, u: &Utterance) -> Result<Sent, LinkError> {
-        /// How long his answer is waited for before the microphone is given back to him.
-        const WAIT: Duration = Duration::from_secs(90);
-        /// The longest the tower goes unasked meanwhile, for a radio that is not following the feed. It is
-        /// asked sooner at first: most answers take a second or two.
-        const ASK_AGAIN: Duration = Duration::from_secs(5);
+        use crate::retry::{CALL_ASK, CALL_UNANSWERED, CALL_WAIT, NOW_APART, NOW_TRIES};
         let began = std::time::Instant::now();
-        let (mut failures, mut taken, mut ask_in) = (0, false, Duration::from_secs(1));
-        while began.elapsed() < WAIT {
+        let (mut tries, mut taken, mut ask) = (1, false, CALL_ASK);
+        while began.elapsed() < CALL_WAIT {
             match self.say_or_leave(u, &mut Vec::new()) {
                 Ok(Sent::Answered(reply)) => return Ok(Sent::Answered(reply)),
                 Ok(left @ Sent::Left { .. }) => return Ok(left),
                 Ok(Sent::Taken) => {
                     taken = true;
-                    if let Some(reply) = self.await_answer(&u.id, ask_in) {
+                    if let Some(reply) = self.await_answer(&u.id, ask.failed()) {
                         return Ok(Sent::Answered(reply));
                     }
-                    ask_in = (ask_in * 2).min(ASK_AGAIN);
                 }
                 // a refusal for good ends it, whether or not the tower had it: asking again gets the same no
                 Err(e) if e.retry() == Retry::Never => return Err(e),
                 // once the tower has it, a request that fails is only a question that went unanswered
-                Err(_) if taken => thread::sleep(ASK_AGAIN),
-                Err(e) if failures == 2 => return Err(e),
+                Err(_) if taken => thread::sleep(CALL_UNANSWERED),
+                Err(e) if tries == NOW_TRIES => return Err(e),
                 Err(_) => {
-                    failures += 1;
-                    thread::sleep(Duration::from_secs(2));
+                    tries += 1;
+                    thread::sleep(NOW_APART);
                 }
             }
         }

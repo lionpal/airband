@@ -1,11 +1,7 @@
 //! Getting his typed messages to the tower over a connection that may be slow, dropping or absent.
 use super::*;
 
-/// How often the tower is asked again about something it has taken and not yet told the outcome of. The
-/// outcome usually comes by the feed first; this is for when it does not (the tower restarted, the feed is behind).
-const ASK_AGAIN: Duration = Duration::from_secs(15);
-/// How often the same is asked about something left with the relay.
-const ASK_AFTER_LEFT: Duration = Duration::from_secs(60);
+use crate::retry::{ASK_AFTER_LEFT, ASK_AGAIN};
 
 /// Sends his typed messages in order, for as long as it takes. A slow or dropping connection (a plane, a
 /// tunnel) only delays them; each carries an id, so one that got through but whose answer was lost is not
@@ -19,7 +15,7 @@ const ASK_AFTER_LEFT: Duration = Duration::from_secs(60);
 /// What he said aloud goes under the id of its recording: when his computer takes it, the recording is deleted
 /// ([`crate::takes::Takes::taken`]), and not before.
 pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<Store>, host: Arc<dyn RadioHost>, stop: Arc<AtomicBool>, wake: Arc<Wake>, senses: Arc<Senses>) {
-    let mut wait = 1;
+    let mut backoff = crate::retry::OUTBOX;
     // when each message the tower has, or the relay keeps, is next asked after
     let mut ask_at: std::collections::HashMap<String, std::time::Instant> = Default::default();
     while !stop.load(Ordering::SeqCst) {
@@ -84,7 +80,7 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
         }
         match got {
             Ok(Sent::Answered(reply)) => {
-                wait = 1;
+                backoff.worked();
                 session.asked(&reply);
                 settle(&store, &*host, &senses.takes, &next.id, airband_core::radio::Outcome::Answered { reply });
                 // handed over, and a tool it went to has yet to say: asked after again, in case what it says
@@ -94,7 +90,7 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
                 }
             }
             Ok(Sent::Taken) => {
-                wait = 1;
+                backoff.worked();
                 // his computer has it: the recording it was heard from has done its job
                 senses.takes.taken(&next.id);
                 // one handed over stays so while it is asked after
@@ -104,7 +100,7 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
                 ask_at.insert(next.id.clone(), now + ASK_AGAIN);
             }
             Ok(Sent::Left { away }) => {
-                wait = 1;
+                backoff.worked();
                 if !matches!(next.stage, Stage::Left | Stage::Handed) {
                     // said once, when it is first left: it will get there, and it has not yet
                     host.outbox(staged(Stage::Left), away.then(|| AWAY.to_string()));
@@ -123,17 +119,16 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
                 host.outbox(waiting, None);
                 match after_failure(e.retry(), next.stage) {
                     AfterFailure::GiveUp => {
-                        wait = 1;
+                        backoff.worked();
                         gave_up(NotDelivered::Refused { why: e.said() });
                     }
                     AfterFailure::AskAfter(then) => {
                         ask_at.insert(next.id.clone(), now + then);
                     }
                     AfterFailure::Soon => {
-                        wake.wait_since(turn, Duration::from_secs(wait));
-                        wait = (wait * 2).min(20);
+                        wake.wait_since(turn, backoff.failed());
                     }
-                    AfterFailure::Later => wake.wait_since(turn, Duration::from_secs(60)),
+                    AfterFailure::Later => wake.wait_since(turn, crate::retry::OUTBOX_LATER),
                 }
             }
         }

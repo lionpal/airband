@@ -141,7 +141,7 @@ pub(crate) struct Polling {
 pub(crate) fn poll(with: Polling) {
     let Polling { jobs, link, host, stop, busy, calling, wake, senses } = with;
     let mut online = false;
-    let mut wait = 1;
+    let mut backoff = crate::retry::POLL;
     let mut joined = true;
     // the last transmission this radio got: a tower that gave it another since, in an answer that never
     // arrived, gives that one again
@@ -172,7 +172,7 @@ pub(crate) fn poll(with: Polling) {
                     host.status(RadioStatus::Idle);
                 }
                 online = true;
-                wait = 1;
+                backoff.worked();
                 if let Some(t) = next {
                     have = t.id.clone();
                     if jobs.send(Job::Transmission(t)).is_err() {
@@ -181,12 +181,11 @@ pub(crate) fn poll(with: Polling) {
                 }
             }
             Err(_) => {
-                if online || wait == 1 {
+                if online || backoff.fresh() {
                     host.status(RadioStatus::Offline);
                 }
                 online = false;
-                thread::sleep(Duration::from_secs(wait));
-                wait = (wait * 2).min(15);
+                thread::sleep(backoff.failed());
             }
         }
     }
@@ -336,13 +335,20 @@ pub(crate) enum Went {
 /// Send what he said, under the id of its take (`take`), and keep its recording until his computer has it.
 pub(crate) fn send_said(line: &CallLine, host: &dyn RadioHost, takes: &crate::takes::Takes, text: &str, take: Option<String>, re: Option<String>, scope: Option<String>) -> Went {
     let out = Outgoing { spoken: true, ..line.session.outgoing(take.clone().unwrap_or_else(|| random_hex(12)), text, re, scope, None) };
+    let got = line.session.send(line.link, &out);
+    went(line, host, takes, out, take, got)
+}
+
+/// What came of sending it, kept: anything of his that is not settled is in the outbox, which follows it from
+/// there as it follows anything he typed.
+fn went(line: &CallLine, host: &dyn RadioHost, takes: &crate::takes::Takes, out: Outgoing, take: Option<String>, got: Result<Sent, LinkError>) -> Went {
     let to_outbox = |out: Outgoing| {
         if let Some(take) = &take {
             takes.sent(take);
         }
         enqueue(line.store, line.wake, host, out);
     };
-    match line.session.send(line.link, &out) {
+    match got {
         Ok(Sent::Answered(reply)) => {
             take.iter().for_each(|t| takes.taken(t));
             // the agents did not get it, or it is for one another computer has: it is kept in the chat as not
@@ -350,8 +356,11 @@ pub(crate) fn send_said(line: &CallLine, host: &dyn RadioHost, takes: &crate::ta
             crate::outbox::keep_answered(line.store, host, takes, out, &reply);
             Went::Answered(reply)
         }
+        // His computer has it and has not said what came of it yet: the outbox asks after it from here, under
+        // the same id, so what comes of it later (the agents did not get it) is kept with it in the chat
         Ok(Sent::Taken) => {
             take.iter().for_each(|t| takes.taken(t));
+            enqueue(line.store, line.wake, host, Outgoing { stage: Stage::Taken, taken_at: Some(now_ms()), ..out });
             Went::Quiet
         }
         // the relay keeps it for his computer: the outbox follows it from here
@@ -435,6 +444,28 @@ mod tests {
         let went = send_said(&line, &Quiet, &takes, "ship it", Some(take), None, None);
         assert!(matches!(&went, Went::Answered(r) if r.say == "Sent to shop two."), "{went:?}");
         assert!(takes.all().is_empty() && store.saved.lock().unwrap().outbox.is_empty());
+    }
+
+    #[test]
+    fn what_his_computer_took_on_a_call_and_has_not_settled_is_followed_by_the_outbox_and_kept_if_the_agents_missed_it() {
+        // after "taken" on a call the message was in no outbox: when his computer later said the agents did
+        // not get it, nothing kept it as not delivered
+        use airband_core::radio::{Missed, NotReachable, Outcome, Undelivered};
+        let (link, session, store, wake) = line_to(Tower(Err(LinkError::Unreachable(Way::Paired))));
+        let line = CallLine { link: &link, session: &session, store: &store, wake: &wake };
+        let takes = crate::takes::Takes::default();
+        let take = heard(&takes);
+        let out = Outgoing { spoken: true, ..session.outgoing(take.clone(), "ship it", None, None, None) };
+        assert!(matches!(went(&line, &Quiet, &takes, out, Some(take.clone()), Ok(Sent::Taken)), Went::Quiet));
+        // his computer has it: its recording has done its job, and the outbox asks after it under the same id
+        assert!(takes.all().is_empty());
+        let outbox = store.saved.lock().unwrap().outbox.clone();
+        assert_eq!(outbox.iter().map(|o| (o.id.as_str(), o.stage, o.taken_at.is_some())).collect::<Vec<_>>(), [(take.as_str(), Stage::Taken, true)]);
+        // what came of it, later: the agent did not get it. It stays in the chat as not delivered
+        let missed = Reply { undelivered: Some(Box::new(Undelivered::Missed { missed: vec![Missed { agent: "a1".into(), why: NotReachable::NoWayIn }] })), ..Reply::default() };
+        crate::outbox::settle(&store, &Quiet, &takes, &take, Outcome::Answered { reply: missed });
+        let kept = store.saved.lock().unwrap().outbox.clone();
+        assert!(matches!(kept.as_slice(), [o] if o.id == take && matches!(o.undelivered, Some(NotDelivered::Agents { .. }))), "{kept:?}");
     }
 
     /// A tower that answers each utterance in turn with the next of these, and keeps what it was sent.
