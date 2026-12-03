@@ -71,8 +71,9 @@ pub struct HostDevice {
     /// The operating system, as a model's row names it under `min_os` ("ios"), and its major version.
     pub os: String,
     pub os_version: u32,
-    /// The build of that system ("23A341"): what a model got ready for this device was got ready for. Work an
-    /// engine keeps for a model (Core ML's compiled models) can be dropped when the system is updated.
+    /// What a model got ready for this device was got ready for: the build of that system ("23A341"), and on
+    /// the phone the app's own build too. Work an engine keeps for a model (Core ML's compiled models) can be
+    /// dropped when either is updated, and is then done again.
     pub os_build: String,
     /// How many team colours the host draws with: the phone hands out places in that list, and no more.
     pub team_colours: u8,

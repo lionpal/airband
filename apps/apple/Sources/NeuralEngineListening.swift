@@ -7,8 +7,13 @@ final class NeuralEngineListening: @unchecked Sendable {
     /// The engine's name, as a model's row in the catalogue gives it (`engine`). The row and this name are one contract.
     static let name = "phonon-coreml"
 
-    /// The build of the system this runs on ("23A341"): Core ML's compiled models are kept for one build, and
-    /// an update can drop them.
+    /// What a model got ready on this phone was got ready for: the build of the system ("23A341") and this
+    /// app's own build. Core ML's compiled models are kept for one build of the system, and an update of the
+    /// system or of the app can drop them: then the first use compiled them again, minutes with his words
+    /// waiting behind it and nothing shown, where getting it ready again shows its progress.
+    static let preparedFor: String = systemBuild + " app " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
+
+    /// The build of the system this runs on ("23A341").
     static let systemBuild: String = {
         var size = 0
         sysctlbyname("kern.osversion", nil, &size, nil, 0)
