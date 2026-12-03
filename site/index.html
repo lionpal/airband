@@ -134,7 +134,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 /* The newest line sits on a fixed line above the talk buttons and the older ones go up and out of sight. The list
    is pinned by its foot rather than pushed down by the box, so every browser cuts it at the top. */
 .feed { flex: 1; min-height: 0; position: relative; overflow: hidden; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
-.feed .list { position: absolute; left: 0; right: 0; bottom: 172px; display: flex; flex-direction: column; }
+.feed .list { position: absolute; left: 0; right: 0; bottom: 151px; display: flex; flex-direction: column; }
 .it { flex: none; max-height: 340px; margin-top: 10px; overflow: hidden; transition: max-height 0.5s ease, margin 0.5s ease, opacity 0.35s, transform 0.35s; }
 .it.in { max-height: 0; margin-top: 0; opacity: 0; transform: translateY(10px); }
 .r { padding: 0 6px; }
@@ -194,7 +194,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .speaker .eq { display: inline-flex; height: 14px; }
 .speaker .eq i { width: 3px; }
 .speaker.report .eq i { background: var(--quiet); }
-.heard { position: absolute; left: 13px; right: 13px; bottom: 100px; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; font-size: 13px; font-weight: 500; text-align: center; padding: 0 10px; }
+.heard { position: absolute; left: 13px; right: 13px; bottom: 99px; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; font-size: 13px; font-weight: 500; text-align: center; padding: 0 10px; }
 .heard q { quotes: "“" "”"; color: var(--ink); padding: 4px 10px; border-radius: 12px; background: rgba(20, 22, 23, 0.86); }
 .heard small { font-size: 11px; font-weight: 600; color: var(--quiet); opacity: 0; transition: opacity 0.3s; }
 .heard small.on { opacity: 1; }
@@ -372,11 +372,12 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .doing::before { content: ""; position: absolute; bottom: -4.5px; left: var(--tail, 6px); width: 7px; height: 7px; background: #1E2122; border-right: 1px solid #2E3133; border-bottom: 1px solid #2E3133; transform: rotate(45deg); }
 .doing::after { content: ""; display: inline-block; width: 1px; height: 9px; margin-left: 1.5px; vertical-align: -1px; background: var(--signal); animation: doingcaret 0.7s steps(1) infinite; }
 @keyframes doingcaret { 50% { opacity: 0; } }
-.picking .doing, .phone:has(.look.open) .doing, .phone:has(.quick.open) .doing, .phone:has(.heard q) .doing { opacity: 0; }
+.picking .doing, .phone:has(.look.open) .doing, .phone:has(.quick.open) .doing, .phone:has(.heard q) .doing, .phone:has(.heard .speaker) .doing { opacity: 0; }
 /* who is at work, at the foot of the chat, where a chat shows who is typing: their badges, a word, and three
-   dots going. Room for the bubble is kept over the badges, so nothing moves as it comes and goes. */
-.working { position: absolute; left: 19px; right: 13px; bottom: 128px; z-index: 2; display: flex; align-items: center; gap: 8px; height: 19px; transition: opacity 0.25s; }
-.working.none, .picking .working, .phone:has(.look.open) .working, .phone:has(.heard q) .working { opacity: 0; }
+   dots going, just over the talk buttons. Room for the bubble is kept over the badges, so nothing moves as it
+   comes and goes. While someone is speaking, their name takes this line. */
+.working { position: absolute; left: 19px; right: 13px; bottom: 99px; z-index: 2; display: flex; align-items: center; gap: 8px; height: 19px; transition: opacity 0.25s; }
+.working.none, .picking .working, .phone:has(.look.open) .working, .phone:has(.heard q) .working, .phone:has(.heard .speaker) .working { opacity: 0; }
 .working .tiles { display: flex; }
 .working .tiles .bd { width: 17px; height: 17px; margin: 0 0 0 -4.5px; border-radius: 5.5px; font-size: 8px; vertical-align: 0; box-shadow: 0 0 0 2px var(--ground); }
 .working .tiles .bd:first-child { margin-left: 0; }
