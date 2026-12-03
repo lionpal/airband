@@ -34,10 +34,11 @@ pub(crate) fn overlay_addrs() -> Vec<std::net::Ipv4Addr> {
 }
 
 /// Where a phone may reach this computer straight, in the one order every list of them is in: its private
-/// network's addresses first, then (with `lan`) its own network's. With each, whether only a paired radio's
-/// sealed requests are served there: on its own network, anyone on it could knock.
-pub(crate) fn direct_addrs(lan: bool) -> Vec<(std::net::Ipv4Addr, bool)> {
-    overlay_addrs().into_iter().map(|a| (a, false)).chain(lan_addrs().into_iter().filter(|_| lan).map(|a| (a, true))).collect()
+/// network's addresses first, then (with `lan`) its own network's. Each serves only a paired radio's sealed
+/// requests: anyone on either network could knock.
+pub(crate) fn direct_addrs(lan: bool) -> Vec<std::net::Ipv4Addr> {
+    let own = if lan { lan_addrs() } else { Vec::new() };
+    overlay_addrs().into_iter().chain(own).collect()
 }
 
 /// The address a phone is given for one of them.
@@ -97,9 +98,10 @@ mod tests {
     #[test]
     fn the_direct_addresses_are_the_private_networks_first_and_the_own_network_only_when_allowed() {
         let all = super::direct_addrs(true);
-        let first_own = all.iter().position(|(_, own)| *own).unwrap_or(all.len());
-        assert!(all[first_own..].iter().all(|(_, own)| *own), "the private network's come first");
-        assert!(super::direct_addrs(false).iter().all(|(_, own)| !own), "none of its own network's without lan");
+        let private = super::overlay_addrs();
+        assert_eq!(all[..private.len()], private[..], "the private network's come first");
+        assert!(all[private.len()..].iter().all(|a| a.is_private()), "then its own network's");
+        assert_eq!(super::direct_addrs(false), private, "none of its own network's without lan");
         assert_eq!(super::direct_url(std::net::Ipv4Addr::new(100, 64, 0, 1), 7800), "http://100.64.0.1:7800");
     }
 

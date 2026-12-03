@@ -12,9 +12,10 @@ message's `kind` and `note`, and a command's `kind`, `source` and `runs` (`at-co
 whole numbers that fit in 32 bits (change counts and positions in 64). Ids are strings, each of one kind
 (`airband_core::ids`): an agent's, a message's, an utterance's, a team's, a question's.
 
-Two tokens open the tower's port, which listens on 127.0.0.1 and the computer's Tailscale addresses. Its own
-(`token` in `~/.airband/config.json`) opens everything. A radio's (`radio_token`), which is what a direct
-pairing link carries, opens `/v1/radio/` only.
+Two tokens open the tower's port on 127.0.0.1, and only there: on the computer's Tailscale and local network
+addresses the tower serves the sealed route alone (see The sealed route). Its own (`token` in
+`~/.airband/config.json`) opens everything. A radio's (`radio_token`), which is what a direct pairing link
+carries, opens `/v1/radio/` only.
 
 ## Compatibility
 
@@ -449,8 +450,9 @@ answered as such. The answer is
 
 `POST /v1/sealed/<channel>` on the tower takes the same sealed request and answers with the sealed answer:
 404 for a channel it does not serve, 400 for a request the pairing's key does not open or that it has answered
-before. The tower serves it on every address it listens on. On its local network addresses (private IPv4
-ranges, when `airband lan` is on) it serves nothing else.
+before. The tower serves it on every address it listens on. On its Tailscale addresses (100.64.0.0/10) and
+its local network addresses (private IPv4 ranges, when `airband lan` is on) it serves nothing else: any other
+request there, one with a token included, is refused `not_allowed` (403).
 
 A radio paired through a relay tries the addresses in the feed's `direct` first and uses the relay when none
 answers. Something he said goes by the relay first, so it keeps its place behind anything the relay holds, and

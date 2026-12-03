@@ -42,6 +42,11 @@ impl IntoResponse for No {
     }
 }
 
+/// A refusal, sent as one.
+pub(super) fn refused(refusal: Refusal) -> Response {
+    No(refusal).into_response()
+}
+
 /// Why it could not be done, in words for him.
 pub(super) fn no(why: impl std::fmt::Display) -> No {
     No(Refusal::told(why.to_string()))

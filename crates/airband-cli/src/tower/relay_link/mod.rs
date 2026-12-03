@@ -17,7 +17,7 @@ mod said;
 mod sealed;
 pub(super) use links::Links;
 pub(crate) use said::{RelaySaid, close_channel};
-pub(crate) use sealed::sealed_router;
+pub(crate) use sealed::{at_this_computer, on_a_network};
 
 use super::App;
 use crate::config::PairedRadio;

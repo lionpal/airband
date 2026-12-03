@@ -282,15 +282,14 @@ fn drain_spool(app: &Arc<App>, runtime: &tokio::runtime::Handle) {
 }
 
 /// Serve this computer's own address, then every private-network address, and the local network's when that is
-/// allowed (`airband lan`), as they come up or change. Every address also takes sealed requests from a paired
-/// radio that can reach it without the relay; on the local network only sealed requests are served: nothing there
-/// is trusted with a token.
+/// allowed (`airband lan`), as they come up or change. This computer's own address serves every route, each opened
+/// by a token, and the sealed one; an address on a network, private or local, serves only a paired radio's sealed
+/// requests: nothing there is trusted with a token (`relay_link::on_a_network`).
 async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
     let local = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e} (is airband already running?)"))?;
     log(format!("listening on 127.0.0.1:{port}"));
-    let router = router.merge(relay_link::sealed_router(app.clone()));
     {
-        let router = router.clone();
+        let router = relay_link::at_this_computer(app.clone(), router);
         app.tasks.run("listening on this computer", async move { drop(axum::serve(local, router).await) });
     }
     // read once: `airband lan` says a restart is needed, and the feed tells radios only what is bound here
@@ -303,16 +302,16 @@ async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
     }
     let mut bound = HashSet::new();
     loop {
-        for (addr, sealed_only) in config::direct_addrs(lan) {
+        for addr in config::direct_addrs(lan) {
             if bound.contains(&addr) {
                 continue;
             }
             match tokio::net::TcpListener::bind((addr, port)).await {
                 Ok(l) => {
-                    log(format!("listening on {addr}:{port}{}", if sealed_only { ", for a paired radio on this network" } else { "" }));
+                    log(format!("listening on {addr}:{port}, for a paired radio"));
                     bound.insert(addr);
                     crate::lock::held(&app.listening).push(addr);
-                    let router = if sealed_only { relay_link::sealed_router(app.clone()) } else { router.clone() };
+                    let router = relay_link::on_a_network(app.clone());
                     app.tasks.run("listening on an address", async move { drop(axum::serve(l, router).await) });
                 }
                 Err(e) => log(format!("cannot listen on {addr}:{port}: {e}")),

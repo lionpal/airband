@@ -267,10 +267,18 @@ serves a provider's voice and its listening.
 ## Reaching the tower
 
 A phone paired through a relay sends every request sealed with the pairing's key. The tower's feed lists the
-addresses it can be reached at on the local network (`direct`), and the radio posts the same sealed request
-straight to `/v1/sealed/<channel>` there (`link.rs` `straight`, `relay_link.rs` `sealed_router`). When no
-address answers it uses the relay. On local network addresses the tower serves only that one route.
-`airband lan off` turns it off.
+addresses it can be reached at without the relay (`direct`): its private network's (Tailscale, 100.64.0.0/10)
+and, with `airband lan`, its local network's. The radio posts the same sealed request straight to
+`/v1/sealed/<channel>` there (`link.rs` `straight`, `relay_link/sealed.rs`). When no address answers it uses the
+relay. `airband lan off` takes the local network's addresses away.
+
+What each address serves:
+
+| Address | Serves |
+|---|---|
+| 127.0.0.1 | Every route, each opened by a token (the tower's own, or a radio's for `/v1/radio/`), and the sealed route |
+| Private network (100.64.0.0/10) | The sealed route alone. Anything else, a request with a token included, is refused `not_allowed` |
+| Local network (with `airband lan`) | The same as the private network |
 
 ## Several computers
 

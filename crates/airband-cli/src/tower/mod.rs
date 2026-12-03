@@ -6,10 +6,11 @@
 //! Him → agents: the radio posts what he said as text. A leading callsign picks the agent; otherwise it goes
 //! to whoever spoke last. The tower delivers it the way that agent said it can be reached.
 //!
-//! Radios reach it through a relay (relay_link.rs), sealed end to end, or directly: it listens on 127.0.0.1
-//! and this machine's address on a private network laid over the internet, if it has one
-//! (`config::overlay_addrs`), where every request needs the token; and with `airband lan` on its local network
-//! addresses, which take only sealed requests (`relay_link::sealed_router`), so the pairing key is what opens them.
+//! Radios reach it through a relay (relay_link.rs), sealed end to end, or directly. It listens on 127.0.0.1,
+//! where every route is served and each needs a token; on this machine's address on a private network laid over
+//! the internet, if it has one (`config::overlay_addrs`); and with `airband lan` on its local network addresses.
+//! Those network addresses take only sealed requests (`relay_link::on_a_network`), so the pairing key is what
+//! opens them, and a token opens nothing there.
 //!
 //! Where things are:
 //! - this file: the pieces every module shares; `serve` starts the tower up and runs its background loops

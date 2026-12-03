@@ -311,3 +311,48 @@ fn the_relays_statuses_are_read_in_one_place() {
     assert_eq!(RelaySaid::of(426), RelaySaid::OtherVersion);
     assert_eq!(RelaySaid::of(418), RelaySaid::Other(418));
 }
+
+/// What each address serves. This computer's own serves every route opened by a token, and the sealed one; an
+/// address on a network, his private network's (Tailscale) as his local network's, serves only a paired radio's
+/// sealed requests, and refuses one with a token, the tower's own included, as not allowed there.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_on_a_network_serves_only_sealed_requests_and_this_computers_own_every_route() {
+    use airband_core::radio::wire::{Endpoint, Method, Refusal};
+    use crate::tower::now_ms;
+    use tower::ServiceExt;
+    let app = crate::tower::http::tests::app("what-each-address-serves");
+    let phone = crate::config::PairedRadio { name: "phone".into(), secret: "33".repeat(32).into() };
+    app.settings.change(|c| c.pairings.push(phone.clone())).unwrap();
+    let serve = Serve::new(&app, None, &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
+    app.served.insert(serve.keys.channel.clone(), serve.clone());
+    let with_token = |path: &str, token: &str| {
+        let req = axum::http::Request::builder().method("POST").uri(path).header("authorization", format!("Bearer {token}")).header(airband_core::radio::RADIO_HEADER, "phone").header(airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA).header("content-type", "application/json");
+        req.body(axum::body::Body::from("{}")).unwrap()
+    };
+    let sealed = |id: &str| {
+        let call = airband_core::relay::Call { t: now_ms(), id: id.into(), method: Method::Post, path: "/v1/radio/ready".into(), body: serde_json::json!({}), schema: airband_core::radio::SCHEMA.into(), presence: Default::default() };
+        let path = serve.keys.straight("");
+        axum::http::Request::builder().method("POST").uri(path).body(axum::body::Body::from(serve.keys.seal_call(&call))).unwrap()
+    };
+    let body = |res: axum::response::Response| async { axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap() };
+    let answered = |bytes: &[u8], id: &str| serve.keys.open_answer(bytes, id).map(|a| a.status);
+
+    // on a network: a token opens nothing, whichever route it names, and the refusal says why
+    for (path, token) in [("/v1/radio/ready", "radio"), ("/v1/radio/ready", "own"), (airband_core::agent::at::Events::PATH, "own"), (crate::tower::STATUS_PATH, "own")] {
+        let res = on_a_network(app.clone()).oneshot(with_token(path, token)).await.unwrap();
+        assert_eq!(res.status().as_u16(), 403, "{path}");
+        let refusal: Refusal = serde_json::from_slice(&body(res).await).unwrap();
+        assert_eq!(refusal, Refusal::NotAllowed, "{path}");
+    }
+    // and a paired radio's sealed request is served
+    let res = on_a_network(app.clone()).oneshot(sealed("on-a-network")).await.unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    assert_eq!(answered(&body(res).await, "on-a-network"), Some(200));
+
+    // this computer's own address: the token routes as before, and the sealed one
+    let here = || at_this_computer(app.clone(), crate::tower::http::router(app.clone()));
+    let res = here().oneshot(with_token("/v1/radio/ready", "radio")).await.unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let res = here().oneshot(sealed("on-this-computer")).await.unwrap();
+    assert_eq!(answered(&body(res).await, "on-this-computer"), Some(200));
+}
