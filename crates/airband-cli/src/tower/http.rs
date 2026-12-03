@@ -353,6 +353,24 @@ pub(super) mod tests {
         }
     }
 
+    /// A button with no words is something he said: the route hands it on, and the router acts on it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_button_sent_with_no_words_is_acted_on() {
+        let app = app("act-wordless");
+        let mut req = as_radio(wire::Method::Post, "/v1/radio/utterance");
+        let act = airband_core::radio::Act::Control { control: airband_core::routing::Control::Hold };
+        *req.body_mut() = axum::body::Body::from(serde_json::to_string(&airband_core::radio::Utterance { id: "u1".into(), act: Some(act), ..Default::default() }).unwrap());
+        assert_eq!(router(app.clone()).oneshot(req).await.unwrap().status(), StatusCode::OK);
+        let held = || app.change().call("phone").held;
+        for _ in 0..100 {
+            if held() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the hold was not acted on");
+    }
+
     #[tokio::test]
     async fn a_refusal_is_a_4xx_carrying_the_refusal_and_never_an_error_in_a_200() {
         let app = app("refusals");

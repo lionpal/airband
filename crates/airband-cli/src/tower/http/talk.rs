@@ -163,15 +163,8 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
     let queued = line.send(Box::pin(async move {
         let app = app_;
         let began = Instant::now();
-        // files with no words are still something sent
-        let text = match (u.text.trim(), u.attachments.is_empty()) {
-            ("", true) => None,
-            (said, _) => Some(said),
-        };
-        let reply = match text {
-            Some(text) => on_utterance(&app, &radio, text, &u).await,
-            None => Reply::default(),
-        };
+        // what "nothing said" means (no words, no files, no button, nobody picked) is the router's to say
+        let reply = on_utterance(&app, &radio, u.text.trim(), &u).await;
         // one line for everything he says: its id (the same on the phone and at the relay), how it came, what
         // became of it and how long that took
         let took = began.elapsed();

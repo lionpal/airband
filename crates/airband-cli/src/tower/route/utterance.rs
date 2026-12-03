@@ -37,6 +37,11 @@ struct Addressed {
 /// the message already reached its agent. `said.label` is the button's words when this is a quick message: the
 /// chat shows those, and the agent gets `text`.
 pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance) -> Reply {
+    // nothing said: no words, no files, no button, nobody picked. A button or a pick with no words is something
+    // said, and goes on
+    if text.trim().is_empty() && said.attachments.is_empty() && said.act.is_none() && said.to.is_empty() {
+        return Reply::default();
+    }
     if let Some(reply) = leave(app, radio, text, said).await {
         return reply;
     }
