@@ -51,6 +51,7 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
         tried: true,
         answered_at: None,
         answered_wall: None,
+        connected: std::time::SystemTime::now(),
         fails: 0,
         failing_since: None,
         reads: String::new(),
@@ -1093,6 +1094,7 @@ mod intents;
 mod kept_files;
 mod lifetimes;
 mod opening;
+mod reopen;
 mod scenarios;
 mod sending;
 

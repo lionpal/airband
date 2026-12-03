@@ -33,6 +33,10 @@ pub(crate) struct Saved {
     /// then, so its not knowing it later means the pairing was taken away ([`crate::link::LinkError::Forgotten`]).
     #[serde(default)]
     pub(crate) relay_knew: bool,
+    /// Where the computer last said it can be reached without the relay: tried from the first request after a
+    /// launch, alongside the relay, so a phone on its network is answered straight from the start.
+    #[serde(default)]
+    pub(crate) direct: Vec<String>,
 }
 
 impl crate::kept::Rejoin for Saved {
@@ -68,6 +72,9 @@ impl crate::kept::Rejoin for Saved {
             self.model = since.model;
         }
         self.relay_knew |= since.relay_knew;
+        if !since.direct.is_empty() {
+            self.direct = since.direct;
+        }
     }
 }
 
@@ -119,12 +126,13 @@ mod tests {
     fn what_he_said_while_the_file_could_not_be_read_still_goes_once_it_reads() {
         let said = |id: &str| Outgoing::new(id.into(), id.into(), None, None, None, Vec::new(), Vec::new());
         let line = |id: &str, seq: u64, text: &str| -> airband_core::radio::Message { serde_json::from_value(serde_json::json!({ "seq": seq, "id": id, "at": seq, "from": "a", "group": "g", "text": text })).unwrap() };
-        let mut found = Saved { outbox: vec![said("before")], history: vec![line("m1", 1, "old"), line("m2", 2, "kept")], after: 2, rev: 4, radio: "radio-kept".into(), computer: "studio".into(), model: String::new(), relay_knew: false };
-        let since = Saved { outbox: vec![said("meanwhile"), said("before")], history: vec![line("m1", 1, "new"), line("m3", 3, "since")], after: 3, rev: 6, radio: "radio-new".into(), computer: String::new(), model: String::new(), relay_knew: true };
+        let mut found = Saved { outbox: vec![said("before")], history: vec![line("m1", 1, "old"), line("m2", 2, "kept")], after: 2, rev: 4, radio: "radio-kept".into(), computer: "studio".into(), model: String::new(), relay_knew: false, direct: Vec::new() };
+        let since = Saved { outbox: vec![said("meanwhile"), said("before")], history: vec![line("m1", 1, "new"), line("m3", 3, "since")], after: 3, rev: 6, radio: "radio-new".into(), computer: String::new(), model: String::new(), relay_knew: true, direct: vec!["http://192.168.1.20:7777".into()] };
         found.rejoin(since);
         assert_eq!(found.outbox.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["before", "meanwhile"]);
         assert_eq!(found.history.iter().map(|m| (m.id.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("m1", "new"), ("m2", "kept"), ("m3", "since")]);
         assert_eq!((found.after, found.rev, found.radio.as_str(), found.computer.as_str(), found.relay_knew), (3, 6, "radio-kept", "studio", true));
+        assert_eq!(found.direct, ["http://192.168.1.20:7777"]);
         // with no feed had since, the place the file kept stands
         let mut found = Saved { after: 9, rev: 9, ..Saved::default() };
         found.rejoin(Saved::default());

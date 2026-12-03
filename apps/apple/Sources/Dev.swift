@@ -15,3 +15,12 @@ enum Dev {
     static func list(_ name: String) -> [String]? { nil }
     #endif
 }
+
+/// Development only: `-airband.devTimings YES` logs each step of opening the app, and the newest message each time
+/// a newer one is drawn, by id, for tools/e2e-reopen.py to time. Nothing he or an agent said is logged.
+enum Timings {
+    static let on = Dev.flag("devTimings")
+    static func mark(_ step: String) {
+        if on { NSLog("airband dev: timing \(step)") }
+    }
+}

@@ -76,6 +76,8 @@ fn coming_back_to_the_app_asks_afresh_only_a_computer_that_has_gone_quiet() {
     desk.set_links(vec![link(1), link(2)]);
     assert!(answered(&desk, &link(1)));
     let (talking, silent) = (radio_of(&desk, &link(1)), radio_of(&desk, &link(2)));
+    // he comes back to the app a while after these connections were made
+    made_a_while_ago(&desk);
     desk.wake();
     let (talking_now, silent_now) = (radio_of(&desk, &link(1)), radio_of(&desk, &link(2)));
     desk.stop();
@@ -91,6 +93,7 @@ fn a_computer_last_heard_before_the_phone_slept_is_asked_afresh_though_the_runni
     let before = radio_of(&desk, &link(1));
     // an hour in his pocket: the clock that only runs while the phone is awake still says a moment ago
     desk.shared.state.lock().unwrap().computers[0].answered_wall = Some(std::time::SystemTime::now() - Duration::from_secs(3600));
+    made_a_while_ago(&desk);
     desk.wake();
     let after = radio_of(&desk, &link(1));
     desk.stop();
@@ -263,4 +266,11 @@ fn a_computer_is_drawn_as_his_pick_else_its_shape_else_a_plain_computer_and_his_
     assert_eq!(pictures(&again), [ComputerPicture::Server, ComputerPicture::Laptop]);
     again.stop();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every computer's connection was made a while ago: not the one a launch has only just made.
+fn made_a_while_ago(desk: &Desk) {
+    for c in &mut desk.shared.state.lock().unwrap().computers {
+        c.connected = std::time::SystemTime::now() - Duration::from_secs(60);
+    }
 }

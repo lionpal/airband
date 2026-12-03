@@ -134,8 +134,15 @@ impl Radio {
 
     fn start_on(link: Link, host: Arc<dyn RadioHost>, senses: Arc<Senses>, kept: Kept) -> Arc<Self> {
         let Kept { session, store, trail: _ } = kept;
-        if store.saved.lock().unwrap().relay_knew {
-            link.relay_knew_before();
+        {
+            let saved = store.saved.lock().unwrap();
+            if saved.relay_knew {
+                link.relay_knew_before();
+            }
+            // where the computer said it can be reached straight: its first request tries there too
+            if !saved.direct.is_empty() && link.direct_addrs().is_empty() {
+                link.set_direct(saved.direct.clone());
+            }
         }
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -354,6 +361,7 @@ impl Radio {
         let reset = feed.seq < after || feed.rev < since;
         self.store.change(|s| {
             s.relay_knew = self.link.relay_knew(s.relay_knew);
+            s.direct = feed.direct.clone();
             if reset {
                 s.history.clear();
                 s.after = 0;

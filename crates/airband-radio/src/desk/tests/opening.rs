@@ -113,5 +113,5 @@ fn woken_behind_the_lock_screen_every_computer_is_asked_afresh_and_waited_for_on
     let began = std::time::Instant::now();
     let caught = desk.catch_up(1);
     desk.stop();
-    assert!(!caught && began.elapsed() < Duration::from_secs(4));
+    assert!(!caught && began.elapsed() < Duration::from_secs(4), "{caught} {:?}", began.elapsed());
 }

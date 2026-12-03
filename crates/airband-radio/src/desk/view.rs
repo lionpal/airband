@@ -157,6 +157,8 @@ impl Desk {
         let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| !m.fyi && here(m)).cloned().map(|m| ChatMessage { open: state.is_open(&m.id), ..m }).collect();
         let extra = feed.len().saturating_sub(FEED_SHOWN);
         feed.drain(..extra);
+        // what the notifications brought while the app was away, in their words until the chat has it
+        feed.extend(brought(&state, &all).into_iter().filter(|m| here(m)));
         // the message he opened from its notification, in the notification's words until the chat has it
         feed.extend(state.opening.as_ref().and_then(|o| stand_in(&state, &all, o)));
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);

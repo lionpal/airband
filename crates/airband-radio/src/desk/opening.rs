@@ -66,6 +66,22 @@ impl OpeningGone {
     }
 }
 
+impl From<&crate::Arrived> for Opening {
+    /// A notification that arrived while the app was away, as one he opened: in its words until the chat has it.
+    fn from(a: &crate::Arrived) -> Opening {
+        Opening { station: StationId::new(a.station.clone()), message: a.message.clone(), rev: a.rev, room: a.room.clone(), agent: a.agent.clone(), from: a.from.clone(), words: a.words.clone(), at: a.at }
+    }
+}
+
+/// The messages the notifications that arrived while the app was away brought, each in its notification's words,
+/// oldest first: those its computer's chat does not have yet and has not been followed past. Not the one he
+/// opened from its notification, which stands in for itself.
+pub(super) fn brought(state: &State, all: &[ChatMessage]) -> Vec<ChatMessage> {
+    let mut brought: Vec<ChatMessage> = state.arrived.iter().filter(|a| state.opening.as_ref().is_none_or(|o| o.message != a.message)).filter_map(|a| stand_in(state, all, &Opening::from(a))).collect();
+    brought.sort_by_key(|m| m.at);
+    brought
+}
+
 /// Is the chat still to reach the notification, with the message not in it yet?
 fn behind(state: &State, all: &[ChatMessage], o: &Opening) -> bool {
     let held = all.iter().any(|m| m.id == o.message && (m.station.is_empty() || m.station == o.station.as_str()));
@@ -163,6 +179,14 @@ impl Desk {
         if ask {
             self.reconnect_these(vec![station]);
         }
+        self.shared.host.changed();
+    }
+    /// What the notifications that arrived while the app was away said, as the notification extension kept it
+    /// ([`crate::SharedFolder::arrived`]). Each message is in the feed at once, in its notification's words, until
+    /// its computer's chat has it or has been followed past it: what needs him is on screen before any computer
+    /// is asked. Call it as the app opens and each time it comes forward.
+    pub fn arrived(&self, arrived: Vec<crate::Arrived>) {
+        self.shared.state.lock().unwrap().arrived = arrived;
         self.shared.host.changed();
     }
     /// Done with the message opened from a notification: it is no longer marked.

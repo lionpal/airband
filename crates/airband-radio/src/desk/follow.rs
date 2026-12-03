@@ -10,8 +10,6 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
     let reads_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut told_taken: Option<Vec<airband_core::routing::Callsign>> = None;
     loop {
-        // a computer that has not been told where this device can be woken is told as soon as it is reached
-        tell_owed(&shared, &radio, &station, epoch);
         // the tower is told whether the chat is in front of him: only then does having it count as seeing it
         radio.set_away(!shared.host.watching());
         // the first answer must come at once: it is what says the tower is there and who is on it
@@ -27,6 +25,11 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
             shared.senses.ears.expect(names);
         }
         shared.host.changed();
+        // a computer that has not been told where this device can be woken is told as soon as it is reached:
+        // after what was said while the app was away is on screen, never before
+        if got.is_ok() {
+            tell_owed(&shared, &radio, &station, epoch);
+        }
         if let Some(lost) = round.colours_lost {
             shared.host.note(lost);
         }
