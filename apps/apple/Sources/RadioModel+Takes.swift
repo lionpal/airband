@@ -8,7 +8,7 @@ extension RadioModel {
     /// lets one be written while the phone is locked (he talks on a call with the screen off): readable only
     /// while the phone is unlocked, which is when he plays or retries one. It is left out of backups, so his
     /// voice never leaves the phone that way.
-    static func protectTakes(dataDir: String) {
+    nonisolated static func protectTakes(dataDir: String) {
         var folder = URL(fileURLWithPath: takesFolder(dataDir: dataDir), isDirectory: true)
         let files = FileManager.default
         do {
@@ -31,11 +31,11 @@ extension RadioModel {
         }
         voice.stopClip()
         playingTake = id
-        ask("That recording could not be played.", { self.desk.takeSound(id: id) }) { data, wrong in
+        ask(Words.recordingUnplayable, { self.desk.takeSound(id: id) }) { data, wrong in
             guard self.playingTake == id else { return }
             guard let data = data ?? nil else {
                 self.playingTake = nil
-                self.problem = wrong ?? "That recording could not be played."
+                self.problem = wrong ?? Words.recordingUnplayable
                 return
             }
             switch self.voice.playClip(data, ended: { [weak self] in if self?.playingTake == id { self?.playingTake = nil } }) {
@@ -45,7 +45,7 @@ extension RadioModel {
                 self.problem = "Close the microphone to play your recording."
             case .unreadable:
                 self.playingTake = nil
-                self.problem = "That recording could not be played."
+                self.problem = Words.recordingUnplayable
             }
         }
     }

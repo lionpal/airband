@@ -82,6 +82,10 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         to.rest = airband_core::routing::KEEP_GOING.into();
         shown = None;
     }
+    // a button that hands the decision back: the agent is told so in the tower's words, whatever came with it
+    if let Some(words) = button_words(said.act.as_ref()) {
+        to.rest = words.into();
+    }
     if let Some(control) = control {
         log(format!("← radio: {} characters → the control {control:?}", text.chars().count()));
         return controlled(app, radio, control, &to).await;
@@ -116,6 +120,14 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     kept(app, radio, &to, &said.id, message_id, reached, shown, shown_files)
 }
 
+/// What an agent is told for a button that stands for words of the tower's own: nothing for any other.
+fn button_words(act: Option<&Act>) -> Option<&'static str> {
+    match act {
+        Some(Act::YourCall) => Some(airband_core::routing::YOUR_CALL),
+        _ => None,
+    }
+}
+
 /// An answer to a request for permission goes back to the harness that asked, not to the agent as a message. The
 /// buttons say yes or no outright. Anything else he says to a request for leave is read by a model, and only a
 /// plain yes allows it; if his words do not settle it, nothing is decided. `None` when this was not about leave.
@@ -131,8 +143,9 @@ async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::rad
             Some(Act::Verdict { allow }) => Some(allow),
             _ => None,
         },
-        // The model is given his words and nothing of the request, which the asking agent wrote.
-        permit::Leave::Waiting => match judge::consent(&app.settings, &app.cfg().name, text).await {
+        // The model is given his words and nothing of the request, which the asking agent wrote. Leave is his to
+        // give: handed back to the agent that asked for it, it is neither.
+        permit::Leave::Waiting => match if matches!(said.act, Some(Act::YourCall)) { None } else { judge::consent(&app.settings, &app.cfg().name, text).await } {
             Some(true) => Some(true),
             // his own words, which are not a yes: they refuse it and go back to the agent as the reason
             Some(false) => None,
@@ -558,6 +571,13 @@ mod tests {
         // a later report that cannot see its way in does not take it away
         inner.check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") }).unwrap();
         assert_eq!(reach(&inner, &[])[0], ("a".into(), Reach::Reaches));
+    }
+
+    #[test]
+    fn a_button_that_hands_the_question_back_is_worded_by_the_tower_and_no_other_is() {
+        assert_eq!(button_words(Some(&Act::YourCall)), Some(airband_core::routing::YOUR_CALL));
+        assert_eq!(button_words(Some(&Act::Option { index: 0 })), None);
+        assert_eq!(button_words(None), None);
     }
 
     fn answering(text: &str, question: &str) -> airband_core::radio::Utterance {

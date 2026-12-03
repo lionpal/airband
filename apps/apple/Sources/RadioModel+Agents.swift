@@ -1,5 +1,6 @@
 // What he does with his agents and their messages: answering, sending, stopping and starting agents, teams,
 // accounts, and the full text and pictures of a message.
+import AVFoundation
 import Foundation
 import SwiftUI
 import UIKit
@@ -257,10 +258,10 @@ extension RadioModel {
             }
             voice.goOnDuty()
         }
-        calling = on
         // off: the core is told first, so it hands over no more sound, and then what is playing is cut
         desk.setCallMode(on: on)
         if !on { voice.goOffDuty() }
+        refresh()
     }
 
     /// The big button: he wants to say something now. It is the answer to the message he picked, if he picked one;
@@ -270,44 +271,47 @@ extension RadioModel {
     @MainActor func talk(about message: ChatMessage? = nil) async {
         await talk(re: message?.id)
     }
-    /// The same, about a message known by its id: what he says answers it.
+    /// The same, about a message known by its id: what he says answers it. The core says whether the
+    /// microphone opens or closes; the phone's audio follows it.
     @MainActor func talk(re message: String?) async {
-        // the microphone is open: this tap closes it, and what he said goes
-        if listening {
-            micOpen = false
-            voice.closeMic()
-            return
-        }
-        if let missing = await voice.authorize() {
-            problem = missing
-            return
-        }
-        // nothing is chosen to listen with, or what he chose cannot: he is told, and the microphone stays shut
-        if let why = desk.cannotListen() {
-            note(text: why)
-            return
-        }
-        // open at once, on its own queue: the screen and the microphone do not wait for anything else
-        micOpen = true
-        dictating = true
-        hearing = ""
-        voice.openMic()
-        stopReading()
+        if view.mic == .shut, !(await micAllowed()) { return }
         // `message`: he is looking at something of one agent's (a picture, say) and this is about that
-        let target = message ?? replyingTo?.id
-        replyingTo = nil
-        // who it is for is worked out by the core, as for anything he types
-        desk.talk(re: target, room: room, agent: only)
+        follow(desk.talk(re: message ?? replyingTo?.id, room: room, agent: only))
+    }
+
+    /// The phone's own leave to use the microphone, which only the system gives: asked for before the first
+    /// time. When it is not given he is told, and nothing opens.
+    @MainActor func micAllowed() async -> Bool {
+        guard AVAudioApplication.shared.recordPermission != .granted, let missing = await voice.authorize() else { return true }
+        problem = missing
+        return false
+    }
+
+    /// The phone's audio follows what the core said of the microphone.
+    @MainActor func follow(_ tap: MicTap) {
+        switch tap {
+        case .opened:
+            // capturing at once, on its own queue: the screen does not wait for it
+            hearing = ""
+            voice.openMic()
+            stopReading()
+            replyingTo = nil
+        case .closed:
+            voice.closeMic()
+        case .nothing:
+            break
+        }
+        refresh()
     }
 
     /// He took back what he was saying: the microphone closes and nothing is sent. Returns what had been heard,
     /// for when he wants to finish it by hand.
     @discardableResult func cancelTalk() -> String {
         let heard = hearing
-        micOpen = false
         desk.cancelTalk()
         voice.closeMic()
         hearing = ""
+        refresh()
         return heard
     }
 

@@ -35,7 +35,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, unjudged: String::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: 0, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: String::new(), computer: String::new(), open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, not_read: String::new(), news: false }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: 0, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: String::new(), computer: String::new(), open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false }
 }
 fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -206,6 +206,8 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
     desk.tap("q1".into(), Tapped::Allow);
     desk.tap("q1".into(), Tapped::Option { index: 1 });
     desk.tap("q1".into(), Tapped::Option { index: 7 });
+    // the question handed back to the agent: it decides
+    desk.tap("q1".into(), Tapped::YourCall);
     // a poke, and a new agent
     desk.poke(None);
     let shop = room(&desk.shared.state.lock().unwrap(), "shop");
@@ -217,6 +219,7 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
         vec![
             ("Allow".to_string(), Some("q1".to_string()), act(Act::Verdict { allow: true }), vec![]),
             ("Leave".to_string(), Some("q1".to_string()), act(Act::Option { index: 1 }), vec![]),
+            ("Do whatever you think is best.".to_string(), Some("q1".to_string()), act(Act::YourCall), vec![]),
             ("Keep going.".to_string(), None, act(Act::Control { control: airband_core::routing::Control::Poke }), vec![]),
             ("New agent in shop".to_string(), None, act(Act::Launch(airband_core::radio::Launch { team: TeamId::new("shop"), tool: None, model: None, effort: None, task: String::new() })), vec![]),
             ("ship it".to_string(), None, None, vec!["shop two".to_string()]),
@@ -1093,6 +1096,7 @@ mod fake;
 mod intents;
 mod kept_files;
 mod lifetimes;
+mod mic;
 mod opening;
 mod reopen;
 mod scenarios;
@@ -1781,4 +1785,52 @@ fn an_agent_goes_by_its_own_name_alone_on_this_device_unless_another_computer_ha
     let mut members: Vec<String> = desk.view().rooms.iter().flat_map(|r| r.members.iter().map(|m| m.callsign.clone())).collect();
     members.sort();
     assert_eq!(members, ["companies airband 2", "companies airband airband", "site airband"]);
+}
+
+#[test]
+fn on_a_call_each_agent_waiting_on_him_has_a_banner_and_off_a_call_none_does() {
+    let mut state = two();
+    state.computers[0].agents[0].state = AgentState::Asking;
+    state.computers[1].agents[0].state = AgentState::Asking;
+    let desk = desk_of(state);
+    assert!(desk.view().banners.is_empty(), "a banner off a call");
+    desk.shared.state.lock().unwrap().calling = true;
+    let view = desk.view();
+    assert!(view.calling);
+    let shown: Vec<(&str, &str)> = view.banners.iter().map(|b| (b.agent.as_str(), b.line.as_str())).collect();
+    // its open question's words, or how to answer when it asked nothing that shows
+    assert_eq!(shown, [("ff one", "q2"), ("shop two", "q1")]);
+}
+
+#[test]
+fn a_call_goes_on_with_the_app_away_only_hands_free() {
+    let desk = desk_of(two());
+    assert!(!desk.put_away(false), "no call to end");
+    desk.shared.state.lock().unwrap().calling = true;
+    assert!(!desk.put_away(true), "ended through headphones");
+    assert!(desk.view().calling);
+    assert!(desk.put_away(false));
+    assert!(!desk.view().calling);
+}
+
+#[test]
+fn the_line_under_his_latest_message_says_delivered_or_read_and_only_for_one_that_went() {
+    let mut state = two();
+    let mut mine = msg("m1", 9, "you", "shop", false);
+    mine.to = vec!["shop two".into()];
+    mine.to_agents = vec!["shop two".into()];
+    state.computers[0].messages.push(mine.clone());
+    let desk = desk_of(state);
+    assert_eq!(desk.view().latest, Some(DeskLatest { message: "m1".into(), read_at: None }));
+    // the agent took it in
+    desk.shared.state.lock().unwrap().computers[0].messages.last_mut().unwrap().seen = 77;
+    assert_eq!(desk.view().latest, Some(DeskLatest { message: "m1".into(), read_at: Some(77) }));
+    // waiting its turn, or held on his computer: no line
+    desk.shared.state.lock().unwrap().computers[0].messages.last_mut().unwrap().queued = true;
+    assert_eq!(desk.view().latest, None);
+    // a newer one of his to nobody yet says nothing of the older
+    let mut newer = msg("m2", 10, "you", "shop", false);
+    newer.to.clear();
+    desk.shared.state.lock().unwrap().computers[0].messages.push(newer);
+    assert_eq!(desk.view().latest, None);
 }

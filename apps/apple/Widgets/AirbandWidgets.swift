@@ -60,7 +60,7 @@ struct NeedsYouBanner: Widget {
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { SquareBadge(text: context.attributes.badge, fill: ask, size: 36) }
                 DynamicIslandExpandedRegion(.center) {
-                    Text("\(context.attributes.callsign) needs you").font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                    Text(Words.needsYou(context.attributes.callsign)).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 }
                 DynamicIslandExpandedRegion(.trailing) { Image(systemName: "mic.fill").foregroundStyle(ask) }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -94,7 +94,7 @@ private struct BannerFace: View {
             HStack(spacing: 12) {
                 SquareBadge(text: context.attributes.badge, fill: ask, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(context.state.waiting > 1 ? "\(context.attributes.callsign) needs you, and \(context.state.waiting - 1) more" : "\(context.attributes.callsign) needs you")
+                    Text(context.state.waiting > 1 ? "\(Words.needsYou(context.attributes.callsign)), and \(context.state.waiting - 1) more" : Words.needsYou(context.attributes.callsign))
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(ink).lineLimit(1)
                     if !context.state.question.isEmpty {
                         Text(context.state.question).font(.system(size: 14)).foregroundStyle(ink.opacity(0.8)).lineLimit(3).fixedSize(horizontal: false, vertical: true)

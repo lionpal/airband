@@ -19,6 +19,16 @@ impl Desk {
         }
         radios.iter().for_each(|r| r.set_call_mode(on));
     }
+    /// The app was put away, its sound going out hands free (headphones, a car) or not (the phone's own
+    /// speaker). A call goes on with the screen off only hands free: from the phone's speaker it ends. Whether it
+    /// ended: the host then lets its audio go.
+    pub fn put_away(&self, hands_free: bool) -> bool {
+        let ends = self.shared.state.lock().unwrap().calling && !hands_free;
+        if ends {
+            self.set_call_mode(false);
+        }
+        ends
+    }
     /// Exactly what the agent wrote. Blocks: call it off the main thread.
     pub fn full(&self, message_id: String) -> Result<String, RadioError> {
         self.radio_of(&message_id).ok_or_else(|| RadioError::gone("message"))?.more(message_id, true)

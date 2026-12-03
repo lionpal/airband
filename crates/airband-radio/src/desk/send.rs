@@ -49,7 +49,7 @@ impl Desk {
             let mut state = self.shared.state.lock().unwrap();
             let text = match &tapped {
                 Tapped::Option { index } => state.message(&message_id).and_then(|(_, m)| m.options.get(*index as usize).cloned()),
-                Tapped::Allow | Tapped::Deny => Some(tapped.words()),
+                Tapped::Allow | Tapped::Deny | Tapped::YourCall => Some(tapped.words()),
             };
             text.map(|text| {
                 state.answered.insert(message_id.clone());
@@ -84,7 +84,7 @@ impl Desk {
     pub fn answer_now(&self, station: String, message_id: String, text: String, tapped: Option<Tapped>) -> AnswerOutcome {
         let radio = self.shared.state.lock().unwrap().computer(&StationId::new(station.as_str())).map(|s| s.radio.clone());
         let Some(radio) = radio else { return AnswerOutcome::NotPaired { why: UNPAIRED.into() } };
-        let words = match &tapped { Some(t @ (Tapped::Allow | Tapped::Deny)) => t.words(), _ => text };
+        let words = match &tapped { Some(t @ (Tapped::Allow | Tapped::Deny | Tapped::YourCall)) => t.words(), _ => text };
         let outcome = radio.answer_now(words, message_id.clone(), tapped.map(|t| t.act()));
         // the question stops waiting on him only when his answer is given, now or later
         if outcome.given() {

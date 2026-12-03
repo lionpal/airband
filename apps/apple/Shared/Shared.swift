@@ -117,18 +117,18 @@ enum NoticeButtons {
     static let typed = "reply"
 
     private static var type: UNTextInputNotificationAction {
-        UNTextInputNotificationAction(identifier: typed, title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
+        UNTextInputNotificationAction(identifier: typed, title: labelWords(label: .reply), options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
     }
     static var fixed: [UNNotificationCategory] {
         [
             UNNotificationCategory(identifier: reply, actions: [type], intentIdentifiers: [], options: []),
             // Allow lets something run on his computer: the phone must be unlocked for it (a glance, with Face ID).
             UNNotificationCategory(identifier: permit, actions: [
-                UNNotificationAction(identifier: noticeAllowId(), title: "Allow", options: [.authenticationRequired]),
-                UNNotificationAction(identifier: noticeDenyId(), title: "Deny", options: [.destructive]), type,
+                UNNotificationAction(identifier: noticeAllowId(), title: labelWords(label: .allow), options: [.authenticationRequired]),
+                UNNotificationAction(identifier: noticeDenyId(), title: labelWords(label: .deny), options: [.destructive]), type,
             ], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: permitAfterReading, actions: [
-                UNNotificationAction(identifier: noticeDenyId(), title: "Deny", options: [.destructive]), type,
+                UNNotificationAction(identifier: noticeDenyId(), title: labelWords(label: .deny), options: [.destructive]), type,
             ], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: failed, actions: [], intentIdentifiers: [], options: []),
         ]

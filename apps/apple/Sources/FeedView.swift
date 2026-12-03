@@ -91,7 +91,7 @@ struct FeedView: View {
                             if model.connecting {
                                 HStack(spacing: 7) {
                                     ProgressView().controlSize(.small).tint(Palette.quiet)
-                                    Text("Connecting").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
+                                    Text(Words.connecting).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
                                 }
                                 .padding(.horizontal, 12).padding(.vertical, 5).frosted(Capsule())
                             } else if !model.online || !model.view.away.isEmpty {
@@ -260,7 +260,7 @@ private struct FeedRows: View {
             ForEach(model.view.feed, id: \.id) { m in
                 Group {
                     if m.his {
-                        Mine(m: m, latest: m.id == model.view.feed.last(where: { $0.his })?.id)
+                        Mine(m: m)
                     } else if m.needsYou {
                         Question(m: m)
                     } else {

@@ -58,7 +58,13 @@ final class Voice: NSObject, @unchecked Sendable {
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
+    /// The audio session is set from the core's threads, the microphone's queue and the main thread: one at a
+    /// time, here.
+    private let sessionLock = NSRecursiveLock()
+
     private func set(_ mode: Mode) {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
         do {
             switch mode {
             case .idle where inCar:
@@ -93,9 +99,19 @@ final class Voice: NSObject, @unchecked Sendable {
     }
 
     @objc private func interrupted(_ note: Notification) {
-        // a phone call or Siri took the audio; when it ends, take our place back
-        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
-        if keepAlive != nil { set(.idle) }
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            // a phone call or Siri took the audio: the microphone stops capturing, and what it caught stays for
+            // the core to read, so his words up to here are kept; what was playing stops
+            micQueue.async { self.halt() }
+            stopPlayback()
+        case .ended:
+            // when it ends, take our place back
+            if keepAlive != nil { set(.idle) }
+        @unknown default:
+            break
+        }
     }
 
     // MARK: playing what the chosen voice made, as it arrives
@@ -245,12 +261,16 @@ final class Voice: NSObject, @unchecked Sendable {
     private let micQueue = DispatchQueue(label: "dev.airband.mic", qos: .userInitiated)
     private static let micRate: Double = 16000
 
-    /// He tapped the microphone: start capturing now. The core comes for the audio a moment later, when it has
-    /// a pass for the listening service; nothing he says meanwhile is lost.
+    /// The core opened the microphone for him (`Desk.talk` said so): start capturing now. The core comes for the
+    /// audio a moment later, when it has a pass for the listening service; nothing he says meanwhile is lost.
+    /// When it has come already, it is capturing: that capture is his, and is left as it is.
     func openMic() {
         recLock.lock(); opening = true; recLock.unlock()
         micQueue.async {
-            let started = self.start()
+            self.recLock.lock()
+            let capturing = self.recording
+            self.recLock.unlock()
+            let started = capturing ? false : self.start()
             self.recLock.lock(); self.held = started; self.opening = false; self.recLock.unlock()
         }
     }

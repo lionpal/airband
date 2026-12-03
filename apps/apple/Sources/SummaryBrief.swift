@@ -41,7 +41,7 @@ struct SummaryBriefPage: View {
             try model.desk.setSummaryBrief(text: text)
             load()
         } catch {
-            wrong = RadioModel.words(for: error, else: "That didn't save. Try again.")
+            wrong = RadioModel.words(for: error, else: "That didn\u{2019}t save. Try again.")
         }
     }
 }

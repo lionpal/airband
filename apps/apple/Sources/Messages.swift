@@ -13,14 +13,10 @@ private struct Speaker: View {
             HStack(spacing: 7) {
                 if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 20) }
                 Text(model.fromAndComputer(m)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet)
-                // no model read it: it is as the agent wrote it, and a small mark says so
-                if !m.unjudged.isEmpty {
-                    Image(systemName: "text.badge.xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
-                        .accessibilityLabel(m.unjudged)
-                }
-                if !m.notRead.isEmpty {
-                    Image(systemName: "speaker.slash.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
-                        .accessibilityLabel(m.notRead)
+                // what is true of it beside its words, each a small mark: as the agent wrote it, or not read aloud
+                ForEach(m.marks.indices, id: \.self) { i in
+                    Image(systemName: LineMenu.symbol(m.marks[i])).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
+                        .accessibilityLabel(markWords(mark: m.marks[i]))
                 }
             }
         }
@@ -85,10 +81,17 @@ private struct LineMenu: View {
     let m: ChatMessage
 
     var body: some View {
-        if !m.unjudged.isEmpty || !m.notRead.isEmpty {
-            Section([m.unjudged, m.notRead].filter { !$0.isEmpty }.joined(separator: " ")) { copy }
-        } else {
+        if m.marks.isEmpty {
             copy
+        } else {
+            Section(m.marks.map { markWords(mark: $0) }.joined(separator: " ")) { copy }
+        }
+    }
+    /// The mark a line carries for each thing true of it.
+    static func symbol(_ mark: LineMark) -> String {
+        switch mark {
+        case .unjudged: "text.badge.xmark"
+        case .notRead: "speaker.slash.fill"
         }
     }
     private var copy: some View {
@@ -173,8 +176,6 @@ struct Question: View {
 struct Mine: View {
     @EnvironmentObject var model: RadioModel
     let m: ChatMessage
-    /// The last thing he said: the only one that says whether it was delivered and read.
-    var latest = false
     /// A long one shows its first lines; a tap opens it whole, and another closes it.
     @State private var whole = false
     private var long: Bool { m.long }
@@ -247,14 +248,14 @@ struct Mine: View {
             }
             // has it got there, and has the agent read it: one tick when it is delivered, two and the time once
             // the agent has taken it in (an agent busy with something else may not for a long while)
-            if latest, !m.queued, !m.heldThere, !m.to.isEmpty {
+            if let delivery = model.view.latest, delivery.message == m.id {
                 HStack(spacing: 4) {
-                    Image(systemName: m.seen > 0 ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
-                    Text(m.seen > 0 ? "read " + Date(ms: m.seen).formatted(date: .omitted, time: .shortened) : "delivered")
+                    Image(systemName: delivery.readAt != nil ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
+                    Text(delivery.readAt.map { "read " + Date(ms: $0).formatted(date: .omitted, time: .shortened) } ?? "delivered")
                         .font(.system(size: 11, weight: .medium))
                 }
-                .foregroundStyle(m.seen > 0 ? Palette.signal.opacity(0.85) : Palette.dim)
-                .accessibilityLabel(m.seen > 0 ? "Read" : "Delivered, not read yet")
+                .foregroundStyle(delivery.readAt != nil ? Palette.signal.opacity(0.85) : Palette.dim)
+                .accessibilityLabel(delivery.readAt != nil ? "Read" : "Delivered, not read yet")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 50)

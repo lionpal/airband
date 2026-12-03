@@ -4,6 +4,9 @@ use super::*;
 /// What a poke tells each agent it sets going again, and what the chat shows for it: the same words on the
 /// phone and at the tower.
 pub const KEEP_GOING: &str = "Keep going.";
+/// What an agent is told when he hands its question back to it ([`crate::radio::Act::YourCall`]), and what the
+/// chat shows for it: the same words on the phone and at the tower.
+pub const YOUR_CALL: &str = "Do whatever you think is best.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

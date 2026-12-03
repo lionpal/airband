@@ -85,10 +85,10 @@ struct SetupView: View {
                         }
                     }
                 }
-                Section(footer: Text("Run ") + Text("airband pair").font(.system(.footnote, design: .monospaced)) + Text(" on a computer, then scan its code. Keep the link private.")) {
-                    Button { scanning = true } label: { Label("Scan code", systemImage: "qrcode.viewfinder").font(.body.weight(.semibold)) }
+                Section(footer: Words.howToPair() + Text(" Keep the link private.")) {
+                    Button { scanning = true } label: { Label(Words.scanCode, systemImage: "qrcode.viewfinder").font(.body.weight(.semibold)) }
                     // the other way in, for a link sent to the phone: smaller, under the scan
-                    Button("Paste a link instead") {
+                    Button(Words.pasteLink) {
                         if model.pairPasted() == nil { dismiss() }
                     }
                     .font(.footnote).foregroundStyle(.secondary)

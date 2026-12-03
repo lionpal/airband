@@ -142,16 +142,16 @@ extension FeedView {
     var unpaired: some View {
         VStack(spacing: 18) {
             Spacer()
-            (Text("Run ") + Text("airband pair").font(.system(size: 16, weight: .medium, design: .monospaced)).foregroundColor(Palette.ink) + Text(" on your computer, then scan the code it shows."))
+            Words.howToPair(size: 16, colour: Palette.ink)
                 .font(.system(size: 17)).multilineTextAlignment(.center).foregroundStyle(Palette.quiet)
             Button { showScan = true } label: {
-                Label("Scan code", systemImage: "qrcode.viewfinder").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ground)
+                Label(Words.scanCode, systemImage: "qrcode.viewfinder").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ground)
                     .padding(.horizontal, 26).frame(minHeight: 52).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain)
-            Button("Paste a link instead") { model.pairPasted() }
+            Button(Words.pasteLink) { model.pairPasted() }
                 .font(.system(size: 15)).foregroundStyle(Palette.quiet).frame(minHeight: 44)
-            Button("Try the demo") { model.tryDemo() }
+            Button(Words.tryDemo) { model.tryDemo() }
                 .font(.system(size: 15)).foregroundStyle(Palette.quiet).frame(minHeight: 44)
             if let problem = model.problem { Text(problem).font(.footnote).foregroundStyle(.red) }
             Spacer()
@@ -166,7 +166,7 @@ extension FeedView {
             Spacer()
             if model.connecting {
                 ProgressView().controlSize(.large).tint(Palette.quiet).padding(.bottom, 4)
-                Text("Connecting").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.quiet)
+                Text(Words.connecting).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.quiet)
             } else if model.online {
                 if model.view.rooms.isEmpty {
                     // paired, and no agent has been heard from: say what makes one appear

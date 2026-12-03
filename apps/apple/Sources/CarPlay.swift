@@ -49,8 +49,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         stack = CarStack()
         controller.setRootTemplate(tabs, animated: false, completion: nil)
         model.$view.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.redraw() }.store(in: &watching)
-        model.$status.combineLatest(model.$micOpen).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.show() }.store(in: &watching)
-        model.$calling.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] on in if !on { self?.close() } }.store(in: &watching)
+        model.$status.combineLatest(model.$view.map(\.mic).removeDuplicates()).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.show() }.store(in: &watching)
+        model.$view.map(\.calling).removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] on in if !on { self?.close() } }.store(in: &watching)
         // a conversation already on when the car connects carries on, on the car's screen; otherwise it opens
         // as the core says, on the voice screen
         if let shot = Dev.text("devCar") {
@@ -146,10 +146,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     /// Do what a tap stood for, as the core gave it.
     private func act(_ act: CarAct) {
+        // the screen it puts up, as the core says: one that does not fit, and is not up already, is not shown
+        if let screen = carOpens(act: act), !(screen == .voice && voiceScreen != nil), !stack.fits(screen) { return }
         switch act {
         case .open(let agent):
             let view = carView(agent)
-            guard let car, stack.fits(.agent), let screen = view.agent else { return }
+            guard let car, let screen = view.agent else { return }
             let list = CarTemplates.agent(screen, act: { [weak self] in self?.act($0) })
             agentScreen = (agent, list)
             shown = view
@@ -167,7 +169,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
         case .talk(let agent, let re, let listen):
             converse(agent: agent) {
-                if listen && !self.model.micOpen { Task { @MainActor in await self.model.talk(re: re) } }
+                if listen && self.model.view.mic == .shut { Task { @MainActor in await self.model.talk(re: re) } }
             }
         case .read(let agent, let message):
             converse(agent: agent) { self.model.readAloud(message) }
@@ -192,7 +194,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                     self?.stack.gone(.alert)
                     self?.car?.dismissTemplate(animated: true, completion: nil)
                 }
-                self.car?.presentTemplate(CPAlertTemplate(titleVariants: ["airband can\u{2019}t use the microphone", "No microphone"], actions: [ok]), animated: true, completion: nil)
+                self.car?.presentTemplate(CPAlertTemplate(titleVariants: self.carView().voice.noMic, actions: [ok]), animated: true, completion: nil)
                 return
             }
             self.started = true
@@ -258,10 +260,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard voiceScreen != nil, let speaker, let speakerFace else { return }
         if case .speaking = model.status { return }
         let voice = carView().voice
-        let title = voice.busy.isEmpty ? voice.with : voice.busy
-        if speaker.title != title { speaker.title = title }
-        let working = voice.faces.filter(\.working)
-        let faces = working.isEmpty ? voice.faces.filter { $0.agent == voice.agent } : working
+        if speaker.title != voice.top { speaker.title = voice.top }
+        let faces = voice.topFaces
         let key = faces.map { "\($0.agent) \($0.badge) \($0.colour.map(String.init) ?? "")" }
         guard key != shownFaces else { return }
         shownFaces = key
@@ -272,7 +272,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// soon after another, so what it shows is looked at again a moment later.
     private func show() {
         guard let screen = voiceScreen else { return }
-        let wanted = CarTemplates.identifier(carVoiceKind(status: model.status, micOpen: model.micOpen))
+        let wanted = CarTemplates.identifier(carVoiceKind(status: model.status, mic: model.view.mic))
         if case .speaking(let agent, let callsign) = model.status {
             if speaker?.title != (callsign ?? "") || shownFaces != nil {
                 // one speaking with no callsign (the desk itself) shows no name: never the last one's

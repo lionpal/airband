@@ -145,7 +145,7 @@ struct TalkFace: View {
             Image(systemName: "mic.fill").font(.system(size: 22, weight: .semibold)).foregroundStyle(ground)
                 .frame(width: 46, height: 46).background(ink, in: Circle())
             Spacer(minLength: 0)
-            Text("Talk").font(.system(size: 22, weight: .bold)).foregroundStyle(ink)
+            Text(Words.talk).font(.system(size: 22, weight: .bold)).foregroundStyle(ink)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
@@ -249,7 +249,7 @@ struct AccessoryFace: View {
     var body: some View {
         switch (top, inline) {
         case (nil, _):
-            Label("Talk", systemImage: "mic.fill")
+            Label(Words.talk, systemImage: "mic.fill")
         case (.waiting(let line)?, true), (.news(let line)?, true):
             Text("\(line.callsign): \(line.text)")
         case (.working(let work)?, true):

@@ -4,7 +4,7 @@ import Foundation
 extension RadioModel {
     /// What went wrong, in words for him: the core's words for any of its errors, and otherwise `fallback`,
     /// which says what did not happen.
-    static func words(for error: Error, else fallback: String) -> String {
+    nonisolated static func words(for error: Error, else fallback: String) -> String {
         (error as? RadioError).map { errorWords(error: $0) } ?? fallback
     }
 

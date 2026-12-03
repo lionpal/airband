@@ -93,6 +93,9 @@ impl RadioHost for ComputerHost {
     }
     fn record_stop(&self) {
         self.shared.host.record_stop();
+        // all he said is off the microphone: a tap may open it again
+        self.shared.state.lock().unwrap().mic_stopped();
+        self.shared.host.changed();
     }
     fn status(&self, status: RadioStatus) {
         // idle or offline ends that computer's turn
@@ -108,7 +111,16 @@ impl RadioHost for ComputerHost {
             }
         }
         if self.shared.floor.release(&self.station, ends) {
+            let mic = {
+                let mut state = self.shared.state.lock().unwrap();
+                let was = state.mic_shown();
+                state.mic_status(&status);
+                state.mic_shown() != was
+            };
             self.shared.host.status(status);
+            if mic {
+                self.shared.host.changed();
+            }
         }
     }
     fn hearing(&self, text: String) {

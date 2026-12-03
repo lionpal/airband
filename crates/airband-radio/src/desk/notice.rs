@@ -78,6 +78,8 @@ pub enum Tapped {
     Deny,
     /// One of the answers the message offered, by its place in the list.
     Option { index: u32 },
+    /// The question handed back to the agent that asked it: it decides.
+    YourCall,
 }
 impl Tapped {
     pub(super) fn act(&self) -> Act {
@@ -85,17 +87,29 @@ impl Tapped {
             Tapped::Allow => Act::Verdict { allow: true },
             Tapped::Deny => Act::Verdict { allow: false },
             Tapped::Option { index } => Act::Option { index: *index },
+            Tapped::YourCall => Act::YourCall,
         }
     }
-    /// What the chat shows for a yes or a no. Nothing for an option, whose words are the message's.
+    /// What the chat shows for a button with words of its own. Nothing for an option, whose words are the
+    /// message's.
     pub(super) fn words(&self) -> String {
         match self {
             Tapped::Allow => airband_core::radio::ALLOW.to_string(),
             Tapped::Deny => airband_core::radio::DENY.to_string(),
+            Tapped::YourCall => airband_core::routing::YOUR_CALL.to_string(),
             Tapped::Option { .. } => String::new(),
         }
     }
+    /// What its button says.
+    fn label(&self) -> String {
+        match self {
+            Tapped::YourCall => YOUR_CALL_BUTTON.into(),
+            _ => self.words(),
+        }
+    }
 }
+/// The button that hands a question back to the agent that asked it.
+const YOUR_CALL_BUTTON: &str = "Your call";
 /// Which set of buttons a notification carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 #[serde(rename_all = "kebab-case")]
@@ -224,20 +238,25 @@ pub fn notice_tap(action: String) -> Option<Tapped> {
         _ => action.strip_prefix(OPTION).and_then(|n| n.parse().ok()).map(|index| Tapped::Option { index }),
     }
 }
-/// One button under a question: its words, and what it stands for.
+/// One button under a question: its words, what it stands for, and whether it is the answer the agent itself
+/// recommended (the one to mark).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AnswerButton {
     pub words: String,
     pub tapped: Tapped,
+    pub recommended: bool,
 }
-/// The buttons under a question, in order: Allow and Deny for a request for leave, else the answers it offered.
-/// The one rule, for the chat and for a notification.
+/// The buttons under a question, in order: Allow and Deny for a request for leave; else the answers it offered,
+/// the one the agent recommended marked, then the one that hands it back to the agent. Leave is never handed
+/// back. The one rule, for the chat and the car.
 #[uniffi::export]
-pub fn answer_buttons(permission: bool, options: Vec<String>) -> Vec<AnswerButton> {
+pub fn answer_buttons(permission: bool, options: Vec<String>, recommended: Option<u32>) -> Vec<AnswerButton> {
+    let button = |tapped: Tapped| AnswerButton { words: tapped.label(), tapped, recommended: false };
     if permission {
-        return [Tapped::Allow, Tapped::Deny].into_iter().map(|tapped| AnswerButton { words: tapped.words(), tapped }).collect();
+        return [Tapped::Allow, Tapped::Deny].into_iter().map(button).collect();
     }
-    options.into_iter().enumerate().map(|(i, words)| AnswerButton { words, tapped: Tapped::Option { index: i as u32 } }).collect()
+    let offered = options.into_iter().enumerate().map(|(i, words)| AnswerButton { words, tapped: Tapped::Option { index: i as u32 }, recommended: recommended == Some(i as u32) });
+    offered.chain([button(Tapped::YourCall)]).collect()
 }
 /// The button of a notification that was tapped, from the id it was made with and the answers the question
 /// offered: its words and what it stands for. Nothing for any other id, or an answer it did not offer.
@@ -245,10 +264,10 @@ pub fn answer_buttons(permission: bool, options: Vec<String>) -> Vec<AnswerButto
 pub fn notice_button(action: String, options: Vec<String>) -> Option<AnswerButton> {
     let tapped = notice_tap(action)?;
     let words = match &tapped {
-        Tapped::Allow | Tapped::Deny => tapped.words(),
+        Tapped::Allow | Tapped::Deny | Tapped::YourCall => tapped.words(),
         Tapped::Option { index } => options.into_iter().nth(*index as usize)?,
     };
-    Some(AnswerButton { words, tapped })
+    Some(AnswerButton { words, tapped, recommended: false })
 }
 /// The name of the set of buttons for these answers: the same answers always get the same name.
 #[uniffi::export]
@@ -269,6 +288,33 @@ const DENY_ID: &str = "deny";
 const OPTION: &str = "option.";
 const ANSWERS: &str = "airband.o.";
 
+/// Words a host shows that the core also says on screens it makes (the car's): one copy of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ButtonWords {
+    /// Yes to a request for leave.
+    Allow,
+    /// No to one.
+    Deny,
+    /// Answer in his own words.
+    Reply,
+    /// Have a message read to him.
+    ReadAloud,
+    /// Open the microphone.
+    Talk,
+}
+/// The words of one of those.
+#[uniffi::export]
+pub fn label_words(label: ButtonWords) -> String {
+    match label {
+        ButtonWords::Allow => airband_core::radio::ALLOW,
+        ButtonWords::Deny => airband_core::radio::DENY,
+        ButtonWords::Reply => "Reply",
+        ButtonWords::ReadAloud => "Read aloud",
+        ButtonWords::Talk => "Talk",
+    }
+    .into()
+}
+
 /// An agent's state, as it is said to someone who cannot see its dot.
 #[uniffi::export]
 pub fn spoken_state(state: AgentState) -> String {
@@ -286,6 +332,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_question_offers_its_answers_marked_as_the_agent_recommended_then_hands_back_and_leave_never_does() {
+        let row = answer_buttons(false, vec!["Ship it".into(), "Wait".into()], Some(1));
+        let shown: Vec<(&str, &Tapped, bool)> = row.iter().map(|b| (b.words.as_str(), &b.tapped, b.recommended)).collect();
+        assert_eq!(shown, [("Ship it", &Tapped::Option { index: 0 }, false), ("Wait", &Tapped::Option { index: 1 }, true), ("Your call", &Tapped::YourCall, false)]);
+        // the agent gets words of the core's, and the tower words it again by what it is
+        assert_eq!(Tapped::YourCall.words(), airband_core::routing::YOUR_CALL);
+        assert_eq!(Tapped::YourCall.act(), Act::YourCall);
+        // with nothing offered, handing it back is still there
+        assert_eq!(answer_buttons(false, Vec::new(), None).iter().map(|b| b.tapped.clone()).collect::<Vec<_>>(), [Tapped::YourCall]);
+        let leave = answer_buttons(true, vec!["ignored".into()], Some(0));
+        assert_eq!(leave.iter().map(|b| (b.tapped.clone(), b.recommended)).collect::<Vec<_>>(), [(Tapped::Allow, false), (Tapped::Deny, false)]);
+    }
+
+    #[test]
     fn a_button_id_reads_back_as_what_it_was_made_for_and_no_other_id_does() {
         assert_eq!(notice_tap(notice_option_id(2)), Some(Tapped::Option { index: 2 }));
         assert_eq!(notice_tap(notice_allow_id()), Some(Tapped::Allow));
@@ -293,6 +353,8 @@ mod tests {
         assert_eq!(notice_tap("reply".into()), None);
         assert_eq!(notice_tap("option.x".into()), None);
         let name = notice_answers_name(vec!["Yes".into(), "No".into()]);
+        // a button of the chat's own is never one a notification carries
+        assert_eq!(notice_tap("yourcall".into()), None);
         assert_eq!(name, notice_answers_name(vec!["Yes".into(), "No".into()]));
         assert_ne!(name, notice_answers_name(vec!["No".into(), "Yes".into()]));
     }

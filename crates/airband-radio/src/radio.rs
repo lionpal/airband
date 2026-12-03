@@ -110,6 +110,47 @@ impl AnswerOutcome {
     }
 }
 
+/// What a notification tells him of an answer he gave from one: a title, and what he said with why.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AnswerNotice {
+    pub title: String,
+    pub body: String,
+}
+
+/// The notification that tells him of his answer `text` to `callsign` (nothing when what it is called is not
+/// known here): `outcome`, or still on its way when there is none yet and the time the system gave ran out.
+/// Nothing when it went: there is nothing to tell.
+#[uniffi::export]
+pub fn answer_notice(outcome: Option<AnswerOutcome>, callsign: Option<String>, text: String) -> Option<AnswerNotice> {
+    let to = |doing: &str| match &callsign {
+        Some(c) => format!("{doing} to {c}"),
+        None => doing.to_string(),
+    };
+    let said = format!("\u{201C}{text}\u{201D}.");
+    let (title, why) = match outcome {
+        None => (to("Still sending"), "Open airband to check.".to_string()),
+        Some(AnswerOutcome::Sent) => return None,
+        Some(AnswerOutcome::KeptForLater { why }) => (to("Waiting to send"), why),
+        Some(AnswerOutcome::Refused { why } | AnswerOutcome::NotPaired { why }) => (to("Not delivered"), why),
+    };
+    Some(AnswerNotice { title, body: format!("{said} {why}") })
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_from_a_notification_is_told_by_what_became_of_it_and_never_names_a_guess() {
+        let n = answer_notice(Some(AnswerOutcome::Refused { why: "Nope.".into() }), Some("shop 1".into()), "Yes".into()).unwrap();
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("Not delivered to shop 1", "\u{201C}Yes\u{201D}. Nope."));
+        // who it was for is not known here: no stand-in name is made up
+        assert_eq!(answer_notice(None, None, "Yes".into()).unwrap().title, "Still sending");
+        assert_eq!(answer_notice(Some(AnswerOutcome::KeptForLater { why: "Later.".into() }), None, "Yes".into()).unwrap().title, "Waiting to send");
+        assert_eq!(answer_notice(Some(AnswerOutcome::Sent), None, "Yes".into()), None);
+    }
+}
+
 impl Radio {
     /// As [`Radio::start`], listening and speaking with what he chose on this device, and with what is kept for
     /// him on this computer's behalf ([`Kept`]).
@@ -186,8 +227,20 @@ impl Radio {
     /// voice he chose on this device. Blocks until it has been heard or
     /// [`Radio::hush`] is called. False when it was not read: he is told why.
     pub(crate) fn read_question(&self, id: &str) -> bool {
-        let part = Some(airband_core::radio::Part::Asked);
+        self.read_asked(id) == ReadOut::Heard
+    }
+    /// The same, saying also whether he left off the reading meanwhile ([`Radio::hush`]).
+    pub(crate) fn read_asked(&self, id: &str) -> ReadOut {
         let mine = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
+        let heard = self.read_turn(id, mine);
+        match (heard, self.reading.load(Ordering::SeqCst) == mine) {
+            (_, false) => ReadOut::Stopped,
+            (true, true) => ReadOut::Heard,
+            (false, true) => ReadOut::Unread,
+        }
+    }
+    fn read_turn(&self, id: &str, mine: u64) -> bool {
+        let part = Some(airband_core::radio::Part::Asked);
         // With no voice chosen nothing can read it: he is told where to choose one, before anything is asked
         // of his computer.
         if !self.senses.mouth.ready() {
@@ -208,7 +261,7 @@ impl Radio {
         };
         matches!(voice::say_until(&*self.host, &self.senses.mouth, &words.text, &|| self.reading.load(Ordering::SeqCst) != mine, &|| {}), voice::Said::Aloud)
     }
-    /// Leave off reading aloud.
+    /// Leave off reading aloud: a reading under way stops.
     pub(crate) fn hush(&self) {
         self.reading.fetch_add(1, Ordering::SeqCst);
     }
@@ -500,4 +553,15 @@ impl Radio {
         AnswerOutcome::KeptForLater { why: format!("{} It is on this phone and goes when it can.", failed.said()) }
     }
 
+}
+
+/// What came of reading a question to him.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadOut {
+    /// It was said to the end.
+    Heard,
+    /// He left off the reading.
+    Stopped,
+    /// It could not be read, and he was told why.
+    Unread,
 }

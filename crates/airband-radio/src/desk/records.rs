@@ -25,6 +25,23 @@ pub struct DeskRoom {
     /// Some agent in it is working, whatever the team's own state says.
     pub working: bool,
 }
+/// Where his latest message stands with the agents it went to, for the line under it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskLatest {
+    /// The message, by its id.
+    pub message: String,
+    /// When an agent it went to took it in (milliseconds since 1970); nothing while it is only delivered.
+    pub read_at: Option<u64>,
+}
+/// An agent waiting on him while he is on a call: a banner on the lock screen and the car's screen.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskBanner {
+    pub agent: String,
+    pub callsign: String,
+    pub badge: String,
+    /// The banner's line: what it asks, or how to answer when it said nothing to show.
+    pub line: String,
+}
 /// An agent at work, at the foot of the chat: who it is, its team's colour, and what it is doing now.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeskWorker {
@@ -98,6 +115,16 @@ pub struct NewAgentDefaults {
 /// Everything a chat screen shows, for the team or the agent he is looking at (or all of them).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DeskView {
+    /// The microphone: shut, open, open for his reply on a call, or closing. The host draws it and opens its
+    /// audio only when [`Desk::talk`] says so.
+    pub mic: MicState,
+    /// He is on a call: what arrives is read aloud ([`Desk::set_call_mode`]).
+    pub calling: bool,
+    /// The agents waiting on him, each with a banner, while he is on a call; none otherwise.
+    pub banners: Vec<DeskBanner>,
+    /// Where his latest message in the feed stands, when it went to agents and is neither waiting its turn
+    /// nor held on his computer: delivered, or read and when.
+    pub latest: Option<DeskLatest>,
     /// At least one computer is paired.
     pub paired: bool,
     /// What is paired is the pretend computer he is trying the app with, and none of his own.

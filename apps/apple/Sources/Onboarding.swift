@@ -68,7 +68,7 @@ struct OnboardingView: View {
                 if step > 0 { Button("Back") { withAnimation(.snappy(duration: 0.2)) { step -= 1 } } }
                 Spacer()
                 if step == last {
-                    Button("Paste a link instead") {
+                    Button(Words.pasteLink) {
                         wrong = model.pairPasted()
                     }
                 }
@@ -112,7 +112,7 @@ struct OnboardingView: View {
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.raised, lineWidth: 1))
             Text("It shows how to install airband on that computer, then a code to scan.").font(.system(size: 15)).foregroundStyle(Palette.soft)
             // for someone with no computer to pair yet
-            Button("Try the demo") { model.tryDemo() }
+            Button(Words.tryDemo) { model.tryDemo() }
                 .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
         }
     }

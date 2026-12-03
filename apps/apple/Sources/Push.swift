@@ -56,7 +56,9 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let (room, agent) = (info["room"] as? String ?? "", info["agent"] as? String ?? "")
         // what the agent is called now: the notification carries only its id
-        let called = RadioModel.shared.member(agent)?.agent.callsign
+        // the system calls this on the main thread
+        let model = MainActor.assumeIsolated { RadioModel.shared }
+        let called = MainActor.assumeIsolated { model.member(agent)?.agent.callsign }
         let text: String?
         var tapped: Tapped?
         switch response.actionIdentifier {
@@ -66,7 +68,7 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
             // who it is from and what it says, as the notification showed them: the chat shows these until it has the message
             let (from, words) = (info["from"] as? String ?? "", info["words"] as? String ?? "")
             DispatchQueue.main.async {
-                if !message.isEmpty { RadioModel.shared.openMessage(station: station, message: message, rev: rev, room: room, agent: agent, from: from, words: words) }
+                if !message.isEmpty { model.openMessage(station: station, message: message, rev: rev, room: room, agent: agent, from: from, words: words) }
                 done()
             }
             return
@@ -77,7 +79,6 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
             (text, tapped) = (button?.words, button?.tapped)
         }
         guard let text = text?.trimmed, !text.isEmpty, let station = info["station"] as? String, let message = info["message"] as? String else { return done() }
-        let name = called ?? "your agent"
         // the system allows some seconds for this with the app behind the lock screen. When they run out
         // before the core has an answer, he is told it is still on its way, and the work is let go
         let finish = Once()
@@ -91,16 +92,17 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         // one notice for this answer: what is said later replaces what was said before it
         let notice = "answer-" + message
         task = UIApplication.shared.beginBackgroundTask(withName: "answer") {
-            Self.say(notice, title: "Still sending to " + name, body: "\u{201C}\(text)\u{201D}. Open airband to check.", room: room, agent: agent)
+            Self.say(notice, answerNotice(outcome: nil, callsign: called, text: text), room: room, agent: agent)
             end()
         }
         DispatchQueue.global(qos: .userInitiated).async {
             // what became of it, with the words he is told, comes from the core
-            switch RadioModel.shared.answerNow(station: station, message: message, text: text, tapped: tapped) {
-            // it went: a "still sending" said meanwhile is taken back
-            case .sent: UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notice])
-            case .keptForLater(let why): Self.say(notice, title: "Waiting to send to " + name, body: "\u{201C}\(text)\u{201D}. \(why)", room: room, agent: agent)
-            case .refused(let why), .notPaired(let why): Self.say(notice, title: "Not delivered to " + name, body: "\u{201C}\(text)\u{201D}. \(why)", room: room, agent: agent)
+            let outcome = model.answerNow(station: station, message: message, text: text, tapped: tapped)
+            if let told = answerNotice(outcome: outcome, callsign: called, text: text) {
+                Self.say(notice, told, room: room, agent: agent)
+            } else {
+                // it went: a "still sending" said meanwhile is taken back
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notice])
             }
             DispatchQueue.main.async { end() }
         }
@@ -121,10 +123,11 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
 
     /// Tell him, where he gave the answer, what became of it. A tap opens the app on that agent.
     /// `notice` names it: a later one of the same name takes its place.
-    private static func say(_ notice: String, title: String, body: String, room: String, agent: String) {
+    private static func say(_ notice: String, _ told: AnswerNotice?, room: String, agent: String) {
+        guard let told else { return }
         let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
+        content.title = told.title
+        content.body = told.body
         content.sound = .default
         content.categoryIdentifier = NoticeButtons.failed
         content.userInfo = ["room": room, "agent": agent]

@@ -2,7 +2,7 @@
 import XCTest
 @testable import Airband
 
-final class PlainTests: XCTestCase {
+@MainActor final class PlainTests: XCTestCase {
     func testNothingTypedIsSpacesAndLineBreaksAlike() {
         // a draft of line breaks is nothing to send
         XCTAssertTrue("\n\n  \n".isBlank)
