@@ -244,13 +244,15 @@ fn an_upload_closes_the_microphone_when_he_stops_and_not_after_the_upload() {
     assert!(tape.record_read().is_empty());
 }
 
+/// However long he talks, every sample is kept: the microphone is his to close, and nothing past any length
+/// is let go (the phone once held at most four minutes of it).
 #[test]
-fn a_take_ends_at_the_longest_one_is() {
+fn a_take_is_as_long_as_he_talks() {
     let dir = Folder::new();
     let ears = ears_in(&dir);
-    // a microphone left open, giving sound for as long as it is read
-    let longest = crate::takes::LONGEST as usize;
-    let mic = Mic::of(&vec![1u8; longest + 32000], Duration::ZERO);
+    // a microphone left open for ten minutes
+    let longest = crate::ears::RATE as usize * 2 * 600;
+    let mic = Mic::of(&vec![1u8; longest], Duration::ZERO);
     let capture = ears.takes().capture(Aim::default());
     let tape = capture.tape(&mic);
     let mut read = 0;
@@ -265,7 +267,6 @@ fn a_take_ends_at_the_longest_one_is() {
         }
     });
     assert_eq!(read, longest);
-    // the microphone is closed for him there
     assert!(*mic.stopped.lock().unwrap());
     assert_eq!(kept(&ears, &dir, &capture.id).1, Some(longest));
 }

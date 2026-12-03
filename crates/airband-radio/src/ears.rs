@@ -435,7 +435,7 @@ impl Ears {
                     // he has finished: the microphone closes now, with its tone, and not after the upload
                     host.record_stop();
                     host.status(RadioStatus::Sending);
-                    match crate::hears::transcribe(&with, &crate::hears::wav(RATE, &pcm), &phrases) {
+                    match crate::hears::transcribe(&with, RATE, &pcm, &phrases) {
                         Ok(text) => Got::Words(Some(text)),
                         // the service's reason names it already
                         Err(why) => Got::Failed(Unheard::Service { why }),

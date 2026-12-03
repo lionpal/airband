@@ -390,8 +390,9 @@ final class Voice: NSObject, @unchecked Sendable {
             guard error == nil, out.frameLength > 0, let data = out.int16ChannelData else { return }
             let bytes = Data(bytes: data[0], count: Int(out.frameLength) * 2)
             self.recLock.lock()
-            // the core reads this as it comes and keeps it; four minutes at most are held here if it stops reading
-            if self.recording, self.captured.count < 8_000_000 { self.captured.append(bytes); self.recLock.signal() }
+            // the core reads this as it comes and keeps it on the phone; how long a take may be is the core's to
+            // say, so everything captured is held here until it is read
+            if self.recording { self.captured.append(bytes); self.recLock.signal() }
             self.recLock.unlock()
         }
         recEngine.prepare()

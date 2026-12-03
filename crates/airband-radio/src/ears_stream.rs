@@ -121,8 +121,6 @@ pub(crate) fn live(wire: &'static Wire, pass: PassFor, host: &dyn RadioHost, rat
 /// The listening itself, on a stream made ready.
 fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: u32, manual: bool) -> Result<Option<String>, Unheard> {
     let mut end = Endpointer::new(rate);
-    // a microphone he left open is closed for him once the take is as long as one is ([`crate::takes::Tape`]):
-    // what he said is kept and goes as said
     loop {
         let bytes = host.record_read();
         if bytes.is_empty() {
