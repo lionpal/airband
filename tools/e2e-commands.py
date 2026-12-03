@@ -21,7 +21,9 @@ every tool runs with this run's throwaway home as its home.
   on, so what came of it is read from OpenCode's own record of the session there, once that says it is over.
 - Antigravity CLI: on a Gemini API key in GEMINI_API_KEY (in the run's environment, never on a command line);
   without one its part is skipped, and said to be.
-Copied logins are deleted at the end, whatever happened. Nothing here touches his tower or his phone. A tool that
+A copied login is used only while it has well over the run's length left (`lasts`): a copy that refreshes itself
+changes the refresh token it shares with his own, which signs his own out. One that would need refreshing is not
+used, and its part is skipped, and said to be. Copied logins are deleted at the end, whatever happened. Nothing here touches his tower or his phone. A tool that
 is not installed is skipped, and said to be.
 """
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request, urllib.error
@@ -95,6 +97,22 @@ results, skipped = [], []
 def check(name, ok, detail=""):
     results.append((name, bool(ok)))
     print(("  ok    " if ok else "  FAIL  ") + name + (f"   [{detail}]" if detail and not ok else ""), flush=True)
+# a copied login must not need refreshing before the run is over: a refresh of the copy signs his own out
+LONGEST_RUN = 3600
+def lasts(expires_at_seconds, refreshed_at_seconds=None):
+    """Whether a login can be used as it is, for longer than any run: its access token is good past the run, and
+    (Codex) it is not old enough for its tool to refresh it on its own (eight days)."""
+    now = time.time()
+    fresh = refreshed_at_seconds is None or now - refreshed_at_seconds < 7 * 86400
+    return expires_at_seconds is not None and expires_at_seconds > now + LONGEST_RUN and fresh
+def jwt_expiry(token):
+    """When a JWT access token runs out, in seconds; never printed."""
+    import base64
+    try:
+        part = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["exp"]
+    except Exception:
+        return None
 def skip(name, why):
     skipped.append(name)
     print(f"  skip  {name}: {why}", flush=True)
@@ -174,7 +192,18 @@ try:
     with os.fdopen(fd, "w") as f:
         # never printed: it goes from the keychain to this file and nowhere else
         signed_in = subprocess.run(["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"], stdout=f, stderr=subprocess.DEVNULL).returncode == 0
-    me = start("claude-code", shop) if signed_in else skip("claude-code", "no Claude Code login in this Mac's keychain")
+    if signed_in:
+        try:
+            expires = json.load(open(login))["claudeAiOauth"]["expiresAt"] / 1000
+        except Exception:
+            expires = None
+        if not lasts(expires):
+            os.remove(login)
+            signed_in = None
+    if signed_in is None:
+        me = skip("claude-code", "his Claude Code login runs out within the hour: a copy would refresh it and sign his own out")
+    else:
+        me = start("claude-code", shop) if signed_in else skip("claude-code", "no Claude Code login in this Mac's keychain")
     if me:
         items = listed(me)
         greet = items.get("greet", {})
@@ -204,6 +233,8 @@ try:
         skip("codex", "Codex or npx is not installed")
     elif not os.path.exists(auth):
         skip("codex", "Codex is not signed in on this Mac")
+    elif not (lambda a: lasts(jwt_expiry(a.get("tokens", {}).get("access_token", "")), time.mktime(time.strptime(a["last_refresh"][:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone if a.get("last_refresh") else None))(json.load(open(auth))):
+        skip("codex", "his Codex login would be refreshed: a copy would refresh it and sign his own out")
     else:
         copy = os.path.join(codex_home, "auth.json")
         logins.append(copy)
