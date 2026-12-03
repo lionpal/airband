@@ -21,7 +21,7 @@ pub enum Said {
     /// What a copy that was looked at holds, or why it was not taken ([`news`]).
     News(News),
     /// The copy kept here was not used, and why.
-    KeptNotUsed(String),
+    KeptNotUsed(airband_core::catalog::NotTaken),
     /// The copy kept here could not be read, so the one built in is used.
     KeptUnreadable(String),
     /// A copy kept here with no signature beside it, or a signature and no copy.
@@ -29,7 +29,7 @@ pub enum Said {
     /// The published copy's address answered with this status, not the catalogue.
     PublishedAnswered(u16),
     /// The published copy was not taken, and why.
-    NotTaken(String),
+    NotTaken(airband_core::catalog::NotTaken),
     /// The copy taken could not be kept for next time.
     NotKept(String),
 }

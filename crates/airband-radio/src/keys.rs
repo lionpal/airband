@@ -23,7 +23,7 @@ pub(crate) fn check(check: &Check, key: &str, settings: &BTreeMap<String, String
     let url = match check.address(settings) {
         // one that does not name a place to reach (a setting that made it no address) is his setting to fix,
         // not a connection that failed
-        Ok(url) if airband_core::links::web(&url).is_none() => return KeyCheck::BadSetting { why: format!("“{url}” is not an address. Check the settings for this service.") },
+        Ok(url) if airband_core::links::web(&url).is_none() => return KeyCheck::BadSetting { why: airband_core::providers::NotFilled::Nowhere { url } },
         Ok(url) => url,
         Err(bad_setting) => return bad_setting,
     };
@@ -115,7 +115,7 @@ mod tests {
         assert_eq!(check(&row("http://127.0.0.1:9/models"), "good", &set), KeyCheck::Unreachable);
         // a setting the address names that he has not filled in is said as that, never as no connection
         let unset = check(&row("https://{region}.example/models"), "good", &set);
-        assert!(matches!(&unset, KeyCheck::BadSetting { why } if why.contains("region")), "{unset:?}");
+        assert!(matches!(&unset, KeyCheck::BadSetting { why: airband_core::providers::NotFilled::NotAPart { field, .. } } if field == "region"), "{unset:?}");
         let p = airband_core::catalog::current().providers[0].clone();
         assert!(!unset.said(&p.name).unwrap().contains("connection"));
     }

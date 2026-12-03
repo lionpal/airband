@@ -28,6 +28,90 @@ impl std::fmt::Display for Note {
     }
 }
 
+/// Why a copy of the catalogue was not taken (or, for one about to be published, would not be).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotTaken {
+    /// It is not signed by airband's key, or its signature does not read.
+    NotSigned,
+    /// It does not read as a catalogue: why, for the log.
+    Unreadable(String),
+    /// It is of a newer shape than this build reads (it says this one): this build is to be updated.
+    NewerShape(String),
+    /// It says it is something other than a catalogue this build reads (this).
+    NotACatalog(String),
+    /// It does not say until when it may be taken.
+    NoEnd,
+    /// It has run out: it was replaced long ago, and is not served again.
+    RunOut,
+    /// It is not well formed.
+    Malformed(Malformed),
+    /// It would do something a later copy may not.
+    Forbidden(Forbidden),
+    /// The hash it carries is not the hash of its rows.
+    WrongHash,
+    /// Its rev is not higher than this one's, the copy published before it.
+    NotNewer(u64),
+}
+
+/// What a later copy may not do, whoever signed it ([`allowed`]), with the row it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Forbidden {
+    /// Change how a provider this build knows is reached.
+    HowReached(String),
+    /// Change where it is reached.
+    WhereReached(String),
+    /// Have it reached a new way.
+    NewWay(String),
+    /// Change whether it takes a key.
+    TakesKey(String),
+    /// Change where a key for it is sent to be tested.
+    KeyTestedAt(String),
+    /// Change the program run to start a coding tool.
+    Program(String),
+    /// Name a model that is not airband's to offer.
+    NotOurs(String),
+    /// Change a model's files without a new version.
+    Files(String),
+}
+
+impl From<Malformed> for NotTaken {
+    fn from(m: Malformed) -> NotTaken {
+        NotTaken::Malformed(m)
+    }
+}
+
+impl std::fmt::Display for NotTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotTaken::NotSigned => f.write_str("the catalog is not signed by airband"),
+            NotTaken::Unreadable(why) => write!(f, "the catalog does not read: {why}"),
+            NotTaken::NewerShape(said) => write!(f, "this copy of the catalog is of a newer shape ({said}) than this build reads ({SPEAKS})"),
+            NotTaken::NotACatalog(said) => write!(f, "this is not a catalog this build reads (it says {said})"),
+            NotTaken::NoEnd => f.write_str("this copy of the catalog does not say until when it may be taken"),
+            NotTaken::RunOut => f.write_str("this copy of the catalog has run out"),
+            NotTaken::Malformed(m) => write!(f, "{m}"),
+            NotTaken::Forbidden(what) => write!(f, "{what}"),
+            NotTaken::WrongHash => f.write_str("the hash it carries is not the hash of its rows"),
+            NotTaken::NotNewer(rev) => write!(f, "its rev is not higher than the one before ({rev})"),
+        }
+    }
+}
+
+impl std::fmt::Display for Forbidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Forbidden::HowReached(p) => write!(f, "the catalog would change how {p} is reached"),
+            Forbidden::WhereReached(p) => write!(f, "the catalog would change where {p} is reached"),
+            Forbidden::NewWay(p) => write!(f, "the catalog would have {p} reached a new way"),
+            Forbidden::TakesKey(p) => write!(f, "the catalog would change whether {p} takes a key"),
+            Forbidden::KeyTestedAt(p) => write!(f, "the catalog would change where a key for {p} is sent to be tested"),
+            Forbidden::Program(t) => write!(f, "the catalog would change the program run to start {t}"),
+            Forbidden::NotOurs(m) => write!(f, "the catalog names a model that is not airband's to offer: {m}"),
+            Forbidden::Files(m) => write!(f, "the catalog would change the files of {m} without a new version"),
+        }
+    }
+}
+
 /// A new offer of a provider this build knows, reached exactly as one of its offers is, and by nothing that
 /// runs a program: the one kind of new offer a later copy may add.
 fn known_way(known: &Provider, o: &Offer) -> bool {
@@ -46,15 +130,15 @@ fn own_start(built: &Catalog, id: &str) -> (Vec<crate::tools::Launcher>, BTreeMa
 ///
 /// The copy taken replaces the one in use ([`current`]); whoever is part way through reading the one
 /// before finishes with that.
-pub fn accept(document: &[u8], signature: &str) -> Result<Taken, String> {
+pub fn accept(document: &[u8], signature: &str) -> Result<Taken, NotTaken> {
     signed(document, signature)?;
-    let text = std::str::from_utf8(document).map_err(|e| e.to_string())?;
+    let text = std::str::from_utf8(document).map_err(|e| NotTaken::Unreadable(e.to_string()))?;
     take(&CURRENT, text, crate::clock::now_secs())
 }
 
 /// Weigh a copy against the one in use in `slot` and put it in its place, in one hold of the lock: two copies
 /// taken at once (the kept one at start and a fetched one) can never leave the older in use.
-pub(super) fn take(slot: &RwLock<Option<Arc<Catalog>>>, text: &str, now: u64) -> Result<Taken, String> {
+pub(super) fn take(slot: &RwLock<Option<Arc<Catalog>>>, text: &str, now: u64) -> Result<Taken, NotTaken> {
     let mut slot = slot.write().unwrap_or_else(|e| e.into_inner());
     let in_use = slot.get_or_insert_with(|| built_shared().clone()).clone();
     let (newer, taken) = weigh(text, now, &in_use)?;
@@ -69,46 +153,47 @@ const MODELS_HOST: &str = "airband.dev";
 const MODELS_PATH: &str = "/models/";
 
 /// Is this document signed by airband's catalogue key?
-pub fn signed(document: &[u8], signature: &str) -> Result<(), String> {
-    let key = VerifyingKey::from_bytes(&SIGNED_BY).map_err(|e| e.to_string())?;
-    let sig = crate::encode::unbase64(signature.trim()).ok_or("the catalog's signature does not read")?;
-    let sig = Signature::from_slice(&sig).map_err(|_| "the catalog's signature does not read")?;
-    key.verify(document, &sig).map_err(|_| "the catalog is not signed by airband".to_string())
+pub fn signed(document: &[u8], signature: &str) -> Result<(), NotTaken> {
+    let key = VerifyingKey::from_bytes(&SIGNED_BY).map_err(|_| NotTaken::NotSigned)?;
+    let sig = crate::encode::unbase64(signature.trim()).ok_or(NotTaken::NotSigned)?;
+    let sig = Signature::from_slice(&sig).map_err(|_| NotTaken::NotSigned)?;
+    key.verify(document, &sig).map_err(|_| NotTaken::NotSigned)
 }
 
 /// A document about to be published, read and checked the way a build would on taking it: it reads, it is
 /// well formed, and it says when it runs out.
-pub fn inspect(text: &str) -> Result<Catalog, String> {
+pub fn inspect(text: &str) -> Result<Catalog, NotTaken> {
     let c = read(text)?;
     check(&c)?;
-    if hash_of(text)? != c.hash {
-        return Err("the hash it carries is not the hash of its rows".into());
+    if hash_of(text).map_err(NotTaken::Unreadable)? != c.hash {
+        return Err(NotTaken::WrongHash);
     }
     match serde_json::from_str::<Value>(text).ok().and_then(|v| v["expires"].as_u64()) {
         Some(until) if until > crate::clock::now_secs() => Ok(c),
-        _ => Err("it does not say when it runs out, or already has".into()),
+        Some(_) => Err(NotTaken::RunOut),
+        None => Err(NotTaken::NoEnd),
     }
 }
 
 /// Would this build, holding `before` (the copy published now), take `newer` in its place? Held to the
 /// catalogue this build has compiled in: the build being released is the only one that matters, so what an
 /// older build had compiled in is never asked. For checking a document against the copy published before it.
-pub fn would_take(newer: &str, before: &str) -> Result<(), String> {
+pub fn would_take(newer: &str, before: &str) -> Result<(), NotTaken> {
     let before = read(before)?;
     match weigh(newer, crate::clock::now_secs(), &before)? {
         (Some(_), _) => Ok(()),
-        (None, _) => Err(format!("its rev is not higher than the one before ({})", before.rev)),
+        (None, _) => Err(NotTaken::NotNewer(before.rev)),
     }
 }
 
 /// Everything about taking a copy but the signature: is it newer than `have`, in date, and within what a
 /// later copy may do? The catalogue to use from now on, when it is.
-pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Catalog>, Taken), String> {
+pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Catalog>, Taken), NotTaken> {
     let built = built();
-    let expires = serde_json::from_str::<Value>(text).map_err(|e| format!("the catalog does not read: {e}"))?["expires"].as_u64().ok_or("this copy of the catalog does not say until when it may be taken")?;
+    let expires = serde_json::from_str::<Value>(text).map_err(|e| NotTaken::Unreadable(e.to_string()))?["expires"].as_u64().ok_or(NotTaken::NoEnd)?;
     // a signed copy says until when it may be taken, so one that was replaced long ago cannot be served again
     if expires <= now {
-        return Err("this copy of the catalog has run out".into());
+        return Err(NotTaken::RunOut);
     }
     let mut newer = read(text)?;
     if newer.rev < have.rev {
@@ -166,7 +251,7 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
         }
     }
     if newer.providers.is_empty() {
-        return Err("the catalog has no providers in it".into());
+        return Err(Malformed::NoProviders.into());
     }
     // A provider or tool this build has compiled in is never lost by taking a copy: when the copy does not list it
     // (or lists it in a shape this build cannot read) and does not say it is retired, the compiled-in row
@@ -185,7 +270,7 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
         }
     }
     check(&newer)?;
-    allowed(&newer, built)?;
+    allowed(&newer, built).map_err(NotTaken::Forbidden)?;
     let left_out = newer.left_out.clone();
     Ok((Some(newer), Taken { newer: true, left_out, note: None }))
 }
@@ -205,35 +290,35 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
 /// - Whether a known provider takes a key does not change, nor where and how its key is sent to be tested.
 /// - A version of a model this build knows keeps its files. New files are a new version.
 /// - A model's files come from airband's address.
-pub(super) fn allowed(newer: &Catalog, built: &Catalog) -> Result<(), String> {
+pub(super) fn allowed(newer: &Catalog, built: &Catalog) -> Result<(), Forbidden> {
     for p in &newer.providers {
         let Some(known) = built.providers.iter().find(|b| b.id == p.id) else { continue };
         for o in &p.offers {
             match known.offers.iter().find(|x| x.id == o.id) {
                 Some(was) => {
                     if o.by != was.by || o.job != was.job {
-                        return Err(format!("the catalog would change how {} is reached", p.id));
+                        return Err(Forbidden::HowReached(p.id.clone()));
                     }
                     if reach(o) != reach(was) {
-                        return Err(format!("the catalog would change where {} is reached", p.id));
+                        return Err(Forbidden::WhereReached(p.id.clone()));
                     }
                 }
-                None if !known_way(known, o) => return Err(format!("the catalog would have {} reached a new way", p.id)),
+                None if !known_way(known, o) => return Err(Forbidden::NewWay(p.id.clone())),
                 None => {}
             }
         }
         if known.key != p.key {
-            return Err(format!("the catalog would change whether {} takes a key", p.id));
+            return Err(Forbidden::TakesKey(p.id.clone()));
         }
         // testing a key sends it: where and how is this build's own for every provider it knows
         if known.check != p.check {
-            return Err(format!("the catalog would change where a key for {} is sent to be tested", p.id));
+            return Err(Forbidden::KeyTestedAt(p.id.clone()));
         }
     }
     // the same for how a coding tool is started: only what this build came with
     for t in &newer.tools {
         if (t.launchers.clone(), t.with.clone()) != own_start(built, &t.id) {
-            return Err(format!("the catalog would change the program run to start {}", t.id));
+            return Err(Forbidden::Program(t.id.clone()));
         }
     }
     for m in &newer.models {
@@ -241,10 +326,10 @@ pub(super) fn allowed(newer: &Catalog, built: &Catalog) -> Result<(), String> {
         // web addresses
         let ours = crate::links::web(&m.base).is_some_and(|u| u.scheme() == "https" && u.host_str() == Some(MODELS_HOST) && u.path().starts_with(MODELS_PATH));
         if !ours {
-            return Err(format!("the catalog names a model that is not airband's to offer: {}", m.kind));
+            return Err(Forbidden::NotOurs(m.kind.clone()));
         }
         if built.models.iter().any(|b| b.kind == m.kind && b.version == m.version && b.files != m.files) {
-            return Err(format!("the catalog would change the files of {} without a new version", m.kind));
+            return Err(Forbidden::Files(m.kind.clone()));
         }
     }
     Ok(())

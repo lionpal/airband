@@ -403,17 +403,18 @@ mod tests {
         offer.asks.retain(|a| a.field != "voice");
         provider.offers[o] = Arc::new(offer);
         c.providers[p] = Arc::new(provider);
-        assert!(check(&c).unwrap_err().contains("usual voice"));
+        assert!(matches!(check(&c), Err(Malformed::NoUsualVoice(Voiced::Offer { .. }))), "{:?}", check(&c));
         let mut c = read(BUILT_IN).unwrap();
         let m = c.models.iter().position(|m| m.job == Job::Voice).unwrap();
         let mut model = (*c.models[m]).clone();
         model.usual_voice = "nobody".into();
+        let kind = model.kind.clone();
         c.models[m] = Arc::new(model);
-        assert!(check(&c).unwrap_err().contains("usual voice"));
+        assert_eq!(check(&c), Err(Malformed::NoUsualVoice(Voiced::Model(kind))));
     }
 
     /// The built-in document with a change made to it, weighed as a copy offered to this build.
-    fn offered(edit: &dyn Fn(&mut Value)) -> Result<(Option<Catalog>, Taken), String> {
+    fn offered(edit: &dyn Fn(&mut Value)) -> Result<(Option<Catalog>, Taken), NotTaken> {
         let mut doc: Value = serde_json::from_str(BUILT_IN).unwrap();
         doc["rev"] = (built().rev + 1).into();
         doc["expires"] = (crate::clock::now_secs() + 3600).into();
@@ -505,8 +506,8 @@ mod tests {
         let built_says: Value = serde_json::from_str(BUILT_IN).unwrap();
         assert_eq!(built_says["schema"], SPEAKS.schema());
         let newer = offered(&|doc| doc["schema"] = "airband.catalog/2".into());
-        assert!(newer.as_ref().is_err_and(|why| why.contains("newer shape")), "{:?}", newer.map(|_| ()));
-        assert!(offered(&|doc| doc["schema"] = "airband.kept.tile/1".into()).is_err());
+        assert_eq!(newer.err(), Some(NotTaken::NewerShape("airband.catalog/2".into())));
+        assert_eq!(offered(&|doc| doc["schema"] = "airband.kept.tile/1".into()).err(), Some(NotTaken::NotACatalog("airband.kept.tile/1".into())));
         // as copies were published before the shape was said
         let (taken, _) = offered(&|doc| {
             doc.as_object_mut().unwrap().remove("schema");
@@ -574,9 +575,8 @@ mod tests {
         let said = offered(&|d| {
             d.as_object_mut().unwrap().remove("expires");
         })
-        .err()
-        .unwrap();
-        assert!(said.contains("does not say until when"), "{said}");
+        .err();
+        assert_eq!(said, Some(NotTaken::NoEnd));
     }
 
     #[test]
@@ -755,11 +755,14 @@ mod tests {
         .unwrap();
         assert!(taken.is_none() && said.note == Some(Note::SameRevOtherRows { rev: built().rev }));
         // run out, or never said when it does: refused, so a copy replaced long ago cannot be served again
-        assert!(offered(&|d| d["expires"] = (crate::clock::now_secs() - 1).into()).is_err());
-        assert!(offered(&|d| {
-            d.as_object_mut().unwrap().remove("expires");
-        })
-        .is_err());
+        assert_eq!(offered(&|d| d["expires"] = (crate::clock::now_secs() - 1).into()).err(), Some(NotTaken::RunOut));
+        assert_eq!(
+            offered(&|d| {
+                d.as_object_mut().unwrap().remove("expires");
+            })
+            .err(),
+            Some(NotTaken::NoEnd)
+        );
     }
 
     #[test]
@@ -768,7 +771,7 @@ mod tests {
         let with = |edit: &dyn Fn(&mut Value)| {
             let mut doc: Value = serde_json::from_str(BUILT_IN).unwrap();
             edit(&mut doc);
-            read(&doc.to_string()).and_then(|c| allowed(&c, &built))
+            read(&doc.to_string()).and_then(|c| allowed(&c, &built).map_err(NotTaken::Forbidden))
         };
         // what a tool's code is told (a program's name, an address) is this build's own too
         assert!(with(&|d| d["tools"][0]["with"]["program"] = "other".into()).is_err());
@@ -789,7 +792,7 @@ mod tests {
     fn a_copy_not_signed_by_airband_is_refused() {
         let doc = built_in(crate::clock::now_secs() + 3600).replace(&format!("\"rev\":{}", built().rev), "\"rev\":999999");
         let forged = crate::encode::base64(&[7u8; 64]);
-        assert!(accept(doc.as_bytes(), &forged).is_err());
+        assert_eq!(accept(doc.as_bytes(), &forged).err(), Some(NotTaken::NotSigned));
         assert!(current().rev < 999999);
     }
 

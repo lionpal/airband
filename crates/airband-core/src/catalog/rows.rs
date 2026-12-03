@@ -94,15 +94,15 @@ pub(crate) fn hash_of(document: &str) -> Result<String, String> {
 }
 include!("../catalog_hash.rs");
 
-pub(super) fn read(text: &str) -> Result<Catalog, String> {
-    let doc: Document = serde_json::from_str(text).map_err(|e| format!("the catalog does not read: {e}"))?;
+pub(super) fn read(text: &str) -> Result<Catalog, NotTaken> {
+    let doc: Document = serde_json::from_str(text).map_err(|e| NotTaken::Unreadable(e.to_string()))?;
     // a document with no shape said is from before shapes were, and reads as this one; one of a newer shape is
     // not read at all, so the copy in hand is kept and this is said
     if let Some(said) = &doc.schema {
         match SPEAKS.read(said) {
             crate::schema::Said::Speaks(_) => {}
-            crate::schema::Said::Newer(_) => return Err(format!("this copy of the catalog is of a newer shape ({said}) than this build reads ({SPEAKS})")),
-            crate::schema::Said::Older(_) | crate::schema::Said::Other => return Err(format!("this is not a catalog this build reads (it says {said})")),
+            crate::schema::Said::Newer(_) => return Err(NotTaken::NewerShape(said.clone())),
+            crate::schema::Said::Older(_) | crate::schema::Said::Other => return Err(NotTaken::NotACatalog(said.clone())),
         }
     }
     let mut left_out = Vec::new();

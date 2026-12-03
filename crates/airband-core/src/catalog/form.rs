@@ -8,39 +8,106 @@ pub(super) fn plain(name: &str) -> bool {
     name.bytes().next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_'))
 }
 
+/// Why a catalogue is not well formed, with the row it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Malformed {
+    NoProviders,
+    /// This cannot be a provider's id.
+    ProviderId(String),
+    ProviderTwice(String),
+    /// An offer's id that cannot be one, or is there twice.
+    OfferId { provider: String, offer: String },
+    Interface { provider: String, interface: String },
+    /// A setting's name that cannot be one, or is there twice.
+    Setting { provider: String, field: String },
+    /// A provider with a voice that has no name.
+    UnnamedVoice(String),
+    /// An offer or a model with voices names no usual voice of its own.
+    NoUsualVoice(Voiced),
+    /// More than one preferred offer writes summaries with this sign-in.
+    TwoPreferred(String),
+    /// Another model for this one's job is marked usual too.
+    TwoUsual(String),
+    /// A model's name or version that cannot be part of a folder, or is there twice.
+    ModelName(String),
+    /// A model with a file outside its own folder, or one with no size or hash.
+    ModelFiles(String),
+    /// A model whose files are not fetched over https.
+    NotHttps(String),
+    /// No one to write to, more than one, or a number a text cannot go to.
+    Contact,
+    /// A kind of link that cannot be shown: why.
+    Links(String),
+    Machines(NotMachines),
+    /// A server program that cannot be fetched safely.
+    Server(String),
+}
+
+/// What has voices: an offer of a provider's, or a model on the phone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Voiced {
+    Offer { provider: String, offer: String },
+    Model(String),
+}
+
+impl std::fmt::Display for Malformed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Malformed::NoProviders => f.write_str("the catalog has no providers in it"),
+            Malformed::ProviderId(id) => write!(f, "\"{id}\" cannot be a provider's id"),
+            Malformed::ProviderTwice(id) => write!(f, "{id} is listed twice"),
+            Malformed::OfferId { provider, offer } => write!(f, "{provider}: \"{offer}\" cannot be an offer's id, or is there twice"),
+            Malformed::Interface { provider, interface } => write!(f, "{provider}: \"{interface}\" cannot be an interface's name"),
+            Malformed::Setting { provider, field } => write!(f, "{provider}: \"{field}\" cannot be a setting's name, or is there twice"),
+            Malformed::UnnamedVoice(provider) => write!(f, "{provider}: a voice with no name"),
+            Malformed::NoUsualVoice(Voiced::Offer { provider, offer }) => write!(f, "{provider} {offer}: names no usual voice of its own"),
+            Malformed::NoUsualVoice(Voiced::Model(kind)) => write!(f, "{kind}: names no usual voice of its own"),
+            Malformed::TwoPreferred(login) => write!(f, "{login}: more than one preferred offer writes summaries with this sign-in"),
+            Malformed::TwoUsual(kind) => write!(f, "{kind}: another model for its job is marked usual too"),
+            Malformed::ModelName(kind) => write!(f, "\"{kind}\" cannot be a model's name, or is there twice"),
+            Malformed::ModelFiles(kind) => write!(f, "{kind}: a file outside its own folder, or one with no size or hash"),
+            Malformed::NotHttps(kind) => write!(f, "{kind}: its files are not fetched over https"),
+            Malformed::Contact => f.write_str("the catalog names no one to write to, more than one, or a number a text cannot go to"),
+            Malformed::Links(why) => f.write_str(why),
+            Malformed::Machines(why) => write!(f, "{why}"),
+            Malformed::Server(id) => write!(f, "{id}: not a program that can be fetched safely"),
+        }
+    }
+}
+
 /// Is this catalogue well formed? Run on every copy before it is taken, on the one built in by the tests,
 /// and on a document about to be published (`airband catalog check`).
-pub fn check(c: &Catalog) -> Result<(), String> {
+pub fn check(c: &Catalog) -> Result<(), Malformed> {
     if c.providers.is_empty() {
-        return Err("the catalog has no providers in it".into());
+        return Err(Malformed::NoProviders);
     }
     for p in &c.providers {
         if !plain(&p.id) || crate::providers::Use::reserved(&p.id) {
-            return Err(format!("\"{}\" cannot be a provider's id", p.id));
+            return Err(Malformed::ProviderId(p.id.clone()));
         }
         if c.providers.iter().filter(|o| o.id == p.id).count() != 1 {
-            return Err(format!("{} is listed twice", p.id));
+            return Err(Malformed::ProviderTwice(p.id.clone()));
         }
         for o in &p.offers {
             // an offer's id sits beside the provider's where a choice is written down
             if !plain(&o.id) || crate::providers::Use::reserved(&o.id) || p.offers.iter().filter(|x| x.id == o.id).count() != 1 {
-                return Err(format!("{}: \"{}\" cannot be an offer's id, or is there twice", p.id, o.id));
+                return Err(Malformed::OfferId { provider: p.id.clone(), offer: o.id.clone() });
             }
             if !plain(&o.by.interface) {
-                return Err(format!("{}: \"{}\" cannot be an interface's name", p.id, o.by.interface));
+                return Err(Malformed::Interface { provider: p.id.clone(), interface: o.by.interface.clone() });
             }
             for a in &o.asks {
                 // a setting sits beside `kind`, `offer` and `key` where it is written down
                 if !plain(&a.field) || crate::providers::Use::reserved(&a.field) || o.asks.iter().filter(|x| x.field == a.field).count() != 1 {
-                    return Err(format!("{}: \"{}\" cannot be a setting's name, or is there twice", p.id, a.field));
+                    return Err(Malformed::Setting { provider: p.id.clone(), field: a.field.clone() });
                 }
             }
             if o.voices.iter().any(|v| v.id.is_empty() || v.name.is_empty()) {
-                return Err(format!("{}: a voice with no name", p.id));
+                return Err(Malformed::UnnamedVoice(p.id.clone()));
             }
             // an offer with voices says which one is used until he chooses, and it is one of its own
             if !o.voices.is_empty() && !o.usual("voice").is_some_and(|usual| o.voices.iter().any(|v| v.id == usual)) {
-                return Err(format!("{} {}: names no usual voice of its own", p.id, o.id));
+                return Err(Malformed::NoUsualVoice(Voiced::Offer { provider: p.id.clone(), offer: o.id.clone() }));
             }
         }
     }
@@ -49,14 +116,14 @@ pub fn check(c: &Catalog) -> Result<(), String> {
     for p in &c.providers {
         for o in p.offers.iter().filter(|o| !o.login.is_empty() && o.preferred && o.job == crate::providers::Job::Summary) {
             if c.providers.iter().flat_map(|q| q.offers.iter()).filter(|x| x.login == o.login && x.preferred && x.job == o.job).count() != 1 {
-                return Err(format!("{}: more than one preferred offer writes summaries with this sign-in", o.login));
+                return Err(Malformed::TwoPreferred(o.login.clone()));
             }
         }
     }
     // a job has one model to start with at most
     for m in c.models.iter().filter(|m| m.usual()) {
         if c.models.iter().filter(|o| o.job == m.job && o.usual()).count() != 1 {
-            return Err(format!("{}: another model for its job is marked usual too", m.kind));
+            return Err(Malformed::TwoUsual(m.kind.clone()));
         }
     }
     // a model's name, its version and its files' paths are parts of a folder on the device: none may lead
@@ -64,28 +131,28 @@ pub fn check(c: &Catalog) -> Result<(), String> {
     let part = |name: &str| !name.is_empty() && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'));
     for m in &c.models {
         if m.job == crate::providers::Job::Voice && !m.voices.iter().any(|v| v.name == m.usual_voice) {
-            return Err(format!("{}: names no usual voice of its own", m.kind));
+            return Err(Malformed::NoUsualVoice(Voiced::Model(m.kind.clone())));
         }
         if !plain(&m.kind) || !(m.version.is_empty() || plain(&m.version)) || c.models.iter().filter(|o| o.kind == m.kind).count() != 1 {
-            return Err(format!("\"{}\" cannot be a model's name, or is there twice", m.kind));
+            return Err(Malformed::ModelName(m.kind.clone()));
         }
         if m.files.is_empty() || m.files.iter().any(|ModelFile { path, size, sha256: sha }| path.split('/').any(|p| !part(p)) || *size == 0 || !crate::encode::is_hex(sha, 64..=64)) {
-            return Err(format!("{}: a file outside its own folder, or one with no size or hash", m.kind));
+            return Err(Malformed::ModelFiles(m.kind.clone()));
         }
         if !crate::links::secure(&m.base) {
-            return Err(format!("{}: its files are not fetched over https", m.kind));
+            return Err(Malformed::NotHttps(m.kind.clone()));
         }
     }
     // one person to write to, by a name and a number a text message can go to
     match c.contact.as_slice() {
         [one] if !one.name.trim().is_empty() && one.sms.strip_prefix('+').is_some_and(|d| (8..=15).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit())) => {}
-        _ => return Err("the catalog names no one to write to, more than one, or a number a text cannot go to".into()),
+        _ => return Err(Malformed::Contact),
     }
-    crate::links::check(&c.links)?;
-    check_machines(&c.machines).map_err(|e| e.to_string())?;
+    crate::links::check(&c.links).map_err(Malformed::Links)?;
+    check_machines(&c.machines).map_err(Malformed::Machines)?;
     for s in &c.servers {
         if !plain(&s.id) || !crate::links::secure(&s.base) || s.archives.iter().any(|a| !part(&a.file) || !crate::encode::is_hex(&a.sha256, 64..=64)) || s.program.split('/').any(|p| !part(p)) {
-            return Err(format!("{}: not a program that can be fetched safely", s.id));
+            return Err(Malformed::Server(s.id.clone()));
         }
     }
     Ok(())
