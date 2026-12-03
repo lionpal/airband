@@ -70,7 +70,7 @@ pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
 }
 
 /// One line of the chat: something an agent said, cut to a line or two, or something he said.
-#[derive(Clone, uniffi::Record)]
+#[derive(Clone, PartialEq, uniffi::Record)]
 pub struct ChatMessage {
     pub seq: u64,
     pub id: String,
@@ -174,14 +174,15 @@ pub(crate) fn chat_link(l: airband_core::links::Link) -> ChatLink {
 
 /// A picture an agent looked at or made for him. The size is known before the picture is fetched, so a host
 /// can lay it out at once.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ChatPicture {
     pub id: String,
     pub width: u32,
     pub height: u32,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+/// An agent as a computer's feed tells it, for the desk's own use: the app is shown each as a [`crate::DeskMember`].
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatAgent {
     /// Stable while the agent runs.
     pub id: String,
@@ -234,7 +235,8 @@ pub struct QuickMessage {
     pub text: String,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+/// What a computer's feed holds, for the radio and the desk: never handed to the app as it is.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatFeed {
     pub messages: Vec<ChatMessage>,
     pub agents: Vec<ChatAgent>,

@@ -93,7 +93,7 @@ impl Spoken<'_> {
     }
 }
 
-impl RadioHost for Spoken<'_> {
+impl Microphone for Spoken<'_> {
     fn record_start(&self, _: u32) -> bool {
         *self.opened.lock().unwrap() = Some(Instant::now());
         true
@@ -107,19 +107,22 @@ impl RadioHost for Spoken<'_> {
         thread::sleep(due.saturating_duration_since(Instant::now()));
         piece
     }
-    fn record_stop(&self) {}
+}
+impl Speaker for Spoken<'_> {}
+impl Screen for Spoken<'_> {
     fn told(&self, text: String) {
         println!("told: {text}");
     }
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
     fn status(&self, _: RadioStatus) {}
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
-    fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
+    fn hearing(&self, text: String) {
+        let at = self.since();
+        println!("{at:>6} ms  {text}");
+        self.shown.lock().unwrap().push((at, text));
+    }
+}
+impl Engine for Spoken<'_> {
     fn run_model(&self, _: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
         assert_eq!(job, ChoiceJob::Ears);
         let began = self.since();
@@ -127,12 +130,8 @@ impl RadioHost for Spoken<'_> {
         self.readings.lock().unwrap().push(Reading { began, ended: self.since(), sound_ms: input.len() / 32, ran: words.is_some() });
         words
     }
-    fn hearing(&self, text: String) {
-        let at = self.since();
-        println!("{at:>6} ms  {text}");
-        self.shown.lock().unwrap().push((at, text));
-    }
 }
+impl Typed for Spoken<'_> {}
 
 /// The sound of a WAV file of 16 kHz 16-bit mono: what its `data` chunk holds.
 fn wav_pcm(wav: &[u8]) -> Vec<u8> {
@@ -203,7 +202,7 @@ fn dictate(phonon: &Phonon, m: &crate::models::Model, folder: &str, wav: &str) {
     let ears = Ears::new(Arc::new(Senses { takes: crate::takes::Takes::open(&dir.path()).0, ..Senses::default() }));
     let mic = Spoken { phonon, left: Mutex::new(pcm.chunks(3200).map(<[u8]>::to_vec).collect()), read: Mutex::new(0), opened: Mutex::new(None), shown: Mutex::new(Vec::new()), readings: Mutex::new(Vec::new()) };
     // dictation: he opened the microphone himself and taps send as he finishes (`call.rs`)
-    let heard = ears.hear_by(&mic, super::Mic::Model(held), true, Aim::default());
+    let heard = ears.hear_way(&mic, super::Mic::Model(held), true, Aim::default());
     let done = mic.since();
     let Listened::Said { text, .. } = heard else { panic!("it was not heard") };
 

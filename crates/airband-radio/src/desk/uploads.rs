@@ -107,25 +107,23 @@ pub(super) fn files_at(state: &State) -> Option<StationId> {
 impl Desk {
     /// Attach a file from the device (a photo, a video): it starts on its way to the computer at once, and goes
     /// to whoever his next words go to. `name` is what to call it there; its extension says what it is. Returns
-    /// its id straight away; [`DeskView::uploads`] shows how far it has got.
-    pub fn attach(&self, file_path: String, name: String, re: Option<String>, room: Option<String>, agent: Option<String>) -> String {
+    /// its id straight away; [`DeskView::uploads`] shows how far it has got. Err when there is no computer for
+    /// it to go to: none is paired, or several are and none is chosen as the main one.
+    pub fn attach(&self, file_path: String, name: String, re: Option<String>, room: Option<String>, agent: Option<String>) -> Result<String, RadioError> {
         let id = random_hex(12);
         let dropped = Arc::new(AtomicBool::new(false));
         let total = airband_io::files::metadata(std::path::Path::new(&file_path)).map(|m| m.len()).unwrap_or(0);
         let radio = {
             let mut state = self.shared.state.lock().unwrap();
-            if state.computers.is_empty() {
-                return id;
-            }
             // everything attached to one message goes to one computer: the first file's
-            let Some(station) = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref())) else { return id };
-            let Some(radio) = state.computer(&station).map(|s| s.radio.clone()) else { return id };
+            let station = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref())).ok_or_else(RadioError::no_computer)?;
+            let radio = state.computer(&station).map(|s| s.radio.clone()).ok_or_else(RadioError::no_computer)?;
             state.uploads.push(Upload { shown: DeskUpload { id: id.clone(), name: name.clone(), sent: 0, total, state: UploadState::Sending, why: None }, station, dropped: dropped.clone(), file_path: file_path.clone(), name: name.clone() });
             radio
         };
         self.shared.host.changed();
         send_file(self.shared.clone(), radio, id.clone(), file_path, name, dropped);
-        id
+        Ok(id)
     }
     /// Take an attached file off again before it is sent.
     pub fn detach(&self, id: String) {

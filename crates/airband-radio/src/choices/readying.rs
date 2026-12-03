@@ -58,12 +58,22 @@ impl Readying {
             }
         };
         let percent = (done * 100.0).floor() as u32;
-        let line = match step {
-            ReadyStep::WaitingTurn => "Listening waits for the other download".to_string(),
-            ReadyStep::WaitingNetwork => "Listening waits for the network".to_string(),
-            _ => format!("Getting listening ready \u{b7} {percent}%"),
+        // in the words of what it is for: what listens to him, or the voice that speaks to him
+        let (what, getting) = match m.job {
+            Job::Voice => ("The voice", "the voice"),
+            Job::Ears => ("Listening", "listening"),
+            Job::Summary => ("Summaries", "summaries"),
         };
-        let talking = format!("Listening on this phone is getting ready ({percent}%). Your words will show up when it\u{2019}s done.");
+        let line = match step {
+            ReadyStep::WaitingTurn => format!("{what} waits for the other download"),
+            ReadyStep::WaitingNetwork => format!("{what} waits for the network"),
+            _ => format!("Getting {getting} ready \u{b7} {percent}%"),
+        };
+        let talking = match m.job {
+            Job::Voice => format!("The voice on this phone is getting ready ({percent}%)."),
+            Job::Summary => format!("Summaries on this phone are getting ready ({percent}%)."),
+            Job::Ears => format!("Listening on this phone is getting ready ({percent}%). Your words will show up when it\u{2019}s done."),
+        };
         Readying { step, done, step_ends, line, talking }
     }
 }
@@ -83,7 +93,7 @@ impl Chooser {
         let w = self.working.lock().unwrap_or_else(|e| e.into_inner()).get(&job).cloned()?;
         let m = self.model(&w.id).filter(|m| m.job == job.job())?;
         let step = if w.fetching {
-            let p = crate::models::local_model_progress();
+            let p = self.fetching.progress();
             match () {
                 _ if p.kind.as_deref() != Some(m.kind.as_str()) => ReadyStep::WaitingTurn,
                 _ if p.offline && !p.whole => ReadyStep::WaitingNetwork,
@@ -145,5 +155,15 @@ mod tests {
         // a model with nothing to get ready after its download: the download is the whole ring
         let plain = Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &model(false));
         assert_eq!(plain.done, 0.5);
+    }
+
+    #[test]
+    fn a_voice_on_its_way_is_told_as_the_voice_never_as_listening() {
+        // a voice model's card said "Listening waits for the network" while it downloaded
+        let voice = Model { job: Job::Voice, ..model(false) };
+        assert_eq!(Readying::of(ReadyStep::WaitingNetwork, &voice).line, "The voice waits for the network");
+        assert_eq!(Readying::of(ReadyStep::WaitingTurn, &voice).line, "The voice waits for the other download");
+        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &voice).line, "Getting the voice ready \u{b7} 50%");
+        assert!(!Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &voice).talking.contains("Listening"));
     }
 }

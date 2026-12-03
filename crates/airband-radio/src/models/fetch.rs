@@ -13,26 +13,44 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc;
 
-/// How far the fetch now running has got: bytes so far (never fewer than were said before, in one fetch), and
-/// bytes in all, and whether every file is whole and checked.
-static GOT: AtomicU64 = AtomicU64::new(0);
-static OF: AtomicU64 = AtomicU64::new(0);
-static DONE: AtomicBool = AtomicBool::new(false);
-/// Which model the fetch now running, or last run, is for: what it says of its progress is that model's alone.
-static FOR: Mutex<Option<String>> = Mutex::new(None);
-/// The phone says it has no network it can use right now (its host's own reading of the network path).
-static NO_NETWORK: AtomicBool = AtomicBool::new(false);
-/// One fetch at a time.
-static FETCHING: Mutex<()> = Mutex::new(());
-/// Tests that fetch, one at a time: how far a fetch has got is one for the app, so a test that reads it must be
-/// the only one fetching from before it begins until it has read it.
-#[cfg(test)]
-pub(crate) fn one_fetching_test() -> std::sync::MutexGuard<'static, ()> {
-    static TESTS: Mutex<()> = Mutex::new(());
-    TESTS.lock().unwrap_or_else(|e| e.into_inner())
+/// A desk's downloads of models: one at a time, how far the one running has got, and what is heard about its
+/// pieces under way. The chooser owns it ([`crate::choices::Chooser`]); nothing of it is kept in the process at
+/// large.
+#[derive(Default)]
+pub(crate) struct Fetching {
+    /// How far the fetch now running has got: bytes so far (never fewer than were said before, in one fetch),
+    /// and bytes in all, and whether every file is whole and checked.
+    got: AtomicU64,
+    of: AtomicU64,
+    done: AtomicBool,
+    /// Which model the fetch now running, or last run, is for: what it says of its progress is that model's
+    /// alone.
+    kind: Mutex<Option<String>>,
+    /// The phone says it has no network it can use right now (its host's own reading of the network path).
+    no_network: AtomicBool,
+    /// One fetch at a time.
+    one: Mutex<()>,
+    /// Where what the host says about its transfers goes, while a fetch waits on them.
+    listener: Mutex<Option<mpsc::Sender<Event>>>,
+    /// Something a test waits on has happened: the fetch has taken in what its transfers said, or ended. Tests
+    /// wait on this, never on a clock.
+    #[cfg(test)]
+    pub(crate) happened: (Mutex<u64>, std::sync::Condvar),
 }
-/// Where what the host says about its transfers goes, while a fetch waits on them.
-static LISTENER: Mutex<Option<mpsc::Sender<Event>>> = Mutex::new(None);
+
+/// The one a test fetches with, and that tests fetch with one at a time: what a test reads of how far it has
+/// got must be its own from before it begins until it has read it.
+#[cfg(test)]
+pub(crate) fn one_fetching_test() -> (std::sync::MutexGuard<'static, ()>, &'static Fetching) {
+    static TESTS: Mutex<()> = Mutex::new(());
+    (TESTS.lock().unwrap_or_else(|e| e.into_inner()), testing())
+}
+/// The fetching the tests do, which a stand-in host tells what its transfers do.
+#[cfg(test)]
+pub(crate) fn testing() -> &'static Fetching {
+    static FETCHING: std::sync::LazyLock<Fetching> = std::sync::LazyLock::new(Fetching::default);
+    &FETCHING
+}
 
 /// How much of a file is asked for at once. A dropped connection costs at most this much of each piece under
 /// way; small enough that this is little, large enough that asking costs nothing next to the bytes.
@@ -57,7 +75,7 @@ pub trait Transfers: Send + Sync {
 }
 
 /// What is heard about a piece under way.
-enum Event {
+pub(crate) enum Event {
     /// This many bytes of it have come.
     Moved { id: String, bytes: u64 },
     /// The host's transfer ended: with the status the server answered, or none when it got no answer.
@@ -68,9 +86,11 @@ enum Event {
     Stop,
 }
 
-fn heard(event: Event) {
-    if let Some(to) = LISTENER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        to.send(event).ok();
+impl Fetching {
+    pub(crate) fn heard(&self, event: Event) {
+        if let Some(to) = self.listener.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            to.send(event).ok();
+        }
     }
 }
 
@@ -83,23 +103,24 @@ impl Desk {
     }
     /// How many bytes of a transfer under way have come.
     pub fn transfer_moved(&self, id: String, bytes: u64) {
-        heard(Event::Moved { id, bytes });
+        self.shared.chooser.fetching.heard(Event::Moved { id, bytes });
     }
     /// A transfer ended, with the status the server answered, or none when it got no answer. Its file is in
     /// place when there is one.
     pub fn transfer_ended(&self, id: String, status: Option<u16>) {
-        heard(Event::Ended { id, status });
+        self.shared.chooser.fetching.heard(Event::Ended { id, status });
     }
     /// Whether the phone has a network it can use, as the system says each time that changes. A download goes on
     /// by itself once there is one again; meanwhile its card says it is waiting for one.
     pub fn network_usable(&self, usable: bool) {
-        NO_NETWORK.store(!usable, Ordering::SeqCst);
-        happened();
+        let fetching = &self.shared.chooser.fetching;
+        fetching.no_network.store(!usable, Ordering::SeqCst);
+        fetching.happened();
     }
     /// He stopped the model being downloaded: the fetch ends now, keeping what has come, and another can start.
     /// What is here is gone on from next time.
     pub fn stop_model_fetch(&self) {
-        heard(Event::Stop);
+        self.shared.chooser.fetching.heard(Event::Stop);
     }
 }
 
@@ -145,27 +166,23 @@ pub(crate) fn megabytes(bytes: u64) -> u32 {
     (bytes as f64 / 1e6).round() as u32
 }
 
-/// How far the fetch now running has got. Asked a few times a second.
-pub(crate) fn local_model_progress() -> Progress {
-    let kind = FOR.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    Progress { got: GOT.load(Ordering::SeqCst), of: OF.load(Ordering::SeqCst), whole: DONE.load(Ordering::SeqCst), offline: NO_NETWORK.load(Ordering::SeqCst), kind }
-}
-
-/// The bytes here now: what is said goes up to it, never down.
-fn moved_to(got: u64) {
-    GOT.fetch_max(got, Ordering::SeqCst);
-    happened();
-}
-
-/// Something a test waits on has happened: the fetch has taken in what its transfers said, or ended. Tests wait
-/// on this, never on a clock.
-#[cfg(test)]
-pub(crate) static HAPPENED: (Mutex<u64>, std::sync::Condvar) = (Mutex::new(0), std::sync::Condvar::new());
-fn happened() {
-    #[cfg(test)]
-    {
-        *HAPPENED.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-        HAPPENED.1.notify_all();
+impl Fetching {
+    /// How far the fetch now running has got. Asked a few times a second.
+    pub(crate) fn progress(&self) -> Progress {
+        let kind = self.kind.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Progress { got: self.got.load(Ordering::SeqCst), of: self.of.load(Ordering::SeqCst), whole: self.done.load(Ordering::SeqCst), offline: self.no_network.load(Ordering::SeqCst), kind }
+    }
+    /// The bytes here now: what is said goes up to it, never down.
+    fn moved_to(&self, got: u64) {
+        self.got.fetch_max(got, Ordering::SeqCst);
+        self.happened();
+    }
+    fn happened(&self) {
+        #[cfg(test)]
+        {
+            *self.happened.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+            self.happened.1.notify_all();
+        }
     }
 }
 
@@ -274,157 +291,159 @@ impl From<FetchFailed> for RadioError {
     }
 }
 
-/// Fetch a model, with the host's transfers when there are some, else over this core's own connections.
-/// Blocks until it is all here, or he stops it ([`Desk::stop_model_fetch`]): call it off the main thread. What
-/// is here already, whole files and pieces, is kept, so one that was cut short goes on from there.
-pub(crate) fn fetch_local_model(dir: String, m: &Model, host: Option<Arc<dyn Transfers>>) -> Result<(), FetchFailed> {
-    let _one = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
-    let folder = version_folder(&dir, m);
-    OF.store(m.files.iter().map(|f| f.1).sum(), Ordering::SeqCst);
-    GOT.store(0, Ordering::SeqCst);
-    DONE.store(false, Ordering::SeqCst);
-    *FOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(m.kind.clone());
-    let mut files: Vec<Building> = Vec::new();
-    let mut wanted: Vec<Piece> = Vec::new();
-    // pieces already here and whole, by file and where each starts
-    let mut ready: BTreeMap<(usize, u64), Piece> = BTreeMap::new();
-    for (i, (to, size, sha)) in m.files.iter().enumerate() {
-        let path = folder.join(to);
-        let whole = len_of(&path) == Some(*size);
-        let mut joined = 0;
-        if !whole {
-            files::make_folder(path.parent().unwrap_or(&folder)).map_err(|_| FetchFailed::NotWritten)?;
-            joined = len_of(&part_of(&path)).unwrap_or(0);
-            if joined > *size {
-                files::remove(&part_of(&path)).ok();
-                joined = 0;
-            }
-            let plan = ranges(joined, *size);
-            // a piece left by an earlier try that is not one of these is of no use
-            let stem = format!("{}{PIECE_TAIL}", name_of(&path));
-            for e in files::entries(path.parent().unwrap_or(&folder)).unwrap_or_default() {
-                if name_of(&e).strip_prefix(&stem).is_some_and(|from| !plan.iter().any(|(a, _)| a.to_string() == from)) {
-                    files::remove(&e).ok();
+impl Fetching {
+    /// Fetch a model, with the host's transfers when there are some, else over this core's own connections.
+    /// Blocks until it is all here, or he stops it ([`Desk::stop_model_fetch`]): call it off the main thread. What
+    /// is here already, whole files and pieces, is kept, so one that was cut short goes on from there.
+    pub(crate) fn fetch(&self, dir: String, m: &Model, host: Option<Arc<dyn Transfers>>) -> Result<(), FetchFailed> {
+        let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+        let folder = version_folder(&dir, m);
+        self.of.store(m.files.iter().map(|f| f.1).sum(), Ordering::SeqCst);
+        self.got.store(0, Ordering::SeqCst);
+        self.done.store(false, Ordering::SeqCst);
+        *self.kind.lock().unwrap_or_else(|e| e.into_inner()) = Some(m.kind.clone());
+        let mut files: Vec<Building> = Vec::new();
+        let mut wanted: Vec<Piece> = Vec::new();
+        // pieces already here and whole, by file and where each starts
+        let mut ready: BTreeMap<(usize, u64), Piece> = BTreeMap::new();
+        for (i, (to, size, sha)) in m.files.iter().enumerate() {
+            let path = folder.join(to);
+            let whole = len_of(&path) == Some(*size);
+            let mut joined = 0;
+            if !whole {
+                files::make_folder(path.parent().unwrap_or(&folder)).map_err(|_| FetchFailed::NotWritten)?;
+                joined = len_of(&part_of(&path)).unwrap_or(0);
+                if joined > *size {
+                    files::remove(&part_of(&path)).ok();
+                    joined = 0;
                 }
-            }
-            for (from, until) in plan {
-                let p = Piece { file: i, from, until, url: format!("{}/{to}", m.base), to: piece_at(&path, from), id: format!("{}/{}/{to}@{from}", m.kind, m.version), };
-                match len_of(&p.to) {
-                    Some(n) if n == p.len() => {
-                        ready.insert((i, from), p);
+                let plan = ranges(joined, *size);
+                // a piece left by an earlier try that is not one of these is of no use
+                let stem = format!("{}{PIECE_TAIL}", name_of(&path));
+                for e in files::entries(path.parent().unwrap_or(&folder)).unwrap_or_default() {
+                    if name_of(&e).strip_prefix(&stem).is_some_and(|from| !plan.iter().any(|(a, _)| a.to_string() == from)) {
+                        files::remove(&e).ok();
                     }
-                    // what this core fetched before goes on from where it stopped; the host's transfers put
-                    // only whole pieces in place, so part of one is nothing to go on from
-                    Some(n) if n < p.len() && host.is_none() => wanted.push(p),
-                    Some(_) => {
-                        files::remove(&p.to).ok();
-                        wanted.push(p);
-                    }
-                    None => wanted.push(p),
                 }
-            }
-        }
-        files.push(Building { path, size: *size, sha: sha.clone(), joined, whole });
-    }
-    let total = |files: &[Building], ready: &BTreeMap<(usize, u64), Piece>, moving: &HashMap<String, u64>| -> u64 {
-        files.iter().map(|f| if f.whole { f.size } else { f.joined }).sum::<u64>() + ready.values().map(Piece::len).sum::<u64>() + moving.values().sum::<u64>()
-    };
-    let (tx, rx) = mpsc::channel::<Event>();
-    let stop = AtomicBool::new(false);
-    // told from here on: a stop he asks for, and what the host says of its transfers
-    *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx.clone());
-    let outcome = std::thread::scope(|scope| {
-        match &host {
-            Some(host) => {
-                // every piece at once: the system goes on with all of them while the app is not running. One
-                // whose transfer ended whole before this was listening is here already: taken, not asked again
-                wanted.retain(|p| {
-                    let here = len_of(&p.to) == Some(p.len());
-                    if here {
-                        ready.insert((p.file, p.from), p.clone());
-                    } else {
-                        host.start(p.id.clone(), p.url.clone(), p.from, p.until, p.to.display().to_string());
-                    }
-                    !here
-                });
-            }
-            None => {
-                let queue = Arc::new(Mutex::new(wanted.iter().cloned().collect::<VecDeque<Piece>>()));
-                let client = crate::net::Client::download(Duration::from_secs(15), Duration::from_secs(30));
-                for _ in 0..AT_ONCE.min(wanted.len()) {
-                    let (queue, client, tx, stop) = (queue.clone(), client.clone(), tx.clone(), &stop);
-                    let sizes: Vec<u64> = m.files.iter().map(|f| f.1).collect();
-                    scope.spawn(move || {
-                        while !stop.load(Ordering::SeqCst) {
-                            let Some(p) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { break };
-                            let went = fetch_own(&client, &p, sizes[p.file], &tx, stop);
-                            tx.send(Event::Own { id: p.id.clone(), went }).ok();
+                for (from, until) in plan {
+                    let p = Piece { file: i, from, until, url: format!("{}/{to}", m.base), to: piece_at(&path, from), id: format!("{}/{}/{to}@{from}", m.kind, m.version), };
+                    match len_of(&p.to) {
+                        Some(n) if n == p.len() => {
+                            ready.insert((i, from), p);
                         }
+                        // what this core fetched before goes on from where it stopped; the host's transfers put
+                        // only whole pieces in place, so part of one is nothing to go on from
+                        Some(n) if n < p.len() && host.is_none() => wanted.push(p),
+                        Some(_) => {
+                            files::remove(&p.to).ok();
+                            wanted.push(p);
+                        }
+                        None => wanted.push(p),
+                    }
+                }
+            }
+            files.push(Building { path, size: *size, sha: sha.clone(), joined, whole });
+        }
+        let total = |files: &[Building], ready: &BTreeMap<(usize, u64), Piece>, moving: &HashMap<String, u64>| -> u64 {
+            files.iter().map(|f| if f.whole { f.size } else { f.joined }).sum::<u64>() + ready.values().map(Piece::len).sum::<u64>() + moving.values().sum::<u64>()
+        };
+        let (tx, rx) = mpsc::channel::<Event>();
+        let stop = AtomicBool::new(false);
+        // told from here on: a stop he asks for, and what the host says of its transfers
+        *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx.clone());
+        let outcome = std::thread::scope(|scope| {
+            match &host {
+                Some(host) => {
+                    // every piece at once: the system goes on with all of them while the app is not running. One
+                    // whose transfer ended whole before this was listening is here already: taken, not asked again
+                    wanted.retain(|p| {
+                        let here = len_of(&p.to) == Some(p.len());
+                        if here {
+                            ready.insert((p.file, p.from), p.clone());
+                        } else {
+                            host.start(p.id.clone(), p.url.clone(), p.from, p.until, p.to.display().to_string());
+                        }
+                        !here
                     });
                 }
-            }
-        }
-        drop(tx);
-        let mut waiting: HashMap<String, Piece> = wanted.iter().map(|p| (p.id.clone(), p.clone())).collect();
-        let mut moving: HashMap<String, u64> = HashMap::new();
-        let went = loop {
-            if let Err(why) = join(&mut files, &mut ready) {
-                break Err(why);
-            }
-            moved_to(total(&files, &ready, &moving));
-            if files.iter().all(|f| f.whole) {
-                break Ok(());
-            }
-            let Ok(event) = rx.recv() else { break Err(FetchFailed::Stopped) };
-            let (id, ended) = match event {
-                Event::Stop => break Err(FetchFailed::Cancelled),
-                Event::Moved { id, bytes } => {
-                    if waiting.contains_key(&id) {
-                        moving.insert(id, bytes);
+                None => {
+                    let queue = Arc::new(Mutex::new(wanted.iter().cloned().collect::<VecDeque<Piece>>()));
+                    let client = crate::net::Client::download(Duration::from_secs(15), Duration::from_secs(30));
+                    for _ in 0..AT_ONCE.min(wanted.len()) {
+                        let (queue, client, tx, stop) = (queue.clone(), client.clone(), tx.clone(), &stop);
+                        let sizes: Vec<u64> = m.files.iter().map(|f| f.1).collect();
+                        scope.spawn(move || {
+                            while !stop.load(Ordering::SeqCst) {
+                                let Some(p) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { break };
+                                let went = fetch_own(&client, &p, sizes[p.file], &tx, stop);
+                                tx.send(Event::Own { id: p.id.clone(), went }).ok();
+                            }
+                        });
                     }
-                    continue;
                 }
-                Event::Ended { id, status } => {
-                    let ended = waiting.get(&id).map(|p| host_said(status, p, files[p.file].size));
-                    (id, ended)
-                }
-                Event::Own { id, went } => (id, Some(went)),
-            };
-            let Some(ended) = ended else { continue };
-            let Some(p) = waiting.remove(&id) else { continue };
-            moving.remove(&id);
-            // whatever moved it, a piece is taken only when it is all there
-            match ended.and_then(|()| if len_of(&p.to) == Some(p.len()) { Ok(()) } else { Err(FetchFailed::Stopped) }) {
-                Ok(()) => {
-                    ready.insert((p.file, p.from), p);
-                }
-                Err(why) => {
-                    if host.is_some() {
-                        files::remove(&p.to).ok();
-                    }
+            }
+            drop(tx);
+            let mut waiting: HashMap<String, Piece> = wanted.iter().map(|p| (p.id.clone(), p.clone())).collect();
+            let mut moving: HashMap<String, u64> = HashMap::new();
+            let went = loop {
+                if let Err(why) = join(&mut files, &mut ready) {
                     break Err(why);
                 }
+                self.moved_to(total(&files, &ready, &moving));
+                if files.iter().all(|f| f.whole) {
+                    break Ok(());
+                }
+                let Ok(event) = rx.recv() else { break Err(FetchFailed::Stopped) };
+                let (id, ended) = match event {
+                    Event::Stop => break Err(FetchFailed::Cancelled),
+                    Event::Moved { id, bytes } => {
+                        if waiting.contains_key(&id) {
+                            moving.insert(id, bytes);
+                        }
+                        continue;
+                    }
+                    Event::Ended { id, status } => {
+                        let ended = waiting.get(&id).map(|p| host_said(status, p, files[p.file].size));
+                        (id, ended)
+                    }
+                    Event::Own { id, went } => (id, Some(went)),
+                };
+                let Some(ended) = ended else { continue };
+                let Some(p) = waiting.remove(&id) else { continue };
+                moving.remove(&id);
+                // whatever moved it, a piece is taken only when it is all there
+                match ended.and_then(|()| if len_of(&p.to) == Some(p.len()) { Ok(()) } else { Err(FetchFailed::Stopped) }) {
+                    Ok(()) => {
+                        ready.insert((p.file, p.from), p);
+                    }
+                    Err(why) => {
+                        if host.is_some() {
+                            files::remove(&p.to).ok();
+                        }
+                        break Err(why);
+                    }
+                }
+            };
+            stop.store(true, Ordering::SeqCst);
+            *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            // the host's transfers still under way are stopped: nothing comes of them after this
+            if let (Err(_), Some(host)) = (&went, &host) {
+                waiting.keys().for_each(|id| host.stop(id.clone()));
             }
-        };
-        stop.store(true, Ordering::SeqCst);
-        *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        // the host's transfers still under way are stopped: nothing comes of them after this
-        if let (Err(_), Some(host)) = (&went, &host) {
-            waiting.keys().for_each(|id| host.stop(id.clone()));
+            went
+        });
+        outcome?;
+        // This version is whole: say so, and only now let go of the one that was here before it, which was in use
+        // until this moment, and of any piece left over from fetching this one.
+        files::write_atomic(&folder.join(WHOLE), "").map_err(|_| FetchFailed::NotWritten)?;
+        self.done.store(true, Ordering::SeqCst);
+        self.happened();
+        for other in files::entries(&home(&dir, m)).unwrap_or_default().into_iter().filter(|p| *p != folder) {
+            if other.is_dir() { files::remove_folder(&other) } else { files::remove(&other) }.ok();
         }
-        went
-    });
-    outcome?;
-    // This version is whole: say so, and only now let go of the one that was here before it, which was in use
-    // until this moment, and of any piece left over from fetching this one.
-    files::write_atomic(&folder.join(WHOLE), "").map_err(|_| FetchFailed::NotWritten)?;
-    DONE.store(true, Ordering::SeqCst);
-    happened();
-    for other in files::entries(&home(&dir, m)).unwrap_or_default().into_iter().filter(|p| *p != folder) {
-        if other.is_dir() { files::remove_folder(&other) } else { files::remove(&other) }.ok();
+        sweep_pieces(&folder);
+        Ok(())
     }
-    sweep_pieces(&folder);
-    Ok(())
 }
 
 /// Every piece left in a folder that is whole, and the folders under it: a transfer that ended after its piece
@@ -444,10 +463,27 @@ fn sweep_pieces(folder: &Path) {
 fn host_said(status: Option<u16>, p: &Piece, size: u64) -> Result<(), FetchFailed> {
     match status {
         None => Err(FetchFailed::Stopped),
-        Some(206) => Ok(()),
-        Some(200) if p.from == 0 && p.until == size => Ok(()),
-        Some(200) => Err(FetchFailed::NotResumed),
-        Some(other) => Err(FetchFailed::Status(other)),
+        Some(status) => answered(status, p.from, p.until, size),
+    }
+}
+
+/// What the server's status says of bytes `from` up to `until` of a file of `size` asked for by range: the one
+/// rule, for the host's transfers and this core's own. A server that sends the whole file for a range is taken
+/// at its word only when the whole file was asked for.
+fn answered(status: u16, from: u64, until: u64, size: u64) -> Result<(), FetchFailed> {
+    match status {
+        206 => Ok(()),
+        200 if from == 0 && until == size => Ok(()),
+        200 => Err(FetchFailed::NotResumed),
+        other => Err(FetchFailed::Status(other)),
+    }
+}
+
+/// Why writing to the device failed, by what the system said of it: out of room only when it said so.
+fn not_written(e: std::io::Error) -> FetchFailed {
+    match e.kind() {
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => FetchFailed::NoRoom,
+        _ => FetchFailed::NotWritten,
     }
 }
 
@@ -484,7 +520,7 @@ fn join(files: &mut [Building], ready: &mut BTreeMap<(usize, u64), Piece>) -> Re
 fn append(piece: &Path, to: &Path) -> Result<u64, FetchFailed> {
     let mut from = std::fs::File::open(piece).map_err(|_| FetchFailed::NotWritten)?;
     let mut into = std::fs::OpenOptions::new().create(true).append(true).open(to).map_err(|_| FetchFailed::NotWritten)?;
-    let copied = std::io::copy(&mut from, &mut into).map_err(|_| FetchFailed::NoRoom)?;
+    let copied = std::io::copy(&mut from, &mut into).map_err(not_written)?;
     into.sync_all().ok();
     Ok(copied)
 }
@@ -515,13 +551,7 @@ fn fetch_own(client: &crate::net::Client, p: &Piece, size: u64, tx: &mpsc::Sende
     }
     let start = p.from + have;
     let mut res = client.send(crate::net::Ask::get(&p.url).header("range", format!("bytes={start}-{}", p.until - 1))).map_err(|_| FetchFailed::Unreached)?;
-    match res.status().as_u16() {
-        206 => {}
-        // a server that sends the whole file for a range is taken at its word only when the whole file was asked for
-        200 if start == 0 && p.until == size => {}
-        200 => return Err(FetchFailed::NotResumed),
-        other => return Err(FetchFailed::Status(other)),
-    }
+    answered(res.status().as_u16(), start, p.until, size)?;
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&p.to).map_err(|_| FetchFailed::NotWritten)?;
     let mut body = res.body_mut().as_reader();
     let mut buf = vec![0u8; 256 * 1024];
@@ -536,7 +566,7 @@ fn fetch_own(client: &crate::net::Client, p: &Piece, size: u64, tx: &mpsc::Sende
         }
         // never more than was asked for, whatever came
         let n = n.min((p.len() - got) as usize);
-        file.write_all(&buf[..n]).map_err(|_| FetchFailed::NoRoom)?;
+        file.write_all(&buf[..n]).map_err(not_written)?;
         got += n as u64;
         tx.send(Event::Moved { id: p.id.clone(), bytes: got }).ok();
     }

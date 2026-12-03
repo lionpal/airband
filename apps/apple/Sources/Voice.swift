@@ -262,8 +262,9 @@ final class Voice: NSObject, @unchecked Sendable {
     private static let micRate: Double = 16000
 
     /// The core opened the microphone for him (`Desk.talk` said so): start capturing now. The core comes for the
-    /// audio a moment later, when it has a pass for the listening service; nothing he says meanwhile is lost.
-    /// When it has come already, it is capturing: that capture is his, and is left as it is.
+    /// audio at once and writes it to the phone as it reads it, whenever the listening is ready for it; nothing
+    /// he says meanwhile is lost. When it has come already, it is capturing: that capture is his, and is left
+    /// as it is.
     func openMic() {
         recLock.lock(); opening = true; recLock.unlock()
         micQueue.async {
@@ -346,7 +347,7 @@ final class Voice: NSObject, @unchecked Sendable {
             guard error == nil, out.frameLength > 0, let data = out.int16ChannelData else { return }
             let bytes = Data(bytes: data[0], count: Int(out.frameLength) * 2)
             self.recLock.lock()
-            // four minutes at most are held for a core that has not come for them: past that, newer sound is not kept
+            // the core reads this as it comes and keeps it; four minutes at most are held here if it stops reading
             if self.recording, self.captured.count < 8_000_000 { self.captured.append(bytes); self.recLock.signal() }
             self.recLock.unlock()
         }

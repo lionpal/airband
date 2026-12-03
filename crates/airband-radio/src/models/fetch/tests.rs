@@ -4,25 +4,25 @@ use super::*;
 use airband_core::providers::Job;
 use std::net::{TcpListener, TcpStream};
 
-/// Wait until `fact` holds, woken each time the fetch or a stand-in host does something (`HAPPENED`). The minute
+/// Wait until `fact` holds, woken each time the fetch or a stand-in host does something (`Fetching::happened`). The minute
 /// is only a bound on a test that has gone wrong, so it fails instead of hanging.
 fn when<T>(what: &str, fact: impl Fn() -> Option<T>) -> T {
     let end = std::time::Instant::now() + Duration::from_secs(60);
-    let mut seen = HAPPENED.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen = testing().happened.0.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         if let Some(it) = fact() {
             return it;
         }
         let left = end.saturating_duration_since(std::time::Instant::now());
         assert!(!left.is_zero(), "it never came to pass: {what}");
-        seen = HAPPENED.1.wait_timeout(seen, left).unwrap_or_else(|e| e.into_inner()).0;
+        seen = testing().happened.1.wait_timeout(seen, left).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 
 /// A stand-in host did something a test may be waiting on.
 fn host_did() {
-    *HAPPENED.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-    HAPPENED.1.notify_all();
+    *testing().happened.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    testing().happened.1.notify_all();
 }
 
 /// How the test server behaves.
@@ -136,7 +136,7 @@ fn a_model_comes_down_in_ranged_pieces_and_every_file_is_checked_whole() {
     let files = files();
     let server = serve(files.clone(), Ways::default());
     let (dir, at) = folder();
-    fetch_local_model(at.clone(), &model(&server.base, &files), None).unwrap();
+    testing().fetch(at.clone(), &model(&server.base, &files), None).unwrap();
     assert!(here_whole(&dir, &files));
     // the big file in two pieces on the boundary, the small one whole; nothing asked twice
     let mut asked = server.asked.lock().unwrap().clone();
@@ -155,13 +155,13 @@ fn a_fetch_cut_short_goes_on_from_the_bytes_it_has() {
     let server = serve(files.clone(), Ways { drop_after: Some(1 << 20), ..Ways::default() });
     let (dir, at) = folder();
     let m = model(&server.base, &files);
-    let first = fetch_local_model(at.clone(), &m, None);
+    let first = testing().fetch(at.clone(), &m, None);
     assert_eq!(first, Err(FetchFailed::Stopped));
     assert!(!here_whole(&dir, &files));
     let before = server.asked.lock().unwrap().len();
     let kept = on_disk(&dir.join("models/tiny/1"));
     assert!(kept >= 1 << 20, "what came before the cut is kept");
-    fetch_local_model(at.clone(), &m, None).unwrap();
+    testing().fetch(at.clone(), &m, None).unwrap();
     assert!(here_whole(&dir, &files));
     // tried again, only what was not here is asked for: each piece from where it stopped
     let again: u64 = server.asked.lock().unwrap()[before..].iter().map(|(_, from, until)| until - from).sum();
@@ -181,7 +181,7 @@ fn what_was_joined_before_is_kept_and_only_the_rest_is_asked_for() {
     std::fs::create_dir_all(big.parent().unwrap()).unwrap();
     std::fs::write(part_of(&big), &files[0].1[..PIECE as usize]).unwrap();
     std::fs::write(dir.join("models/tiny/1/small.json"), &files[1].1).unwrap();
-    fetch_local_model(at, &model(&server.base, &files), None).unwrap();
+    testing().fetch(at, &model(&server.base, &files), None).unwrap();
     assert!(here_whole(&dir, &files));
     assert_eq!(server.asked.lock().unwrap().clone(), vec![("weights/big.bin".to_string(), PIECE, PIECE + PIECE / 2)]);
     std::fs::remove_dir_all(dir).ok();
@@ -193,7 +193,7 @@ fn bytes_that_are_not_the_model_never_take_its_name() {
     let files = files();
     let server = serve(files.clone(), Ways { wrong: true, ..Ways::default() });
     let (dir, at) = folder();
-    let went = fetch_local_model(at, &model(&server.base, &files), None);
+    let went = testing().fetch(at, &model(&server.base, &files), None);
     assert_eq!(went, Err(FetchFailed::NotTheModel));
     let v = dir.join("models/tiny/1");
     assert!(files.iter().all(|(n, _)| !v.join(n).exists() && !part_of(&v.join(n)).exists()) && !v.join(WHOLE).exists());
@@ -206,7 +206,7 @@ fn a_server_that_ignores_ranges_is_not_taken_for_a_piece() {
     let files = files();
     let server = serve(files.clone(), Ways { no_ranges: true, ..Ways::default() });
     let (dir, at) = folder();
-    let went = fetch_local_model(at, &model(&server.base, &files), None);
+    let went = testing().fetch(at, &model(&server.base, &files), None);
     assert_eq!(went, Err(FetchFailed::NotResumed));
     assert!(!dir.join("models/tiny/1/weights/big.bin").exists());
     std::fs::remove_dir_all(dir).ok();
@@ -245,10 +245,10 @@ impl Transfers for Moves {
         }
         let ended = self.ended.clone();
         std::thread::spawn(move || {
-            heard(Event::Moved { id: id.clone(), bytes: body.len() as u64 / 2 });
+            testing().heard(Event::Moved { id: id.clone(), bytes: body.len() as u64 / 2 });
             let body = if short { &body[..body.len() - 1] } else { &body[..] };
             std::fs::write(&to, body).unwrap();
-            heard(Event::Ended { id, status: Some(206) });
+            testing().heard(Event::Ended { id, status: Some(206) });
             *ended.lock().unwrap() += 1;
             host_did();
         });
@@ -265,7 +265,7 @@ fn with_the_hosts_transfers_every_piece_is_handed_over_at_once_and_checked_here(
     let (dir, at) = folder();
     let m = model("https://example.invalid/m", &files);
     let host = Arc::new(Moves::of(&files));
-    fetch_local_model(at.clone(), &m, Some(host.clone())).unwrap();
+    testing().fetch(at.clone(), &m, Some(host.clone())).unwrap();
     assert!(here_whole(&dir, &files));
     let mut started = host.started.lock().unwrap().clone();
     started.sort();
@@ -275,10 +275,10 @@ fn with_the_hosts_transfers_every_piece_is_handed_over_at_once_and_checked_here(
     // a piece that came short is not joined, and is asked for again next time
     let (dir, at) = folder();
     let host = Arc::new(Moves { short_at: Some(PIECE), ..Moves::of(&files) });
-    assert!(fetch_local_model(at.clone(), &m, Some(host.clone())).is_err());
+    assert!(testing().fetch(at.clone(), &m, Some(host.clone())).is_err());
     assert!(!dir.join("models/tiny/1/weights/big.bin").exists());
     let whole = Arc::new(Moves::of(&files));
-    fetch_local_model(at, &m, Some(whole.clone())).unwrap();
+    testing().fetch(at, &m, Some(whole.clone())).unwrap();
     assert!(here_whole(&dir, &files));
     assert!(whole.started.lock().unwrap().iter().any(|(_, from, _)| *from == PIECE));
     std::fs::remove_dir_all(dir).ok();
@@ -291,7 +291,7 @@ fn a_download_that_fails_is_told_by_what_it_answered() {
     let (dir, at) = folder();
     // a server that has nothing there
     let server = serve(Vec::new(), Ways::default());
-    assert_eq!(fetch_local_model(at, &model(&server.base, &files), None), Err(FetchFailed::Status(404)));
+    assert_eq!(testing().fetch(at, &model(&server.base, &files), None), Err(FetchFailed::Status(404)));
     // each answer is told in words of its own
     let all = [FetchFailed::Stopped, FetchFailed::Cancelled, FetchFailed::Unreached, FetchFailed::NotWritten, FetchFailed::NoRoom, FetchFailed::NotResumed, FetchFailed::NotTheModel, FetchFailed::Status(404), FetchFailed::Status(429), FetchFailed::Status(503), FetchFailed::Status(403)];
     let said: std::collections::HashSet<String> = all.iter().map(|f| f.said()).collect();
@@ -309,18 +309,18 @@ fn a_fetch_he_stops_ends_and_lets_the_next_one_start() {
     let host = Arc::new(Moves { stuck_at: Some(PIECE), ..Moves::of(&files) });
     let fetching = {
         let (at, m, host) = (at.clone(), m.clone(), host.clone());
-        std::thread::spawn(move || fetch_local_model(at, &m, Some(host)))
+        std::thread::spawn(move || testing().fetch(at, &m, Some(host)))
     };
     // once the stuck one is all that is left, he stops it
     // (every other piece has told the fetch it ended, before he does)
     when("every piece has started and every one but the stuck one has ended", || (host.started.lock().unwrap().len() == 3 && *host.ended.lock().unwrap() == 2).then_some(()));
     // what `Desk::stop_model_fetch` tells
-    heard(Event::Stop);
+    testing().heard(Event::Stop);
     assert_eq!(fetching.join().unwrap(), Err(FetchFailed::Cancelled));
     // its transfer is stopped, and another fetch can start: it goes on from what came
     assert_eq!(host.stopped.lock().unwrap().len(), 1);
     let whole = Arc::new(Moves::of(&files));
-    fetch_local_model(at, &m, Some(whole.clone())).unwrap();
+    testing().fetch(at, &m, Some(whole.clone())).unwrap();
     assert!(here_whole(&dir, &files));
     assert_eq!(whole.started.lock().unwrap().iter().map(|(_, from, _)| *from).collect::<Vec<_>>(), [PIECE]);
     std::fs::remove_dir_all(dir).ok();
@@ -337,7 +337,7 @@ fn a_piece_that_came_before_the_fetch_was_listening_is_taken_and_none_is_left_be
     std::fs::create_dir_all(big.parent().unwrap()).unwrap();
     std::fs::write(piece_at(&big, 0), &files[0].1[..PIECE as usize]).unwrap();
     let host = Arc::new(Moves::of(&files));
-    fetch_local_model(at, &m, Some(host.clone())).unwrap();
+    testing().fetch(at, &m, Some(host.clone())).unwrap();
     assert!(here_whole(&dir, &files));
     // it was not asked for again
     assert!(host.started.lock().unwrap().iter().all(|(n, from, _)| !(n == "weights/big.bin" && *from == 0)));
@@ -382,9 +382,9 @@ fn progress_counts_bytes_under_way_only_goes_up_and_is_whole_only_when_the_files
     let host = Arc::new(Gated::default());
     let fetching = {
         let (at, m, host) = (at.clone(), m.clone(), host.clone());
-        std::thread::spawn(move || fetch_local_model(at, &m, Some(host)))
+        std::thread::spawn(move || testing().fetch(at, &m, Some(host)))
     };
-    let until = |what: &str, fact: &dyn Fn(&Progress) -> bool| when(what, || Some(local_model_progress()).filter(|p| fact(p)));
+    let until = |what: &str, fact: &dyn Fn(&Progress) -> bool| when(what, || Some(testing().progress()).filter(|p| fact(p)));
     let pieces = when("every piece has started", || Some(host.started.lock().unwrap().clone()).filter(|p| p.len() == 3));
     assert_eq!(pieces.len(), 3);
     let of: u64 = files.iter().map(|f| f.1.len() as u64).sum();
@@ -392,19 +392,19 @@ fn progress_counts_bytes_under_way_only_goes_up_and_is_whole_only_when_the_files
     assert_eq!((seen.got, seen.fraction(), seen.said()), (0, 0.0, format!("Downloading 0 of {}\u{a0}MB", megabytes(of))));
     // half of a piece under way is counted as it comes, before the piece is whole
     let (id, _, body) = &pieces[0];
-    heard(Event::Moved { id: id.clone(), bytes: body.len() as u64 / 2 });
+    testing().heard(Event::Moved { id: id.clone(), bytes: body.len() as u64 / 2 });
     let now = until("bytes under way are counted", &|p| p.got == body.len() as u64 / 2);
     assert!(now.fraction() > 0.0 && now.fraction() < 1.0);
     seen = now;
     // every byte here, the last still to be joined and checked: never shown as done
     for (id, to, body) in &pieces {
-        heard(Event::Moved { id: id.clone(), bytes: body.len() as u64 });
-        let now = local_model_progress();
+        testing().heard(Event::Moved { id: id.clone(), bytes: body.len() as u64 });
+        let now = testing().progress();
         assert!(now.got >= seen.got, "it never goes back: {seen:?} then {now:?}");
         seen = now;
         if id != &pieces[2].0 {
             std::fs::write(to, body).unwrap();
-            heard(Event::Ended { id: id.clone(), status: Some(206) });
+            testing().heard(Event::Ended { id: id.clone(), status: Some(206) });
         }
     }
     let all = until("every byte is counted", &|p| p.got == of);
@@ -412,9 +412,9 @@ fn progress_counts_bytes_under_way_only_goes_up_and_is_whole_only_when_the_files
     assert_ne!(all.said(), format!("Downloading {0} of {0}\u{a0}MB", megabytes(of)));
     let (id, to, body) = &pieces[2];
     std::fs::write(to, body).unwrap();
-    heard(Event::Ended { id: id.clone(), status: Some(206) });
+    testing().heard(Event::Ended { id: id.clone(), status: Some(206) });
     fetching.join().unwrap().unwrap();
-    let done = local_model_progress();
+    let done = testing().progress();
     assert!(done.whole && here_whole(&dir, &files));
     assert_eq!((done.fraction(), done.said()), (1.0, format!("Downloading {0} of {0}\u{a0}MB", megabytes(of))));
     std::fs::remove_dir_all(dir).ok();
@@ -427,4 +427,27 @@ fn a_download_says_it_waits_for_the_network_only_when_the_phone_has_none() {
     assert_eq!(Progress { offline: true, ..p.clone() }.said(), "Waiting for the network");
     // one that is whole is never waiting
     assert_eq!(Progress { offline: true, whole: true, got: 66_000_000, ..p }.said(), "Downloading 66 of 66\u{a0}MB");
+}
+
+#[test]
+fn a_desks_download_is_its_own_and_says_nothing_of_another_desks() {
+    // how far a download had got, and whether the phone had a network, were one for the whole process
+    let (one, two) = (Fetching::default(), Fetching::default());
+    one.moved_to(5_000_000);
+    one.no_network.store(true, Ordering::SeqCst);
+    let other = two.progress();
+    assert_eq!((other.got, other.offline), (0, false));
+    assert_eq!(one.progress().got, 5_000_000);
+}
+
+#[test]
+fn only_a_full_device_is_told_as_out_of_room() {
+    // any error writing a piece was told to him as the device running out of room
+    assert_eq!(not_written(std::io::Error::from(std::io::ErrorKind::StorageFull)), FetchFailed::NoRoom);
+    assert_eq!(not_written(std::io::Error::from(std::io::ErrorKind::PermissionDenied)), FetchFailed::NotWritten);
+    // one rule for what a server's answer to a range means, whoever moved the bytes
+    assert_eq!(answered(200, 0, 10, 10), Ok(()));
+    assert_eq!(answered(200, 4, 10, 10), Err(FetchFailed::NotResumed));
+    assert_eq!(answered(206, 4, 10, 10), Ok(()));
+    assert_eq!(answered(404, 0, 10, 10), Err(FetchFailed::Status(404)));
 }

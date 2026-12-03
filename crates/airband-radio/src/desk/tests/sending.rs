@@ -15,6 +15,28 @@ fn radio_of(desk: &Desk, link: &str) -> Arc<Radio> {
     desk.shared.state.lock().unwrap().computers.iter().find(|s| s.origin.link() == Some(link)).map(|s| s.radio.clone()).unwrap()
 }
 
+// A terminal once ran its own loop over what was unsent and decided for itself what "delivered" meant. The
+// radio says, by what its outbox knows.
+#[test]
+fn sent_and_waited_for_the_radio_says_what_came_of_it() {
+    use airband_core::radio::{Missed, NotReachable, Outcome, Undelivered};
+    let radio_to = |tower: Arc<FakeTower>| {
+        let host: Arc<dyn RadioHost> = Arc::new(Quiet);
+        Radio::start_with(link(1), host.clone(), Arc::default(), Kept::open("", host), Some(tower)).unwrap()
+    };
+    let done = Arc::new(FakeTower::default());
+    done.answers::<at::Utterance>(&Outcome::Answered { reply: Reply { say: "Sent to shop two.".into(), done: true, ..Reply::default() } });
+    let radio = radio_to(done);
+    assert!(matches!(radio.deliver_and_wait("ship it".into(), None), Waited::Delivered));
+    radio.stop();
+    let missed = Arc::new(FakeTower::default());
+    missed.answers::<at::Utterance>(&Outcome::Answered { reply: Reply { undelivered: Some(Box::new(Undelivered::Missed { missed: vec![Missed { agent: "a1".into(), why: NotReachable::NoWayIn }] })), ..Reply::default() } });
+    let radio = radio_to(missed);
+    let Waited::NotDelivered { message } = radio.deliver_and_wait("ship it".into(), None) else { panic!("taken as delivered") };
+    assert!(matches!(message.undelivered, Some(crate::NotDelivered::Agents { .. })));
+    radio.stop();
+}
+
 // Only his own next words take the files he attached and the question he was asked; a button, a command
 // or words sent on to another agent go as they are and leave both for him.
 #[test]
@@ -122,7 +144,7 @@ fn a_file_that_did_not_get_there_keeps_why() {
     desk.set_links(vec![link(1)]);
     let file = std::env::temp_dir().join(format!("airband-upload-{}.png", airband_core::encode::random_hex(6)));
     std::fs::write(&file, b"not much").unwrap();
-    desk.attach(file.display().to_string(), "a.png".into(), None, None, None);
+    desk.attach(file.display().to_string(), "a.png".into(), None, None, None).unwrap();
     let mut shown = None;
     for _ in 0..300 {
         shown = desk.shared.state.lock().unwrap().uploads.first().map(|u| u.shown.clone()).filter(|u| u.state == UploadState::Failed);
@@ -189,4 +211,12 @@ fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
     assert_eq!(words.text, "look at this");
     assert!(desk.view().after_files.is_none());
     desk.stop();
+}
+
+#[test]
+fn a_file_with_no_computer_to_go_to_is_answered_with_why_and_never_shown_as_on_its_way() {
+    // a file attached with no computer paired was given an id and went nowhere, with nothing said
+    let desk = desk_with(Vec::new());
+    assert_eq!(desk.attach("/nowhere/a.png".into(), "a.png".into(), None, None, None), Err(RadioError::no_computer()));
+    assert!(desk.view().uploads.is_empty());
 }

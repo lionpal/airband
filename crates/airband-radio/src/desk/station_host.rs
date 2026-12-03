@@ -47,12 +47,34 @@ pub(super) struct ComputerHost {
     /// The computer, by its id.
     pub(super) station: StationId,
 }
-impl RadioHost for ComputerHost {
-    // a phone's own voice and recognition are never used
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
+impl Microphone for ComputerHost {
+    fn record_start(&self, rate: u32) -> bool {
+        self.shared.floor.take(&self.station);
+        self.shared.host.record_start(rate)
     }
+    fn record_read(&self) -> Vec<u8> {
+        self.shared.host.record_read()
+    }
+    fn record_stop(&self) {
+        self.shared.host.record_stop();
+        // all he said is off the microphone: a tap may open it again
+        self.shared.state.lock().unwrap().mic_stopped();
+        self.shared.host.changed();
+    }
+}
+impl Speaker for ComputerHost {
+    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
+        self.shared.floor.take(&self.station);
+        self.shared.host.play(rate, pcm, last);
+    }
+    fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>) {
+        // only the computer whose turn it is to speak says what is being said: another one's words wait with
+        // its sound, or they would be shown over the voice of the one speaking
+        self.shared.floor.take(&self.station);
+        self.shared.host.words(text, starts, at_ms);
+    }
+}
+impl Screen for ComputerHost {
     fn told(&self, text: String) {
         // what he chose stays chosen and now says why it did not work: the screens that show it are told too
         self.shared.host.note(text);
@@ -78,23 +100,6 @@ impl RadioHost for ComputerHost {
                 }
             }
         }
-        self.shared.host.changed();
-    }
-    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
-        self.shared.floor.take(&self.station);
-        self.shared.host.play(rate, pcm, last);
-    }
-    fn record_start(&self, rate: u32) -> bool {
-        self.shared.floor.take(&self.station);
-        self.shared.host.record_start(rate)
-    }
-    fn record_read(&self) -> Vec<u8> {
-        self.shared.host.record_read()
-    }
-    fn record_stop(&self) {
-        self.shared.host.record_stop();
-        // all he said is off the microphone: a tap may open it again
-        self.shared.state.lock().unwrap().mic_stopped();
         self.shared.host.changed();
     }
     fn status(&self, status: RadioStatus) {
@@ -126,15 +131,6 @@ impl RadioHost for ComputerHost {
     fn hearing(&self, text: String) {
         self.shared.host.hearing(text);
     }
-    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
-        self.shared.host.run_model(engine, folder, job, input)
-    }
-    fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>) {
-        // only the computer whose turn it is to speak says what is being said: another one's words wait with
-        // its sound, or they would be shown over the voice of the one speaking
-        self.shared.floor.take(&self.station);
-        self.shared.host.words(text, starts, at_ms);
-    }
     fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
         {
             let mut state = self.shared.state.lock().unwrap();
@@ -157,4 +153,13 @@ impl RadioHost for ComputerHost {
             self.shared.host.note(note);
         }
     }
+}
+impl Engine for ComputerHost {
+    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
+        self.shared.host.run_model(engine, folder, job, input)
+    }
+}
+impl Typed for ComputerHost {
+    // a phone's own voice and recognition are never used
+    fn speak(&self, _: String) {}
 }

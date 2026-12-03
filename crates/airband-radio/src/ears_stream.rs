@@ -398,14 +398,7 @@ impl Tape {
 }
 
 #[cfg(test)]
-impl RadioHost for Tape {
-    fn told(&self, _: String) {}
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
-    fn status(&self, _: RadioStatus) {}
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+impl Microphone for Tape {
     fn record_start(&self, _: u32) -> bool {
         true
     }
@@ -413,13 +406,15 @@ impl RadioHost for Tape {
         thread::sleep(Duration::from_millis(100));
         self.left.lock().unwrap().pop_front().unwrap_or_default()
     }
-    fn record_stop(&self) {}
+}
+#[cfg(test)]
+impl Speaker for Tape {}
+#[cfg(test)]
+impl Screen for Tape {
+    fn told(&self, _: String) {}
+    fn status(&self, _: RadioStatus) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
-    fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-    fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-        None
-    }
     fn hearing(&self, text: String) {
         let at = self.began.elapsed().as_millis();
         if self.print {
@@ -428,6 +423,10 @@ impl RadioHost for Tape {
         self.heard.lock().unwrap().push((at, text));
     }
 }
+#[cfg(test)]
+impl Engine for Tape {}
+#[cfg(test)]
+impl Typed for Tape {}
 
 #[cfg(test)]
 mod tests {

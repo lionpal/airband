@@ -71,34 +71,26 @@ pub(crate) fn hear_held_back(shared: &Arc<Shared>) {
 
 /// What hearing a take again is done for: the desk's host, for running a model and telling him. It is not the
 /// microphone and not a call: no computer's turn is taken, and nothing is shown as he speaks.
-struct Side {
-    shared: Arc<Shared>,
+pub(super) struct Side {
+    pub(super) shared: Arc<Shared>,
 }
 
-impl RadioHost for Side {
-    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
-        self.shared.host.run_model(engine, folder, job, input)
-    }
+// the recording is read in its place ([`crate::takes::Replay`], [`crate::takes::Tape`])
+impl Microphone for Side {}
+impl Speaker for Side {}
+impl Screen for Side {
     fn told(&self, text: String) {
         self.shared.host.note(text);
         self.shared.host.changed();
     }
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
     fn status(&self, _: RadioStatus) {}
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-    // the recording is read in its place ([`crate::takes::Replay`])
-    fn record_start(&self, _: u32) -> bool {
-        false
-    }
-    fn record_read(&self) -> Vec<u8> {
-        Vec::new()
-    }
-    fn record_stop(&self) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
     fn hearing(&self, _: String) {}
-    fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
 }
+impl Engine for Side {
+    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
+        self.shared.host.run_model(engine, folder, job, input)
+    }
+}
+impl Typed for Side {}

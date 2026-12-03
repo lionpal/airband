@@ -14,7 +14,13 @@ pub(crate) enum Job {
 /// He opened the microphone himself: listen until he closes it, and hand over what he said. Nothing is sent
 /// from here; where it goes is the caller's to work out, and is kept with the recording as aimed. Done in a
 /// lane of its own ([`dictation`]): however long hearing him takes, nothing else this radio does waits on it.
-pub(crate) struct Dictate(pub(crate) crate::takes::Aim, pub(crate) Box<dyn FnOnce(Listened) + Send>);
+/// What he says is written to its take already (`capture`, from the host's microphone `mic`), from its first
+/// sample: what is heard here is read from that.
+pub(crate) struct Dictate {
+    pub(crate) capture: Arc<crate::takes::Capture>,
+    pub(crate) mic: Arc<dyn Microphone>,
+    pub(crate) done: Box<dyn FnOnce(Listened) + Send>,
+}
 
 /// What is said to him in the car once his computer has what he said: someone has his words.
 pub(crate) const COPY: &str = "Copy.";
@@ -55,15 +61,15 @@ impl Turn {
 pub(crate) fn dictation(asked: Receiver<Dictate>, with: Dictating) {
     let Dictating { link, session, store, wake, host, stop, calling, senses, turn } = with;
     let ears = ears::Ears::new(senses.clone());
-    while let Ok(Dictate(aim, done)) = asked.recv() {
+    while let Ok(Dictate { capture, mic, done }) = asked.recv() {
         if stop.load(Ordering::SeqCst) {
             return;
         }
         let _turn = turn.begin();
         let _here = still_here(&link, &calling);
         host.status(RadioStatus::Listening);
-        let scope = aim.room.clone();
-        let heard = ears.hear(&*host, true, aim);
+        let scope = capture.aim.room.clone();
+        let heard = ears.hear_captured(&*host, &capture, &*mic);
         let take = match &heard {
             Listened::Said { take: Some(take), .. } => Some(take.clone()),
             _ => None,
@@ -135,7 +141,7 @@ pub(crate) struct Polling {
 pub(crate) fn poll(with: Polling) {
     let Polling { jobs, link, host, stop, busy, calling, wake, senses } = with;
     let mut online = false;
-    let mut wait = 1;
+    let mut backoff = crate::retry::POLL;
     let mut joined = true;
     // the last transmission this radio got: a tower that gave it another since, in an answer that never
     // arrived, gives that one again
@@ -166,7 +172,7 @@ pub(crate) fn poll(with: Polling) {
                     host.status(RadioStatus::Idle);
                 }
                 online = true;
-                wait = 1;
+                backoff.worked();
                 if let Some(t) = next {
                     have = t.id.clone();
                     if jobs.send(Job::Transmission(t)).is_err() {
@@ -175,12 +181,11 @@ pub(crate) fn poll(with: Polling) {
                 }
             }
             Err(_) => {
-                if online || wait == 1 {
+                if online || backoff.fresh() {
                     host.status(RadioStatus::Offline);
                 }
                 online = false;
-                thread::sleep(Duration::from_secs(wait));
-                wait = (wait * 2).min(15);
+                thread::sleep(backoff.failed());
             }
         }
     }
@@ -330,13 +335,20 @@ pub(crate) enum Went {
 /// Send what he said, under the id of its take (`take`), and keep its recording until his computer has it.
 pub(crate) fn send_said(line: &CallLine, host: &dyn RadioHost, takes: &crate::takes::Takes, text: &str, take: Option<String>, re: Option<String>, scope: Option<String>) -> Went {
     let out = Outgoing { spoken: true, ..line.session.outgoing(take.clone().unwrap_or_else(|| random_hex(12)), text, re, scope, None) };
+    let got = line.session.send(line.link, &out);
+    went(line, host, takes, out, take, got)
+}
+
+/// What came of sending it, kept: anything of his that is not settled is in the outbox, which follows it from
+/// there as it follows anything he typed.
+fn went(line: &CallLine, host: &dyn RadioHost, takes: &crate::takes::Takes, out: Outgoing, take: Option<String>, got: Result<Sent, LinkError>) -> Went {
     let to_outbox = |out: Outgoing| {
         if let Some(take) = &take {
             takes.sent(take);
         }
         enqueue(line.store, line.wake, host, out);
     };
-    match line.session.send(line.link, &out) {
+    match got {
         Ok(Sent::Answered(reply)) => {
             take.iter().for_each(|t| takes.taken(t));
             // the agents did not get it, or it is for one another computer has: it is kept in the chat as not
@@ -344,8 +356,11 @@ pub(crate) fn send_said(line: &CallLine, host: &dyn RadioHost, takes: &crate::ta
             crate::outbox::keep_answered(line.store, host, takes, out, &reply);
             Went::Answered(reply)
         }
+        // His computer has it and has not said what came of it yet: the outbox asks after it from here, under
+        // the same id, so what comes of it later (the agents did not get it) is kept with it in the chat
         Ok(Sent::Taken) => {
             take.iter().for_each(|t| takes.taken(t));
+            enqueue(line.store, line.wake, host, Outgoing { stage: Stage::Taken, taken_at: Some(now_ms()), ..out });
             Went::Quiet
         }
         // the relay keeps it for his computer: the outbox follows it from here
@@ -392,29 +407,17 @@ mod tests {
         id
     }
     struct Quiet;
-    impl RadioHost for Quiet {
+    impl Microphone for Quiet {}
+    impl Speaker for Quiet {}
+    impl Screen for Quiet {
         fn told(&self, _: String) {}
-        fn speak(&self, _: String) {}
-        fn listen(&self) -> Option<String> {
-            None
-        }
         fn status(&self, _: RadioStatus) {}
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-        fn record_start(&self, _: u32) -> bool {
-            false
-        }
-        fn record_read(&self) -> Vec<u8> {
-            Vec::new()
-        }
-        fn record_stop(&self) {}
         fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
         fn hearing(&self, _: String) {}
-        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
         fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-            None
-        }
     }
+    impl Engine for Quiet {}
+    impl Typed for Quiet {}
 
     #[test]
     fn what_he_said_on_a_call_that_did_not_reach_his_computer_waits_in_the_outbox_under_its_takes_id() {
@@ -443,6 +446,28 @@ mod tests {
         assert!(takes.all().is_empty() && store.saved.lock().unwrap().outbox.is_empty());
     }
 
+    #[test]
+    fn what_his_computer_took_on_a_call_and_has_not_settled_is_followed_by_the_outbox_and_kept_if_the_agents_missed_it() {
+        // after "taken" on a call the message was in no outbox: when his computer later said the agents did
+        // not get it, nothing kept it as not delivered
+        use airband_core::radio::{Missed, NotReachable, Outcome, Undelivered};
+        let (link, session, store, wake) = line_to(Tower(Err(LinkError::Unreachable(Way::Paired))));
+        let line = CallLine { link: &link, session: &session, store: &store, wake: &wake };
+        let takes = crate::takes::Takes::default();
+        let take = heard(&takes);
+        let out = Outgoing { spoken: true, ..session.outgoing(take.clone(), "ship it", None, None, None) };
+        assert!(matches!(went(&line, &Quiet, &takes, out, Some(take.clone()), Ok(Sent::Taken)), Went::Quiet));
+        // his computer has it: its recording has done its job, and the outbox asks after it under the same id
+        assert!(takes.all().is_empty());
+        let outbox = store.saved.lock().unwrap().outbox.clone();
+        assert_eq!(outbox.iter().map(|o| (o.id.as_str(), o.stage, o.taken_at.is_some())).collect::<Vec<_>>(), [(take.as_str(), Stage::Taken, true)]);
+        // what came of it, later: the agent did not get it. It stays in the chat as not delivered
+        let missed = Reply { undelivered: Some(Box::new(Undelivered::Missed { missed: vec![Missed { agent: "a1".into(), why: NotReachable::NoWayIn }] })), ..Reply::default() };
+        crate::outbox::settle(&store, &Quiet, &takes, &take, Outcome::Answered { reply: missed });
+        let kept = store.saved.lock().unwrap().outbox.clone();
+        assert!(matches!(kept.as_slice(), [o] if o.id == take && matches!(o.undelivered, Some(NotDelivered::Agents { .. }))), "{kept:?}");
+    }
+
     /// A tower that answers each utterance in turn with the next of these, and keeps what it was sent.
     struct Answering {
         replies: Mutex<Vec<Reply>>,
@@ -461,30 +486,23 @@ mod tests {
         said: Mutex<Vec<String>>,
         answers: Mutex<Vec<String>>,
     }
-    impl RadioHost for Car {
+    impl Microphone for Car {}
+    impl Speaker for Car {}
+    impl Screen for Car {
         fn told(&self, _: String) {}
+        fn status(&self, _: RadioStatus) {}
+        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+        fn hearing(&self, _: String) {}
+        fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
+    }
+    impl Engine for Car {}
+    impl Typed for Car {
         fn speak(&self, text: String) {
             self.said.lock().unwrap().push(text);
         }
         fn listen(&self) -> Option<String> {
             let mut answers = self.answers.lock().unwrap();
             (!answers.is_empty()).then(|| answers.remove(0))
-        }
-        fn status(&self, _: RadioStatus) {}
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-        fn record_start(&self, _: u32) -> bool {
-            false
-        }
-        fn record_read(&self) -> Vec<u8> {
-            Vec::new()
-        }
-        fn record_stop(&self) {}
-        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
-        fn hearing(&self, _: String) {}
-        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
-        fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-            None
         }
     }
 

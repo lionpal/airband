@@ -80,6 +80,8 @@ impl crate::kept::Rejoin for Saved {
 
 pub(crate) struct Store {
     pub(crate) saved: Mutex<Saved>,
+    /// Rung each time what is kept changes ([`Store::change`]).
+    pub(crate) moved: std::sync::Condvar,
     /// Who is told when what he said could not be kept, once until it can be again.
     host: Option<Arc<dyn RadioHost>>,
     keeper: airband_io::kept::Keeper,
@@ -91,7 +93,7 @@ impl Store {
         if let (Some(told), Some(host)) = (damaged, &host) {
             host.told(told);
         }
-        Store { saved: Mutex::new(saved), host, keeper }
+        Store { saved: Mutex::new(saved), moved: std::sync::Condvar::new(), host, keeper }
     }
     /// Where fetched pictures are kept: beside the saved chat, or in the system's temporary folder when the
     /// host keeps nothing.
@@ -109,6 +111,7 @@ impl Store {
             let out = f(&mut saved);
             (out, crate::kept::told(self.keeper.save(&*saved), "What you send and the chat are lost if the app closes."))
         };
+        self.moved.notify_all();
         // told once the file is let go: whoever is told may well look at it again
         if let (Some(told), Some(host)) = (told, &self.host) {
             host.told(told);

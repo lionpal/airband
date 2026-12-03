@@ -74,12 +74,12 @@ fn the_demo_is_read_answered_spoken_to_and_left_and_each_line_of_his_is_there_on
     let report = v.feed.iter().find(|m| m.long).unwrap();
     assert!(desk.full(report.id.clone()).unwrap().contains("The receipt shows it on its own line."));
 
-    desk.tap(leave.id.clone(), Tapped::Allow);
+    desk.tap(leave.id.clone(), Tapped::Allow).unwrap();
     let v = went(&desk, "Allow");
     assert_eq!((times(&v, "Allow"), after(&v, "Allow")), (1, vec!["Allowed. This is a demo, so nothing was run or deleted.".to_string()]));
     assert!(v.feed.iter().all(|m| m.id != leave.id || !m.open));
 
-    desk.tap(question.id.clone(), Tapped::Option { index: 1 });
+    desk.tap(question.id.clone(), Tapped::Option { index: 1 }).unwrap();
     let v = went(&desk, "Keep both");
     assert_eq!((times(&v, "Keep both"), after(&v, "Keep both").len()), (1, 1));
     assert!(after(&v, "Keep both")[0].contains("This is a demo"));

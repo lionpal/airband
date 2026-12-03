@@ -40,7 +40,7 @@ fn is_usual(m: &Model) -> bool {
 pub(crate) mod field;
 mod fetch;
 pub use fetch::Transfers;
-pub(crate) use fetch::{fetch_local_model, local_model_progress, megabytes};
+pub(crate) use fetch::{Fetching, megabytes};
 #[cfg(test)]
 pub(crate) use fetch::one_fetching_test;
 
@@ -222,9 +222,9 @@ mod tests {
         // a phone that has every engine the catalogue names
         let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new() };
         let m = model(&kind, &device).unwrap();
-        let _one = one_fetching_test();
-        fetch_local_model(dir.clone(), &m, None).unwrap();
-        assert!(fetched(&dir, &m) && local_model_progress().fraction() == 1.0);
+        let (_one, fetching) = one_fetching_test();
+        fetching.fetch(dir.clone(), &m, None).unwrap();
+        assert!(fetched(&dir, &m) && fetching.progress().fraction() == 1.0);
         println!("{kind}: fetched to {} in {:.0} s", folder(&dir, &m).display(), began.elapsed().as_secs_f32());
     }
 }

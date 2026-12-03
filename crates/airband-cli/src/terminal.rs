@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use airband_core::pairing::Pairing;
 use airband_core::routing::{self, Found, Listed};
-use airband_radio::{Outgoing, Radio, RadioHost, RadioStatus};
+use airband_radio::{Engine, Microphone, Outgoing, Radio, RadioStatus, Screen, Speaker, Typed, Waited};
 
 struct Terminal {
     lines: Mutex<Receiver<String>>,
@@ -18,30 +18,18 @@ struct Terminal {
     known: Known,
 }
 
-/// What a radio in a terminal does with sound: nothing. No sound is played or recorded, no model is run on
-/// this side, and no words are shown as they are heard. The same for every terminal host.
-macro_rules! no_sound {
-    () => {
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-        fn record_start(&self, _: u32) -> bool {
-            false
-        }
-        fn record_read(&self) -> Vec<u8> {
-            Vec::new()
-        }
-        fn record_stop(&self) {}
-        fn hearing(&self, _: String) {}
-        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
-        fn run_model(&self, _: String, _: String, _: airband_radio::ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-            None
-        }
-    };
-}
+// What a radio in a terminal does with sound: nothing. No sound is played or recorded and no model is run on
+// this side: each part's methods say, as they are, that it has none.
+impl Microphone for Terminal {}
+impl Speaker for Terminal {}
+impl Engine for Terminal {}
+impl Microphone for Silent {}
+impl Speaker for Silent {}
+impl Engine for Silent {}
+impl Typed for Silent {}
 
-impl RadioHost for Terminal {
-    fn told(&self, text: String) {
-        println!("{text}");
-    }
+// a terminal prints what is said and takes a typed line as what he said
+impl Typed for Terminal {
     fn speak(&self, text: String) {
         println!("Said: {text}");
     }
@@ -51,9 +39,13 @@ impl RadioHost for Terminal {
         self.listening.store(false, Ordering::SeqCst);
         heard.filter(|l| !l.trim().is_empty())
     }
+}
+impl Screen for Terminal {
+    fn told(&self, text: String) {
+        println!("{text}");
+    }
+    fn hearing(&self, _: String) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
-    // a terminal prints what is said and takes a typed line as what he said
-    no_sound!();
     fn unplaced(&self, message: airband_radio::Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
         match elsewhere {
             Some(_) => println!("{}", for_elsewhere(&message.text)),
@@ -117,14 +109,10 @@ pub(crate) fn run(cfg: &Config, args: &[String]) -> Result<(), String> {
 struct Silent {
     known: Known,
 }
-impl RadioHost for Silent {
+impl Screen for Silent {
     fn told(&self, _: String) {}
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
     fn status(&self, _: RadioStatus) {}
-    no_sound!();
+    fn hearing(&self, _: String) {}
     fn outbox(&self, _: Vec<Outgoing>, note: Option<String>) {
         if let Some(n) = note.filter(|n| !n.is_empty()) {
             println!("{n}");
@@ -272,29 +260,16 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
         let host = Arc::new(Silent::default());
         let radio = Radio::start(link_from(cfg, read.flag("link"))?, dir.display().to_string(), host.clone()).map_err(|e| e.to_string())?;
         host.known.are(roster(&radio).unwrap_or_default());
-        // the tower says what came of it in the feed, which the radio follows as the app does
-        {
-            let radio = radio.clone();
-            std::thread::spawn(move || loop {
-                if radio.follow(airband_core::radio::wire::FeedQuery::WAIT_MOST).is_err() {
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            });
-        }
-        let id = radio.queue(words.join(" "), None, None, None);
-        // until there is nothing more for this command to wait for: his computer has dealt with it, the relay
-        // is keeping it for a computer that is away (he has been told), or it was given up on
-        loop {
-            match radio.unsent().into_iter().find(|o| o.id == id) {
-                None => {
-                    println!("Delivered.");
-                    return Ok(());
-                }
-                Some(o) if o.undelivered.is_some() => return Err(format!("Not delivered. {}", o.why_not_delivered().unwrap_or_default())),
-                Some(o) if o.stage == airband_radio::Stage::Left => return Ok(()),
-                Some(_) => std::thread::sleep(Duration::from_millis(200)),
+        // until the radio says there is nothing more to wait for; the relay keeping it for a computer that is
+        // away has been told already
+        return match radio.deliver_and_wait(words.join(" "), None) {
+            Waited::Delivered => {
+                println!("Delivered.");
+                Ok(())
             }
-        }
+            Waited::KeptByRelay => Ok(()),
+            Waited::NotDelivered { message } => Err(format!("Not delivered. {}", message.why_not_delivered().unwrap_or_default())),
+        };
     }
     let host = Arc::new(Silent::default());
     let radio = Radio::start(link_from(cfg, read.flag("link"))?, String::new(), host.clone()).map_err(|e| e.to_string())?;

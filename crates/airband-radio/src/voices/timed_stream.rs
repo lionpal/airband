@@ -13,7 +13,7 @@ use std::time::Duration;
 pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "timed-stream", can: &[], told: &[crate::models::field::URL, crate::models::field::AUTH, crate::models::field::RATE] }, make };
 
 fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
-    Ok(Box::new(Timed { reach: Reach::of(voice, by, provider)?, model: voice.get(Job::Voice, crate::models::field::MODEL) }))
+    Ok(Box::new(Timed { reach: Reach::of(voice, by, provider, Duration::from_secs(60))?, model: voice.get(Job::Voice, crate::models::field::MODEL) }))
 }
 
 struct Timed {
@@ -28,19 +28,25 @@ impl Synth for Timed {
     fn service(&self) -> &super::Answering {
         &self.reach.service
     }
-    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
-        let res = self.reach.sent(Duration::from_secs(60), self.reach.post().json(&json!({ "text": text, "model_id": self.model })))?;
+    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
+        let res = self.reach.sent(self.reach.post().json(&json!({ "text": text, "model_id": self.model })))?;
         // where in the text the service has got to, and whether the character before was a gap between words
         let (mut at, mut gap, mut sounded) = (0u32, true, false);
         for line in BufReader::new(res.into_body().into_reader()).lines() {
+            if stop() {
+                return Ok(());
+            }
             let line = line.map_err(|e| e.to_string())?;
             if line.trim().is_empty() {
                 continue;
             }
-            // A line that says it is an error, or that does not read, is told, never taken for silence. One that
-            // reads and carries neither sound, timings nor an error (a closing marker) says nothing about the clip
-            // and is passed over.
-            let part = serde_json::from_str::<Part>(&line).ok().filter(|p| p.error().is_none()).ok_or_else(|| super::unreadable(&self.reach.service))?;
+            // A line that says it is an error is told with what the service said, and one that does not read as
+            // that; neither is taken for silence. One that reads and carries neither sound, timings nor an error
+            // (a closing marker) says nothing about the clip and is passed over.
+            let part = serde_json::from_str::<Part>(&line).map_err(|_| super::unreadable(&self.reach.service))?;
+            if let Some(error) = part.error() {
+                return Err(super::service_said(&self.reach.service, error));
+            }
             if !part.is_part() {
                 continue;
             }

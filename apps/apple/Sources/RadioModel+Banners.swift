@@ -31,8 +31,7 @@ extension RadioModel {
 
     /// The tile holds what the chat now says (the core decides what that is): kept in the shared folder when it
     /// changes, and drawn again when what it shows does.
-    func syncTile() {
-        let facts = desk.tile()
+    func keepTile(_ facts: TileFacts) {
         guard facts != keptTile, let folder = Together.folder else { return }
         keptTile = facts
         let redraw = folder.keepTile(facts: facts)

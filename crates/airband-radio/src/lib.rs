@@ -56,6 +56,7 @@ mod catalog;
 mod models;
 mod mouth;
 mod outbox;
+mod retry;
 mod services;
 mod senses;
 mod session;
@@ -126,51 +127,140 @@ pub enum RadioStatus {
 
 /// What a radio's host provides: the desk, for each computer on a phone, or a terminal. Calls arrive on the
 /// radio's own thread, one at a time, and may block. An app never implements it; it talks to the desk.
-pub trait RadioHost: Send + Sync {
-    /// Show this, for a radio started on its own ([`Radio::start`]: a terminal, which prints); return when it
-    /// has. Never asked of a phone, where what speaks is what he chose in the app.
-    fn speak(&self, text: String);
-    /// Take a line he types, for a radio started on its own (a terminal), or nothing if he gave none. Never
-    /// asked of a phone, where what listens is what he chose in the app.
-    fn listen(&self) -> Option<String>;
-    /// For the screen.
-    fn status(&self, status: RadioStatus);
+///
+/// It is five parts, each a trait of its own: the microphone ([`Microphone`]), the speaker ([`Speaker`]), the screen
+/// ([`Screen`]), the engines that run models ([`Engine`]) and the typed lines of a terminal ([`Typed`]). Anything
+/// that is all five is a host. A host with no microphone, speaker, engine or typed lines leaves that part's
+/// methods as they are: each says, by default, that the host has none. Every host has a screen of some kind,
+/// and says what it does with each thing shown.
+pub trait RadioHost: Microphone + Speaker + Screen + Engine + Typed {}
+impl<T: Microphone + Speaker + Screen + Engine + Typed> RadioHost for T {}
+
+/// The host's microphone, as 16-bit little-endian mono PCM. A host with none says so: it cannot start.
+pub trait Microphone: Send + Sync {
+    /// Start capturing the microphone at `rate`. False if this host cannot, in which case [`Typed::listen`] is
+    /// used.
+    fn record_start(&self, _rate: u32) -> bool {
+        false
+    }
+    /// The next captured audio, about a tenth of a second of it. Blocks until there is some. Empty once the
+    /// microphone has been stopped.
+    fn record_read(&self) -> Vec<u8> {
+        Vec::new()
+    }
+    fn record_stop(&self) {}
+}
+
+/// The host's speaker. A host with none plays nothing and shows no words as they are said.
+pub trait Speaker: Send + Sync {
     /// Play 16-bit little-endian mono PCM at `rate` samples a second, queued after anything already playing.
     /// Returns at once, except with `last`: then it returns when everything queued has been heard. May be
     /// called with no audio and `last` to wait for what is already queued.
-    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool);
-    /// Start capturing the microphone as 16-bit little-endian mono PCM at `rate`. False if this host cannot,
-    /// in which case `listen` is used.
-    fn record_start(&self, rate: u32) -> bool;
-    /// The next captured audio, about a tenth of a second of it. Blocks until there is some. Empty once the
-    /// microphone has been stopped.
-    fn record_read(&self) -> Vec<u8>;
-    fn record_stop(&self);
-    /// His typed messages that have not reached the tower yet, oldest first, each time that changes. `note`
-    /// is something he must be told about one of them (it could not be placed, or it expired unsent).
-    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>);
-    /// What he has said so far, while he is still speaking: the whole of it each time, revised as the service
-    /// hears more. For showing; what is sent is what the listening returns.
-    fn hearing(&self, text: String);
+    fn play(&self, _rate: u32, _pcm: Vec<u8>, _last: bool) {}
     /// What the voice is saying in the clip now starting to play, and when each word of it is said: where each
     /// word starts in `text` (in characters) and how many milliseconds into the clip. Called again, with empty
     /// `text`, as more of a long clip's timings arrive. For showing the words as they are spoken; a clip with no
     /// timings is not announced at all.
-    fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>);
+    fn words(&self, _text: String, _starts: Vec<u32>, _at_ms: Vec<u32>) {}
+}
+
+/// What the host shows him. Every host says what it does with each.
+pub trait Screen: Send + Sync {
+    /// For the screen.
+    fn status(&self, status: RadioStatus);
+    /// What he has said so far, while he is still speaking: the whole of it each time, revised as the service
+    /// hears more. For showing; what is sent is what the listening returns.
+    fn hearing(&self, text: String);
+    /// Something he chose on this device (what listens, what speaks) could not do its job just now, and why.
+    /// It stays chosen. A host with a screen says so; one without need not.
+    fn told(&self, text: String);
+    /// His typed messages that have not reached the tower yet, oldest first, each time that changes. `note`
+    /// is something he must be told about one of them (it could not be placed, or it expired unsent).
+    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>);
+    /// The tower did not deliver this message of his. Either it is for an agent another of his computers has
+    /// (`elsewhere`, its id), or the tower could not tell who it is for (`ask`: who it might be by id, likeliest
+    /// first). A host with a screen offers the choice; nothing more is sent until he makes it.
+    fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>);
+}
+
+/// The engines the host runs models with. A host with none runs nothing.
+pub trait Engine: Send + Sync {
     /// Run a model with an engine the host has. `engine` is the name the model's row gives, `folder` is where
     /// the model's files are. For listening `input` is a recording (16-bit little-endian mono PCM at 16 kHz)
     /// and the answer is the words, as UTF-8. For a voice it is JSON, `{"text": the words, "voice": the
     /// voice's name}`, and the answer is the sound (16-bit little-endian mono PCM at the rate the row
     /// gives). Nothing when the host cannot: it has no such engine, or the model would not load. Blocks while
     /// it works.
-    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>>;
-    /// Something he chose on this device (what listens, what speaks) could not do its job just now, and why.
-    /// It stays chosen. A host with a screen says so; one without need not.
-    fn told(&self, text: String);
-    /// The tower did not deliver this message of his. Either it is for an agent another of his computers has
-    /// (`elsewhere`, its id), or the tower could not tell who it is for (`ask`: who it might be by id, likeliest
-    /// first). A host with a screen offers the choice; nothing more is sent until he makes it.
-    fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>);
+    fn run_model(&self, _engine: String, _folder: String, _job: ChoiceJob, _input: Vec<u8>) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// Lines printed and typed, for a radio started on its own ([`Radio::start`]: a terminal). Never asked of a
+/// phone, where what speaks and what listens is what he chose in the app.
+pub trait Typed: Send + Sync {
+    /// Show this; return when it has.
+    fn speak(&self, _text: String) {}
+    /// Take a line he types, or nothing if he gave none.
+    fn listen(&self) -> Option<String> {
+        None
+    }
+}
+
+/// One host's microphone over another host's everything else: what listens through a recording ([`takes`])
+/// reads it here, and shows, plays and runs models through the host it stands over.
+pub(crate) struct Over<'a> {
+    pub(crate) mic: &'a dyn Microphone,
+    pub(crate) host: &'a dyn RadioHost,
+}
+impl Microphone for Over<'_> {
+    fn record_start(&self, rate: u32) -> bool {
+        self.mic.record_start(rate)
+    }
+    fn record_read(&self) -> Vec<u8> {
+        self.mic.record_read()
+    }
+    fn record_stop(&self) {
+        self.mic.record_stop();
+    }
+}
+impl Speaker for Over<'_> {
+    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
+        self.host.play(rate, pcm, last);
+    }
+    fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>) {
+        self.host.words(text, starts, at_ms);
+    }
+}
+impl Screen for Over<'_> {
+    fn status(&self, status: RadioStatus) {
+        self.host.status(status);
+    }
+    fn hearing(&self, text: String) {
+        self.host.hearing(text);
+    }
+    fn told(&self, text: String) {
+        self.host.told(text);
+    }
+    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
+        self.host.outbox(waiting, note);
+    }
+    fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
+        self.host.unplaced(message, elsewhere, ask);
+    }
+}
+impl Engine for Over<'_> {
+    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
+        self.host.run_model(engine, folder, job, input)
+    }
+}
+impl Typed for Over<'_> {
+    fn speak(&self, text: String) {
+        self.host.speak(text);
+    }
+    fn listen(&self) -> Option<String> {
+        self.host.listen()
+    }
 }
 
 /// What came of opening the microphone.
@@ -184,7 +274,12 @@ pub(crate) enum Listened {
     /// would not open. Nothing was recorded.
     Cannot,
     /// What listened did not hear it, and why. The take keeps the whole recording, and the chat shows it to him.
-    Unheard { take: String, why: crate::takes::Unheard },
+    Unheard {
+        // which take it is: the tests look for it by this; the chat shows every take kept
+        #[cfg_attr(not(test), allow(dead_code))]
+        take: String,
+        why: crate::takes::Unheard,
+    },
 }
 
 /// A message he typed that is on its way, as it is kept on the device and sent. A host sees it as a
@@ -443,6 +538,11 @@ impl RadioError {
     /// said as that, never as his computer refusing.
     pub(crate) fn gone(what: &str) -> RadioError {
         crate::choices::told(format!("That {what} is no longer on any of your computers."))
+    }
+    /// Nothing says which computer it goes to: none is paired, or several are and none is chosen as the main
+    /// one.
+    pub(crate) fn no_computer() -> RadioError {
+        crate::choices::told("None of your computers can take it yet.")
     }
     /// Something on this phone itself failed (a file it could not read or keep): said as that, never as his
     /// computer refusing.

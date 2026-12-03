@@ -15,6 +15,13 @@ use std::sync::Arc;
 /// no answers.
 pub const KEPT_ANSWER_SETS: usize = 32;
 
+/// The files kept in the shared folder.
+const ANSWER_SETS: &str = "answer-sets.json";
+const NOTICES: &str = "notices.json";
+const ARRIVED: &str = "arrived.json";
+const TILE: &str = "tile.json";
+const COLOURS: &str = "team-colours.json";
+
 /// The shared folder.
 #[derive(uniffi::Object)]
 pub struct SharedFolder {
@@ -25,42 +32,29 @@ impl SharedFolder {
     fn at(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
-    fn colours_file(&self) -> PathBuf {
-        self.at("team-colours.json")
-    }
-    fn tile_file(&self) -> PathBuf {
-        self.at("tile.json")
-    }
     fn locked(&self, name: &str) -> Option<airband_io::files::Lock> {
         airband_io::files::lock(&self.at(name)).map_err(|e| eprintln!("airband: the lock {name} in the shared folder cannot be taken: {e}")).ok()
     }
-    fn answer_sets_now(&self) -> (AnswerSets, Keeper) {
-        let (kept, keeper, loaded) = Keeper::open::<AnswerSets>(Some(self.at("answer-sets.json")));
+    /// What is kept in the file `name`, as it is now, and the keeper that saves it again. What could not be
+    /// read is said, and is nothing kept.
+    fn now<T: serde::de::DeserializeOwned + Default>(&self, name: &str) -> (T, Keeper) {
+        let (kept, keeper, loaded) = Keeper::open::<T>(Some(self.at(name)));
         if let Some(trouble) = loaded.trouble() {
             eprintln!("airband: {trouble}");
         }
         (kept, keeper)
+    }
+    fn answer_sets_now(&self) -> (AnswerSets, Keeper) {
+        self.now(ANSWER_SETS)
     }
     fn notices_now(&self) -> (Vec<NoticeShown>, Keeper) {
-        let (kept, keeper, loaded) = Keeper::open::<Vec<NoticeShown>>(Some(self.at("notices.json")));
-        if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
-        }
-        (kept, keeper)
+        self.now(NOTICES)
     }
     fn arrived_now(&self) -> (Vec<Arrived>, Keeper) {
-        let (kept, keeper, loaded) = Keeper::open::<Vec<Arrived>>(Some(self.at("arrived.json")));
-        if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
-        }
-        (kept, keeper)
+        self.now(ARRIVED)
     }
     fn tile_now(&self) -> (crate::tile::TileKept, Keeper) {
-        let (kept, keeper, loaded) = Keeper::open::<crate::tile::TileKept>(Some(self.tile_file()));
-        if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
-        }
-        (kept, keeper)
+        self.now(TILE)
     }
     /// Changes what the tile holds, under its lock. Whether what it shows changed; false when it could not be
     /// kept.
@@ -74,11 +68,7 @@ impl SharedFolder {
         keeper.save(&now).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok() && now.shows != kept.shows
     }
     fn colours_now(&self) -> (HashMap<String, u8>, Keeper) {
-        let (colours, keeper, loaded) = Keeper::open::<HashMap<String, u8>>(Some(self.colours_file()));
-        if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
-        }
-        (colours, keeper)
+        self.now(COLOURS)
     }
 }
 
@@ -185,7 +175,7 @@ impl SharedFolder {
 
     /// Where the tile's file is: the host gives it the protection it needs, and the tile reads it.
     pub fn tile_path(&self) -> String {
-        self.tile_file().display().to_string()
+        self.at(TILE).display().to_string()
     }
 
     /// The number of the change last kept to the answer sets. None when they cannot be read.
