@@ -100,6 +100,10 @@ pub struct Transmission {
     pub kind: Kind,
     /// The words to speak, callsign first.
     pub say: String,
+    /// The line in `say` without who said it in front: the chat's very words. Empty from a tower older than this
+    /// field.
+    #[serde(default)]
+    pub words: String,
     /// How many more are waiting behind this one.
     #[serde(default)]
     pub waiting: u32,

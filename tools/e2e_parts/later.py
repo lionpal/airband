@@ -62,12 +62,12 @@ def aloud(e):
         e.report("solo", "solo", "solo run", "said", "The nightly export finished. 412 rows are in the warehouse table and the old file is archived.")
         e.report("solo", "solo", "solo run", "signoff")
         gone = read_until("solo", joined=True)
-        s.check("a report is read out even though its agent has since gone (model)", gone and gone["say"].strip(), gone)
+        s.check("a report is read out even though its agent has since gone (model)", gone and gone["words"].strip(), gone)
         if gone:
             heard(gone)
         e.report("solo2", "solo", "solo second", "said", "The price list is rebuilt: 88 parts changed price and none failed.")
         silent = read_until("solo2")
-        s.check("the next report is handed over in its turn (model)", silent and silent["say"].strip(), silent)
+        s.check("the next report is handed over in its turn (model)", silent and silent["words"].strip(), silent)
         if silent:
             why = "the test made no sound"
             e.http("POST", wire.path("Unheard"), {"id": silent["id"], "why": why}, radio="reader")

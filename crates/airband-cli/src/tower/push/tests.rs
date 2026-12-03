@@ -248,6 +248,7 @@ fn a_question_its_answers_and_its_reminder_say_the_chats_words() {
     let read = transmission(&inner, &q, Kind::NeedsYou, 0);
     assert_eq!(read.say, callsign(&inner, &q) + &note.text, "read with who said it in front and nothing after");
     assert_eq!(read.say, aloud_line(&inner, &q));
+    assert_eq!((read.callsign.as_str(), read.words.as_str()), (inner.sender_name(&q).as_str(), note.text.as_str()), "who said it and the words, each in a field of its own");
     // heard on a call, and not answered: the reminder is the same transmission, word for word
     crate::adapters::test_env::set("AIRBAND_REMIND_SECONDS", "0");
     inner.call("car");

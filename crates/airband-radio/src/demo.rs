@@ -367,7 +367,7 @@ impl DemoTower {
         });
         for a in to {
             let id = format!("demo-{}", chat.lines.len() + 1);
-            chat.to_read.push_back(Transmission { id: id.as_str().into(), agent: a.id.to_string().into(), callsign: a.callsign().shown(), kind: Kind::Report, say: aloud(a, reply), waiting: 0 });
+            chat.to_read.push_back(Transmission { id: id.as_str().into(), agent: a.id.to_string().into(), callsign: a.callsign().shown(), kind: Kind::Report, say: aloud(a, reply), words: reply.to_string(), waiting: 0 });
             chat.add(said(a, id, now, reply.to_string()));
         }
         self.moved.notify_all();
@@ -385,7 +385,7 @@ impl DemoTower {
             (Some(Form::Spoken), _, _) => airband_core::prose::plain(&whole),
             _ => whole,
         };
-        Ok(wire::MessageText { text })
+        Ok(wire::MessageText { text, asked: None })
     }
 
     /// He let a line go without answering it. One that is not there is gone, as the tower says.
@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn a_line_on_screen_is_not_read_out_unless_it_asks_him() {
         let mut chat = Chat::default();
-        let t = |id: &str, kind: Kind| Transmission { id: id.into(), agent: "a".into(), callsign: "shop one".into(), kind, say: String::new(), waiting: 0 };
+        let t = |id: &str, kind: Kind| Transmission { id: id.into(), agent: "a".into(), callsign: "shop one".into(), kind, say: String::new(), words: String::new(), waiting: 0 };
         for (id, kind) in [("r", Kind::Report), ("q", Kind::NeedsYou)] {
             chat.add(Message { kind: Some(kind), ..line(id.into(), 0, String::new()) });
             chat.to_read.push_back(t(id, kind));

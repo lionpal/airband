@@ -15,17 +15,20 @@ pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>,
         // `part=asked` is the question as he would be asked it on a call, for a radio that reads it to him
         // before he answers: in the words a call reads it in, which are the chat's and its notification's
         let inner = app.read();
-        let text: Option<String> = inner.entry(&id).map(|e| match q.part {
-            Some(airband_core::radio::Part::Asked) => super::super::pump::aloud_line(&inner, e),
+        let said = inner.entry(&id).map(|e| match q.part {
+            Some(airband_core::radio::Part::Asked) => {
+                let asked = super::super::pump::aloud_parts(&inner, e);
+                wire::MessageText { text: airband_core::radio::rules::aloud(&asked.from, &asked.words), asked: Some(asked) }
+            }
             // the whole of it, read from its blocks: no mark is said, a table goes row by row, code is passed over
-            None => airband_core::prose::clip(&spoken(&e.full), 3000),
+            None => wire::MessageText { text: airband_core::prose::clip(&spoken(&e.full), 3000), asked: None },
         });
-        return text.map(|text| Json(wire::MessageText { text })).ok_or(No(Refusal::Gone));
+        return said.map(Json).ok_or(No(Refusal::Gone));
     }
     if q.form == Some(airband_core::radio::Form::Full) {
-        return app.read().entry(&id).map(|e| Json(wire::MessageText { text: e.full.clone() })).ok_or(No(Refusal::Gone));
+        return app.read().entry(&id).map(|e| Json(wire::MessageText { text: e.full.clone(), asked: None })).ok_or(No(Refusal::Gone));
     }
-    detail_of(&app, &id).await.map(|text| Json(wire::MessageText { text })).ok_or(No(Refusal::Gone))
+    detail_of(&app, &id).await.map(|text| Json(wire::MessageText { text, asked: None })).ok_or(No(Refusal::Gone))
 }
 
 /// The next part of a picture's kept copy.
@@ -73,5 +76,7 @@ mod tests {
         let (read, chat, from) = line;
         assert_eq!(asked.text, read, "what a call reads");
         assert_eq!(asked.text, format!("{}. {chat}", airband_core::prose::capital(&from)), "the chat's line, who asks in front");
+        // and each part on its own, typed
+        assert_eq!(asked.asked, Some(wire::Asked { from, words: chat }));
     }
 }
