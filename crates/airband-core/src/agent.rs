@@ -190,7 +190,9 @@ pub enum Leave {
     /// His answer.
     Allow,
     Deny,
-    /// No radio is there to ask, so the harness should ask in its own way at once.
+    /// It was not put to him, so the harness should ask in its own way at once: putting requests to him is
+    /// turned off, no radio is there and no phone can be woken, the agent could not be put on the radio, or the
+    /// time its tool gave was over before it came.
     Nobody,
     /// The tower no longer knows this request.
     #[default]
