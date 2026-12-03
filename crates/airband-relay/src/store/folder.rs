@@ -12,41 +12,77 @@ static LISTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// and write it.
 static HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+use airband_core::schema::{Speaks, Versioned};
+use airband_io::kept::Keepable;
+
+/// channels.json (`airband.kept.channels/1`): each channel's [`Saved`]. Version 0, from before versions, was the
+/// map alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Channels {
+    channels: HashMap<String, Saved>,
+}
+impl Versioned for Channels {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.channels", oldest: 0, newest: 1 };
+}
+impl Keepable for Channels {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        Ok(Channels { channels: serde_json::from_value(kept)? })
+    }
+}
 /// channels.json: each channel's [`Saved`]. A file that is there but cannot be read is an error, never "no
-/// channels": taken for empty, the next change would write that back and lose every pairing.
+/// channels": taken for empty, the next change would write that back and lose every pairing. So is one a newer
+/// relay kept: this one writes nothing over it.
 fn read_channels(dir: &Path) -> Result<HashMap<String, Saved>, StoreError> {
-    airband_io::kept::read(&dir.join("channels.json")).map(Option::unwrap_or_default).map_err(StoreError::Unreadable)
+    airband_io::kept::read::<Channels>(&dir.join("channels.json")).map(|c| c.unwrap_or_default().channels).map_err(StoreError::Unreadable)
 }
 fn write_channels(dir: &Path, all: &HashMap<String, Saved>) -> Result<(), StoreError> {
     let file = dir.join("channels.json");
-    airband_io::kept::save(&file, all).map_err(|e| StoreError::Failed(format!("cannot save {}: {e}", file.display())))
+    airband_io::kept::save(&file, &Channels { channels: all.clone() }).map_err(|e| StoreError::Failed(format!("cannot save {}: {e}", file.display())))
 }
 /// Every channel its tower closed, with the hash of its radio's token: none for one closed before that was kept.
 type Closed = std::collections::BTreeMap<String, Option<String>>;
-/// closed.json as written: a map from each closed channel to its radio's hash, or, as it was written before the
-/// hash was kept, a list of the names alone.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum ClosedFile {
-    Radios(Closed),
-    Names(std::collections::BTreeSet<String>),
+/// closed.json (`airband.kept.closed/1`): every channel its tower closed. Version 0, from before versions, was the
+/// map alone, or, as it was written before the hash was kept, a list of the names alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ClosedRecord {
+    closed: Closed,
+}
+impl Versioned for ClosedRecord {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.closed", oldest: 0, newest: 1 };
+}
+impl Keepable for ClosedRecord {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Before {
+            Radios(Closed),
+            Names(std::collections::BTreeSet<String>),
+        }
+        Ok(ClosedRecord {
+            closed: match serde_json::from_value(kept)? {
+                Before::Radios(closed) => closed,
+                Before::Names(names) => names.into_iter().map(|c| (c, None)).collect(),
+            },
+        })
+    }
 }
 /// closed.json: every channel its tower closed. Read the same way: unreadable is an error, never "none closed".
 fn read_closed(dir: &Path) -> Result<Closed, StoreError> {
-    Ok(match airband_io::kept::read(&dir.join("closed.json")).map_err(StoreError::Unreadable)? {
-        None => Closed::new(),
-        Some(ClosedFile::Radios(closed)) => closed,
-        Some(ClosedFile::Names(names)) => names.into_iter().map(|c| (c, None)).collect(),
-    })
+    airband_io::kept::read::<ClosedRecord>(&dir.join("closed.json")).map(|c| c.unwrap_or_default().closed).map_err(StoreError::Unreadable)
 }
 
 /// What a channel's folder keeps, in the order it came: each by the number it is kept under and the id the
 /// radio gave it. Written whole (`kept`), so what is kept is read from here and never worked out from the names
-/// of the files, and a half-written file in the folder counts for nothing.
+/// of the files, and a half-written file in the folder counts for nothing. `held/<channel>/list.json`
+/// (`airband.kept.held/1`); version 0, from before versions, has the same shape.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct HeldList {
     pub(super) items: Vec<HeldItem>,
 }
+impl Versioned for HeldList {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.held", oldest: 0, newest: 1 };
+}
+impl Keepable for HeldList {}
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct HeldItem {
     pub(super) seq: u64,
@@ -65,7 +101,8 @@ pub(super) fn held_list(held: &Path) -> Result<HeldList, StoreError> {
     let (list, _, loaded) = airband_io::kept::Keeper::open::<HeldList>(Some(held.join("list.json")));
     let channel = held.file_name().map(|c| c.to_string_lossy().to_string()).unwrap_or_default();
     match loaded {
-        airband_io::kept::Loaded::LeftInPlace { why } => Err(StoreError::Unreadable(why)),
+        // one a newer relay kept is refused, as one that cannot be moved aside is: nothing is written over it
+        airband_io::kept::Loaded::LeftInPlace { why } | airband_io::kept::Loaded::Newer { why, .. } => Err(StoreError::Unreadable(why)),
         airband_io::kept::Loaded::SetAside { why } => {
             eprintln!("airband-relay: the list of kept messages on a channel could not be read; it starts again: {}", crate::state::masked(&why, &channel));
             // the bodies it named can never be handed over now: they go, and the next ones start at 1 again
@@ -129,14 +166,28 @@ struct Entry {
     invite: Option<Invite>,
 }
 type Waitlist = std::collections::BTreeMap<String, Entry>;
+/// waitlist.json (`airband.kept.waitlist/1`): each address and its entry. Version 0, from before versions, was
+/// the map alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct WaitlistFile {
+    waitlist: Waitlist,
+}
+impl Versioned for WaitlistFile {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.waitlist", oldest: 0, newest: 1 };
+}
+impl Keepable for WaitlistFile {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        Ok(WaitlistFile { waitlist: serde_json::from_value(kept)? })
+    }
+}
 /// waitlist.json: not there yet is an empty list; there and unreadable is an error, never written over as empty.
 fn read_waitlist(dir: &Path) -> Result<Waitlist, StoreError> {
-    airband_io::kept::read(&dir.join("waitlist.json")).map(Option::unwrap_or_default).map_err(StoreError::Unreadable)
+    airband_io::kept::read::<WaitlistFile>(&dir.join("waitlist.json")).map(|w| w.unwrap_or_default().waitlist).map_err(StoreError::Unreadable)
 }
 /// Saved so only its owner can read it: it is people's email addresses.
-fn write_waitlist(dir: &Path, all: &Waitlist) -> Result<(), StoreError> {
+fn write_waitlist(dir: &Path, all: Waitlist) -> Result<(), StoreError> {
     let file = dir.join("waitlist.json");
-    let bytes = serde_json::to_vec(all).map_err(StoreError::failed)?;
+    let bytes = airband_io::kept::encode(&WaitlistFile { waitlist: all }).map_err(StoreError::Failed)?;
     airband_io::files::write_private(&file, bytes).map_err(|e| StoreError::Failed(format!("cannot save {}: {e}", file.display())))
 }
 #[cfg(test)]
@@ -147,14 +198,14 @@ pub(super) fn join_waitlist(dir: &Path, email: &str) -> Result<(), StoreError> {
         return Ok(());
     }
     all.insert(email.to_string(), Entry { joined_at: airband_core::clock::now_secs(), invite: None });
-    write_waitlist(dir, &all)
+    write_waitlist(dir, all)
 }
 pub(super) fn invited(dir: &Path, email: &str, how: Invited, at: u64) -> Result<(), StoreError> {
     let _one = held(&LISTS);
     let mut all = read_waitlist(dir)?;
     let Some(entry) = all.get_mut(email) else { return Err(StoreError::NotOnList) };
     entry.invite = Some(Invite { how, at });
-    write_waitlist(dir, &all)
+    write_waitlist(dir, all)
 }
 pub(super) fn waitlist(dir: &Path) -> Result<Vec<Request>, StoreError> {
     let _one = held(&LISTS);
@@ -162,12 +213,25 @@ pub(super) fn waitlist(dir: &Path) -> Result<Vec<Request>, StoreError> {
 }
 /// sessions.json: each admin sign-in's hash and when it runs out. Read the same way as the lists.
 type Sessions = std::collections::BTreeMap<String, u64>;
+/// sessions.json (`airband.kept.sessions/1`). Version 0, from before versions, was the map alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct SessionsFile {
+    sessions: Sessions,
+}
+impl Versioned for SessionsFile {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.sessions", oldest: 0, newest: 1 };
+}
+impl Keepable for SessionsFile {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        Ok(SessionsFile { sessions: serde_json::from_value(kept)? })
+    }
+}
 fn read_sessions(dir: &Path) -> Result<Sessions, StoreError> {
-    airband_io::kept::read(&dir.join("sessions.json")).map(Option::unwrap_or_default).map_err(StoreError::Unreadable)
+    airband_io::kept::read::<SessionsFile>(&dir.join("sessions.json")).map(|s| s.unwrap_or_default().sessions).map_err(StoreError::Unreadable)
 }
 fn write_sessions(dir: &Path, all: &Sessions) -> Result<(), StoreError> {
     let file = dir.join("sessions.json");
-    let bytes = serde_json::to_vec(all).map_err(StoreError::failed)?;
+    let bytes = airband_io::kept::encode(&SessionsFile { sessions: all.clone() }).map_err(StoreError::Failed)?;
     airband_io::files::write_private(&file, bytes).map_err(|e| StoreError::Failed(format!("cannot save {}: {e}", file.display())))
 }
 pub(super) fn session_start(dir: &Path, hash: &str, expires: u64) -> Result<(), StoreError> {
@@ -200,7 +264,7 @@ fn remove(dir: &Path, channel: &str, radio_hash: &str) -> Result<(), StoreError>
     let radio = Some(radio_hash.to_string());
     if closed.insert(channel.to_string(), radio.clone()) != Some(radio) {
         let file = dir.join("closed.json");
-        airband_io::kept::save(&file, &closed).map_err(|e| StoreError::Failed(format!("cannot save {}: {e}", file.display())))?;
+        airband_io::kept::save(&file, &ClosedRecord { closed: closed.clone() }).map_err(|e| StoreError::Failed(format!("cannot save {}: {e}", file.display())))?;
     }
     let mut all = read_channels(dir)?;
     if all.remove(channel).is_some() {

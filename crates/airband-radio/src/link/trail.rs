@@ -4,19 +4,34 @@ use super::*;
 /// The trail of one computer, kept in its file on this device: one for the computer, shared by every
 /// connection to it, so only one copy of the file is ever written.
 pub(crate) struct Trail {
-    pub(super) lines: Mutex<std::collections::VecDeque<Line>>,
+    pub(super) lines: Mutex<Lines>,
     pub(super) keeper: airband_io::kept::Keeper,
+}
+
+/// What `trail.json` holds (`airband.kept.trail/1`). Version 0, from before versions, was the list of lines
+/// alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Lines {
+    pub(crate) lines: std::collections::VecDeque<Line>,
+}
+impl airband_core::schema::Versioned for Lines {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.trail", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for Lines {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        Ok(Lines { lines: serde_json::from_value(kept)? })
+    }
 }
 
 impl Trail {
     /// `file` is where it is kept between launches; nothing keeps it in memory only.
     pub(crate) fn open(file: Option<std::path::PathBuf>) -> Arc<Trail> {
-        let (mut lines, keeper, damaged): (std::collections::VecDeque<Line>, _, _) = crate::kept::open(file, "The record of earlier requests");
+        let (mut kept, keeper, damaged): (Lines, _, _) = crate::kept::open(file, "The record of earlier requests");
         // the trail is for him to read on the connection screen: one that could not be read says so there
         if let Some(told) = damaged {
-            lines.push_back(Line::Remark { at: now_ms(), what: told });
+            kept.lines.push_back(Line::Remark { at: now_ms(), what: told });
         }
-        Arc::new(Trail { lines: Mutex::new(lines), keeper })
+        Arc::new(Trail { lines: Mutex::new(kept), keeper })
     }
 
     /// Write a step down: in `steps` for whoever is following this one request, and in the trail itself when
@@ -35,29 +50,29 @@ impl Trail {
         let mut trail = self.lines.lock().unwrap();
         // a file that could not be read when the app opened: once it can be, its lines come first
         crate::kept::again(&self.keeper, &mut *trail);
-        trail.push_back(line);
-        while trail.len() > TRAIL {
-            trail.pop_front();
+        trail.lines.push_back(line);
+        while trail.lines.len() > TRAIL {
+            trail.lines.pop_front();
         }
         // the record is for him to read: one that could not be kept says so in itself, the first time in a row
         if let Some(why) = self.keeper.save(&*trail).news() {
-            trail.push_back(Line::Remark { at: now_ms(), what: format!("{} The lines after this are lost when the app closes.", crate::kept::not_kept(why)) });
+            trail.lines.push_back(Line::Remark { at: now_ms(), what: format!("{} The lines after this are lost when the app closes.", crate::kept::not_kept(why)) });
         }
     }
 
     /// How the last try each way went.
     pub(super) fn last_by(&self, way: Way) -> Option<Step> {
-        self.lines.lock().unwrap().iter().rev().find_map(|l| match l {
+        self.lines.lock().unwrap().lines.iter().rev().find_map(|l| match l {
             Line::Step(s) if s.way == way => Some(s.clone()),
             _ => None,
         })
     }
 }
 
-impl crate::kept::Rejoin for std::collections::VecDeque<Line> {
+impl crate::kept::Rejoin for Lines {
     /// The file's lines first, then the ones written since.
     fn rejoin(&mut self, since: Self) {
-        self.extend(since);
+        self.lines.extend(since.lines);
     }
 }
 

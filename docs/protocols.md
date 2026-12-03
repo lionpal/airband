@@ -449,7 +449,7 @@ he attaches wait on the phone.
 
 Nothing is uploaded: no log, no trail and no diagnostic leaves the device it was made on.
 
-- **The phone** keeps, in a file of the app's own beside the saved chat, the last 300 requests that failed and
+- **The phone** keeps, in a file of the app's own beside the saved chat (`trail.json`), the last 300 requests that failed and
   every try at sending something he said: the time, the kind of request (`POST /v1/radio/utterance`, with nothing after a `?`), the way it went
   (relay, own network, kept at the relay), how it ended and how long it took. Each failure is one named cause
   (`LinkError` in `radio/link.rs`): no connection, timed out, the relay says the computer is not connected
@@ -473,9 +473,11 @@ Nothing is uploaded: no log, no trail and no diagnostic leaves the device it was
 Forward secrecy. Recorded traffic plus a later-stolen pairing secret can be read; `airband unpair` and pairing
 again makes a new secret. Details and tests: `crates/airband-core/src/relay.rs`.
 
-The pairing link (`crates/airband-core/src/pairing.rs`) is `airband://pair?relay=…&secret=…`; with no relay,
-`airband://pair?secret=…&at=…` (sealed the same way, straight to the tower at the addresses given); and for a
-tower on the same machine, `airband://pair?url=…&token=…` (not sealed).
+The pairing link (`crates/airband-core/src/pairing.rs`) is `airband://pair?schema=airband.pair%2F1&relay=…&secret=…`;
+with no relay, `…&secret=…&at=…` (sealed the same way, straight to the tower at the addresses given); and for a
+tower on the same machine, `…&url=…&token=…` (not sealed). A link with no `schema` is from before versions and
+pairs as version 1 does; a phone from before versions skips the field; a link of a newer version is refused as
+one ("update the app"). A secret that is not 64 hex characters is refused as the link is read.
 
 ## The model that reads everything
 
@@ -492,6 +494,9 @@ It is given no tools. `airband setup` or `airband model` chooses it; it is `summ
 
 `kind` is a provider's id and `offer` is which of its offers (a provider can do one job more than one way).
 The key is the provider's, kept in `keys` under its id and never written here: one key serves all its offers.
+The settings file says its version first (`"schema": "airband.kept.config/1"`; one with none is from before
+versions). A setting this build does not know is written back as it was, and a file of a newer version is
+neither read nor written.
 
 A provider's row says how its key is tested, under `key.check`: `{ method, url, auth: { header, prefix },
 headers, good, wrong_key, refused, paid }`. It is one request that costs nothing and that a wrong key fails

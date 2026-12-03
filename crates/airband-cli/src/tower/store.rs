@@ -16,6 +16,10 @@
 //! - `state`: who is on the radio, his teams, the agents the tower holds, and (apart) where each phone can be
 //!   woken. Small, rewritten on change.
 //!
+//! The file says which shape it is in (`pragma user_version`, [`DATABASE`]). One from before that was said (0, with
+//! tables in it) is the shape version 1 has, and is stamped 1. One a newer build made is not opened at all: the
+//! tower does not start on it, and says why, rather than start with an empty chat while every write fails.
+//!
 //! Intent is written before anything is done about it: an utterance has a receipt before it is routed, and the
 //! agents it is for before it is handed to any; an event is in `events` before it is acted on, and one that cannot
 //! be written down is not acted on.
@@ -24,6 +28,19 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) struct Store {
     db: Mutex<Connection>,
+}
+
+/// The shapes of the database this build reads and writes, as `pragma user_version`. 0 is a file from before the
+/// version was kept, which has the shape of 1.
+pub(super) const DATABASE: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.database", oldest: 0, newest: 1 };
+
+/// Why the database is not opened: a newer build made it.
+fn newer(path: &std::path::Path, version: u32) -> String {
+    format!(
+        "{} was written by a newer airband (database version {version}; this one reads up to {}). It is left as it is and the tower does not start on it: run the newer airband, or update this one.",
+        path.display(),
+        DATABASE.newest
+    )
 }
 
 pub(super) enum Receipt {
@@ -173,6 +190,12 @@ impl Store {
         let db = Connection::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         // the database and the two files the database writes beside it, which hold the same lines
         Store::private(path)?;
+        // a newer build's file is not written to at all, not even to make a table it lacks
+        let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let version = u32::try_from(version).unwrap_or(u32::MAX);
+        if version > DATABASE.newest {
+            return Err(newer(path, version));
+        }
         db.execute_batch(&format!(
             "pragma journal_mode = wal;
              pragma cache_size = -256;
@@ -189,6 +212,10 @@ impl Store {
         // a file an older build made has the columns added since
         for (table, column) in [("receipts", "intended"), ("deliveries", "agent")] {
             Store::add_column(&db, table, column).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
+        }
+        // made now, or from before the version was kept (which has this shape): stamped with the shape it has
+        if version < DATABASE.newest {
+            db.execute_batch(&format!("pragma user_version = {}", DATABASE.newest)).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // its log and index are there now that it has been written to
         Store::private(path)?;
@@ -816,5 +843,36 @@ mod tests {
         crate::lock::held(&s.db).execute("drop table messages", []).unwrap();
         assert!(s.last_counts().is_err());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_database_from_before_versions_is_stamped_and_a_newer_one_is_not_opened_or_written() {
+        // from before versions: tables there, no version said
+        let path = std::env::temp_dir().join(format!("airband-version-{}.db", crate::config::random_hex(4)));
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch("create table state (key text primary key, value text not null); insert into state values ('tools', '[\"kept\"]');").unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.load(10).unwrap().0.tools, ["kept"]);
+        let stamped: i64 = crate::lock::held(&s.db).query_row("pragma user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(stamped, i64::from(DATABASE.newest));
+        drop(s);
+        // a newer build's: not opened, and nothing in it changes
+        let newer = std::env::temp_dir().join(format!("airband-version-{}.db", crate::config::random_hex(4)));
+        {
+            let db = Connection::open(&newer).unwrap();
+            db.execute_batch(&format!("create table messages (shape text); pragma user_version = {};", DATABASE.newest + 1)).unwrap();
+        }
+        let before = std::fs::read(&newer).unwrap();
+        assert!(Store::open(&newer).is_err());
+        assert_eq!(std::fs::read(&newer).unwrap(), before, "a newer database is not written");
+        let tables: Vec<String> = Connection::open(&newer).unwrap().prepare("select name from sqlite_master").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(tables, ["messages"]);
+        for p in [&path, &newer] {
+            for tail in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(airband_io::files::beside(p, tail));
+            }
+        }
     }
 }

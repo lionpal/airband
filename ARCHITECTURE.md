@@ -364,6 +364,16 @@ receipt for every utterance the tower has taken, and every attempt to deliver hi
 receipt before it is routed, and an event is recorded before it is acted on, which makes a retry safe across a
 restart. Events, receipts and deliveries go after a month; the newest 5,000 messages stay.
 
+Everything the tower keeps says its version. The database says it as `pragma user_version` (1; a file with
+none is from before versions and is stamped); a newer build's database is not opened, and the tower does not
+start on it and says why. `config.json` says `"schema": "airband.kept.config/1"`, is written only by a change
+(reading it writes nothing, except to make it, to fix a token reading would make up, or to take a secret out
+of the clear), keeps every setting this build does not know, and a newer build's is not read or written. The
+kept keys, `accounts.json`, saved logins and a reader's notes on a transcript carry `schema` the same way
+(`airband.kept.keys/1`, `airband.kept.claude-code.accounts/1`, `airband.kept.claude-code.saved-login/1`,
+`airband.kept.claude-code.reader-note/1`). What the tower says to a holder, and what it answers, says
+`airband.hold/1`; a holder outlives the tower, and a line with no version is from before versions.
+
 Whether he has heard a message is kept on the message (`aloud`), not in a second list, and changes through one
 function that logs each change with its reason (`Inner::set_aloud`). Whether a radio is there is one record
 per radio, which is what the radio itself last said (on a call or not, showing the chat or not, with every
@@ -372,6 +382,14 @@ outcome arrives in the feed, so no request waits on a model. On the phone, every
 (`LinkError`), and the trail of them stays on the phone. No log, trail or diagnostic is uploaded anywhere; the
 relay logs only its own failed calls, with no content and six characters of the channel. `docs/protocols.md`,
 "What is written down, and where it stays".
+
+Every JSON file of ours (the phone's, the shared folder's, the tower's and the relay's) is kept in one envelope,
+`{"schema": "airband.kept.<file>/<n>", …}` (`airband_io::kept`, on `airband_core::schema::Speaks`). A file with
+no `schema` is from before versions and reads as version 0, today's shape; one a newer build kept is left
+exactly as it is and never written over, and what the older build does instead is said where it is read. On the
+phone, his unsent words are in `outbox.json`, in types of the phone's own, apart from the chat in `radio.json`,
+so a line of chat the build cannot read never sets them aside. The catalogue document says its shape
+(`schema`, `catalog::SPEAKS`) apart from `rev`, which counts what is in it; the pairing link says its version too.
 
 ## Compatibility
 

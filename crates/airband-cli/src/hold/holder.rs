@@ -1,5 +1,5 @@
 //! The holder itself: the program it keeps, the socket it listens on, and the two drivers (see `hold.rs`).
-use super::{Answer, By, NotStarted, State, Tell, ToHolder};
+use super::{Answer, By, Line, NotStarted, State, Tell, ToHolder, version_of};
 use serde_json::Value;
 use std::io::{BufRead, Read, Write};
 use std::process::{ChildStdin, Stdio};
@@ -14,7 +14,7 @@ fn unreadable(e: &serde_json::Error) -> String {
 
 impl Answer {
     fn line(&self) -> String {
-        serde_json::to_string(self).expect("a holder's answer writes as JSON")
+        Line::written(self.clone())
     }
 }
 
@@ -208,8 +208,12 @@ fn answer(conn: impl Read + Write, state: &Mutex<State>, tx: &mpsc::Sender<Msg>)
     if conn.by_ref().take(MOST).read_line(&mut line).is_err() {
         return;
     }
-    let tell = match serde_json::from_str::<ToHolder>(line.trim_end()) {
-        Ok(ToHolder::Status) => return said(conn.get_mut(), &serde_json::to_string(&*crate::lock::held(state)).expect("a holder's state writes as JSON")),
+    // a line in a version this holder does not read is not read further: what it says may be shaped otherwise
+    if let Some(other) = Answer::other_version(&version_of(line.trim_end())) {
+        return said(conn.get_mut(), &other.line());
+    }
+    let tell = match serde_json::from_str::<Line<ToHolder>>(line.trim_end()).map(|l| l.said) {
+        Ok(ToHolder::Status) => return said(conn.get_mut(), &Line::written(crate::lock::held(state).clone())),
         Ok(ToHolder::Say { text, receipt }) => Tell::Say(text, receipt),
         Ok(ToHolder::Stop) => Tell::Stop,
         Ok(ToHolder::End) => Tell::End,
@@ -373,5 +377,92 @@ mod said_line_tests {
     #[test]
     fn his_words_go_into_the_line_once_and_are_never_read_again_as_a_place() {
         assert_eq!(super::said_line(r#"{"say":{text},"r":{receipt}}"#, "keep {receipt} as is", "r1"), r#"{"say":"keep {receipt} as is","r":"r1"}"#);
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+    use airband_core::schema::Older;
+
+    /// One connection to a holder: what the tower says, and what the holder answers.
+    struct Conn {
+        said: std::io::Cursor<Vec<u8>>,
+        answered: Vec<u8>,
+    }
+    impl Read for Conn {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.said.read(buf)
+        }
+    }
+    impl Write for Conn {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.answered.write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    /// What the holder answers `line`, and what it passed on to its program.
+    fn asked(line: &str) -> (Value, Option<Msg>) {
+        let (tx, rx) = mpsc::channel();
+        let state = Mutex::new(State::Starting);
+        let mut conn = Conn { said: std::io::Cursor::new(format!("{line}\n").into_bytes()), answered: Vec::new() };
+        answer(&mut conn, &state, &tx);
+        (serde_json::from_slice(&conn.answered).unwrap(), rx.try_recv().ok())
+    }
+
+    #[test]
+    fn a_holder_answers_a_tower_from_before_versions_and_this_one_in_version_1() {
+        // the tower before this one says no version
+        let (answered, passed) = asked(r#"{"line":"say","text":"hi","receipt":"r1"}"#);
+        assert_eq!((answered["schema"].as_str(), answered["answer"].as_str()), (Some("airband.hold/1"), Some("taken")));
+        assert!(matches!(passed, Some(Msg::Tell(Tell::Say(..)))));
+        let (answered, _) = asked(r#"{"line":"status"}"#);
+        assert_eq!(answered["state"], "starting");
+        // this one does
+        let (answered, passed) = asked(&Tell::Stop.line());
+        assert_eq!(answered["answer"], "taken");
+        assert!(matches!(passed, Some(Msg::Tell(Tell::Stop))));
+        assert_eq!(asked(&super::super::status_line()).0["state"], "starting");
+    }
+
+    #[test]
+    fn a_line_in_a_version_the_holder_does_not_read_is_answered_other_version_and_not_passed_on() {
+        let (answered, passed) = asked(r#"{"schema":"airband.hold/2","line":"say","text":"hi","receipt":"r1"}"#);
+        let answer: Answer = serde_json::from_value::<Line<Answer>>(answered).unwrap().said;
+        assert_eq!(answer, Answer::OtherVersion { speaks: super::super::HOLD.range(), older: Older::Answerer });
+        assert!(passed.is_none());
+        assert_eq!(serde_json::from_value::<Line<Answer>>(asked(r#"{"schema":"another/1","line":"stop"}"#).0).unwrap().said, Answer::OtherVersion { speaks: super::super::HOLD.range(), older: Older::Asker });
+    }
+
+    #[test]
+    fn a_holder_from_before_versions_reads_what_this_tower_says() {
+        // the holder's protocol as it was before versions, which a holder the tower before this one started speaks
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "line", rename_all = "kebab-case")]
+        #[allow(dead_code, reason = "only read")]
+        enum Before {
+            Say { text: String, receipt: String },
+            Stop,
+            End,
+            Status,
+        }
+        for line in [Tell::Say("hi".into(), "r1".into()).line(), Tell::Stop.line(), Tell::End.line(), super::super::status_line()] {
+            assert!(serde_json::from_str::<Before>(&line).is_ok(), "{line}");
+        }
+        // and this holder's answers read as they were read before
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "answer", rename_all = "kebab-case")]
+        enum AnswerBefore {
+            Taken,
+        }
+        assert!(matches!(serde_json::from_str::<AnswerBefore>(&Answer::Taken.line()), Ok(AnswerBefore::Taken)));
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "state", rename_all = "kebab-case")]
+        enum StateBefore {
+            Starting,
+        }
+        assert!(matches!(serde_json::from_str::<StateBefore>(&Line::written(State::Starting)), Ok(StateBefore::Starting)));
     }
 }

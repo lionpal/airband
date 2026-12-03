@@ -147,11 +147,15 @@ pub(crate) struct Take {
     pub(crate) bytes: u64,
 }
 
-/// What `takes.json` holds.
+/// What `takes.json` holds (`airband.kept.takes/1`; version 0, from before versions, has the same shape).
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct List {
     takes: Vec<Take>,
 }
+impl airband_core::schema::Versioned for List {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.takes", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for List {}
 
 impl crate::kept::Rejoin for List {
     /// What changed while the file could not be read is newer than what it holds.

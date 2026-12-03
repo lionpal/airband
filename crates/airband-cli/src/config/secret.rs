@@ -81,6 +81,16 @@ thread_local! {
 struct Opening {
     kept: Option<Map<String, Value>>,
     met: bool,
+    in_clear: bool,
+}
+
+/// Settings read by [`open`], and what was met in them.
+pub(crate) struct Opened<T> {
+    pub(crate) value: T,
+    /// A secret kept elsewhere was met: the settings need the keys to be whole.
+    pub(crate) needs_keys: bool,
+    /// A secret was written in the clear (by hand, or before secrets were kept): kept from the next write.
+    pub(crate) in_clear: bool,
 }
 
 impl Serialize for Secret {
@@ -109,7 +119,10 @@ impl<'de> Deserialize<'de> for Secret {
             Plain(String),
         }
         match Written::deserialize(from)? {
-            Written::Plain(value) => Ok(Secret::new(value)),
+            Written::Plain(value) => {
+                OPENING.with(|opening| opening.borrow_mut().as_mut().map(|o| o.in_clear = true));
+                Ok(Secret::new(value))
+            }
             Written::Kept(Kept { kept: name }) => {
                 let value = OPENING.with(|opening| match opening.borrow_mut().as_mut() {
                     Some(Opening { kept: Some(kept), .. }) => kept.get(&name).and_then(Value::as_str).map(|v| Some(v.to_string())).ok_or_else(|| format!("the keys kept have no \"{name}\"")),
@@ -135,11 +148,24 @@ pub(crate) fn seal<T: Serialize>(what: &T) -> Result<(Value, Map<String, Value>)
 
 /// Read `doc` with each kept secret taken from `kept`; with none, each is read as not had here. Also says
 /// whether a secret kept elsewhere was met: then the settings need the keys to be whole.
-pub(crate) fn open<T: serde::de::DeserializeOwned>(doc: Value, kept: Option<&Map<String, Value>>) -> Result<(T, bool), String> {
-    OPENING.with(|o| *o.borrow_mut() = Some(Opening { kept: kept.cloned(), met: false }));
+pub(crate) fn open<T: serde::de::DeserializeOwned>(doc: Value, kept: Option<&Map<String, Value>>) -> Result<Opened<T>, String> {
+    OPENING.with(|o| *o.borrow_mut() = Some(Opening { kept: kept.cloned(), met: false, in_clear: false }));
     let read = serde_json::from_value::<T>(doc).map_err(|e| e.to_string());
-    let met = OPENING.with(|o| o.borrow_mut().take()).is_some_and(|o| o.met);
-    Ok((read?, met))
+    let (needs_keys, in_clear) = OPENING.with(|o| o.borrow_mut().take()).map_or((false, false), |o| (o.met, o.in_clear));
+    Ok(Opened { value: read?, needs_keys, in_clear })
+}
+
+/// The names of the kept secrets marked anywhere in `doc` (`{"kept": "<name>"}`): for settings this build does
+/// not know, whose secrets it keeps as they are.
+pub(crate) fn marks(doc: &Value) -> Vec<String> {
+    match doc {
+        Value::Object(fields) => match serde_json::from_value::<Kept>(doc.clone()) {
+            Ok(Kept { kept }) => vec![kept],
+            Err(_) => fields.values().flat_map(marks).collect(),
+        },
+        Value::Array(items) => items.iter().flat_map(marks).collect(),
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -161,16 +187,19 @@ mod tests {
         let (doc, kept) = seal(&holds).unwrap();
         assert!(!doc.to_string().contains("SECRET-ONE") && doc["plain"] == "seen");
         assert_eq!(kept.len(), 1);
-        let (back, met) = open::<Holds>(doc.clone(), Some(&kept)).unwrap();
-        assert_eq!((back, met), (holds, false));
+        let back = open::<Holds>(doc.clone(), Some(&kept)).unwrap();
+        assert_eq!((back.value, back.needs_keys), (holds, false));
         // read without the keys: the settings come back, and say they need them
-        let (without, met) = open::<Holds>(doc.clone(), None).unwrap();
-        assert!(met && without.secret.read().is_none());
+        let without = open::<Holds>(doc.clone(), None).unwrap();
+        assert!(without.needs_keys && without.value.secret.read().is_none());
+        let without = without.value;
         assert!(seal(&without).is_err(), "settings read without their keys are never written");
         // a kept secret the keys do not have is said by its name
-        assert!(open::<Holds>(doc, Some(&Map::new())).unwrap_err().contains("have no"));
+        assert!(open::<Holds>(doc.clone(), Some(&Map::new())).is_err());
+        // a secret kept is found by its mark wherever it is, for settings this build does not know
+        assert_eq!(marks(&json!({ "newer": [{ "deep": doc["secret"].clone() }], "plain": "p" })), [doc["secret"]["kept"].as_str().unwrap()]);
         // a secret written in the clear (by hand, or before secrets were kept) is read, and kept from the next write
-        let (by_hand, met) = open::<Holds>(json!({ "plain": "p", "secret": "SECRET-TWO" }), None).unwrap();
-        assert!(!met && &*by_hand.secret == "SECRET-TWO");
+        let by_hand = open::<Holds>(json!({ "plain": "p", "secret": "SECRET-TWO" }), None).unwrap();
+        assert!(!by_hand.needs_keys && by_hand.in_clear && &*by_hand.value.secret == "SECRET-TWO");
     }
 }

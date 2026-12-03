@@ -5,8 +5,11 @@
 //! keeps secrets.
 //!
 //! Two processes write here. Each kind is changed under a lock on a file beside it, held across processes, so
-//! one never writes over what the other has just kept.
-use airband_io::kept::Keeper;
+//! one never writes over what the other has just kept. The two can be different builds while the app is updated:
+//! each file is kept in the one envelope (`airband_io::kept::Keepable`), and one a newer build kept is never
+//! written over by an older one. What an older build reads in its place is said where it is read.
+use airband_core::schema::{Speaks, Versioned};
+use airband_io::kept::{Keepable, Keeper, Loaded};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,51 +37,41 @@ impl SharedFolder {
     fn locked(&self, name: &str) -> Option<airband_io::files::Lock> {
         airband_io::files::lock(&self.at(name)).map_err(|e| eprintln!("airband: the lock {name} in the shared folder cannot be taken: {e}")).ok()
     }
-    fn answer_sets_now(&self) -> (AnswerSets, Keeper) {
-        let (kept, keeper, loaded) = Keeper::open::<AnswerSets>(Some(self.at("answer-sets.json")));
+    /// What the file `path` holds now, and its keeper. Nothing when a newer build kept it: what it holds is not
+    /// known here, and every save to it is refused. One that is damaged is the default, as for every kept file.
+    fn now<T: Keepable + Default>(path: PathBuf) -> (Option<T>, Keeper) {
+        let (kept, keeper, loaded) = Keeper::open::<T>(Some(path));
         if let Some(trouble) = loaded.trouble() {
             eprintln!("airband: {trouble}");
         }
-        (kept, keeper)
+        (if matches!(loaded, Loaded::Newer { .. }) { None } else { Some(kept) }, keeper)
     }
-    fn notices_now(&self) -> (Vec<NoticeShown>, Keeper) {
-        let (kept, keeper, loaded) = Keeper::open::<Vec<NoticeShown>>(Some(self.at("notices.json")));
-        if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
-        }
-        (kept, keeper)
+    fn answer_sets_now(&self) -> (Option<AnswerSets>, Keeper) {
+        Self::now(self.at("answer-sets.json"))
     }
-    fn arrived_now(&self) -> (Vec<Arrived>, Keeper) {
-        let (kept, keeper, loaded) = Keeper::open::<Vec<Arrived>>(Some(self.at("arrived.json")));
-        if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
-        }
-        (kept, keeper)
+    fn notices_now(&self) -> (Option<Notices>, Keeper) {
+        Self::now(self.at("notices.json"))
     }
-    fn tile_now(&self) -> (crate::tile::TileKept, Keeper) {
-        let (kept, keeper, loaded) = Keeper::open::<crate::tile::TileKept>(Some(self.tile_file()));
-        if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
-        }
-        (kept, keeper)
+    fn arrived_now(&self) -> (Option<ArrivedFile>, Keeper) {
+        Self::now(self.at("arrived.json"))
+    }
+    fn tile_now(&self) -> (Option<crate::tile::TileKept>, Keeper) {
+        Self::now(self.tile_file())
     }
     /// Changes what the tile holds, under its lock. Whether what it shows changed; false when it could not be
     /// kept.
     fn change_tile(&self, change: impl FnOnce(&crate::tile::TileKept) -> crate::tile::TileKept) -> bool {
         let Some(_held) = self.locked("tile.lock") else { return false };
-        let (kept, keeper) = self.tile_now();
+        // a newer build's tile is left to it
+        let (Some(kept), keeper) = self.tile_now() else { return false };
         let now = change(&kept);
         if now == kept {
             return false;
         }
         keeper.save(&now).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok() && now.shows != kept.shows
     }
-    fn colours_now(&self) -> (HashMap<String, u8>, Keeper) {
-        let (colours, keeper, loaded) = Keeper::open::<HashMap<String, u8>>(Some(self.colours_file()));
-        if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
-        }
-        (colours, keeper)
+    fn colours_now(&self) -> (Option<TeamColours>, Keeper) {
+        Self::now(self.colours_file())
     }
 }
 
@@ -90,16 +83,17 @@ impl SharedFolder {
         Arc::new(SharedFolder { dir: PathBuf::from(dir) })
     }
 
-    /// Each team's colour as last kept: none for a team not in it.
+    /// Each team's colour as last kept: none for a team not in it. None at all when a newer build kept them:
+    /// a notification is then shown without its team's colour.
     pub fn colours(&self) -> HashMap<String, u8> {
-        self.colours_now().0
+        self.colours_now().0.unwrap_or_default().colours
     }
 
     /// Keep each team's colour as [`crate::DeskView::colours`] gives it. False when it was not kept.
     pub fn keep_colours(&self, colours: HashMap<String, u8>) -> bool {
         let Some(_held) = self.locked("team-colours.lock") else { return false };
         let (_, keeper) = self.colours_now();
-        keeper.save(&colours).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
+        keeper.save(&TeamColours { colours }).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
     }
 
     /// Add a question's answers to the sets of buttons kept, newest first, under the lock, which is let go
@@ -110,7 +104,8 @@ impl SharedFolder {
     /// starts). None when the lock cannot be taken or the sets cannot be kept: nothing is registered then.
     pub fn answer_sets(&self, adding: Option<Vec<String>>) -> Option<AnswerSets> {
         let _held = self.locked("answer-sets.lock")?;
-        let (kept, keeper) = self.answer_sets_now();
+        // a newer build's sets are not known here: nothing is registered from them, and they are not written over
+        let (Some(kept), keeper) = self.answer_sets_now() else { return None };
         match adding {
             Some(options) => {
                 let sets = AnswerSets { rev: kept.rev + 1, sets: newest_first(kept.sets, options) };
@@ -124,10 +119,10 @@ impl SharedFolder {
     /// Keep what became of a notification, newest last, no more than [`KEPT_NOTICES`]. False when it was not kept.
     pub fn keep_notice(&self, shown: NoticeShown) -> bool {
         let Some(_held) = self.locked("notices.lock") else { return false };
-        let (mut kept, keeper) = self.notices_now();
-        kept.push(shown);
-        let extra = kept.len().saturating_sub(KEPT_NOTICES);
-        kept.drain(..extra);
+        let (Some(mut kept), keeper) = self.notices_now() else { return false };
+        kept.notices.push(shown);
+        let extra = kept.notices.len().saturating_sub(KEPT_NOTICES);
+        kept.notices.drain(..extra);
         keeper.save(&kept).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
     }
 
@@ -136,28 +131,31 @@ impl SharedFolder {
     /// its newest words. One that takes a line down lets that message's go. False when it was not kept.
     pub fn keep_arrived(&self, opening: crate::NoticeOpening, at: u64) -> bool {
         let Some(_held) = self.locked("arrived.lock") else { return false };
-        let (mut kept, keeper) = self.arrived_now();
+        let (Some(mut kept), keeper) = self.arrived_now() else { return false };
+        let arrived = &mut kept.arrived;
         match opening {
             crate::NoticeOpening::Opened { notice: n } => {
-                kept.retain(|a| a.message != n.message);
-                kept.push(Arrived { station: n.station, message: n.message, rev: n.rev, from: n.title, words: n.body, room: n.room, agent: n.agent, at });
-                let extra = kept.len().saturating_sub(KEPT_ARRIVED);
-                kept.drain(..extra);
+                arrived.retain(|a| a.message != n.message);
+                arrived.push(Arrived { station: n.station, message: n.message, rev: n.rev, from: n.title, words: n.body, room: n.room, agent: n.agent, at });
+                let extra = arrived.len().saturating_sub(KEPT_ARRIVED);
+                arrived.drain(..extra);
             }
-            crate::NoticeOpening::Withdrawn { message, .. } => kept.retain(|a| a.message != message),
+            crate::NoticeOpening::Withdrawn { message, .. } => arrived.retain(|a| a.message != message),
             crate::NoticeOpening::Plain { .. } => return true,
         }
         keeper.save(&kept).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
     }
 
-    /// What the latest notifications said, oldest first.
+    /// What the latest notifications said, oldest first. None when a newer build kept them: the chat waits for
+    /// the computer's own.
     pub fn arrived(&self) -> Vec<Arrived> {
-        self.arrived_now().0
+        self.arrived_now().0.unwrap_or_default().arrived
     }
 
-    /// What became of the latest notifications, oldest first.
+    /// What became of the latest notifications, oldest first. None when a newer build kept them: the connection
+    /// record goes without.
     pub fn notices(&self) -> Vec<NoticeShown> {
-        self.notices_now().0
+        self.notices_now().0.unwrap_or_default().notices
     }
 
     /// The same, as lines for the connection record.
@@ -178,9 +176,10 @@ impl SharedFolder {
         self.change_tile(|kept| kept.heard(&opening))
     }
 
-    /// What the tile shows, as last kept.
+    /// What the tile shows, as last kept. Nothing going on when a newer build kept it: what that build kept is
+    /// for it to show.
     pub fn tile(&self) -> crate::TileView {
-        self.tile_now().0.shows
+        self.tile_now().0.unwrap_or_default().shows
     }
 
     /// Where the tile's file is: the host gives it the protection it needs, and the tile reads it.
@@ -188,10 +187,11 @@ impl SharedFolder {
         self.tile_file().display().to_string()
     }
 
-    /// The number of the change last kept to the answer sets. None when they cannot be read.
+    /// The number of the change last kept to the answer sets. None when they cannot be read, or a newer build
+    /// kept them.
     pub fn answer_sets_rev(&self) -> Option<u64> {
         let _held = self.locked("answer-sets.lock")?;
-        Some(self.answer_sets_now().0.rev)
+        Some(self.answer_sets_now().0?.rev)
     }
 }
 
@@ -279,11 +279,61 @@ impl NoticeShown {
     }
 }
 
-/// The sets of answer buttons, newest first, and the number of the change that kept them.
+/// The sets of answer buttons, newest first, and the number of the change that kept them. `answer-sets.json`
+/// (`airband.kept.answer-sets/1`; version 0, from before versions, has the same shape).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct AnswerSets {
     pub rev: u64,
     pub sets: Vec<Vec<String>>,
+}
+impl Versioned for AnswerSets {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.answer-sets", oldest: 0, newest: 1 };
+}
+impl Keepable for AnswerSets {}
+
+/// `notices.json` (`airband.kept.notices/1`): what became of the latest notifications. Version 0, from before
+/// versions, was the list alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Notices {
+    notices: Vec<NoticeShown>,
+}
+impl Versioned for Notices {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.notices", oldest: 0, newest: 1 };
+}
+impl Keepable for Notices {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        Ok(Notices { notices: serde_json::from_value(kept)? })
+    }
+}
+
+/// `arrived.json` (`airband.kept.arrived/1`): what the latest notifications said. Version 0, from before versions,
+/// was the list alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ArrivedFile {
+    arrived: Vec<Arrived>,
+}
+impl Versioned for ArrivedFile {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.arrived", oldest: 0, newest: 1 };
+}
+impl Keepable for ArrivedFile {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        Ok(ArrivedFile { arrived: serde_json::from_value(kept)? })
+    }
+}
+
+/// `team-colours.json` (`airband.kept.team-colours/1`): each team's colour, for a notification. Version 0, from
+/// before versions, was the map alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TeamColours {
+    colours: HashMap<String, u8>,
+}
+impl Versioned for TeamColours {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.team-colours", oldest: 0, newest: 1 };
+}
+impl Keepable for TeamColours {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        Ok(TeamColours { colours: serde_json::from_value(kept)? })
+    }
 }
 
 /// Why a notification was taken down, as the connection record says it.
@@ -361,6 +411,44 @@ mod tests {
         assert!(shared.keep_arrived(crate::NoticeOpening::Plain { why: crate::NoticeTrouble::NotSealed }, 9_600));
         assert_eq!(shared.arrived().len(), KEPT_ARRIVED - 1);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn what_a_newer_build_kept_in_the_shared_folder_is_never_written_over_by_this_one() {
+        let (shared, dir) = folder();
+        let files = [("tile.json", "airband.kept.tile/2"), ("answer-sets.json", "airband.kept.answer-sets/2"), ("notices.json", "airband.kept.notices/2"), ("arrived.json", "airband.kept.arrived/2"), ("team-colours.json", "airband.kept.team-colours/2")];
+        for (file, schema) in files {
+            std::fs::write(dir.join(file), format!(r#"{{"schema":"{schema}","shape":"new"}}"#)).unwrap();
+        }
+        assert!(!shared.keep_tile(crate::TileFacts::default()));
+        assert!(!shared.tile_heard(opened("m1", 1, "Hi.")));
+        assert_eq!(shared.answer_sets(Some(vec!["Yes".into()])), None);
+        assert_eq!(shared.answer_sets(None), None);
+        assert_eq!(shared.answer_sets_rev(), None);
+        assert!(!shared.keep_notice(NoticeShown { at: 1, how: NoticeHow::OutOfTime }));
+        assert!(!shared.keep_arrived(opened("m1", 1, "Hi."), 1));
+        assert!(!shared.keep_colours(HashMap::from([("shop".to_string(), 1)])));
+        let left: Vec<String> = files.iter().map(|(f, _)| std::fs::read_to_string(dir.join(f)).unwrap()).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        for ((file, schema), left) in files.iter().zip(left) {
+            assert_eq!(left, format!(r#"{{"schema":"{schema}","shape":"new"}}"#), "{file}");
+        }
+    }
+
+    #[test]
+    fn what_a_build_from_before_versions_kept_in_the_shared_folder_reads_as_it_is() {
+        let (shared, dir) = folder();
+        std::fs::write(dir.join("team-colours.json"), br#"{"shop":2}"#).unwrap();
+        std::fs::write(dir.join("notices.json"), br#"[{"at":5,"how":{"how":"out-of-time"}}]"#).unwrap();
+        std::fs::write(dir.join("answer-sets.json"), br#"{"rev":3,"sets":[["Yes","No"]]}"#).unwrap();
+        let (colours, notices, sets) = (shared.colours(), shared.notices(), shared.answer_sets(None));
+        assert!(shared.keep_notice(NoticeShown { at: 6, how: NoticeHow::OutOfTime }));
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("notices.json")).unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(colours, HashMap::from([("shop".to_string(), 2)]));
+        assert_eq!(notices, [NoticeShown { at: 5, how: NoticeHow::OutOfTime }]);
+        assert_eq!(sets, Some(AnswerSets { rev: 3, sets: vec![vec!["Yes".into(), "No".into()]] }));
+        assert_eq!((kept["schema"].as_str(), kept["notices"].as_array().map(Vec::len)), (Some("airband.kept.notices/1"), Some(2)));
     }
 
     #[test]
