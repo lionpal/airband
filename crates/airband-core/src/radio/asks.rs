@@ -290,6 +290,16 @@ pub struct OfferName {
     pub offer: String,
 }
 
+/// What reads the agents' messages on a tower, by ids: one offer of a provider's, or nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reading {
+    /// Nothing does: he gets each message as it was written.
+    Nothing,
+    /// This offer, by the ids `GET reads` gives it.
+    Offer(OfferName),
+}
+
 /// `GET reads`: what can read for this tower, from the tower's own catalogue and in the order to show it,
 /// and which of them reads now (`now`; nothing when nothing does). A radio offers these and sends one back
 /// by its ids (`SetReads`): it never has to match a name of its own against the tower's.

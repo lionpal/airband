@@ -380,12 +380,12 @@ impl Radio {
     /// it. Keeps its own place, on the device, so nothing is fetched twice or missed between launches.
     /// Blocks: call it in a loop off the main thread.
     pub fn follow(&self, wait_seconds: u32) -> Result<ChatFeed, RadioError> {
-        self.followed(wait_seconds).map_err(Into::into)
+        self.followed(wait_seconds).map(|f| f.chat).map_err(Into::into)
     }
 
     /// The same, with what went wrong as it was: the desk tells a computer that refuses this phone from one
     /// it cannot reach.
-    pub(crate) fn followed(&self, wait_seconds: u32) -> Result<ChatFeed, LinkError> {
+    pub(crate) fn followed(&self, wait_seconds: u32) -> Result<Followed, LinkError> {
         let (after, since) = {
             let saved = self.store.saved.lock().unwrap();
             (saved.after, saved.rev)
@@ -434,7 +434,8 @@ impl Radio {
             let extra = s.history.len().saturating_sub(HISTORY_KEEP);
             s.history.drain(..extra);
         });
-        Ok(chat_feed(feed))
+        let (reading, reads_failed) = (feed.reading.clone(), feed.reads_failed);
+        Ok(Followed { chat: chat_feed(feed), reading, reads_failed })
     }
 
     /// Call mode: transmissions are spoken one at a time and the microphone opens after each. Off by
@@ -469,10 +470,13 @@ impl Radio {
         Ok(self.session.say(&self.link, &shown, None, None, Some(Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task })))?.said())
     }
 
-    /// He has read these in the chat, so call mode will not also read them out.
-    pub(crate) fn seen(&self, ids: Vec<String>) {
-        for id in ids {
-            self.link.tell::<at::Heard>(&Heard { id });
+    /// These lines of the chat are on screen in front of him: the tower is told so, in the version of the
+    /// protocol spoken with it ([`OnScreen::of`]).
+    pub(crate) fn seen(&self, lines: &[ChatMessage]) {
+        match OnScreen::of(self.link.speaks(), self.calling.load(Ordering::SeqCst), lines) {
+            OnScreen::Seen(ids) if !ids.is_empty() => self.link.tell::<at::Seen>(&airband_core::radio::Seen { ids }),
+            OnScreen::Heard(ids) => ids.into_iter().for_each(|id| self.link.tell::<at::Heard>(&Heard { id })),
+            OnScreen::Seen(_) => {}
         }
     }
 
@@ -553,6 +557,38 @@ impl Radio {
         AnswerOutcome::KeptForLater { why: format!("{} It is on this phone and goes when it can.", failed.said()) }
     }
 
+}
+
+/// One answer of the feed, as the desk takes it: the chat as it is shown, and what reads there by its ids, for
+/// telling when that changes.
+pub(crate) struct Followed {
+    pub(crate) chat: ChatFeed,
+    /// What reads there. Nothing when the computer does not say (its airband is older than `airband.radio/9`).
+    pub(crate) reading: Option<airband_core::radio::Reading>,
+    /// Why what reads there could not, the last time it was asked. Nothing while it works.
+    pub(crate) reads_failed: Option<airband_core::providers::Trouble>,
+}
+
+/// What telling a tower that lines are on screen in front of him comes to, by the version of the protocol spoken
+/// with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OnScreen {
+    /// `POST seen` with every line on screen: a tower of `airband.radio/9` decides what seeing them does.
+    Seen(Vec<String>),
+    /// `POST heard` for each of these: what a tower of 8 understood by a line on screen, as 8 said it.
+    Heard(Vec<String>),
+}
+
+impl OnScreen {
+    /// Lines on screen, to a tower that speaks `version`, from a radio on a call or not (`calling`). Version 8 had
+    /// no word for "on screen": the radio told it `heard` for each line that was not his and did not wait on him,
+    /// and nothing while it was on a call. That is spoken to a tower of 8 here, and nowhere else.
+    pub(crate) fn of(version: u32, calling: bool, lines: &[ChatMessage]) -> OnScreen {
+        if version >= 9 {
+            return OnScreen::Seen(lines.iter().map(|m| m.id.clone()).collect());
+        }
+        OnScreen::Heard(if calling { Vec::new() } else { lines.iter().filter(|m| !m.his && !m.needs_you).map(|m| m.id.clone()).collect() })
+    }
 }
 
 /// What came of reading a question to him.

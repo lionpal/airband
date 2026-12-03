@@ -31,6 +31,18 @@ use teams::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RadioId(pub String);
 
+/// The version of the radio protocol a radio's request said it speaks, one this tower reads: what it is answered
+/// in. Every request under `/v1/radio/` has one, or is refused before it gets anywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Speaking(pub(super) u32);
+
+impl<S: Send + Sync> FromRequestParts<S> for Speaking {
+    type Rejection = No;
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> Result<Self, No> {
+        parts.extensions.get::<Speaking>().copied().ok_or(No(Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() }))
+    }
+}
+
 /// A request the tower will not do, as it is sent: the refusal's own status, and the refusal.
 #[derive(Debug)]
 pub(super) struct No(pub(super) Refusal);
@@ -121,14 +133,15 @@ async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response
     }
     // everything a radio's route is asked says which version of the protocol it is in; another, or none, is
     // told so and goes no further
+    let mut req = req;
     if req.uri().path().starts_with(airband_core::radio::PATH) {
         let speaks = req.headers().get(SCHEMA_HEADER).and_then(|v| v.to_str().ok()).unwrap_or_default();
-        if !matches!(airband_core::radio::SPEAKS.read(speaks), airband_core::schema::Said::Speaks(_)) {
+        let airband_core::schema::Said::Speaks(version) = airband_core::radio::SPEAKS.read(speaks) else {
             log(format!("a request said it speaks {}, and this version of airband takes {}", if speaks.is_empty() { "no version" } else { speaks }, airband_core::radio::SPEAKS));
             return No(Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() }).into_response();
-        }
+        };
+        req.extensions_mut().insert(Speaking(version));
     }
-    let mut req = req;
     // A radio must say which one it is. A caller with the tower's own token (the hooks, `airband status`) is no
     // radio: it may ask, naming none, what is not kept per radio (accounts); the feed is per radio, and needs one.
     let named = req.headers().get(RADIO_HEADER).is_some();
@@ -165,6 +178,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::PermissionWithdraw, _, _>(r, permission_withdraw);
     let r = serve::<at::Next, _, _>(r, next);
     let r = serve::<at::Heard, _, _>(r, heard);
+    let r = serve::<at::Seen, _, _>(r, seen);
     let r = serve::<at::Presence, _, _>(r, presence);
     let r = serve::<at::Unheard, _, _>(r, unheard);
     let r = serve::<at::Ready, _, _>(r, ready);
@@ -229,6 +243,50 @@ pub(super) mod tests {
         let push = push::Wake::load(&store, saver.keeper()).unwrap();
         let reached = reached::Reached::load(&store, saver.keeper()).unwrap();
         Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default() })
+    }
+
+    /// The tower answers the radio contract as the demo's computer does (the phone runs the same script against
+    /// it in `airband-radio`): the world of the contract is set up in it, and each step goes through its routes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_tower_answers_the_radio_contract_as_the_demo_does() {
+        use airband_core::radio::contract::{Answers, WORLD};
+        let held = serde_json::json!({ "harness": "test", "argv": ["true"], "held": { "by": "lines", "fresh": [], "resume": [], "line": "{text}", "stop": "{id}" } });
+        let app = app_with("contract", serde_json::json!({ "launchers": { "held": held } }));
+        {
+            let mut inner = app.change();
+            let cwd = format!("/w/{}", WORLD.project);
+            for a in WORLD.agents {
+                inner.check_in(&airband_core::agent::Agent { cwd: Some(cwd.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(a.id, "test") }).unwrap();
+                inner.held.push(held::Kept { id: a.id.into(), cwd: cwd.clone(), launcher: "held".into(), model: None, effort: None, session: None });
+                inner.session(a.id).unwrap().waiting = !a.working;
+            }
+            for l in WORLD.lines {
+                let s = inner.sessions.iter().find(|s| s.agent.id == l.agent).unwrap().clone();
+                let kind = if l.asks.is_some() { Kind::NeedsYou } else { Kind::Report };
+                let options = l.asks.map(|o| o.iter().map(|o| o.to_string()).collect()).unwrap_or_default();
+                inner.record(Entry { short: Some("words".into()), options, ..Entry::said(l.id.into(), &s, Some(kind), "words".into()) });
+            }
+        }
+        struct Tower(Arc<App>);
+        impl Answers for Tower {
+            fn answer(&mut self, method: wire::Method, path: &'static str, id: Option<&str>, query: serde_json::Value, body: serde_json::Value) -> (u16, serde_json::Value) {
+                let path = id.map_or_else(|| path.to_string(), |id| path.replace("{id}", &airband_core::encode::address_part(id)));
+                let query = wire::query_of(&query);
+                let uri = if query.is_empty() { path } else { format!("{path}?{query}") };
+                let req = Request::builder().method(method.as_str()).uri(uri).header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).header("content-type", "application/json").extension(RadioId("phone".into()));
+                let req = if method == wire::Method::Get { req.body(axum::body::Body::empty()) } else { req.body(axum::body::Body::from(body.to_string())) }.unwrap();
+                let app = self.0.clone();
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(async move {
+                        let res = router(app).oneshot(req).await.unwrap();
+                        let status = res.status().as_u16();
+                        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                        (status, serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null))
+                    })
+                })
+            }
+        }
+        airband_core::radio::contract::run(&mut Tower(app));
     }
 
     fn presence(radio: Option<RadioId>, header: Option<&str>) -> Request {

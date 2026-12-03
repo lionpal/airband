@@ -47,7 +47,7 @@ pub(in crate::tower) struct Batch {
     pub(in crate::tower) tables: Vec<(&'static str, String)>,
     pub(in crate::tower) messages: Vec<Entry>,
     /// Answers to what he said, by the id it came with: written after the messages, in the same go.
-    pub(in crate::tower) receipts: Vec<(String, Reply)>,
+    pub(in crate::tower) receipts: Vec<Answered>,
 }
 impl Batch {
     pub(in crate::tower) fn is_empty(&self) -> bool {

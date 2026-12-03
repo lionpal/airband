@@ -310,8 +310,8 @@ impl Store {
                 log(format!("database: message {} has the id of another and is not written", e.seq));
             }
         }
-        for (id, reply) in &batch.receipts {
-            Self::set_reply(&tx, id, reply)?;
+        for a in &batch.receipts {
+            Self::set_reply(&tx, &a.id, &a.reply)?;
         }
         tx.commit()
     }
@@ -646,7 +646,7 @@ mod tests {
         assert!(matches!(s.begin_receipt("u1"), Receipt::Begun));
         // the answer is written with the line that came of it, in one go
         let line = Entry { seq: 9, id: "said".into(), ..Entry::default() };
-        s.write(&Batch { messages: vec![line], receipts: vec![("u1".into(), Reply { say: "Sent to shop one.".into(), listen: false, ..Reply::default() })], ..Batch::default() }).unwrap();
+        s.write(&Batch { messages: vec![line], receipts: vec![super::state::Answered { id: "u1".into(), reply: Reply { say: "Sent to shop one.".into(), listen: false, ..Reply::default() } }], ..Batch::default() }).unwrap();
         assert!(matches!(s.begin_receipt("u1"), Receipt::Done(r) if r.say == "Sent to shop one."));
         assert_eq!(s.load(10).unwrap().1.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["said"]);
         let _ = std::fs::remove_file(path);
@@ -743,7 +743,7 @@ mod tests {
         inner.move_to("b", &garden, sessions::Mover::Him).unwrap();
         let s_a = inner.session("a").unwrap();
         (s_a.waiting, s_a.last_heard, s_a.subagents, s_a.model, s_a.effort, s_a.reports, s_a.told_upto) = (true, Some("m1".into()), 2, Some("Opus 5.5".into()), Some("high".into()), 3, 77);
-        (s_a.queue, s_a.listed, s_a.hooked, s_a.turn) = (vec![("m2".into(), "and the tests".into())], true, true, Some("turn-9".into()));
+        (s_a.queue, s_a.listed, s_a.hooked, s_a.turn) = (vec![Queued { line: "m2".into(), words: "and the tests".into() }], true, true, Some("turn-9".into()));
         inner.held.push(held::Kept { id: "h1".into(), cwd: "/x/shop".into(), launcher: "some-launcher".into(), model: Some("haiku".into()), effort: Some("low".into()), session: Some("tool-session".into()) });
         inner.tools = vec!["some-tool".into()];
         inner.links.made("a", "https://example.com/preview/7", Some("A preview".into()), Some("artifact".into()));
@@ -756,7 +756,8 @@ mod tests {
         assert_eq!(keys, kept, "every kept table is written");
         s.write(&wrote).unwrap();
         let (saved, _) = s.load(10).unwrap();
-        let mut again = Inner { sessions: saved.sessions, teams: saved.teams, held: saved.held, menus: saved.menus, tools: saved.tools, placed: saved.placed, links: saved.links, ..Inner::default() };
+        let mut again = Inner::default();
+        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links);
         let read = again.changes();
         for (key, text) in &wrote.tables {
             let back = read.tables.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str());

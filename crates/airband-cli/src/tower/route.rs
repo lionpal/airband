@@ -22,21 +22,7 @@ fn new_question() -> airband_core::ids::QuestionId {
     airband_core::ids::QuestionId::new(config::random_hex(8))
 }
 
-/// Names as said in English, all of them: "a, b and c".
-pub(super) fn list<S: AsRef<str>>(names: &[S]) -> String {
-    joined(names, "and")
-}
-/// Names as said in English, one of them: "a, b or c".
-pub(super) fn either<S: AsRef<str>>(names: &[S]) -> String {
-    joined(names, "or")
-}
-fn joined<S: AsRef<str>>(names: &[S], word: &str) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.as_ref().to_string(),
-        [init @ .., last] => format!("{} {word} {}", init.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", "), last.as_ref()),
-    }
-}
+pub(super) use airband_core::radio::rules::{either, list};
 
 /// How an untagged reply found its recipient.
 pub(super) enum Routed {

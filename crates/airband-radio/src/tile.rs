@@ -162,7 +162,8 @@ impl TileKept {
         TileKept::of(facts, self.gone.clone())
     }
     /// What an opened notification changes: a question puts its agent first among the ones waiting, news puts
-    /// its line first among the news; either way its agent has stopped working. One that takes a line down
+    /// its line first among the news. Its agent is no longer shown at work when its computer says it is not
+    /// working; when its computer does not say, what the tile had is left as it was. One that takes a line down
     /// takes it off the tile, and it is remembered as gone.
     pub(crate) fn heard(&self, opening: &crate::NoticeOpening) -> TileKept {
         let (mut facts, mut gone) = (self.facts.clone(), self.gone.clone());
@@ -172,7 +173,9 @@ impl TileKept {
                 let list = if n.question { &mut facts.waiting } else { &mut facts.news };
                 list.retain(|l| l.agent != line.agent);
                 list.insert(0, line);
-                facts.working.retain(|w| w.agent != n.agent);
+                if n.state.is_some_and(|s| s != crate::AgentState::Working) {
+                    facts.working.retain(|w| w.agent != n.agent);
+                }
             }
             crate::NoticeOpening::Withdrawn { message, .. } => {
                 gone.retain(|g| g != message);
@@ -206,10 +209,13 @@ mod tests {
         TileWork { agent: agent.into(), callsign: agent.into(), badge: "W1".into(), colour: None, doing: doing.map(String::from) }
     }
     fn notice(message: &str, agent: &str, question: bool, body: &str) -> crate::NoticeOpening {
+        noticed(message, agent, question, body, Some(if question { crate::AgentState::Asking } else { crate::AgentState::Idle }))
+    }
+    fn noticed(message: &str, agent: &str, question: bool, body: &str, state: Option<crate::AgentState>) -> crate::NoticeOpening {
         crate::NoticeOpening::Opened { notice: crate::OpenedNotice {
             station: "c".into(), message: message.into(), title: format!("{agent} 1"), subtitle: String::new(), body: body.into(), badge: "S1".into(), colour: Some(1),
             room: String::new(), agent: agent.into(), question, options: Vec::new(), permission: false, buttons: crate::NoticeButtonSet::Reply, thread: String::new(),
-            level: crate::NoticeLevel::Active, tag: String::new(), rev: 1, replacing: false,
+            level: crate::NoticeLevel::Active, tag: String::new(), rev: 1, replacing: false, state,
         } }
     }
     fn withdrawn(message: &str) -> crate::NoticeOpening {
@@ -234,6 +240,12 @@ mod tests {
         let told = start.heard(&notice("r1", "shop", false, "The cart **works** again."));
         assert_eq!(told.shows.small, TileShows::News { lines: vec![TileLine { text: "The cart works again.".into(), ..line("r1", "shop", "") }] });
         assert_eq!(told.facts.working, vec![work("site", None)]);
+        // whether its agent is still at work is its computer's to say: one still working stays, and when the
+        // computer does not say (an older airband), what the tile had stands
+        let more = told.heard(&noticed("r2", "site", false, "Halfway.", Some(crate::AgentState::Working)));
+        assert_eq!(more.facts.working, vec![work("site", None)]);
+        let more = more.heard(&noticed("r3", "site", false, "Halfway.", None));
+        assert_eq!(more.facts.working, vec![work("site", None)]);
         // a question goes first, over the news
         let asked = told.heard(&notice("q1", "site", true, "Keep the old page?"));
         assert!(matches!(&asked.shows.small, TileShows::Waiting { line, more: 0 } if line.message == "q1" && line.text == "Keep the old page?"));

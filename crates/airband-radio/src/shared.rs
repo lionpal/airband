@@ -335,7 +335,7 @@ mod tests {
 
     /// A notification as the phone opened it.
     fn opened(message: &str, rev: u64, body: &str) -> crate::NoticeOpening {
-        crate::NoticeOpening::Opened { notice: crate::OpenedNotice { station: "ch1".into(), message: message.into(), title: "shop 1".into(), subtitle: String::new(), body: body.into(), badge: "S1".into(), colour: None, room: "ch1/shop".into(), agent: "a1".into(), question: false, options: Vec::new(), permission: false, buttons: crate::NoticeButtonSet::Reply, thread: "ch1/a1".into(), level: crate::NoticeLevel::Active, tag: format!("t{message}"), rev, replacing: false } }
+        crate::NoticeOpening::Opened { notice: crate::OpenedNotice { station: "ch1".into(), message: message.into(), title: "shop 1".into(), subtitle: String::new(), body: body.into(), badge: "S1".into(), colour: None, room: "ch1/shop".into(), agent: "a1".into(), question: false, options: Vec::new(), permission: false, buttons: crate::NoticeButtonSet::Reply, thread: "ch1/a1".into(), level: crate::NoticeLevel::Active, tag: format!("t{message}"), rev, replacing: false, state: None } }
     }
 
     #[test]

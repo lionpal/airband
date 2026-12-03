@@ -1,0 +1,147 @@
+//! What the answering side of the radio protocol does and says, kept the same by every computer that answers it:
+//! the tower on his computer, and the demo's computer on the phone (`airband-radio/src/demo.rs`). Each rule and
+//! each sentence is here once, and both call it.
+
+use super::Kind;
+use std::time::Duration;
+
+/// Who his words reached and who they did not, by what each is called: "Sent to shop one.", "Sent to all 4.",
+/// "Sent to shop one. Could not reach shop two."
+pub fn sent_to<S: AsRef<str>>(sent: &[S], failed: &[S]) -> String {
+    match (sent.len(), failed.len()) {
+        (0, _) => format!("Could not reach {}.", list(failed)),
+        (n, 0) if n > 3 => format!("Sent to all {n}."),
+        (_, 0) => format!("Sent to {}.", list(sent)),
+        _ => format!("Sent to {}. Could not reach {}.", list(sent), list(failed)),
+    }
+}
+
+/// He is asked who his words are for, among these, by what each is called.
+pub fn who_for<S: AsRef<str>>(names: &[S]) -> String {
+    format!("Who is that for? {}.", either(names))
+}
+
+/// His answer to a request for leave, taken: allowed or refused.
+pub fn answered(allow: bool) -> &'static str {
+    if allow { "Allowed." } else { "Refused." }
+}
+
+/// What he is told when he answers a request for leave that no longer waits on him.
+pub const REQUEST_OVER: &str = "That request isn't waiting anymore. Nothing was allowed.";
+
+/// What he is told when what he acts on is not there (any more).
+pub const GONE: &str = "That message is gone.";
+
+/// A line as it is read out: who said it, then the line in the very words the chat shows.
+pub fn aloud(from: &str, line: &str) -> String {
+    format!("{}. {line}", crate::prose::capital(from))
+}
+
+/// Which of the lines waiting to be read out goes first: the one with the least of this. What needs him goes
+/// before the rest, and among those the oldest first.
+pub fn reading_order(kind: Option<Kind>, at: u64) -> (bool, u64) {
+    (kind != Some(Kind::NeedsYou), at)
+}
+
+/// How long a line stays news for reading aloud: when he turns reading aloud on, what was said longer ago than
+/// this is left for him to read in the chat, not read out now.
+pub const STILL_NEWS: Duration = Duration::from_secs(600);
+
+/// Whether a line said at `at` (milliseconds since 1970) is still news to read out at `now`.
+pub fn still_news(at: u64, now: u64) -> bool {
+    at >= now.saturating_sub(STILL_NEWS.as_millis() as u64)
+}
+
+/// Whether having a line on screen in front of him means he has read it, so it is no longer to be read out to
+/// him: anything but a question. A question waits on his answer, and a call still puts it to him.
+pub fn seen_is_read(kind: Option<Kind>) -> bool {
+    kind != Some(Kind::NeedsYou)
+}
+
+/// Why what an agent is doing cannot be stopped from a radio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CannotStop {
+    /// Its computer does not run it: it runs in a terminal of his, or in its tool's own app.
+    NotRunHere,
+    /// Its computer runs it, and the way it was started has no way to stop it.
+    NoWayToStop,
+    /// It is not doing anything.
+    NotWorking,
+}
+
+impl CannotStop {
+    /// Why, in words for him.
+    pub fn said(self) -> &'static str {
+        match self {
+            CannotStop::NotRunHere => "Only an agent airband runs can be stopped from here. Take it over first.",
+            CannotStop::NoWayToStop => "Its launcher has no way to stop it.",
+            CannotStop::NotWorking => "It is not doing anything.",
+        }
+    }
+}
+
+/// Whether he can stop what an agent is doing from a radio: only one its computer runs itself, started in a way
+/// that can be stopped, and only while it is doing something. The roster says it of each agent
+/// ([`super::RosterEntry::stops`]), and `POST stop` keeps to it.
+pub fn stops(run_here: bool, has_a_stop: bool, working: bool) -> Result<(), CannotStop> {
+    match (run_here, has_a_stop, working) {
+        (false, _, _) => Err(CannotStop::NotRunHere),
+        (true, false, _) => Err(CannotStop::NoWayToStop),
+        (true, true, false) => Err(CannotStop::NotWorking),
+        (true, true, true) => Ok(()),
+    }
+}
+
+/// Names as said in English, all of them: "a, b and c".
+pub fn list<S: AsRef<str>>(names: &[S]) -> String {
+    joined(names, "and")
+}
+/// Names as said in English, one of them: "a, b or c".
+pub fn either<S: AsRef<str>>(names: &[S]) -> String {
+    joined(names, "or")
+}
+fn joined<S: AsRef<str>>(names: &[S], word: &str) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.as_ref().to_string(),
+        [init @ .., last] => format!("{} {word} {}", init.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", "), last.as_ref()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_his_words_reached_is_said_by_how_many_and_who() {
+        let (one, four, two) = (["shop one"].as_slice(), ["a", "b", "c", "d"].as_slice(), ["a", "b"].as_slice());
+        assert_eq!(sent_to(one, &[]), "Sent to shop one.");
+        assert_eq!(sent_to(four, &[]), "Sent to all 4.");
+        assert_eq!(sent_to(&[], two), "Could not reach a and b.");
+        assert_eq!(sent_to(one, two), "Sent to shop one. Could not reach a and b.");
+        assert_eq!(who_for(&["shop one", "shop two", "site one"]), "Who is that for? shop one, shop two or site one.");
+    }
+
+    #[test]
+    fn a_question_goes_first_and_then_the_oldest() {
+        let mut lines = [(Some(Kind::Report), 1), (Some(Kind::NeedsYou), 5), (None, 0), (Some(Kind::NeedsYou), 3)];
+        lines.sort_by_key(|(kind, at)| reading_order(*kind, *at));
+        assert_eq!(lines, [(Some(Kind::NeedsYou), 3), (Some(Kind::NeedsYou), 5), (None, 0), (Some(Kind::Report), 1)]);
+    }
+
+    #[test]
+    fn a_line_on_screen_is_read_unless_it_waits_on_him() {
+        assert!(seen_is_read(Some(Kind::Report)) && seen_is_read(Some(Kind::Unjudged)) && seen_is_read(None));
+        assert!(!seen_is_read(Some(Kind::NeedsYou)));
+        let now = 10_000_000;
+        assert!(still_news(now - 599_000, now) && !still_news(now - 601_000, now));
+    }
+
+    #[test]
+    fn only_an_agent_run_here_with_a_way_to_stop_it_and_at_work_can_be_stopped() {
+        assert_eq!(stops(true, true, true), Ok(()));
+        assert_eq!(stops(false, true, true), Err(CannotStop::NotRunHere));
+        assert_eq!(stops(true, false, true), Err(CannotStop::NoWayToStop));
+        assert_eq!(stops(true, true, false), Err(CannotStop::NotWorking));
+    }
+}

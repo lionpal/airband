@@ -71,7 +71,7 @@ impl Saver {
                 let mut attempt = |batch: Batch, unwritten: &mut Option<Batch>| match store.write(&batch) {
                     Ok(()) => {
                         if !batch.receipts.is_empty() {
-                            crate::lock::held(&answered).extend(batch.receipts.iter().map(|(id, _)| id.clone()));
+                            crate::lock::held(&answered).extend(batch.receipts.iter().map(|a| a.id.clone()));
                         }
                         if told {
                             log("database: what could not be written before is written now");
@@ -223,7 +223,7 @@ mod tests {
         {
             let mut inner = app.change();
             inner.answering.insert("u1".into());
-            inner.answered.push(("u1".into(), Reply::default()));
+            inner.answered.push(crate::tower::state::Answered { id: "u1".into(), reply: Reply::default() });
         }
         assert!(!app.saver.flush(), "not written yet");
         assert!(app.read().answering.contains("u1"), "kept as being answered while it is not written");

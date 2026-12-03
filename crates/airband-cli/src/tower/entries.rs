@@ -257,10 +257,8 @@ impl Inner {
     }
     /// Add a line that was said at a time already past: it takes its place among the others by that time.
     pub(super) fn record_at(&mut self, mut e: Entry, at: u64) {
-        self.seq += 1;
-        self.rev += 1;
-        e.seq = self.seq;
-        e.rev = self.rev;
+        e.seq = self.next_seq();
+        e.rev = self.next_rev();
         e.at = at.min(now_ms());
         // a key or a token in what was said is not kept in the chat (the agent it went to has it as he said it)
         e.scrub();
@@ -274,8 +272,7 @@ impl Inner {
     }
     /// A logged line changed: every radio should see it again, and it should be written.
     pub(super) fn touch(&mut self, id: &str) {
-        self.rev += 1;
-        let rev = self.rev;
+        let rev = self.next_rev();
         if let Some(e) = self.log.iter_mut().find(|e| e.id == id) {
             e.rev = rev;
             self.unsaved.borrow_mut().insert(id.to_string());
