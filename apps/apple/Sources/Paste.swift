@@ -38,6 +38,8 @@ struct PasteOffer: View {
             }
         }
         .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle).controlSize(.small).tint(Palette.raised)
+        // as wide as it is tall. Not clipped: iOS refuses a paste button it cannot see whole
+        .frame(width: 36, height: 36)
         .contextMenu { Button("Hide", systemImage: "eye.slash") { model.putPasteAside() } }
         .accessibilityHint("Adds what you copied to your next message")
     }
