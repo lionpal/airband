@@ -9,6 +9,8 @@ struct SetupView: View {
     // development only: `-airband.devPage Voice` opens Settings on that page (`Connection` too, or `Settings` for the list itself)
     @State private var devPage = Dev.text("devPage")
     @State private var scanning = false
+    /// The computer he tapped the ✕ of, while he confirms.
+    @State private var forgetting: DeskComputer?
 
     /// The job whose page was asked for at launch, in development only.
     private var devJob: ChoiceJob? { model.jobs.first { $0.job.title == devPage }?.job }
@@ -56,26 +58,52 @@ struct SetupView: View {
                         Toggle("Agents write for your phone", isOn: Binding(get: { model.settings?.forPhone == true }, set: { model.desk.setForPhone(on: $0); model.refresh() }))
                     }
                 }
-                if !model.computers.isEmpty {
-                    Section {
-                        if model.view.severalComputers {
-                            Picker("Default computer", selection: Binding(get: { model.view.mainComputer ?? "" }, set: { model.setMainComputer($0) })) {
-                                if model.view.mainComputer == nil { Text("Not chosen").tag("") }
-                                ForEach(model.computers, id: \.self) { c in Label(c.name, systemImage: RadioModel.symbol(c.picture)).tag(c.id) }
-                            }
+                // his computers, each with an ✕ to forget it, and the way to pair another under them
+                Section {
+                    if model.view.severalComputers {
+                        Picker("Default computer", selection: Binding(get: { model.view.mainComputer ?? "" }, set: { model.setMainComputer($0) })) {
+                            if model.view.mainComputer == nil { Text("Not chosen").tag("") }
+                            ForEach(model.computers, id: \.self) { c in Label(c.name, systemImage: RadioModel.symbol(c.picture)).tag(c.id) }
                         }
-                        ForEach(model.computers, id: \.id) { c in
+                    }
+                    ForEach(model.computers, id: \.id) { c in
+                        HStack(spacing: 12) {
                             Picker(selection: Binding(get: { c.picture }, set: { model.setPicture($0, of: c.id) })) {
                                 ForEach(RadioModel.computerPictures, id: \.self) { picture in Image(systemName: RadioModel.symbol(picture)).tag(picture) }
                             } label: {
                                 Text(c.name)
                             }
+                            if !model.view.demo {
+                                Button { forgetting = c } label: {
+                                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
+                                        .frame(width: 28, height: 28).background(Color(.tertiarySystemFill), in: Circle())
+                                }
+                                .buttonStyle(.borderless).accessibilityLabel("Forget \(c.name)")
+                            }
                         }
-                    } header: {
-                        Text("Computers")
-                    } footer: {
-                        if model.view.severalComputers { Text(RadioModel.mainComputerNote) }
                     }
+                    Button { scanning = true } label: { Label(Words.scanCode, systemImage: "qrcode.viewfinder").font(.body.weight(.semibold)) }
+                    // the other way in, for a link sent to the phone: smaller, under the scan
+                    Button(Words.pasteLink) {
+                        if model.pairPasted() == nil { dismiss() }
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                    if model.view.demo {
+                        Button("Leave the demo", role: .destructive) { model.leaveDemo() }
+                    }
+                    if let problem = model.problem { Text(problem).foregroundStyle(.red) }
+                } header: {
+                    Text("Computers")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if model.view.severalComputers { Text(RadioModel.mainComputerNote) }
+                        Words.howToPair() + Text(" Keep the link private.")
+                    }
+                }
+                .confirmationDialog(forgetting.map { "Forget \($0.name)?" } ?? "", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible, presenting: forgetting) { c in
+                    Button("Forget", role: .destructive) { model.forget(c.id) }
+                } message: { _ in
+                    Text("Its agents leave this phone. Pair it again any time.")
                 }
                 if model.paired && !model.view.demo {
                     Section {
@@ -85,21 +113,6 @@ struct SetupView: View {
                             Button("Turn on notifications") { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) }
                         }
                     }
-                }
-                Section(footer: Words.howToPair() + Text(" Keep the link private.")) {
-                    Button { scanning = true } label: { Label(Words.scanCode, systemImage: "qrcode.viewfinder").font(.body.weight(.semibold)) }
-                    // the other way in, for a link sent to the phone: smaller, under the scan
-                    Button(Words.pasteLink) {
-                        if model.pairPasted() == nil { dismiss() }
-                    }
-                    .font(.footnote).foregroundStyle(.secondary)
-                    if model.view.demo {
-                        Button("Leave the demo", role: .destructive) { model.leaveDemo() }
-                    } else if model.paired {
-                        Text(model.computers.isEmpty ? "Paired" : "Paired: " + model.computers.map(\.name).joined(separator: ", ")).foregroundStyle(.secondary)
-                        Button("Forget all", role: .destructive) { model.forgetAll() }
-                    }
-                    if let problem = model.problem { Text(problem).foregroundStyle(.red) }
                 }
                 Section {
                     ContactRow(note: model.settings?.contact, plain: true)

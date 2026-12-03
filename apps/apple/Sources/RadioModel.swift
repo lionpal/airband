@@ -202,6 +202,8 @@ import UIKit
     func pair(with link: String) -> String? { links(desk.pair(link: link)) }
 
     func forgetAll() { links(desk.forgetAll()) }
+    /// Forget one computer; the others stay paired.
+    func forget(_ computer: String) { links(desk.forget(computer: computer)) }
 
     /// Do what the core said after a change to the pairings: keep the links it gives in the Keychain, and tell
     /// him what it says. What he was told, or nothing.

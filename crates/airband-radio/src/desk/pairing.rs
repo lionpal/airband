@@ -88,6 +88,22 @@ impl Desk {
         LinksNow::keep(self.set_links(links))
     }
 
+    /// He forgot one computer, by its id: the others stay paired. One not paired by a link (the demo's) is
+    /// left as it is.
+    pub fn forget(&self, computer: String) -> LinksNow {
+        let links = {
+            let state = self.shared.state.lock().unwrap();
+            if !state.links_read {
+                return LinksNow::told(LINKS_UNREAD);
+            }
+            if !state.computers.iter().any(|c| c.id() == computer && c.origin.link().is_some()) {
+                return LinksNow::nothing();
+            }
+            state.computers.iter().filter(|c| c.id() != computer).filter_map(|c| c.origin.link().map(String::from)).collect()
+        };
+        LinksNow::keep(self.set_links(links))
+    }
+
     /// He forgot every computer.
     pub fn forget_all(&self) -> LinksNow {
         if !self.shared.state.lock().unwrap().links_read {
