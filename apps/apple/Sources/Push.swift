@@ -49,11 +49,11 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
 
     /// With the app in front the chat already shows it: the core says which are worth a banner there.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        done(noticeInFront(carry: notification.request.content.userInfo[noticeCarryKey()] as? String) ? [.banner, .sound] : [])
+        done(noticeInFront(carry: Self.carry(notification.request.content.userInfo)) ? [.banner, .sound] : [])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
-        let carry = response.notification.request.content.userInfo[noticeCarryKey()] as? String
+        let carry = Self.carry(response.notification.request.content.userInfo)
         // a tap on the notification itself has no button; what to do is the core's
         let action = response.actionIdentifier == UNNotificationDefaultActionIdentifier ? nil : response.actionIdentifier
         // the system calls this on the main thread
@@ -105,6 +105,16 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
             }
             DispatchQueue.main.async { end() }
         }
+    }
+
+    /// What a notification carries, as text for the core: its record, or, for one shown before the record had a
+    /// version, everything kept with it as one JSON object, which the core reads as version 0.
+    static func carry(_ info: [AnyHashable: Any]) -> String? {
+        if let carry = info[noticeCarryKey()] as? String { return carry }
+        let plain = info.reduce(into: [String: Any]()) { all, kept in
+            if let name = kept.key as? String, JSONSerialization.isValidJSONObject([kept.value]) { all[name] = kept.value }
+        }
+        return (try? JSONSerialization.data(withJSONObject: plain)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     /// Something done once, whichever thread asks first.

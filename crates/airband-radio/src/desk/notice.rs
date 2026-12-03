@@ -365,11 +365,53 @@ pub fn notice_carry(carry: NoticeCarry) -> String {
 pub fn notice_carry_of(notice: OpenedNotice) -> NoticeCarry {
     NoticeCarry::Message { station: notice.station, message: notice.message, rev: notice.rev, room: notice.room, agent: notice.agent, options: notice.options, from: notice.title, words: notice.body, tag: notice.tag }
 }
-/// What a shown notification carries, from the text it was kept with: nothing when there was none, or it was
-/// kept by a build that wrote a version this one does not read.
+/// What a notification shown before the record had a version carried (version 0): each field under its own
+/// name among what the system kept with it. The host hands all of that over as one JSON object.
+#[derive(serde::Deserialize)]
+struct Before {
+    #[serde(default)]
+    station: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    rev: u64,
+    #[serde(default)]
+    room: String,
+    #[serde(default)]
+    agent: String,
+    #[serde(default)]
+    options: Vec<String>,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    words: String,
+    #[serde(default)]
+    tag: String,
+}
+
+impl Before {
+    /// A message of an agent's when it names one; else, what the app said of an answer about an agent; else
+    /// nothing to act on.
+    fn carry(self) -> Option<NoticeCarry> {
+        let Before { station, message, rev, room, agent, options, from, words, tag } = self;
+        if !message.is_empty() {
+            return Some(NoticeCarry::Message { station, message, rev, room, agent, options, from, words, tag });
+        }
+        (!agent.is_empty()).then_some(NoticeCarry::Told { room, agent })
+    }
+}
+
+/// What a shown notification carries, from the text it was kept with: the record ([`notice_carry`]), or, with
+/// no version in it, the shape from before versions (version 0: [`Before`]), so an answer he gives on a
+/// notification shown before an update still goes. Nothing when there was none, or it was kept by a build that
+/// wrote a version this one does not read.
 #[uniffi::export]
 pub fn notice_carried(carry: Option<String>) -> Option<NoticeCarry> {
-    serde_json::from_str::<Carried>(&carry?).ok().map(|c| c.carry)
+    let value: serde_json::Value = serde_json::from_str(&carry?).ok()?;
+    if value.get("schema").is_some() {
+        return serde_json::from_value::<Carried>(value).ok().map(|c| c.carry);
+    }
+    serde_json::from_value::<Before>(value).ok()?.carry()
 }
 use notice_carried as carried;
 
@@ -504,6 +546,16 @@ mod tests {
         assert!(!notice_in_front(Some(newer)));
         assert_eq!(notice_response(None, None, None), NoticeResponse::Nothing);
         assert_eq!(notice_response(Some("{}".into()), None, None), NoticeResponse::Nothing);
+        // one shown before the record had a version: its fields under their old names, read as version 0, so
+        // an answer given on it still goes
+        let before = r#"{"aps":{"alert":"x"},"sealed":"s","station":"ch1","message":"m1","rev":7,"room":"ch1/shop","agent":"a1","options":["Ship it","Wait"],"from":"shop 1","words":"Ship it?","tag":"t1"}"#;
+        assert_eq!(notice_carried(Some(before.into())), Some(message(&["Ship it", "Wait"])));
+        assert_eq!(notice_response(Some(before.into()), Some(notice_option_id(0)), None), answer("Ship it", Some(Tapped::Option { index: 0 })));
+        assert_eq!(notice_response(Some(before.into()), None, None), NoticeResponse::Open { station: "ch1".into(), message: "m1".into(), rev: 7, room: "ch1/shop".into(), agent: "a1".into(), from: "shop 1".into(), words: "Ship it?".into() });
+        let told_before = r#"{"room":"ch1/shop","agent":"a1"}"#.to_string();
+        assert_eq!(notice_response(Some(told_before.clone()), None, None), NoticeResponse::Look { room: "ch1/shop".into(), agent: "a1".into() });
+        assert!(notice_in_front(Some(told_before)));
+        assert_eq!(notice_carried(Some(r#"{"aps":{}}"#.into())), None);
         // read back whole, tag and all
         assert_eq!(notice_carried(Some(notice_carry(message(&["a"])))), Some(message(&["a"])));
     }

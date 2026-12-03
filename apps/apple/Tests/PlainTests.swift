@@ -63,6 +63,13 @@ import XCTest
         XCTAssertEqual(KeychainRead<[String]>.failed(-25308).kept, .unread)
     }
 
+    func testANotificationShownBeforeTheRecordHadAVersionIsStillAnswered() {
+        // what an older build kept with a notification, each under its own name
+        let info: [AnyHashable: Any] = ["aps": ["alert": "x"], "station": "ch1", "message": "m1", "rev": NSNumber(value: 7), "room": "r", "agent": "a1", "options": ["Ship it"], "from": "shop 1", "words": "Ship it?", "tag": "t1"]
+        guard case .answer(_, let message, _, _, let text, _, _) = noticeResponse(carry: Push.carry(info), action: noticeOptionId(index: 0), typed: nil) else { return XCTFail() }
+        XCTAssertEqual([message, text], ["m1", "Ship it"])
+    }
+
     func testAPastedLinkThatIsNotOneIsToldAsThat() {
         let board = UIPasteboard.withUniqueName()
         defer { UIPasteboard.remove(withName: board.name) }
