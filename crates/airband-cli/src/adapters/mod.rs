@@ -8,7 +8,8 @@
 //!   starts one (a tool the tower holds through the Agent Client Protocol needs nothing more for that), and the
 //!   facts its code asks of it (`with`: its folder, its program, its files). Its folder, `tools/<tool>/`, holds
 //!   everything of that tool's: a `mod.rs` that says what it can do (its [`Harness`]), its account code, its tests and their
-//!   fixtures; a line in the list in `tools/mod.rs` registers it. Nothing outside the tool's
+//!   fixtures; two lines in `tools/mod.rs` register it (its `mod`, and its entry in
+//!   `HARNESSES`). Nothing outside the tool's
 //!   folder and its row names it. A tool says only what it has: one that reports through hooks says which
 //!   (`hooks.rs` puts them in its file and reads the parts every such tool shares), one that is a server to
 //!   watch says how (`watch`), and either says how his words get into a session of its own (`reach`, or

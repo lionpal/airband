@@ -114,7 +114,7 @@ is heard through its hooks once they have reported.
 |---|---|
 | `checkin` | The agent exists. Every other event also checks it in. |
 | `working` | It was given something to do; what it last said is stale and is dropped unheard. |
-| `said` | It finished a turn; `text` is what it wrote. Optional `kind`: `needs-you` (blocked until answered) or `report`, of the agent protocol's own list (`agent::Attention`); a `kind` not on it is refused; left out, the tower works it out. `turn` is the tool's own id for the turn this ends, when it has one: a turn heard two ways is taken once. |
+| `said` | It finished a turn; `text` is what it wrote. Optional `kind`, of the agent protocol's own list (`agent::Attention`): `needs-you` (blocked until answered), `report`, `fyi`, `stalled` or `unjudged`; a `kind` not on it is refused; left out, the tower works it out. `turn` is the tool's own id for the turn this ends, when it has one: a turn heard two ways is taken once. |
 | `notice` | It needs him at the keyboard (a login, a prompt the radio cannot answer). `leave: true` says the tool is asking leave there: a request already put to him on the radio is not told of again. |
 | `picture` | A picture file on the tower's machine (`path`: PNG, JPEG, GIF or WebP). The tower copies it only with `shown: true`, which means the agent sent it to him, and attaches the copy to the next `said`. A picture file named in the text of a `said` is attached too, when it is in the agent's `cwd` or a temporary folder. |
 | `made` | Its tool made something that lives at a web address (`address`, and optionally `title` and `kind`, the id of a row in `catalog/links/`): a pull request, a published page. Shown as a card with the next thing the agent says. |
@@ -122,6 +122,7 @@ is heard through its hooks once they have reported.
 | `tasks` | Its task list changed, for a tool that keeps one (`change`): `{ op: "all", tasks }` the whole list, `{ op: "added", task }`, `{ op: "changed", id, title?, status? }` or `{ op: "removed", id }`. A task is `{ id, title, status }`, `status` being `todo`, `active` or `done`. Shown as how far along it is; nothing is decided from it. |
 | `activity` | What it is doing right now, in a few words (`text`). Shown small while it works, never kept, never read aloud. |
 | `model` | The model it runs on and how hard it is set to think (`name`, `effort`), as a person would say them: "Opus 4.7", "high". |
+| `commands` | The commands and skills its tool says this session takes (`list`, each `{ name, about, hint? }`), from a tool that lists them for a session (one held through the Agent Client Protocol): when it opens and again when the list changes. Each list replaces the one before. |
 | `took` | It has taken in what the tower gave it under `receipt` (a `held` delivery): the messages that delivery carried are marked read. For a tool whose own record does not name the receipt. |
 | `stopped` | Its turn is over and it wrote nothing: it was stopped, or had nothing to say. It is waiting from now, as after a `said`. With `why`, the turn failed, and he is told in those words. Optional `ended` says how, when the tool says: `failed`, `interrupted` (he stopped it part way), `disconnected` (the session was taken from under it), or `unsaid` (its record shows it ended and the tool sent no word: the tower found it). |
 | `helpers` | How many helpers it set going in the background are still running (`running`), of the kinds that end by themselves: sent as a turn ends and as each finishes. While any is running it shows at work, though its turn has ended. |
@@ -145,7 +146,7 @@ the question to him on the radio.
 |---|---|---|
 | `POST /v1/agent/permission` | `{ schema, agent, what, detail, question, until, settled_in }` → `PermissionState` | `what` finishes the words "wants to …" and is shown to him exactly as given: "run \`npm run deploy\`". `detail` is the whole request, for the more-info page. `question`, `{ text, choices }`, is set when the agent is asking him something through its harness's own asking tool: it is shown as that question with its choices, and whatever he answers is the reply. `until` is when the tool stops waiting and settles the request itself, in seconds since 1970, for a tool that says (`airband report --within <s>`); the tower's wait never runs past it, one that comes after it is not put to him, and an answer after it does nothing. `settled_in`, `{ record, tool, input }`, is where a tool that also shows its own prompt writes down how the call came out (Claude Code: the transcript of the agent that made the call); the tower watches it while the request is open, so one settled at the tool (answered at its keyboard, or refused by the tool itself) is closed on the phone however the hook that asked ended, and says which. |
 | `GET /v1/agent/permission/{id}?wait=<s>` | → `PermissionState` | Held open up to `wait` seconds (25 at most) or until he answers. |
-| `DELETE /v1/agent/permission/{id}?why=<unanswered\|settled-there\|ran-out\|refused-by-tool>` | | The harness has stopped waiting: no answer came in time and it asks at its keyboard (`unanswered`, the default), the tool says the request was settled there (`settled-there`), the time the tool gave it (`until`) ran out (`ran-out`), or the tool refused it itself by its own rules, with nobody's answer (`refused-by-tool`). The card closes and says which, and the notification a phone was woken with for it is taken down. |
+| `DELETE /v1/agent/permission/{id}?why=<unanswered\|settled-there\|ran-out\|refused-by-tool\|tool-lost>` | | The harness has stopped waiting: no answer came in time and it asks at its keyboard (`unanswered`, the default), the tool says the request was settled there (`settled-there`), the time the tool gave it (`until`) ran out (`ran-out`), the tool refused it itself by its own rules, with nobody's answer (`refused-by-tool`), or the tool could no longer be heard while the request was on his phone, so whether it still waits is not known (`tool-lost`). The card closes and says which, and the notification a phone was woken with for it is taken down. |
 
 `PermissionState` is `{ id, state, message, wait_seconds }`:
 
@@ -170,10 +171,10 @@ answers only.
 - No code: `airband report --id "$SESSION" --harness codex --terminal tmux --pane "$TMUX_PANE" said "$LAST_MESSAGE"`, from
   whatever the harness can run. `… permission "run \`$COMMAND\`"` waits for him and exits 0 for yes, 1 for no
   (his reason on standard output), 2 for no answer.
-- An adapter: a folder of its own in `crates/airband-cli/src/adapters/tools/` beside the tool's row in `catalog/tools/`, registered by one line in that folder's `mod.rs`, selected as `airband hook <harness>`.
+- An adapter: a folder of its own in `crates/airband-cli/src/adapters/tools/` beside the tool's row in `catalog/tools/`, registered by two lines in that folder's `mod.rs` (its `mod` and its entry in `HARNESSES`), selected as `airband hook <harness>`.
 
-A hook that runs with `AIRBAND_HELD_ID` set belongs to an agent the tower runs: `airband hook` reports it under
-that id with `deliver.kind` `held`.
+A hook that runs with `AIRBAND_HELD` or `AIRBAND_HELD_ID` set belongs to an agent the tower runs: `airband hook`
+reports it with `deliver.kind` `held`, under the id in `AIRBAND_HELD_ID` when there is one.
 
 ## `airband.radio/9`: radio ↔ tower
 
@@ -212,7 +213,7 @@ Call mode, one spoken transmission at a time:
 | `POST /v1/radio/ready` | → `{ waiting }` | Free for the next transmission. Something it took and said nothing about goes back in the queue. |
 
 ```json
-{ "id": "9a41…", "callsign": "shop two", "kind": "needs-you", "say": "Shop two. The checker passes…", "waiting": 2 }
+{ "id": "9a41…", "agent": "8f2c…", "callsign": "shop two", "kind": "needs-you", "say": "Shop two. The checker passes…", "waiting": 2 }
 ```
 
 One transmission is out at a time; questions go before reports, then the oldest first
@@ -266,7 +267,7 @@ Chat mode and the rest:
 | `GET /v1/radio/recent` | → `{ folders: [{ folder, shown, name, team, tools, at }] }` | The folders the coding tools on this computer have had sessions in, newest first, read from each tool's own records, then his teams no tool has a record of. `name` is the team an agent started there is in, `team` the id of the team that works there, if one does, `tools` the tools by id, `at` when the last session was. Folders that are gone, and ones in the temporary folders, are left out. |
 | `POST /v1/radio/project` | `{ name, folder, make, tool }` → `{ say, team, id }`, or a refusal | Start an agent in a folder: in a new team of this name, or as another agent of the team that already works there. The name is written as a callsign is (letters and numbers, 24 at most); `make` makes the folder first; `team` is the name as the tower writes it, `id` the team's id. |
 | `POST /v1/radio/takeover` | `{ agent }` → `Done`, or a refusal | Have the tower take over an agent he started in a terminal: that session ends there and carries on under a held launcher of the agent's own harness, in the permission mode it ran in and at its effort (`GET /v1/status` shows the mode as `mode`). Refused while it is in the middle of something, and when its launcher cannot carry that mode or the mode is not known: it is never carried on in one the tower picks. |
-| `GET /v1/radio/reads` | `{ now: { provider, offer }, offers: [{ provider, offer, label, about, price, preferred, free, login, key, has_key, key_name, keys_at, asks }] }` | What can read the agents' messages on this tower, from the tower's own catalogue and in the order to show it, and which one reads now (`now` is absent when none does). `has_key` says only that the tower keeps a key for that provider; one key serves all a provider's offers. |
+| `GET /v1/radio/reads` | `{ now: { provider, offer }, failed, offers: [{ provider, offer, label, about, price, preferred, free, login, key, has_key, key_name, keys_at, asks }] }` | What can read the agents' messages on this tower, from the tower's own catalogue and in the order to show it, and which one reads now (`now` is absent when none does); `failed` is why the last reading did not work, when it did not (`Trouble`). `has_key` says only that the tower keeps a key for that provider; one key serves all a provider's offers. |
 | `POST /v1/radio/reads` | `{ kind, offer, key, set }` → `{ reads }`, or a refusal | Choose what reads, by a `provider` (as `kind`) and `offer` from `GET reads`. `key` empty uses one the tower keeps. The tower tries it with a real call before keeping it. A radio cannot name a command to run. |
 | `POST /v1/radio/stop` | `{ agent }` → `Done`, or a refusal | Stop what an agent the tower runs is doing. What he said to it meanwhile it then reads as one turn. |
 | `POST /v1/radio/end` | `{ agent }` → `Done`, or a refusal | End an agent the tower runs: its input is closed, and it finishes and signs off. |
@@ -306,8 +307,8 @@ read, own_session, queued, seen, cancelled, held_there, permission, pictures, ag
   now. A message with `his` set is something he said: through a radio, or typed to an agent at its own keyboard
   (with any pictures he pasted), which the tower adds with the time he typed it. So a radio orders messages by
   `at`.
-- `kind` is `needs-you`, `report`, `fyi`, `stalled` or `unjudged`; a client shows a kind it does not know as a
-  report. `stalled` means the agent said what it would do next and stopped, with nothing asked. `unjudged` means
+- `kind` is `needs-you`, `report`, `fyi`, `stalled` or `unjudged` (`radio::Kind`, a closed list: a new kind is a
+  new version of this protocol, never sent to a radio of a version that lacks it). `stalled` means the agent said what it would do next and stopped, with nothing asked. `unjudged` means
   no model read it: it is shown as the agent wrote it, marked so.
 - `text` is one sentence, or up to about 90 words when the message answers something he asked to have
   investigated or leaves him several things to do. The news comes first and a question last, and what was
@@ -413,7 +414,7 @@ session himself: then it is the project plus that name ("shop 2" → shop two, "
 For Claude Code the name is the one given to `/rename` or to `/remote-control <name>`. A session that holds a
 number someone's name asks for moves to the next free one.
 
-An account is `{ id, harness, label, live, limits, problem }`. `label` is what to show (for Claude Code, the
+An account is `{ id, harness, label, identity, live, limits, problem }` (`identity`: see `GET accounts`). `label` is what to show (for Claude Code, the
 email); `live` marks the one in use. Each of `limits` is `{ name, used, resets_at }`: the window ("week",
 "5 hours"), from 0 to 1, and milliseconds since 1970. `problem` says why the account could not be checked.
 Nothing that could sign in as an account is ever sent.
@@ -489,7 +490,7 @@ one that follows without showing it says so (`showing_chat: false` in its `Prese
 
 What is sealed is a `Pushed` (`feed.rs`): `{ "act": "show", "notice": Notice }` or `{ "act": "withdraw", id, why }`.
 The `Notice` is `{ id, from, agent, badge, group, team, station, text, kind, options, permission, cut, holding,
-rev, until, replacing }`. `replacing` marks a notice that takes the place of the one shown under the same tag
+rev, until, replacing, state }`. `state` (new in `airband.radio/9`) is what its agent is doing as it is sent, as the roster says it. `replacing` marks a notice that takes the place of the one shown under the same tag
 (the line as a model read it, after the phone was first woken with it as written): quietly, with no sound, no
 banner and the screen left dark, and not at all once he has put that one away. `text` is the line exactly as the chat shows it (cut only to fit), and `rev` the line's change
 count, which the app follows the chat to before it shows the message (`Desk::open_message`). `holding` says an

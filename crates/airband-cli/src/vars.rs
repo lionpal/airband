@@ -4,7 +4,7 @@
 /// its list of commands): its hooks report nothing. Whatever starts an agent for him takes it out, so the new
 /// agent reports.
 pub(crate) const INTERNAL: &str = "AIRBAND_INTERNAL";
-/// Set by a holder on the program it runs (`tower/held.rs`): this agent is one the tower holds.
+/// Set by a holder on the program it runs (`tower/held/starting.rs`): this agent is one the tower holds.
 pub(crate) const HELD: &str = "AIRBAND_HELD";
 /// Set by a holder whose program was not started under the id the tower gave it: that id.
 pub(crate) const HELD_ID: &str = "AIRBAND_HELD_ID";
