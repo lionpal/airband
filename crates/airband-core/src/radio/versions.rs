@@ -89,8 +89,8 @@ impl InVersion for Message {
 
 impl InVersion for RosterEntry {
     fn in_version(self, version: u32) -> Self {
-        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops } = self;
-        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None } }
+        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops, gives_back } = self;
+        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, gives_back: if version >= 9 { gives_back } else { None } }
     }
 }
 
@@ -113,9 +113,9 @@ impl InVersion for Outcome {
 
 impl InVersion for Reply {
     fn in_version(self, version: u32) -> Self {
-        let Reply { say, came, listen, ask, elsewhere, question, undelivered, pending, settles, effect } = self;
-        // what came of it, as data, is new in 9
-        Reply { say, came, listen, ask, elsewhere, question, undelivered: undelivered.map(|u| Box::new(u.in_version(version))), pending, settles, effect: if version >= 9 { effect } else { None } }
+        let Reply { say, came, listen, ask, elsewhere, question, undelivered, pending, settles, effect, stale_answer } = self;
+        // what came of it, as data, and why an answer to "Who is that for?" sent nothing, are new in 9
+        Reply { say, came, listen, ask, elsewhere, question, undelivered: undelivered.map(|u| Box::new(u.in_version(version))), pending, settles, effect: if version >= 9 { effect } else { None }, stale_answer: if version >= 9 { stale_answer } else { None } }
     }
 }
 

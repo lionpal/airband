@@ -73,6 +73,45 @@
         ],
         "line": "{\"type\":\"user\",\"uuid\":{receipt},\"message\":{\"role\":\"user\",\"content\":{text}}}",
         "stop": "{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{\"subtype\":\"interrupt\"}}"
+      },
+      "in_terminal": {
+        "argv": [
+          "claude",
+          "--resume",
+          "{session}",
+          "{options}"
+        ],
+        "with_model": [
+          "--model",
+          "{model}"
+        ],
+        "with_effort": [
+          "--effort",
+          "{effort}"
+        ],
+        "with_mode": {
+          "default": [],
+          "acceptEdits": [
+            "--permission-mode",
+            "acceptEdits"
+          ],
+          "auto": [
+            "--permission-mode",
+            "auto"
+          ],
+          "bypassPermissions": [
+            "--permission-mode",
+            "bypassPermissions"
+          ],
+          "dontAsk": [
+            "--permission-mode",
+            "dontAsk"
+          ],
+          "plan": [
+            "--permission-mode",
+            "plan"
+          ]
+        }
       }
     },
     {

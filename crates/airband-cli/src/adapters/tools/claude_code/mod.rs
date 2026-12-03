@@ -263,6 +263,14 @@ fn mode(agent: &Agent) -> Option<String> {
     agent.meta.get(MODE).and_then(Value::as_str).map(str::to_string).or_else(|| transcript::mode_written(agent))
 }
 
+/// What a session runs with, as Claude Code's own records say: its model and effort from its transcript's
+/// latest answer, and its permission mode from its last hook or its transcript. Carried on with exactly these
+/// when it is taken over: `-p --resume` brings none of them back by itself.
+fn ran(agent: &Agent) -> crate::adapters::Ran {
+    let (model, effort) = transcript::engine_written(agent);
+    crate::adapters::Ran { model, effort, mode: mode(agent).map_or(crate::adapters::Said::Unsaid, crate::adapters::Said::Is) }
+}
+
 /// What one of Claude Code's hooks (`HOOKS`) reports.
 pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
     if headless() {
@@ -500,7 +508,8 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
-    record: Some(&crate::adapters::Record { touched, told, steps, turn, mode }),
+    record: Some(&crate::adapters::Record { touched, told, steps, turn }),
+    ran: Some(ran),
     accounts: Some(&ACCOUNTS),
     commands: Some(|agent, _listed| commands::commands(agent)),
     row: <Row as airband_core::catalog::Key>::NAMES,

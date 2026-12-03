@@ -31,6 +31,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use tokio::runtime::Handle;
 
+/// How long a pull has to be answered: longer than the relay holds one open ([`airband_core::HOLD`]), so one
+/// held to the end is never given up on.
+const PULL_WITHIN: Duration = Duration::from_secs(40);
+/// How long the relay has to take an answer.
+const REPLY_WITHIN: Duration = Duration::from_secs(15);
+
 /// Why a link's serving thread ended. One the relay keeps closed, or a pairing undone, is not started again
 /// while the same pairing is wanted: only a new pairing (a new secret, so a new channel) opens one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,8 +117,8 @@ impl Serve {
             router,
             handle,
             stop: Arc::new(AtomicBool::new(false)),
-            pulls: airband_io::http::Client::new(Duration::from_secs(40)),
-            replies: airband_io::http::Client::new(Duration::from_secs(15)),
+            pulls: airband_io::http::Client::new(PULL_WITHIN),
+            replies: airband_io::http::Client::new(REPLY_WITHIN),
             replies_failing: Arc::new(AtomicBool::new(false)),
             pulling: Arc::new(Mutex::new(Pulling::of_tower(tower))),
             turns,

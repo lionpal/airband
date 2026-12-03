@@ -247,10 +247,22 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         let everyone = inner.sessions.iter().map(|s| s.agent.id.clone()).collect::<Vec<_>>();
         // only words that answer "Who is that for?" by its id read what it holds; it is let go once settled
         let held = inner.call(radio).asked_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str));
-        (parsed, named, inner.roster(), (names, everyone), inner.unheard().count(), held)
+        // a question it answers that holds nothing now, and why
+        let stale = said.answers.as_ref().filter(|_| held.is_none()).and_then(|q| inner.call(radio).stale(q).map(|why| (q.clone(), why)));
+        (parsed, named, inner.roster(), (names, everyone), inner.unheard().count(), (held, stale))
     };
+    let (held, stale) = held;
     let (names, everyone) = names;
     let (mut rest, mut files) = (parsed.rest, files);
+    // An agent picked, and nothing else, in answer to a "Who is that for?" whose words are no longer held (an
+    // earlier answer took them, in the app or from a notification): nothing is sent, and he is told why. The
+    // same answer to words still held sends them.
+    if let Some((question, why)) = stale
+        && control.is_none() && rest.is_empty() && files.is_empty() && !named.is_empty()
+    {
+        log(format!("← radio: an answer to question {question} it no longer holds words for ({why:?}); nothing sent"));
+        return Err(Reply { stale_answer: Some(airband_core::radio::StaleAnswer { question, why }), ..say(Say::Stale(why).said()) });
+    }
     // "Who is that for?" was just asked. A tag and nothing else answers it; so do words of his that a model reads
     // as naming someone. Either way what goes out is what he said the first time. Any answer to it settles it,
     // except one no model could read: then what he said first is kept, and he is asked again.
@@ -273,7 +285,11 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 }
             }
         }
-        app.change().call(radio).resolve_asked(question);
+        let became = if settles.is_some() { airband_core::radio::Stale::Sent } else { airband_core::radio::Stale::LetGo };
+        let mut inner = app.change();
+        inner.call(radio).resolve_asked(question, became);
+        // a notification that asked him the same is taken down: there is nothing left to answer
+        crate::tower::push::who_for_settled(&mut inner, question);
     }
     // work out who it is for only when there is something to deliver
     let targets: Vec<Session> = if !named.is_empty() {
@@ -302,6 +318,8 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone() });
                 let names: Vec<String> = { let inner = app.read(); options.iter().map(|s| inner.called(s).said).collect() };
                 log(format!("← radio: {} characters → unsure; asking between {}", text.chars().count(), options.iter().map(|s| short_id(&s.agent.id)).collect::<Vec<_>>().join(", ")));
+                // he is asked on his phone as well, when he is not in front of the answer
+                crate::tower::push::who_for(app, radio, said.id.as_str(), &question, &rest, &options);
                 return Err(Reply { ask: options.iter().map(|s| s.agent.id.as_str().into()).collect(), question: Some(question.clone()), ..ask(Say::WhoFor(&names).said()) });
             }
         }
@@ -659,12 +677,12 @@ mod tests {
         call.ask(asked("q2"));
         // an answer to an older question reads nothing, and settling that older question lets nothing go
         assert_eq!(call.asked_for(Some("q1")), None);
-        call.resolve_asked(&QuestionId::new("q1"));
+        call.resolve_asked(&QuestionId::new("q1"), airband_core::radio::Stale::Sent);
         assert_eq!(call.asked_for(Some("q2")), Some(asked("q2")));
         // its own answer reads it without taking it; only settling it lets it go
         assert_eq!(call.asked_for(Some("q2")), Some(asked("q2")));
         assert!(call.asked_for(Some("q2")).is_some());
-        call.resolve_asked(&QuestionId::new("q2"));
+        call.resolve_asked(&QuestionId::new("q2"), airband_core::radio::Stale::Sent);
         assert_eq!(call.asked_for(Some("q2")), None);
         let idea = Idea { task: "add a cart".into(), ..Idea::default() };
         call.hold_unplaced(Unplaced { question: QuestionId::new("q3"), idea });

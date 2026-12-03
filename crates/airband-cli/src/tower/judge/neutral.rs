@@ -144,6 +144,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("tower/route/understand.rs", include_str!("../route/understand.rs")),
     ("tower/route/utterance.rs", include_str!("../route/utterance.rs")),
     ("tower/route/utterance/handing.rs", include_str!("../route/utterance/handing.rs")),
+    ("tower/deliver.rs", include_str!("../deliver.rs")),
+    ("tower/held/back.rs", include_str!("../held/back.rs")),
     ("adapters/leave.rs", include_str!("../../adapters/leave.rs")),
     ("adapters/hooks.rs", include_str!("../../adapters/hooks.rs")),
     ("airband-core/src/summary.rs", include_str!("../../../../airband-core/src/summary.rs")),
@@ -181,7 +183,7 @@ async fn every_prompt_as_sent_assumes_nobodys_gender() {
     sent.extend(crate::lock::held(&model.heard).iter().cloned());
     sent.push(Followup { before: "Before.".into(), choices: vec!["one".into()], said: "one", which: "which", names: "one", new_message: "asks", even: "", form: "{}", fields: "" }.question());
     // what an agent reads as its session starts, and the instructions shown in Settings
-    sent.extend([crate::adapters::FOR_PHONE.to_string(), airband_core::summary::USUAL.to_string(), BRIEF.to_string()]);
+    sent.extend([crate::tower::deliver::FROM_PHONE.to_string(), crate::adapters::FOR_PHONE.to_string(), airband_core::summary::USUAL.to_string(), BRIEF.to_string()]);
     let found: Vec<String> = sent.iter().flat_map(|s| gendered(s)).collect();
     assert!(found.is_empty(), "say \"the user\" or \"you\":\n{}", found.join("\n"));
 }

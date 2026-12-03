@@ -141,7 +141,9 @@ pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<
     let read = crate::words("accounts", args, &["--tool"], &["--json"])?;
     let (json, args) = (read.is_on("json"), &read.rest);
     let harness = which_tool(read.flag("tool"))?;
-    let here = super::TowerHere::here(cfg, Duration::from_secs(60));
+    /// How long the tower has to answer: a switch or an added login can take it a while.
+    const TOWER_WITHIN: Duration = Duration::from_secs(60);
+    let here = super::TowerHere::here(cfg, TOWER_WITHIN);
     let show = |a: &Accounts| print!("{}", shown(a, json));
     match args.first().map(String::as_str) {
         None => match by_tower(here.call::<wire::at::Accounts>(None, &wire::AccountsQuery { fresh: true }, None)) {

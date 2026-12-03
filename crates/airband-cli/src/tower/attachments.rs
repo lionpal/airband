@@ -15,7 +15,10 @@ use std::path::{Path, PathBuf};
 const MOST: u64 = 600 * 1024 * 1024;
 /// How many frames are pulled from a video, one a second from its start.
 const FRAMES: usize = 30;
-const KEEP_DAYS: u64 = 14;
+/// Attachments older than this are cleared when the tower starts.
+const ATTACHMENTS_KEPT_FOR: Duration = Duration::from_secs(14 * 86_400);
+/// The longest a kept file's name may be, in characters: its end, which has its kind.
+const NAME_LONGEST: usize = 80;
 
 fn root() -> PathBuf {
     config::dir().join("attachments")
@@ -28,7 +31,7 @@ fn safe(name: &str) -> String {
     let base = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let clean: String = base.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
     let clean = clean.trim_matches(['.', '-']).to_string();
-    if clean.is_empty() { "file".into() } else { clean.chars().rev().take(80).collect::<String>().chars().rev().collect() }
+    if clean.is_empty() { "file".into() } else { clean.chars().rev().take(NAME_LONGEST).collect::<String>().chars().rev().collect() }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -282,7 +285,7 @@ const MOST_AT_ONCE: usize = 8;
 
 /// Old attachments are cleared when the tower starts.
 pub(super) fn prune() {
-    airband_io::files::prune_older(&root(), Duration::from_secs(KEEP_DAYS * 86_400));
+    airband_io::files::prune_older(&root(), ATTACHMENTS_KEPT_FOR);
 }
 
 #[cfg(test)]

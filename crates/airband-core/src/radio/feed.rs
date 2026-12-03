@@ -101,6 +101,39 @@ pub struct Notice {
     /// older tower, and then it is not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<super::AgentState>,
+    /// The tower could not tell which agent words of his were for, and asks him ("Who is that for?"): the words,
+    /// held on his computer until he says, and the agents they could be for. Then `id` is the id they are held
+    /// under, and no agent's line is about it. Added within `airband.radio/9`: a phone that does not read it
+    /// shows `text`, which asks the same in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who_for: Option<WhoFor>,
+}
+
+/// "Who is that for?" put to him in a notification. He answers it as he would in the app: an utterance with
+/// `answers` set to `held`, `to` the one agent he picked, and no words. The tower sends the words it holds, once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhoFor {
+    /// The id his words are held under: the question the tower asked him back (`Reply::question`).
+    pub held: crate::ids::QuestionId,
+    /// His words, as he said them, cut to fit when they are long (`cut`). What goes to the agent he picks is the
+    /// whole of what the tower holds.
+    pub words: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+    /// The agents they could be for, in the order the tower ranks them: the likeliest first.
+    pub candidates: Vec<Candidate>,
+}
+
+/// An agent his words could be for, as his screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub agent: crate::ids::AgentId,
+    /// What it is called, as a screen shows it ("shop 2").
+    pub name: String,
+    /// Its two characters.
+    pub badge: String,
+    /// The computer that has it, by what that computer is called.
+    pub computer: String,
 }
 
 /// What a sealed notification does on the phone. There is one notification per line, kept by the phone's
@@ -354,6 +387,10 @@ pub struct RosterEntry {
     /// then it is not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops: Option<bool>,
+    /// Whether he can give it back to a terminal of his own (`POST giveback`): airband runs it, and its tool's
+    /// row says how it is carried on there with the settings it has. Not said by a tower from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gives_back: Option<bool>,
     /// How many times its tool has listed its commands and skills anew for its session: a radio that holds its
     /// list asks for it again when this changes (`GET commands`). Zero for a tool that lists them only when asked.
     #[serde(default, skip_serializing_if = "is_zero")]

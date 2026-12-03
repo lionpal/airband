@@ -175,8 +175,10 @@ unsafe impl Sync for OnlyMe {}
 fn instance(name: &[u16], only_me: &OnlyMe, first: bool) -> std::io::Result<HANDLE> {
     let attributes = only_me.attributes();
     let mode = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+    /// The size asked for each way's buffer, in bytes.
+    const BUFFER: u32 = 64 * 1024;
     // SAFETY: the name ends in a nul, and the attributes and the descriptor they point to outlive the call
-    let pipe = unsafe { CreateNamedPipeW(name.as_ptr(), mode, PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, &attributes) };
+    let pipe = unsafe { CreateNamedPipeW(name.as_ptr(), mode, PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, BUFFER, BUFFER, 0, &attributes) };
     if pipe == INVALID_HANDLE_VALUE { Err(std::io::Error::last_os_error()) } else { Ok(pipe) }
 }
 

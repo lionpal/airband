@@ -12,6 +12,8 @@ pub(super) enum Say<'a> {
     NotRunning,
     /// airband no longer runs the agent it was running itself.
     NoLongerHeld,
+    /// He carried on in a terminal of his own a session airband ran: his words go there from now.
+    BackInTerminal,
     /// He is asked who his words are for, among these.
     WhoFor(&'a [String]),
     /// There is no line he last heard to say again, or more of.
@@ -46,6 +48,8 @@ pub(super) enum Say<'a> {
     Answered { allow: bool },
     /// His answer to a question of an agent's, taken.
     SentToIt,
+    /// He answered a "Who is that for?" whose words are no longer held, for this reason: nothing was sent.
+    Stale(airband_core::radio::Stale),
 }
 
 /// What waits on his answer when no model could read it.
@@ -77,6 +81,7 @@ impl Say<'_> {
             Say::NobodyRunning => "No agents are running.".into(),
             Say::NotRunning => "That agent is no longer running.".into(),
             Say::NoLongerHeld => "airband is no longer running this agent.".into(),
+            Say::BackInTerminal => "Back in your terminal.".into(),
             Say::WhoFor(names) => airband_core::radio::rules::who_for(names),
             Say::NothingToRepeat => "Nothing to repeat yet.".into(),
             Say::Unread(waiting) => match waiting {
@@ -103,6 +108,11 @@ impl Say<'_> {
             Say::Leave { what, ended } => format!("Wants to {what}.{}", leave_ending(ended)),
             Say::Answered { allow } => airband_core::radio::rules::answered(allow).into(),
             Say::SentToIt => "Sent to it.".into(),
+            Say::Stale(why) => match why {
+                airband_core::radio::Stale::Sent => "That was sent already.".into(),
+                airband_core::radio::Stale::LetGo => "You answered that already.".into(),
+                airband_core::radio::Stale::NotHeld => "Those words are no longer here. Say them again.".into(),
+            },
         }
     }
 }

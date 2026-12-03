@@ -8,7 +8,7 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
     let files = &to.files;
     let many = if to.targets.len() > 1 { format!(" Sent to {} agents.", to.targets.len()) } else { String::new() };
     let rest = if wordless { WORDLESS } else { to.rest.as_str() };
-    let content = format!("From the phone.{many}\n\n{rest}{files}");
+    let content = format!("{}{many}\n\n{rest}{files}", deliver::FROM_PHONE);
     let answering = answering(app, re);
     let (mut sent, mut failed, mut queued, mut saying) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // who they are for is written down before they are handed to any: a tower that stops part way can then say

@@ -12,6 +12,8 @@ const LONG_SIDE: u32 = 1600;
 const TOO_LARGE: u64 = 40 * 1024 * 1024;
 /// How many pictures one message carries.
 pub(super) const PER_MESSAGE: usize = 4;
+/// The JPEG quality a copy is kept at.
+const QUALITY: u8 = 75;
 
 /// A picture an agent touched since it last spoke.
 #[derive(Clone, Serialize, Deserialize)]
@@ -64,7 +66,7 @@ fn keep_as(id: String, decode: impl FnOnce() -> Option<image::DynamicImage>) -> 
     let img = if img.width().max(img.height()) > LONG_SIDE { img.resize(LONG_SIDE, LONG_SIDE, image::imageops::FilterType::Triangle) } else { img };
     let rgb = img.to_rgb8();
     let mut bytes = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 75).encode_image(&rgb).ok()?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, QUALITY).encode_image(&rgb).ok()?;
     airband_io::files::write_atomic(&out, &bytes).ok()?;
     Some(Picture { id, width: rgb.width(), height: rgb.height(), bytes: bytes.len() as u32 })
 }

@@ -45,6 +45,16 @@ pub(super) const SESSION_DAYS: u64 = 30;
 /// wrong, each counts.
 const TRIES_PER_ADDRESS: u32 = 10;
 const TRIES_IN_ALL: u32 = 30;
+const TRIES_PER_ADDRESS_IN_SECS: u64 = 15 * 60;
+const TRIES_IN_ALL_IN_SECS: u64 = 3600;
+/// The shortest salt a password on record may have been hashed with, in bytes.
+const LEAST_SALT: usize = 16;
+/// The most records written to the store at any moment.
+const WRITING_AT_ONCE: usize = 2;
+/// The largest sign-in and the largest choice of whom to invite taken, in bytes: an email and a password, and a
+/// list of addresses.
+const SIGN_IN_MOST: usize = 1024;
+const CHOSEN_MOST: usize = 64 * 1024;
 /// The fewest PBKDF2 rounds a password on record may have been hashed with. The script uses 600,000.
 const LEAST_ROUNDS: u32 = 100_000;
 /// The most invites asked for at once.
@@ -117,13 +127,13 @@ pub(crate) struct Office {
     signin: Source,
     tries: Mutex<(Limiter<Caller>, Limiter<()>)>,
     invites: Invites,
-    /// At most two records are being written to the store at any moment.
+    /// At most [`WRITING_AT_ONCE`] records are being written to the store at any moment.
     writing: tokio::sync::Semaphore,
 }
 
 impl Office {
     pub(crate) fn new(store: Box<dyn AdminStore>, signin: Source, invites: Invites) -> Office {
-        Office { store, signin, tries: Mutex::new((Limiter::new(TRIES_PER_ADDRESS, 15 * 60), Limiter::new(TRIES_IN_ALL, 3600))), invites, writing: tokio::sync::Semaphore::new(2) }
+        Office { store, signin, tries: Mutex::new((Limiter::new(TRIES_PER_ADDRESS, TRIES_PER_ADDRESS_IN_SECS), Limiter::new(TRIES_IN_ALL, TRIES_IN_ALL_IN_SECS))), invites, writing: tokio::sync::Semaphore::new(WRITING_AT_ONCE) }
     }
     /// Set up as the environment says, with the store the relay keeps its records in and its AWS client, if it
     /// has one. Fails, with the reason, when a secret is named and cannot be read.
@@ -151,7 +161,7 @@ impl Office {
         let (Some(salt), Some(hash), Some(rounds)) = (airband_core::encode::unhex(&p.salt), airband_core::encode::unhex(&p.hash), NonZeroU32::new(p.iterations)) else {
             return Checked::Failed(SecretFault::NotRoundsSaltHash);
         };
-        if p.iterations < LEAST_ROUNDS || salt.len() < 16 || hash.len() != 32 {
+        if p.iterations < LEAST_ROUNDS || salt.len() < LEAST_SALT || hash.len() != 32 {
             return Checked::Failed(SecretFault::TooWeak);
         }
         let given = password.to_string();
@@ -274,7 +284,7 @@ async fn sign_in(State(office): State<Arc<Office>>, headers: HeaderMap, body: By
     if !is_json(&headers) {
         return said(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send JSON.");
     }
-    let Some(given) = (body.len() <= 1024).then(|| serde_json::from_slice::<Given>(&body).ok()).flatten() else {
+    let Some(given) = (body.len() <= SIGN_IN_MOST).then(|| serde_json::from_slice::<Given>(&body).ok()).flatten() else {
         return said(StatusCode::BAD_REQUEST, "Enter your email and password.");
     };
     if !office.try_allowed(&caller(&headers)) {
@@ -409,7 +419,7 @@ async fn invites(State(office): State<Arc<Office>>, headers: HeaderMap, body: By
     if !is_json(&headers) {
         return said(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send JSON.");
     }
-    let Some(chosen) = (body.len() <= 64 * 1024).then(|| serde_json::from_slice::<Chosen>(&body).ok()).flatten() else {
+    let Some(chosen) = (body.len() <= CHOSEN_MOST).then(|| serde_json::from_slice::<Chosen>(&body).ok()).flatten() else {
         return said(StatusCode::BAD_REQUEST, "Choose who to invite.");
     };
     if chosen.emails.is_empty() || chosen.emails.len() > MOST_AT_ONCE {

@@ -272,11 +272,11 @@ class AirbandSite extends Stack {
     const names = [ZONE_NAME, `www.${ZONE_NAME}`];
     const cert = new acm.Certificate(this, 'Cert', { domainName: names[0], subjectAlternativeNames: [names[1]], validation: acm.CertificateValidation.fromDns(zone) });
     const bucket = new s3.Bucket(this, 'Pages', { blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL, enforceSSL: true });
-    // What the page may do, said to the browser: run its own script and styles, load its one font, read files
-    // from its own site (the install commands, /install.json) and nothing else, and never be shown inside another
-    // site's frame.
+    // What the page may do, said to the browser: run its own script and styles, load its one font, show its own
+    // pictures, read files from its own site (the install commands, /install.json) and nothing else, and never be
+    // shown inside another site's frame.
     const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-      + "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+      + "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     const headers = new cloudfront.ResponseHeadersPolicy(this, 'Headers', {
       securityHeadersBehavior: {
         contentSecurityPolicy: { contentSecurityPolicy: csp, override: true },

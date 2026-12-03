@@ -1,6 +1,12 @@
 //! Call mode's queue: hand the radio one transmission at a time, what needs him first, and never what is routine.
 use super::*;
 
+/// How many lines waiting to be read out are given a short version at once.
+const SHORTENED_AT_ONCE: usize = 6;
+/// How long after he last heard an unanswered question it is put to him again, by how many times it has been
+/// offered: ten minutes, then half an hour, then every hour.
+const REMIND_AFTER: [Duration; 3] = [Duration::from_secs(600), Duration::from_secs(1800), Duration::from_secs(3600)];
+
 pub(super) async fn pump_loop(app: Arc<App>) {
     loop {
         app.kick.notified().await;
@@ -15,7 +21,7 @@ pub(super) async fn pump(app: &Arc<App>) {
             return;
         }
         // what waits to be read out and has no short version yet; one being made already is left to that
-        inner.unheard().filter(|e| e.short.is_none() && !inner.judging.contains(&e.id)).take(6).map(|e| e.id.clone()).collect()
+        inner.unheard().filter(|e| e.short.is_none() && !inner.judging.contains(&e.id)).take(SHORTENED_AT_ONCE).map(|e| e.id.clone()).collect()
     };
     // all of them, so a blocking question further back can jump the queue; what is not worth his ears leaves the
     // queue as it is judged, and stays in the chat, dimmed; a radio on a call hears it, and another that is
@@ -100,11 +106,7 @@ fn remind_after(times_offered: u32) -> Duration {
     if let Some(secs) = crate::adapters::stand_in("AIRBAND_REMIND_SECONDS").and_then(|s| s.parse().ok()) {
         return Duration::from_secs(secs);
     }
-    Duration::from_secs(match times_offered {
-        0 | 1 => 600,
-        2 => 1800,
-        _ => 3600,
-    })
+    REMIND_AFTER[(times_offered.saturating_sub(1) as usize).min(REMIND_AFTER.len() - 1)]
 }
 
 /// Nothing new to say on the call. If someone has been waiting on him long enough, say so again.

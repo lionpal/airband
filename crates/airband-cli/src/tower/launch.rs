@@ -210,6 +210,10 @@ pub(super) fn starter(app: &App, idea: &Idea, chosen: Option<&LauncherId>) -> Re
     Ok((picked.to_string(), launcher.clone()))
 }
 
+/// A launched session's name ends with the clock's seconds, cut to this many: five digits, enough to tell apart
+/// the sessions of one place.
+const STAMP_WRAPS: u64 = 100_000;
+
 /// Start a new agent in `place`. `Ok` once it has started, with what to tell him; `Err` with why nothing started.
 #[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 pub(super) async fn launch(app: &Arc<App>, place: &Place, idea: &Idea) -> Result<Reply, Reply> {
@@ -293,7 +297,7 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
             }
         };
     }
-    let stamp = now_ms() / 1000 % 100_000;
+    let stamp = now_ms() / 1000 % STAMP_WRAPS;
     let session = format!("airband-{}-{stamp}", project.replace(' ', "-"));
     // one pass: a task with "{project}" in it stays as he said it
     let fill = |a: &String| airband_core::template::filled(a, &[("cwd", &cwd), ("task", task), ("project", project), ("session", &session)]);

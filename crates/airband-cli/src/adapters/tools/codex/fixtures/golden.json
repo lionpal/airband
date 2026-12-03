@@ -15,7 +15,8 @@
               "session": "t1"
             },
             "meta": {
-              "model": "gpt-6-luna"
+              "model": "gpt-6-luna",
+              "transcript": "<tmp>/rollout.jsonl"
             }
           },
           "event": {
@@ -41,7 +42,8 @@
               "session": "t1"
             },
             "meta": {
-              "model": "gpt-6-luna"
+              "model": "gpt-6-luna",
+              "transcript": "<tmp>/rollout.jsonl"
             }
           },
           "event": {
@@ -67,7 +69,8 @@
               "session": "t1"
             },
             "meta": {
-              "model": "gpt-6-luna"
+              "model": "gpt-6-luna",
+              "transcript": "<tmp>/rollout.jsonl"
             }
           },
           "event": {
@@ -146,7 +149,8 @@
               "session": "t1"
             },
             "meta": {
-              "model": "gpt-6-luna"
+              "model": "gpt-6-luna",
+              "transcript": "<tmp>/rollout.jsonl"
             }
           },
           "event": {
@@ -174,7 +178,8 @@
               "session": "t1"
             },
             "meta": {
-              "model": "gpt-6-luna"
+              "model": "gpt-6-luna",
+              "transcript": "<tmp>/rollout.jsonl"
             }
           },
           "event": {
@@ -202,7 +207,8 @@
               "session": "t1"
             },
             "meta": {
-              "model": "gpt-6-luna"
+              "model": "gpt-6-luna",
+              "transcript": "<tmp>/rollout.jsonl"
             }
           },
           "event": {
@@ -230,7 +236,8 @@
               "session": "t1"
             },
             "meta": {
-              "model": "gpt-6-luna"
+              "model": "gpt-6-luna",
+              "transcript": "<tmp>/rollout.jsonl"
             }
           },
           "event": {
@@ -270,7 +277,8 @@
             "session": "t1"
           },
           "meta": {
-            "model": "gpt-6-luna"
+            "model": "gpt-6-luna",
+            "transcript": "<tmp>/rollout.jsonl"
           }
         },
         "what": "run `npm run deploy`",
@@ -296,7 +304,8 @@
             "session": "t1"
           },
           "meta": {
-            "model": "gpt-6-luna"
+            "model": "gpt-6-luna",
+            "transcript": "<tmp>/rollout.jsonl"
           }
         },
         "what": "run `bash -lc ls`",
@@ -322,7 +331,8 @@
             "session": "t1"
           },
           "meta": {
-            "model": "gpt-6-luna"
+            "model": "gpt-6-luna",
+            "transcript": "<tmp>/rollout.jsonl"
           }
         },
         "what": "run `ls -la`",
@@ -348,7 +358,8 @@
             "session": "t1"
           },
           "meta": {
-            "model": "gpt-6-luna"
+            "model": "gpt-6-luna",
+            "transcript": "<tmp>/rollout.jsonl"
           }
         },
         "what": "add the refund route",
@@ -374,7 +385,8 @@
             "session": "t1"
           },
           "meta": {
-            "model": "gpt-6-luna"
+            "model": "gpt-6-luna",
+            "transcript": "<tmp>/rollout.jsonl"
           }
         },
         "what": "change files",
@@ -400,7 +412,8 @@
             "session": "t1"
           },
           "meta": {
-            "model": "gpt-6-luna"
+            "model": "gpt-6-luna",
+            "transcript": "<tmp>/rollout.jsonl"
           }
         },
         "what": "its own words",
@@ -426,7 +439,8 @@
             "session": "t1"
           },
           "meta": {
-            "model": "gpt-6-luna"
+            "model": "gpt-6-luna",
+            "transcript": "<tmp>/rollout.jsonl"
           }
         },
         "what": "web_search {\"query\":\"x\"}",
@@ -457,7 +471,8 @@
             "session": "t1"
           },
           "meta": {
-            "model": "gpt-6-luna"
+            "model": "gpt-6-luna",
+            "transcript": "<tmp>/rollout.jsonl"
           }
         },
         "what": "AskUserQuestion {\"questions\":[{\"question\":\"Which?\",\"options\":[{\"label\":\"a\"}]}]}",
@@ -485,7 +500,8 @@
               "session": "t1"
             },
             "meta": {
-              "model": "gpt-6-luna"
+              "model": "gpt-6-luna",
+              "transcript": "<tmp>/rollout.jsonl"
             }
           },
           "event": {
@@ -598,14 +614,14 @@
       "model": "gpt-6-luna",
       "effort": null
     },
+    "touched": [],
+    "steps": [],
+    "told": 0,
     "bare": {
       "doing": null,
       "model": null,
       "effort": null
-    },
-    "touched": [],
-    "steps": [],
-    "told": 0
+    }
   },
   "worked": [
     {

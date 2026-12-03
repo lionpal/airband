@@ -4,6 +4,10 @@ use super::*;
 use edges::deliver::Deliverer;
 pub(super) use edges::deliver::Took;
 
+/// What stands in front of words that reach an agent from outside its own tool, so it knows they came from the
+/// phone: no name and nothing about who holds the phone. Said in one place for every way words get there.
+pub(super) const FROM_PHONE: &str = "From the phone.";
+
 /// A new id for one delivery, in the form a tool's own records keep ids in.
 pub(super) fn receipt() -> String {
     airband_core::encode::uuid_v4()

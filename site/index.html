@@ -71,6 +71,9 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .direct button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .direct p { margin: 6px 0 0; font-size: 14px; line-height: 1.4; color: var(--quiet); }
 .store { display: inline-flex; align-items: center; height: 54px; padding: 0 24px; border: 1px solid #2A2C2D; border-radius: 16px; background: var(--field); color: var(--ink); font: 600 17px var(--sans); text-decoration: none; white-space: nowrap; }
+.setup { margin-top: -8px; color: var(--ink); font-size: 17px; font-weight: 600; text-decoration: none; }
+.setup:hover { text-decoration: underline; }
+.setup:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .store:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .foot { margin-top: 64px; font-size: 13px; line-height: 1.6; color: var(--dim); }
 
@@ -345,6 +348,11 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .cpheard { flex: 1; text-align: right; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 500 3cqw var(--sans); color: var(--soft); }
 
 /* how little it takes: two bars on one scale */
+/* what listens and what speaks: the app's two Settings pages, side by side in the phone's outline */
+.shots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(14px, 2.4vw, 28px); margin: 0; justify-self: center; width: min(100%, 600px); }
+.shots figure { margin: 0; min-width: 0; container-type: inline-size; }
+.shots .frame { padding: 2.6cqw; border-radius: 15cqw; border: 1px solid #2A2C2D; background: #000; box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7); }
+.shots img { display: block; width: 100%; height: auto; border-radius: 12.6cqw; }
 .mem { display: flex; flex-direction: column; gap: 24px; }
 .mem .lab { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; font-size: 16px; line-height: 1.35; color: var(--soft); }
 .mem .lab b { font: 600 22px var(--sans); color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -353,17 +361,32 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .mem .us .mbar { background: var(--signal); }
 .mem.go .mbar { width: var(--w); }
 
-/* who can read it: what is on his phone, beside all that the relay ever sees of it */
-.sec { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
-.pane { min-width: 0; height: 330px; overflow: hidden; display: flex; flex-direction: column; padding: 20px 20px 0; border-radius: 22px; border: 1px solid #1B1D1E; background: #0D0E0F; }
-.pane h3 { margin: 0 0 18px; font-size: 13px; font-weight: 600; color: var(--quiet); }
-.mem .pass { margin: 0 0 4px; min-height: 1.4em; font-size: 15px; line-height: 1.4; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity 0.25s; }
-.mem .pass b { font-weight: 600; color: var(--soft); }
-.mem.flow .mbar { width: var(--w, 0%); transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.mem .mbar.none { width: 0; min-width: 0; }
 .mem .us .track { border-left: 2px solid var(--signal); }
-.pane.ours { background: var(--term); }
-.pane.ours .hex { margin-top: 6px; height: 1.75em; overflow: hidden; white-space: nowrap; font-family: var(--mono); font-size: 11.5px; line-height: 1.75; color: var(--signal); opacity: 0.8; word-spacing: 0.25em; overflow-wrap: anywhere; }
+
+/* the two ways to pair, side by side: what crosses between the phone, his computer and our relay in each */
+.modes { display: block; }
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; margin-top: 36px; }
+.way { min-width: 0; margin: 0; padding: 24px 24px 22px; border-radius: 22px; border: 1px solid #1F2223; background: #0E0F10; }
+.way h3 { margin: 0; font-size: 22px; letter-spacing: -0.02em; color: var(--ink); }
+.way .tag { margin: 4px 0 0; font-size: 14px; color: var(--quiet); }
+.way svg { display: block; width: 100%; max-width: 340px; height: auto; margin: 22px auto 18px; overflow: visible; }
+.way svg text { font-family: var(--sans); }
+.way .box { fill: var(--card); stroke: var(--ink); stroke-width: 1.5; }
+.way .box.relay { stroke: #2E3233; }
+.way .box.none { fill: none; stroke: #2E3233; stroke-dasharray: 5 5; }
+.way .name { font-size: 15px; font-weight: 600; fill: var(--ink); text-anchor: middle; }
+.way .what { font-size: 12px; fill: var(--quiet); text-anchor: middle; }
+.way .say { font-size: 12.5px; fill: var(--soft); }
+.way .say.go { fill: var(--signal); font-weight: 600; }
+.way .line { fill: none; stroke: var(--signal); stroke-width: 1.5; stroke-dasharray: 5 6; stroke-linecap: round; stroke-linejoin: round; }
+.way .line.straight { stroke-width: 3; stroke-dasharray: none; }
+.way ul { margin: 0; padding: 0; list-style: none; }
+.way li { margin: 0 0 10px; font-size: 16px; line-height: 1.45; color: var(--soft); }
+.way li b { color: var(--ink); font-weight: 600; }
+.way .use { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
+.way .use:hover { text-decoration: underline; }
+.way .use:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
+@media (max-width: 760px) { .duo { grid-template-columns: minmax(0, 1fr); } .way { padding: 20px 18px 18px; } }
 
 /* what one working agent is doing right now: a small bubble over its badge at the foot of the chat, typed fast,
    one agent at a time */
@@ -411,9 +434,8 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
   .more .morewords { order: 1; }
   .get { height: auto; min-height: 54px; padding: 8px 8px 8px 16px; }
   .get code { white-space: normal; overflow-wrap: anywhere; font-size: 13px; line-height: 1.4; }
-  .more .car, .more .mem { order: 2; }
-  .more .sec { order: 2; grid-template-columns: minmax(0, 1fr); }
-  .pane { height: auto; padding-bottom: 20px; }
+  .more .car, .more .mem, .more .shots { order: 2; }
+  .more.modes { display: block; }
   .car { aspect-ratio: 4 / 3.3; border-radius: 22px; }
   .cp { left: 3%; top: 36%; width: 94%; bottom: 4%; }
 }
@@ -441,7 +463,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
   <div class="lead">
     <div class="words">
       <h1 aria-label="Voice-first squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Voice-first<br>squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
-      <p class="sub">Your coding agents reach you on your phone when they need you. You answer by voice.</p>
+      <p class="sub">Your coding agents reach you on your phone the moment they need you. Just answer out loud.</p>
     </div>
     <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span></p>
     <div class="get">
@@ -458,12 +480,13 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
     <ul class="works" aria-label="Works with">
       <li>Claude Code</li><li>Codex</li><li>OpenCode</li><li>Antigravity CLI</li>
     </ul>
+    <a class="setup" href="/setup">Step-by-step setup →</a>
   </div>
   <ul class="points">
-    <li><b>Your agent is waiting on you.</b><span>It asked a question at 4pm. You answer at 4:01.</span></li>
-    <li><b>It wrote you a wall of text.</b><span>airband shows you the one question in it.</span></li>
-    <li><b>Say your answer out loud.</b><span>It goes to the agent it's for.</span></li>
-    <li><b>Keep using your agents as you do.</b><span>airband runs next to them.</span></li>
+    <li><b>Never keep an agent waiting.</b><span>Its question reaches your phone the moment it asks.</span></li>
+    <li><b>Skip the wall of text.</b><span>airband shows you the one thing it needs from you.</span></li>
+    <li><b>Just say your answer.</b><span>It goes to the right agent.</span></li>
+    <li><b>Works with the agents you already use.</b><span>Nothing changes in how you run them.</span></li>
   </ul>
   </div>
   <div class="stage" id="stage" role="img" aria-label="Five terminals, each with a Claude working on a project, around a phone, and one empty place. He starts a new Claude in the empty place by saying what he wants. When one of them needs a decision, its long message arrives on the phone as one sentence with the answers as buttons. A tap or a spoken reply goes back to the terminal that asked, and it carries on.">
@@ -494,15 +517,57 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
   </div>
   </div>
 
+  <section class="more modes">
+    <div class="morewords">
+      <h2>Private by design.</h2>
+      <p class="sub2">Keep everything on your own devices, or connect through our relay with end&#8209;to&#8209;end encryption, notifications included.</p>
+    </div>
+    <div class="duo">
+      <figure class="way">
+        <h3>With the relay</h3>
+        <p class="tag">Works anywhere, with notifications.</p>
+        <svg viewBox="-2 -2 334 256" role="img" aria-label="With the relay. Your phone reaches your computer directly on your home network or over Tailscale, and otherwise through our relay. Both ways are end-to-end encrypted, and the relay can't read what it carries."><defs><marker id="m-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker><marker id="s-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker></defs>
+          <rect class="box" x="0" y="0" width="130" height="56" rx="14"/><text class="name" x="65" y="25">Your phone</text><text class="what" x="65" y="43">the app</text>
+          <rect class="box" x="0" y="196" width="130" height="56" rx="14"/><text class="name" x="65" y="221">Your computer</text><text class="what" x="65" y="239">your agents</text>
+          <path class="line straight" d="M65 64 V188" marker-start="url(#s-r)" marker-end="url(#s-r)"/>
+          <text class="say go" x="77" y="112">direct first</text><text class="say" x="77" y="130">home network</text><text class="say" x="77" y="148">or Tailscale</text><text class="say" x="77" y="166">encrypted</text>
+          <rect class="box relay" x="200" y="98" width="130" height="56" rx="12"/><text class="name" x="265" y="122">Our relay</text><text class="what" x="265" y="141">can't read it</text>
+          <path class="line" d="M138 28 H265 V90" marker-start="url(#m-r)" marker-end="url(#m-r)"/>
+          <path class="line" d="M265 162 V224 H138" marker-start="url(#m-r)" marker-end="url(#m-r)"/>
+          <text class="say" x="273" y="66">encrypted</text><text class="say" x="273" y="196">encrypted</text>
+        </svg>
+        <ul>
+          <li>Your phone talks to your computer directly at home or over Tailscale, and through our relay anywhere else.</li>
+          <li>Notifications come through Apple, end-to-end encrypted too.</li>
+        </ul>
+      </figure>
+      <figure class="way">
+        <h3>Without the relay</h3>
+        <p class="tag">Nothing goes through our servers.</p>
+        <svg viewBox="-2 -2 334 256" role="img" aria-label="Without the relay. Your phone reaches your computer only directly, on your home network or over Tailscale. Nothing goes through our servers."><defs><marker id="m-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker><marker id="s-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker></defs>
+          <rect class="box" x="0" y="0" width="130" height="56" rx="14"/><text class="name" x="65" y="25">Your phone</text><text class="what" x="65" y="43">the app</text>
+          <rect class="box" x="0" y="196" width="130" height="56" rx="14"/><text class="name" x="65" y="221">Your computer</text><text class="what" x="65" y="239">your agents</text>
+          <path class="line straight" d="M65 64 V188" marker-start="url(#s-d)" marker-end="url(#s-d)"/>
+          <text class="say go" x="77" y="112">direct only</text><text class="say" x="77" y="130">home network</text><text class="say" x="77" y="148">or Tailscale</text><text class="say" x="77" y="166">encrypted</text>
+          <rect class="box none" x="200" y="98" width="130" height="56" rx="12"/><text class="what" x="265" y="131">no relay</text>
+        </svg>
+        <ul>
+          <li>Your phone talks to your computer only directly, at home or over Tailscale.</li>
+          <li>No notifications, since those need the relay.</li>
+        </ul>
+        <button type="button" class="use" id="usedirect">Pair this way ↑</button>
+      </figure>
+    </div>
+  </section>
+
   <section class="more perf">
     <div class="morewords">
-      <h2>Nothing has to leave your devices.</h2>
-      <p class="sub2">Run every model on your own phone and computer. On the same network, or paired without our relay, nothing goes to us at all. Away from it, messages pass through the relay end&#8209;to&#8209;end encrypted, and we can't read them.</p>
+      <h2>Pick what listens and what speaks.</h2>
+      <p class="sub2">Use the best local models for listening and speaking, so everything stays on your phone. Or use the best speech providers, like ElevenLabs, OpenAI, Gemini and Azure, with your own key.</p>
     </div>
-    <div class="mem flow" id="sec" role="img" aria-label="Two meters, for a phone and a computer on the same network. Between your phone and your computer: growing as messages pass. Sent to our servers: zero bytes.">
-      <p class="pass" id="secpass"></p>
-      <div><div class="lab"><span>Between your phone and your computer, on the same network</span><b id="secnear">0 KB</b></div><div class="track"><div class="mbar" id="secbar"></div></div></div>
-      <div class="us"><div class="lab"><span>Sent to our servers</span><b>0 bytes</b></div><div class="track"><div class="mbar none"></div></div></div>
+    <div class="shots">
+      <figure><div class="frame"><img src="/shots/listening.webp" width="600" height="1304" loading="lazy" alt="The Listening page in airband's settings: Fermion Phonon 2.5, which runs on the phone, then ElevenLabs Scribe, Google Gemini, Microsoft Azure and OpenAI, each with its price per hour."></div></figure>
+      <figure><div class="frame"><img src="/shots/voice.webp" width="600" height="1304" loading="lazy" alt="The Voice page in airband's settings: Gradium Phonon, which runs on the phone, with four voices to choose from, then ElevenLabs Flash, Google Gemini and Microsoft Azure."></div></figure>
     </div>
   </section>
 
@@ -598,14 +663,14 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
     </div>
     <div class="morewords">
       <h2>Run your agents from the car.</h2>
-      <p class="sub2">They ask out loud. You answer out loud.</p>
+      <p class="sub2">Hands-free management of all your agents while driving. They'll speak up if they need anything from you.</p>
     </div>
   </section>
 
   <section class="more perf">
     <div class="morewords">
-      <h2>It runs in 15 MB.</h2>
-      <p class="sub2">One small Rust program on your computer for all your coding agents.</p>
+      <h2>Tiny and fast.</h2>
+      <p class="sub2">One 15 MB program on your computer handles all your coding agents.</p>
     </div>
     <div class="mem" id="mem" role="img" aria-label="Memory in use, two bars on one scale. airband: 15 megabytes. The Claude desktop app with Remote Control on: 1,670 megabytes.">
       <div class="us"><div class="lab"><span>airband</span><b>15 MB</b></div><div class="track"><div class="mbar" style="--w:0.9%"></div></div></div>
@@ -613,7 +678,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
     </div>
   </section>
 
-  <p class="foot">airband is not affiliated with Anthropic, OpenAI, OpenCode or Google. Claude is a trademark of Anthropic; Codex is a trademark of OpenAI. <a href="/help">Help</a> · <a href="/architecture">How it works</a> · <a href="/privacy">Privacy</a></p>
+  <p class="foot">airband is not affiliated with Anthropic, OpenAI, OpenCode or Google. Claude is a trademark of Anthropic; Codex is a trademark of OpenAI. <a href="/help">Help</a> · <a href="/architecture">How it works</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
 </div>
 
 <script>
@@ -633,12 +698,19 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
     .then((r) => { if (!r.ok) throw new Error(`/install.json: ${r.status}`); return r.json(); })
     .then((c) => { commands = c; show(); })
     .catch((e) => console.error("The install commands did not load, so the page shows the Mac and Linux one.", e));
-  document.getElementById("direct").addEventListener("click", (e) => {
-    relay = !relay;
-    e.target.textContent = relay ? "Pair without the relay" : "Use the relay";
-    e.target.setAttribute("aria-expanded", String(!relay));
+  const direct = document.getElementById("direct");
+  const choose = (on) => {
+    relay = on;
+    direct.textContent = relay ? "Pair without the relay" : "Use the relay";
+    direct.setAttribute("aria-expanded", String(!relay));
     document.getElementById("directnote").hidden = relay;
     show();
+  };
+  direct.addEventListener("click", () => choose(!relay));
+  // further down, under "Without the relay": the same choice, made here and shown with the command it gives
+  document.getElementById("usedirect").addEventListener("click", () => {
+    choose(false);
+    document.getElementById("cmd").closest(".get").scrollIntoView({ behavior: "smooth", block: "center" });
   });
   document.getElementById("copy").addEventListener("click", (e) => {
     navigator.clipboard?.writeText(document.getElementById("cmd").textContent).then(() => {
@@ -1187,31 +1259,6 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
   if (!("IntersectionObserver" in window)) { mem.classList.add("go"); return; }
   new IntersectionObserver((seen, o) => { if (seen[0].isIntersecting) { mem.classList.add("go"); o.disconnect(); } }, { threshold: 0.4 }).observe(mem);
 
-  // Messages pass between his phone and his computer, and one meter counts them. The other is what reaches us
-  // when the models run on his own devices and the two are paired straight: nothing.
-  (function () {
-    const sec = document.getElementById("sec"), line = document.getElementById("secpass"), near = document.getElementById("secnear"), bar = document.getElementById("secbar");
-    const talk = [
-      ["refunds", "Refunds for 14 customers are ready. Send them?"], ["You", "Send them"],
-      ["schedule", "Payout email: Mondays or Fridays?"], ["You", "Fridays, right after payouts go out"],
-      ["part page", "Part page B is built. Ship it?"], ["You", "Ship it"],
-    ];
-    const show = (i, bytes) => {
-      line.innerHTML = "<b>" + talk[i][0] + "</b> " + talk[i][1];
-      near.textContent = (bytes / 1024).toFixed(1) + " KB";
-      bar.style.setProperty("--w", Math.min(100, bytes / 160) + "%");
-    };
-    show(0, 2400);
-    if (still) return;
-    let shown = false, i = 0, bytes = 2400;
-    new IntersectionObserver((seen) => { shown = seen[0].isIntersecting; }, { threshold: 0.3 }).observe(sec);
-    setInterval(() => {
-      if (!shown) return;
-      i = (i + 1) % talk.length;
-      bytes = bytes > 15000 ? 1200 : bytes + 700 + talk[i][1].length * 30;
-      show(i, bytes);
-    }, 1900);
-  })();
   const $ = (id) => document.getElementById(id);
   const cp = car.querySelector(".cp"), banner = $("cpbanner"), said = $("carsaid"), saidp = $("carsaidp"), song = $("cpsong"), road = car.querySelector("svg.dash");
   road.pauseAnimations();

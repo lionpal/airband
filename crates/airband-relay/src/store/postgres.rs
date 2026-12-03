@@ -9,6 +9,10 @@ fn in_time_sql(at: usize) -> String {
     format!("held_at > now() - make_interval(secs => ${at})")
 }
 const HELD_FOR: f64 = HELD_FOR_SECS as f64;
+/// Postgres's own port, used when `DB_PORT` does not say.
+const PG_PORT: u16 = 5432;
+/// How long the database has to take a connection.
+const CONNECT_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Clone)]
 pub(crate) struct Pg {
@@ -43,7 +47,7 @@ impl Pg {
         Ok(Pg {
             host,
             port: match var("DB_PORT") {
-                None => 5432,
+                None => PG_PORT,
                 Some(p) => p.parse().map_err(|_| format!("DB_PORT \"{p}\" is not a port number"))?,
             },
             user: var("DB_USER").ok_or("DB_HOST is set but DB_USER is not")?,
@@ -54,7 +58,7 @@ impl Pg {
     }
     async fn connect(&self, database: &str) -> Result<Client, StoreError> {
         let mut cfg = Config::new();
-        cfg.host(&self.host).port(self.port).user(&self.user).password(&self.pass).dbname(database).connect_timeout(std::time::Duration::from_secs(15));
+        cfg.host(&self.host).port(self.port).user(&self.user).password(&self.pass).dbname(database).connect_timeout(CONNECT_WITHIN);
         let why = |e: tokio_postgres::Error| format!("cannot connect to database {database} on {}: {e}", self.host);
         match &self.tls {
             Some(tls) => {
