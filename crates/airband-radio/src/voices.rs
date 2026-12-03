@@ -54,12 +54,23 @@ pub(crate) struct Reach {
 /// The rates a voice's sound can be played at.
 const RATES: std::ops::RangeInclusive<u32> = 8000..=48000;
 
+/// Said when a voice service's row does not say the rate of its sound.
+const UNSAID_RATE: &str = "That voice service's row does not say the rate of its sound.";
+
 /// The rate a voice's sound is played at, from what the row or his setting says (`given`): Err in words for
 /// him when nothing says it, or it is not a rate a voice can be played at. The one rule, for every voice.
 pub(crate) fn rate_of(given: Option<u64>) -> Result<u32, String> {
     match given {
-        None => Err("That voice service's row does not say the rate of its sound.".into()),
+        None => Err(UNSAID_RATE.into()),
         Some(r) => u32::try_from(r).ok().filter(|r| RATES.contains(r)).ok_or_else(|| format!("{r} is not a rate a voice can be played at. It is a number like 24000.")),
+    }
+}
+/// The rate a setting or a model's row writes as text: `unsaid` when it writes none, and a rate written as
+/// anything but a number is told as written.
+pub(crate) fn rate_written(given: &str, unsaid: impl FnOnce() -> String) -> Result<u32, String> {
+    match given.trim() {
+        "" => Err(unsaid()),
+        r => r.parse::<u64>().map_err(|_| format!("\"{r}\" is not a rate a voice can be played at. It is a number like 24000.")).and_then(|r| rate_of(Some(r))),
     }
 }
 /// The rate a row gives: a rate written as anything but a number (`"24000"`) is told as written, not as one
@@ -187,6 +198,15 @@ mod tests {
         let why = super::synth(&with).unwrap().speak("Shop two.", &mut |_| {}, &mut |_, _| {}, &|| false).unwrap_err();
         println!("  with a broken key: {why}");
         assert!(why.starts_with(&provider.name));
+    }
+
+    #[test]
+    fn a_rate_written_as_text_is_read_by_the_one_rule() {
+        let unsaid = || "unsaid".to_string();
+        assert_eq!(rate_written(" 24000 ", unsaid), Ok(24000));
+        assert_eq!(rate_written("", unsaid), Err("unsaid".into()));
+        assert_eq!(rate_written("fast", unsaid), Err("\"fast\" is not a rate a voice can be played at. It is a number like 24000.".into()));
+        assert_eq!(rate_written("5", unsaid), rate_of(Some(5)));
     }
 
     #[test]

@@ -150,7 +150,7 @@ impl Mouth {
         match self.using() {
             Some(Own::Service(with)) => self.synth(&with).map(|s| s.rate()),
             // the same rule as a service's: a rate a voice can be played at, or why not
-            Some(Own::Model { held, .. }) => held.m.told(crate::models::field::RATE).parse::<u64>().map_err(|_| format!("{} does not say what rate it speaks at.", held.m.name)).and_then(|r| crate::voices::rate_of(Some(r))),
+            Some(Own::Model { held, .. }) => crate::voices::rate_written(&held.m.told(crate::models::field::RATE), || format!("{} does not say what rate it speaks at.", held.m.name)),
             other => Err(silent(other)),
         }
     }

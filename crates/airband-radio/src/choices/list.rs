@@ -78,6 +78,35 @@ pub(super) fn service_id(provider: &str, offer: &str) -> String {
     format!("{provider}/{offer}")
 }
 
+/// A model on the phone as a choice, `line` under its name: free, with no key, nothing sent anywhere, and
+/// none of its voices, nothing it is getting ready, nothing he can do to it and nothing read again while he
+/// talks until the list says so.
+fn of_model(m: &Model, line: String, chosen: bool, state: ChoiceState) -> Choice {
+    Choice {
+        id: m.kind.clone(),
+        place: ChoicePlace::Phone,
+        provider: m.kind.clone(),
+        offer: String::new(),
+        title: m.name.clone(),
+        line,
+        sends: None,
+        free: true,
+        more: false,
+        chosen,
+        state,
+        key: false,
+        has_key: false,
+        key_name: String::new(),
+        keys_at: String::new(),
+        asks: Vec::new(),
+        voices: Vec::new(),
+        voice: String::new(),
+        readying: None,
+        action: None,
+        live: false,
+    }
+}
+
 /// The one list for a job.
 pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> {
     let working = |id: &str| facts.work.as_ref().filter(|w| w.0 == id).map(|w| ChoiceState::Working { label: w.1.clone(), fraction: w.2 });
@@ -161,22 +190,6 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
         });
         let action = action(&state).filter(|_| chosen);
         out.push(Choice {
-            id: m.kind.clone(),
-            place: ChoicePlace::Phone,
-            provider: m.kind.clone(),
-            offer: String::new(),
-            title: m.name.clone(),
-            line: model_line(m, fetched, (facts.prepared)(m)),
-            sends: None,
-            free: true,
-            more: false,
-            chosen,
-            state,
-            key: false,
-            has_key: false,
-            key_name: String::new(),
-            keys_at: String::new(),
-            asks: Vec::new(),
             voices: m.voices.iter().map(|(name, about)| VoiceChoice { name: name.clone(), label: name.clone(), about: about.clone(), preview: format!("{}/previews/{name}.m4a", m.base) }).collect(),
             // with none named, the voice the row names as its usual one
             voice: m.voice(pick.as_ref().filter(|_| chosen).map(|p| p.voice.as_str()).unwrap_or_default()).to_string(),
@@ -184,34 +197,13 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
             action,
             // what it has heard so far is read again while he talks
             live: job == ChoiceJob::Ears,
+            ..of_model(m, model_line(m, fetched, (facts.prepared)(m)), chosen, state)
         });
     }
     // the model this job starts with, when this device cannot run it: shown, with why, so he knows to pick
     // something else; never chosen, and nothing is chosen for him in its place
     if let Some((m, why)) = &facts.cannot {
-        out.push(Choice {
-            id: m.kind.clone(),
-            place: ChoicePlace::Phone,
-            provider: m.kind.clone(),
-            offer: String::new(),
-            title: m.name.clone(),
-            line: why.said().into(),
-            sends: None,
-            free: true,
-            more: false,
-            chosen: false,
-            state: ChoiceState::CannotRun { why: why.said().into() },
-            key: false,
-            has_key: false,
-            key_name: String::new(),
-            keys_at: String::new(),
-            asks: Vec::new(),
-            voices: Vec::new(),
-            voice: String::new(),
-            readying: None,
-            action: None,
-            live: false,
-        });
+        out.push(of_model(m, why.said().into(), false, ChoiceState::CannotRun { why: why.said().into() }));
     }
     for s in crate::services::services(job.job()) {
         let chosen = pick.as_ref().is_some_and(|p| p.place == ChoicePlace::Service && p.id == s.kind && p.offer == s.offer);

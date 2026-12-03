@@ -181,7 +181,8 @@ pub struct ChatPicture {
     pub height: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+/// An agent as a computer's feed tells it, for the desk's own use: the app is shown each as a [`crate::DeskMember`].
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatAgent {
     /// Stable while the agent runs.
     pub id: String,
@@ -234,7 +235,8 @@ pub struct QuickMessage {
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+/// What a computer's feed holds, for the radio and the desk: never handed to the app as it is.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatFeed {
     pub messages: Vec<ChatMessage>,
     pub agents: Vec<ChatAgent>,
