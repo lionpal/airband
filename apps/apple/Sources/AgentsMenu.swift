@@ -28,6 +28,16 @@ struct AgentsMenu: View {
         [agent.effort, agent.terminal ? "terminal" : ""].filter { !$0.isEmpty }
     }
 
+    /// An agent's task list. Development only: `-airband.devTasks YES` gives the first agent a list, for a screenshot.
+    private func tasks(of agent: DeskMember) -> [AgentTask] {
+        if Dev.flag("devTasks") && agent.id == model.view.rooms.first?.members.first?.id {
+            return [AgentTask(title: "Read the importer", status: .done), AgentTask(title: "Skip rows with no date", status: .done),
+                    AgentTask(title: "List the skipped rows at the end", status: .done), AgentTask(title: "Run the tests", status: .active),
+                    AgentTask(title: "Open a pull request", status: .todo)]
+        }
+        return agent.tasks
+    }
+
     /// An agent dropped on a team, or on one of its agents, joins that team.
     private func drop(_ ids: [String], on room: String) -> Bool {
         guard let agent = ids.first.flatMap({ model.member($0)?.agent }) else { return false }
@@ -54,12 +64,20 @@ struct AgentsMenu: View {
                     .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
                     .padding(.top, 4)
                     ForEach(room.members, id: \.id) { agent in
-                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: agent.station.isEmpty ? 27 : 50, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.doing) {
+                        let list = tasks(of: agent)
+                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station.isEmpty ? 27 : 50) + (list.isEmpty ? 0 : 34), colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.doing) {
                             let was = model.only == agent.id
                             model.look(agent: was ? nil : agent.id)
                         }
-                        // which tool it is, and which computer it is on when there are several
-                        .overlay(alignment: .trailing) { AgentMarks(agent: agent).padding(.trailing, 12).allowsHitTesting(false) }
+                        // how far along its task list is, when it keeps one (tap for the list); which tool it is, and
+                        // which computer it is on when there are several
+                        .overlay(alignment: .trailing) {
+                            HStack(spacing: 2) {
+                                TasksButton(tasks: list)
+                                AgentMarks(agent: agent).allowsHitTesting(false)
+                            }
+                            .padding(.trailing, 12)
+                        }
                         // hold and drag it onto another team; or hold, and pick the team from the list
                         .draggable(agent.id) {
                             HStack(spacing: 8) {

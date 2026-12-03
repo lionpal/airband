@@ -37,7 +37,7 @@ pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
         seq: feed.seq,
         messages: feed.messages.into_iter().map(chat).collect(),
         agents: feed.roster.into_iter().map(|r| {
-            let mut agent = ChatAgent { id: r.id, callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true }, commands: r.commands };
+            let mut agent = ChatAgent { id: r.id, callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true }, commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect() };
             agent.call(r.callsign);
             agent
         }).collect(),
@@ -206,6 +206,8 @@ pub struct ChatAgent {
     pub take_over: bool,
     /// How many times its tool has listed its commands anew: its list is asked for again when this changes.
     pub commands: u64,
+    /// Its task list, in order, when its tool keeps one; empty when there is none.
+    pub tasks: Vec<crate::AgentTask>,
 }
 
 /// Something he says all the time, as a button: `label` is what the button says, `text` what is sent.
@@ -233,4 +235,20 @@ pub struct ChatFeed {
     pub reads: String,
     /// Why what reads there could not, the last time it was asked, in words for him. Empty while it works.
     pub reads_failed: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent's task list comes to the desk as its tool keeps it, and a computer that sends none (an older one,
+    /// or an agent whose tool keeps no list) gives an empty one.
+    #[test]
+    fn an_agents_task_list_is_read_from_the_roster_and_none_is_an_empty_list() {
+        let entry = |tasks: &str| format!(r#"{{"id":"a1","callsign":{{"project":"shop","number":"2","named":false}},"team":"shop","harness":"claude-code","waiting":false,"state":"working","reach":{{"kind":"reaches"}}{tasks}}}"#);
+        let feed = |roster: String| -> Feed { serde_json::from_str(&format!(r#"{{"schema":"airband.radio/8","messages":[],"roster":[{roster}],"seq":1}}"#)).unwrap() };
+        let with = chat_feed(feed(entry(r#","tasks":[{"id":"1","title":"write a","status":"done"},{"id":"2","title":"write b","status":"active"},{"id":"3","title":"write c","status":"todo"}]"#)));
+        assert_eq!(with.agents[0].tasks, [AgentTask { title: "write a".into(), status: TaskStatus::Done }, AgentTask { title: "write b".into(), status: TaskStatus::Active }, AgentTask { title: "write c".into(), status: TaskStatus::Todo }]);
+        assert!(chat_feed(feed(entry(""))).agents[0].tasks.is_empty());
+    }
 }

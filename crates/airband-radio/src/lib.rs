@@ -298,6 +298,32 @@ impl NotDelivered {
     }
 }
 
+/// Where one task on an agent's list stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TaskStatus {
+    Todo,
+    /// It is being done now.
+    Active,
+    Done,
+}
+impl From<airband_core::agent::TaskStatus> for TaskStatus {
+    fn from(s: airband_core::agent::TaskStatus) -> Self {
+        use airband_core::agent::TaskStatus as S;
+        match s {
+            S::Todo => TaskStatus::Todo,
+            S::Active => TaskStatus::Active,
+            S::Done => TaskStatus::Done,
+        }
+    }
+}
+
+/// One task on an agent's list, as its tool keeps it: what it is called and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AgentTask {
+    pub title: String,
+    pub status: TaskStatus,
+}
+
 /// What an agent is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AgentState {

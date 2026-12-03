@@ -60,11 +60,15 @@ pub(super) struct Session {
     /// How many times its tool has listed them anew: told in the roster, so a radio holding the list asks again.
     #[serde(default)]
     pub(super) tool_commands_rev: u64,
+    /// Its task list as its tool last told it, for a tool that keeps one: shown on his phone as how far along it
+    /// is. Kept, since the tool tells only what changes.
+    #[serde(default)]
+    pub(super) tasks: Vec<airband_core::agent::Task>,
 }
 impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
-        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: 0 }
+        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: 0, tasks: Vec::new() }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

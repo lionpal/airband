@@ -114,3 +114,76 @@ struct HomeMark: View {
         .background(Palette.ground)
     }
 }
+
+/// How far along an agent's task list is: a small ring, filled by the share of its tasks that are done.
+struct TasksDonut: View {
+    let tasks: [AgentTask]
+    var side: CGFloat = 16
+
+    /// The share done, from nothing to all of it.
+    static func share(_ tasks: [AgentTask]) -> Double {
+        tasks.isEmpty ? 0 : Double(tasks.filter { $0.status == .done }.count) / Double(tasks.count)
+    }
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Palette.dim.opacity(0.6), lineWidth: 2.5)
+            Circle().trim(from: 0, to: Self.share(tasks)).stroke(Palette.signal, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
+        }
+        .frame(width: side, height: side)
+    }
+}
+
+/// An agent's task list, opened from its ring: each task with whether it is done, being done, or still to do.
+struct TaskList: View {
+    let tasks: [AgentTask]
+
+    static func spoken(_ status: TaskStatus) -> String {
+        switch status {
+        case .done: "done"
+        case .active: "in progress"
+        case .todo: "to do"
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(tasks.enumerated()), id: \.offset) { _, task in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        switch task.status {
+                        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.signal)
+                        case .active: Image(systemName: "circle.lefthalf.filled").foregroundStyle(Palette.ink)
+                        case .todo: Image(systemName: "circle").foregroundStyle(Palette.dim)
+                        }
+                        Text(task.title).foregroundStyle(task.status == .done ? Palette.quiet : Palette.ink).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.system(size: 15))
+                    .accessibilityElement(children: .combine).accessibilityLabel("\(task.title), \(Self.spoken(task.status))")
+                }
+            }
+            .padding(18)
+        }
+        .frame(idealWidth: 300, maxHeight: 420)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// An agent's ring, as a button that opens its list. Nothing when it keeps no list.
+struct TasksButton: View {
+    let tasks: [AgentTask]
+    // development only: `-airband.devTaskList YES` opens the list at once, for a screenshot
+    @State private var open = Dev.flag("devTaskList")
+
+    var body: some View {
+        if !tasks.isEmpty {
+            Button { open = true } label: {
+                // a tap target the height of the row, the ring small inside it
+                TasksDonut(tasks: tasks).frame(width: 32, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(tasks.filter { $0.status == .done }.count) of \(tasks.count) tasks done")
+            .popover(isPresented: $open) { TaskList(tasks: tasks).presentationCompactAdaptation(.popover).darkPage() }
+        }
+    }
+}

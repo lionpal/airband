@@ -1007,7 +1007,7 @@
                 "timeout": 5
               }
             ],
-            "matcher": "Agent|Task|SendUserFile|Artifact"
+            "matcher": "TodoWrite|TaskCreate|TaskUpdate|TaskList|Agent|Task|SendUserFile|Artifact"
           }
         ],
         "PreToolUse": [

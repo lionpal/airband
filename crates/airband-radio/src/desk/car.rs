@@ -426,7 +426,7 @@ mod tests {
     use super::*;
 
     fn member(id: &str, state: AgentState, question: &str) -> DeskMember {
-        DeskMember { id: id.into(), callsign: id.into(), state, subagents: 0, doing: None, badge: id[..2].to_uppercase(), model: String::new(), effort: String::new(), number: String::new(), station: String::new(), held: true, terminal: false, ends: false, can_stop: false, move_to: Vec::new(), unread: 0, question: String::new(), question_id: question.into(), harness: "h".into(), tool_name: String::new(), take_over: false }
+        DeskMember { tasks: Vec::new(), id: id.into(), callsign: id.into(), state, subagents: 0, doing: None, badge: id[..2].to_uppercase(), model: String::new(), effort: String::new(), number: String::new(), station: String::new(), held: true, terminal: false, ends: false, can_stop: false, move_to: Vec::new(), unread: 0, question: String::new(), question_id: question.into(), harness: "h".into(), tool_name: String::new(), take_over: false }
     }
     fn room(id: &str, members: Vec<DeskMember>) -> DeskRoom {
         let state = members.iter().map(|m| m.state).min_by_key(|s| CarState::of(*s)).unwrap_or(AgentState::Idle);

@@ -275,11 +275,92 @@ pub enum Event {
     /// lists them for a session (one held through the Agent Client Protocol), when it opens and again when the
     /// list changes. Each list replaces the one before.
     Commands { list: Vec<crate::commands::Listed> },
+    /// Its task list changed, for a tool that keeps one (`TaskChange`). For showing how far along it is; nothing
+    /// is decided from it.
+    Tasks { change: TaskChange },
     /// It has taken in what the tower gave it under `receipt` (`airband_core::agent::Deliver::Held`): the
     /// messages that delivery carried are marked read. For a tool whose own record does not name the receipt.
     Took { receipt: String },
     /// It is gone.
     Signoff,
+}
+
+/// Where one task on an agent's list stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Todo,
+    Active,
+    Done,
+}
+
+/// One task on an agent's list: its tool's id for it, what it is called, and where it stands.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub status: TaskStatus,
+}
+
+impl std::fmt::Debug for Task {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Task").field("id", &self.id).field("title", &crate::redact::Withheld(&self.title)).field("status", &self.status).finish()
+    }
+}
+
+/// How an agent's task list changed, as its tool says: the whole list, or one task added, changed or taken off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TaskChange {
+    /// The whole list, in order: it replaces what was known.
+    All { tasks: Vec<Task> },
+    /// One added at the end.
+    Added { task: Task },
+    /// One changed: what is given is new, what is not stays.
+    Changed {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<TaskStatus>,
+    },
+    /// One taken off the list.
+    Removed { id: String },
+}
+
+impl TaskChange {
+    /// Which kind of change it is, for a log.
+    fn op(&self) -> &'static str {
+        match self {
+            TaskChange::All { .. } => "all",
+            TaskChange::Added { .. } => "added",
+            TaskChange::Changed { .. } => "changed",
+            TaskChange::Removed { .. } => "removed",
+        }
+    }
+
+    /// The list after this change. A change to a task the list does not have changes nothing: the list as known
+    /// stands until the tool says the whole of it again. One added with an id the list has already replaces it.
+    pub fn apply(self, list: &mut Vec<Task>) {
+        match self {
+            TaskChange::All { tasks } => *list = tasks,
+            TaskChange::Added { task } => match list.iter_mut().find(|t| t.id == task.id) {
+                Some(was) => *was = task,
+                None => list.push(task),
+            },
+            TaskChange::Changed { id, title, status } => {
+                if let Some(t) = list.iter_mut().find(|t| t.id == id) {
+                    if let Some(title) = title {
+                        t.title = title;
+                    }
+                    if let Some(status) = status {
+                        t.status = status;
+                    }
+                }
+            }
+            TaskChange::Removed { id } => list.retain(|t| t.id != id),
+        }
+    }
 }
 
 /// What it wrote and what it needs him for are words from his session: their debug form says how long they
@@ -290,6 +371,8 @@ impl std::fmt::Debug for Event {
         match self {
             Event::Said { text, kind, turn } => f.debug_struct("Said").field("text", &Withheld(text)).field("kind", kind).field("turn", turn).finish(),
             Event::Notice { text, leave } => f.debug_struct("Notice").field("text", &Withheld(text)).field("leave", leave).finish(),
+            // the tasks' titles are the agent's words about his work: how many, never what
+            Event::Tasks { change } => f.debug_struct("Tasks").field("op", &change.op()).finish(),
             other => f.write_str(&serde_json::to_string(other).unwrap_or_default()),
         }
     }
@@ -298,6 +381,27 @@ impl std::fmt::Debug for Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_list_is_kept_by_each_change_and_a_change_to_a_task_it_does_not_have_changes_nothing() {
+        let task = |id: &str, title: &str, status| Task { id: id.into(), title: title.into(), status };
+        let mut list = Vec::new();
+        TaskChange::Added { task: task("1", "write a", TaskStatus::Todo) }.apply(&mut list);
+        TaskChange::Added { task: task("2", "write b", TaskStatus::Todo) }.apply(&mut list);
+        TaskChange::Changed { id: "1".into(), title: None, status: Some(TaskStatus::Done) }.apply(&mut list);
+        TaskChange::Changed { id: "2".into(), title: Some("write bee".into()), status: Some(TaskStatus::Active) }.apply(&mut list);
+        TaskChange::Changed { id: "9".into(), title: Some("not there".into()), status: Some(TaskStatus::Done) }.apply(&mut list);
+        assert_eq!(list, [task("1", "write a", TaskStatus::Done), task("2", "write bee", TaskStatus::Active)]);
+        TaskChange::Removed { id: "1".into() }.apply(&mut list);
+        assert_eq!(list, [task("2", "write bee", TaskStatus::Active)]);
+        TaskChange::All { tasks: vec![task("3", "c", TaskStatus::Todo)] }.apply(&mut list);
+        assert_eq!(list, [task("3", "c", TaskStatus::Todo)]);
+        // as it goes on the wire, and what is logged of it says no title
+        let event = Event::Tasks { change: TaskChange::Changed { id: "3".into(), title: None, status: Some(TaskStatus::Done) } };
+        assert_eq!(serde_json::to_string(&event).unwrap(), r#"{"type":"tasks","change":{"op":"changed","id":"3","status":"done"}}"#);
+        let logged = format!("{:?}", Event::Tasks { change: TaskChange::All { tasks: vec![task("4", "rename the payroll export", TaskStatus::Todo)] } });
+        assert!(!logged.contains("payroll"), "{logged}");
+    }
 
     #[test]
     fn round_trips_and_refuses_a_kind_it_does_not_have() {

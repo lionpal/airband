@@ -77,6 +77,9 @@ pub struct DeskMember {
     pub tool_name: String,
     /// Its computer can take it over: his words cannot reach it as it runs now, and would then.
     pub take_over: bool,
+    /// Its task list, in order, when its tool keeps one: how far along it is. Empty when there is none, and
+    /// then nothing of it is shown.
+    pub tasks: Vec<AgentTask>,
 }
 /// What he is looking at: one team, one agent in it, or (both empty) everyone. The desk keeps it valid: a team
 /// that has gone is let go of once the computers can say so.

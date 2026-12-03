@@ -43,6 +43,7 @@ pairing link carries, opens `/v1/radio/` only.
 | `picture` | A picture file on the tower's machine (`path`: PNG, JPEG, GIF or WebP). The tower copies it only with `shown: true`, which means the agent sent it to him, and attaches the copy to the next `said`. A picture file named in the text of a `said` is attached too, when it is in the agent's `cwd` or a temporary folder. |
 | `made` | Its tool made something that lives at a web address (`address`, and optionally `title` and `kind`, the id of a row in `catalog/links/`): a pull request, a published page. Shown as a card with the next thing the agent says. |
 | `subagent` | It started a subagent (`done: false`) or one finished (`done: true`); `what` says what it is for. Only counted. |
+| `tasks` | Its task list changed, for a tool that keeps one (`change`): `{ op: "all", tasks }` the whole list, `{ op: "added", task }`, `{ op: "changed", id, title?, status? }` or `{ op: "removed", id }`. A task is `{ id, title, status }`, `status` being `todo`, `active` or `done`. Shown as how far along it is; nothing is decided from it. |
 | `activity` | What it is doing right now, in a few words (`text`). Shown small while it works, never kept, never read aloud. |
 | `model` | The model it runs on and how hard it is set to think (`name`, `effort`), as a person would say them: "Opus 4.7", "high". |
 | `took` | It has taken in what the tower gave it under `receipt` (a `held` delivery): the messages that delivery carried are marked read. For a tool whose own record does not name the receipt. |
@@ -238,10 +239,10 @@ read, own_session, queued, seen, cancelled, held_there, permission, pictures, ag
   permission request is open while its harness waits.
 
 A roster entry is `{ id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model,
-effort, reach, commands? }`. `reach` is `{ "kind": "reaches" }`, or `{ "kind": "no_way_in", "take_over": bool }` for an agent
+effort, reach, commands?, tasks? }`. `reach` is `{ "kind": "reaches" }`, or `{ "kind": "no_way_in", "take_over": bool }` for an agent
 the tower has nowhere to send messages to, with whether this computer can take it over (`POST takeover`). `state` is `working`, `asking`, `stalled` or `idle`. `doing` is what a working agent is doing right
 now, asked of its adapter every two seconds while a radio is reading the feed. `held` marks an agent the tower
-runs; `terminal` one he started in a terminal; `ends` one the tower can end. `commands` counts the times its tool has listed its commands anew (left out while it is 0): a radio holding its list (`GET commands`) asks again when it changes.
+runs; `terminal` one he started in a terminal; `ends` one the tower can end. `commands` counts the times its tool has listed its commands anew (left out while it is 0): a radio holding its list (`GET commands`) asks again when it changes. `tasks` is its task list in order (`{ id, title, status }`), left out when it keeps none; a radio that does not know it leaves it.
 
 ### The reading queue
 

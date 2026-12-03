@@ -271,11 +271,100 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
         Some(Hook::PostToolUse) if role(hook).as_deref() == Some("files") => files_sent(hook).into_iter().map(|path| Event::Picture { path, shown: true }).collect(),
         // it published a page: the tool's own answer says where it is and what it is called
         Some(Hook::PostToolUse) if role(hook).as_deref() == Some("artifact") => made_artifact(hook).into_iter().collect(),
+        // its task list changed
+        Some(Hook::PostToolUse) => tasks(hook).map(|change| Event::Tasks { change }).into_iter().collect(),
         _ => Vec::new(),
     });
     // what its turn made that Claude Code wrote down itself comes first, so it goes with what the turn said
     let made = if matches!(kind, Some(Hook::Stop | Hook::SessionStart)) { pull_requests(hook) } else { Vec::new() };
     crate::adapters::hooks::from_agent(agent_of(hook), made.into_iter().chain(events).collect())
+}
+
+/// Where a task stands, in Claude Code's own words for it.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ItsStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Deleted,
+}
+
+impl ItsStatus {
+    /// As airband has it; nothing for one taken off the list.
+    fn status(self) -> Option<airband_core::agent::TaskStatus> {
+        use airband_core::agent::TaskStatus;
+        match self {
+            ItsStatus::Pending => Some(TaskStatus::Todo),
+            ItsStatus::InProgress => Some(TaskStatus::Active),
+            ItsStatus::Completed => Some(TaskStatus::Done),
+            ItsStatus::Deleted => None,
+        }
+    }
+}
+
+/// How its task list changed, from one of its task tools that has just run (their parts are in its row):
+/// one task made (the tool's answer gives its id), one changed or deleted (only when the answer says it was),
+/// the whole list as it was listed, or the whole of the older to-do list it writes at once. Nothing for any
+/// other tool, or a call whose input or answer is not of the tool's shape.
+fn tasks(hook: &Value) -> Option<airband_core::agent::TaskChange> {
+    use airband_core::agent::{Task, TaskChange};
+    #[derive(Deserialize)]
+    struct Made {
+        task: Listed,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        id: String,
+        subject: String,
+        #[serde(default)]
+        status: Option<ItsStatus>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Change {
+        task_id: String,
+        #[serde(default)]
+        subject: Option<String>,
+        #[serde(default)]
+        status: Option<ItsStatus>,
+    }
+    #[derive(Deserialize)]
+    struct Done {
+        success: bool,
+    }
+    #[derive(Deserialize)]
+    struct List {
+        tasks: Vec<Listed>,
+    }
+    #[derive(Deserialize)]
+    struct Todos {
+        todos: Vec<Todo>,
+    }
+    #[derive(Deserialize)]
+    struct Todo {
+        content: String,
+        status: ItsStatus,
+    }
+    let as_task = |t: Listed| Some(Task { id: t.id, title: t.subject, status: t.status.unwrap_or(ItsStatus::Pending).status()? });
+    let (input, answer) = (&hook["tool_input"], &hook["tool_response"]);
+    let change = match role(hook)?.as_str() {
+        "task-new" => TaskChange::Added { task: as_task(Made::deserialize(answer).ok()?.task)? },
+        "task-change" => {
+            Done::deserialize(answer).ok().filter(|d| d.success)?;
+            let change = Change::deserialize(input).ok()?;
+            match change.status {
+                Some(ItsStatus::Deleted) => TaskChange::Removed { id: change.task_id },
+                status => TaskChange::Changed { id: change.task_id, title: change.subject, status: status.and_then(ItsStatus::status) },
+            }
+        }
+        "task-list" => TaskChange::All { tasks: List::deserialize(answer).ok()?.tasks.into_iter().filter_map(as_task).collect() },
+        // the older to-do list is written whole each time, with no ids: each is known by where it is
+        "todo-list" => TaskChange::All { tasks: Todos::deserialize(input).ok()?.todos.into_iter().enumerate().filter_map(|(at, t)| Some(Task { id: (at + 1).to_string(), title: t.content, status: t.status.status()? })).collect() },
+        _ => return None,
+    };
+    // a change that changes neither its title nor where it stands (its owner, what it waits on) is none of his
+    (!matches!(change, TaskChange::Changed { title: None, status: None, .. })).then_some(change)
 }
 
 /// The page the Artifact tool just published, from the tool's own answer. The tool says which of its actions
@@ -311,9 +400,9 @@ fn claude_home() -> std::path::PathBuf {
 }
 
 /// The Claude Code tools worth hearing about once they have run, by its row: the one that hands him a file,
-/// the one that publishes a page, and the one that runs a subagent.
+/// the one that publishes a page, the one that runs a subagent, and the ones that keep its task list.
 fn after_tools() -> String {
-    crate::adapters::words::with_role(HARNESS, &["files", "artifact", "subagent"]).join("|")
+    crate::adapters::words::with_role(HARNESS, &["files", "artifact", "subagent", "task-new", "task-change", "task-list", "todo-list"]).join("|")
 }
 /// The ones worth hearing about as they start: a subagent.
 fn before_tools() -> String {
@@ -392,6 +481,35 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Its task tools' PostToolUse hooks, as Claude Code 2.1 sends them (inputs and answers as it gave them):
+    /// what each says of the list.
+    #[test]
+    fn its_task_tools_tell_the_list_as_it_changes_and_a_call_that_did_not_take_tells_nothing() {
+        use airband_core::agent::{Task, TaskChange, TaskStatus};
+        crate::adapters::test_env::clear();
+        let ran = |tool: &str, input: Value, answer: Value| events(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": input, "tool_response": answer, "tool_use_id": "toolu_1" }));
+        let change = |got: Vec<AgentEvent>| match got.as_slice() {
+            [one] => match &one.event { Event::Tasks { change } => Some(change.clone()), _ => None },
+            _ => None,
+        };
+        let task = |id: &str, title: &str, status| Task { id: id.into(), title: title.into(), status };
+        assert_eq!(change(ran("TaskCreate", json!({ "subject": "write a", "description": "write a" }), json!({ "task": { "id": "1", "subject": "write a", "description": "write a" } }))), Some(TaskChange::Added { task: task("1", "write a", TaskStatus::Todo) }));
+        assert_eq!(change(ran("TaskUpdate", json!({ "taskId": "1", "status": "completed" }), json!({ "success": true, "taskId": "1", "updatedFields": ["status"], "statusChange": { "from": "pending", "to": "completed" } }))), Some(TaskChange::Changed { id: "1".into(), title: None, status: Some(TaskStatus::Done) }));
+        assert_eq!(change(ran("TaskUpdate", json!({ "taskId": "2", "status": "in_progress" }), json!({ "success": true, "taskId": "2" }))), Some(TaskChange::Changed { id: "2".into(), title: None, status: Some(TaskStatus::Active) }));
+        assert_eq!(change(ran("TaskUpdate", json!({ "taskId": "2", "subject": "write bee" }), json!({ "success": true, "taskId": "2", "updatedFields": ["subject"] }))), Some(TaskChange::Changed { id: "2".into(), title: Some("write bee".into()), status: None }));
+        assert_eq!(change(ran("TaskUpdate", json!({ "taskId": "1", "status": "deleted" }), json!({ "success": true, "taskId": "1", "updatedFields": ["deleted"] }))), Some(TaskChange::Removed { id: "1".into() }));
+        assert_eq!(change(ran("TaskList", json!({}), json!({ "tasks": [{ "id": "2", "subject": "write bee", "status": "pending", "blockedBy": [] }] }))), Some(TaskChange::All { tasks: vec![task("2", "write bee", TaskStatus::Todo)] }));
+        assert_eq!(change(ran("TodoWrite", json!({ "todos": [{ "content": "a", "status": "completed", "activeForm": "Doing a" }, { "content": "b", "status": "in_progress", "activeForm": "Doing b" }] }), json!({}))), Some(TaskChange::All { tasks: vec![task("1", "a", TaskStatus::Done), task("2", "b", TaskStatus::Active)] }));
+        // one that did not take, one that changed only who owns it, and one of a shape it does not have: nothing
+        assert!(ran("TaskUpdate", json!({ "taskId": "1", "status": "completed" }), json!({ "success": false, "error": "no such task" })).is_empty());
+        assert!(ran("TaskUpdate", json!({ "taskId": "1", "owner": "helper" }), json!({ "success": true, "taskId": "1" })).is_empty());
+        assert!(ran("TaskCreate", json!({ "subject": "a" }), json!({ "task": { "subject": "a" } })).is_empty());
+        assert!(ran("TaskUpdate", json!({ "taskId": "1", "status": "someday" }), json!({ "success": true })).is_empty());
+        // its hooks ask for them once they have run
+        let after = after_tools();
+        assert!(["TaskCreate", "TaskUpdate", "TaskList", "TodoWrite"].iter().all(|t| after.split('|').any(|a| a == *t)), "{after}");
+    }
 
     #[test]
     fn a_remote_control_name_is_counted_in_characters_not_bytes() {

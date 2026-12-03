@@ -356,6 +356,10 @@ pub struct RosterEntry {
     /// list asks for it again when this changes (`GET commands`). Zero for a tool that lists them only when asked.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub commands: u64,
+    /// Its task list, in order, when its tool keeps one: a radio shows how far along it is. Empty when there is
+    /// none. A radio that does not know this field leaves it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<crate::agent::Task>,
 }
 
 fn is_zero(n: &u64) -> bool {
