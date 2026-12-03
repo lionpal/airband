@@ -19,6 +19,7 @@ pub enum Method {
 /// are filled with what he set, or the row's usual. What the answer means is said by its status alone, in the
 /// lists here. Nothing the service writes in its answer is read.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Check {
     /// How it is asked. A row naming a method this build does not know does not read.
     pub method: Method,

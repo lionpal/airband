@@ -111,3 +111,24 @@ fn text_of(path: &str) -> Result<String, String> {
 fn bytes_of(path: &str) -> Result<Vec<u8>, String> {
     airband_io::files::read_bytes(std::path::Path::new(path)).map_err(|e| e.to_string())?.ok_or_else(|| format!("{path} is not there"))
 }
+
+#[cfg(test)]
+mod tests {
+    use airband_core::catalog::{PhoneModel, built};
+    use airband_core::providers::Offer;
+
+    /// A build passes over a field of a row it does not know: a later copy may add fields, and a build of
+    /// before reads its rows all the same. airband-core's own tests refuse such a field, so one written wrong
+    /// in airband's rows is caught there (`a_field_written_wrong_in_a_row_leaves_the_row_out_here`).
+    #[test]
+    fn a_row_with_fields_added_since_is_read_by_a_build_of_before() {
+        let mut offer = serde_json::to_value(&*built().providers[0].offers[0]).unwrap();
+        offer["added_later"] = "something new".into();
+        offer["by"]["added_later"] = 1.into();
+        let read: Offer = serde_json::from_value(offer).unwrap();
+        assert_eq!(read, *built().providers[0].offers[0]);
+        let mut model = serde_json::to_value(&*built().models[0]).unwrap();
+        model["added_later"] = true.into();
+        assert_eq!(serde_json::from_value::<PhoneModel>(model).unwrap(), *built().models[0]);
+    }
+}

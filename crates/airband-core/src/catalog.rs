@@ -142,6 +142,7 @@ pub(crate) fn scalar_text(said: Option<&Value>) -> String {
 
 /// A model that runs on the phone itself.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct PhoneModel {
     pub kind: String,
     /// Its maker and its name.
@@ -193,6 +194,7 @@ impl PhoneModel {
 
 /// A program the tower fetches once and runs beside itself, for a provider whose model runs on his computer.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Server {
     pub id: String,
     /// Which build of it, as its maker names it.
@@ -212,6 +214,7 @@ pub struct Server {
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Archive {
     pub os: String,
     pub arch: String,
@@ -305,6 +308,23 @@ mod tests {
                 assert!(o.asks.iter().all(|a| a.reach == matches!(a.field.as_str(), "url" | "region")), "{}: a setting that says where it is reached is not marked", p.id);
             }
         }
+    }
+
+    /// A field written wrong in one of airband's own rows is caught by this crate's tests: here every row type
+    /// refuses a field it does not have, so the row is left out and said, and the test above fails. A build
+    /// itself passes over such a field, so one reading a later copy with fields added since keeps its rows
+    /// (airband-cli's `catalog` tests).
+    #[test]
+    fn a_field_written_wrong_in_a_row_leaves_the_row_out_here() {
+        let tool = built().tools[0].id.clone();
+        let provider = built().providers[0].id.clone();
+        let (_, said) = offered(&|d| {
+            d["tools"].as_array_mut().unwrap().iter_mut().find(|t| t["id"] == *tool).unwrap()["firts"] = "a misspelt field".into();
+            row(d, &provider)["offers"][0]["by"]["auth"] = serde_json::json!({ "header": "authorization", "scheme": "Bearer" });
+        })
+        .unwrap();
+        assert!(said.left_out.iter().any(|l| l.starts_with(&format!("{tool}:"))), "{:?}", said.left_out);
+        assert!(said.left_out.iter().any(|l| l.starts_with(&format!("{provider}:"))), "{:?}", said.left_out);
     }
 
     #[test]

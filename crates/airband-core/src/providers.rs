@@ -46,6 +46,7 @@ pub enum Job {
 /// `voices.rs` and `ears.rs`). Nothing here lists them: a program that meets a name it has no code for
 /// leaves that offer out.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct By {
     pub interface: String,
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -85,6 +86,7 @@ pub struct Untold;
 
 /// How a key is presented to a service: `{ "header": "authorization", "prefix": "Bearer " }`.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Auth {
     pub header: String,
     #[serde(default)]
@@ -115,6 +117,7 @@ impl Interface {
 
 /// Something a job has to be told beyond the key: the setting's name, the question, and the usual answer.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Ask {
     pub field: String,
     pub question: String,
@@ -127,6 +130,7 @@ pub struct Ask {
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Offer {
     /// Its name among its provider's offers, and what a setting names beside the provider (`Use::offer`). A
     /// provider can do one job more than one way (two voice models, say): each is an offer of its own, and
@@ -172,6 +176,7 @@ pub struct Offer {
 
 /// One of the voices a voice service speaks in.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Voice {
     /// What the service calls it: the value of the setting `voice`.
     pub id: String,
@@ -248,7 +253,7 @@ mod tests {
         }
         assert!(fill("https://{region.example", &set(&[])).is_err());
         // the key check asks only an address that passes
-        let check = |url: &str| serde_json::from_value::<Check>(serde_json::json!({ "method": "GET", "url": url, "auth": { "header": "authorization", "scheme": "Bearer" }, "good": [200], "wrong_key": [401] })).unwrap();
+        let check = |url: &str| serde_json::from_value::<Check>(serde_json::json!({ "method": "GET", "url": url, "auth": { "header": "authorization", "prefix": "Bearer " }, "good": [200], "wrong_key": [401] })).unwrap();
         assert_eq!(check("{url}/models").address(&BTreeMap::from([("url".to_string(), "https://api.example/v1".to_string())])).as_deref(), Ok("https://api.example/v1/models"));
         assert!(check("{url}/models").address(&BTreeMap::from([("url".to_string(), "https://api.example@evil.example".to_string())])).is_err());
         // one not set says which, and is never taken for a service that could not be reached

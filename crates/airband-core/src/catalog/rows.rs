@@ -39,6 +39,7 @@ pub(super) struct Document {
 
 /// A provider's row, but for its offers, which are read one at a time.
 #[derive(Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct ProviderHead {
     id: String,
     name: String,
@@ -52,6 +53,7 @@ pub(super) struct ProviderHead {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct ToolRow {
     id: String,
     name: String,
@@ -70,6 +72,7 @@ pub(super) struct ToolRow {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub(super) struct KeyRow {
     name: String,
     #[serde(default)]

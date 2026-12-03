@@ -86,6 +86,7 @@ pub struct CommandsQuery {
 
 /// What a tool calls these, from its row: the list as a whole, and each kind. Shown as written.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Terms {
     /// The list as a whole, as a heading: "Skills".
     pub term: String,
