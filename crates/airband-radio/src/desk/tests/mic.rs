@@ -402,9 +402,15 @@ fn with_the_listening_model_on_the_phone_a_slow_or_silent_link_never_slows_his_w
     for never in [false, true] {
         let (slow_opened, slow_shown, desk, _phone, link, _dir) = talk_over(Duration::from_secs(3), never);
         println!("tower {}: microphone open at {slow_opened} ms, his words shown at {slow_shown} ms", if never { "that never answers" } else { "three seconds slow" });
-        // the microphone opens and his words show as soon as with a tower that answers at once
-        assert!(slow_opened <= opened + 150, "the microphone waited on the link: {slow_opened} ms against {opened} ms");
-        assert!(slow_shown <= shown + 250, "his words waited on the link: {slow_shown} ms against {shown} ms");
+        // The microphone opens and his words show long before this link could answer anything: every answer
+        // of it takes three seconds, so anything that waited on it would come at least that much later than with
+        // a tower that answers at once. They are allowed up to two seconds later, not closer: on CI Windows
+        // machines the last case has opened the microphone at 752 ms against 9 ms, and at 1520 ms against
+        // 239 ms, with the desks of the cases before it still running beside it. Neither is the link, since any
+        // wait on it is three seconds.
+        let link_takes = 3000;
+        assert!(slow_opened + 1000 <= opened + link_takes, "the microphone waited on the link: {slow_opened} ms against {opened} ms");
+        assert!(slow_shown + 1000 <= shown + link_takes, "his words waited on the link: {slow_shown} ms against {shown} ms");
         // and the microphone is done with as soon: what he said waits in the outbox, not on the screen
         assert!(within(|| desk.view().mic == MicState::Shut), "the microphone waited on the link");
         // what he said is kept until his computer has it, and goes once the link is back
