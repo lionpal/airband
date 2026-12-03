@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         ModelTransfers.shared.wokenFor = completionHandler
         _ = RadioModel.shared
         ModelTransfers.shared.open()
+        Preparing.whileAway()
     }
     /// A notification arrived and the system gave the app a moment behind the lock screen: every computer is asked
     /// for its chat, so it is current when he opens the app. The system decides whether this runs at all (never
@@ -26,6 +27,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // in front of him the chat is being followed already
         guard application.applicationState != .active else { return completionHandler(.noData) }
         let model = RadioModel.shared
+        // a model not ready (after an update of the app, always) is got ready meanwhile, and later from the system
+        Preparing.whileAway()
         DispatchQueue.global(qos: .utility).async {
             // the system allows about thirty seconds; what has not answered by twenty is left for when he opens it
             let caught = model.desk.catchUp(seconds: 20)
