@@ -16,10 +16,47 @@ end-to-end test reads to know that what reached the agent came the way it should
 A build of the phone's core made with the `stand-ins` feature sends what it would send to these services' hosts
 here instead (AIRBAND_STAND_IN_HOSTS, from `hosts`). A build he installs has no such thing.
 """
-import base64, hashlib, http.server, json, socket, struct, threading, time
+import base64, http.server, json, os, re, socket, struct, threading, time, urllib.parse
 
-# the hosts the catalogue's rows reach (Azure's at the usual region)
-HOSTS = ["eastus.api.cognitive.microsoft.com", "eastus.stt.speech.microsoft.com", "api.elevenlabs.io", "generativelanguage.googleapis.com", "api.openai.com", "api.groq.com", "localhost"]
+from . import websocket
+
+CATALOG = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "catalog", "providers")
+
+
+def _strings(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict):
+        for x in v.values():
+            yield from _strings(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _strings(x)
+
+
+def _listening_rows():
+    """Each catalogue row with an offer for listening (`job` "ears"), with those offers."""
+    for name in sorted(os.listdir(CATALOG)):
+        if name.endswith(".json"):
+            with open(os.path.join(CATALOG, name)) as f:
+                row = json.load(f)
+            offers = [o for o in row.get("offers", []) if o.get("job") == "ears"]
+            if offers:
+                yield row, offers
+
+
+def catalogue_hosts():
+    """Every host a listening offer in the catalogue reaches, as the phone reaches it: its addresses with what it
+    asks filled in as it usually is (an Azure region, a server's address), and its key's check."""
+    hosts = set()
+    for row, offers in _listening_rows():
+        for offer in offers:
+            usual = {a["field"]: a["usual"] for a in offer.get("asks", []) if isinstance(a.get("usual"), str)}
+            for text in [*_strings(offer.get("by", {})), *usual.values(), *_strings(row.get("key", {}))]:
+                url = urllib.parse.urlparse(re.sub(r"\{(\w+)\}", lambda m: usual.get(m.group(1), m.group(0)), text))
+                if url.scheme in ("http", "https", "ws", "wss") and url.hostname and "{" not in url.hostname:
+                    hosts.add(url.hostname)
+    return sorted(hosts)
 
 
 class Listening:
@@ -35,7 +72,12 @@ class Listening:
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def hosts(self):
-        return ",".join(f"{h}=127.0.0.1:{self.port}" for h in HOSTS)
+        return ",".join(f"{h}=127.0.0.1:{self.port}" for h in catalogue_hosts())
+
+    @staticmethod
+    def providers():
+        """The listening services the catalogue has, by provider: each is stood in for here."""
+        return [row["id"] for row, _ in _listening_rows()]
 
     def shutdown(self):
         self.server.shutdown()
@@ -117,16 +159,7 @@ class Listening:
     # -- WebSockets, by hand: the server's half of RFC 6455
 
     def socket(self, h):
-        key = h.headers["sec-websocket-key"]
-        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
-        h.send_response(101)
-        h.send_header("upgrade", "websocket")
-        h.send_header("connection", "Upgrade")
-        h.send_header("sec-websocket-accept", accept)
-        h.end_headers()
-        h.wfile.flush()
-        h.close_connection = True
-        conn = h.connection
+        conn = websocket.open_from(h)
         path = h.path
         if path.startswith("/speech/recognition/"):
             self.usp(conn)
@@ -137,47 +170,8 @@ class Listening:
         elif path.startswith("/v1/realtime"):
             self.realtime(conn, h.headers.get("authorization", ""))
 
-    @staticmethod
-    def recv(conn):
-        """One message: (opcode, payload), or None when the line closed."""
-        def exactly(n):
-            out = b""
-            while len(out) < n:
-                got = conn.recv(n - len(out))
-                if not got:
-                    raise ConnectionError
-                out += got
-            return out
-        try:
-            data, first = b"", None
-            while True:
-                b1, b2 = exactly(2)
-                op, n = b1 & 0x0F, b2 & 0x7F
-                if n == 126:
-                    n = struct.unpack(">H", exactly(2))[0]
-                elif n == 127:
-                    n = struct.unpack(">Q", exactly(8))[0]
-                mask = exactly(4) if b2 & 0x80 else b"\0\0\0\0"
-                payload = bytes(c ^ mask[i % 4] for i, c in enumerate(exactly(n)))
-                if op == 8:
-                    return None
-                if op == 9:
-                    Listening.send(conn, payload, 10)
-                    continue
-                if op in (1, 2):
-                    first = op
-                data += payload
-                if b1 & 0x80:
-                    return first, data
-        except (ConnectionError, OSError):
-            return None
-
-    @staticmethod
-    def send(conn, payload, op=1):
-        data = payload.encode() if isinstance(payload, str) else payload
-        n = len(data)
-        head = bytes([0x80 | op]) + (bytes([n]) if n < 126 else bytes([126]) + struct.pack(">H", n) if n < 65536 else bytes([127]) + struct.pack(">Q", n))
-        conn.sendall(head + data)
+    recv = staticmethod(websocket.recv)
+    send = staticmethod(websocket.send)
 
     def usp(self, conn):
         service, heard, told = "azure", 0.0, ""

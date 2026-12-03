@@ -1,0 +1,159 @@
+{
+ "about": "What the phone's end-to-end tests (apps/apple/EndToEnd) ask of the computer's side, and what it answers: written once here, served by tools/e2e-phone.py and read by the tests (Contract.swift). Each route is a path under the address the tests are handed (AIRBAND_E2E_CONTROL); `{x}` is filled in, `query` names what goes after `?`; `answer` lists the fields of an object it answers with (the script checks every answer against it).",
+ "computer": "Sim Desk",
+ "app": "dev.airband.app",
+ "remindSeconds": 2,
+ "routes": {
+  "pair": {
+   "method": "POST",
+   "path": "pair",
+   "about": "a new pairing, served through the relay before its link is handed over",
+   "answer": [
+    "link",
+    "name",
+    "model",
+    "shape",
+    "carried"
+   ]
+  },
+  "relay": {
+   "method": "POST",
+   "path": "relay/{act}",
+   "about": "stop or start the relay (act: stop, start); whether it answers once that is done",
+   "answer": [
+    "listening"
+   ]
+  },
+  "agent": {
+   "method": "POST",
+   "path": "agent",
+   "query": [
+    "id",
+    "folder",
+    "title",
+    "gone"
+   ],
+   "about": "an agent of his checks in in a folder of the run's (a team of its own), is renamed (title), or signs off (gone)",
+   "answer": [
+    "ok"
+   ]
+  },
+  "ask": {
+   "method": "POST",
+   "path": "ask/{kind}",
+   "about": "an agent says, asks, or asks for leave, as `asks` has it",
+   "answer": [
+    "asked"
+   ]
+  },
+  "wakeable": {
+   "method": "GET",
+   "path": "wakeable",
+   "about": "the newest pairing's phone has given the tower an address to wake it at",
+   "answer": [
+    "wakeable"
+   ]
+  },
+  "pushes": {
+   "method": "GET",
+   "path": "pushes",
+   "about": "what the relay handed the push service, in order"
+  },
+  "heard": {
+   "method": "GET",
+   "path": "heard",
+   "about": "what the stand-in agent was given, and what it answered, in order"
+  },
+  "aloud": {
+   "method": "GET",
+   "path": "aloud",
+   "query": [
+    "line"
+   ],
+   "about": "reading aloud on, on a radio of the computer's own: what is handed until this line, each heard"
+  },
+  "reminded": {
+   "method": "GET",
+   "path": "reminded/{kind}",
+   "about": "a question asked while reading aloud, heard and not answered, read again as a reminder",
+   "answer": [
+    "first",
+    "again",
+    "asked"
+   ]
+  },
+  "listening": {
+   "method": "GET",
+   "path": "listening",
+   "about": "what each listening service's stand-in was given, by provider"
+  },
+  "services": {
+   "method": "GET",
+   "path": "services",
+   "about": "the listening services the catalogue has, by provider: each is stood in for",
+   "answer": [
+    "providers"
+   ]
+  }
+ },
+ "asks": {
+  "report": {
+   "agent": "a1",
+   "report": [
+    "said"
+   ],
+   "words": "The checker passes on all twelve units."
+  },
+  "question": {
+   "agent": "a1",
+   "report": [
+    "asked"
+   ],
+   "words": "Rewrite the two easy questions, or leave them?"
+  },
+  "permission": {
+   "agent": "p1",
+   "report": [
+    "permission"
+   ],
+   "words": "run `npm run deploy`"
+  },
+  "long-permission": {
+   "agent": "p2",
+   "report": [
+    "permission"
+   ],
+   "words": "run `cd /tmp/shop && echo step 1 of the long build && echo step 2 of the long build && echo step 3 of the long build && echo step 4 of the long build && echo step 5 of the long build && echo step 6 of the long build && echo step 7 of the long build && echo step 8 of the long build && echo step 9 of the long build && echo step 10 of the long build && echo step 11 of the long build && echo step 12 of the long build && echo step 13 of the long build && echo step 14 of the long build && echo step 15 of the long build && echo step 16 of the long build && echo step 17 of the long build && echo step 18 of the long build && echo step 19 of the long build && echo step 20 of the long build`"
+  },
+  "brief-permission": {
+   "agent": "p3",
+   "report": [
+    "--within",
+    "8",
+    "permission"
+   ],
+   "words": "run `make release`"
+  },
+  "news-report": {
+   "agent": "n1",
+   "report": [
+    "said"
+   ],
+   "words": "The lifecycle report is ready."
+  },
+  "news-question": {
+   "agent": "n1",
+   "report": [
+    "asked"
+   ],
+   "words": "Ship the lifecycle fix now?"
+  },
+  "remind-question": {
+   "agent": "n2",
+   "report": [
+    "asked"
+   ],
+   "words": "Tag the release as nine point five, or wait for the store review?"
+  }
+ }
+}

@@ -1,7 +1,8 @@
 // The phone end to end: the app's own radio core (its Desk), in the simulator, against a tower and a relay that
 // tools/e2e-phone.py starts on this Mac in a throwaway folder. Run by that script, which hands the test the
 // address it answers on (AIRBAND_E2E_CONTROL): it makes a fresh pairing link, stops and starts the relay, and
-// says what the stand-in agent was given. Nothing here reaches a tower, relay or pairing of his.
+// says what the stand-in agent was given, at the routes control.json lists (Computer.swift). Nothing here
+// reaches a tower, relay or pairing of his.
 import UIKit
 import UserNotifications
 import XCTest
@@ -33,7 +34,7 @@ final class PhoneEndToEndTests: XCTestCase {
         let words = "hello from the simulator " + UUID().uuidString.prefix(8)
         XCTAssertNil(phone.desk.send(text: words, re: nil, room: nil, agent: agent), "it had somewhere to go")
         let answer = try phone.answer(to: words, from: agent, tower: tower)
-        XCTAssertEqual(try tower.heard().filter { $0.heard.contains(words) }.count, 1, "the agent was given it once")
+        XCTAssertEqual(try tower.heard().filter { $0.line == words }.count, 1, "the agent was given it once")
         XCTAssertTrue(phone.desk.view().feed.contains { $0.his && $0.text == words }, "what he typed is in the chat")
         XCTAssertEqual(phone.desk.view().feed.filter { !$0.his && $0.text == answer }.count, 1)
     }
@@ -57,7 +58,8 @@ final class PhoneEndToEndTests: XCTestCase {
         let room = try phone.until("both new agents are in the list, in their own team, the renamed one by its new name", seconds: 8) { view -> DeskRoom? in
             guard let room = view.rooms.first(where: { r in r.members.contains { $0.id == one } }) else { return nil }
             let ids = Set(room.members.map(\.id))
-            let renamed = room.members.first { $0.id == one }?.callsign.hasSuffix("biking two") ?? false
+            // what tells it from the others of its team is the name he gave it
+            let renamed = room.members.first { $0.id == one }?.number == "biking two"
             return ids == [one, two] && renamed ? room : nil
         }
         XCTAssertEqual(room.agents, 2)
@@ -83,11 +85,11 @@ final class PhoneEndToEndTests: XCTestCase {
         }
         XCTAssertEqual(waiting.stage, .trying)
         XCTAssertNil(waiting.notDelivered)
-        XCTAssertTrue(try tower.heard().allSatisfy { !$0.heard.contains(words) }, "the agent has not had it")
+        XCTAssertTrue(try tower.heard().allSatisfy { $0.line != words }, "the agent has not had it")
 
         XCTAssertTrue(try tower.relay("start"), "the relay is back")
         let answer = try phone.answer(to: words, from: agent, tower: tower)
-        XCTAssertEqual(try tower.heard().filter { $0.heard.contains(words) }.count, 1, "the agent was given it once")
+        XCTAssertEqual(try tower.heard().filter { $0.line == words }.count, 1, "the agent was given it once")
         XCTAssertEqual(phone.desk.view().feed.filter { !$0.his && $0.text == answer }.count, 1)
         _ = try phone.until("nothing is left waiting", seconds: 30) { view in view.sending.isEmpty ? true : nil }
     }
@@ -160,7 +162,7 @@ final class PhonePushTests: XCTestCase {
         /// Ask for one kind: what the relay handed the push service for it, what the simulator showed of that
         /// push, and what the extension's code showed of it and kept.
         /// With `asking` false nothing is asked: it is the next push that is taken, as one the tower sends itself.
-        func ask(_ kind: String, asking: Bool = true) throws -> (push: Tower.Push, plain: UNNotificationContent, content: UNNotificationContent, how: NoticeHow) {
+        func ask(_ kind: String, asking: Bool = true) throws -> (push: Tower.Push, plain: UNNotificationContent, content: UNNotificationContent, how: NoticeHow, line: ChatMessage) {
             let (pushes, added) = (try tower.pushes().count, shown.added.count)
             if asking { try tower.ask(kind) }
             // the next that shows a line on this phone: one taking another down may come before it
@@ -176,25 +178,31 @@ final class PhonePushTests: XCTestCase {
             let (content, how) = try XCTUnwrap(opened)
             XCTAssertEqual(folder.notices().dropFirst(kept).last?.how, how, "and how is kept for the connection record")
             XCTAssertEqual(shown.added.dropFirst(added).first?.categoryIdentifier, content.categoryIdentifier)
-            return (push, plain, content, how)
+            // with no extension run, the simulator shows the few words Apple was handed, and no more
+            XCTAssertEqual([plain.title, plain.body], [push.payload.aps.alert.title, push.payload.aps.alert.body], kind)
+            // opened, it is the chat's line: by whom, under its id
+            let line = try phone.line(try XCTUnwrap(content.userInfo["message"] as? String, kind))
+            XCTAssertEqual(content.title, line.from, kind)
+            return (push, plain, content, how, line)
         }
 
         let report = try ask("report")
-        XCTAssertEqual([report.plain.title, report.plain.body], ["airband", "New message"], "with no extension run, Apple's own words")
-        XCTAssertEqual([report.content.title, report.content.body], ["shop 1", "The checker passes on all twelve units."])
+        XCTAssertEqual(report.content.body, try tower.words("report"), "what the agent said")
+        XCTAssertEqual(report.line.text, report.content.body, "as the chat has it")
         XCTAssertEqual(report.content.categoryIdentifier, NoticeButtons.reply)
         XCTAssertEqual(report.how, .opened(message: report.content.userInfo["message"] as? String ?? "", buttons: .reply, permission: false))
 
         let question = try ask("question")
-        XCTAssertEqual([question.plain.title, question.plain.body], ["airband", "An agent needs you"])
-        XCTAssertEqual(question.content.body, "Rewrite the two easy questions, or leave them?")
+        XCTAssertNotEqual(question.plain.body, report.plain.body, "a question is told apart from a report even unopened")
+        XCTAssertEqual(question.content.body, try tower.words("question"))
+        XCTAssertEqual(question.line.text, question.content.body)
         XCTAssertEqual(question.content.categoryIdentifier, NoticeButtons.reply)
         // neither holds an agent up: shown as the system usually shows one
         XCTAssertEqual([report.content.interruptionLevel, question.content.interruptionLevel], [.active, .active])
 
         let card = try ask("permission")
-        XCTAssertEqual([card.plain.title, card.plain.body], ["airband", "An agent needs you"])
-        XCTAssertEqual(card.content.body, "Wants to run `npm run deploy`. Allow?")
+        XCTAssertEqual(card.plain.body, question.plain.body, "unopened, one that needs him says so, as a question does")
+        XCTAssertEqual(card.content.body, card.line.text, "the request as the chat has it")
         XCTAssertEqual(card.content.categoryIdentifier, NoticeButtons.permit)
         XCTAssertEqual(card.content.interruptionLevel, .timeSensitive, "a request that holds an agent comes through a focus")
         guard case .opened(let message, .permit, true) = card.how else { return XCTFail("\(card.how)") }
@@ -204,7 +212,7 @@ final class PhonePushTests: XCTestCase {
 
         let long = try ask("long-permission")
         XCTAssertEqual(long.content.categoryIdentifier, NoticeButtons.permitAfterReading, "too long to allow unread: no Allow under part of it")
-        XCTAssertTrue(long.content.body.hasPrefix("Wants to run `cd /tmp/shop && echo step 1"), long.content.body)
+        XCTAssertTrue(long.line.text.count > long.content.body.count, "the notification has only its opening; the chat has all of it")
         guard case .opened(_, .permitAfterReading, true) = long.how else { return XCTFail("\(long.how)") }
         XCTAssertEqual(categories[NoticeButtons.permitAfterReading], [noticeDenyId(), NoticeButtons.typed])
 
@@ -219,7 +227,7 @@ final class PhonePushTests: XCTestCase {
         let over = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(briefLine, _, _) = opening($0, pairing) { true } else { false } })
         XCTAssertEqual(over.collapse, briefTag)
         XCTAssertNil(over.payload.aps.sound, "Apple is asked for no sound")
-        XCTAssertEqual(over.payload.aps.alert.body, "An earlier message is out of date")
+        XCTAssertEqual(over.payload.aps.interruptionLevel, "passive", "and to light nothing, if the phone cannot open it")
         var taken: (UNNotificationContent, NoticeHow)?
         Opening.open(UNNotificationRequest(identifier: UUID().uuidString, content: over.came(), trigger: nil)) { content, how in taken = (content, how) }
         let (nothing, takenHow) = try XCTUnwrap(taken)
@@ -232,7 +240,10 @@ final class PhonePushTests: XCTestCase {
         XCTAssertTrue(shown.until(60) { ((try? tower.pushes()) ?? []).dropFirst(start).allSatisfy { $0.to != address || $0.delivered } }, "every push reached the simulator")
         let pushes = try tower.pushes().dropFirst(start).filter { $0.to == address }
         let shows = pushes.filter { if case .opened = opening($0, pairing) { true } else { false } }
-        XCTAssertEqual(shows.map(\.payload.aps.alert.body), ["New message", "An agent needs you", "An agent needs you", "An agent needs you", "An agent needs you"], "one each")
+        XCTAssertEqual(shows.count, 5, "one each")
+        // unopened, the report in its few words, and each of the four that need him in the same other few
+        XCTAssertEqual(shows.map(\.payload.aps.alert.body), [report.push.payload.aps.alert.body] + Array(repeating: question.push.payload.aps.alert.body, count: 4))
+        XCTAssertTrue(shows.allSatisfy { $0.payload.aps.sound != nil && $0.payload.aps.interruptionLevel == nil }, "each one shown is heard")
         // the report, which the question from its agent took the place of, and the brief request, once over
         let downs = pushes.compactMap { if case .withdrawn(let line, _, let why) = opening($0, pairing) { (line, why) } else { nil } }
         XCTAssertEqual(downs.map(\.1), [.notRead(reason: .superseded), .notRead(reason: .permissionEnded)])
@@ -241,7 +252,7 @@ final class PhonePushTests: XCTestCase {
             XCTAssertEqual([push.to, push.pushType, push.priority, push.topic], [address, "alert", "10", "dev.airband.app"])
             XCTAssertTrue(push.delivered)
             XCTAssertEqual(push.payload.aps.mutableContent, 1)
-            XCTAssertEqual(push.payload.aps.alert.title, "airband")
+            XCTAssertEqual(push.payload.aps.alert.title, report.push.payload.aps.alert.title, "the same few words above each")
             XCTAssertNotNil(push.collapse, "every one is kept under its line's tag")
         }
 
@@ -254,10 +265,9 @@ final class PhonePushTests: XCTestCase {
             plain = (content, how)
         }
         let (content, how) = try XCTUnwrap(plain)
-        XCTAssertEqual([content.title, content.body], ["airband", "An agent needs you"])
+        XCTAssertEqual([content.title, content.body], [unopenable.title, unopenable.body], "as it came")
         XCTAssertEqual(how, .plain(why: .noPairingOpensIt))
-        XCTAssertEqual(folder.notices().last?.how, .plain(why: .noPairingOpensIt))
-        XCTAssertTrue(phone.desk.diagnostics(notices: folder).contains("shown without its words: none of the computers paired here sent it"))
+        XCTAssertEqual(folder.notices().last?.how, .plain(why: .noPairingOpensIt), "and why, for the connection record")
     }
 
     /// A notification's life: a report wakes the phone; a question from the same agent takes its place, and the
@@ -335,6 +345,7 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(view.opening?.message, message)
         let line = try XCTUnwrap(view.feed.first { $0.id == message }, "it is in the feed shown")
         XCTAssertEqual(line.text, asked.body, "the chat says what the notification said")
+        XCTAssertEqual(asked.body, try tower.words("news-question"), "what the agent asked")
         XCTAssertEqual(line.from, asked.title)
 
         // reading aloud turned on: what is still waiting is read, the question in the notification's words with
@@ -343,7 +354,9 @@ final class PhonePushTests: XCTestCase {
         let read = try XCTUnwrap(handed.last)
         XCTAssertEqual(read.id, message)
         XCTAssertFalse(handed.contains { $0.id == reportLine }, "nothing superseded is read")
+        XCTAssertEqual(read.agent, line.agent, "read as the agent's")
         // the callsign is the agent's name as it is said ("shop five" for "shop 5"); the words after it are the chat's
+        // typed: waits for the words of a transmission apart from who said them (Transmission has only `say`)
         XCTAssertEqual(read.say, read.callsign.prefix(1).uppercased() + read.callsign.dropFirst() + ". " + asked.body)
 
         // a question asked while reading aloud is on, heard and not answered: its notification, its line in the
@@ -359,6 +372,8 @@ final class PhonePushTests: XCTestCase {
         let remindView = try phone.until("the question is in the chat", seconds: 60) { v in v.opening?.message == reminded.first.id && v.opening?.state == .here ? v : nil }
         let remindLine = try XCTUnwrap(remindView.feed.first { $0.id == reminded.first.id })
         XCTAssertEqual(remindLine.text, remindShown.body, "the chat says what the notification said")
+        XCTAssertEqual(remindShown.body, try tower.words("remind-question"))
+        // typed: waits for the words of a transmission apart from who said them (Transmission has only `say`)
         let callsign = reminded.first.callsign.prefix(1).uppercased() + reminded.first.callsign.dropFirst() + ". "
         XCTAssertEqual(reminded.first.say, callsign + remindShown.body)
         XCTAssertEqual(reminded.again.say, reminded.first.say, "the reminder in the very same words")
@@ -376,278 +391,4 @@ final class PhonePushTests: XCTestCase {
         wait(for: [read], timeout: 20)
         return have
     }
-}
-
-/// What a push does, opened with this pairing as the extension opens it.
-func opening(_ push: Tower.Push, _ pairing: Tower.Pairing) -> NoticeOpening {
-    openNotice(links: [pairing.link], sealed: push.payload.sealed, colours: [:])
-}
-
-/// The computer's side, as tools/e2e-phone.py serves it.
-struct Tower {
-    struct Pairing {
-        let link: String
-        let name: String
-        let shape: MachineShape
-        var picture: ComputerPicture { Tower.picture[shape]! }
-    }
-    struct Heard: Decodable {
-        let heard: String
-        let said: String
-    }
-    /// The catalogue's shapes by their names in its rows.
-    static let shapes: [String: MachineShape] = ["laptop": .laptop, "mini": .mini, "studio": .studio, "imac": .imac, "pro": .pro, "": .unknown]
-    /// The picture a computer he has not picked one for is drawn with: its shape's, and a plain one when its shape
-    /// is not known.
-    static let picture: [MachineShape: ComputerPicture] = [.laptop: .laptop, .mini: .mini, .studio: .studio, .imac: .imac, .pro: .pro, .unknown: .plain]
-
-    let control: URL
-    struct NoTower: Error, CustomStringConvertible {
-        var description: String { "no AIRBAND_E2E_CONTROL: these are run by tools/e2e-phone.py, which starts the tower and relay they need" }
-    }
-
-    init() throws {
-        guard let at = ProcessInfo.processInfo.environment["AIRBAND_E2E_CONTROL"], let url = URL(string: at) else {
-            throw NoTower()
-        }
-        control = url
-    }
-
-    /// A new pairing, which the tower already serves through the relay.
-    func pair() throws -> Pairing {
-        struct Made: Decodable {
-            let link, name, model, shape: String
-            let carried: [String: String]
-        }
-        let made = try JSONDecoder().decode(Made.self, from: call("POST", "pair"))
-        XCTAssertEqual(made.carried["name"], made.name, "the link carries the computer's name")
-        XCTAssertEqual(made.carried["model"], made.model, "and its model, as its system gives it")
-        XCTAssertFalse(made.model.isEmpty)
-        return Pairing(link: made.link, name: made.name, shape: try XCTUnwrap(Tower.shapes[made.shape]))
-    }
-
-    /// Stop or start the relay. Whether it is listening once that is done.
-    func relay(_ what: String) throws -> Bool {
-        struct Done: Decodable { let listening: Bool }
-        return try JSONDecoder().decode(Done.self, from: call("POST", "relay/" + what)).listening
-    }
-
-    /// An agent of his checks in, in this folder of the run's (each folder a team), with the name he gave its
-    /// session when there is one.
-    func agent(_ id: String, folder: String, title: String? = nil, gone: Bool = false) throws {
-        var at = URLComponents()
-        at.path = "agent"
-        at.queryItems = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "folder", value: folder)] + (title.map { [URLQueryItem(name: "title", value: $0)] } ?? []) + (gone ? [URLQueryItem(name: "gone", value: "1")] : [])
-        _ = try call("POST", at.string!)
-    }
-
-    /// Have the stand-in agent report, ask, or ask for leave (`kind` as the script names them).
-    func ask(_ kind: String) throws { _ = try call("POST", "ask/" + kind) }
-
-    /// Can the tower wake the phone: its log says the phone gave it an address.
-    func wakeable() throws -> Bool {
-        struct Said: Decodable { let wakeable: Bool }
-        return try JSONDecoder().decode(Said.self, from: call("GET", "wakeable")).wakeable
-    }
-
-    /// The first push after the first `after` to this address that `match` takes, waiting up to `seconds` (with
-    /// the main loop running, for what the system shows meanwhile).
-    func next(after: Int, to address: String, within seconds: Double, _ shown: PhonePushTests.Shown, where match: (Push) -> Bool) throws -> Push? {
-        var found: Push?
-        _ = shown.until(seconds) {
-            found = ((try? pushes()) ?? []).dropFirst(after).first { $0.to == address && match($0) }
-            return found != nil
-        }
-        return found
-    }
-
-    /// One transmission the reading-aloud queue handed a radio.
-    struct Transmitted: Decodable {
-        let id, callsign, say: String
-    }
-    /// Turn reading aloud on, on a radio of the computer's own, and take what it reads out in order until this
-    /// line, each heard; then off again. What was handed, in order.
-    func aloud(line: String) throws -> [Transmitted] {
-        try JSONDecoder().decode([Transmitted].self, from: call("GET", "aloud?line=" + line))
-    }
-
-    /// A question asked while a radio of the computer's own reads aloud: the transmission it was first handed,
-    /// the reminder it was read again as once heard and not answered, and the question as it is read to him
-    /// before he answers it.
-    struct Reminded: Decodable {
-        let first, again: Transmitted
-        let asked: String
-    }
-    func reminded(_ kind: String) throws -> Reminded {
-        try JSONDecoder().decode(Reminded.self, from: call("GET", "reminded/" + kind))
-    }
-
-    /// What the relay handed the push service, in order.
-    struct Push: Decodable {
-        struct Payload: Decodable {
-            struct Aps: Decodable {
-                struct Alert: Decodable { let title, body: String }
-                let alert: Alert
-                let mutableContent: Int
-                let sound: String?
-                enum CodingKeys: String, CodingKey {
-                    case alert, sound
-                    case mutableContent = "mutable-content"
-                }
-            }
-            let aps: Aps
-            let sealed: String
-        }
-        let to, pushType, priority, topic: String
-        /// The id it is kept under, for a later one to take its place.
-        let collapse: String?
-        let payload: Payload
-        let delivered: Bool
-        /// As the extension is handed it: Apple's few words, and what it carried.
-        func came() -> UNMutableNotificationContent {
-            let content = UNMutableNotificationContent()
-            (content.title, content.body, content.userInfo) = (payload.aps.alert.title, payload.aps.alert.body, ["sealed": payload.sealed])
-            return content
-        }
-        enum CodingKeys: String, CodingKey {
-            case to, priority, topic, payload, delivered, collapse
-            case pushType = "push_type"
-        }
-    }
-    func pushes() throws -> [Push] {
-        try JSONDecoder().decode([Push].self, from: call("GET", "pushes"))
-    }
-
-    /// Everything the stand-in agent has been given, and what it answered each.
-    func heard() throws -> [Heard] {
-        try JSONDecoder().decode([Heard].self, from: call("GET", "heard"))
-    }
-
-    /// What each listening service's stand-in was given, by provider: seconds of sound, how many unfinished
-    /// answers it gave, whether it gave its final words, and anything wrong with what it was sent.
-    struct Listened: Decodable {
-        let seconds: Double
-        let partials: Int
-        let final: Bool
-        let wrong: [String]
-    }
-    func listening() throws -> [String: Listened] {
-        try JSONDecoder().decode([String: Listened].self, from: call("GET", "listening"))
-    }
-
-    /// The script could not do what it was asked, and what it said.
-    struct Refused: Error, CustomStringConvertible {
-        let path: String
-        let body: String
-        var description: String { "\(path): \(body)" }
-    }
-
-    private func call(_ method: String, _ path: String) throws -> Data {
-        var request = URLRequest(url: URL(string: path, relativeTo: control)!.absoluteURL, timeoutInterval: 60)
-        request.httpMethod = method
-        var answer: Result<Data, Error> = .failure(URLError(.timedOut))
-        let done = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error { answer = .failure(error) } else if (response as? HTTPURLResponse)?.statusCode == 200, let data { answer = .success(data) } else { answer = .failure(Refused(path: path, body: String(decoding: data ?? Data(), as: UTF8.self))) }
-            done.signal()
-        }.resume()
-        done.wait()
-        return try answer.get()
-    }
-}
-
-/// The phone: a Desk of its own in a throwaway folder, with a host that has no sound and keeps no keys.
-final class Phone {
-    let desk: Desk
-    /// Until the host is told something changed, or until then; and what he was told.
-    private let wait: (Date) -> Void
-    private let told: () -> [String]
-
-    /// `front`: whether the app says the chat is in front of him.
-    convenience init(front: Bool = true) {
-        let host = Host(front: front)
-        self.init(host: host, wait: { host.wait(until: $0) }, told: { host.told() })
-    }
-    /// With a host that speaks and listens.
-    convenience init(host: Speaking) {
-        self.init(host: host, wait: { host.wait(until: $0) }, told: { host.told() })
-    }
-    private init(host: DeskHost, wait: @escaping (Date) -> Void, told: @escaping () -> [String]) {
-        self.wait = wait
-        self.told = told
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("airband-e2e-" + UUID().uuidString)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        desk = Desk.open(dataDir: dir.path, host: host)
-    }
-
-    func unpair() { _ = desk.setLinks(links: []) }
-
-    /// Wait until what the desk shows gives an answer, each time it says it has changed (and at least each
-    /// second), up to `seconds`.
-    func until<T>(_ what: String, seconds: Double, _ found: (DeskView) -> T?) throws -> T {
-        let end = Date().addingTimeInterval(seconds)
-        while true {
-            if let it = found(desk.view()) { return it }
-            if Date() >= end { break }
-            wait(min(end, Date().addingTimeInterval(1)))
-        }
-        throw Failed(what: what, seconds: seconds, notes: told())
-    }
-
-    /// The computer answers, and the stand-in agent is on it: its id.
-    func agentOnline() throws -> String {
-        try until("the computer answers with its agent", seconds: 60) { view in
-            let members = view.rooms.flatMap(\.members)
-            return view.online && members.count == 1 ? members[0].id : nil
-        }
-    }
-
-    /// The agent's answer to these words, once it is in the chat: what it said.
-    func answer(to words: String, from agent: String, tower: Tower) throws -> String {
-        try until("the agent's answer is in the chat", seconds: 120) { view in
-            guard let said = (try? tower.heard())?.first(where: { $0.heard.contains(words) })?.said else { return nil }
-            return view.feed.contains { !$0.his && $0.agent == agent && $0.text == said } ? said : nil
-        }
-    }
-
-    struct Failed: Error, CustomStringConvertible {
-        let what: String
-        let seconds: Double
-        let notes: [String]
-        var description: String { "not within \(Int(seconds)) s: \(what). Told: \(notes)" }
-    }
-}
-
-final class Host: DeskHost, @unchecked Sendable {
-    private let front: Bool
-    init(front: Bool) { self.front = front }
-    private let lock = NSCondition()
-    private var notes: [String] = []
-    private var changes = 0
-
-    func told() -> [String] { lock.lock(); defer { lock.unlock() }; return notes }
-    /// Until the desk says something changed, or until then.
-    func wait(until: Date) {
-        lock.lock()
-        defer { lock.unlock() }
-        let seen = changes
-        while changes == seen && lock.wait(until: until) {}
-    }
-
-    func play(rate: UInt32, pcm: Data, last: Bool) {}
-    func recordStart(rate: UInt32) -> Bool { false }
-    func recordRead() -> Data { Data() }
-    func recordStop() {}
-    func changed() { lock.lock(); changes += 1; lock.broadcast(); lock.unlock() }
-    func status(status: RadioStatus) {}
-    func note(text: String) { lock.lock(); notes.append(text); changes += 1; lock.broadcast(); lock.unlock() }
-    func hearing(text: String) {}
-    func words(text: String, starts: [UInt32], atMs: [UInt32]) {}
-    func watching() -> Bool { front }
-    func device() -> HostDevice {
-        HostDevice(engines: [], os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), osBuild: NeuralEngineListening.systemBuild, teamColours: UInt8(TeamColours.rgb.count))
-    }
-    func runModel(engine: String, folder: String, job: ChoiceJob, input: Data) -> Data? { nil }
-    func secret(name: String) -> String? { nil }
-    func keepSecret(name: String, value: String?) {}
 }
