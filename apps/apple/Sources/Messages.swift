@@ -34,6 +34,11 @@ struct Report: View {
     private var picked: Bool { model.picked == m.id }
     /// Showing everything it wrote, and not the short form.
     private var whole: Bool { expanded != model.showWhole }
+    /// No model could shorten it, so what came is all it wrote: a long one is cut to a few lines all the same,
+    /// unless he reads everything, and the button beside it opens the rest.
+    private var unshortened: Bool { !m.long && m.marks.contains(.unjudged) && m.text.count > Self.unshortenedLong }
+    private static let unshortenedLong = 280
+    private var cut: Bool { unshortened && !whole }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -47,13 +52,14 @@ struct Report: View {
                     // words are laid out once for their width and never moved by an animation: a change to them
                     // (opened, closed, made shorter) is drawn at once, never word by word across the line
                     Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
+                        .lineLimit(cut ? 5 : nil)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
-                if m.long {
+                if m.long || unshortened {
                     Button {
                         expanded.toggle()
-                        if whole { model.loadFull(m) }
+                        if whole && m.long { model.loadFull(m) }
                     } label: {
                         // while all of it is on its way, the button says so in its own place
                         ZStack {
