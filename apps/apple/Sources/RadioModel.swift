@@ -230,6 +230,7 @@ import UIKit
 
     /// An answer given on a notification. Blocks until the computer has it, or says why it does not.
     nonisolated func answerNow(station: String, message: String, text: String, tapped: Tapped?) -> AnswerOutcome { desk.answerNow(station: station, messageId: message, text: text, tapped: tapped) }
+    nonisolated func answerWhoForNow(station: String, held: String, agent: String) -> AnswerOutcome { desk.answerWhoForNow(station: station, held: held, agent: agent) }
 
     /// Look at everyone, at one team, or at one agent. Whatever he was answering is let go: it may no longer be
     /// in view. The desk keeps what he is looking at, and lets go of a team that has gone.

@@ -160,6 +160,14 @@ impl Desk {
             None => Ok(()),
         }
     }
+    /// Give an agent its computer runs back to a terminal of his own: its computer ends its copy once it is
+    /// between turns, and answers with what carries the same session on in a terminal, for him to copy.
+    /// Blocks: call it off the main thread.
+    pub fn give_back(&self, agent: String) -> Result<DeskGivenBack, RadioError> {
+        let radio = self.agent_radio(&agent)?;
+        let given = radio.give_back(agent)?;
+        Ok(DeskGivenBack { command: terminal_line(&given.cwd, &given.argv), cwd: given.cwd, argv: given.argv })
+    }
     /// End an agent its computer runs itself: it finishes and leaves the radio. Blocks: call it off the main thread.
     pub fn end_agent(&self, agent: String) -> Result<(), RadioError> {
         let radio = self.agent_radio(&agent)?;
@@ -182,5 +190,36 @@ impl Desk {
             self.shared.host.changed();
         }
         done
+    }
+}
+
+/// An agent given back to a terminal of his: what carries its session on there.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskGivenBack {
+    /// The folder it runs in, and the command, word by word, as his computer said them.
+    pub cwd: String,
+    pub argv: Vec<String>,
+    /// The two as one line to paste into a terminal: into the folder, then the command, each word quoted
+    /// for the shell where it has to be.
+    pub command: String,
+}
+
+/// `cd` into `cwd`, then `argv`, as one line a POSIX shell reads back as exactly these words.
+fn terminal_line(cwd: &str, argv: &[String]) -> String {
+    let word = |w: &str| {
+        let plain = !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./=:@%+,".contains(&b));
+        if plain { w.to_string() } else { format!("'{}'", w.replace('\'', "'\\''")) }
+    };
+    let command: Vec<String> = argv.iter().map(|w| word(w)).collect();
+    format!("cd {} && {}", word(cwd), command.join(" "))
+}
+
+#[cfg(test)]
+mod give_back_tests {
+    #[test]
+    fn the_line_to_paste_reads_back_as_the_same_words() {
+        let argv = ["claude", "--resume", "abc-123", "--permission-mode", "acceptEdits", "it's here"].map(String::from);
+        assert_eq!(super::terminal_line("/Users/x/My Projects/shop", &argv), "cd '/Users/x/My Projects/shop' && claude --resume abc-123 --permission-mode acceptEdits 'it'\\''s here'");
+        assert_eq!(super::terminal_line("/srv/a", &["a".into(), String::new()]), "cd /srv/a && a ''");
     }
 }

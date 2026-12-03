@@ -56,7 +56,7 @@ pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
         seq: feed.seq,
         messages: feed.messages.into_iter().map(chat).collect(),
         agents: feed.roster.into_iter().map(|r| {
-            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true }, commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over };
+            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, gives_back: r.gives_back == Some(true), model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true }, commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over };
             agent.call(r.callsign);
             agent
         }).collect(),
@@ -228,6 +228,9 @@ pub struct ChatAgent {
     /// He can stop what it is doing from here, as its computer says by its own rule. Nothing when its computer
     /// does not say (its airband is older than `airband.radio/9`): then it is not known.
     pub stops: Option<bool>,
+    /// He can give it back to a terminal of his own, as its computer says (`gives_back`). False when its
+    /// computer does not say: none is offered.
+    pub gives_back: bool,
     /// The model it runs on ("Opus 4.7") and how hard it is set to think ("high"), when its harness can say.
     pub model: Option<String>,
     pub effort: Option<String>,

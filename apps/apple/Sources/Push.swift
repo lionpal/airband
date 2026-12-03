@@ -74,9 +74,21 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
             }
             return
         case .nothing: return done()
-        case .answer: break
+        case .answer, .whoFor: break
         }
-        guard case .answer(let station, let message, let room, let agent, let text, let tapped, let notice) = todo else { return done() }
+        // what is sent, and what the app says of it: his answer to a question, or his pick of who his words are for
+        let (room, agent, text, notice): (String, String, String, String)
+        let send: () -> AnswerOutcome
+        switch todo {
+        case .answer(let station, let message, let inRoom, let of, let words, let tapped, let under):
+            (room, agent, text, notice) = (inRoom, of, words, under)
+            send = { model.answerNow(station: station, message: message, text: words, tapped: tapped) }
+        case .whoFor(let station, let held, let picked, let under):
+            let member = MainActor.assumeIsolated { model.member(picked) }
+            (room, agent, text, notice) = (member?.team.id ?? "", picked, "", under)
+            send = { model.answerWhoForNow(station: station, held: held, agent: picked) }
+        default: return done()
+        }
         // what the agent is called now: the notification carries only its id
         let called = MainActor.assumeIsolated { model.member(agent)?.agent.callsign }
         // the system allows some seconds for this with the app behind the lock screen. When they run out
@@ -96,7 +108,7 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         }
         DispatchQueue.global(qos: .userInitiated).async {
             // what became of it, with the words he is told, comes from the core
-            let outcome = model.answerNow(station: station, message: message, text: text, tapped: tapped)
+            let outcome = send()
             if let told = answerNotice(outcome: outcome, callsign: called, text: text) {
                 Self.say(notice, told, room: room, agent: agent)
             } else {

@@ -216,6 +216,18 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
         Outcome::Rejected { why } => return fail(store, host, id, NotDelivered::Refused { why: LinkError::Rejected(why).said() }),
         Outcome::Answered { reply } => reply,
     };
+    // he answered a "Who is that for?" whose words his computer no longer holds: nothing was sent, and he is
+    // told why. Words that went, or were let go, are no longer his to send: they leave with it. Ones it no
+    // longer knows of stay, for him to send again if they did not go.
+    if let Some(stale) = &reply.stale_answer {
+        let question = stale.question.as_str();
+        let settled = stale.why != airband_core::radio::Stale::NotHeld;
+        let waiting = store.change(|s| {
+            s.outbox.retain(|o| o.id != id && !(settled && matches!(&o.undelivered, Some(NotDelivered::WhoFor { question: Some(q), .. }) if q == question)));
+            s.outbox.clone()
+        });
+        return host.outbox(waiting, Some(stale_said(stale.why)));
+    }
     match kept_for(&reply) {
         // The agents it was for did not get it, all or some: it stays, with why, wherever he sent it from. It
         // leaves only when he lets it go, or sends it again and they get it.
@@ -243,6 +255,16 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
         }
         // what was done as he asked shows as his own line in the chat; anything else he has to see
         None => host.outbox(gone(), (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done && was.stage != Stage::Handed).then_some(reply.say)),
+    }
+}
+
+/// Why nothing went with his answer to a "Who is that for?", in words for him.
+pub(crate) fn stale_said(why: airband_core::radio::Stale) -> String {
+    use airband_core::radio::Stale;
+    match why {
+        Stale::Sent => "Nothing more was sent: those words had already gone, to the agent picked first.".into(),
+        Stale::LetGo => "Nothing was sent: those words had been let go.".into(),
+        Stale::NotHeld => "Nothing was sent: your computer no longer has those words. Send them again if they did not go.".into(),
     }
 }
 
@@ -506,6 +528,25 @@ mod tests {
         put("f");
         settle(&store, &host, &takes, "f", Outcome::Answered { reply: Reply { say: "Sent to shop one.".into(), came: airband_core::radio::Came::Done, ..Reply::default() } });
         assert!(kept("f").is_none());
+    }
+
+    /// His pick for a "Who is that for?" came after its words were sent, let go, or forgotten: he is told
+    /// which, the pick leaves, and the words it was about leave with it unless his computer no longer knows.
+    #[test]
+    fn a_pick_that_came_too_late_says_why_nothing_was_sent() {
+        use airband_core::radio::{Outcome, Stale, StaleAnswer};
+        for (why, words_stay) in [(Stale::Sent, false), (Stale::LetGo, false), (Stale::NotHeld, true)] {
+            let host = Watching::default();
+            let store = Store::open("", None);
+            let takes = crate::takes::Takes::default();
+            let words = Outgoing { undelivered: Some(NotDelivered::WhoFor { guesses: vec!["a1".into()], question: Some("q1".into()) }), ..Outgoing::new("w".into(), "move it".into(), None, None, None, Vec::new(), Vec::new()) };
+            let pick = Outgoing { stage: Stage::Taken, ..Outgoing::new("p".into(), String::new(), None, None, None, Vec::new(), Vec::new()) };
+            store.change(|s| s.outbox.extend([words.clone(), pick.clone()]));
+            settle(&store, &host, &takes, "p", Outcome::Answered { reply: Reply { stale_answer: Some(StaleAnswer { question: "q1".into(), why }), ..Reply::default() } });
+            let (left, note) = host.0.lock().unwrap().last().cloned().unwrap();
+            assert_eq!(left.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), if words_stay { vec!["w"] } else { vec![] }, "{why:?}");
+            assert_eq!(note, Some(stale_said(why)));
+        }
     }
 
     #[test]

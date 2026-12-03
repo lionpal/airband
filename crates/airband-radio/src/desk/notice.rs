@@ -47,6 +47,30 @@ pub struct OpenedNotice {
     /// message as written): it takes the place of the one kept under `tag`, at [`NoticeLevel::Passive`], and
     /// the host shows nothing for it when that one is no longer there (he has put it away).
     pub replacing: bool,
+    /// It asks who his words are for (his computer could not tell): the agents they could be for, likeliest
+    /// first, are its buttons, in that order. Nothing for any other notification.
+    pub who_for: Option<NoticeWhoFor>,
+}
+
+/// A notification asking who his words are for: the words, and the agents to pick from.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoticeWhoFor {
+    /// The id his words are held under on his computer: what his pick answers.
+    pub held: String,
+    /// His words, cut to fit when they are long (`cut`).
+    pub words: String,
+    pub cut: bool,
+    /// The agents they could be for, likeliest first: each by id, as a screen shows its name, its badge and the
+    /// computer that has it.
+    pub candidates: Vec<NoticeCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoticeCandidate {
+    pub agent: String,
+    pub name: String,
+    pub badge: String,
+    pub computer: String,
 }
 
 /// How hard a notification breaks in on him, as the host's system has it.
@@ -202,7 +226,17 @@ fn opened(links: Vec<String>, sealed: Option<String>, colours: std::collections:
     let room = n.team.as_ref().map(|t| room_id(&StationId::new(keys.channel.as_str()), t.as_ref())).unwrap_or_default();
     let level = NoticeLevel::of(&n);
     let agent = n.agent.unwrap_or_default();
-    let buttons = match (n.permission, n.cut, n.options.is_empty()) {
+    let who_for = n.who_for.map(|w| NoticeWhoFor { held: w.held.as_str().to_string(), words: w.words, cut: w.cut, candidates: w.candidates.into_iter().map(|c| NoticeCandidate { agent: c.agent.to_string(), name: c.name, badge: c.badge, computer: c.computer }).collect() });
+    // asked who his words are for: its buttons are the agents they could be for, by name, likeliest first, with
+    // the computer that has each when they are on more than one
+    let options = match &who_for {
+        Some(w) => {
+            let computers: std::collections::HashSet<&str> = w.candidates.iter().map(|c| c.computer.as_str()).collect();
+            w.candidates.iter().map(|c| if computers.len() > 1 { format!("{} on {}", c.name, c.computer) } else { c.name.clone() }).collect()
+        }
+        None => n.options,
+    };
+    let buttons = match (n.permission, n.cut, options.is_empty()) {
         (true, false, _) => NoticeButtonSet::Permit,
         (true, true, _) => NoticeButtonSet::PermitAfterReading,
         (false, _, true) => NoticeButtonSet::Reply,
@@ -221,7 +255,7 @@ fn opened(links: Vec<String>, sealed: Option<String>, colours: std::collections:
         badge: n.badge,
         agent,
         question: n.kind == Some(Kind::NeedsYou),
-        options: if n.permission { Vec::new() } else { n.options },
+        options: if n.permission { Vec::new() } else { options },
         permission: n.permission,
         buttons,
         level,
@@ -229,6 +263,7 @@ fn opened(links: Vec<String>, sealed: Option<String>, colours: std::collections:
         rev: n.rev,
         replacing: n.replacing,
         state: n.state.map(Into::into),
+        who_for,
     } })
 }
 
@@ -340,7 +375,7 @@ pub fn notice_register_again(registered: bool, current: bool, tried: u32) -> boo
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CarryProtocol;
 impl airband_core::schema::Versioned for CarryProtocol {
-    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.notice-carry", oldest: 1, newest: 1 };
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.notice-carry", oldest: 1, newest: 2 };
 }
 
 /// What a shown notification carries for when he acts on it. The host keeps it with the notification as the
@@ -352,6 +387,9 @@ pub enum NoticeCarry {
     Message { station: String, message: String, rev: u64, room: String, agent: String, options: Vec<String>, from: String, words: String, tag: String },
     /// What the app said of an answer he gave on a notification, about this agent.
     Told { room: String, agent: String },
+    /// A notification asking who his words are for (version 2): the id they are held under, and the agents its
+    /// buttons stand for, by id, in the order of its buttons.
+    WhoFor { station: String, held: String, agents: Vec<String>, tag: String },
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Carried {
@@ -373,6 +411,9 @@ pub fn notice_carry(carry: NoticeCarry) -> String {
 /// What an opened notification carries.
 #[uniffi::export]
 pub fn notice_carry_of(notice: OpenedNotice) -> NoticeCarry {
+    if let Some(w) = notice.who_for {
+        return NoticeCarry::WhoFor { station: notice.station, held: w.held, agents: w.candidates.into_iter().map(|c| c.agent).collect(), tag: notice.tag };
+    }
     NoticeCarry::Message { station: notice.station, message: notice.message, rev: notice.rev, room: notice.room, agent: notice.agent, options: notice.options, from: notice.title, words: notice.body, tag: notice.tag }
 }
 /// What a notification shown before the record had a version carried (version 0): each field under its own
@@ -433,6 +474,9 @@ pub enum NoticeResponse {
     /// He answered it, with these words, standing for this button when one was tapped ([`Desk::answer_now`]).
     /// What the app says of it goes under `notice`, so what it says later takes the place of what it said before.
     Answer { station: String, message: String, room: String, agent: String, text: String, tapped: Option<Tapped>, notice: String },
+    /// He picked who his held words are for, from the notification that asked ([`Desk::answer_who_for_now`]).
+    /// What the app says of it goes under `notice`.
+    WhoFor { station: String, held: String, agent: String, notice: String },
     /// He tapped what the app said of an answer: open on that agent.
     Look { room: String, agent: String },
     /// Nothing to do: a notification this build cannot read, a button it did not make, or nothing typed.
@@ -448,6 +492,15 @@ pub fn notice_response(carry: Option<String>, action: Option<String>, typed: Opt
     let (station, message, rev, room, agent, options, from, words) = match carry {
         NoticeCarry::Told { room, agent } => return if action.is_none() { NoticeResponse::Look { room, agent } } else { NoticeResponse::Nothing },
         NoticeCarry::Message { station, message, rev, room, agent, options, from, words, tag: _ } => (station, message, rev, room, agent, options, from, words),
+        // a button stands for an agent, by its place; anything else (a tap on it, a reply typed) is the app's to
+        // open, where he can say it there
+        NoticeCarry::WhoFor { station, held, agents, tag: _ } => {
+            let picked = action.as_deref().and_then(|id| id.strip_prefix(OPTION)).and_then(|n| n.parse::<usize>().ok()).and_then(|i| agents.get(i).cloned());
+            return match picked {
+                Some(agent) => NoticeResponse::WhoFor { notice: format!("answer-{held}"), station, held, agent },
+                None => NoticeResponse::Nothing,
+            };
+        }
     };
     let (text, tapped) = match action.as_deref() {
         None if message.is_empty() => return NoticeResponse::Nothing,
@@ -553,7 +606,7 @@ mod tests {
         assert_eq!(notice_response(told.clone(), None, None), NoticeResponse::Look { room: "ch1/shop".into(), agent: "a1".into() });
         assert!(notice_in_front(told) && !notice_in_front(carry));
         // one kept by a build that wrote another version, or not this at all, is nothing to act on
-        let newer = notice_carry(message(&[])).replace("airband.notice-carry/1", "airband.notice-carry/2");
+        let newer = notice_carry(message(&[])).replace("airband.notice-carry/2", "airband.notice-carry/3");
         assert_eq!(notice_response(Some(newer.clone()), None, None), NoticeResponse::Nothing);
         assert!(!notice_in_front(Some(newer)));
         assert_eq!(notice_response(None, None, None), NoticeResponse::Nothing);

@@ -64,6 +64,13 @@ extension RadioModel {
     func showAgents(_ open: Bool) { desk.showAgents(open: open) }
 
     /// End an agent its computer runs: it finishes and leaves the radio.
+    /// Give an agent its computer runs back to a terminal of his: with what carries it on there, to copy.
+    func giveBack(_ agent: DeskMember, then: @escaping (DeskGivenBack) -> Void) {
+        ask("It was not given back.", { try self.desk.giveBack(agent: agent.id) }) { given, wrong in
+            if let wrong { self.problem = wrong } else if let given { then(given) }
+        }
+    }
+
     func end(_ agent: DeskMember) {
         tell("It did not end.", { try self.desk.endAgent(agent: agent.id) }) { if self.only == agent.id { self.look(room: self.room) } }
     }

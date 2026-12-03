@@ -93,6 +93,12 @@ impl Radio {
         self.done::<at::TakeOver>(&airband_core::radio::TakeOver { agent: agent.into() })
     }
 
+    /// Have the tower give an agent it runs back to a terminal of his own: what carries the session on there.
+    /// Blocks: call it off the main thread.
+    pub(crate) fn give_back(&self, agent: String) -> Result<airband_core::radio::GivenBack, RadioError> {
+        Ok(self.link.call::<at::GiveBack>(None, &Nothing {}, &airband_core::radio::GiveBack { agent: agent.into() })?)
+    }
+
     /// Tell the tower which coding tools he uses, the one he uses most first.
     pub(crate) fn uses_tools(&self, tools: &[String]) -> Result<(), RadioError> {
         self.done::<at::Tools>(&airband_core::radio::UsesTools { tools: tools.to_vec() })

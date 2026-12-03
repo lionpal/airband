@@ -170,14 +170,15 @@ pub fn answer_notice(outcome: Option<AnswerOutcome>, callsign: Option<String>, t
         Some(c) => format!("{doing} to {c}"),
         None => doing.to_string(),
     };
-    let said = format!("\u{201C}{text}\u{201D}.");
+    // a pick of who his words are for has no words of its own to quote
+    let said = if text.is_empty() { String::new() } else { format!("\u{201C}{text}\u{201D}. ") };
     let (title, why) = match outcome {
         None => (to("Still sending"), "Open airband to check.".to_string()),
         Some(AnswerOutcome::Sent) => return None,
         Some(AnswerOutcome::KeptForLater { why }) => (to("Waiting to send"), why),
         Some(AnswerOutcome::Refused { why } | AnswerOutcome::NotPaired { why }) => (to("Not delivered"), why),
     };
-    Some(AnswerNotice { title, body: format!("{said} {why}") })
+    Some(AnswerNotice { title, body: format!("{said}{why}") })
 }
 
 #[cfg(test)]
@@ -188,6 +189,9 @@ mod notice_tests {
     fn an_answer_from_a_notification_is_told_by_what_became_of_it_and_never_names_a_guess() {
         let n = answer_notice(Some(AnswerOutcome::Refused { why: "Nope.".into() }), Some("shop 1".into()), "Yes".into()).unwrap();
         assert_eq!((n.title.as_str(), n.body.as_str()), ("Not delivered to shop 1", "\u{201C}Yes\u{201D}. Nope."));
+        // a pick from "Who is that for?" quotes nothing
+        let n = answer_notice(Some(AnswerOutcome::Refused { why: "Nope.".into() }), Some("shop 1".into()), String::new()).unwrap();
+        assert_eq!(n.body, "Nope.");
         // who it was for is not known here: no stand-in name is made up
         assert_eq!(answer_notice(None, None, "Yes".into()).unwrap().title, "Still sending");
         assert_eq!(answer_notice(Some(AnswerOutcome::KeptForLater { why: "Later.".into() }), None, "Yes".into()).unwrap().title, "Waiting to send");
@@ -570,7 +574,18 @@ impl Radio {
     /// that time it is left in the outbox under the same id, to go when it can, and the caller is told.
     pub(crate) fn answer_now(&self, text: String, re: String, act: Option<Act>) -> AnswerOutcome {
         // one record of it, tried now and kept as it is: a button's answer stays what the button stood for
-        let out = Outgoing::new(random_hex(12), text, Some(re), None, None, Vec::new(), Vec::new()).with_act(act.as_ref());
+        self.send_now(Outgoing::new(random_hex(12), text, Some(re), None, None, Vec::new(), Vec::new()).with_act(act.as_ref()))
+    }
+
+    /// His pick, from a notification, of the agent his held words are for (`held`, the id they are held under):
+    /// sent now as `answers` with that one agent and no words, the way the app sends a pick. Blocks for some
+    /// seconds at most.
+    pub(crate) fn answer_who_for_now(&self, held: String, agent: String) -> AnswerOutcome {
+        self.send_now(Outgoing { answers: Some(held), to: vec![agent], ..Outgoing::new(random_hex(12), String::new(), None, None, None, Vec::new(), Vec::new()) })
+    }
+
+    /// Send this now, trying a few times, and say what became of it ([`AnswerOutcome`]).
+    fn send_now(&self, out: Outgoing) -> AnswerOutcome {
         let u = out.utterance();
         let mut failed = LinkError::Unreachable(Way::Relay);
         for attempt in 0..crate::retry::NOW_TRIES {
@@ -586,6 +601,8 @@ impl Radio {
                 }
                 // an answer to a request for leave that had ended: it did nothing, and he is told so where he gave it
                 Ok(Sent::Answered(reply)) if (reply.came == airband_core::radio::Came::RequestOver) => return AnswerOutcome::Refused { why: reply.say },
+                // a pick that came after the words it was for had gone, or were let go: nothing was sent, and why
+                Ok(Sent::Answered(airband_core::radio::Reply { stale_answer: Some(stale), .. })) => return AnswerOutcome::Refused { why: crate::outbox::stale_said(stale.why) },
                 // his computer has it: that is the answer given, unless it says the agent did not get it. Then
                 // it is kept in the chat as not delivered, as anything of his is
                 Ok(Sent::Answered(reply)) if crate::outbox::keep_answered(&self.store, &*self.host, &self.senses.takes, out.clone(), &reply) => {

@@ -97,6 +97,16 @@ impl Desk {
         self.shared.host.changed();
         outcome
     }
+    /// His pick, from the notification that asked, of the agent his held words are for (`held`, as
+    /// [`NoticeWhoFor::held`]): sent now to the computer the notification came from, and nowhere else. Blocks for
+    /// some seconds at most. What became of it, with the words he is told.
+    pub fn answer_who_for_now(&self, station: String, held: String, agent: String) -> AnswerOutcome {
+        let radio = self.shared.state.lock().unwrap().computer(&StationId::new(station.as_str())).map(|s| s.radio.clone());
+        let Some(radio) = radio else { return AnswerOutcome::NotPaired { why: UNPAIRED.into() } };
+        let outcome = radio.answer_who_for_now(held, agent);
+        self.shared.host.changed();
+        outcome
+    }
     /// Send what he typed. Who it is for, in this order: tags at its start (`@shop2`, `@shop`, `@all`); the
     /// message `re` if he picked one; the `agent` he is looking at; otherwise the tower works it out from his
     /// words, among the agents of the `room` he is in or among all of them. It goes to the computer that has

@@ -180,7 +180,7 @@ mod tests {
     use super::*;
 
     fn agent(id: &str, held: bool, taking_over: Option<TakingOver>) -> ChatAgent {
-        ChatAgent { id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over }
+        ChatAgent { id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, gives_back: false, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over }
     }
     fn send(id: &str) -> Then {
         Then::Send { outgoing: id.into() }

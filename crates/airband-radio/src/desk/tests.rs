@@ -44,7 +44,7 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
         failing_since: None,
         reading: None,
         reads_failed: None,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { taking_over: None, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { taking_over: None, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, gives_back: false, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -383,6 +383,19 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let wrong = airband_core::encode::base64(&keys.seal(Direction::Push, b"{\"not\": 1}"));
     assert_eq!(open(vec![link(&laptop)], wrong, Default::default()), Err(NoticeTrouble::NotANotice));
     assert_eq!(station_id(&link(&laptop)).as_str(), keys.channel);
+    // asked who his words are for: the agents they could be for are its buttons, likeliest first, with their
+    // computers when there are two; a tap on one is his pick of that agent, sent as one
+    let who = |agent: &str, name: &str, computer: &str| airband_core::radio::Candidate { agent: agent.into(), name: name.into(), badge: "S".into(), computer: computer.into() };
+    let asking = Notice { id: "q-9".into(), text: "Who is that for? shop 2 or site 1.".into(), options: Vec::new(), who_for: Some(airband_core::radio::WhoFor { held: "q-9".into(), words: "move the order".into(), cut: false, candidates: vec![who("a2", "shop 2", "studio"), who("b1", "site 1", "mini")] }), ..question.clone() };
+    let got = open(vec![link(&laptop)], seal(&asking), Default::default()).unwrap();
+    assert_eq!(got.options, ["shop 2 on studio", "site 1 on mini"]);
+    assert_eq!(got.buttons, NoticeButtonSet::Answers);
+    assert_eq!(got.who_for.as_ref().map(|w| w.held.as_str()), Some("q-9"));
+    let carry = Some(notice_carry(notice_carry_of(got)));
+    assert_eq!(notice_response(carry.clone(), Some(notice_option_id(1)), None), NoticeResponse::WhoFor { station: keys.channel.clone(), held: "q-9".into(), agent: "b1".into(), notice: "answer-q-9".into() });
+    // no button but those: a reply typed under it, or a button it did not make, does nothing here
+    assert_eq!(notice_response(carry.clone(), Some(notice_option_id(2)), None), NoticeResponse::Nothing);
+    assert_eq!(notice_response(carry, Some("reply".into()), Some("shop 2".into())), NoticeResponse::Nothing);
 }
 
 #[test]

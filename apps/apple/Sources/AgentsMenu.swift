@@ -18,6 +18,8 @@ struct AgentsMenu: View {
     @State private var taking: DeskMember?
     /// The agent he is about to end.
     @State private var ending: DeskMember?
+    /// An agent given back to a terminal: what carries it on there, shown for him to copy.
+    @State private var givenBack: DeskGivenBack?
     @State private var newTeam = ""
 
     /// The small line under an agent's name, after its model: how hard it thinks, and "terminal" for one the
@@ -98,6 +100,9 @@ struct AgentsMenu: View {
                             if agent.canStop {
                                 Button { model.askStop(agent) } label: { Label("Stop what it is doing", systemImage: "stop.fill") }
                             }
+                            if agent.givesBack {
+                                Button { model.giveBack(agent) { givenBack = $0 } } label: { Label("Give back to the terminal", systemImage: "arrow.up.to.line") }
+                            }
                             if agent.ends {
                                 Button(role: .destructive) { ending = agent } label: { Label("End this agent", systemImage: "xmark.circle") }
                             }
@@ -135,6 +140,12 @@ struct AgentsMenu: View {
         }
         .darkPage()
         .takeOverAlert($taking)
+        .alert("Carry it on in a terminal", isPresented: $givenBack.isSet()) {
+            Button("Copy") { if let given = givenBack { UIPasteboard.general.string = given.command }; givenBack = nil }
+            Button("Done", role: .cancel) { givenBack = nil }
+        } message: {
+            Text(givenBack?.command ?? "")
+        }
         .alert("End \(ending?.callsign ?? "")?", isPresented: $ending.isSet()) {
             Button("End", role: .destructive) { if let agent = ending { model.end(agent) }; ending = nil }
             Button("Cancel", role: .cancel) { ending = nil }
