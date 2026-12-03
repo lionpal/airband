@@ -27,9 +27,15 @@ struct PasteOffer: View {
     @EnvironmentObject var model: RadioModel
 
     var body: some View {
-        PasteButton(payloadType: String.self) { strings in
-            let text = strings.joined(separator: "\n")
-            DispatchQueue.main.async { model.paste(text) }
+        // text, or a link copied on its own (some apps put only the link on the clipboard)
+        PasteButton(supportedContentTypes: [.plainText, .url]) { providers in
+            Task { @MainActor in
+                var parts: [String] = []
+                for provider in providers {
+                    if let text = await Self.text(of: provider) { parts.append(text) }
+                }
+                if !parts.isEmpty { model.paste(parts.joined(separator: "\n")) }
+            }
         }
         .labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.mini).tint(Palette.raised)
         .contextMenu { Button("Hide", systemImage: "eye.slash") { model.putPasteAside() } }
@@ -71,5 +77,19 @@ struct PastedChip: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+}
+
+extension PasteOffer {
+    /// What one pasted item says: its text when it has some, else the link.
+    static func text(of provider: NSItemProvider) async -> String? {
+        if provider.canLoadObject(ofClass: NSString.self) {
+            let text: String? = await withCheckedContinuation { done in _ = provider.loadObject(ofClass: NSString.self) { object, _ in done.resume(returning: object as? String) } }
+            if let text, !text.isEmpty { return text }
+        }
+        if provider.canLoadObject(ofClass: URL.self) {
+            return await withCheckedContinuation { done in _ = provider.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url?.absoluteString) } }
+        }
+        return nil
     }
 }
