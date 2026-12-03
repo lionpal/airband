@@ -838,9 +838,11 @@ mod tests {
         assert!(steps.iter().all(|s| s.outcome.is_err() && s.what == what_of::<at::Utterance>()));
         // the link's own trail has them too, a line each, with nothing of what he said
         // (a port nobody listens on refuses at once on some systems and is silent on others: either is his
-        // computer not answering)
+        // computer not answering). Windows tries a refused connection again for about two seconds, so there the
+        // address is given up on as too slow rather than refused
         let ways: Vec<(Way, Option<LinkError>)> = link.lines().into_iter().filter_map(|l| if let Line::Step(s) = l { Some((s.way, s.outcome.err())) } else { None }).collect();
-        assert_eq!(ways, [(Way::Near, Some(LinkError::Unreachable(Way::Near))), (Way::Relay, Some(LinkError::Unreachable(Way::Relay)))]);
+        assert!(matches!(ways[0], (Way::Near, Some(LinkError::Unreachable(Way::Near) | LinkError::TimedOut(Way::Near)))), "{ways:?}");
+        assert_eq!(ways[1..], [(Way::Relay, Some(LinkError::Unreachable(Way::Relay)))]);
         assert!(!link.trail().iter().any(|l| l.contains("ship it")));
         // the address that did not answer is left alone for a while: the next try goes by the relay only
         let (_, again) = link.utterance_once(&said("0123456789ab", "ship it"));
@@ -1093,6 +1095,10 @@ mod tests {
         let dead = Link::new(Pairing::Relay { relay: sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0, secret: secret.clone() }, "test", Trail::open(None)).unwrap();
         dead.set_direct(vec!["http://127.0.0.1:9".into()]);
         assert_eq!(opening_feed(&dead).0.ok().as_deref(), Some("by relay"));
+        // the relay answers first; the address is still being tried until it fails, which on Windows, where a
+        // refused connection is tried again for about two seconds, comes after
+        let tried = (0..100).any(|_| dead.reach().1 != DeskPath::Trying || { std::thread::sleep(Duration::from_millis(100)); false });
+        assert!(tried, "the address nothing answers at was still being tried after ten seconds");
         let (relay, near, now) = dead.reach();
         assert_eq!((relay, now), (DeskPath::Working, Some(DeskWay::Relay)));
         let why = LinkError::Unreachable(Way::Near).said();
