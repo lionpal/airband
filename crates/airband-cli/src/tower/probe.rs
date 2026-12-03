@@ -1,14 +1,52 @@
 //! Commands for trying the tower's judgement by hand, and for `airband setup` to see that its model answers.
 use super::*;
 
-pub(crate) fn triage(cfg: Config) -> Result<(), String> {
-    let mut full = String::new();
-    std::io::Read::read_to_string(&mut std::io::stdin(), &mut full).map_err(|e| e.to_string())?;
+/// `airband triage`: a message on standard input; prints what he would be given for it, as a line of words.
+/// `airband triage --json`: one message as JSON on standard input ([`Triage`]); prints what the tower made of
+/// it as JSON ([`Triaged`]), or why no model answered. For trying the judgement by hand and for the summary
+/// eval (`tools/evals/`), which compares one build's prompts with another's through this.
+pub(crate) fn triage(cfg: Config, args: &[String]) -> Result<(), String> {
+    let json = crate::words("triage", args, &[], &["--json"])?.is_on("json");
+    let mut input = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).map_err(|e| e.to_string())?;
     let rt = runtime()?;
-    let item = Item { notice: false, full: full.trim().to_string(), kind: None, say: None, asked: None };
-    let j = rt.block_on(prepare(&Settings::held(cfg), &item));
-    println!("{}\t{}\t{}", super::store::word(&j.kind).unwrap_or_default(), j.say, j.options.iter().enumerate().map(|(i, o)| if j.recommended == Some(i as u32) { format!("[{o}]") } else { o.clone() }).collect::<Vec<_>>().join(" | "));
+    if !json {
+        let item = Item { notice: false, full: input.trim().to_string(), kind: None, say: None, asked: None };
+        let j = rt.block_on(prepare(&Settings::held(cfg), &item));
+        println!("{}\t{}\t{}", super::store::word(&j.kind).unwrap_or_default(), j.say, j.options.iter().enumerate().map(|(i, o)| if j.recommended == Some(i as u32) { format!("[{o}]") } else { o.clone() }).collect::<Vec<_>>().join(" | "));
+        return Ok(());
+    }
+    let asked: Triage = serde_json::from_str(&input).map_err(|e| format!("standard input is not a message as JSON: {e}"))?;
+    let item = Item { notice: false, full: asked.message.trim().to_string(), kind: None, say: None, asked: asked.asked };
+    let settings = Settings::held(cfg.clone());
+    // no model answer is said, never stood in for by the message as written: the eval counts it as a failure
+    let j = rt.block_on(judge::summarize_by(&settings, &cfg, &item)).ok_or("no model answered")?;
+    let out = Triaged { kind: super::store::word(&j.kind).unwrap_or_default(), say: j.say, options: j.options, recommended: j.recommended, read: j.read, cut: j.cut, background: j.background, own_session: j.own_session };
+    println!("{}", serde_json::to_string(&out).map_err(|e| e.to_string())?);
     Ok(())
+}
+
+/// One message for `airband triage --json`: what the agent wrote, and the last thing he told it, if anything.
+#[derive(Deserialize)]
+struct Triage {
+    message: String,
+    #[serde(default)]
+    asked: Option<String>,
+}
+
+/// What `airband triage --json` prints: what he would be given for the message.
+#[derive(Serialize)]
+struct Triaged {
+    kind: String,
+    /// His line, which is also what he hears.
+    say: String,
+    /// The answers on the question card, and which the agent itself recommended.
+    options: Vec<String>,
+    recommended: Option<u32>,
+    read: Option<String>,
+    cut: bool,
+    background: bool,
+    own_session: bool,
 }
 
 /// Does the model that reads for the tower answer? For `airband setup`.
