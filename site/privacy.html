@@ -21,13 +21,26 @@ p, li { margin: 0 0 12px; }
 ul { margin: 0; padding-left: 20px; }
 .when { color: var(--quiet); font-size: 15px; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
+.foot { margin-top: 16px; font-size: 14px; color: var(--quiet); }
+/* the top bar, as on the homepage */
+.masthead { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.gh { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; color: var(--ink); font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.gh:hover { border-color: var(--ink); }
+@media (max-width: 420px) { .gh { padding: 8px 11px; font-size: 14px; } }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); text-decoration: none; }
 </style>
 </head>
 <body>
 <main>
-  <a href="/">airband</a>
+  <div class="masthead">
+    <a class="brand" href="/">
+    <svg width="30" height="30" viewBox="0 0 512 512" aria-hidden="true"><g transform="translate(256 350) scale(0.88)"><g fill="none" stroke="#3DDC97" stroke-width="40" stroke-linecap="round"><path d="M-93.3 -93.3 A132 132 0 0 1 93.3 -93.3"/><path d="M-151.3 -151.3 A214 214 0 0 1 151.3 -151.3"/><path d="M-209.3 -209.3 A296 296 0 0 1 209.3 -209.3"/></g><g transform="scale(0.82)" fill="#F4F4F0" stroke="#F4F4F0" stroke-width="10" stroke-linejoin="round"><path d="M0 -92 C10 -92 14 -70 14 -50 L14 70 C14 82 8 90 0 92 C-8 90 -14 82 -14 70 L-14 -50 C-14 -70 -10 -92 0 -92 Z"/><path d="M0 -40 L96 20 L96 36 L0 8 L-96 36 L-96 20 Z"/><path d="M0 54 L40 84 L40 94 L0 82 L-40 94 L-40 84 Z"/></g></g></svg>
+      airband
+    </a>
+    <a class="gh" href="https://github.com/lionpal/airband"><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+  </div>
   <h1>Privacy Policy</h1>
-  <p class="when">Last updated: December 1, 2026</p>
+  <p class="when">Last updated: December 3, 2026</p>
 
   <p>This Privacy Policy describes Our policies and procedures on the collection, use and disclosure of Your information when You use the Service and tells You about Your privacy rights and how the law protects You.</p>
 <p>We use Your Personal data to provide and improve the Service. By using the Service, You agree to the collection and use of information in accordance with this Privacy Policy.</p>
@@ -38,31 +51,33 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
   <h2>What stays on your devices</h2>
   <ul>
     <li>Your messages, your agents' messages and your settings are kept on your phone and your computer.</li>
-    <li>API keys you enter are stored encrypted on your phone or your computer. We never see them.</li>
+    <li>API keys you enter are stored encrypted on the phone or computer that uses them.</li>
     <li>Logs stay on the device that wrote them. A diagnostic is only ever shared if you copy it and send it yourself.</li>
-    <li>Models you run on your phone or your computer work there. Nothing they hear, read or say is sent anywhere.</li>
+    <li>Models that run on your phone or your computer send nothing anywhere.</li>
   </ul>
 
   <h2>What passes through our server</h2>
-  <p>When your phone is away from your computer's network, messages between them go through our relay. They are end-to-end encrypted with a key that only your phone and your computer hold, so we cannot read them.</p>
+  <p>Messages between your phone and your computer are end-to-end encrypted with a key that only your phone and your computer hold. Your phone sends them straight to your computer when it can reach it, on the same network or over a private network such as Tailscale. At those addresses your computer answers only encrypted requests from a paired phone. When your phone can't reach it that way, the messages go through our relay, which cannot read them.</p>
   <ul>
     <li>If your computer is off, the relay holds the encrypted messages for it for up to seven days, then deletes them.</li>
     <li>For each pairing the relay keeps a random name for the connection and two codes that let it tell your devices from anyone else's. Neither says who you are.</li>
-    <li>To send a notification, your computer hands the relay an encrypted note and your phone's notification address, which the relay passes to Apple. The relay does not keep the address.</li>
-    <li>For a request that fails, the relay records the time, the kind of request, its size and the first characters of that random name. It counts requests by internet address, in memory, to limit abuse.</li>
+    <li>To send a notification, your computer hands the relay an encrypted note, your phone's notification address and the delivery details Apple needs, such as whether to make a sound. The relay passes them to Apple and does not keep or record them.</li>
+    <li>For a request that fails, the relay records the time, the kind of request, its result, how long it took, its size, how many requests were waiting on that connection, and the first six characters of that random name. These records are kept for two weeks. The relay also counts requests by internet address, in memory, to limit abuse.</li>
   </ul>
   <p>You can pair your phone directly with your computer and not use the relay at all. You then get no notifications.</p>
 
   <h2>Services you choose</h2>
   <p>You pick what writes your summaries, what listens and what speaks. If you pick a service from another company, such as Anthropic, OpenAI, Google or ElevenLabs, the text or audio for that job goes from your device to that company, under your own login or key and their terms. It does not pass through us.</p>
-  <p>Listening and speaking happen on your phone. With a model on the phone, your voice never leaves it. With a service, your phone sends the audio or the text directly to that company, with a key you entered on the phone. Your computer never receives your voice and holds no key for it.</p>
+  <p>Summaries are made by your computer: it sends your agents' messages to the model you picked, with keys and tokens in them masked first.</p>
+  <p>Listening and speaking happen on your phone. With a model on the phone, your voice never leaves it. With a service, your phone sends the audio or the text directly to that company, with a key you entered on the phone. Your computer never receives your voice.</p>
   <p>When you enter a key, your phone asks that company once whether the key works, before keeping it. The key goes to that company and nowhere else.</p>
-  <p>Your coding agents talk to their own providers as they always have. airband does not change that.</p>
+  <p>Your coding agents talk to their own providers as they always have.</p>
 
   <h2>This website</h2>
   <ul>
     <li>The website no longer asks for your email. If you left it earlier for a TestFlight invite, we still keep it in the relay's database, on our server, with the time you left it. If we sent you an invite, we gave it to Apple, which emailed you through TestFlight. We also use it to send news about airband. Ask and we delete it.</li>
     <li>The page loads its typeface from Google Fonts, so Google sees the request. There are no cookies and no analytics.</li>
+    <li>The app and the program on your computer download airband's list of services and tools from airband.dev, and the app downloads the models that run on your phone from there. Nothing of yours is sent with these downloads.</li>
   </ul>
 
 
@@ -80,7 +95,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
 <li><strong>Affiliate</strong> means an entity that controls, is controlled by, or is under common control with a party, where &quot;control&quot; means ownership of 50% or more of the shares, equity interest or other securities entitled to vote for election of directors or other managing authority.</li>
 <li><strong>Business</strong>, for the purpose of CCPA/CPRA, refers to the Company as the legal entity that collects Consumers&apos; personal information and determines the purposes and means of the processing of Consumers&apos; personal information, or on behalf of which such information is collected and that alone, or jointly with others, determines the purposes and means of the processing of consumers&apos; personal information, that does business in the State of California.</li>
 <li><strong>CCPA</strong> and/or <strong>CPRA</strong> refers to the California Consumer Privacy Act (the &quot;CCPA&quot;) as amended by the California Privacy Rights Act of 2020 (the &quot;CPRA&quot;).</li>
-<li><strong>Company</strong> (referred to as either &quot;the Company&quot;, &quot;We&quot;, &quot;Us&quot; or &quot;Our&quot; in this Agreement) refers to lols lol, Co., 17521 Lighthouse Ln, Jonestown TX 78645. For the purposes of the GDPR, the Company is the Data Controller.</li>
+<li><strong>Company</strong> (referred to as either &quot;the Company&quot;, &quot;We&quot;, &quot;Us&quot; or &quot;Our&quot; in this Agreement) refers to lols lol, Co., 131 Continental Dr, Suite 305, Newark, DE 19713 US. For the purposes of the GDPR, the Company is the Data Controller.</li>
 <li><strong>Consumer</strong>, for the purpose of the CCPA/CPRA, means a natural person who is a California resident. A resident, as defined in the law, includes (1) every individual who is in the USA for other than a temporary or transitory purpose, and (2) every individual who is domiciled in the USA who is outside the USA for a temporary or transitory purpose.</li>
 <li><strong>Cookies</strong> are small files that are placed on Your computer, mobile device or any other device by a website, containing the details of Your browsing history on that website among its many uses.</li>
 <li><strong>Country</strong> refers to: Delaware, United States</li>
@@ -154,6 +169,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
 <p>For more information about Your rights under the CCPA/CPRA, please contact us at <a href="mailto:c@lols.lol">c@lols.lol</a></p>
   </div>
   <hr>
+  <p class="foot"><a href="/help">Help</a> · <a href="/architecture">How it works</a> · <a href="/terms">Terms</a></p>
 </main>
 </body>
 </html>
