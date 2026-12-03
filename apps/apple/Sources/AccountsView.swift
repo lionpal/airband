@@ -1,6 +1,7 @@
 import SwiftUI
+import UIKit
 
-/// The accounts his agents run under, by coding tool: how much of each is used, and a tap to move every
+/// The accounts his agents run under, by computer and in it by coding tool: how much of each is used, and a tap to move every
 /// session on that computer to another one. Signing in to a new account is done at the computer.
 struct AccountsView: View {
     @EnvironmentObject var model: RadioModel
@@ -8,26 +9,32 @@ struct AccountsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                ForEach(accountsByTool(accounts: model.accounts), id: \.harness) { tool in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(tool.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet).padding(.horizontal, 6)
-                        ForEach(tool.rows, id: \.key) { r in
-                            Button { model.useAccount(r.station, r.entry) } label: { row(r) }
-                                .buttonStyle(.plain).allowsHitTesting(!r.entry.live && model.switching == nil) // not disabled: that would fade the one in use
-                                .accessibilityLabel(r.entry.live ? "\(r.shown), in use" : "Switch to \(r.shown)")
+                // each computer under its own name, and in it each coding tool's accounts
+                ForEach(accountsByComputer(accounts: model.accounts), id: \.station) { computer in
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(computer.name).font(.system(size: 20, weight: .bold)).padding(.horizontal, 6)
+                        ForEach(computer.tools, id: \.harness) { tool in
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(tool.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet).padding(.horizontal, 6)
+                                ForEach(tool.rows, id: \.key) { r in
+                                    Button { model.useAccount(r.station, r.entry) } label: { row(r) }
+                                        .buttonStyle(.plain).allowsHitTesting(!r.entry.live && model.switching == nil) // not disabled: that would fade the one in use
+                                        .accessibilityLabel(r.entry.live ? "\(r.shown), in use" : "Switch to \(r.shown)")
+                                }
+                            }
+                        }
+                        if let note = computer.note {
+                            Text(note).font(.system(size: 14)).foregroundStyle(Palette.quiet).padding(.horizontal, 6)
                         }
                     }
-                }
-                ForEach(model.accounts.filter { $0.note != nil }, id: \.station) { station in
-                    Text(model.view.severalComputers ? "\(station.name): \(station.note ?? "")" : station.note ?? "").font(.system(size: 14)).foregroundStyle(Palette.quiet).padding(.horizontal, 6)
                 }
                 if let problem = model.accountsProblem {
                     Text(problem).font(.system(size: 15)).foregroundStyle(Color.red).padding(.horizontal, 6)
                 }
-                if model.accounts.isEmpty {
-                    Text(model.accountsLoading ? "Checking…" : "No accounts yet.").font(.system(size: 15)).foregroundStyle(Palette.quiet).padding(.horizontal, 6)
-                } else if model.accounts.contains(where: { !$0.accounts.isEmpty }) {
-                    Text("To add an account, sign in on the computer.").font(.system(size: 14)).foregroundStyle(Palette.quiet).padding(.horizontal, 6)
+                if model.accounts.isEmpty && model.accountsLoading {
+                    Text("Checking…").font(.system(size: 15)).foregroundStyle(Palette.quiet).padding(.horizontal, 6)
+                } else {
+                    AddAccount()
                 }
             }
             .padding(16)
@@ -100,6 +107,35 @@ struct AccountsView: View {
     /// Green with room, amber when most of it is gone, red when nearly all.
     private static func colour(_ used: Double) -> Color {
         used >= nearlyAllUsed ? .red : used >= mostUsed ? Palette.ask : Palette.signal
+    }
+}
+
+/// How he adds an account: the command to run on his computer, which he can copy.
+private struct AddAccount: View {
+    @EnvironmentObject var model: RadioModel
+    private static let command = "airband accounts add"
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("To add an account, run this on your computer:").font(.system(size: 14)).foregroundStyle(Palette.quiet)
+            Button {
+                UIPasteboard.general.string = Self.command
+                // copied here to paste on the computer: the paste button does not offer it back
+                model.putPasteAside()
+                copied = true
+            } label: {
+                HStack {
+                    Text(Self.command).font(.system(size: 15, design: .monospaced)).foregroundStyle(Palette.ink)
+                    Spacer(minLength: 8)
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.soft)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.plain).accessibilityLabel(copied ? "Copied" : "Copy \(Self.command)")
+        }
+        .padding(.horizontal, 6)
     }
 }
 

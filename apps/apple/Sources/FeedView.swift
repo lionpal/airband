@@ -17,6 +17,10 @@ struct FeedView: View {
     @State var drawerDrag: CGFloat = 0
     /// How far his finger has pulled this team's or agent's chat to the right, on his way back to everyone's.
     @State var backDrag: CGFloat = 0
+    /// The little way the chat has still to come once it is back at everyone's, for its bounce.
+    @State var landing: CGFloat = 0
+    /// Just moved to another chat: it is put at its end without a glide.
+    @State var arriving = false
     /// How wide the chat is: how far a swipe back has to go.
     @State var chatWidth: CGFloat = 390
     @State var showScan = false
@@ -248,14 +252,22 @@ struct FeedView: View {
             // and swapped at once: an animated swap draws both chats over each other for a moment
             .transaction(value: chosen) { $0.animation = nil }
             // what he now looks at opens where he left it: at its end unless he had scrolled back
-            .onChange(of: chosen) { _, now in atEnd = places[now] == nil }
+            .onChange(of: chosen) { _, now in
+                atEnd = places[now] == nil
+                // another chat: it is at its end at once, never glided down to
+                arriving = true
+                if atEnd { proxy.scrollTo("end", anchor: .bottom) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { arriving = false }
+            }
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
             } action: { _, end in
                 endShown = end
                 // he is at the end and something below grew over it: back to it, in a glide
-                if !end, atEnd, !scrolling { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+                if !end, atEnd, !scrolling {
+                    if arriving { proxy.scrollTo("end", anchor: .bottom) } else { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+                }
             }
             .onScrollPhaseChange { _, phase in
                 scrolling = phase != .idle
@@ -285,7 +297,7 @@ struct FeedView: View {
                 _ = dy
                 // far enough, or flung: the chat goes off to the right and everyone's is there; else it springs back
                 if dx > chatWidth * Drawer.far || g.predictedEndTranslation.width - dx > Drawer.fling {
-                    goBack()
+                    swipedBack()
                 } else {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
                 }
@@ -304,9 +316,16 @@ struct FeedView: View {
                 if now > was { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .onChange(of: toEnd) { _, _ in withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
-            // the keyboard opening, or the box he types in growing a line: at the end, the end stays just above it
+            // the keyboard opening, or the box he types in growing a line: at the end, the end stays just above it.
+            // Whether it is at the end is read as the keyboard comes up, before it covers the end: on first coming
+            // into a chat it may not have been marked yet
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                if endShown { atEnd = true }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                if atEnd { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+                if atEnd {
+                    withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
             .onChange(of: barHeight) { was, now in
                 if atEnd, now > was { proxy.scrollTo("end", anchor: .bottom) }
@@ -380,14 +399,29 @@ extension FeedView {
 
 extension FeedView {
     /// Back to everyone's chat: this one goes off to the right with everyone's under it, then everyone's is the chat.
+    /// Back to everyone's at once, from the half button: a hard cut, as he prefers it.
     func goBack() {
+        var now = Transaction()
+        now.disablesAnimations = true
+        withTransaction(now) {
+            model.look()
+            backDrag = 0
+        }
+    }
+
+    /// Back to everyone's at the end of a swipe: the chat he pulled goes the rest of the way, and everyone's is
+    /// there at its latest.
+    func swipedBack() {
         withAnimation(.snappy(duration: 0.22)) { backDrag = max(chatWidth, 1) } completion: {
             var now = Transaction()
             now.disablesAnimations = true
             withTransaction(now) {
                 model.look()
                 backDrag = 0
+                landing = 18
             }
+            // everyone's chat is there at once, at its latest, and settles in with a small bounce
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) { landing = 0 }
         }
     }
 
@@ -407,7 +441,7 @@ extension FeedView {
                 feed
                     .background(backDrag > 0 ? Palette.ground : .clear)
                     .shadow(color: .black.opacity(backDrag > 0 ? 0.35 : 0), radius: 12, x: -4)
-                    .offset(x: backDrag)
+                    .offset(x: backDrag + landing)
             }
             // back with one tap of the thumb holding the phone: half a button hanging off the middle of the left
             // edge, see-through, so it covers almost nothing. It goes as a swipe back does

@@ -9,6 +9,8 @@ struct SetupView: View {
     // development only: `-airband.devPage Voice` opens Settings on that page (`Connection` too, or `Settings` for the list itself)
     @State private var devPage = Dev.text("devPage")
     @State private var scanning = false
+    /// The core has been told this is open, and not yet that it closed.
+    @State private var opened = false
     /// The computer he tapped the ✕ of, while he confirms.
     @State private var forgetting: DeskComputer?
 
@@ -133,11 +135,12 @@ struct SetupView: View {
             .navigationDestination(isPresented: Binding(get: { devPage == "Connection" }, set: { if !$0 { devPage = nil } })) { ConnectionPage().environmentObject(model) }
             .navigationDestination(isPresented: $showAccounts) { AccountsView().environmentObject(model) }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            // while Settings is open the core says what its choices show
-            .onAppear { model.settingsShown(true) }
-            .onDisappear { model.settingsShown(false) }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        // while Settings is open the core says what its choices show. On the stack, not its list: a page pushed
+        // over the list (Listening, Speaking) makes the list disappear, and the core would empty that page
+        .onAppear { if !opened { opened = true; model.settingsShown(true) } }
+        .onDisappear { if !scanning { opened = false; model.settingsShown(false) } }
     }
 }
 extension SetupView {

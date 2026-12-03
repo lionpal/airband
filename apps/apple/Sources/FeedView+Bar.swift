@@ -237,8 +237,8 @@ extension FeedView {
                 .buttonStyle(.plain).accessibilityLabel(model.talkCancellable ? "Cancel" : "Attach, or quick messages").accessibilityAddTraits(showQuick ? .isSelected : [])
                 // something copied and not yet pasted: a small paste button over its corner
                 .overlay(alignment: .topTrailing) {
-                    if model.view.composer.paste, !model.listening {
-                        PasteOffer().offset(x: 12, y: -12).transition(.scale(scale: 0.5).combined(with: .opacity))
+                    if model.view.composer.paste, !model.listening, !model.talkCancellable {
+                        PasteOffer().offset(x: 22, y: -26).transition(.scale(scale: 0.5).combined(with: .opacity))
                     }
                 }
                 .animation(.snappy(duration: 0.2), value: model.view.composer.paste)

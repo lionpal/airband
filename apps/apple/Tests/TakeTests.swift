@@ -3,7 +3,7 @@ import XCTest
 @testable import Airband
 
 @MainActor final class TakeTests: XCTestCase {
-    func testABannerBeingHeardAgainCanOnlyBePlayed() {
+    func testABannerBeingHeardAgainCannotBeTriedAgain() {
         XCTAssertFalse(TakeActions(DeskTake(id: "a", line: "Listening again.", busy: true)).canAct)
         XCTAssertTrue(TakeActions(DeskTake(id: "a", line: "Not heard. No words came back.", busy: false)).canAct)
     }

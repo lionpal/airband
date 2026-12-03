@@ -148,6 +148,26 @@ pub fn accounts_by_tool(accounts: Vec<StationAccounts>) -> Vec<ToolAccounts> {
     out
 }
 
+/// One computer's accounts, by coding tool: a heading on the accounts screen.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ComputerAccounts {
+    pub station: String,
+    pub name: String,
+    /// Its note, when it said one (why it could not read them, say).
+    pub note: Option<String>,
+    pub tools: Vec<ToolAccounts>,
+}
+
+/// Every computer's accounts, each under its own name, and in it by coding tool in the catalogue's order: the
+/// accounts screen. A computer with no accounts is still listed, with its note.
+#[uniffi::export]
+pub fn accounts_by_computer(accounts: Vec<StationAccounts>) -> Vec<ComputerAccounts> {
+    accounts
+        .into_iter()
+        .map(|station| ComputerAccounts { station: station.station.clone(), name: station.name.clone(), note: station.note.clone(), tools: accounts_by_tool(vec![station]) })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +186,23 @@ mod tests {
     }
     fn person(id: &str) -> AccountIdentity {
         AccountIdentity::Id { id: id.into(), org: Some("org".into()) }
+    }
+
+    #[test]
+    fn each_computer_is_listed_under_its_own_name_with_its_tools_and_no_name_on_its_rows() {
+        let station = |id: &str, n: usize| StationAccounts {
+            station: id.into(),
+            name: id.into(),
+            accounts: (0..n).map(|i| AccountEntry { id: format!("a{i}"), harness: "claude-code".into(), label: format!("acct {i}"), who: AccountWho::Unknown, live: i == 0, limits: Vec::new(), problem: None, limits_from: None }).collect(),
+            note: None,
+            checked_at: 0,
+        };
+        let shown = accounts_by_computer(vec![station("mini", 2), station("laptop", 0)]);
+        assert_eq!(shown.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["mini", "laptop"]);
+        assert_eq!(shown[0].tools.len(), 1);
+        assert_eq!(shown[0].tools[0].rows.len(), 2);
+        assert!(shown[0].tools[0].rows.iter().all(|r| r.computer_name.is_empty()));
+        assert!(shown[1].tools.is_empty());
     }
 
     #[test]

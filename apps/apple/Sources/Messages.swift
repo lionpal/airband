@@ -403,8 +403,9 @@ struct TakeBanner: View {
             Text(take.line).font(.system(size: 13)).foregroundStyle(Palette.ask).multilineTextAlignment(.trailing)
             HStack(spacing: 18) {
                 PlayTake(id: take.id)
+                // he can always let one go, even while it is being heard again
+                Button("Discard") { model.discardTake(take.id) }.foregroundStyle(Palette.quiet)
                 if TakeActions(take).canAct {
-                    Button("Discard") { model.discardTake(take.id) }.foregroundStyle(Palette.quiet)
                     Button("Try again") { model.takeAgain(take.id) }.foregroundStyle(Palette.ink)
                 }
             }
@@ -418,7 +419,7 @@ struct TakeBanner: View {
     }
 }
 
-/// What a banner offers: while it is being heard again it can only be played.
+/// What a banner offers: while it is being heard again it can be played or let go, not tried again.
 struct TakeActions {
     let canAct: Bool
     init(_ take: DeskTake) { canAct = !take.busy }

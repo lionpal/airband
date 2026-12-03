@@ -11,6 +11,8 @@ struct OnboardingView: View {
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
     @State private var scanning = false
+    /// The core has been told this is open, and not yet that it closed.
+    @State private var opened = false
     /// What runs on this phone and is not on it yet, asked about once before it is downloaded.
     @State private var downloads: DownloadAsk?
     @State private var wrong: String?
@@ -32,8 +34,9 @@ struct OnboardingView: View {
         .interactiveDismissDisabled()
         .fullScreenCover(isPresented: $scanning) { ScanSheet().environmentObject(model) }
         // development only: `-airband.devStep 2` opens on that step, for a screenshot
-        .onAppear { model.desk.firstRunOpen(at: UInt32(max(0, Dev.number("devStep")))); model.refresh() }
-        .onDisappear { model.desk.firstRunClose(); model.refresh() }
+        // The scanner covering it is not the first run closing: it would start again from its first screen
+        .onAppear { if !opened { opened = true; model.desk.firstRunOpen(at: UInt32(max(0, Dev.number("devStep")))); model.refresh() } }
+        .onDisappear { if !scanning { opened = false; model.desk.firstRunClose(); model.refresh() } }
         // paired on the computer's screen, by the scan or by a link, or in the demo: fetch what he chose and finish
         .onChange(of: run?.done == true) { _, done in if done { finish() } }
         .confirmationDialog(downloads?.title ?? "", isPresented: Binding(get: { downloads != nil }, set: { if !$0 { downloads = nil } }), titleVisibility: .visible) {

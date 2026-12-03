@@ -37,7 +37,7 @@ struct PasteOffer: View {
                 if !parts.isEmpty { model.paste(parts.joined(separator: "\n")) }
             }
         }
-        .labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.mini).tint(Palette.raised)
+        .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle).controlSize(.small).tint(Palette.raised)
         .contextMenu { Button("Hide", systemImage: "eye.slash") { model.putPasteAside() } }
         .accessibilityHint("Adds what you copied to your next message")
     }
