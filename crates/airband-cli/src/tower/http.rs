@@ -371,6 +371,40 @@ pub(super) mod tests {
         panic!("the hold was not acted on");
     }
 
+    /// The phone sends something he said straight and through the relay at once when it does not know which way
+    /// reaches (`airband-radio`'s `Link::race`): both copies arrive, under the utterance's one id, and the agent
+    /// is handed his words once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_same_words_arriving_two_ways_at_once_reach_the_agent_once() {
+        let ways = Arc::new(edges::deliver::FakeWays::default());
+        let app = app_on("two-ways", serde_json::json!({}), Arc::new(edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+        let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), pid: Some(std::process::id()), deliver: Some(Deliver::Socket { path: "/tmp/two-ways.sock".into(), token: None, replies: None }), ..crate::adapters::agent_with("a", "test") };
+        app.change().check_in(&agent).unwrap();
+        let said = airband_core::radio::Utterance { id: "u-two-ways".into(), text: "ship it".into(), to: vec!["a".into()], ..Default::default() };
+        let send = |via: &'static str| {
+            let mut req = as_radio(wire::Method::Post, "/v1/radio/utterance");
+            req.headers_mut().insert(VIA_HEADER, via.parse().unwrap());
+            *req.body_mut() = axum::body::Body::from(serde_json::to_string(&said).unwrap());
+            router(app.clone()).oneshot(req)
+        };
+        let (straight, relayed) = tokio::join!(send("own network"), send("relay"));
+        assert_eq!((straight.unwrap().status(), relayed.unwrap().status()), (StatusCode::OK, StatusCode::OK));
+        // handed over once it is worked out, and never a second time
+        for _ in 0..100 {
+            if !ways.0.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // asked again after (the way that lost, arriving late): the answer on record, nothing handed over again
+        assert_eq!(send("relay").await.unwrap().status(), StatusCode::OK);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let handed = ways.0.lock().unwrap().clone();
+        assert_eq!(handed.iter().map(|(agent, _)| agent.as_str()).collect::<Vec<_>>(), ["a"], "{} times", handed.len());
+        assert!(handed[0].1.ends_with("ship it"));
+    }
+
     #[tokio::test]
     async fn a_refusal_is_a_4xx_carrying_the_refusal_and_never_an_error_in_a_200() {
         let app = app("refusals");
