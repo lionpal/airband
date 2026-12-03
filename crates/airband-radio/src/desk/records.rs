@@ -313,7 +313,7 @@ pub enum UploadState {
 pub struct DeskReach {
     /// The computer, by its [`DeskComputer::id`], and what it is called to him.
     pub id: String,
-    pub computer: String,
+    pub computer_name: String,
     pub relay: Option<String>,
     pub near: Option<String>,
 }

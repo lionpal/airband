@@ -48,7 +48,7 @@ impl ChatAgent {
 }
 
 pub(crate) fn chat(m: airband_core::radio::Message) -> ChatMessage {
-    ChatMessage { seq: m.seq, id: m.id, at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || m.cancelled, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: m.queued, held_there: m.held_there, seen: m.seen.unwrap_or(0), options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent, station: String::new(), computer: String::new(), open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news }
+    ChatMessage { seq: m.seq, id: m.id, at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || m.cancelled, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: m.queued, held_there: m.held_there, seen: m.seen.unwrap_or(0), options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent, station: String::new(), computer_name: String::new(), open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news }
 }
 
 pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
@@ -128,7 +128,7 @@ pub struct ChatMessage {
     /// [`Desk`] merged them. Empty otherwise.
     pub station: String,
     /// That computer's name, to show beside who said it, when he is paired with several. Empty otherwise.
-    pub computer: String,
+    pub computer_name: String,
     /// It needs him and nothing has answered it yet. An inbox shows these.
     pub open: bool,
     /// Two characters for who said it ("S3", "CP"), and its team's place in the host's list of team colours.

@@ -126,7 +126,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         links: Vec::new(),
         agent: Some(o.agent.clone()).filter(|a| !a.is_empty()),
         station: if several { o.station.to_string() } else { String::new() },
-        computer: if several { state.computer_name(&o.station) } else { String::new() },
+        computer_name: if several { state.computer_name(&o.station) } else { String::new() },
         open: false,
         badge: agent.map(|a| a.badge.clone()).unwrap_or_default(),
         read: None,

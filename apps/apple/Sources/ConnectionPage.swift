@@ -15,7 +15,7 @@ struct ConnectionPage: View {
                     line("Through the relay", r.relay)
                     line("On this network", r.near)
                 } header: {
-                    Label(r.computer, systemImage: model.icon(of: r.id))
+                    Label(r.computerName, systemImage: model.icon(of: r.id))
                 }
             }
             Section {

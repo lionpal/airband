@@ -404,7 +404,7 @@ impl State {
                     ChatMessage {
                         answer_apart: apart(m),
                         station: if several { s.id().to_string() } else { String::new() },
-                        computer: if several { self.computer_name(&s.id()) } else { String::new() },
+                        computer_name: if several { self.computer_name(&s.id()) } else { String::new() },
                         colour: self.colours.of(&m.room),
                         // who said it and who it went to, by what each is called now
                         from: m.agent.as_ref().and_then(called).unwrap_or_else(|| m.from.clone()),
