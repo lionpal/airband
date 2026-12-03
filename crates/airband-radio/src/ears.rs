@@ -35,6 +35,17 @@ const READ_AGAIN: usize = RATE as usize / 2;
 /// Said after why he was not heard: nothing of it is lost.
 pub(crate) const KEPT: &str = "Your recording is in the chat to try again.";
 
+/// Said after why he was not heard, when the listening service could not be reached or its line went: it is
+/// heard by that service once it can be ([`heard_when_back`]).
+pub(crate) const KEPT_UNTIL_BACK: &str = "Your recording is kept, and is heard as soon as the listening service can be reached.";
+
+/// Whether what he said was not heard only because the listening service could not be reached, or its line
+/// went or was too slow: it is heard by the same service again once it can be reached. Anything else (it said
+/// no, it heard no words, nothing could listen) waits for him.
+pub(crate) fn heard_when_back(why: &Unheard) -> bool {
+    matches!(why, Unheard::Unreachable | Unheard::Dropped | Unheard::TimedOut)
+}
+
 mod bidi;
 mod chunks;
 mod realtime;
@@ -57,7 +68,7 @@ pub(crate) fn nothing_chosen() -> String {
 }
 
 /// How a dialect gets its pass: from the row, the service's name, his settings and his key.
-type AskPass = fn(&By, &Provider, &BTreeMap<String, String>, &str) -> Result<Ticket, String>;
+type AskPass = fn(&By, &Provider, &BTreeMap<String, String>, &str) -> Result<Ticket, Unheard>;
 
 /// A live listening dialect: how one service is listened with while he talks. Each is a file under `ears/`
 /// and a line of [`LISTENERS`].
@@ -67,7 +78,7 @@ pub(crate) struct Listener {
     /// How its live connection is spoken to.
     pub wire: &'static crate::ears_stream::Wire,
     /// A short-lived pass for a key: what the service's row tells the dialect, what the service is called, his
-    /// settings, and the key. Err says why not, in words for him.
+    /// settings, and the key. Err says why not.
     pass: AskPass,
     /// Its pass is good for one connection only: a new one is asked for each time, and none is kept.
     once: bool,
@@ -106,6 +117,12 @@ pub(crate) struct Chosen {
     /// The names he is likely to say: his agents and their projects, as the chat last listed them, and the
     /// words of the trade the catalogue lists. For a recogniser that can be told what to expect.
     phrases: Mutex<Vec<String>>,
+    /// Recordings the listening service could not be reached for are being tried again ([`heard_when_back`]):
+    /// one thread does that at a time.
+    pub(crate) retrying: std::sync::atomic::AtomicBool,
+    /// Starts hearing again what is waiting for the listening service ([`heard_when_back`]): set by the desk,
+    /// so a call's reply not heard for that reason is heard once the service can be reached, as a turn's is.
+    pub(crate) when_back: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// Goes up each time he chooses again, with `moved` told: the warmer of passes looks again then.
     turn: Mutex<u64>,
     moved: std::sync::Condvar,
@@ -175,10 +192,10 @@ impl Chosen {
 
 /// A new pass from the live service `with` names, for his key, with the names he is likely to say: the one
 /// way one is asked for. The dialect comes with it, so whoever asked knows whether it may be kept. Err says
-/// why not, in words for him.
-pub(crate) fn pass_for(with: &Use, phrases: Vec<String>) -> Result<(Pass, &'static Listener), String> {
-    let (provider, offer) = with.offer(Job::Ears).ok_or_else(unknown_service)?;
-    let l = live(&offer).ok_or_else(cannot_listen)?;
+/// why not.
+pub(crate) fn pass_for(with: &Use, phrases: Vec<String>) -> Result<(Pass, &'static Listener), Unheard> {
+    let (provider, offer) = with.offer(Job::Ears).ok_or_else(|| Unheard::Cannot { why: unknown_service() })?;
+    let l = live(&offer).ok_or_else(|| Unheard::Cannot { why: cannot_listen() })?;
     let set = with.settings(Job::Ears);
     let Ticket { token, until } = (l.pass)(&offer.by, &provider, &set, &with.key)?;
     Ok((Pass { dialect: l.is.name.into(), token, set, phrases, by: offer.by.clone(), until }, l))
@@ -188,7 +205,7 @@ pub(crate) fn pass_for(with: &Use, phrases: Vec<String>) -> Result<(Pass, &'stat
 pub(crate) fn check(with: &Use) -> Result<(), String> {
     let (provider, offer) = with.offer(Job::Ears).ok_or_else(unknown_service)?;
     match live(&offer) {
-        Some(l) => (l.pass)(&offer.by, &provider, &with.settings(Job::Ears), &with.key).map(|_| ()),
+        Some(l) => (l.pass)(&offer.by, &provider, &with.settings(Job::Ears), &with.key).map(|_| ()).map_err(|why| why.told()),
         None => crate::hears::check(with),
     }
 }
@@ -239,6 +256,16 @@ impl Ears {
         Ears { chosen }
     }
 
+    /// Not heard for `why`: when it is only that the listening service could not be reached, it is heard once
+    /// it can be, by what the desk set going ([`Chosen::when_back`]).
+    pub(crate) fn unheard(&self, why: &Unheard) {
+        if heard_when_back(why)
+            && let Some(again) = self.chosen.ears.when_back.get()
+        {
+            again();
+        }
+    }
+
     /// What he has said, kept until his computer has it.
     pub(crate) fn takes(&self) -> &crate::takes::Takes {
         &self.chosen.takes
@@ -272,9 +299,9 @@ impl Ears {
     }
 
     /// A pass for the live service he chose: the one kept for that choice while it is good, or a new one,
-    /// asked for now. Err says why there is none, in words for him.
-    fn pass(&self) -> Result<Pass, String> {
-        let Some(Own::Service(with)) = self.chosen.ears.using() else { return Err(nothing_chosen()) };
+    /// asked for now. Err says why there is none.
+    fn pass(&self) -> Result<Pass, Unheard> {
+        let Some(Own::Service(with)) = self.chosen.ears.using() else { return Err(Unheard::Cannot { why: nothing_chosen() }) };
         let phrases = self.chosen.ears.phrases.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let _asking = self.chosen.passes.asking.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pass) = self.kept(&with) {
@@ -379,6 +406,7 @@ impl Ears {
             // he was told as he opened the microphone, and the chat says it beside his recording: it is heard
             // by itself once the model is ready, with nothing for him to do
             Listened::Unheard { why: Unheard::NotReady { .. }, .. } => {}
+            Listened::Unheard { why, .. } if heard_when_back(why) => host.told(format!("{} {KEPT_UNTIL_BACK}", why.told())),
             Listened::Unheard { why, .. } => host.told(format!("{} {KEPT}", why.told())),
             _ => {}
         }

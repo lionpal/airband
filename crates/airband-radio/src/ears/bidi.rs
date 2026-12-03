@@ -16,8 +16,8 @@ const WIRE: Wire = Wire { opening, audio, end: |_| Message::text(json!({ "realti
 /// The service's short-lived token: asked for with how long it is to last, as the row says, and good for any
 /// number of connections in that time, so one fetched ahead is still good when he opens the microphone, and
 /// again if a connection drops.
-fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, String> {
-    let ends = lasts(by).ok_or_else(crate::ears::cannot_listen)?;
+fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, Unheard> {
+    let ends = lasts(by).ok_or_else(|| Unheard::Cannot { why: crate::ears::cannot_listen() })?;
     let until = airband_core::clock::rfc3339(ends);
     let body = serde_json::json!({ "uses": 0, "expireTime": until, "newSessionExpireTime": until });
     // it ends when it was asked to: that is when a new one is fetched ahead

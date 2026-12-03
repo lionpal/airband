@@ -103,7 +103,11 @@ impl Desk {
 
     /// Open or close the list of his agents: by its button, or a swipe from the edge on the view of everyone.
     pub fn show_agents(&self, open: bool) {
-        self.shared.state.lock().unwrap().agents_open = open;
+        let mut state = self.shared.state.lock().unwrap();
+        state.agents_open = open;
+        // its order is worked out afresh each time it opens, then kept while it is open
+        state.listed_as = None;
+        drop(state);
         self.shared.host.changed();
     }
 
@@ -173,7 +177,7 @@ impl Desk {
         // before the state is held: the choices ask the host for its keys
         let settings = self.settings_shown();
         let mic_readying = self.shared.chooser.mic_readying();
-        let state = self.shared.state.lock().unwrap();
+        let mut state = self.shared.state.lock().unwrap();
         let (room, agent) = (state.focus.room.clone(), state.focus.agent.clone());
         let all = state.merged();
         let mut unread_from: HashMap<&str, u32> = HashMap::new();
@@ -213,6 +217,9 @@ impl Desk {
             behind
         };
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);
+        let listed = listed(&rooms, &all, state.listed_as.as_deref());
+        // the list just opened: the order it is shown in now is the one it keeps while it is open
+        let keep: Option<Vec<(String, Vec<String>)>> = (state.agents_open && state.listed_as.is_none()).then(|| listed.iter().map(|r| (r.id.clone(), r.members.iter().map(|m| m.id.clone()).collect())).collect());
         // only for the one agent he is looking at alone: from anywhere else it is never clear whom it stops
         let stoppable = agent.as_ref().and_then(|a| rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.can_stop && m.id == *a)).cloned();
         let stopping = state.stopping.as_ref().and_then(|id| stop_ask(&state, &agents, id));
@@ -245,7 +252,7 @@ impl Desk {
         let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: (m.seen > 0).then_some(m.seen), sending: m.sending });
         let composer = super::compose::composer(&state, &all, &rooms, &agents);
         let whole = feed.iter().filter_map(|m| state.whole.get(&m.id).map(|w| (m.id.clone(), w.clone()))).collect();
-        DeskView {
+        let view = DeskView {
             mic: state.mic_shown(),
             calling: state.calling,
             banners,
@@ -259,6 +266,7 @@ impl Desk {
             poking: super::poke::poking(&state),
             behind,
             agents_open: state.agents_open,
+            listed,
             whole,
             working,
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
@@ -301,7 +309,11 @@ impl Desk {
             tile: DeskTile::default(),
             context: None,
             reach: None,
+        };
+        if keep.is_some() {
+            state.listed_as = keep;
         }
+        view
     }
 }
 
@@ -321,6 +333,31 @@ impl Desk {
 /// Each team, in one state for all its agents, with its agents: waiting on him when one of them is (a question
 /// open); otherwise working when one of them is, so a team with anyone at work shows at work; then stopped
 /// without finishing; then done.
+/// The teams for the list of his agents ([`DeskView::listed`]): most recently active first, each agent by the
+/// newest line in the chat from it or to it, and a team by its agent active last; one with no line at all
+/// after those with one, by name. With `kept`, the order the list had when it opened, which stays while it is
+/// open: a team or agent not in it comes after the ones that are, in the order of activity.
+fn listed(rooms: &[DeskRoom], all: &[ChatMessage], kept: Option<&[(String, Vec<String>)]>) -> Vec<DeskRoom> {
+    let last = |id: &str| all.iter().filter(|m| m.agent.as_deref() == Some(id) || (m.his && m.to_agents.iter().any(|a| a == id))).map(|m| m.at).max();
+    let mut listed: Vec<DeskRoom> = rooms.to_vec();
+    let mut team_last: HashMap<String, Option<u64>> = HashMap::new();
+    for r in listed.iter_mut() {
+        r.members.sort_by_cached_key(|m| (std::cmp::Reverse(last(&m.id)), m.callsign.clone()));
+        team_last.insert(r.id.clone(), r.members.iter().filter_map(|m| last(&m.id)).max());
+    }
+    listed.sort_by_cached_key(|r| (std::cmp::Reverse(team_last[&r.id]), r.name.clone()));
+    if let Some(kept) = kept {
+        let at = |id: &str| kept.iter().position(|(r, _)| r == id).unwrap_or(usize::MAX);
+        // a stable sort: what was not there when it opened keeps its order of activity, after the rest
+        listed.sort_by_key(|r| at(&r.id));
+        for r in listed.iter_mut() {
+            let members = kept.iter().find(|(id, _)| *id == r.id).map(|(_, m)| m.as_slice()).unwrap_or(&[]);
+            r.members.sort_by_key(|m| members.iter().position(|x| *x == m.id).unwrap_or(usize::MAX));
+        }
+    }
+    listed
+}
+
 fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from: &HashMap<&str, u32>, unread_in: &HashMap<&str, u32>) -> Vec<DeskRoom> {
     let rank = |s: AgentState| match s {
         AgentState::Idle => 1,
@@ -400,9 +437,10 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
     let mut shown: Vec<(Outgoing, Vec<String>)> = Vec::new();
     let waiting = state.computers.iter().flat_map(|s| s.radio.unsent().into_iter().chain(s.landing.iter().filter(|(_, at)| at.elapsed() < super::LANDING).map(|(o, _)| o.clone())));
     // one handed over is in the chat already, as his line, and shown there as held or not
-    // one on its way is in the feed already, as it will be in the chat ([`on_its_way`]): only one that was not
-    // delivered is shown here, with what he can do about it
-    for o in waiting.filter(|o| o.undelivered.is_some() && here(o)) {
+    // one on its way is in the feed already, as it will be in the chat ([`on_its_way`]): here is only one that
+    // was not delivered, with what he can do about it, and one whose tries have gone on a while, with how they
+    // go (its line stays where it is in the chat)
+    for o in waiting.filter(|o| (o.undelivered.is_some() || super::records::still_trying(o)) && here(o)) {
         let why = o.undelivered.is_some().then(|| crate::outbox::not_delivered_why(&o, &named));
         match shown.iter_mut().find(|(have, _)| have.id == o.id) {
             // the copy not delivered is the one he has to act on, and every such copy says why

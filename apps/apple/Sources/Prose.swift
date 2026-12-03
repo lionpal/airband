@@ -218,3 +218,25 @@ struct ProseSample: View {
     }
 }
 #endif
+
+/// A line of the chat whose words were written again (its summary in place of what came first): the old words
+/// fade out as the new fade in, the whole block at once, and its height moves with them. Words are never moved
+/// across lines one by one: anything else that changes it (opened, closed) is drawn at once, as before. With
+/// Reduce Motion on, the new words are simply there.
+private struct Rewritten: ViewModifier {
+    let words: String
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    func body(content: Content) -> some View {
+        content
+            .contentTransition(.opacity)
+            .animation(still ? nil : .easeOut(duration: 0.22), value: words)
+            // outermost: no animation from around it reaches the words
+            .transaction { $0.animation = nil }
+    }
+}
+
+extension View {
+    /// Cross-fades the words when `words` changes ([`Rewritten`]); an empty key never animates.
+    func rewritten(_ words: String) -> some View { modifier(Rewritten(words: words)) }
+}

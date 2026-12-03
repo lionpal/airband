@@ -33,6 +33,9 @@ const LEAST_FINISH: Duration = Duration::from_secs(5);
 /// The most of the microphone's reads kept unsent while there is no connection: two minutes of them.
 const MOST_UNSENT: usize = 1200;
 
+/// How far behind what he has said the service may be before he is shown that it is catching up.
+const BEHIND_SHOWN: Duration = Duration::from_secs(2);
+
 /// How many random bytes name a request to a service.
 pub(crate) const REQUEST_ID: usize = 16;
 
@@ -124,9 +127,7 @@ fn address(grant: &Pass, query: &[(&'static str, String)]) -> Result<url::Url, (
     let mut url = grant.stream()?;
     if !query.is_empty() {
         let pairs: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let added = crate::with_query("", &pairs);
-        let all = [url.query(), added.strip_prefix('?')].into_iter().flatten().filter(|q| !q.is_empty()).collect::<Vec<_>>().join("&");
-        url.set_query(Some(&all));
+        url = url::Url::parse(&crate::with_query(url.as_str(), &pairs)).map_err(|_| ())?;
     }
     Ok(url)
 }
@@ -234,8 +235,8 @@ fn drain(wire: &Wire, socket: &mut Socket, kept: &mut Vec<String>, ended: &mut b
     }
 }
 
-/// Asks for a pass for the service: Err says why there is none, in the service's words for him.
-pub(crate) type PassFor = Arc<dyn Fn() -> Result<Pass, String> + Send + Sync>;
+/// Asks for a pass for the service: Err says why there is none: it could not be reached, or its own reason.
+pub(crate) type PassFor = Arc<dyn Fn() -> Result<Pass, Unheard> + Send + Sync>;
 
 /// Listen over the streaming connection, telling `hearing` what he has said so far as it changes. Without
 /// `manual` it is one reply: it ends when he stops talking. With it he opened the microphone himself: all of it
@@ -251,13 +252,19 @@ pub(crate) fn live(wire: &'static Wire, pass: PassFor, host: &dyn RadioHost, rat
     // The pass is asked for and the connection opened on a thread of their own, while the microphone is already
     // being read here: he does not wait for either before he can talk.
     let opening = connect(wire, &pass, &request);
-    let mut stream = Stream { wire, pass, host, waiting: VecDeque::from(header.clone()), header_unsent: header.len(), header, request, opening, socket: None, kept: Vec::new(), unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate, cut: false };
-    listen(&mut stream, wire, host, rate, manual)
+    let mut stream = Stream { wire, pass, host, waiting: VecDeque::from(header.clone()), header_unsent: header.len(), header, request, opening, socket: None, kept: Vec::new(), unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate, cut: false, out: 0, behind: None };
+    let heard = listen(&mut stream, wire, host, rate, manual);
+    // he is done: nothing is behind any more
+    if stream.behind.is_some() {
+        host.behind(None);
+    }
+    heard
 }
 
 /// The listening itself, on a stream made ready.
 fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: u32, manual: bool) -> Result<Option<String>, Unheard> {
     let mut end = Endpointer::new(rate);
+    let began = Instant::now();
     loop {
         let bytes = host.record_read();
         if bytes.is_empty() {
@@ -281,6 +288,11 @@ fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: 
         if sending {
             stream.send()?;
         }
+        // all he says is sent when he opened it himself: how far the service is behind is how long he has
+        // talked less how much of it went
+        if manual {
+            stream.show_behind(began.elapsed());
+        }
         if manual && stream.ended {
             // the service closed its turn and he has not closed the microphone: carry on, in a new connection
             // if this service needs one
@@ -302,8 +314,8 @@ fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: 
     stream.finish()
 }
 
-/// A connection, or why there is none: the service's reason when it would not give a pass.
-type Opened = Result<Socket, Option<String>>;
+/// A connection, or why there is none: why it would give no pass, when it gave none.
+type Opened = Result<Socket, Option<Unheard>>;
 
 /// The pass asked for and the connection opened, on a thread of their own.
 fn connect(wire: &'static Wire, pass: &PassFor, request: &str) -> Receiver<Opened> {
@@ -344,6 +356,10 @@ struct Stream<'a> {
     /// Sound he said was let go unsent (no connection for minutes): whatever comes back is not all he said, and
     /// the recording is heard again whole.
     cut: bool,
+    /// Bytes of sound sent on every connection of this listening, for how far behind it is.
+    out: u64,
+    /// How many whole seconds behind he was last shown it was.
+    behind: Option<u32>,
 }
 
 impl Stream<'_> {
@@ -366,11 +382,24 @@ impl Stream<'_> {
             s.send((self.wire.audio)(&self.request, chunk)).map_err(|_| ())?;
             if self.header_unsent == 0 {
                 self.sent += chunk.len() as u64;
+                self.out += chunk.len() as u64;
             }
             self.waiting.pop_front();
             self.header_unsent = self.header_unsent.saturating_sub(1);
         }
         Ok(())
+    }
+
+    /// He has talked for `talked`: when what has gone is far enough behind that, he is shown how far, in whole
+    /// seconds, each time that changes; and that it has caught up once it has.
+    fn show_behind(&mut self, talked: Duration) {
+        let went = Duration::from_millis(self.out * 1000 / (u64::from(self.rate) * 2));
+        let behind = talked.saturating_sub(went);
+        let now = (behind >= BEHIND_SHOWN).then_some(behind.as_secs() as u32);
+        if now != self.behind {
+            self.behind = now;
+            self.host.behind(now);
+        }
     }
 
     /// Sound read from the microphone, kept until it can be sent.
@@ -500,12 +529,9 @@ impl Stream<'_> {
     }
 }
 
-/// Why no connection was made: the service's reason, when it would give no pass; otherwise it was not reached.
-fn not_opened(why: Option<String>) -> Unheard {
-    match why {
-        Some(why) => Unheard::Service { why },
-        None => Unheard::Unreachable,
-    }
+/// Why no connection was made: why it would give no pass, when it gave none; otherwise it was not reached.
+fn not_opened(why: Option<Unheard>) -> Unheard {
+    why.unwrap_or(Unheard::Unreachable)
 }
 
 /// A recording played in place of the microphone, at the speed it was spoken, for the tests: it hears what a
@@ -596,8 +622,8 @@ mod tests {
     #[test]
     fn only_the_final_words_for_the_whole_recording_are_what_he_said() {
         let tape = Tape::of(&[], false);
-        let pass: PassFor = Arc::new(|| Err(String::new()));
-        let mut stream = Stream { wire: &NOWHERE, pass, host: &tape, waiting: VecDeque::new(), header: Vec::new(), header_unsent: 0, request: String::new(), opening: channel().1, socket: None, kept: vec!["ship it".into()], unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate: 16000, cut: false };
+        let pass: PassFor = Arc::new(|| Err(Unheard::Unreachable));
+        let mut stream = Stream { wire: &NOWHERE, pass, host: &tape, waiting: VecDeque::new(), header: Vec::new(), header_unsent: 0, request: String::new(), opening: channel().1, socket: None, kept: vec!["ship it".into()], unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate: 16000, cut: false, out: 0, behind: None };
         // words it had not finished are shown and never kept
         stream.tell("and deploy");
         assert_eq!(stream.kept, ["ship it"]);
@@ -624,7 +650,7 @@ mod tests {
     #[test]
     fn a_service_that_gives_no_pass_is_told_by_its_own_reason_on_this_listening_alone() {
         let tape = Tape::of(&[0u8; 32000], true);
-        let refused = live(&NOWHERE, Arc::new(|| Err("Fixture service: that key is not valid.".to_string())), &tape, 16000, Vec::new(), true);
+        let refused = live(&NOWHERE, Arc::new(|| Err(Unheard::Service { why: "Fixture service: that key is not valid.".into() })), &tape, 16000, Vec::new(), true);
         assert_eq!(refused, Err(Unheard::Service { why: "Fixture service: that key is not valid.".into() }));
         // the next listening, whose pass was had and whose line failed, is not told the last one's reason
         let grant = Pass { dialect: String::new(), token: String::new(), set: Default::default(), phrases: Vec::new(), by: serde_json::from_value(serde_json::json!({ "interface": "x" })).unwrap(), until: None };
@@ -636,9 +662,9 @@ mod tests {
     #[test]
     fn sound_a_connection_was_never_sent_goes_on_the_next_one_after_its_header() {
         let tape = Tape::of(&[], false);
-        let pass: PassFor = Arc::new(|| Err(String::new()));
+        let pass: PassFor = Arc::new(|| Err(Unheard::Unreachable));
         let (h, a, b) = (vec![0u8], vec![1u8], vec![2u8]);
-        let mut stream = Stream { wire: &NOWHERE, pass, host: &tape, waiting: VecDeque::from([h.clone(), a.clone(), b.clone()]), header: vec![h.clone()], header_unsent: 1, request: String::new(), opening: channel().1, socket: None, kept: Vec::new(), unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate: 16000, cut: false };
+        let mut stream = Stream { wire: &NOWHERE, pass, host: &tape, waiting: VecDeque::from([h.clone(), a.clone(), b.clone()]), header: vec![h.clone()], header_unsent: 1, request: String::new(), opening: channel().1, socket: None, kept: Vec::new(), unfinished: String::new(), ended: false, shown: String::new(), sent: 0, rate: 16000, cut: false, out: 0, behind: None };
         // the header and the first piece went before the connection failed
         stream.waiting.pop_front();
         stream.header_unsent = 0;

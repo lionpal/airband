@@ -131,6 +131,10 @@ impl Screen for ComputerHost {
     fn hearing(&self, text: String) {
         self.shared.host.hearing(text);
     }
+    fn behind(&self, seconds: Option<u32>) {
+        self.shared.state.lock().unwrap().behind = seconds;
+        self.shared.host.changed();
+    }
     fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
         {
             let mut state = self.shared.state.lock().unwrap();

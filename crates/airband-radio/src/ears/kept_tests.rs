@@ -11,7 +11,7 @@ use tungstenite::Message;
 /// The stand-in's own way of talking: sound goes as binary; it answers words it has not finished as text and
 /// its final words as binary, which ends its turn. Where it is, is its row's `stream`.
 const WIRE: Wire = Wire { opening: |_, _| Opening::default(), audio: |_, bytes| Message::binary(bytes.to_vec()), end: |_| Message::text("end"), read, header: false, reopens: false };
-const LISTENER: Listener = Listener { is: Interface { name: "stand-in", can: &[], told: &[] }, wire: &WIRE, pass: |_, _, _, _| Err(String::new()), once: true };
+const LISTENER: Listener = Listener { is: Interface { name: "stand-in", can: &[], told: &[] }, wire: &WIRE, pass: |_, _, _, _| Err(Unheard::Unreachable), once: true };
 
 fn read(m: &Message) -> Vec<Piece> {
     match m {
@@ -47,10 +47,14 @@ struct Mic {
     asked: Mutex<usize>,
     /// What was shown of his words as he spoke.
     shown: Mutex<Vec<String>>,
+    /// How far behind the service he was shown it was, each time that changed.
+    behind: Mutex<Vec<Option<u32>>>,
+    /// What he was told.
+    said: Mutex<Vec<String>>,
 }
 impl Mic {
     fn of(sound: &[u8], pause: Duration) -> Mic {
-        Mic { left: Mutex::new(sound.chunks(3200).map(<[u8]>::to_vec).collect()), pause, stopped: Mutex::new(false), told: Mutex::new(0), model: Mutex::new(None), asked: Mutex::new(0), shown: Mutex::new(Vec::new()) }
+        Mic { left: Mutex::new(sound.chunks(3200).map(<[u8]>::to_vec).collect()), pause, stopped: Mutex::new(false), told: Mutex::new(0), model: Mutex::new(None), asked: Mutex::new(0), shown: Mutex::new(Vec::new()), behind: Mutex::new(Vec::new()), said: Mutex::new(Vec::new()) }
     }
 }
 impl Microphone for Mic {
@@ -67,8 +71,12 @@ impl Microphone for Mic {
 }
 impl Speaker for Mic {}
 impl Screen for Mic {
-    fn told(&self, _: String) {
+    fn told(&self, text: String) {
         *self.told.lock().unwrap() += 1;
+        self.said.lock().unwrap().push(text);
+    }
+    fn behind(&self, seconds: Option<u32>) {
+        self.behind.lock().unwrap().push(seconds);
     }
     fn status(&self, _: RadioStatus) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
@@ -123,8 +131,54 @@ fn a_line_that_drops_mid_sentence_stops_neither_the_recording_nor_takes_the_word
     // every sample he said is kept, to the end, after the line went
     assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why: Unheard::Dropped }), Some(sound.len())));
     assert!(*mic.stopped.lock().unwrap());
-    // and he is told, once: he may believe it went
+    // and he is told, once: he may believe it went. It is heard by the same service once it can be reached
     assert_eq!(*mic.told.lock().unwrap(), 1);
+    assert!(crate::ears::heard_when_back(&why));
+    assert!(mic.said.lock().unwrap()[0].ends_with(crate::ears::KEPT_UNTIL_BACK));
+}
+
+#[test]
+fn a_service_slow_to_take_the_line_is_shown_catching_up_and_hears_all_of_it() {
+    // it takes three seconds to let the connection open, then hears all he said
+    let port = stand_in(|ws| {
+        let mut got = 0;
+        loop {
+            match ws.read() {
+                Ok(Message::Binary(b)) => {
+                    got += b.len();
+                    ws.send(Message::text("ship it")).unwrap();
+                }
+                Ok(Message::Text(_)) => ws.send(Message::binary(format!("{got} bytes").into_bytes())).unwrap(),
+                _ => return,
+            }
+        }
+    });
+    let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_port = slow.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let (mut there, _) = slow.accept().unwrap();
+        thread::sleep(Duration::from_secs(3));
+        // from here on the line carries everything both ways, as fast as it can
+        let mut service = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (mut a, mut b) = (there.try_clone().unwrap(), service.try_clone().unwrap());
+        thread::spawn(move || std::io::copy(&mut a, &mut b));
+        std::io::copy(&mut service, &mut there).ok();
+    });
+    let dir = Folder::new();
+    let ears = ears_in(&dir);
+    // five seconds of him talking, as he talks
+    let sound = speech(5);
+    let mic = Mic::of(&sound, Duration::from_millis(100));
+    let heard = ears.hear_way(&mic, by_stand_in(slow_port), true, Aim::default());
+    let Listened::Said { text, take: Some(take) } = heard else { panic!("not heard") };
+    // nothing he said was lost while the line was not up
+    assert_eq!(text, format!("{} bytes", sound.len()));
+    assert_eq!(kept(&ears, &dir, &take).1, Some(sound.len()));
+    // he was shown it was behind while the line was not up, and that it caught up once it was
+    let behind = mic.behind.lock().unwrap().clone();
+    assert!(behind.iter().any(|b| b.is_some_and(|s| s >= 2)), "{behind:?}");
+    assert_eq!(behind.last(), Some(&None), "{behind:?}");
+    assert_eq!(*mic.told.lock().unwrap(), 0);
 }
 
 #[test]

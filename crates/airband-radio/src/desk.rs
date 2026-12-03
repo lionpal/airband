@@ -249,6 +249,9 @@ pub(crate) struct State {
     turns: u64,
     /// What the radio shown last said is that it is listening.
     listening: bool,
+    /// How many whole seconds of what he is saying have not reached the live listening service yet, while it is
+    /// catching up ([`crate::Screen::behind`]).
+    behind: Option<u32>,
     pub(crate) computers: Vec<Computer>,
     /// Answered here a moment ago: hidden from "waiting" before the tower confirms.
     answered: HashSet<String>,
@@ -301,6 +304,9 @@ pub(crate) struct State {
     poke: Option<poke::Poke>,
     /// The list of his agents is open beside the chat ([`Desk::show_agents`]).
     agents_open: bool,
+    /// The order the list of his agents was shown in when it opened, teams and each team's agents by id: kept
+    /// while it is open, so nothing moves under his finger ([`super::view::listed`]).
+    listed_as: Option<Vec<(String, Vec<String>)>>,
     /// Long messages he opened, by id: all of what each wrote, or how fetching it stands
     /// ([`Desk::open_whole`]).
     whole: HashMap<String, DeskWhole>,
@@ -550,6 +556,7 @@ impl Desk {
         chooser.apply(&*host, &senses);
         let desk = Arc::new(Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses, key_test: crate::keys::check, dial: None, given: Mutex::default() }), data_dir });
         warm_passes(Arc::downgrade(&desk.shared));
+        takes::when_back_on_calls(&desk.shared);
         settings::watch_work(Arc::downgrade(&desk.shared));
         // a model chosen here that came down while the app was away, or was not got ready before it closed, is
         // got ready now, behind everything else, so it is ready before he first uses it
@@ -564,6 +571,10 @@ impl Desk {
                 shared.chooser.prepare_chosen(todo, &*shared.host, &shared.senses);
                 // what he said while it was getting ready, before the app last closed, is heard now
                 hear_held_back(&shared);
+                // what the app closed on while he spoke is heard now, once
+                takes::hear_cut_off(&shared);
+                // and what the listening service could not be reached for is heard once it can be
+                takes::hear_when_back(&shared);
             }
         });
         desk
