@@ -12,8 +12,6 @@ const LONG_SIDE: u32 = 1600;
 const TOO_LARGE: u64 = 40 * 1024 * 1024;
 /// How many pictures one message carries.
 pub(super) const PER_MESSAGE: usize = 4;
-/// Copies are dropped after this long.
-const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// A picture an agent touched since it last spoke.
 #[derive(Clone, Serialize, Deserialize)]
@@ -157,7 +155,7 @@ pub(super) fn part(id: &str, from: usize) -> Result<PicturePart, Refusal> {
 
 /// Drop copies nobody will ask for again.
 pub(super) fn prune() {
-    airband_io::files::prune_older(&folder(), KEEP);
+    airband_io::files::prune_older(&folder(), super::KEPT_FOR);
 }
 
 #[cfg(test)]

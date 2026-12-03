@@ -11,8 +11,6 @@ use super::*;
 use airband_core::links::{Link, LinkKind};
 use std::collections::BTreeMap;
 
-/// What is known about an address is dropped when nothing has said it for this long.
-const KEPT_FOR: u64 = 30 * 24 * 3600;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 struct Known {
@@ -41,7 +39,7 @@ pub(super) struct Book {
 impl Book {
     /// The book kept in the database, with what has not been said for a month let go.
     pub(super) fn settled(mut book: Book) -> Book {
-        let oldest = airband_core::clock::now_secs().saturating_sub(KEPT_FOR);
+        let oldest = airband_core::clock::now_secs().saturating_sub(super::KEPT_FOR.as_secs());
         book.known.retain(|_, k| k.at >= oldest);
         book
     }

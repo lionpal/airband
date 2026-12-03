@@ -403,7 +403,7 @@ impl Store {
     /// deliveries after a month, the ids of what he said after a month (the relay holds a message for a week at
     /// most, so none can come again later than that), and all but the newest 5,000 messages.
     pub(super) fn prune(&self) {
-        let before = now_ms().saturating_sub(30 * 24 * 3600 * 1000) as i64;
+        let before = now_ms().saturating_sub(KEPT_FOR.as_millis() as u64) as i64;
         let db = crate::lock::held(&self.db);
         for table in ["events", "deliveries", "receipts"] {
             Self::warn("dropping old records", db.execute(&format!("delete from {table} where at < ?1"), params![before]));

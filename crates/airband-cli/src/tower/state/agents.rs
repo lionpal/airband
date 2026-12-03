@@ -1,6 +1,9 @@
 //! The agents on the radio, as the state holds them: found by id, let go when gone, and what each is doing.
 use super::*;
 
+/// A radio not heard from for this long has nothing worth keeping: it is let go.
+const RADIO_KEPT_FOR: Duration = Duration::from_secs(86_400);
+
 impl Inner {
     pub(in crate::tower) fn session(&mut self, id: &str) -> Option<&mut Session> {
         self.sessions.iter_mut().find(|s| s.agent.id == id)
@@ -43,7 +46,7 @@ impl Inner {
     pub(in crate::tower) fn anything_to_reap(&self, looked: &super::Looked) -> bool {
         self.sessions.iter().any(|s| s.agent.deliver != Some(Deliver::Held) && s.agent.pid.is_some_and(|p| looked.ended.contains(&p)))
             || self.permits.values().any(|p| !p.live())
-            || self.calls.values().any(|c| !c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(86_400)))
+            || self.calls.values().any(|c| !c.seen.is_some_and(|t| t.elapsed() < RADIO_KEPT_FOR))
             || self.missing != looked.missing
             || self.unused_teams(&looked.missing).next().is_some()
     }
@@ -65,7 +68,7 @@ impl Inner {
             self.close_permit(&id, ended);
         }
         // a radio not heard from in a day has nothing worth keeping
-        self.calls.retain(|_, c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(86_400)));
+        self.calls.retain(|_, c| c.seen.is_some_and(|t| t.elapsed() < RADIO_KEPT_FOR));
         let teams = self.drop_unused_teams(&looked.missing);
         !dead.is_empty() || closed || teams
     }

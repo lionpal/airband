@@ -145,6 +145,9 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long an agent that stopped to wait for background work of its own still counts as working. A product
 /// rule: no tool says whether that work is still running.
 const STILL_ITS_OWN_WORK_MS: u64 = 20 * 60 * 1000;
+/// What the tower keeps of what has happened goes after this long: the records of raw events, deliveries and
+/// what he said (`Store::prune`), the copies of pictures, and what it knows of an address nothing has named since.
+const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// The variable an agent airband itself runs (a model on this computer) carries (`vars::INTERNAL`): whatever
 /// starts an agent for him takes it out, so the new agent reports to the tower.
