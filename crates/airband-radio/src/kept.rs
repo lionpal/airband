@@ -107,6 +107,11 @@ impl<T: Keepable + Default> File<T> {
         let (value, file, _) = File::opened(dir, name, what, lost);
         (value, file)
     }
+    /// The file at `path` (none: one that keeps nothing), with the value it holds, or the default.
+    pub(crate) fn at(path: Option<PathBuf>, what: &str, lost: &'static str) -> (T, File<T>) {
+        let (value, keeper, _, opened) = opened(path, what);
+        (value, File::of(keeper, lost, opened))
+    }
     /// The same, with what was found: for a value that starts otherwise when nothing was kept yet.
     pub(crate) fn opened(dir: &str, name: &str, what: &str, lost: &'static str) -> (T, File<T>, Loaded) {
         let (value, keeper, loaded, opened) = opened(file(dir, name), what);

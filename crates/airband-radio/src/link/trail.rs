@@ -5,12 +5,12 @@ use super::*;
 /// connection to it, so only one copy of the file is ever written.
 pub(crate) struct Trail {
     pub(super) lines: Mutex<Lines>,
-    pub(super) keeper: airband_io::kept::Keeper,
+    file: crate::kept::File<Lines>,
 }
 
 /// What `trail.json` holds (`airband.kept.trail/1`). Version 0, from before versions, was the list of lines
 /// alone.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Lines {
     pub(crate) lines: std::collections::VecDeque<Line>,
 }
@@ -26,12 +26,12 @@ impl airband_io::kept::Keepable for Lines {
 impl Trail {
     /// `file` is where it is kept between launches; nothing keeps it in memory only.
     pub(crate) fn open(file: Option<std::path::PathBuf>) -> Arc<Trail> {
-        let (mut kept, keeper, damaged): (Lines, _, _) = crate::kept::open(file, "The record of earlier requests");
+        let (mut kept, file) = crate::kept::File::<Lines>::at(file, "The record of earlier requests", "The lines after this are lost when the app closes.");
         // the trail is for him to read on the connection screen: one that could not be read says so there
-        if let Some(told) = damaged {
+        if let Some(told) = file.opened.clone() {
             kept.lines.push_back(Line::Remark { at: now_ms(), what: told });
         }
-        Arc::new(Trail { lines: Mutex::new(kept), keeper })
+        Arc::new(Trail { lines: Mutex::new(kept), file })
     }
 
     /// Write a step down: in `steps` for whoever is following this one request, and in the trail itself when
@@ -45,18 +45,22 @@ impl Trail {
         steps.push(step);
     }
 
-    /// Add a line to the trail, and to its file.
+    /// Add a line to the trail, and to its file: written once the trail's lock is let go, so a request never
+    /// waits on the disk to read how the last one went.
     pub(super) fn keep(&self, line: Line) {
-        let mut trail = self.lines.lock().unwrap();
-        // a file that could not be read when the app opened: once it can be, its lines come first
-        crate::kept::again(&self.keeper, &mut *trail);
-        trail.lines.push_back(line);
-        while trail.lines.len() > TRAIL {
-            trail.lines.pop_front();
-        }
+        let save = {
+            let mut trail = self.lines.lock().unwrap();
+            // a file that could not be read when the app opened: once it can be, its lines come first
+            self.file.again(&mut trail);
+            trail.lines.push_back(line);
+            while trail.lines.len() > TRAIL {
+                trail.lines.pop_front();
+            }
+            self.file.save(&trail)
+        };
         // the record is for him to read: one that could not be kept says so in itself, the first time in a row
-        if let Some(why) = self.keeper.save(&*trail).news() {
-            trail.lines.push_back(Line::Remark { at: now_ms(), what: format!("{} The lines after this are lost when the app closes.", crate::kept::not_kept(why)) });
+        if let Some(told) = save.write() {
+            self.lines.lock().unwrap().lines.push_back(Line::Remark { at: now_ms(), what: told });
         }
     }
 
