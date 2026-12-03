@@ -516,9 +516,44 @@ fn context(hook: &Value, words: &str) -> Option<String> {
     crate::adapters::hooks::start_context(HOOKS, hook, words)
 }
 
-/// Its hooks, in its own settings file.
+/// A version as Claude Code writes it ("2.1.335"), its numbers in order; nothing for anything else. Only the
+/// first word is read: it writes its name after (`2.1.335 (Claude Code)`).
+fn version(said: &str) -> Option<Vec<u32>> {
+    said.split_whitespace().next()?.split('.').map(|n| n.parse().ok()).collect()
+}
+
+/// Where a test says which Claude Code is here.
+#[cfg(test)]
+const TEST_VERSION: &str = "AIRBAND_TEST_CLAUDE_CODE_VERSION";
+
+/// The version of the Claude Code here, as it says it (`--version`), asked once.
+fn installed() -> Option<Vec<u32>> {
+    #[cfg(test)]
+    return crate::adapters::env(TEST_VERSION).and_then(|v| version(&v));
+    #[cfg(not(test))]
+    {
+        static HERE: std::sync::OnceLock<Option<Vec<u32>>> = std::sync::OnceLock::new();
+        HERE.get_or_init(|| {
+            let program = crate::adapters::row_says(HARNESS, airband_core::catalog::ToolKey::Program);
+            let out = airband_io::child::command(&program).arg("--version").env(crate::vars::INTERNAL, "1").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())?;
+            version(&String::from_utf8_lossy(&out.stdout))
+        })
+        .clone()
+    }
+}
+
+/// Its hooks, in its own settings file: those its row says came in a later Claude Code (`hooks_since`) only
+/// when the one here is that version or newer. An older one may not take a settings file naming a hook it
+/// does not know, and one whose version cannot be read is taken to be older.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
-    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
+    let since = crate::adapters::tool_row(HARNESS).and_then(|t| t.said(crate::adapters::tools::claude_code::Row::HooksSince)).and_then(Value::as_object);
+    let here = installed();
+    let known = |on: &&crate::adapters::hooks::On| match since.and_then(|s| s.get(on.event)).and_then(Value::as_str) {
+        None => true,
+        Some(first) => version(first).zip(here.as_ref()).is_some_and(|(first, here)| *here >= first),
+    };
+    let events = crate::adapters::hooks::wanted(HOOKS).into_iter().filter(known).collect();
+    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)), events, shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
 }
 
 #[cfg(test)]
@@ -544,6 +579,28 @@ mod tests {
         // both are installed
         let installed: Vec<&str> = HOOKS.iter().map(|(_, on)| on.event).collect();
         assert!(installed.contains(&"StopFailure") && installed.contains(&"Interrupt") && installed.contains(&"SubagentStop"), "{installed:?}");
+    }
+
+    /// The hooks a later Claude Code brought are put in its settings only when the one here is that new: an older
+    /// one may refuse a settings file that names a hook it does not know.
+    #[test]
+    fn hooks_newer_than_the_claude_code_here_are_not_put_in_its_settings() {
+        let with = |v: Option<&str>| {
+            crate::adapters::test_env::clear();
+            if let Some(v) = v {
+                crate::adapters::test_env::set(TEST_VERSION, v);
+            }
+            hooks_file().unwrap().events.iter().map(|on| on.event).collect::<Vec<_>>()
+        };
+        let newer = ["StopFailure", "Interrupt"];
+        for (here, has) in [(Some("2.1.335 (Claude Code)"), true), (Some("2.2.0"), true), (Some("2.1.334 (Claude Code)"), false), (Some("1.9.999"), false), (Some("unknown"), false), (None, false)] {
+            let events = with(here);
+            assert!(events.contains(&"Stop") && events.contains(&"SubagentStop"), "{here:?}: {events:?}");
+            assert_eq!(newer.iter().all(|e| events.contains(e)), has, "{here:?}: {events:?}");
+            assert_eq!(newer.iter().any(|e| events.contains(e)), has, "{here:?}: {events:?}");
+        }
+        assert_eq!(version("2.1.335 (Claude Code)"), Some(vec![2, 1, 335]));
+        assert_eq!(version("v2"), None);
     }
 
     /// Helpers it set going in the background, as Claude Code 2.1.335 lists them in `background_tasks`: a turn

@@ -231,6 +231,10 @@
       }
     },
     "server_tool": "__",
+    "hooks_since": {
+      "Interrupt": "2.1.335",
+      "StopFailure": "2.1.335"
+    },
     "helper_tasks": [
       "subagent",
       "workflow"

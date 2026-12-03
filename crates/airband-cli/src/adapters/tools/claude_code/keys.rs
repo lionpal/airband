@@ -20,6 +20,7 @@ airband_core::row_keys! {
         EntryEnv = "entry_env",
         HeadlessEntry = "headless_entry",
         HelperTasks = "helper_tasks",
+        HooksSince = "hooks_since",
         HooksFile = "hooks_file",
         InboxEnv = "inbox_env",
         InboxScheme = "inbox_scheme",

@@ -15,6 +15,8 @@ fn what_claude_code_reports_is_what_it_reported_before() {
     let (s, reported) = begin(HARNESS, include_str!("fixtures/hooks.json"));
     // his own hook is in the file already, and stays
     s.step(&json!({ "file": { "path": "home/.claude/settings.json", "json": { "model": "x", "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "afplay ding.aiff" }] }] } } } }));
+    // a Claude Code that knows every hook airband puts there
+    crate::adapters::test_env::set(super::TEST_VERSION, "2.1.335 (Claude Code)");
     let installed = hooks_put(HARNESS);
     let adapter = harness(HARNESS).unwrap();
     let record = adapter.record.unwrap();
