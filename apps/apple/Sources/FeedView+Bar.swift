@@ -254,7 +254,7 @@ extension FeedView {
                 // something copied and not yet pasted: a small paste button over its corner
                 .overlay(alignment: .topTrailing) {
                     if model.view.composer.paste, !model.listening, !model.talkCancellable {
-                        PasteOffer().offset(x: 21, y: -21).transition(.scale(scale: 0.5).combined(with: .opacity))
+                        PasteOffer().offset(x: 28, y: -28).transition(.scale(scale: 0.5).combined(with: .opacity))
                     }
                 }
                 .animation(.snappy(duration: 0.2), value: model.view.composer.paste)

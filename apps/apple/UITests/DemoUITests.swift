@@ -162,6 +162,9 @@ final class ComposerUITests: DemoTestCase {
         let apart = hypot(paste.frame.midX - plus.frame.midX, paste.frame.midY - plus.frame.midY)
         let touching = (paste.frame.width + plus.frame.width) / 2
         XCTAssert(apart >= touching - 3 && apart <= touching + 4, "the paste button \(paste.frame) does not touch the + button \(plus.frame) without covering it")
+        // and it pastes: what was copied shows by the box
+        paste.tap()
+        XCTAssert(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "airband.dev")).firstMatch.waitForExistence(timeout: 5), "tapping the paste button pasted nothing")
     }
 
     /// The demo's Settings list has no Accounts row (it is for a paired computer): the page is opened as that row

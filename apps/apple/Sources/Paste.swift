@@ -37,7 +37,12 @@ struct PasteOffer: View {
                 if !parts.isEmpty { model.paste(parts.joined(separator: "\n")) }
             }
         }
-        .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle).controlSize(.small).tint(Palette.raised)
+        // round: the system draws its own bordered paste button as a pill, so it is drawn with no border of its own
+        // over a circle, whole and never clipped (iOS refuses a paste button it cannot see whole)
+        .labelStyle(.iconOnly).buttonStyle(.borderless).tint(Palette.ink)
+        .font(.system(size: 15, weight: .semibold))
+        .frame(width: 42, height: 42) // the least iOS lets it be across
+        .background(Palette.raised, in: Circle())
         .contextMenu { Button("Hide", systemImage: "eye.slash") { model.putPasteAside() } }
         .accessibilityHint("Adds what you copied to your next message")
     }
