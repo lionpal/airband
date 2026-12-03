@@ -32,6 +32,15 @@ impl Origin {
             Origin::Demo(_) => StationId::new(crate::demo::STATION),
         }
     }
+    /// It is a computer of his: what he chooses on this device (what reads, his ears and voice, writing for his
+    /// phone) is told to it and taken from it, and it counts among his computers. The demo's is no computer of
+    /// his: it is told nothing about this device, and otherwise answered and followed as any other.
+    pub(crate) fn his(&self) -> bool {
+        match self {
+            Origin::Paired(_) => true,
+            Origin::Demo(_) => false,
+        }
+    }
     /// The link it is paired by. The demo has none.
     pub(crate) fn link(&self) -> Option<&str> {
         match self {

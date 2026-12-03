@@ -22,7 +22,7 @@ pub(crate) fn reach() -> Result<Option<Reach>, String> {
     }
     let path = file();
     let Some(text) = airband_io::files::read_text(&path).map_err(|e| format!("{} cannot be read: {e}", path.display()))? else { return Ok(None) };
-    let plain: Plain = serde_json::from_str(&text).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    let plain: Plain = document(&text).and_then(|doc| serde_json::from_value(doc).map_err(|e| e.to_string())).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
     Ok((!plain.token.is_empty()).then_some(Reach { port: plain.port, token: plain.token }))
 }
 
@@ -38,7 +38,7 @@ pub(crate) fn for_phone() -> Option<String> {
         name: String,
     }
     let text = airband_io::files::read_text(&file()).ok()??;
-    let plain: Plain = serde_json::from_str(&text).ok()?;
+    let plain: Plain = serde_json::from_value(document(&text).ok()?).ok()?;
     plain.for_phone.then_some(plain.name)
 }
 
@@ -88,11 +88,12 @@ pub(super) fn parse(text: &str, path: &Path) -> Result<Config, String> {
         his.retain(|name, _| !built_in().any(|b| b.name == *name));
     }
     // read first without the keys: whether any secret is kept in the vault is known by reading the settings
-    let (mut cfg, needs_keys) = secret::open::<Config>(doc.clone(), None)?;
+    let opened = secret::open::<Config>(doc.clone(), None)?;
+    let mut cfg = opened.value;
     let mut missing = None;
-    if needs_keys {
+    if opened.needs_keys {
         match kept(path) {
-            Ok(kept) => cfg = secret::open::<Config>(doc, Some(&kept))?.0,
+            Ok(kept) => cfg = secret::open::<Config>(doc, Some(&kept))?.value,
             Err(e) => missing = Some(e),
         }
     }
@@ -107,16 +108,30 @@ pub(super) fn parse(text: &str, path: &Path) -> Result<Config, String> {
     Ok(cfg)
 }
 
-/// The settings file's text as a document, written the way it is written now (`vault::from_before`).
+/// The settings file's text as a document of the version this build writes, its `schema` taken out (`CONFIG`):
+/// one from before versions is read as it is, made the way it is written now (`vault::from_before`). One a newer
+/// build wrote is not read at all, and so never written over: why is said.
 fn document(text: &str) -> Result<serde_json::Value, String> {
     let mut doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let said = doc.as_object_mut().and_then(|fields| fields.remove("schema"));
+    match said {
+        None => {}
+        Some(serde_json::Value::String(said)) => match CONFIG.read(&said) {
+            Said::Speaks(_) => {}
+            Said::Newer(version) => return Err(format!("they were written by a newer airband (version {version} of the settings; this one reads up to {}), so this one leaves them as they are. Run the newer airband, or update this one", CONFIG.newest)),
+            Said::Older(_) | Said::Other => return Err(format!("they say they are \"{said}\", not {CONFIG}")),
+        },
+        Some(_) => return Err("their schema is not a name".into()),
+    }
     crate::vault::from_before(&mut doc);
     Ok(doc)
 }
-/// Do these settings keep a secret in the vault? Read as settings, never by looking at the text. Text that is
-/// not settings keeps none.
+use airband_core::schema::Said;
+
+/// Do these settings keep a secret in the vault? Read as settings, never by looking at the text: a secret of
+/// theirs, or one marked in settings this build does not know. Text that is not settings keeps none.
 fn keeps_secrets(text: &str) -> bool {
-    document(text).and_then(|doc| secret::open::<Config>(doc, None)).is_ok_and(|(_, needs_keys)| needs_keys)
+    document(text).and_then(|doc| secret::open::<Config>(doc, None)).is_ok_and(|opened| opened.needs_keys || !secret::marks(&serde_json::Value::Object(opened.value.others)).is_empty())
 }
 
 /// The file's text for these settings, and the keys to keep once it is written. The keys are never in it: they
@@ -126,17 +141,33 @@ fn keeps_secrets(text: &str) -> bool {
 pub(super) fn render(cfg: &Config, path: &Path) -> Result<(String, Option<serde_json::Map<String, serde_json::Value>>), String> {
     cfg.keys_read().map_err(|why| format!("the settings cannot be changed from here: {why}"))?;
     // a file that is there and cannot be read is never taken as one without keys: that would write over it
-    let existing = airband_io::files::read_text(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.unwrap_or_default();
+    let existing = airband_io::files::read_text(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    // nor is one a newer build wrote ever written over
+    if let Some(text) = &existing {
+        document(text).map_err(|why| format!("{} cannot be read: {why}", path.display()))?;
+    }
+    let existing = existing.unwrap_or_default();
     // a provider has one key here: the summarizer's is kept as its provider's
     let mut cfg = cfg.clone();
     if !cfg.summarizer.key.is_empty() && cfg.key_of(&cfg.summarizer.kind).as_deref() != Some(cfg.summarizer.key.as_str()) {
         let (kind, key) = (cfg.summarizer.kind.clone(), cfg.summarizer.key.clone());
         cfg.keep_key(&kind, key);
     }
-    let (doc, now) = secret::seal(&cfg)?;
+    let (doc, mut now) = secret::seal(&cfg)?;
     let before = if keeps_secrets(&existing) { kept(path)? } else { Default::default() };
+    // a secret of a setting this build does not know is kept as it was
+    for name in secret::marks(&serde_json::Value::Object(cfg.others.clone())) {
+        if let Some(value) = before.get(&name) {
+            now.insert(name, value.clone());
+        }
+    }
     let mut both = before.clone();
     both.extend(now.clone());
+    // written as the version this build writes, first
+    let mut fields = serde_json::Map::new();
+    fields.insert("schema".into(), CONFIG.schema().into());
+    fields.extend(doc.as_object().cloned().ok_or("the settings are not written as an object")?);
+    let doc = serde_json::Value::Object(fields);
     if both != before {
         crate::vault::put(&both)?;
     }
@@ -191,8 +222,12 @@ pub(super) fn existing(path: &std::path::Path) -> Result<Option<(String, Config)
     }
 }
 
-/// Read the config, creating it (with a fresh token) on first use. What keeps it from being read, or from being
-/// written when it is new or out of date, is said to whoever asked: nothing here ends the program.
+/// Read the settings. Reading writes nothing, so a command of an older build never takes away what a newer one
+/// set, with three exceptions, none of which can lose a setting: the file is made (with a fresh token) on first
+/// use; one with no token, which each read would otherwise make up anew, has it written once; and a secret
+/// written in the clear (by hand, or before secrets were kept) is kept in the vault at once. A file of a newer
+/// version is not read (`document`). What keeps it from being read, or from being written when it must be, is
+/// said to whoever asked: nothing here ends the program.
 pub(crate) fn load() -> Result<Config, String> {
     load_at(&file())
 }
@@ -200,24 +235,38 @@ pub(crate) fn load() -> Result<Config, String> {
 pub(super) fn load_at(path: &Path) -> Result<Config, String> {
     let folder = path.parent().ok_or_else(|| format!("{} is in no folder", path.display()))?;
     airband_io::files::make_folder(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
-    // read and, when it is new or out of date, written while no other airband process is changing it
+    // read and, when it must be, written while no other airband process is changing it
     let _held = hold_at(path)?;
-    let (existing, cfg) = match existing(path)? {
-        Some((text, cfg)) => (Some(text), cfg),
-        None => (None, parse("{}", path)?),
+    let (must_write, cfg) = match existing(path)? {
+        Some((text, cfg)) => (made_up(&text), cfg),
+        None => (true, parse("{}", path)?),
     };
-    // without the keys nothing is rewritten: the file is left exactly as it is
+    if !must_write {
+        return Ok(cfg);
+    }
+    // without the keys nothing is written: the file is left exactly as it is
     let (text, keys) = match render(&cfg, path) {
         Ok(rendered) => rendered,
         Err(_) if cfg.keyless.is_some() => return Ok(cfg),
         Err(e) => return Err(e),
     };
-    if existing.as_deref() != Some(text.as_str()) {
-        write_private(path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-        // the keys it no longer marks are let go; one that cannot be is harmless, and kept until the next save
-        keep_only(keys).ok();
-    }
+    write_private(path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    // the keys it no longer marks are let go; one that cannot be is harmless, and kept until the next save
+    keep_only(keys).ok();
     Ok(cfg)
+}
+
+/// Whether reading these settings made up something that must be the same every time (a token), or found a
+/// secret in the clear: then they are written once as read.
+fn made_up(text: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Made {
+        token: Option<serde_json::Value>,
+        radio_token: Option<serde_json::Value>,
+    }
+    let Ok(doc) = document(text) else { return false };
+    let in_clear = secret::open::<Config>(doc.clone(), None).is_ok_and(|opened| opened.in_clear);
+    serde_json::from_value::<Made>(doc).is_ok_and(|made| made.token.is_none() || made.radio_token.is_none()) || in_clear
 }
 
 #[cfg(test)]
@@ -233,6 +282,88 @@ mod tests {
         // an error to the command that asked, which says so and ends as it ends; never the process stopped here
         assert!(load_at(&path).unwrap_err().contains("cannot be read"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not settings");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("airband-{name}-{}", random_hex(4)));
+        std::fs::create_dir_all(dir.join("vault")).unwrap();
+        crate::vault::tests_folder::set(dir.join("vault"));
+        dir
+    }
+
+    #[test]
+    fn reading_the_settings_writes_nothing_and_a_change_keeps_what_this_build_does_not_know() {
+        let dir = folder("load-reads");
+        let path = dir.join("config.json");
+        // from before versions, with a setting a newer build added
+        let before = r#"{"port":7400,"token":"own","radio_token":"radio","lan":false,"newer_setting":{"on":true}}"#;
+        std::fs::write(&path, before).unwrap();
+        let cfg = load_at(&path).unwrap();
+        assert_eq!((cfg.port, cfg.lan), (7400, false));
+        // a secret in the clear is the one thing reading writes: kept in the vault, and the rest as it was
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(!written.contains("radio\""), "the secret went to the vault");
+        // whole, from before versions and written another way: read, and left exactly as it is
+        let doc: serde_json::Value = serde_json::from_str(&written).unwrap();
+        let mut fields = doc.as_object().unwrap().clone();
+        fields.remove("schema");
+        let again = serde_json::Value::Object(fields).to_string();
+        std::fs::write(&path, &again).unwrap();
+        assert_eq!(load_at(&path).unwrap().port, 7400);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), again, "reading writes nothing");
+        // a change keeps the setting it does not know, and says its version
+        change_at(&path, |c| {
+            c.port = 7401;
+            Ok(())
+        })
+        .unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!((doc["schema"].as_str(), doc["port"].as_u64(), &doc["newer_setting"]), (Some(CONFIG.schema().as_str()), Some(7401), &serde_json::json!({"on": true})));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_secret_of_a_setting_this_build_does_not_know_stays_kept() {
+        let dir = folder("load-unknown-secret");
+        let path = dir.join("config.json");
+        change_at(&path, |c| {
+            c.relay_admission = Some("SECRET-ONE".into());
+            Ok(())
+        })
+        .unwrap();
+        // a newer build's setting, whose secret it kept in the vault under its own name
+        let mut keys = crate::vault::get().unwrap();
+        keys.insert("newer:one".into(), "SECRET-TWO".into());
+        crate::vault::put(&keys).unwrap();
+        let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        doc["newer_key"] = serde_json::json!({ "kept": "newer:one" });
+        std::fs::write(&path, doc.to_string()).unwrap();
+        change_at(&path, |c| {
+            c.relay_admission = None;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(crate::vault::get().unwrap().get("newer:one").and_then(|v| v.as_str()), Some("SECRET-TWO"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_a_newer_build_wrote_are_never_written_over() {
+        let dir = folder("load-newer");
+        let path = dir.join("config.json");
+        let newer = format!(r#"{{"schema":"airband.kept.config/{}","port":7400,"token":"own","radio_token":{{"kept":"radio_token"}}}}"#, CONFIG.newest + 1);
+        std::fs::write(&path, &newer).unwrap();
+        assert!(load_at(&path).is_err());
+        assert!(change_at(&path, |c| {
+            c.port = 1;
+            Ok(())
+        })
+        .is_err());
+        let mut cfg = parse("{}", &path).unwrap();
+        cfg.port = 2;
+        assert!(save_at(&cfg, &path, &hold_at(&path).unwrap()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

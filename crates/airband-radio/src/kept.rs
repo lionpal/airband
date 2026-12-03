@@ -1,8 +1,9 @@
 //! The files the phone keeps, through `airband_io::kept`: what happens to one that is damaged is decided there,
 //! once (set aside, or left as it is with every save refused). This says so in the device's log, and puts a save
-//! that failed in words for him.
-use airband_io::kept::{Keeper, Loaded, Saved};
-use serde::de::DeserializeOwned;
+//! that failed in words for him. Each file is kept in the one envelope (`airband_io::kept::Keepable`), under
+//! `airband.kept.<file>`; one a newer build of the app kept (the notification extension mid-update) is left as it
+//! is, and he is told so.
+use airband_io::kept::{Keepable, Keeper, Loaded, Saved};
 use std::path::{Path, PathBuf};
 
 /// The file `name` in the host's folder `dir`: none when the host keeps nothing (a test).
@@ -12,13 +13,20 @@ pub(crate) fn file(dir: &str, name: &str) -> Option<PathBuf> {
 
 /// What `path` holds, or the default, and where to keep it. One that could not be read is told in the log, and
 /// in words for him naming `what` it held: the caller tells him once.
-pub(crate) fn open<T: DeserializeOwned + Default>(path: Option<PathBuf>, what: &str) -> (T, Keeper, Option<String>) {
+pub(crate) fn open<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -> (T, Keeper, Option<String>) {
+    let (value, keeper, _, told) = opened(path, what);
+    (value, keeper, told)
+}
+
+/// The same, with what was found: for a file whose value starts otherwise when nothing was kept yet
+/// ([`Loaded::Fresh`]) than when what was kept is not known.
+pub(crate) fn opened<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -> (T, Keeper, Loaded, Option<String>) {
     let (value, keeper, loaded) = Keeper::open(path);
     if let Some(trouble) = loaded.trouble() {
         eprintln!("airband: {trouble}");
     }
     let told = damaged(&loaded, what);
-    (value, keeper, told)
+    (value, keeper, loaded, told)
 }
 
 /// In words for him, what came of a file that could not be read. Nothing when it read, or was not there yet.
@@ -27,6 +35,7 @@ fn damaged(loaded: &Loaded, what: &str) -> Option<String> {
         Loaded::Fresh | Loaded::Read => None,
         Loaded::SetAside { .. } => Some(format!("{what} could not be read on this phone, so it starts again. The old copy is kept beside it.")),
         Loaded::LeftInPlace { .. } => Some(format!("{what} could not be read on this phone and is left as it was. Nothing new is kept until it can be.")),
+        Loaded::Newer { .. } => Some(format!("{what} was kept by a newer Airband and is left as it was. Nothing new is kept until this app is updated.")),
     }
 }
 
@@ -41,13 +50,13 @@ pub(crate) trait Rejoin: Default {
 /// A file that could not be read when it was opened, read again now that it may be: what it holds is taken,
 /// with what changed meanwhile joined to it ([`Rejoin`]), so the change about to be made is made to both and
 /// nothing is written over. Called before each change of a bare [`Keeper`]'s value.
-pub(crate) fn again<T: DeserializeOwned + Rejoin>(keeper: &Keeper, value: &mut T) {
+pub(crate) fn again<T: Keepable + Rejoin>(keeper: &Keeper, value: &mut T) {
     again_as::<T, T>(keeper, value, Option::unwrap_or_default);
 }
 
 /// The same, for a file kept as `F` and held as `T`: `read` makes what the file holds (nothing when it has
 /// gone) into the value it is held as.
-pub(crate) fn again_as<F: DeserializeOwned, T: Rejoin>(keeper: &Keeper, value: &mut T, read: impl FnOnce(Option<F>) -> T) {
+pub(crate) fn again_as<F: Keepable, T: Rejoin>(keeper: &Keeper, value: &mut T, read: impl FnOnce(Option<F>) -> T) {
     if let Some(found) = keeper.read_again::<F>() {
         let since = std::mem::take(value);
         *value = read(found);
@@ -83,12 +92,12 @@ mod tests {
         let file = dir.join("radio.json");
         std::fs::write(&file, b"{ half written").unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let (got, keeper, told): (Vec<String>, _, _) = open(Some(file.clone()), "Test");
+        let (got, keeper, told): (crate::AnswerSets, _, _) = open(Some(file.clone()), "Test");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let saved = said(keeper.save(&vec!["new".to_string()]));
+        let saved = said(keeper.save(&crate::AnswerSets { rev: 1, sets: vec![vec!["new".to_string()]] }));
         let left = std::fs::read(&file).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(got.is_empty());
+        assert_eq!(got, crate::AnswerSets::default());
         assert!(told.is_some_and(|t| t.contains("left as it was")), "he is not told");
         assert!(saved.is_err(), "it was saved over");
         assert_eq!(left, b"{ half written");

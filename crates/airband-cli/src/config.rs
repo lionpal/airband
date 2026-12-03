@@ -84,7 +84,18 @@ pub(crate) struct Config {
     /// One per paired radio. Removing an entry cuts that radio off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) pairings: Vec<PairedRadio>,
+    /// Settings this build does not know, as the file has them (a newer build's, of the same version of the
+    /// file): written back as they were, so a change made here never takes them away. A secret among them stays
+    /// kept too (`file::render`).
+    #[serde(flatten)]
+    pub(crate) others: serde_json::Map<String, serde_json::Value>,
 }
+
+/// The versions of the settings file this build reads, and the one it writes, as its `schema`. 0 is a file from
+/// before versions, which has the shape of 1. A setting added is not a new version (an older build keeps it as
+/// one of its `others`); a setting whose meaning changes is. `Use`, the provider in use for summaries, is kept
+/// only in this file, and a change to its shape is a change to this file's version.
+pub(crate) const CONFIG: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.config", oldest: 0, newest: 1 };
 
 /// What reads is a provider in use: a row of the catalogue, a key, and what is set differently from the row.
 /// (What listens and what speaks are the phone's, chosen and run there.)

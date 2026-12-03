@@ -37,7 +37,7 @@ pub(super) async fn taken(State(app): State<Arc<App>>, Sent(t): Sent<at::Taken>)
 pub(super) async fn dismiss(State(app): State<Arc<App>>, Sent(to): Sent<at::Dismiss>) -> Answer<at::Dismiss> {
     let mut inner = app.change();
     if !inner.dismiss(&to.message) {
-        return Err(no("That message is gone."));
+        return Err(no(airband_core::radio::rules::GONE));
     }
     inner.tell();
     done()

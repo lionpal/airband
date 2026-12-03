@@ -143,10 +143,10 @@ pub(crate) struct Computer {
     connected: std::time::SystemTime,
     fails: u32,
     failing_since: Option<std::time::Instant>,
-    /// What reads the agents' messages there, by name.
-    reads: String,
-    /// Why it could not, the last time that computer asked it. Empty while it works.
-    reads_failed: String,
+    /// What reads the agents' messages there, by its ids. Nothing while that computer has not said.
+    reading: Option<airband_core::radio::Reading>,
+    /// Why it could not, the last time that computer asked it. Nothing while it works.
+    reads_failed: Option<airband_core::providers::Trouble>,
     agents: Vec<ChatAgent>,
     open: HashSet<String>,
     /// What its radio last said was waiting to go: only for telling what has since left. What is shown as
@@ -191,8 +191,8 @@ impl Computer {
             connected: std::time::SystemTime::now(),
             fails: 0,
             failing_since: None,
-            reads: String::new(),
-            reads_failed: String::new(),
+            reading: None,
+            reads_failed: None,
             agents: Vec::new(),
             open: HashSet::new(),
             landing: Vec::new(),
@@ -206,9 +206,13 @@ impl Computer {
     pub(crate) fn id(&self) -> StationId {
         self.origin.id()
     }
-    /// It is the demo's, and no computer of his.
+    /// It is the demo's, and no computer of his ([`Origin::his`]).
     pub(crate) fn is_demo(&self) -> bool {
-        matches!(self.origin, Origin::Demo(_))
+        !self.origin.his()
+    }
+    /// It is a computer of his ([`Origin::his`]).
+    pub(crate) fn his(&self) -> bool {
+        self.origin.his()
     }
     /// Each of its agents and messages is put in its room on his screen: this computer and its team, as one id.
     pub(crate) fn settle_rooms(&mut self) {

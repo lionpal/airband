@@ -34,28 +34,43 @@ pub(crate) struct Timing {
 /// The kept list, in `model-timings.json` in the app's folder.
 pub(crate) struct Timings {
     keeper: airband_io::kept::Keeper,
-    kept: Mutex<Vec<Timing>>,
+    kept: Mutex<TimingsFile>,
+}
+
+/// What `model-timings.json` holds (`airband.kept.model-timings/1`). Version 0, from before versions, was the list
+/// alone.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TimingsFile {
+    timings: Vec<Timing>,
+}
+impl airband_core::schema::Versioned for TimingsFile {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.model-timings", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for TimingsFile {
+    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        Ok(TimingsFile { timings: serde_json::from_value(kept)? })
+    }
 }
 
 impl Timings {
     pub(crate) fn open(dir: &str) -> Timings {
         // what could not be read is started again: it is a record, and nothing he chose is in it
-        let (kept, keeper, _) = crate::kept::open::<Vec<Timing>>(crate::kept::file(dir, "model-timings.json"), "How long downloads took");
+        let (kept, keeper, _) = crate::kept::open::<TimingsFile>(crate::kept::file(dir, "model-timings.json"), "How long downloads took");
         Timings { keeper, kept: Mutex::new(kept) }
     }
 
     pub(crate) fn note(&self, m: &Model, did: Did) {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        kept.push(Timing { at: airband_core::clock::now_ms(), model: m.kind.clone(), version: m.version.clone(), did });
-        let extra = kept.len().saturating_sub(KEPT);
-        kept.drain(..extra);
+        kept.timings.push(Timing { at: airband_core::clock::now_ms(), model: m.kind.clone(), version: m.version.clone(), did });
+        let extra = kept.timings.len().saturating_sub(KEPT);
+        kept.timings.drain(..extra);
         if let Err(why) = crate::kept::said(self.keeper.save(&*kept)) {
             eprintln!("airband: {why}");
         }
     }
 
     pub(crate) fn all(&self) -> Vec<Timing> {
-        self.kept.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).timings.clone()
     }
 
     /// As lines for the connection record.

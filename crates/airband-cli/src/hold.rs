@@ -19,6 +19,11 @@
 //! To "how are you" it answers where it has got to ([`State`]): still starting, ready, or failed and why, with
 //! the last of what the program printed as an error. The tower tells him an agent is there only once it is.
 //!
+//! Every line either says, it says in `airband.hold/<n>` ([`HOLD`]), as its `schema` beside what it says. A holder
+//! outlives the tower that started it, so the tower after an update talks to holders of the build before: a line
+//! with no `schema` is from before versions, and has the shape of version 1. A holder told something in a version
+//! it does not read answers [`Answer::OtherVersion`], saying which versions it reads and which side is older.
+//!
 //! What the two say to each other is here, the same on every system; the holder itself is in `holder.rs`. It
 //! listens on a socket file only this user can open on unix, and on a named pipe only this account can open on
 //! Windows.
@@ -33,6 +38,41 @@ pub(crate) enum Tell {
     Stop,
     /// Finish: the program's input is closed, and it ends.
     End,
+}
+
+/// The versions of the hold protocol this build reads, and the one it writes.
+pub(crate) const HOLD: Speaks = Speaks { name: "airband.hold", oldest: 1, newest: 1 };
+use airband_core::schema::{Older, Range, Said, Speaks};
+
+/// One line of the hold protocol as it is written: what it says, with the version it says it in.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Line<T> {
+    /// `airband.hold/<n>`. Nothing from a build from before versions, whose lines have the shape of 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema: Option<String>,
+    #[serde(flatten)]
+    pub(crate) said: T,
+}
+impl<T: serde::Serialize> Line<T> {
+    /// `said`, in the version this build writes, as one line of JSON.
+    pub(crate) fn written(said: T) -> String {
+        serde_json::to_string(&Line { schema: Some(HOLD.schema()), said }).expect("a line of the hold protocol writes as JSON")
+    }
+}
+/// The version a line says it is in, read alone: before the rest of it, which another version may shape
+/// differently.
+pub(crate) fn version_of(line: &str) -> Said {
+    #[derive(serde::Deserialize)]
+    struct Version {
+        #[serde(default)]
+        schema: Option<serde_json::Value>,
+    }
+    match serde_json::from_str::<Version>(line).map(|v| v.schema) {
+        // from before versions: the shape of 1
+        Ok(None) => Said::Speaks(1),
+        Ok(Some(serde_json::Value::String(said))) => HOLD.read(&said),
+        _ => Said::Other,
+    }
 }
 
 /// One line from the tower to a holder, as it is written on the socket: typed both ways.
@@ -53,7 +93,7 @@ impl Tell {
             Tell::Stop => ToHolder::Stop,
             Tell::End => ToHolder::End,
         };
-        serde_json::to_string(&line).expect("a line to a holder writes as JSON")
+        Line::written(line)
     }
 }
 /// A holder's answer to anything but a status ask: whether it took what it was told. The tower counts words as
@@ -63,11 +103,29 @@ impl Tell {
 pub(crate) enum Answer {
     Taken,
     Refused { why: String },
+    /// What it was told is in a version of the protocol it does not read: the versions it reads, and which side
+    /// is to be updated. Nothing was done.
+    OtherVersion { speaks: Range, older: Older },
+}
+
+impl Answer {
+    /// The answer to a line said in `said`, when the holder does not read that version.
+    pub(crate) fn other_version(said: &Said) -> Option<Answer> {
+        HOLD.older(said).map(|older| Answer::OtherVersion { speaks: HOLD.range(), older })
+    }
+    /// Why a holder that answered `OtherVersion` did nothing, for the log.
+    pub(crate) fn why_other_version(speaks: Range, older: Older) -> String {
+        let who = match older {
+            Older::Asker => "this tower is older than its holder",
+            Older::Answerer => "its holder is older than this tower",
+        };
+        format!("its holder speaks airband.hold/{} to {} and this tower {HOLD}: {who}", speaks.oldest, speaks.newest)
+    }
 }
 
 /// The line that asks a holder where it has got to. The answer is a [`State`].
 pub(crate) fn status_line() -> String {
-    serde_json::to_string(&ToHolder::Status).expect("a line to a holder writes as JSON")
+    Line::written(ToHolder::Status)
 }
 
 /// Where a holder has got to with its program.

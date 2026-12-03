@@ -54,9 +54,9 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
         connected: std::time::SystemTime::now(),
         fails: 0,
         failing_since: None,
-        reads: String::new(),
-        reads_failed: String::new(),
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
+        reading: None,
+        reads_failed: None,
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -269,7 +269,7 @@ fn the_connection_record_he_can_copy_holds_nothing_said_and_nothing_secret() {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    radio.seen(vec!["m-private-id".into()]);
+    radio.seen(&[msg("m-private-id", 1, "shop two", "shop", false)]);
     let mut state = State { computers: vec![station("mini", 1, &[], vec![msg("an agent's own words", 1, "shop two", "shop", false)])], ..State::default() };
     state.computers[0].radio = radio.clone();
     state.computers[0].origin = Origin::Paired(link);
@@ -278,7 +278,7 @@ fn the_connection_record_he_can_copy_holds_nothing_said_and_nothing_secret() {
     // what is in it: which computer, each try, the way it went and how it ended, and what was told in passing and lost
     assert!(record.starts_with("airband ") && record.contains("\nmini\n"), "{record}");
     assert!(record.contains("POST /v1/radio/utterance by relay: there was no connection to the relay"), "{record}");
-    assert!(record.contains(&format!("told in passing and not delivered, since the app was opened: {} 1", <airband_core::radio::wire::at::Heard as airband_core::radio::wire::Endpoint>::PATH)), "{record}");
+    assert!(record.contains(&format!("told in passing and not delivered, since the app was opened: {} 1", <airband_core::radio::wire::at::Seen as airband_core::radio::wire::Endpoint>::PATH)), "{record}");
     // what is not: anything he or an agent said, an id of a message, the pairing's secret or anything made
     // from it, or an address
     let keys = Keys::derive(&secret).unwrap();
@@ -331,7 +331,7 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let keys = Keys::derive(&laptop).unwrap();
     let seal_as = |p: &Pushed| airband_core::encode::base64(&keys.seal(Direction::Push, &serde_json::to_vec(p).unwrap()));
     let seal = |n: &Notice| seal_as(&Pushed::Show { notice: n.clone() });
-    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false };
+    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking) };
     let open = |links: Vec<String>, sealed: String, colours: HashMap<String, u8>| match open_notice(links, Some(sealed), colours) {
         NoticeOpening::Opened { notice } => Ok(notice),
         NoticeOpening::Plain { why } => Err(why),
@@ -344,6 +344,9 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     // a team the phone has given no colour yet is drawn with none, not the first colour
     assert_eq!(open(vec![link(&laptop)], seal(&question), Default::default()).unwrap().colour, None);
     assert_eq!(got.options, ["Rewrite", "Leave"]);
+    // what its agent is doing, as its computer says; from one that does not say, not known
+    assert_eq!(got.state, Some(AgentState::Asking));
+    assert_eq!(open(vec![link(&laptop)], seal(&Notice { state: None, ..question.clone() }), Default::default()).unwrap().state, None);
     // one computer: its name says nothing he does not know
     assert_eq!(open(vec![link(&laptop)], seal(&question), Default::default()).unwrap().subtitle, "");
     // a permission card offers its own two answers, not the tower's list
@@ -1170,8 +1173,12 @@ fn what_he_and_his_agents_said_is_never_in_a_printed_record() {
 #[test]
 fn the_core_says_whom_he_can_stop_where_an_agent_can_move_and_which_answers_would_not_count() {
     let mut state = two();
-    // "shop two" is held and working; the others work outside the tower
-    state.computers[0].agents[0].held = true;
+    // all are at work, and whom he can stop is what each computer says: of the two the mini runs, "shop two" can
+    // be and the other cannot be (its launcher has no way to); one whose computer says nothing (an older
+    // airband) is not known to be
+    state.computers[0].agents.iter_mut().for_each(|a| a.held = true);
+    state.computers[0].agents[0].stops = Some(true);
+    state.computers[0].agents[1].stops = Some(false);
     // q1 asks to be answered in its own session (its agent is held); q2 the same (its agent is not)
     state.computers[0].messages[0].own_session = true;
     state.computers[1].messages[0].own_session = true;
@@ -1179,7 +1186,7 @@ fn the_core_says_whom_he_can_stop_where_an_agent_can_move_and_which_answers_woul
     let desk = desk_of(state);
     let view = desk.view();
     let member = |id: &str| view.rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.id == id).unwrap().clone();
-    // only the held one at work can be stopped
+    // only the one its computer says can be stopped
     assert_eq!(view.stoppable.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["shop two"]);
     // each moves only to the other teams on its own computer
     assert_eq!(member("shop two").move_to, [backoffice]);
@@ -1836,4 +1843,34 @@ fn the_line_under_his_latest_message_says_delivered_or_read_and_only_for_one_tha
     newer.to.clear();
     desk.shared.state.lock().unwrap().computers[0].messages.push(newer);
     assert_eq!(desk.view().latest, None);
+}
+
+/// What is on screen in front of him goes to his computer as just that, all of it: what seeing a line does is
+/// the tower's to say. A computer of `airband.radio/8` had no such word, and is told it as 8 said it.
+#[test]
+fn what_is_on_screen_is_told_as_seen_and_a_tower_of_8_is_told_it_as_8_said_it() {
+    use airband_core::radio::{Feed, Message, wire::{Done, at}};
+    let line = |id: &str, kind: &str| -> Message { serde_json::from_value(serde_json::json!({ "seq": 1, "id": id, "at": 1, "from": "shop 1", "group": "shop", "kind": kind, "text": "words", "agent": "a1" })).unwrap() };
+    let tower = Arc::new(fake::FakeTower::default());
+    tower.answers::<at::Feed>(&Feed { station: "studio".into(), messages: vec![line("r1", "report"), line("q1", "needs-you")], ..Feed::default() });
+    tower.answers::<at::Seen>(&Done {}).answers::<at::Heard>(&Done {});
+    let real = tower.clone();
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), move |_| real.clone());
+    desk.set_links(vec!["airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t&name=studio".into()]);
+    for _ in 0..300 {
+        if tower.asked_on::<at::Seen>() > 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(tower.asked_on::<at::Seen>() > 0 && tower.asked_on::<at::Heard>() == 0, "{:?}", tower.asked.lock().unwrap());
+    desk.stop();
+    // the whole of what is on screen to a tower of 9; to one of 8, `heard` for each line not his and not waiting
+    // on him, and nothing on a call
+    let shown = [msg("r1", 1, "shop one", "shop", false), msg("q1", 2, "shop one", "shop", true), msg("h1", 3, "you", "shop", false)];
+    use crate::radio::OnScreen;
+    assert_eq!(OnScreen::of(9, false, &shown), OnScreen::Seen(vec!["r1".into(), "q1".into(), "h1".into()]));
+    assert_eq!(OnScreen::of(9, true, &shown), OnScreen::Seen(vec!["r1".into(), "q1".into(), "h1".into()]));
+    assert_eq!(OnScreen::of(8, false, &shown), OnScreen::Heard(vec!["r1".into()]));
+    assert_eq!(OnScreen::of(8, true, &shown), OnScreen::Heard(Vec::new()));
 }

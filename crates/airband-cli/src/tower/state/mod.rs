@@ -21,16 +21,17 @@ pub(super) struct Inner {
     /// ([`handed`]).
     pub(super) handed: HashMap<String, super::handed::Handed>,
     /// By utterance, the answer that still waits on such a tool, and the radio it is told to.
-    pub(super) due: HashMap<String, (String, Reply)>,
+    pub(super) due: HashMap<String, Due>,
     /// What is known about the things at the web addresses in the chat.
     pub(super) links: links::Book,
     pub(super) sessions: Vec<Session>,
     pub(super) log: Vec<Entry>,
     /// The last changes to what is read out, as the log has them: for `airband status`.
     pub(super) aloud_trail: std::collections::VecDeque<String>,
-    pub(super) seq: u64,
-    /// The change count: see [`Entry::rev`].
-    pub(super) rev: u64,
+    /// How many lines the chat has had: the position of the newest ([`Inner::seq`]).
+    seq: Count,
+    /// The change count ([`Inner::rev`], and see [`Entry::rev`]).
+    rev: Count,
     /// His teams on this computer, by id: a folder's team by the folder as it really is on disk, one with no
     /// folder by an id made when it was. What a team is called is only shown and said; everything kept or sent
     /// about a team goes by its id.
@@ -57,7 +58,7 @@ pub(super) struct Inner {
     /// Each radio that has been heard from, by the id it gives.
     pub(super) calls: HashMap<String, Call>,
     /// When each open message was last put in front of him on a call, and how many times: for reminders.
-    pub(super) offered: HashMap<String, (u32, Instant)>,
+    pub(super) offered: HashMap<String, Offering>,
     /// Ids of messages that are new or changed since they were last written to the database.
     pub(super) unsaved: std::cell::RefCell<HashSet<String>>,
     /// What each kept table held when it was last handed to be written, as a sum of its writing: a table is
@@ -76,10 +77,40 @@ pub(super) struct Inner {
     pub(super) answering: HashSet<String>,
     /// What he said that has just been answered, by its id, with the answer: written by the saver with the
     /// chat lines that came of it, in one go, so an answer is never on record while its line is not.
-    pub(super) answered: Vec<(String, Reply)>,
-    /// What has come of the last things he said, for telling the radio that said each in its feed: the change
-    /// count it was settled at, the radio, and the outcome under the utterance's id.
-    pub(super) settled: VecDeque<(u64, String, airband_core::radio::Settled)>,
+    pub(super) answered: Vec<Answered>,
+    /// What has come of the last things he said, for telling the radio that said each in its feed.
+    pub(super) settled: VecDeque<SettledFor>,
+}
+
+/// An answer to something he said that still waits on a tool to say whether it let his words in, and the
+/// radio it is told to.
+#[derive(Debug, Clone)]
+pub(super) struct Due {
+    pub(super) radio: String,
+    pub(super) reply: Reply,
+}
+
+/// How many times an open message has been put in front of him on a call, and when it last was.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Offering {
+    pub(super) times: u32,
+    pub(super) last: Instant,
+}
+
+/// Something he said that has been answered, by the id it came with, and the answer: written to its receipt.
+#[derive(Debug, Clone)]
+pub(in crate::tower) struct Answered {
+    pub(in crate::tower) id: String,
+    pub(in crate::tower) reply: Reply,
+}
+
+/// What came of something he said, kept for the radio that said it: the change count it was settled at, the
+/// radio, and the outcome under the utterance's id.
+#[derive(Debug, Clone)]
+pub(super) struct SettledFor {
+    pub(super) rev: u64,
+    pub(super) radio: String,
+    pub(super) settled: airband_core::radio::Settled,
 }
 
 /// What was found on the computer, with the state let go, for letting go of what has gone: the processes that
@@ -104,8 +135,34 @@ impl Looked {
 }
 
 mod agents;
+mod counts;
 mod tables;
+pub(super) use counts::Count;
 pub(super) use tables::*;
+
+impl Inner {
+    /// The position of the newest line the chat has had.
+    pub(super) fn seq(&self) -> u64 {
+        self.seq.now()
+    }
+    /// The change count: the number of the last change to the chat (see [`Entry::rev`]).
+    pub(super) fn rev(&self) -> u64 {
+        self.rev.now()
+    }
+    /// A change is being made to the chat: its number, never given before.
+    pub(super) fn next_rev(&mut self) -> u64 {
+        self.rev.next()
+    }
+    /// A line is being added to the chat: its position, never given before.
+    pub(super) fn next_seq(&mut self) -> u64 {
+        self.seq.next()
+    }
+    /// The counts an earlier run reached, as the database keeps them: neither count goes back to below them.
+    pub(super) fn counted_before(&mut self, seq: u64, rev: u64) {
+        self.seq.at_least(seq);
+        self.rev.at_least(rev);
+    }
+}
 
 #[cfg(test)]
 mod tests;

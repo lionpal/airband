@@ -72,7 +72,8 @@ impl ReadsWanted {
     }
 }
 
-/// Everything kept about what he chose.
+/// Everything kept about what he chose: `choices.json` (`airband.kept.choices/1`; version 0, from before versions,
+/// has the same shape).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Saved {
     #[serde(default)]
@@ -99,6 +100,11 @@ pub(super) struct Saved {
     #[serde(skip)]
     pub(super) touched: Touched,
 }
+
+impl airband_core::schema::Versioned for Saved {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.choices", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for Saved {}
 
 /// Which parts of [`Saved`] were changed since the app opened. Not part of what is kept: two that differ only
 /// in this are the same.

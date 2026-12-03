@@ -2,16 +2,17 @@
 //! requests it made. Each reader reads only what was written since it last looked, or the end of the file.
 use super::*;
 use crate::adapters::lines::{whole_lines, From};
+use serde::Serialize;
 
 /// The name last given to `/remote-control` in this session, read from the whole transcript once and then
 /// from what has been written since.
 pub(super) fn remote_control_name(transcript: &str, session: &str) -> Option<String> {
     let kept = new_lines(transcript, session, "json", FirstLook::FromStart, |line, kept| {
         if let Some(found) = remote_control_line(line) {
-            kept["name"] = found.into();
+            kept.name = Some(found);
         }
     })?;
-    kept["name"].as_str().map(String::from)
+    kept.name
 }
 
 /// The kind of link (`catalog/links`) a pull request is.
@@ -42,48 +43,64 @@ pub(super) enum FirstLook {
     FromEnd,
 }
 
+/// What a reader of a session's transcript keeps (`<session>.<note>` beside the tower's files), in the kept
+/// envelope (`airband.kept.claude-code.reader-note`). A note from before versions has this shape.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Note {
+    /// How far into the transcript has been read, in bytes. Nothing before the first look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) at: Option<u64>,
+    /// The name last given to `/remote-control`, for the reader that looks for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) name: Option<String>,
+}
+impl airband_core::schema::Versioned for Note {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.claude-code.reader-note", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for Note {}
+
 /// Hand each whole line written to a session's transcript since the last look to `each`, with the note kept
 /// for this reader (`<session>.<note>` beside the tower's files) to keep what it finds in. A transcript can run
 /// to tens of megabytes, so the place reached is kept in the note too and only what follows it is read. A
 /// transcript that shrank was replaced, and is read again from its start. Returns the note as it now stands.
-pub(super) fn new_lines(transcript: &str, session: &str, note: &str, first: FirstLook, mut each: impl FnMut(&[u8], &mut Value)) -> Option<Value> {
+pub(super) fn new_lines(transcript: &str, session: &str, note: &str, first: FirstLook, mut each: impl FnMut(&[u8], &mut Note)) -> Option<Note> {
     // the session id names a file of ours: nothing in it may leave the folder
     if !super::file_safe(session) {
         return None;
     }
     let path = super::accounts::dir().join(format!("{session}.{note}"));
-    // a note that cannot be read is set aside and started again; one that cannot even be moved is left as it is,
-    // and this transcript is not read until it can be
-    let (note, keeper, loaded) = airband_io::kept::Keeper::open::<serde_json::Map<String, Value>>(Some(path));
+    // a note that cannot be read is set aside and started again; one that cannot even be moved, or one a newer
+    // build kept, is left as it is, and this transcript is not read until it can be: where the reading had got
+    // to is not known
+    let (mut kept, keeper, loaded) = airband_io::kept::Keeper::open::<Note>(Some(path));
     if let Some(trouble) = loaded.trouble() {
         eprintln!("airband: {trouble}");
     }
-    if matches!(loaded, airband_io::kept::Loaded::LeftInPlace { .. }) {
+    if matches!(loaded, airband_io::kept::Loaded::LeftInPlace { .. } | airband_io::kept::Loaded::Newer { .. }) {
         return None;
     }
-    let mut kept = Value::Object(note);
-    let keep = |kept: &Value| {
+    let keep = |kept: &Note| {
         if let Some(why) = keeper.save(kept).news() {
             eprintln!("airband: {why}");
         }
     };
     let Ok(meta) = airband_io::files::metadata(std::path::Path::new(transcript)) else {
-        if first == FirstLook::FromEnd && !std::path::Path::new(transcript).exists() && kept.get("at").is_none() {
-            kept["at"] = 0.into();
+        if first == FirstLook::FromEnd && !std::path::Path::new(transcript).exists() && kept.at.is_none() {
+            kept.at = Some(0);
             keep(&kept);
         }
         return Some(kept);
     };
     let len = meta.len();
-    let at = match kept["at"].as_u64() {
+    let at = match kept.at {
         Some(at) if at <= len => at,
         Some(_) => 0,
         None if first == FirstLook::FromEnd => len,
         None => 0,
     };
     let reached = whole_lines(std::path::Path::new(transcript), at, u64::MAX, From::LineStart, |line| each(line, &mut kept)).unwrap_or(at);
-    if kept["at"].as_u64() != Some(reached) || reached > at {
-        kept["at"] = reached.into();
+    if kept.at != Some(reached) || reached > at {
+        kept.at = Some(reached);
         keep(&kept);
     }
     Some(kept)
@@ -330,4 +347,33 @@ pub(super) fn step(tool: &str, input: &Value) -> Option<String> {
     };
     let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
     Some(airband_core::prose::clip(&said, 64)).filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_from_before_versions_reads_and_one_a_newer_build_kept_is_left_and_nothing_is_read() {
+        let home = std::env::temp_dir().join(format!("airband-note-{}", crate::config::random_hex(4)));
+        crate::config::tests_home::set(home.clone());
+        airband_io::files::make_folder(&super::super::accounts::dir()).unwrap();
+        let transcript = home.join("s1.jsonl");
+        std::fs::write(&transcript, "one\ntwo\n").unwrap();
+        let note = super::super::accounts::dir().join("s1.json");
+        // from before versions: read where it had got to, and nothing before it again
+        std::fs::write(&note, r#"{"at":4,"name":"shop"}"#).unwrap();
+        let mut seen = Vec::new();
+        let kept = new_lines(transcript.to_str().unwrap(), "s1", "json", FirstLook::FromStart, |line, _| seen.push(line.to_vec())).unwrap();
+        assert_eq!((seen, kept), (vec![b"two\n".to_vec()], Note { at: Some(8), name: Some("shop".into()) }));
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&note).unwrap()).unwrap();
+        assert_eq!(written["schema"], "airband.kept.claude-code.reader-note/1");
+        // a newer build's: left exactly as it is, and the transcript not read
+        let newer = r#"{"schema":"airband.kept.claude-code.reader-note/2","at":{"moved":true}}"#;
+        std::fs::write(&note, newer).unwrap();
+        let mut seen = 0;
+        assert_eq!(new_lines(transcript.to_str().unwrap(), "s1", "json", FirstLook::FromStart, |_, _| seen += 1), None);
+        assert_eq!((seen, std::fs::read_to_string(&note).unwrap().as_str()), (0, newer));
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

@@ -22,8 +22,8 @@ pub(super) struct Permit {
     pub(super) agent_id: String,
     /// The log line that puts it to him.
     pub(super) entry: String,
-    /// His answer, once he has given it: allowed or not, and his reason if he refused with one.
-    pub(super) decided: Option<(bool, String)>,
+    /// His answer, once he has given it.
+    pub(super) decided: Option<Decided>,
     pub(super) asked: Instant,
     /// When the harness last asked where this stands. It asks every few seconds while it waits; one that has
     /// stopped asking has stopped waiting.
@@ -33,6 +33,14 @@ pub(super) struct Permit {
     /// When the tool stops waiting on it, in seconds since 1970, if the tool said.
     pub(super) until: Option<u64>,
 }
+/// His answer to a request, waiting for its harness to collect it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Decided {
+    pub(super) allow: bool,
+    /// His reason, if he refused with one.
+    pub(super) reason: String,
+}
+
 impl Permit {
     /// How it ended once nobody waits on it: past the time its tool gave it, the tool settled it itself;
     /// otherwise nobody asks after it any more.
@@ -187,10 +195,10 @@ pub(super) async fn state(app: &Arc<App>, id: &str, wait: u64) -> PermissionStat
             None => return PermissionState { id: id.into(), state: agent::Leave::Gone, ..PermissionState::default() },
             Some(permit) => (permit.decided.clone(), permit.until),
         };
-        if let Some((allow, message)) = decided {
+        if let Some(Decided { allow, reason }) = decided {
             // handed over: the harness has its answer
             app.change().permits.remove(id);
-            return PermissionState { id: id.into(), state: if allow { agent::Leave::Allow } else { agent::Leave::Deny }, message, wait_seconds: 0 };
+            return PermissionState { id: id.into(), state: if allow { agent::Leave::Allow } else { agent::Leave::Deny }, message: reason, wait_seconds: 0 };
         }
         // woken when the state changes, and only then looked at again
         if tokio::time::timeout_at(until, changes.changed()).await.is_err() {
@@ -228,7 +236,7 @@ pub(super) fn withdraw(app: &App, id: &str, why: airband_core::radio::wire::With
 /// How a request ended (`Inner::close_permit`).
 pub(super) enum Ended {
     /// He answered: yes or no, his reason with a no, and the radio he answered from.
-    Answered(bool, String, String),
+    Answered { allow: bool, reason: String, radio: String },
     /// The harness stopped waiting for the phone and is asking at its keyboard.
     AtKeyboard,
     /// The tool says it was settled at its keyboard: answered there, or refused by the tool itself.
@@ -249,7 +257,7 @@ impl Ended {
     /// How its line says it ended, when it was not by his answer from here.
     fn unanswered(&self) -> Option<RequestEnded> {
         match self {
-            Ended::Answered(..) => None,
+            Ended::Answered { .. } => None,
             Ended::AtKeyboard => Some(RequestEnded::AtKeyboard),
             Ended::SettledThere => Some(RequestEnded::SettledThere),
             Ended::RanOut => Some(RequestEnded::RanOut),
@@ -326,9 +334,9 @@ impl Inner {
         let ended_before = self.ended.len();
         let (agent_id, entry) = match &ended {
             // his answer waits here for the harness to collect it
-            permit::Ended::Answered(allow, reason, _) => {
+            permit::Ended::Answered { allow, reason, .. } => {
                 let Some(permit) = self.permits.get_mut(id) else { return };
-                permit.decided = Some((*allow, reason.clone()));
+                permit.decided = Some(permit::Decided { allow: *allow, reason: reason.clone() });
                 (permit.agent_id.clone(), permit.entry.clone())
             }
             _ => {
@@ -338,7 +346,7 @@ impl Inner {
         };
         match ended {
             // answered: a request for leave offers nothing more, and says what he said
-            permit::Ended::Answered(allow, ..) => self.end_line(&entry, Dropped::Answered, |e| {
+            permit::Ended::Answered { allow, .. } => self.end_line(&entry, Dropped::Answered, |e| {
                 if let Some(request) = e.leave.as_mut() {
                     e.options.clear();
                     request.ended = Some(if allow { permit::RequestEnded::Allowed } else { permit::RequestEnded::Refused });
@@ -355,7 +363,7 @@ impl Inner {
         }
         // answered from a radio: that radio has it done with already, and only the others have its
         // notification taken down
-        if let permit::Ended::Answered(_, _, radio) = &ended {
+        if let permit::Ended::Answered { radio, .. } = &ended {
             super::push::done_on(self, ended_before, radio);
         }
         if let Some(s) = self.session(&agent_id) {

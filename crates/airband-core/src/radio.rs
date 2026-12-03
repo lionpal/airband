@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 
 mod asks;
 mod feed;
+pub mod contract;
+pub mod rules;
 pub mod wire;
 pub use asks::*;
 pub use feed::*;
@@ -101,9 +103,17 @@ pub struct Transmission {
     pub waiting: u32,
 }
 
+/// `POST heard`: that transmission was read out to him to the end.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Heard {
     pub id: String,
+}
+
+/// `POST seen` (new in `airband.radio/9`): these lines of the chat are on screen in front of him. What that does
+/// is the tower's to say ([`rules::seen_is_read`]); a radio says only what is on screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    pub ids: Vec<String>,
 }
 
 /// `POST unheard`: that transmission made no sound on this radio, and why, in words for the log. The tower keeps
@@ -424,6 +434,20 @@ mod tests {
         // whether his words reach it is always said: one that does not say is not read
         assert!(serde_json::from_str::<RosterEntry>(r#"{"id":"a","callsign":{"project":"shop","number":"one"},"team":"t1","harness":"h","waiting":false,"state":"idle"}"#).is_err());
         assert_eq!(roster.team, crate::ids::TeamId::new("t1"));
+    }
+    /// What is new in 9 is said to a radio of 9, and left out for one of 8, which has nothing for it; a tower
+    /// of 8 that does not say it is read as not saying, never as a guess.
+    #[test]
+    fn whom_he_can_stop_and_what_reads_are_said_from_version_9_and_left_out_for_8() {
+        let entry = r#"{"id":"a","callsign":{"project":"shop","number":"one"},"team":"t1","harness":"h","waiting":false,"state":"working","reach":{"kind":"reaches"}}"#;
+        let from_8: RosterEntry = serde_json::from_str(entry).unwrap();
+        assert_eq!(from_8.stops, None);
+        let feed = Feed { roster: vec![RosterEntry { stops: Some(true), ..from_8 }], reading: Some(Reading::Offer(OfferName { provider: "p".into(), offer: "o".into() })), ..Feed::default() };
+        let to_9 = serde_json::to_value(feed.clone().in_version(9)).unwrap();
+        assert_eq!((&to_9["roster"][0]["stops"], &to_9["reading"]), (&serde_json::json!(true), &serde_json::json!({ "kind": "offer", "provider": "p", "offer": "o" })));
+        let to_8 = serde_json::to_value(feed.in_version(8)).unwrap();
+        assert!(to_8["roster"][0].get("stops").is_none() && to_8.get("reading").is_none(), "{to_8}");
+        assert_eq!(serde_json::to_value(Reading::Nothing).unwrap(), serde_json::json!({ "kind": "nothing" }));
     }
     #[test]
     fn a_question_and_its_answer_are_one_typed_id_and_its_plain_string_on_the_wire() {

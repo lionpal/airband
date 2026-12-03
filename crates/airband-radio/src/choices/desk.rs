@@ -21,7 +21,7 @@ impl Desk {
     /// Everything he can choose for a job, in the order to show it, each with how it stands. Cheap: nothing
     /// is asked of a network.
     pub(crate) fn choices(&self, job: ChoiceJob) -> Vec<Choice> {
-        let paired: Vec<StationId> = self.shared.state.lock().unwrap().computers.iter().filter(|c| !c.is_demo()).map(|c| c.id()).collect();
+        let paired: Vec<StationId> = self.shared.state.lock().unwrap().computers.iter().filter(|c| c.his()).map(|c| c.id()).collect();
         self.shared.chooser.choices(job, &*self.shared.host, &self.shared.senses, &paired)
     }
 
@@ -122,8 +122,8 @@ impl Desk {
             let phone_key = kept_key(host, &provider);
             let (online, everyone, main) = {
                 let state = self.shared.state.lock().unwrap();
-                let online = state.computers.iter().filter(|s| s.online && !s.is_demo()).map(|s| (s.id(), s.radio.clone())).collect::<Vec<_>>();
-                (online, state.computers.iter().filter(|s| !s.is_demo()).map(|s| s.id()).collect::<Vec<_>>(), state.main().map(|s| s.id()))
+                let online = state.computers.iter().filter(|s| s.online && s.his()).map(|s| (s.id(), s.radio.clone())).collect::<Vec<_>>();
+                (online, state.computers.iter().filter(|s| s.his()).map(|s| s.id()).collect::<Vec<_>>(), state.main().map(|s| s.id()))
             };
             if !online.is_empty() {
                 chooser.work(job, &id, "Asking your computer to switch", false);

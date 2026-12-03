@@ -45,7 +45,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, via: String, u
             let mut inner = app.change();
             inner.answering.remove(&u.id);
             // written to its receipt with the next lines: asked again before then, it is the same answer
-            inner.answered.push((u.id.clone(), reply.clone()));
+            inner.answered.push(Answered { id: u.id.clone(), reply: reply.clone() });
             log(format!("utterance {} from {} by {via}: handed over part way before a restart; what came of it given, nothing handed over again", u.id, radio_tag(&radio)));
             return Ok(Outcome::Answered { reply });
         }
@@ -80,7 +80,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, via: String, u
         // The answer is handed to the saver after the lines that came of it, and written with them in one go,
         // so it is never on record while they are not. The id stays among those being answered until it is
         // written: the same words sent again meanwhile are told they are taken, never answered a second time.
-        app.change().answered.push((u.id.clone(), reply.clone()));
+        app.change().answered.push(Answered { id: u.id.clone(), reply: reply.clone() });
         let written = app.clone();
         let written = tokio::task::spawn_blocking(move || written.saver.flush()).await.unwrap_or(false);
         let mut inner = app.change();

@@ -225,10 +225,15 @@ pub(crate) fn told(reason: impl Into<String>) -> RadioError {
 }
 
 impl Chooser {
-    /// What was kept in `dir`, or a new install's choices. With no folder (a test), nothing is kept.
+    /// What was kept in `dir`, or a new install's choices. With no folder (a test), nothing is kept. What was kept
+    /// and cannot be read now (damaged, or kept by a newer build) is not known: nothing is taken as chosen in its
+    /// place, and he is told ([`Chooser::opened`]), so a new install's choices never stand in for his own.
     pub(crate) fn open(dir: &str, device: HostDevice) -> Chooser {
-        let (kept, keeper, opened) = crate::kept::open::<Option<Saved>>(crate::kept::file(dir, "choices.json"), "What you chose in Settings");
-        let saved = Mutex::new(kept.unwrap_or_else(|| Saved::fresh(&device)));
+        let (kept, keeper, loaded, opened) = crate::kept::opened::<Saved>(crate::kept::file(dir, "choices.json"), "What you chose in Settings");
+        let saved = Mutex::new(match loaded {
+            airband_io::kept::Loaded::Fresh => Saved::fresh(&device),
+            _ => kept,
+        });
         Chooser { dir: dir.into(), keeper, device, saved, working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Mutex::new(()), held: Mutex::new(Vec::new()), begun: Arc::default() }
     }
 
@@ -265,7 +270,7 @@ impl Chooser {
     /// Change what is kept, and keep it. Err when it could not be kept: it holds until the app closes.
     fn change(&self, with: impl FnOnce(&mut Saved)) -> Result<(), RadioError> {
         let mut saved = self.saved.lock().unwrap_or_else(|e| e.into_inner());
-        crate::kept::again_as::<Option<Saved>, Saved>(&self.keeper, &mut saved, |found| found.flatten().unwrap_or_else(|| Saved::fresh(&self.device)));
+        crate::kept::again_as::<Saved, Saved>(&self.keeper, &mut saved, Option::unwrap_or_default);
         let before = saved.clone();
         with(&mut saved);
         let mut touched = saved.touched;
@@ -789,6 +794,33 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(went, Err(RadioError::Told { .. })), "{went:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn choices_that_cannot_be_read_are_not_known_and_a_new_installs_are_not_put_in_their_place() {
+        // what a new install would choose here: something, so the test can tell it apart from nothing
+        assert!(Saved::fresh(&phone()).voice.is_some(), "a phone with every engine has a usual voice");
+        for (kept, newer) in [(&b"{ half written"[..], false), (&br#"{"schema":"airband.kept.choices/2","ears":"a new shape"}"#[..], true)] {
+            let dir = std::env::temp_dir().join(format!("airband-choices-unknown-{}", random_hex(4)));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("choices.json"), kept).unwrap();
+            let chooser = Chooser::open(&dir.display().to_string(), phone());
+            let (saved, told) = (chooser.saved(), chooser.opened.lock().unwrap().clone());
+            let left = std::fs::read(dir.join("choices.json")).ok();
+            let _ = std::fs::remove_dir_all(dir);
+            assert_eq!((saved.ears, saved.voice), (None, None), "a new install's choices stood in for his");
+            assert!(told.is_some(), "he is not told");
+            if newer {
+                assert_eq!(left.as_deref(), Some(kept), "a newer build's choices were moved or written over");
+            }
+        }
+        // and one from before versions reads as it is
+        let dir = std::env::temp_dir().join(format!("airband-choices-before-{}", random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("choices.json"), br#"{"tools":["some-tool"]}"#).unwrap();
+        let chooser = Chooser::open(&dir.display().to_string(), phone());
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!((chooser.saved().tools, chooser.opened.lock().unwrap().clone()), (vec!["some-tool".to_string()], None));
     }
 
     #[test]

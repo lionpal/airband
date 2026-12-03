@@ -38,7 +38,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
             shared.host.note(format!("{name}: summaries are not working. {why} You are getting each message as it was written. To change what makes them, open Settings, then Summaries."));
         }
         if !round.seen.is_empty() {
-            radio.seen(round.seen);
+            radio.seen(&round.seen);
         }
         // It refused this phone for good: asking again gets the same no. Nothing more is asked of it on this
         // connection; a new one is made when something changes that can change the answer: he pairs again,
@@ -50,10 +50,10 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         }
         // What waits to write his summaries goes to it when it is reached, and on each round while it is owed,
         // as push and tools are; when it is reached it is also asked what it can read with. On a thread of its
-        // own, because the computer tries a choice with a real call before it answers. The demo is asked nothing
-        // of the kind.
+        // own, because the computer tries a choice with a real call before it answers. Only a computer of his is
+        // asked it.
         let owed = got.is_ok() && shared.chooser.reads_intent().is_some_and(|i| i.owed(&station));
-        if !round.demo && (round.reached || owed) && !reads_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if round.his && (round.reached || owed) && !reads_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
             let (shared, station, busy, reached) = (shared.clone(), station.clone(), reads_busy.clone(), round.reached);
             thread::spawn(move || {
                 crate::choices::tell_reads(&shared, &station, epoch, reached);
@@ -71,8 +71,8 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
 
 /// What one round of following came to, for what is done outside the lock.
 struct Round {
-    /// On screen in front of him now: read, so a call started later does not read it out.
-    seen: Vec<String>,
+    /// On screen in front of him now: the tower is told, and decides what that does ([`Radio::seen`]).
+    seen: Vec<ChatMessage>,
     /// This computer has just been reached, or says it now reads with something else.
     reached: bool,
     /// What reads there has just stopped working, in words for him.
@@ -81,29 +81,30 @@ struct Round {
     colours_lost: Option<String>,
     /// It answered that it will never talk to this phone as things are.
     refused: bool,
-    /// It is the demo's computer.
-    demo: bool,
+    /// It is a computer of his ([`Origin::his`]).
+    his: bool,
     /// How many times in a row it has not answered.
     fails: u32,
 }
 
 /// What came back is taken into the computer, under the lock. Nothing when `epoch` is no longer its
 /// connection.
-fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &Result<ChatFeed, crate::link::LinkError>) -> Option<Round> {
+fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &Result<crate::radio::Followed, crate::link::LinkError>) -> Option<Round> {
     let mut state = shared.state.lock().unwrap();
-    let calling = state.calling;
     let open: HashSet<String> = state.computers.iter().flat_map(|s| s.open.iter().cloned()).collect();
     let computer = state.live(station, epoch)?;
-    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours_lost: None, refused: false, demo: computer.is_demo(), fails: 0 };
+    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours_lost: None, refused: false, his: computer.his(), fails: 0 };
     match got {
-        Ok(feed) => {
+        Ok(followed) => {
+            let feed = &followed.chat;
             computer.tried = true;
             computer.fails = 0;
             computer.failing_since = None;
             computer.answered_at = Some(std::time::Instant::now());
             computer.answered_wall = Some(std::time::SystemTime::now());
             computer.refused = None;
-            round.reached = !computer.online || computer.reads != feed.reads || computer.reads_failed != feed.reads_failed;
+            // by the ids of what reads and the kind of trouble it had, as that computer says them: never its words
+            round.reached = !computer.online || computer.reading != followed.reading || computer.reads_failed != followed.reads_failed;
             computer.online = true;
             if !feed.station.is_empty() && computer.name != feed.station {
                 computer.name = feed.station.clone();
@@ -113,13 +114,13 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
                 computer.model = feed.model.clone();
                 computer.radio.store.change(|s| s.model = feed.model.clone());
             }
-            computer.reads = feed.reads.clone();
+            computer.reading = followed.reading.clone();
             // what reads there has stopped working: he is told once, when it stops, and each message comes as
             // it was written until it works again
-            if !feed.reads_failed.is_empty() && computer.reads_failed != feed.reads_failed {
+            if followed.reads_failed.is_some() && computer.reads_failed != followed.reads_failed {
                 round.reads_trouble = Some(feed.reads_failed.clone());
             }
-            computer.reads_failed = feed.reads_failed.clone();
+            computer.reads_failed = followed.reads_failed;
             computer.agents = feed.agents.clone();
             computer.open = feed.open.iter().cloned().collect();
             computer.quick = feed.quick.clone();
@@ -128,8 +129,8 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             computer.settle_rooms();
             // a team or agent he was looking at that has gone is let go
             state.keep_focus();
-            if !calling && shared.host.watching() {
-                round.seen = feed.messages.iter().filter(|m| !m.his && !m.needs_you).map(|m| m.id.clone()).collect();
+            if shared.host.watching() {
+                round.seen = feed.messages.clone();
             }
             state.name_everyone();
             round.colours_lost = colour_teams(&mut state, station);

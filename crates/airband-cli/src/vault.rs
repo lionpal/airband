@@ -20,7 +20,42 @@
 //! the keychain is not (a shell over SSH cannot use the login keychain), or agents started there would go
 //! unseen. A command run where the keys cannot be read still works for what needs no key; the tower itself
 //! will not start without them.
+//!
+//! What is kept, in either place, is one JSON object: each secret under its name, and `schema`
+//! (`airband.kept.keys/<n>`, [`KEYS`]) saying its version, readable once it is opened. One with no `schema` is
+//! from before versions, and has the shape of 1. One a newer build kept is not read and never written over.
 use serde_json::{Map, Value};
+
+/// The versions of what is kept this build reads, and the one it writes.
+const KEYS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.keys", oldest: 0, newest: 1 };
+
+/// The keys as they are kept: their version first, then each by its name.
+fn stamped(kept: &Map<String, Value>) -> Map<String, Value> {
+    let mut all = Map::with_capacity(kept.len() + 1);
+    all.insert("schema".into(), KEYS.schema().into());
+    all.extend(kept.iter().filter(|(name, _)| *name != "schema").map(|(n, v)| (n.clone(), v.clone())));
+    all
+}
+/// The keys, from what was kept: its version taken out, and read only when this build reads it.
+fn unstamped(mut kept: Map<String, Value>) -> Result<Map<String, Value>, String> {
+    use airband_core::schema::Said;
+    match kept.remove("schema") {
+        None => Ok(kept),
+        Some(Value::String(said)) => match KEYS.read(&said) {
+            Said::Speaks(_) => Ok(kept),
+            Said::Newer(v) => Err(format!("airband's keys were kept by a newer airband (version {v}; this one reads up to {}), so this one leaves them as they are. Run the newer airband, or update this one", KEYS.newest)),
+            Said::Older(_) | Said::Other => Err("what is kept as airband's keys is not airband's keys".into()),
+        },
+        Some(_) => Err("what is kept as airband's keys is not airband's keys".into()),
+    }
+}
+/// Refuse to keep keys over what a newer build kept (`now`: what is kept there now, when it opens).
+fn not_over_newer(now: Result<Map<String, Value>, String>) -> Result<(), String> {
+    match now.map(|kept| kept.get("schema").and_then(Value::as_str).map(|said| KEYS.read(said))) {
+        Ok(Some(airband_core::schema::Said::Newer(_))) => Err("airband's keys were kept by a newer airband, so this one does not write over them. Run the newer airband, or update this one".into()),
+        _ => Ok(()),
+    }
+}
 
 #[cfg(target_os = "macos")]
 const SERVICE: &str = crate::platform::MAC_NAME;
@@ -101,7 +136,10 @@ mod mac {
         // never a question on the screen: there may be nobody at it
         let _quiet = SecKeychain::disable_user_interaction().map_err(|e| e.to_string())?;
         let bytes = get_generic_password(SERVICE, ACCOUNT).map_err(|e| format!("the keychain did not give airband its keys ({e}). This copy of airband may not be the signed one that put them there."))?;
-        serde_json::from_slice(&bytes).map_err(|_| "what the keychain holds for airband cannot be read".to_string())
+        unstamped(raw(&bytes)?)
+    }
+    fn raw(bytes: &[u8]) -> Result<Map<String, Value>, String> {
+        serde_json::from_slice(bytes).map_err(|_| "what the keychain holds for airband cannot be read".to_string())
     }
 
     pub(crate) fn put(kept: &Map<String, Value>) -> Result<(), String> {
@@ -109,7 +147,8 @@ mod mac {
             return Err("the keychain is not used outside his own home folder".into());
         }
         let _quiet = SecKeychain::disable_user_interaction().map_err(|e| e.to_string())?;
-        set_generic_password(SERVICE, ACCOUNT, &serde_json::to_vec(kept).unwrap()).map_err(|e| format!("the keychain did not take airband's keys ({e})"))
+        not_over_newer(get_generic_password(SERVICE, ACCOUNT).map_err(|e| e.to_string()).and_then(|bytes| raw(&bytes)))?;
+        set_generic_password(SERVICE, ACCOUNT, &serde_json::to_vec(&stamped(kept)).unwrap()).map_err(|e| format!("the keychain did not take airband's keys ({e})"))
     }
 
     /// Take airband's item out of the keychain.
@@ -219,12 +258,15 @@ mod file {
         Ok(ChaCha20Poly1305::new((&key).into()))
     }
 
-    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn has() -> bool {
         sealed_at().is_file()
     }
 
     pub(crate) fn get() -> Result<Map<String, Value>, String> {
+        unstamped(raw()?)
+    }
+    /// What the sealed file holds, opened, its version and all.
+    fn raw() -> Result<Map<String, Value>, String> {
         let sealed = airband_io::files::read_bytes(&sealed_at()).map_err(|e| format!("cannot read airband's sealed keys: {e}"))?.ok_or_else(|| "airband's keys are not on this computer".to_string())?;
         if sealed.len() < 12 + 16 {
             return Err("the sealed keys are cut short".into());
@@ -235,9 +277,12 @@ mod file {
     }
 
     pub(crate) fn put(kept: &Map<String, Value>) -> Result<(), String> {
+        if has() {
+            not_over_newer(raw())?;
+        }
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
-        let sealed = cipher(true)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: &serde_json::to_vec(kept).unwrap(), aad: BOUND }).map_err(|_| "the keys could not be sealed".to_string())?;
+        let sealed = cipher(true)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: &serde_json::to_vec(&stamped(kept)).unwrap(), aad: BOUND }).map_err(|_| "the keys could not be sealed".to_string())?;
         crate::config::write_private(&sealed_at(), [nonce.as_slice(), &sealed].concat()).map_err(|e| format!("cannot write the sealed keys: {e}"))
     }
 
@@ -448,6 +493,30 @@ mod tests {
         std::fs::write(dir.join("keys.sealed"), &on_disk).unwrap();
         std::fs::write(dir.join("keys.salt"), [7u8; 32]).unwrap();
         assert!(file::get().is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keys_from_before_versions_open_and_a_newer_builds_are_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("airband-vault-{}", crate::config::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        file::tests_folder::set(dir.clone());
+        let sealed = |doc: Value| std::fs::write(dir.join("keys.sealed"), seal_apart(doc.to_string().as_bytes(), b"airband.vault/1").unwrap()).unwrap();
+        // from before versions: the secrets alone
+        sealed(json!({ "key:eleven": "SECRET-ONE" }));
+        let kept = file::get().unwrap();
+        assert_eq!(kept, *json!({ "key:eleven": "SECRET-ONE" }).as_object().unwrap());
+        // kept again, its version is in it, read once it is opened
+        file::put(&kept).unwrap();
+        let opened: Value = serde_json::from_slice(&open_apart(&std::fs::read(dir.join("keys.sealed")).unwrap(), b"airband.vault/1").unwrap()).unwrap();
+        assert_eq!(opened["schema"], "airband.kept.keys/1");
+        assert_eq!(file::get().unwrap(), kept);
+        // a newer build's: not read, and not written over
+        sealed(json!({ "schema": "airband.kept.keys/2", "moved": { "key:eleven": "SECRET-ONE" } }));
+        let newer = std::fs::read(dir.join("keys.sealed")).unwrap();
+        assert!(file::get().is_err());
+        assert!(file::put(&kept).is_err());
+        assert_eq!(std::fs::read(dir.join("keys.sealed")).unwrap(), newer);
         let _ = std::fs::remove_dir_all(dir);
     }
 

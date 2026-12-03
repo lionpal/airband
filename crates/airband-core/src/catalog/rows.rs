@@ -3,9 +3,12 @@ use super::*;
 
 // The document as written. A row is the struct it is read into (`Offer`, `PhoneModel`, `Server`), so a file
 // says only what is so and nothing is copied field by field. Rows are read one at a time: one this build
-// cannot read is left out and said, and the rest are kept.
+// cannot read is left out and said, and the rest are kept. `schema` is the document's shape ([`SPEAKS`]); `rev`
+// counts what is in it.
 #[derive(Deserialize)]
 pub(super) struct Document {
+    #[serde(default)]
+    schema: Option<String>,
     rev: u64,
     #[serde(default)]
     hash: String,
@@ -86,6 +89,15 @@ include!("../catalog_hash.rs");
 
 pub(super) fn read(text: &str) -> Result<Catalog, String> {
     let doc: Document = serde_json::from_str(text).map_err(|e| format!("the catalog does not read: {e}"))?;
+    // a document with no shape said is from before shapes were, and reads as this one; one of a newer shape is
+    // not read at all, so the copy in hand is kept and this is said
+    if let Some(said) = &doc.schema {
+        match SPEAKS.read(said) {
+            crate::schema::Said::Speaks(_) => {}
+            crate::schema::Said::Newer(_) => return Err(format!("this copy of the catalog is of a newer shape ({said}) than this build reads ({SPEAKS})")),
+            crate::schema::Said::Older(_) | crate::schema::Said::Other => return Err(format!("this is not a catalog this build reads (it says {said})")),
+        }
+    }
     let mut left_out = Vec::new();
     let mut providers = Vec::new();
     for row in doc.providers {

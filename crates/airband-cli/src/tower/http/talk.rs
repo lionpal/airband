@@ -27,6 +27,12 @@ pub(super) async fn heard(State(app): State<Arc<App>>, RadioId(radio): RadioId, 
     done()
 }
 
+/// A radio has these lines on screen in front of him ([`calls::on_screen`]).
+pub(super) async fn seen(State(app): State<Arc<App>>, RadioId(radio): RadioId, Sent(s): Sent<at::Seen>) -> Answer<at::Seen> {
+    calls::on_screen(&app, &radio, &s.ids);
+    done()
+}
+
 /// A radio is ready for the next line ([`calls::ready_for_more`]).
 pub(super) async fn ready(State(app): State<Arc<App>>, RadioId(radio): RadioId) -> Answer<at::Ready> {
     Ok(Json(wire::ReadyAnswer { waiting: calls::ready_for_more(&app, &radio) }))
