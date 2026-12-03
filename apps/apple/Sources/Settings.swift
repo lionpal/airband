@@ -21,8 +21,9 @@ struct SetupView: View {
         NavigationStack {
             Form {
                 Section {
-                    // one row for each job the core lists, opening the same picker the first run showed
-                    ForEach(model.jobs, id: \.job) { job in
+                    // one row for each job the core lists, opening the same picker the first run showed; what writes
+                    // the summaries sits last, right above how it is told to write them
+                    ForEach(model.jobs.filter { $0.job != .reads } + model.jobs.filter { $0.job == .reads }, id: \.job) { job in
                         NavigationLink {
                             choicePage(job.job)
                         } label: {
