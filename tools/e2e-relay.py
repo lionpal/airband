@@ -66,8 +66,8 @@ with Suite("relay-e2e") as s:
     if os.environ.get("AIRBAND_E2E_ADMISSION"):
         settings["relay_admission"] = os.environ["AIRBAND_E2E_ADMISSION"]
     # a machine on a private network (100.64.0.0/10) would give the phone that address too, and it would go
-    # straight; the stand-ins build is told to leave those out, so the relay path is what is proved here
-    tower = s.tower(env={"AIRBAND_STAND_IN_NO_PRIVATE_NETWORK": "1"}, **settings).start()
+    # straight; a harness tower leaves those out (harness.Tower), so the relay path is what is proved here
+    tower = s.tower(**settings).start()
     if LIVE:
         s.on_end(lambda: tower.run("unpair", "test"))  # closes the channel on the relay (runs before the tower stops)
 

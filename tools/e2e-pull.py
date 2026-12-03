@@ -26,8 +26,7 @@ with Suite("pull-e2e") as s:
     phone_home = s.folder("phone")
     os.makedirs(os.path.join(phone_home, ".airband"))
     phone_env = dict(os.environ, HOME=phone_home)
-    stand_in = {"AIRBAND_STAND_IN_NO_PRIVATE_NETWORK": "1"}
-    first = s.tower("first", env=stand_in, relay=relay.base, lan=False).start()
+    first = s.tower("first", relay=relay.base, lan=False).start()
 
     def send(text, timeout=180):
         """He types something on the radio: what came of it ({"sent": ...} as the radio says it), or None."""
@@ -54,7 +53,7 @@ with Suite("pull-e2e") as s:
     s.check("what he says reaches the agent through it", send("one") == "delivered" and "one" in received(), received())
 
     with s.section("The same settings on a second computer"):
-        second = s.tower("second", env=stand_in)
+        second = s.tower("second")
         shutil.copytree(os.path.join(first.home, ".airband"), os.path.join(second.home, ".airband"), dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.db*", "*.log", "*.sock", "*.lock"))
         # its own port, and its own tokens for this suite to read its page with; the pairing is the copied one
         second.write_config(port=wire.free_port(), token=second.own, radio_token=second.radio_token)

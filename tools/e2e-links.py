@@ -24,6 +24,8 @@ with Suite("links") as s:
     tower.env.pop("AIRBAND_INTERNAL", None)  # as on his computer: the hooks are an outside tool's
     tower.start()
     shapes = ClaudeCodeShapes()
+    # a test tower is on no network of his: with lan off and no private network, a radio is told no address of it
+    s.check("a test tower is served at this computer's own address alone", tower.feed().get("direct", []) == [], tower.feed().get("direct"))
 
     def report(agent, *words):
         r = subprocess.run([wire.BIN, "report", "--id", agent, "--harness", "claude-code", "--cwd", shop, *words], env=tower.env, capture_output=True, text=True)

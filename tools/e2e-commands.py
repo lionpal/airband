@@ -125,7 +125,8 @@ with Suite("commands") as s:
                npm_config_cache=os.path.join(REAL_HOME, ".npm"))
     if not env.get("GEMINI_API_KEY"):
         env.pop("GEMINI_API_KEY", None)
-    tower.env = env
+    # and, as every harness tower, served at 127.0.0.1 alone (harness.Tower)
+    tower.env = {**env, "AIRBAND_STAND_IN_NO_PRIVATE_NETWORK": tower.env["AIRBAND_STAND_IN_NO_PRIVATE_NETWORK"]}
 
     tower.start()
 
