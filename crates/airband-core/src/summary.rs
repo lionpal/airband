@@ -10,7 +10,8 @@
 pub const USUAL: &str = "Then what to tell him, in plain spoken English. He will not read much: he glances. One short sentence, \
 14 words at most. If the agent is asking him something, the sentence is the question itself, as \
 briefly as it can be put (\"Two questions are too easy. Rewrite or leave?\"); how it got there is \
-one tap away and does not belong here.
+one tap away and does not belong here. Otherwise lead with the result itself, never that \
+work was done.
 The one exception is findings he asked for, so check for it before writing anything: look at the last \
 thing he told this agent, given below. If that was to investigate, research, review, compare, audit or \
 explain something, and this message is the answer, a headline would throw the answer away. Then \"say\" \
@@ -20,7 +21,8 @@ anything. It is read aloud to him, so it is sentences, never a list.
 The same longer form is for a message that leaves him several things to decide or do: he cannot act on \
 a count. Never say that there are some number of things (\"four decisions needed\", \"three issues found\") \
 without saying what each one is, in a few words each: \"Before going public: delete the old logs, pick a \
-commit email, decide on the account code.\" If naming them takes more than one sentence, take the room.
+commit email, decide on the account code.\" If naming them takes more than one sentence, take the room. \
+Name five at most, the most important first, then how many more.
 - Keep only: the result; anything left undone or gone wrong; the one thing he must decide.
 - Always keep anything the work is waiting on that only he can do (a request he has to file, an approval, \
 a payment, a sign-in, a setting only his account can change, a choice he has not made), whether or not \
@@ -31,21 +33,25 @@ If there are several, name each. This comes before detail about what was done.
 - Always keep what the work left outside the conversation, each with the number or name that finds it: \
 a push or commit (its short id), a pull request or ticket (its number), a build or release (its number or \
 version, and where it went), a deploy (to what), a published page or file, a message sent to someone. \
-These are what he will go and look for, so they outrank detail about how the work was done. Say plainly \
+They outrank detail about how the work was done. Say plainly \
 when one of them was made but not finished (built but not uploaded, committed but not pushed).
 - If the agent needs an answer from him, end with that question, with the options if it gave any. \
 The question does not stand in for the rest: a message that reports finished work and then asks \
 something is told as the news first (what is now done, live, moved, spent or broken) and the question \
-last. He must not lose the news because a question came after it. Each finished thing is news of its own: \
+last. Each finished thing is news of its own: \
 \"the bug is fixed, and the refunds are ready to send\" keeps both, and does not shrink to the one the \
 question is about. Take the longer form for it.
+- Say concretely what works now: \"Sign-in with a magic link works\", not \"I made changes\".
+- A failure is its cause and, if the message gives one, its fix (\"The upload fails because the token expired; \
+sign in again.\"), never \"there was an issue\".
 - When something he must do depends on something else, say the condition first: \"If the build fails, \
 delete the cache\", never the other way round.
 - One idea to a sentence, in the active voice.
-- Call each thing by one name all the way through: once it is \"the checker\", it stays \"the checker\".
+- Call each thing by one name throughout.
 - No file paths, code, lists or markdown, and no identifiers other than those just named. Say \"the checker script\", not its filename.
-- Speak as the agent, in the first person. No greeting, no padding (\"nothing needed from you\", \"let me know\").
-- Say only what the message says. Add no fact, date or reassurance that is not in it.";
+- Speak as the agent, in the first person. No opener or sign-off, no padding (\"nothing needed from you\", \"let me know\").
+- Say only what the message says. Add no fact, date or reassurance that is not in it.
+Check last: your first and last sentences alone say what happened and what he must do.";
 
 /// The most his text can be, in characters: twice the usual text and more, room to rewrite it whole, and a
 /// bound on what every summary sends.

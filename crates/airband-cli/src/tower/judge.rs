@@ -351,7 +351,8 @@ pub(super) async fn detail(model: &dyn Model, name: &str, item: &Item) -> Result
     let prompt = format!(
         "Below is a message a coding agent wrote to {name}, who is driving. He heard this short version: \"{say}\" and asked for more.\n\
          Give the fuller spoken version: four to six sentences of plain spoken English covering what was done, what was found, and any open decision. \
-         No file paths, code, lists or markdown. Do not repeat the short version word for word. Output only the words to be spoken.\n\n<message>\n{msg}\n</message>",
+         Start with what he must decide or do, if anything; else with the result. Say what now works in concrete terms. Say something that failed as its cause and the fix, the fix only if the message gives one. \
+         Name five things at most. No opener and no closing line. No file paths, code, lists or markdown. Do not repeat the short version word for word. Say only what the message says. Output only the words to be spoken.\n\n<message>\n{msg}\n</message>",
         say = item.say.as_deref().unwrap_or(""),
         msg = airband_core::prose::tail(&item.full, 12000)
     );
