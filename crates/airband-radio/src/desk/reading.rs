@@ -83,15 +83,16 @@ impl Desk {
     pub fn picture(&self, message_id: String, picture_id: String) -> Result<String, RadioError> {
         self.owner(&message_id)?.picture(picture_id)
     }
-    /// For each computer: how it was last reached, or not, through the relay and at its own address on the
-    /// network the phone is on. From what this phone has seen itself; nothing is asked of anyone to make it.
+    /// For each computer: how it can be reached, or not, through the relay and at its own address on the
+    /// network the phone is on, and which way is in use. From what this phone has seen itself; nothing is asked
+    /// of anyone to make it.
     pub fn reach(&self) -> Vec<DeskReach> {
         let radios = self.shared.state.lock().unwrap().named_radios();
         radios
             .into_iter()
             .map(|(computer, radio)| {
-                let (relay, near) = radio.reach();
-                DeskReach { id: computer.id, computer_name: computer.name, relay, near }
+                let (relay, near, now) = radio.reach();
+                DeskReach { id: computer.id, computer_name: computer.name, relay, near, now }
             })
             .collect()
     }

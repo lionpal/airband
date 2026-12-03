@@ -389,13 +389,10 @@ impl Radio {
     pub(crate) fn lost(&self) -> Vec<(&'static str, u32)> {
         self.link.lost()
     }
-    /// How this computer was last reached, or not, each way: through the relay, and at its own address.
-    pub(crate) fn reach(&self) -> (Option<String>, Option<String>) {
-        let told = |s: Step| match s.outcome {
-            Ok(_) => "Answered.".to_string(),
-            Err(e) => e.said(),
-        };
-        (self.link.last_by(if self.link.by_relay() { Way::Relay } else { Way::Paired }).map(told), self.link.last_by(Way::Near).map(told))
+    /// How this computer can be reached each way, through the relay and at its own address, and which way is in
+    /// use ([`Link::reach`]).
+    pub(crate) fn reach(&self) -> (DeskPath, DeskPath, Option<DeskWay>) {
+        self.link.reach()
     }
 
     /// A file he attached has reached the tower: the next thing he says or sends from this radio takes it along.

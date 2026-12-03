@@ -406,16 +406,39 @@ pub enum UploadState {
     /// It did not get there.
     Failed,
 }
-/// How one computer was last reached each way, as the record has it: a few words ("Answered.", "The relay says
-/// your computer is not connected."), or nothing when the record has nothing for that way. The record keeps
-/// failures and what he sent, so nothing means it has not been tried, or has not failed, since the record began.
+/// How one computer can be reached each way, as this phone has seen it since the app opened: through the relay,
+/// and straight to it on the network the phone is on.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskReach {
     /// The computer, by its [`DeskComputer::id`], and what it is called to him.
     pub id: String,
     pub computer_name: String,
-    pub relay: Option<String>,
-    pub near: Option<String>,
+    pub relay: DeskPath,
+    pub near: DeskPath,
+    /// The way the last request that worked went: the one in use now. Nothing when none has worked yet.
+    pub now: Option<DeskWay>,
+}
+/// How one way to a computer stands.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum DeskPath {
+    /// The last try this way was answered.
+    Working,
+    /// The last try this way failed, and why, as a sentence of its own ("Your computer did not answer in time.").
+    Failed { why: String },
+    /// It is being tried now, and has not answered yet.
+    Trying,
+    /// Not tried since the app opened.
+    Untried,
+    /// This pairing has no such way: paired without the relay.
+    Off,
+}
+/// One of the two ways to a computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DeskWay {
+    /// Through the relay.
+    Relay,
+    /// Straight to the computer, on the network the phone is on.
+    Near,
 }
 /// One folder inside another: its name, and its whole path to pass back.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
