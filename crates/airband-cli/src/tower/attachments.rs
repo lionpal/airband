@@ -268,7 +268,7 @@ impl Attachments {
         if lines.is_empty() {
             return Ok((String::new(), pictures));
         }
-        Ok((format!("\n\nHe attached {}, saved on this computer:\n{}", if lines.len() == 1 { "a file" } else { "files" }, lines.join("\n")), pictures))
+        Ok((format!("\n\nThe user attached {}, saved on this computer:\n{}", if lines.len() == 1 { "a file" } else { "files" }, lines.join("\n")), pictures))
     }
 
 }
