@@ -91,7 +91,7 @@ fn wrong(case: &Case, j: &Judged) -> Option<String> {
 #[ignore = "spends real model calls: AIRBAND_EVAL_RUNS=5 cargo test --release -p airband-cli judge_eval -- --ignored --nocapture"]
 async fn judge_eval() {
     let runs: usize = std::env::var("AIRBAND_EVAL_RUNS").ok().and_then(|r| r.parse().ok()).unwrap_or(3);
-    let cfg: Config = serde_json::from_value(json!({ "token": "own", "radio_token": "radio", "name": "Charles", "summarizer": { "kind": "claude", "offer": "haiku" } })).unwrap();
+    let cfg: Config = serde_json::from_value(json!({ "token": "own", "radio_token": "radio", "summarizer": { "kind": "claude", "offer": "haiku" } })).unwrap();
     let settings = Arc::new(Settings::held(cfg));
     let at_once = Arc::new(tokio::sync::Semaphore::new(8));
     let mut asked = tokio::task::JoinSet::new();

@@ -1,4 +1,4 @@
-//! ~/.airband: the config (port, token, who to call him, which model summarises), state and log.
+//! ~/.airband: the config (port, token, which model summarises), state and log.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,9 +19,6 @@ pub(crate) struct Config {
     /// cannot be used to report as an agent (an agent can name a command for the tower to run).
     #[serde(default = "new_secret_token")]
     pub(crate) radio_token: Secret,
-    /// What sessions are told his name is.
-    #[serde(default = "default_name")]
-    pub(crate) name: String,
     /// What this computer is called on a phone paired with several. Left out, its short host name is used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) station: Option<String>,
@@ -189,7 +186,7 @@ impl PairedRadio {
 
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Config").field("port", &self.port).field("name", &self.name).field("station", &self.station).field("relay", &self.relay).field("pairings", &self.pairings).finish_non_exhaustive()
+        f.debug_struct("Config").field("port", &self.port).field("station", &self.station).field("relay", &self.relay).field("pairings", &self.pairings).finish_non_exhaustive()
     }
 }
 impl std::fmt::Debug for StoredKey {
@@ -213,17 +210,10 @@ pub(crate) const DEFAULT_PORT: u16 = 7373;
 fn default_port() -> u16 {
     DEFAULT_PORT
 }
-/// What his agents are told his name is, until he gives another in `airband setup`: the name this computer's
-/// own account has for him.
-fn default_name() -> String {
-    // the account's full name when it has one, and its login name when it has none
-    account().map(|a| if a.full.is_empty() { a.login } else { a.full }).unwrap_or_default()
-}
 /// This computer's account that airband runs as, as the system has it (not as the environment says, which a
 /// test or a tool may have changed).
 pub(crate) struct Account {
     pub(crate) login: String,
-    pub(crate) full: String,
     pub(crate) home: String,
 }
 #[cfg(unix)]
@@ -233,15 +223,15 @@ pub(crate) fn account() -> Option<Account> {
     if pw.is_null() {
         return None;
     }
-    let (login, gecos, home) = unsafe { (text((*pw).pw_name), text((*pw).pw_gecos), text((*pw).pw_dir)) };
-    Some(Account { login, full: gecos.split(',').next().unwrap_or_default().trim().to_string(), home })
+    let (login, home) = unsafe { (text((*pw).pw_name), text((*pw).pw_dir)) };
+    Some(Account { login, home })
 }
 /// On Windows: his sign-in name and profile folder, as Windows sets them for every program he runs.
 #[cfg(windows)]
 pub(crate) fn account() -> Option<Account> {
     let login = std::env::var("USERNAME").ok().filter(|n| !n.is_empty())?;
     // his real profile folder, never a test's stand-in for it
-    Some(Account { login, full: String::new(), home: std::env::var("USERPROFILE").unwrap_or_default() })
+    Some(Account { login, home: std::env::var("USERPROFILE").unwrap_or_default() })
 }
 pub(crate) use airband_core::encode::random_hex;
 fn default_permission_wait() -> u64 {

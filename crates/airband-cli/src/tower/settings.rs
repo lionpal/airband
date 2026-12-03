@@ -199,8 +199,8 @@ mod tests {
         let file = dir.join("config.json");
         write(&file, r#"{"token":"own","radio_token":"radio","pairings":[]}"#, 60);
         let settings = reading(config::read_from(&file).unwrap().unwrap(), &file);
-        settings.change(|c| c.name = "Changed".into()).unwrap();
-        assert_eq!(config::read_from(&file).unwrap().unwrap().name, "Changed");
+        settings.change(|c| c.station = Some("Changed".into())).unwrap();
+        assert_eq!(config::read_from(&file).unwrap().unwrap().station.as_deref(), Some("Changed"));
         assert!(!config::file().exists(), "the settings of the home were not written");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&home);
