@@ -234,9 +234,10 @@ pub(crate) fn account() -> Option<Account> {
     Some(Account { login, home: std::env::var("USERPROFILE").unwrap_or_default() })
 }
 pub(crate) use airband_core::encode::random_hex;
-/// How long, in seconds, a harness waits for him on the phone when his settings do not say: three minutes.
+/// How long, in seconds, a harness waits for him on the phone when his settings do not say: fifteen minutes,
+/// which is as long as Claude Code lets its permission hook run (`HOOKS` in its adapter).
 fn default_permission_wait() -> u64 {
-    180
+    900
 }
 /// A new token, kept as a secret.
 fn new_secret_token() -> Secret {
