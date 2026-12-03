@@ -270,8 +270,6 @@ import UIKit
     /// A message's words whole, once they have been fetched; as it came until then.
     func whole(_ m: ChatMessage) -> String { full[m.id] ?? m.text }
 
-    /// Pair exactly these links. What went wrong, in words for him, or nothing.
-    @discardableResult
     func refresh() {
         // what the screen shows is in front of him: read, before it is drawn
         desk.shown()
