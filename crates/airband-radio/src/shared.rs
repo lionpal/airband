@@ -342,15 +342,15 @@ impl Keepable for TeamColours {
 fn withdrawn(why: airband_core::radio::Withdrawn) -> &'static str {
     use airband_core::radio::{NotRead, Withdrawn};
     match why {
-        Withdrawn::Heard => "he heard it read aloud",
-        Withdrawn::Read => "he had it on screen on another device",
+        Withdrawn::Heard => "you heard it read aloud",
+        Withdrawn::Read => "you had it on screen on another device",
         Withdrawn::NotRead { reason } => match reason {
-            NotRead::Routine => "nothing in it needed him",
+            NotRead::Routine => "nothing in it needed you",
             NotRead::Superseded => "its agent said something newer",
-            NotRead::Answered => "he answered its agent, or it went back to work",
-            NotRead::Dismissed => "he let the question go",
+            NotRead::Answered => "you answered its agent, or it went back to work",
+            NotRead::Dismissed => "you let the question go",
             NotRead::AgentGone => "its agent stopped running",
-            NotRead::Stale => "it was old news when he turned reading aloud on",
+            NotRead::Stale => "it was old news when you turned reading aloud on",
             NotRead::PermissionEnded => "the request was over",
         },
     }
