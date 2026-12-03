@@ -60,7 +60,7 @@ fn keep_as(id: String, decode: impl FnOnce() -> Option<image::DynamicImage>) -> 
     // seen before: read its size from the copy's header and not the whole picture
     if let Ok(kept) = airband_io::files::metadata(&out) {
         let (width, height) = image::image_dimensions(&out).ok()?;
-        return Some(Picture { id, width, height, bytes: kept.len() as u32 });
+        return Some(Picture { id, width, height, bytes: kept.len() as u32, video: None });
     }
     let img = decode()?;
     let img = if img.width().max(img.height()) > LONG_SIDE { img.resize(LONG_SIDE, LONG_SIDE, image::imageops::FilterType::Triangle) } else { img };
@@ -68,7 +68,7 @@ fn keep_as(id: String, decode: impl FnOnce() -> Option<image::DynamicImage>) -> 
     let mut bytes = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, QUALITY).encode_image(&rgb).ok()?;
     airband_io::files::write_atomic(&out, &bytes).ok()?;
-    Some(Picture { id, width: rgb.width(), height: rgb.height(), bytes: bytes.len() as u32 })
+    Some(Picture { id, width: rgb.width(), height: rgb.height(), bytes: bytes.len() as u32, video: None })
 }
 
 /// The picture files an agent put in what it wrote as pictures: Markdown images (`![chart](out/chart.png)`),
@@ -139,18 +139,23 @@ pub(super) fn for_message(seen: Vec<Seen>, named: Vec<Picture>) -> Vec<Picture> 
 /// One part of a kept copy, from byte `from`. A copy that is not there (never kept, or pruned) is gone; one that
 /// is there and cannot be read is trouble on this computer, said as such: the phone may ask again.
 pub(super) fn part(id: &str, from: usize) -> Result<PicturePart, Refusal> {
-    let path = file(id).ok_or(Refusal::Gone)?;
-    // what the system said is for this computer's log; he is told the picture could not be read
+    part_of(&file(id).ok_or(Refusal::Gone)?, from, Say::PictureUnread)
+}
+
+/// One part of the file at `path`, from byte `from`, as a picture's parts go. A file that is not there is gone;
+/// one that is there and cannot be read is said to him as `unread`.
+pub(super) fn part_of(path: &Path, from: usize, unread: Say<'static>) -> Result<PicturePart, Refusal> {
+    // what the system said is for this computer's log; he is told the file could not be read
     let trouble = |e: std::io::Error| {
-        log(format!("a kept picture could not be read ({:?})", e.kind()));
-        Refusal::NotNow { reason: Say::PictureUnread.said() }
+        log(format!("a kept file could not be read ({:?})", e.kind()));
+        Refusal::NotNow { reason: unread.said() }
     };
     let gone_or = |e: std::io::Error| if e.kind() == std::io::ErrorKind::NotFound { Refusal::Gone } else { trouble(e) };
-    let len = airband_io::files::metadata(&path).map_err(gone_or)?.len() as usize;
+    let len = airband_io::files::metadata(path).map_err(gone_or)?.len() as usize;
     if from > len {
-        return Err(Refusal::BadAsk { reason: format!("the picture is {len} bytes long, and the part asked for starts at {from}") });
+        return Err(Refusal::BadAsk { reason: format!("the file is {len} bytes long, and the part asked for starts at {from}") });
     }
-    let buf = airband_io::files::read_part(&path, from as u64, PICTURE_PART.min(len - from) as u64).map_err(gone_or)?;
+    let buf = airband_io::files::read_part(path, from as u64, PICTURE_PART.min(len - from) as u64).map_err(gone_or)?;
     let next = from + buf.len();
     Ok(PicturePart { data: airband_core::encode::base64(&buf), next: next as u32, done: next >= len })
 }
@@ -182,7 +187,7 @@ mod tests {
     }
 
     fn pic(id: &str) -> Picture {
-        Picture { id: id.into(), width: 1, height: 1, bytes: 1 }
+        Picture { id: id.into(), width: 1, height: 1, bytes: 1, video: None }
     }
     #[test]
     fn shown_then_named_and_nothing_it_only_looked_at() {

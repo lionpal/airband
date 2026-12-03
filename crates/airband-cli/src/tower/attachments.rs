@@ -230,6 +230,22 @@ impl Attachments {
         Some(Attached { what: what(&path), bytes, path, frames })
     }
 
+    /// One part of a video he attached, from byte `from`, for the phone to play: a file that is not all here, is
+    /// not a video, or was cleared away is gone.
+    pub(super) fn video_part(&self, id: &str, from: usize) -> Result<airband_core::radio::PicturePart, airband_core::radio::wire::Refusal> {
+        use airband_core::radio::wire::Refusal;
+        if !hex(id) {
+            return Err(Refusal::Gone);
+        }
+        let dir = self.root.join(id);
+        let name = airband_io::files::read_text(&dir.join(".whole")).ok().flatten().filter(|n| !n.is_empty()).ok_or(Refusal::Gone)?;
+        let path = dir.join(safe(&name));
+        if what(&path) != What::Video {
+            return Err(Refusal::Gone);
+        }
+        pictures::part_of(&path, from, Say::VideoUnread)
+    }
+
     /// What an agent is told about the files that came with a message, and the pictures to show beside his words
     /// in the chat (an image itself; for a video, its first frame).
     /// A file that has not all arrived is not left out without a word: his words wait, and he is told.
@@ -256,7 +272,8 @@ impl Attachments {
                         a.frames[0].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
                         a.frames[a.frames.len() - 1].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
                     ));
-                    pictures.extend(pictures::keep(&a.frames[0]));
+                    // the first frame stands for the video in the chat, and says where the video itself is
+                    pictures.extend(pictures::keep(&a.frames[0]).map(|p| airband_core::radio::Picture { video: Some(airband_core::radio::PictureVideo { id: id.clone(), bytes: a.bytes }), ..p }));
                 }
                 What::Video => lines.push(match airband_core::catalog::frames_programs().iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(" or ") {
                     with if with.is_empty() => format!("- {} (a video, {size}). You cannot watch it: pull frames out of it to look at.", a.path.display()),
@@ -303,6 +320,39 @@ mod tests {
         assert!(kept.describe(&[]).await.unwrap().0.is_empty(), "no files, nothing to say");
         assert!(kept.describe(&["not-one-of-ours".into()]).await.is_err());
         assert!(kept.describe(&vec!["x".to_string(); MOST_AT_ONCE + 1]).await.is_err(), "more than one message carries");
+    }
+
+    /// A video he attached is there for the phone to play, in parts, once all of it has come; any other file,
+    /// one still arriving, and an id that is not one are gone.
+    #[test]
+    fn a_whole_video_is_served_in_parts_and_nothing_else_is() {
+        use airband_core::radio::{PICTURE_PART, wire::Refusal};
+        let root = std::env::temp_dir().join(format!("airband-video-{}", crate::config::random_hex(4)));
+        let kept = at(&root);
+        let mut video = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom".to_vec();
+        video.resize(PICTURE_PART + 10, 7);
+        // kept as `take` leaves a file: in its folder under its id, with the name it is whole under
+        let put = |id: &str, name: &str, bytes: &[u8], whole: bool| {
+            std::fs::create_dir_all(root.join(id)).unwrap();
+            std::fs::write(root.join(id).join(name), bytes).unwrap();
+            if whole {
+                std::fs::write(root.join(id).join(".whole"), name).unwrap();
+            }
+        };
+        let (id, arriving, other) = ("ef".repeat(12), "34".repeat(12), "12".repeat(12));
+        put(&id, "clip.mp4", &video, true);
+        put(&arriving, "clip.mp4", &video[..100], false);
+        put(&other, "note.txt", b"just words", true);
+        let first = kept.video_part(&id, 0).unwrap();
+        assert_eq!((first.next as usize, first.done), (PICTURE_PART, false));
+        let last = kept.video_part(&id, first.next as usize).unwrap();
+        assert!(last.done);
+        let got: Vec<u8> = [first.data, last.data].iter().flat_map(|d| airband_core::encode::unbase64(d).unwrap()).collect();
+        assert_eq!(got, video);
+        assert_eq!(kept.video_part(&arriving, 0).unwrap_err(), Refusal::Gone, "a video still arriving is not offered");
+        assert_eq!(kept.video_part(&other, 0).unwrap_err(), Refusal::Gone, "a file that is not a video is not served as one");
+        assert_eq!(kept.video_part("../etc", 0).unwrap_err(), Refusal::Gone);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

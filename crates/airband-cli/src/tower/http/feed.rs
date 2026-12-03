@@ -43,6 +43,15 @@ pub(super) async fn picture_part(Path(id): Path<String>, Ask(wire::PartQuery { f
     }
 }
 
+/// The next part of a video he attached, for the phone to play.
+pub(super) async fn video_part(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(wire::PartQuery { from }): Ask<at::Video>) -> Answer<at::Video> {
+    let kept = app.attachments.clone();
+    match tokio::task::spawn_blocking(move || kept.video_part(&id, from as usize)).await {
+        Ok(part) => part.map(Json).map_err(No),
+        Err(_) => Err(No(Refusal::NotNow { reason: Say::VideoUnread.said() })),
+    }
+}
+
 /// What can read for this tower, and what does now: the tower's own list, for a radio that offers the choice.
 pub(super) async fn reads_offered(State(app): State<Arc<App>>) -> Answer<at::ReadsOffered> {
     Ok(Json(judge::offered(&app.settings)))

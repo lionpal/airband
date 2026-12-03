@@ -83,6 +83,57 @@ impl Desk {
     pub fn picture(&self, message_id: String, picture_id: String) -> Result<String, RadioError> {
         self.owner(&message_id)?.picture(picture_id)
     }
+    /// He plays a video in the chat: the view has it as a file on this phone at once when it is kept here,
+    /// and otherwise it is fetched from his computer (the one `message_id` is on) and kept, with how much has
+    /// come meanwhile, or why it could not be had ([`DeskView::videos`]). Asked again only after a failure.
+    /// Returns at once.
+    pub fn open_video(&self, message_id: String, video: ChatVideo) {
+        let radio = {
+            let mut state = self.shared.state.lock().unwrap();
+            let radio = state.computers.iter().find(|s| s.messages.iter().any(|m| m.id == message_id)).map(|s| s.radio.clone());
+            let kept = radio.as_ref().map(|r| r.store.video(&video.id));
+            match video_from(&video, kept.as_deref()) {
+                VideoFrom::Phone(path) => {
+                    state.videos.insert(video.id.clone(), DeskVideo::Here { path });
+                    drop(state);
+                    self.shared.host.changed();
+                    return;
+                }
+                VideoFrom::Computer if matches!(state.videos.get(&video.id), Some(DeskVideo::Loading { .. })) => return,
+                VideoFrom::Computer => {}
+            }
+            let Some(radio) = radio else {
+                state.videos.insert(video.id.clone(), DeskVideo::Failed { why: RadioError::gone("video").said() });
+                drop(state);
+                self.shared.host.changed();
+                return;
+            };
+            state.videos.insert(video.id.clone(), DeskVideo::Loading { got: 0.0 });
+            radio
+        };
+        self.shared.host.changed();
+        let shared = self.shared.clone();
+        thread::spawn(move || {
+            let last_told = Mutex::new(std::time::Instant::now());
+            let step = |got: u64| {
+                let part = if video.bytes == 0 { 0.0 } else { (got as f64 / video.bytes as f64).min(1.0) };
+                shared.state.lock().unwrap().videos.insert(video.id.clone(), DeskVideo::Loading { got: part });
+                // the screen is told a few times a second at most, however fast the parts land
+                let mut told = last_told.lock().unwrap();
+                if told.elapsed() > Duration::from_millis(250) {
+                    *told = std::time::Instant::now();
+                    drop(told);
+                    shared.host.changed();
+                }
+            };
+            let got = match radio.video(&video.id, video.bytes, step) {
+                Ok(path) => DeskVideo::Here { path },
+                Err(e) => DeskVideo::Failed { why: e.said() },
+            };
+            shared.state.lock().unwrap().videos.insert(video.id, got);
+            shared.host.changed();
+        });
+    }
     /// For each computer: how it can be reached, or not, through the relay and at its own address on the
     /// network the phone is on, and which way is in use. From what this phone has seen itself; nothing is asked
     /// of anyone to make it.
@@ -135,4 +186,19 @@ impl Desk {
         }
         out.join("\n")
     }
+}
+
+/// Where a video he plays comes from.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum VideoFrom {
+    /// This file on the phone.
+    Phone(String),
+    /// His computer: it is not on the phone.
+    Computer,
+}
+/// Where `video` plays from: the file it says is on the phone, else the one kept at `kept` (fetched since),
+/// when either is there; else his computer.
+pub(super) fn video_from(video: &ChatVideo, kept: Option<&std::path::Path>) -> VideoFrom {
+    let here = video.on_phone.as_deref().map(std::path::Path::new).into_iter().chain(kept).find(|f| f.is_file());
+    here.map_or(VideoFrom::Computer, |f| VideoFrom::Phone(f.display().to_string()))
 }

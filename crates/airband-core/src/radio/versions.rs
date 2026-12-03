@@ -75,7 +75,8 @@ impl InVersion for Message {
             delivery,
             seen,
             permission,
-            pictures,
+            // a picture's video is new in 9
+            pictures: pictures.into_iter().map(|p| if version >= 9 { p } else { Picture { video: None, ..p } }).collect(),
             agent,
             rev,
             links,

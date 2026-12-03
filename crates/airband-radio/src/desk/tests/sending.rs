@@ -225,20 +225,27 @@ fn a_file_with_no_computer_to_go_to_is_answered_with_why_and_never_shown_as_on_i
 
 // A picture or video he sends shows in his line from the first frame, at its own shape, as the phone has it,
 // with how far it has got; once his computer's chat has the line, the same line keeps the same picture at the
-// same size.
+// same size. A video is kept on the phone as he sends it, and plays from there.
 #[test]
 fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it() {
     let desk = desk_with(vec![(link(1), Arc::default())]);
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
     let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
-    let look = DeskLook { still: "/phone/clip.jpg".into(), width: 1080, height: 1920, seconds: Some(12.5) };
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: Some(look.clone()) });
+    let source = std::env::temp_dir().join(format!("airband-clip-{}.mp4", airband_core::encode::random_hex(6)));
+    std::fs::write(&source, b"twelve bytes").unwrap();
+    let up = airband_core::encode::random_hex(12);
+    let kept = radio.store.video(&up);
+    let look = DeskLook { still: "/phone/clip.jpg".into(), width: 1080, height: 1920, seconds: Some(12.5), video: true };
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: source.display().to_string(), name: "a.mov".into(), look: Some(look.clone()) });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
-    // waiting for the file: his line, with the video as the phone has it, a quarter of the way there
+    // waiting for the file: his line, with the video as the phone has it, a quarter of the way there, and the
+    // video itself kept on the phone
     let line = desk.view().feed.into_iter().find(|m| m.sending).expect("his line is not shown");
     let id = line.id.clone();
-    assert_eq!(line.pictures, [ChatPicture { id: "f1".into(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: Some(0.25) }]);
+    let video = ChatVideo { id: up.clone(), bytes: 12, on_phone: Some(kept.display().to_string()) };
+    assert_eq!(line.pictures, [ChatPicture { id: up.clone(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: Some(0.25), video: Some(video.clone()) }]);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"twelve bytes");
     // the file gets there and the words go: the same line, under the same id, with the same picture
     let words = {
         let mut state = desk.shared.state.lock().unwrap();
@@ -250,10 +257,87 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     assert_eq!(o.id, id, "the words went under another id than the line he saw");
     let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
     assert_eq!((line.sending, line.pictures[0].width, line.pictures[0].height, line.pictures[0].on_phone.as_deref(), line.pictures[0].sent), (true, 1080, 1920, Some("/phone/clip.jpg"), None));
-    // his computer's chat has it, with its own copy: still the phone's picture, at the same size, and its id
-    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { his: true, pictures: vec![ChatPicture { id: "p9".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None }], ..msg(&id, 50, "you", "", false) });
+    // his computer's chat has it, with its own copy: still the phone's picture, at the same size, and its id,
+    // and the video still plays from the phone
+    let theirs = ChatVideo { id: up.clone(), bytes: 12, on_phone: None };
+    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { his: true, pictures: vec![ChatPicture { id: "p9".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None, video: Some(theirs) }], ..msg(&id, 50, "you", "", false) });
     let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
     assert!(!line.sending);
-    assert_eq!(line.pictures, [ChatPicture { id: "p9".into(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: None }]);
+    assert_eq!(line.pictures, [ChatPicture { id: "p9".into(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: None, video: Some(video.clone()) }]);
+    // played, it is the file on the phone, and nothing is asked of his computer
+    desk.open_video(id.clone(), video);
+    assert_eq!(desk.view().videos.get(&up), Some(&DeskVideo::Here { path: kept.display().to_string() }));
     desk.stop();
+    let _ = std::fs::remove_file(&source);
+    let _ = std::fs::remove_file(&kept);
+}
+
+/// Wait until the view says the video `id` is no longer on its way.
+fn video_settled(desk: &Desk, id: &str) -> Option<DeskVideo> {
+    for _ in 0..300 {
+        match desk.view().videos.get(id) {
+            Some(DeskVideo::Loading { .. }) | None => std::thread::sleep(Duration::from_millis(10)),
+            Some(v) => return Some(v.clone()),
+        }
+    }
+    None
+}
+
+// A video that is not on the phone (sent from another device, or let go) is fetched from his computer when he
+// plays it, kept, and plays from the phone from then on: the next time nothing is asked.
+#[test]
+fn a_video_not_on_the_phone_is_fetched_from_his_computer_once_and_kept() {
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::Video>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"a whole clip"), next: 12, done: true });
+    let desk = desk_with(vec![(link(1), tower.clone())]);
+    desk.set_links(vec![link(1)]);
+    let radio = radio_of(&desk, &link(1));
+    let vid = airband_core::encode::random_hex(12);
+    let video = ChatVideo { id: vid.clone(), bytes: 12, on_phone: None };
+    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { pictures: vec![ChatPicture { id: "p1".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None, video: Some(video.clone()) }], ..msg("m1", 50, "shop one", "shop", false) });
+    let shown = |desk: &Desk| desk.view().feed.into_iter().find(|m| m.id == "m1").unwrap().pictures[0].video.clone().unwrap();
+    assert_eq!(shown(&desk).on_phone, None, "a video not fetched yet is not on the phone");
+    desk.open_video("m1".into(), video.clone());
+    let kept = radio.store.video(&vid);
+    assert_eq!(video_settled(&desk, &vid), Some(DeskVideo::Here { path: kept.display().to_string() }));
+    assert_eq!(std::fs::read(&kept).unwrap(), b"a whole clip");
+    assert_eq!(shown(&desk).on_phone, Some(kept.display().to_string()), "a video fetched once is on the phone");
+    desk.open_video("m1".into(), shown(&desk));
+    assert_eq!(tower.asked_on::<at::Video>(), 1, "a video on the phone was asked for again");
+    desk.stop();
+    let _ = std::fs::remove_file(&kept);
+}
+
+// A video whose parts leave a hole is not kept as the whole: he is told, and can ask again.
+#[test]
+fn a_video_that_stops_coming_part_way_is_not_kept_and_says_why() {
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::Video>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"half"), next: 4, done: false });
+    let desk = desk_with(vec![(link(1), tower.clone())]);
+    desk.set_links(vec![link(1)]);
+    let radio = radio_of(&desk, &link(1));
+    let vid = airband_core::encode::random_hex(12);
+    let video = ChatVideo { id: vid.clone(), bytes: 400_000, on_phone: None };
+    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { pictures: vec![ChatPicture { id: "p1".into(), width: 1, height: 1, on_phone: None, seconds: None, sent: None, video: Some(video.clone()) }], ..msg("m1", 50, "shop one", "shop", false) });
+    desk.open_video("m1".into(), video);
+    assert_eq!(video_settled(&desk, &vid), Some(DeskVideo::Failed { why: "Your computer sent only part of that video.".into() }));
+    desk.stop();
+    assert!(!radio.store.video(&vid).exists(), "part of a video was kept as the whole");
+    assert!(!airband_io::files::beside(&radio.store.video(&vid), ".part").exists(), "what came of it was left behind");
+}
+
+// Where a video plays from is decided by what is on the phone: the file the line says, else one fetched before,
+// else his computer.
+#[test]
+fn a_video_plays_from_the_phone_when_it_is_there_and_from_his_computer_when_not() {
+    let dir = temp_dir("video-from");
+    let (said, fetched) = (dir.join("said.mp4"), dir.join("fetched.mp4"));
+    let video = |on_phone: Option<&std::path::Path>| ChatVideo { id: "ab".into(), bytes: 1, on_phone: on_phone.map(|p| p.display().to_string()) };
+    assert_eq!(reading::video_from(&video(Some(&said)), Some(&fetched)), reading::VideoFrom::Computer, "nothing is on the phone");
+    std::fs::write(&fetched, b"x").unwrap();
+    assert_eq!(reading::video_from(&video(Some(&said)), Some(&fetched)), reading::VideoFrom::Phone(fetched.display().to_string()));
+    std::fs::write(&said, b"x").unwrap();
+    assert_eq!(reading::video_from(&video(Some(&said)), Some(&fetched)), reading::VideoFrom::Phone(said.display().to_string()));
+    assert_eq!(reading::video_from(&video(None), None), reading::VideoFrom::Computer);
+    let _ = std::fs::remove_dir_all(&dir);
 }

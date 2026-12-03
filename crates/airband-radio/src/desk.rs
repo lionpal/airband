@@ -266,7 +266,7 @@ pub(crate) struct State {
     uploads: Vec<Upload>,
     /// The files that went, or wait to go, with each of his messages, by its id, as they look on the phone
     /// ([`uploads::keep_looks`]).
-    looks: HashMap<String, Vec<(String, DeskLook)>>,
+    looks: HashMap<String, Vec<uploads::Going>>,
     /// Words of his waiting for the files he attached to reach another computer: sent when the last of them
     /// has got there, failed, or been taken off ([`uploads::move_files`]).
     after_files: Option<AfterFiles>,
@@ -319,6 +319,8 @@ pub(crate) struct State {
     /// Long messages he opened, by id: all of what each wrote, or how fetching it stands
     /// ([`Desk::open_whole`]).
     whole: HashMap<String, DeskWhole>,
+    /// Videos he played, by their id on his computer: the file, or how fetching it stands ([`Desk::open_video`]).
+    videos: HashMap<String, DeskVideo>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
     fetched: agent_menu::Fetched,
     /// The live panel's lines, while it is open ([`Desk::show_live`]). Nothing while it is shut.
@@ -455,7 +457,8 @@ impl State {
                         badge: m.agent.as_ref().or(if m.his { m.to_agents.first().filter(|_| m.to_agents.len() == 1) } else { None }).and_then(badge).unwrap_or_else(|| m.badge.clone()),
                         to: if m.to_agents.len() == m.to.len() { m.to_agents.iter().zip(&m.to).map(|(id, was)| called(id).unwrap_or_else(|| was.clone())).collect() } else { m.to.clone() },
                         // his files, as they looked from the moment he sent them
-                        pictures: if m.his { uploads::looks_of(self, &m.id, &m.pictures).unwrap_or_else(|| m.pictures.clone()) } else { m.pictures.clone() },
+                        // and a video kept on this phone plays from here
+                        pictures: if m.his { uploads::looks_of(self, &m.id, &m.pictures) } else { None }.unwrap_or_else(|| uploads::videos_on_phone(&s.radio, &m.pictures)),
                         ..m.clone()
                     }
                 })

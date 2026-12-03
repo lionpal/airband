@@ -14,6 +14,9 @@ pub(crate) const HISTORY_KEEP: usize = 300;
 
 /// A fetched picture is kept on the device this long.
 const PICTURES_KEEP: Duration = Duration::from_secs(14 * 24 * 3600);
+/// A video is kept on the device as long as a picture, and the videos kept come to this much at most: past it,
+/// the ones kept longest ago go first. One that is wanted again is fetched again from his computer.
+pub(crate) const VIDEOS_MOST: u64 = 500 * 1024 * 1024;
 
 /// What survives the app being closed: unsent messages and the recent chat. Kept in two files ([`on_disk`]).
 #[derive(Default)]
@@ -124,9 +127,26 @@ impl Store {
     pub(crate) fn pictures(&self) -> std::path::PathBuf {
         self.chat.path().and_then(|f| f.parent().map(|d| d.join("pictures"))).unwrap_or_else(|| std::env::temp_dir().join("airband-pictures"))
     }
-    /// Drop pictures fetched long ago; one that is wanted again is fetched again.
+    /// Drop pictures fetched long ago; one that is wanted again is fetched again. Videos go by the same rule,
+    /// and past [`VIDEOS_MOST`] the oldest of them go too.
     pub(crate) fn prune_pictures(&self) {
         airband_io::files::prune_older(&self.pictures(), PICTURES_KEEP);
+        airband_io::files::prune_older(&self.videos(), PICTURES_KEEP);
+        self.prune_videos(None);
+    }
+    /// Where videos are kept: those he sent from this phone, and those fetched from his computer to play.
+    /// Beside the saved chat, as the pictures are.
+    pub(crate) fn videos(&self) -> std::path::PathBuf {
+        self.chat.path().and_then(|f| f.parent().map(|d| d.join("videos"))).unwrap_or_else(|| std::env::temp_dir().join("airband-videos"))
+    }
+    /// The file the video with this id on his computer is kept in on this phone, whether or not it is there.
+    pub(crate) fn video(&self, id: &str) -> std::path::PathBuf {
+        self.videos().join(format!("{id}.mp4"))
+    }
+    /// Keep the videos to [`VIDEOS_MOST`], the ones kept longest ago going first; `keep` (the one just put
+    /// there) stays whatever its size.
+    pub(crate) fn prune_videos(&self, keep: Option<&std::path::Path>) {
+        airband_io::files::prune_beyond(&self.videos(), VIDEOS_MOST, keep);
     }
     /// Change what is kept, and keep it: both files are written once the lock is let go, and before this
     /// returns, so what he said is on the phone before anything is done with it.

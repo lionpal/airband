@@ -300,7 +300,7 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         let pick = match files_at(&state) {
             Some(at) if at != wanted && (tagged || aimed || re.is_some()) => {
                 let words = AfterFiles { id: id.clone(), at: now_ms(), text: body.clone(), label: label.clone(), re: re.clone(), room: room.clone(), agent: agent.clone(), said: said.clone() };
-                let going = looks(state.uploads.iter());
+                let going = looks(&state, state.uploads.iter());
                 keep_looks(&mut state, &id, going);
                 if !move_files(shared, &mut state, &at, &wanted, words) {
                     drop(state);
@@ -321,14 +321,14 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
                 return unsent();
             }
             state.after_files = Some(AfterFiles { id: id.clone(), at: now_ms(), text: body, label, re, room, agent, said: said.clone() });
-            let going = looks(state.uploads.iter());
+            let going = looks(&state, state.uploads.iter());
             keep_looks(&mut state, &id, going);
             drop(state);
             shared.host.changed();
             return None;
         }
         // the ones that have arrived leave with this message, as they look on the phone
-        let going = looks(state.uploads.iter().filter(|u| u.station == pick && u.shown.state == UploadState::Ready));
+        let going = looks(&state, state.uploads.iter().filter(|u| u.station == pick && u.shown.state == UploadState::Ready));
         keep_looks(&mut state, &id, going);
         state.files_went(&pick, &[]);
         let Some(computer) = state.computer(&pick) else {

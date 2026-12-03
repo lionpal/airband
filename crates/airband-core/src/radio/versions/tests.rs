@@ -25,7 +25,7 @@ fn full() -> Feed {
         delivery: crate::radio::Delivery::Queued,
         seen: Some(1),
         permission: true,
-        pictures: vec![Picture { id: "p1".into(), width: 1, height: 1, bytes: 1 }],
+        pictures: vec![Picture { id: "p1".into(), width: 1, height: 1, bytes: 1, video: Some(PictureVideo { id: "v1".into(), bytes: 1 }) }],
         agent: Some("a1".into()),
         rev: 1,
         links: vec![crate::links::Link { address: "https://example.com".into(), kind: "k".into(), name: "n".into(), symbol: "s".into(), host: "example.com".into(), title: Some("t".into()) }],

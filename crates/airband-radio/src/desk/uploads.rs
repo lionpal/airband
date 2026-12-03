@@ -104,19 +104,34 @@ pub(super) fn move_files(shared: &Arc<Shared>, state: &mut State, from: &Station
     }
     true
 }
+/// A file of his going with a message: its id as it was sent, how it looks on the phone, and for a video the
+/// video, kept on this phone to play.
+#[derive(Clone)]
+pub(super) struct Going {
+    upload: String,
+    look: DeskLook,
+    video: Option<ChatVideo>,
+}
 /// The files of his going with the message `id` now, kept by it: his line shows them as they look on the phone
 /// ([`DeskLook`]), from the moment he sends it and after his computer has it. What is kept of lines the chat has
 /// let go is let go.
-pub(super) fn keep_looks(state: &mut State, id: &str, going: Vec<(String, DeskLook)>) {
+pub(super) fn keep_looks(state: &mut State, id: &str, going: Vec<Going>) {
     let held: HashSet<String> = state.computers.iter().flat_map(|s| s.messages.iter().map(|m| m.id.clone()).chain(s.radio.unsent().into_iter().map(|o| o.id))).chain(state.after_files.iter().map(|w| w.id.clone())).collect();
     state.looks.retain(|id, _| held.contains(id));
     if !going.is_empty() {
         state.looks.insert(id.to_string(), going);
     }
 }
-/// How each of these files looks, by its id, for those the phone said.
-pub(super) fn looks<'a>(going: impl Iterator<Item = &'a Upload>) -> Vec<(String, DeskLook)> {
-    going.filter_map(|u| u.look.clone().map(|l| (u.shown.id.clone(), l))).collect()
+/// How each of these files looks, by its id, for those the phone said. A video is kept on this phone, by the
+/// computer it goes to, under the id it goes there by.
+pub(super) fn looks<'a>(state: &State, going: impl Iterator<Item = &'a Upload>) -> Vec<Going> {
+    going
+        .filter_map(|u| {
+            let look = u.look.clone()?;
+            let video = look.video.then(|| ChatVideo { id: u.shown.id.clone(), bytes: u.shown.total, on_phone: state.computer(&u.station).and_then(|s| s.radio.keep_video(&u.shown.id, &u.file_path)) });
+            Some(Going { upload: u.shown.id.clone(), look, video })
+        })
+        .collect()
 }
 
 /// His files with message `id`, as the chat shows them: each as it looks on the phone, with how far it has got
@@ -129,12 +144,29 @@ pub(super) fn looks_of(state: &State, id: &str, given: &[ChatPicture]) -> Option
         looks
             .iter()
             .enumerate()
-            .map(|(i, (upload, look))| {
+            .map(|(i, Going { upload, look, video })| {
                 let sent = state.uploads.iter().find(|u| u.shown.id == *upload && u.shown.state == UploadState::Sending).map(|u| if u.shown.total == 0 { 0.0 } else { u.shown.sent as f64 / u.shown.total as f64 });
-                ChatPicture { id: if same { given[i].id.clone() } else { upload.clone() }, width: look.width, height: look.height, on_phone: Some(look.still.clone()), seconds: look.seconds, sent }
+                // a video kept here and since let go is fetched from his computer, by what its chat says of it
+                let video = video.clone().map(|v| ChatVideo { on_phone: v.on_phone.filter(|f| std::path::Path::new(f).is_file()), ..v });
+                ChatPicture { id: if same { given[i].id.clone() } else { upload.clone() }, width: look.width, height: look.height, on_phone: Some(look.still.clone()), seconds: look.seconds, sent, video }
             })
             .collect(),
     )
+}
+
+/// A computer's pictures as the chat shows them: a video kept on this phone (sent from here, or fetched
+/// before) plays from here.
+pub(super) fn videos_on_phone(radio: &Radio, given: &[ChatPicture]) -> Vec<ChatPicture> {
+    given
+        .iter()
+        .map(|p| match &p.video {
+            Some(v) => {
+                let kept = radio.store.video(&v.id);
+                ChatPicture { video: Some(ChatVideo { on_phone: kept.is_file().then(|| kept.display().to_string()), ..v.clone() }), ..p.clone() }
+            }
+            None => p.clone(),
+        })
+        .collect()
 }
 
 /// Where the files he attached are, among his computers now: everything attached to one message goes to one

@@ -91,7 +91,7 @@ def attaching(e):
         with open(os.path.join(e.home, ".airband", "attachments", ident, "blob.bin"), "rb") as f:
             s.check("a file's parts can arrive in any order and are put together whole", answers[-1].get("next") == len(raw) and f.read() == raw, [a.get("next") for a in answers])
         if not shutil.which("ffmpeg"):
-            return s.skip(["a video goes too, and with nothing said the agent is asked to look at it", "with a frame from each second pulled out for the agent to look at"], "ffmpeg is not installed")
+            return s.skip(["a video goes too, and with nothing said the agent is asked to look at it", "with a frame from each second pulled out for the agent to look at", "his message in the chat shows the video's first frame, and says where the video is", "the phone can fetch the video itself, in parts, to play it", "a file that is not a video is not served as one"], "ffmpeg is not installed")
         clip = os.path.join(e.s.work, "clip.mp4")
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=10", "-pix_fmt", "yuv420p", clip], check=True)
         video = attach(clip, "clip.mp4")
@@ -99,6 +99,19 @@ def attaching(e):
         s.check("a video goes too, and with nothing said the agent is asked to look at it", sent_to(told) == ["page"] and os.path.join(".airband", "attachments", video, "clip.mp4") in last("page"), last("page")[-400:])
         frames = os.path.join(e.home, ".airband", "attachments", video, "frames")
         s.check("with a frame from each second pulled out for the agent to look at", len(os.listdir(frames)) == 3 and os.path.join(".airband", "attachments", video, "frames") in last("page"))
+        shown = [pic for m in e.feed()["messages"] if m.get("his") for pic in m.get("pictures") or [] if (pic.get("video") or {}).get("id") == video]
+        s.check("his message in the chat shows the video's first frame, and says where the video is", len(shown) == 1 and shown[0]["video"]["bytes"] == os.path.getsize(clip), shown)
+        got, at, code = b"", 0, None
+        while True:
+            code, r = e.http("GET", wire.path("Video", id=video) + f"?from={at}")
+            if code != 200 or "data" not in (r or {}):
+                break
+            got, at = got + base64.b64decode(r["data"]), r["next"]
+            if r["done"]:
+                break
+        with open(clip, "rb") as f:
+            s.check("the phone can fetch the video itself, in parts, to play it", got == f.read(), code)
+        s.check("a file that is not a video is not served as one", wire.refusal(e.http("GET", wire.path("Video", id=photo))[1]) == "gone")
 
 
 def poke(e):

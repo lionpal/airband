@@ -270,6 +270,7 @@ Chat mode and the rest:
 | `GET /v1/radio/feed?since=<rev>&wait=<s>` | `FeedQuery` → `Feed` | Every line new or changed after change count `since`, oldest change first; pass `rev` back next time. `since=0` gets the newest lines. `team=<id>` or `agent=<id>` narrows it to one team or one agent. `after=<seq>` with no `since`: the lines added after that position. Held open up to `wait` seconds, 25 at most. `roster=<roster_rev>`: also answer when the roster changes. `answers` holds what came of things this radio said (see "What he says"); one arriving ends the wait too. `limit=<n>`: at most that many lines. A query value that is not a number is refused (`bad_ask`). |
 | `GET /v1/radio/message/{id}?form=detail\|full\|spoken` | `{ text }` | The fuller spoken version, exactly what the agent wrote, or (`spoken`) the whole message as it is read aloud, for the radio to say in the voice he chose on it. `part=asked`: its line as a call reads it, who said it in front of the chat's words and nothing after; the answer also carries the two parts apart, `asked: { from, words }` (left out by an older tower). |
 | `GET /v1/radio/picture/{id}?from=<byte>` | `{ data, next, done }` | One part (120 KB at most, base64) of a picture's kept copy. |
+| `GET /v1/radio/video/{id}?from=<byte>` | `{ data, next, done }`, or a refusal | One part (120 KB at most, base64) of a video he attached, by the id in its picture's `video`; `gone` once it was cleared away. New in `airband.radio/9`. |
 | `POST /v1/radio/attachment` | `{ id, name, from, data, total }` → `{ next }`, or a refusal | One part of a file he is attaching, 120 KB at most. `total` is how long the whole file is; the parts may come in any order, several at once, and `next` says how much of the file is whole from its start. |
 | `POST /v1/radio/dismiss` | `{ message }` → `Done`, or a refusal | He does not mean to answer this question. It stops being open. The agent is told nothing. |
 | `POST /v1/radio/unsend` | `{ message }` → `Done`, or a refusal | Take back something he said that is still `queued`. |
@@ -349,7 +350,8 @@ read, own_session, queued, seen, cancelled, held_there, permission, pictures, ag
   called is one file in `catalog/links/`. Nothing is read from how an address is spelled, so an address no tool
   said anything about has only its `host`, and a client shows it as a plain link.
 - `pictures`: up to four of `{ id, width, height, bytes }`. A copy is a JPEG, 1600 pixels at most on its long
-  side. Nothing is sent until a client asks for it.
+  side. Nothing is sent until a client asks for it. A picture that is the first frame of a video he attached
+  also has `video: { id, bytes }`, the video itself (new in `airband.radio/9`).
 - `open`: it needs him and nothing has answered it. A question stays open until he says something to the agent
   that asked, he dismisses it, the agent asks a newer one or speaks past it three times, or six hours pass. A
   permission request is open while its harness waits.

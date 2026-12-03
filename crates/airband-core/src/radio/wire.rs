@@ -125,7 +125,7 @@ pub struct Asked {
     pub words: String,
 }
 
-/// `GET picture/{id}`: the part starting at this byte.
+/// `GET picture/{id}` and `GET video/{id}`: the part starting at this byte.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartQuery {
     #[serde(default)]
@@ -174,6 +174,8 @@ pub mod at {
         Utterance: Post "/v1/radio/utterance", Nothing, crate::radio::Utterance => Outcome;
         Feed: Get "/v1/radio/feed", FeedQuery, Nothing => crate::radio::Feed;
         Picture: Get "/v1/radio/picture/{id}", PartQuery, Nothing => PicturePart;
+        /// New in `airband.radio/9`: a video he attached, in parts, as [`Picture`]'s are.
+        Video: Get "/v1/radio/video/{id}", PartQuery, Nothing => PicturePart;
         ReadsOffered: Get "/v1/radio/reads", Nothing, Nothing => crate::radio::ReadsOffered;
         Reads: Post "/v1/radio/reads", Nothing, SetReads => ReadsSet;
         Message: Get "/v1/radio/message/{id}", MessageQuery, Nothing => MessageText;

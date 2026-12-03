@@ -108,6 +108,24 @@ pub fn prune_older(dir: &Path, age: std::time::Duration) {
     }
 }
 
+/// Remove the files in `dir` that were last changed longest ago, until those left come to `most` bytes or
+/// fewer. `keep` is never removed, however large: the file just put there. What cannot be removed now is tried
+/// again the next time.
+pub fn prune_beyond(dir: &Path, most: u64, keep: Option<&Path>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries.flatten().filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path()))).collect();
+    // newest first: what is kept is the newest that fit
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    let mut total = files.iter().filter(|(_, _, p)| Some(p.as_path()) == keep).map(|(_, len, _)| *len).sum::<u64>();
+    for (_, len, path) in files.into_iter().filter(|(_, _, p)| Some(p.as_path()) != keep) {
+        if total + len <= most {
+            total += len;
+        } else {
+            std::fs::remove_file(&path).ok();
+        }
+    }
+}
+
 /// How long ago a file was last written; nothing when that cannot be read.
 pub fn age(path: &Path) -> Option<std::time::Duration> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok())
@@ -477,6 +495,29 @@ mod tests {
         assert_eq!(mode(&dir.join("login.json")), 0o600);
         write_atomic(&theirs, b"{}").unwrap();
         assert_eq!(mode(&theirs), 0o640);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_past_its_size_lets_go_of_its_oldest_files_and_never_the_one_just_put_there() {
+        let dir = std::env::temp_dir().join(format!("airband-beyond-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str, len: usize, ago: u64| {
+            let path = dir.join(name);
+            std::fs::write(&path, vec![0u8; len]).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).unwrap();
+            path
+        };
+        at("old", 40, 300);
+        at("middle", 40, 200);
+        at("new", 40, 100);
+        let big = at("big", 200, 0);
+        // beside the one just put there, the newest that fit in what is left of 250 bytes stay
+        prune_beyond(&dir, 250, Some(&big));
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["big", "new"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
