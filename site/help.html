@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>airband: help</title>
-<meta name="description" content="Help with airband: getting started, pairing, notifications, listening, Claude Code, and how to reach us.">
+<meta name="description" content="Help with airband: pairing, notifications, listening, Claude Code, and how to reach us.">
 <style>
 :root { --ground: #0B0B0C; --ink: #F4F4F0; --soft: #C9C9C5; --quiet: #8E8E93; --line: #1B1D1E; }
 * { box-sizing: border-box; }
@@ -32,14 +32,7 @@ code { font: 15px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); 
   <p>Can't find your answer? Write to <a href="mailto:c@lols.lol">c@lols.lol</a>. Say what you did, what happened, and which phone and computer you use.</p>
 
   <h2>Get started</h2>
-  <p>On your Mac or Linux computer, in a terminal:</p>
-  <pre>curl -fsSL https://airband.dev/install.sh | sh</pre>
-  <p>Or with Homebrew: <code>brew install lionpal/airband/airband &amp;&amp; airband start</code>. Then get the app <a href="https://apps.apple.com/app/id6836560813">on the App Store</a> and scan the code your computer shows.</p>
-  <p>Start your coding agents the way you always do. Each session shows up in the app under its project. airband works with Claude Code, Codex, OpenCode and Antigravity CLI.</p>
-  <p>In Codex, type <code>/hooks</code> once and trust airband's hooks.</p>
-
-  <h2>Pair your computer</h2>
-  <p>In the app, the last setup step shows a command. Run it in a terminal on the computer where your agents work, then scan the code it shows. To see the code again, run <code>airband pair</code>. The pairing link is private: anyone who has it can talk to your agents.</p>
+  <p>Follow <a href="/setup">Getting set up</a>. The pairing link is private: anyone who has it can talk to your agents.</p>
 
   <h2>Claude Code doesn't get what you say</h2>
   <p>Since Claude Code 2.1.331, a Claude Code session that runs without permission prompts holds messages that come from outside it. It shows each one at the computer for you to approve, and drops it after 5 minutes if you don't. What you say to it from the app is one of those messages. Sessions that ask before running tools take them as before.</p>
@@ -54,7 +47,7 @@ code { font: 15px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); 
   <p>Check that notifications for airband are on in the phone's settings. A phone paired without the relay gets none.</p>
 
   <h2>The microphone is still getting ready</h2>
-  <p>A listening model that runs on your phone can take up to 15 minutes to get ready the first time. You can type meanwhile. The ring around the microphone shows how far it has got.</p>
+  <p>The model that listens on your phone takes up to 15 minutes to get ready the first time. See <a href="/setup#on-phone">The model on your phone</a>.</p>
 
   <h2>Update airband</h2>
   <p>Run the install command again. With Homebrew, run <code>brew upgrade airband</code>, then <code>airband install</code>.</p>
