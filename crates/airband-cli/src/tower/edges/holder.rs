@@ -60,7 +60,30 @@ async fn connect(id: &str) -> Result<tokio::net::windows::named_pipe::NamedPipeC
 /// Where a held agent's holder has got to.
 pub(in crate::tower) async fn status(id: &str) -> Result<crate::hold::State, String> {
     let answer = say(id, format!("{}\n", crate::hold::status_line()).as_bytes()).await?;
-    serde_json::from_str(answer.trim()).map_err(|e| format!("its holder's answer does not read: {e}"))
+    state(&answer)
+}
+/// A holder's answer to a status ask: a [`crate::hold::State`], in a version this tower reads (one from a holder
+/// from before versions says none, and is read as 1); or that it does not read the ask's version.
+pub(in crate::tower) fn state(answer: &str) -> Result<crate::hold::State, String> {
+    use crate::hold::{Answer, Line, State};
+    readable(answer)?;
+    match serde_json::from_str::<Line<State>>(answer.trim()) {
+        Ok(line) => Ok(line.said),
+        Err(e) => match serde_json::from_str::<Line<Answer>>(answer.trim()).map(|l| l.said) {
+            Ok(Answer::OtherVersion { speaks, older }) => Err(Answer::why_other_version(speaks, older)),
+            _ => Err(format!("its holder's answer does not read: {e}")),
+        },
+    }
+}
+/// Whether a holder's answer is in a version this tower reads.
+fn readable(answer: &str) -> Result<(), String> {
+    use airband_core::schema::Said;
+    match crate::hold::version_of(answer.trim()) {
+        Said::Speaks(_) => Ok(()),
+        Said::Newer(n) => Err(format!("its holder answered in airband.hold/{n}, newer than this tower reads ({})", crate::hold::HOLD)),
+        Said::Older(n) => Err(format!("its holder answered in airband.hold/{n}, older than this tower reads ({})", crate::hold::HOLD)),
+        Said::Other => Err("its holder's answer does not say a version of airband.hold".into()),
+    }
 }
 
 /// Tell a held agent's holder something.
@@ -70,9 +93,12 @@ pub(in crate::tower) async fn tell(id: &str, tell: crate::hold::Tell) -> Result<
 }
 /// Whether a holder's answer says it took what it was told: only a typed `taken` counts.
 pub(in crate::tower) fn taken(answer: &str) -> Result<(), String> {
-    match serde_json::from_str::<crate::hold::Answer>(answer.trim()) {
-        Ok(crate::hold::Answer::Taken) => Ok(()),
-        Ok(crate::hold::Answer::Refused { why }) => Err(why),
+    use crate::hold::{Answer, Line};
+    readable(answer)?;
+    match serde_json::from_str::<Line<Answer>>(answer.trim()).map(|l| l.said) {
+        Ok(Answer::Taken) => Ok(()),
+        Ok(Answer::Refused { why }) => Err(why),
+        Ok(Answer::OtherVersion { speaks, older }) => Err(Answer::why_other_version(speaks, older)),
         Err(e) => Err(format!("its holder's answer does not read: {e}")),
     }
 }
@@ -86,5 +112,22 @@ mod tests {
         assert!(taken(r#"{"answer":"taken"}"#).is_ok());
         assert_eq!(taken(r#"{"answer":"refused","why":"it has ended"}"#), Err("it has ended".to_string()));
         assert!(taken("").is_err(), "a holder that answers nothing took nothing");
+    }
+
+    #[test]
+    fn a_holder_from_before_versions_is_read_and_one_of_a_version_this_tower_does_not_read_is_not() {
+        use crate::hold::State;
+        // a holder the tower before this one started says no version: its answers are read as 1
+        assert!(taken(r#"{"answer":"taken"}"#).is_ok());
+        assert_eq!(state(r#"{"state":"ready","offers":{}}"#), Ok(State::Ready { session: None, offers: Default::default() }));
+        assert_eq!(state(r#"{"state":"starting"}"#), Ok(State::Starting));
+        // one of this build says its version
+        assert_eq!(state(r#"{"schema":"airband.hold/1","state":"starting"}"#), Ok(State::Starting));
+        // a newer holder's answer, or one saying this tower's line was in a version it does not read, is not taken
+        assert!(taken(r#"{"schema":"airband.hold/2","answer":"taken"}"#).is_err());
+        assert!(state(r#"{"schema":"airband.hold/2","state":"starting"}"#).is_err());
+        let other = r#"{"schema":"airband.hold/1","answer":"other-version","speaks":{"oldest":2,"newest":3},"older":"asker"}"#;
+        assert!(taken(other).is_err());
+        assert!(state(other).is_err());
     }
 }
