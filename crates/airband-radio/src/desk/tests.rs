@@ -252,10 +252,11 @@ fn the_connection_record_he_can_copy_holds_nothing_said_and_nothing_secret() {
     // paired through a relay nobody is at, so what he says fails and is written down
     let secret = "ef".repeat(32);
     let link = format!("airband://pair?relay=http%3A%2F%2F127.0.0.1%3A9&secret={secret}&name=Mac");
+    let utterance = crate::link::what_of::<airband_core::radio::wire::at::Utterance>();
     let radio = Radio::start(link.clone(), dir.display().to_string(), Arc::new(Quiet)).unwrap();
     radio.queue("the door code is 4471".into(), None, None, None);
     for _ in 0..200 {
-        if radio.link_trail().iter().any(|l| l.contains("/v1/radio/utterance")) {
+        if radio.link.lines().iter().any(|l| matches!(l, crate::link::Line::Step(s) if s.what == utterance)) {
             break;
         }
         thread::sleep(Duration::from_millis(50));
@@ -268,7 +269,13 @@ fn the_connection_record_he_can_copy_holds_nothing_said_and_nothing_secret() {
     let record = desk.diagnostics(None);
     // what is in it: which computer, each try, the way it went and how it ended, and what was told in passing and lost
     assert!(record.starts_with("airband ") && record.contains("\nmini\n"), "{record}");
-    assert!(record.contains("POST /v1/radio/utterance by relay: there was no connection to the relay"), "{record}");
+    let by_relay = radio.link.lines().into_iter().find_map(|l| match l {
+        crate::link::Line::Step(s) if s.what == utterance && s.way == crate::link::Way::Relay => Some(s),
+        _ => None,
+    });
+    let by_relay = by_relay.expect("what he said was tried by the relay");
+    assert_eq!(by_relay.outcome, Err(crate::link::LinkError::Unreachable(crate::link::Way::Relay)));
+    assert!(record.lines().any(|l| l == by_relay.line()), "{record}");
     assert!(record.contains(&format!("told in passing and not delivered, since the app was opened: {} 1", <airband_core::radio::wire::at::Seen as airband_core::radio::wire::Endpoint>::PATH)), "{record}");
     // what is not: anything he or an agent said, an id of a message, the pairing's secret or anything made
     // from it, or an address
@@ -731,12 +738,13 @@ fn a_summary_choice_he_makes_as_his_computer_is_reached_is_sent_to_it_once() {
     // the computer is reached meanwhile, as following it finds it there again
     crate::choices::tell_reads(&desk.shared, &mini_id, epoch, true);
     assert!(chose.join().unwrap().is_ok());
-    let sets = asked.lock().unwrap().iter().filter(|l| l.starts_with("POST /v1/radio/reads")).count();
+    let reads = crate::link::what_of::<airband_core::radio::wire::at::Reads>();
+    let sets = asked.lock().unwrap().iter().filter(|l| l.starts_with(&reads)).count();
     assert_eq!(sets, 1, "{:?}", asked.lock().unwrap());
     // and it is kept as taken there: not sent again on the next round
     assert_eq!(kept_reads(&dir)["per"][mini_id.as_str()], serde_json::json!({ "state": "done" }));
     crate::choices::tell_reads(&desk.shared, &mini_id, epoch, false);
-    assert_eq!(asked.lock().unwrap().iter().filter(|l| l.starts_with("POST /v1/radio/reads")).count(), 1);
+    assert_eq!(asked.lock().unwrap().iter().filter(|l| l.starts_with(&reads)).count(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -818,7 +826,8 @@ fn what_he_said_that_the_phone_could_not_keep_is_told_once() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     radio.queue("one".into(), None, None, None);
     radio.queue("two".into(), None, None, None);
-    let told: Vec<String> = host.0.lock().unwrap().iter().filter(|t| t.starts_with("This phone could not keep it")).cloned().collect();
+    let unkept = format!("{} {}", crate::kept::Unkept::NotAllowed.said(), crate::store::lost(true, true));
+    let told: Vec<String> = host.0.lock().unwrap().iter().filter(|t| **t == unkept).cloned().collect();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(told.len(), 1, "{told:?}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1093,7 +1102,7 @@ fn a_no_with_a_reason_is_told_with_its_reason_whatever_its_status() {
 fn an_answer_kept_after_his_computer_had_trouble_is_told_as_kept() {
     let radio = radio_at(tower_saying(503, "{}"));
     let e = radio.answer_now("yes".into(), "q1".into(), None);
-    assert!(matches!(&e, AnswerOutcome::KeptForLater { why } if why.ends_with("It is on this phone and goes when it can.")), "{e:?}");
+    assert!(matches!(&e, AnswerOutcome::KeptForLater { why } if why.ends_with(crate::radio::KEPT_FOR_LATER)), "{e:?}");
     assert_eq!(radio.unsent().len(), 1);
 }
 
@@ -1147,7 +1156,8 @@ fn a_main_computer_the_phone_could_not_keep_is_told_once() {
     desk.set_main_computer("c2".into());
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    let told: Vec<String> = host.0.lock().unwrap().iter().filter(|t| t.ends_with("are not kept if the app closes.")).cloned().collect();
+    let unkept = format!("{} {}", crate::kept::Unkept::NotAllowed.said(), super::view::READ_LOST);
+    let told: Vec<String> = host.0.lock().unwrap().iter().filter(|t| **t == unkept).cloned().collect();
     assert_eq!(told.len(), 1, "{told:?}");
 }
 

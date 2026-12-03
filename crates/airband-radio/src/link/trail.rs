@@ -26,7 +26,7 @@ impl airband_io::kept::Keepable for Lines {
 impl Trail {
     /// `file` is where it is kept between launches; nothing keeps it in memory only.
     pub(crate) fn open(file: Option<std::path::PathBuf>) -> Arc<Trail> {
-        let (mut kept, file) = crate::kept::File::<Lines>::at(file, "The record of earlier requests", "The lines after this are lost when the app closes.");
+        let (mut kept, file) = crate::kept::File::<Lines>::at(file, TRAIL_WHAT, TRAIL_LOST);
         // the trail is for him to read on the connection screen: one that could not be read says so there
         if let Some(told) = file.opened.clone() {
             kept.lines.push_back(Line::Remark { at: now_ms(), what: told });
@@ -131,6 +131,11 @@ pub(super) fn clock(at: u64) -> String {
     let s = at / 1000;
     format!("{:02}:{:02}:{:02}Z", s / 3600 % 24, s / 60 % 60, s % 60)
 }
+
+/// What the trail's file holds, for him when it could not be read.
+pub(super) const TRAIL_WHAT: &str = "The record of earlier requests";
+/// What a save of the trail that failed costs him.
+pub(super) const TRAIL_LOST: &str = "The lines after this are lost when the app closes.";
 
 /// How many lines the link remembers, for the diagnostics.
 pub(super) const TRAIL: usize = 300;

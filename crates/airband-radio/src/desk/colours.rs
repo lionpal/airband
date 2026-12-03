@@ -32,9 +32,11 @@ impl airband_io::kept::Keepable for ByTeam {
     }
 }
 
+/// What this file holds, for him when it could not be read.
+pub(crate) const COLOURS_WHAT: &str = "Team colours";
 impl Colours {
     pub(crate) fn open(dir: &str, count: u8) -> Colours {
-        let (by_team, file) = crate::kept::File::open(dir, "colours.json", "Team colours", "Team colours may change when the app opens again.");
+        let (by_team, file) = crate::kept::File::open(dir, "colours.json", COLOURS_WHAT, "Team colours may change when the app opens again.");
         Colours { file, count, by_team, seen: Default::default() }
     }
     /// Teams seen in a computer's chat: one seen for the first time is given the colour the fewest teams on

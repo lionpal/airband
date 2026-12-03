@@ -183,9 +183,9 @@ fn the_trail_never_holds_the_id_a_request_names() {
     let radio = radio_of(&desk, &link(1));
     let id = airband_core::encode::random_hex(8);
     radio.picture(id.clone()).ok();
-    let trail = radio.link_trail();
+    let (trail, lines) = (radio.link_trail(), radio.link.lines());
     desk.stop();
-    assert!(trail.iter().any(|l| l.contains("/picture/")), "the failed request is not in the trail: {trail:?}");
+    assert!(lines.iter().any(|l| matches!(l, crate::link::Line::Step(s) if s.what == crate::link::what_of::<at::Picture>())), "the failed request is not in the trail: {trail:?}");
     assert!(trail.iter().all(|l| !l.contains(&id)), "{trail:?}");
 }
 

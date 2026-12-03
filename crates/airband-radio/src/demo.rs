@@ -39,28 +39,28 @@ const HARNESS: &str = "demo";
 /// What happens in the demo, as `script.json` has it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Script {
-    computer: String,
-    agents: Vec<Agent>,
-    lines: Vec<Line>,
+pub(crate) struct Script {
+    pub(crate) computer: String,
+    pub(crate) agents: Vec<Agent>,
+    pub(crate) lines: Vec<Line>,
     /// What an agent answers to any words of his.
-    reply: String,
+    pub(crate) reply: String,
     /// What he is told when the question he answers was answered before.
-    over: String,
+    pub(crate) over: String,
     /// What he is told when he asks for something only a real computer does.
-    cannot: String,
+    pub(crate) cannot: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Agent {
-    id: AgentId,
-    team: TeamId,
-    project: String,
-    number: String,
+pub(crate) struct Agent {
+    pub(crate) id: AgentId,
+    pub(crate) team: TeamId,
+    pub(crate) project: String,
+    pub(crate) number: String,
     /// What it is at work on, until he stops it. Nothing for one that is not working.
     #[serde(default)]
-    doing: Option<String>,
+    pub(crate) doing: Option<String>,
 }
 
 impl Agent {
@@ -71,21 +71,21 @@ impl Agent {
 
 /// Something an agent has said by the time the demo opens.
 #[derive(Deserialize)]
-struct Line {
-    id: String,
-    agent: AgentId,
-    minutes_ago: u64,
-    text: String,
+pub(crate) struct Line {
+    pub(crate) id: String,
+    pub(crate) agent: AgentId,
+    pub(crate) minutes_ago: u64,
+    pub(crate) text: String,
     /// All of it, when `text` is the short of it.
     #[serde(default)]
-    whole: Option<String>,
+    pub(crate) whole: Option<String>,
     #[serde(flatten)]
-    is: Is,
+    pub(crate) is: Is,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
-enum Is {
+pub(crate) enum Is {
     Report,
     Question { options: Vec<Answer> },
     Permission { allow: String, deny: String },
@@ -93,12 +93,12 @@ enum Is {
 
 /// An answer he can tap, and what its agent then says.
 #[derive(Deserialize)]
-struct Answer {
-    label: String,
-    reply: String,
+pub(crate) struct Answer {
+    pub(crate) label: String,
+    pub(crate) reply: String,
 }
 
-fn script() -> Script {
+pub(crate) fn script() -> Script {
     serde_json::from_str(include_str!("demo/script.json")).expect("the demo's script reads")
 }
 
@@ -428,7 +428,7 @@ fn said(agent: &Agent, id: String, at: u64, text: String) -> Message {
     Message { from: callsign.shown(), badge: callsign.badge(), group: agent.project.clone(), team: Some(agent.team.clone()), kind: Some(Kind::Report), agent: Some(agent.id.to_string().into()), ..line(id, at, text) }
 }
 /// A line as it is read out, as the tower reads it ([`rules::aloud`]).
-fn aloud(agent: &Agent, text: &str) -> String {
+pub(crate) fn aloud(agent: &Agent, text: &str) -> String {
     rules::aloud(&agent.callsign().spoken(), text)
 }
 /// Whether what an agent in this state is doing can be stopped: every agent here is run by the demo's computer,

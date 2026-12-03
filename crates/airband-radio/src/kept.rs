@@ -3,7 +3,7 @@
 //! that failed in words for him. Each file is kept in the one envelope (`airband_io::kept::Keepable`), under
 //! `airband.kept.<file>`; one a newer build of the app kept (the notification extension mid-update) is left as it
 //! is, and he is told so.
-use airband_io::kept::{Keepable, Keeper, Loaded, Saved};
+use airband_io::kept::{Keepable, Keeper, Loaded, NotWritten, Saved};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -31,7 +31,7 @@ pub(crate) fn opened<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -
 }
 
 /// In words for him, what came of a file that could not be read. Nothing when it read, or was not there yet.
-fn damaged(loaded: &Loaded, what: &str) -> Option<String> {
+pub(crate) fn damaged(loaded: &Loaded, what: &str) -> Option<String> {
     match loaded {
         Loaded::Fresh | Loaded::Read => None,
         Loaded::SetAside { .. } => Some(format!("{what} could not be read on this phone, so it starts again. The old copy is kept beside it.")),
@@ -179,9 +179,59 @@ impl Save {
     }
 }
 
-/// The words for him when a save failed: why, in words for him.
-pub(crate) fn not_kept(why: &str) -> String {
-    format!("This phone could not keep it: {why}.")
+/// Why something could not be kept, as he is told it. What the system said, with the file's path, goes to the
+/// log only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unkept {
+    /// The phone is out of room.
+    NoRoom,
+    /// The system would not let the app write there.
+    NotAllowed,
+    /// The copy already there could not be read, or a newer build kept it, so nothing is written over it.
+    InTheWay,
+    /// Anything else the system said.
+    Other,
+}
+
+impl Unkept {
+    /// By the kind of failure the system gave.
+    pub(crate) fn of_kind(kind: std::io::ErrorKind) -> Unkept {
+        use std::io::ErrorKind::*;
+        match kind {
+            StorageFull | QuotaExceeded => Unkept::NoRoom,
+            PermissionDenied | ReadOnlyFilesystem => Unkept::NotAllowed,
+            _ => Unkept::Other,
+        }
+    }
+    /// Why a save was not written.
+    pub(crate) fn of(why: &NotWritten) -> Unkept {
+        match why {
+            NotWritten::InTheWay { .. } => Unkept::InTheWay,
+            NotWritten::Refused { kind, .. } => Unkept::of_kind(*kind),
+        }
+    }
+    /// In words for him.
+    pub(crate) fn said(self) -> String {
+        match self {
+            Unkept::NoRoom => "This phone could not keep it: it is out of room.",
+            Unkept::NotAllowed => "This phone could not keep it: the app may not write to its folder.",
+            Unkept::InTheWay => "This phone could not keep it: the copy already there could not be read, and is kept as it was.",
+            Unkept::Other => "This phone could not keep it.",
+        }
+        .into()
+    }
+}
+
+/// The words for him when a save failed. What the system said goes to the log.
+pub(crate) fn not_kept(why: &NotWritten) -> String {
+    crate::log::line(why);
+    Unkept::of(why).said()
+}
+
+/// The same, for a file the phone could not open or write to as it went.
+pub(crate) fn not_kept_io(e: &std::io::Error) -> String {
+    crate::log::line(format_args!("a file could not be written ({e})"));
+    Unkept::of_kind(e.kind()).said()
 }
 
 /// For a file kept again and again (the saved chat, the team colours, what he has read): the words to tell him

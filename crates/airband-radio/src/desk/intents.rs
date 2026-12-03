@@ -165,9 +165,11 @@ pub(crate) struct KeptIntents {
     pub(crate) file: crate::kept::File<Intents>,
 }
 
+/// What this file holds, for him when it could not be read.
+pub(crate) const INTENTS_WHAT: &str = "What your computers were told";
 impl KeptIntents {
     pub(crate) fn open(dir: &str) -> KeptIntents {
-        let (now, file) = crate::kept::File::open(dir, "intents.json", "What your computers were told", "Your computers may be told again what they already know.");
+        let (now, file) = crate::kept::File::open(dir, "intents.json", INTENTS_WHAT, "Your computers may be told again what they already know.");
         KeptIntents { now, file }
     }
     /// Change them, with the save to write once the desk's lock is let go.

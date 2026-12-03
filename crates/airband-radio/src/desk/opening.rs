@@ -56,7 +56,7 @@ pub enum OpeningGone {
 
 impl OpeningGone {
     /// In words for him. `computer` is what the computer it came from is called.
-    fn said(self, computer: &str) -> String {
+    pub(crate) fn said(self, computer: &str) -> String {
         match self {
             OpeningGone::NotPaired => UNPAIRED.into(),
             OpeningGone::NotKept => "That message is no longer in the chat.".into(),

@@ -136,19 +136,40 @@ pub enum Saved {
     /// This keeps nothing (a test, a host with no folder).
     Nowhere,
     /// Not written. `first` is true for the first failure since the last save that worked: the one to tell him.
-    Failed { why: String, first: bool },
+    Failed { why: NotWritten, first: bool },
+}
+
+/// Why a save was not written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotWritten {
+    /// The file there could not be read when it was opened (or was kept by a newer build), and nothing is written
+    /// over it: `why` says what was wrong with it, for a log.
+    InTheWay { why: String },
+    /// The system would not write it: what kind of failure, and the system's own words with the file's path, for
+    /// a log.
+    Refused { kind: std::io::ErrorKind, detail: String },
+}
+
+impl std::fmt::Display for NotWritten {
+    /// For a log: the file and the system's own words. Never for him.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotWritten::InTheWay { why } => write!(f, "{why}; nothing is written over it"),
+            NotWritten::Refused { detail, .. } => f.write_str(detail),
+        }
+    }
 }
 
 impl Saved {
     /// Why, when this is the first failure in a row: what to tell, once.
-    pub fn news(&self) -> Option<&str> {
+    pub fn news(&self) -> Option<&NotWritten> {
         match self {
             Saved::Failed { why, first: true } => Some(why),
             _ => None,
         }
     }
     /// As a result, for a caller that tells every failure.
-    pub fn into_result(self) -> Result<(), String> {
+    pub fn into_result(self) -> Result<(), NotWritten> {
         match self {
             Saved::Kept | Saved::Nowhere => Ok(()),
             Saved::Failed { why, .. } => Err(why),
@@ -196,11 +217,11 @@ impl Keeper {
             *read_only = None;
         }
         let done = match read_only.as_ref() {
-            Some(r) => Err(format!("{}; nothing is written over it", r.why)),
+            Some(r) => Err(NotWritten::InTheWay { why: r.why.clone() }),
             None => encode(value)
                 .map_err(std::io::Error::other)
                 .and_then(|bytes| write_atomic(path, bytes))
-                .map_err(|e| format!("{} could not be written ({e})", path.display())),
+                .map_err(|e| NotWritten::Refused { kind: e.kind(), detail: format!("{} could not be written ({e})", path.display()) }),
         };
         match done {
             Ok(()) => {

@@ -293,7 +293,7 @@ impl Takes {
         let file = match file {
             Some(Ok(f)) => Some(f),
             Some(Err(e)) => {
-                self.say(crate::kept::not_kept(&e.to_string()));
+                self.say(crate::kept::not_kept_io(&e));
                 None
             }
             None => None,
@@ -582,7 +582,7 @@ impl Recorder {
             Err(e) => {
                 // told once: the rest of this take is not kept
                 self.file = None;
-                Some(crate::kept::not_kept(&e.to_string()))
+                Some(crate::kept::not_kept_io(&e))
             }
         }
     }

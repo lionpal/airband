@@ -57,10 +57,14 @@ impl crate::kept::Rejoin for Marks {
     }
 }
 
+/// What this file holds, for him when it could not be read.
+pub(crate) const READ_WHAT: &str = "What you have read, and your main computer,";
+/// What a save of this file that failed costs him.
+pub(crate) const READ_LOST: &str = "What you have read, your main computer and its picture are not kept if the app closes.";
 impl ReadMarks {
     pub(super) fn load(dir: &str) -> Self {
         // nothing read yet, or what was read not known: the count begins now
-        let (kept, file, loaded) = crate::kept::File::opened(dir, "read.json", "What you have read, and your main computer,", "What you have read, your main computer and its picture are not kept if the app closes.");
+        let (kept, file, loaded) = crate::kept::File::opened(dir, "read.json", READ_WHAT, READ_LOST);
         ReadMarks { marks: if loaded == airband_io::kept::Loaded::Read { kept } else { Marks::begun() }, file }
     }
     /// Keep them on the device: the save, to write once the desk's lock is let go.

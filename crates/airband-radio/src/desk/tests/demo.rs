@@ -72,24 +72,28 @@ fn the_demo_is_read_answered_spoken_to_and_left_and_each_line_of_his_is_there_on
     assert_eq!((question.options.len(), leave.options.clone()), (2, vec!["Allow".to_string(), "Deny".to_string()]));
     // a report opens whole
     let report = v.feed.iter().find(|m| m.long).unwrap();
-    assert!(desk.full(report.id.clone()).unwrap().contains("The receipt shows it on its own line."));
+    let script = crate::demo::script();
+    let line = |id: &str| script.lines.iter().find(|l| l.id == id).unwrap();
+    assert_eq!(desk.full(report.id.clone()).unwrap(), line(&report.id).whole.clone().unwrap());
 
     desk.tap(leave.id.clone(), Tapped::Allow).unwrap();
     let v = went(&desk, "Allow");
-    assert_eq!((times(&v, "Allow"), after(&v, "Allow")), (1, vec!["Allowed. This is a demo, so nothing was run or deleted.".to_string()]));
+    let crate::demo::Is::Permission { allow, .. } = &line(&leave.id).is else { panic!("{} is a permission", leave.id) };
+    assert_eq!((times(&v, "Allow"), after(&v, "Allow")), (1, vec![allow.clone()]));
     assert!(v.feed.iter().all(|m| m.id != leave.id || !m.open));
 
     desk.tap(question.id.clone(), Tapped::Option { index: 1 }).unwrap();
     let v = went(&desk, "Keep both");
     assert_eq!((times(&v, "Keep both"), after(&v, "Keep both").len()), (1, 1));
-    assert!(after(&v, "Keep both")[0].contains("This is a demo"));
+    let crate::demo::Is::Question { options } = &line(&question.id).is else { panic!("{} is a question", question.id) };
+    assert_eq!(after(&v, "Keep both"), [options[1].reply.clone()]);
     until(&desk, "nobody waits on him", |v| v.rooms.iter().flat_map(|r| &r.members).all(|m| m.state != AgentState::Asking));
 
     // words to the agent he is looking at
     assert_eq!(desk.send("How is it going?".into(), None, None, Some("demo-shop-1".into())), None);
     let v = went(&desk, "How is it going?");
     assert_eq!((times(&v, "How is it going?"), after(&v, "How is it going?").len()), (1, 1));
-    assert!(after(&v, "How is it going?")[0].contains("This is a demo"));
+    assert_eq!(after(&v, "How is it going?"), std::slice::from_ref(&script.reply));
     // words with nothing to say who they are for: nothing is read into them, and he is asked
     assert_eq!(desk.send("demo shop two, stop".into(), None, None, None), None);
     let v = until(&desk, "who is it for", |v| v.asking.is_some());
@@ -120,7 +124,7 @@ fn the_demo_is_read_answered_spoken_to_and_left_and_each_line_of_his_is_there_on
     // nothing of it went over a network: the link has no way to one, and the demo gave no address to try
     let link = &radio(&desk).link;
     assert!(link.off_network() && !link.by_relay() && !link.untried());
-    assert!(link.trail().iter().all(|l| l.contains(" direct")), "{:?}", link.trail());
+    assert!(link.lines().iter().all(|l| matches!(l, crate::link::Line::Step(s) if s.way == crate::link::Way::Paired)), "{:?}", link.trail());
 
     desk.leave_demo();
     let v = desk.view();
@@ -212,7 +216,7 @@ fn what_is_answered_on_the_demo_twice_is_answered_once_and_what_it_cannot_do_it_
     let v = went(&desk, "Deny");
     assert_eq!((times(&v, "Deny"), times(&v, "Allow"), after(&v, "Deny").len()), (1, 0, 1));
     // what only a real computer does is refused in words that say so
-    assert!(matches!(radio(&desk).recent(), Err(RadioError::Told { reason }) if reason.starts_with("This is a demo.")));
+    assert_eq!(radio(&desk).recent().err(), Some(RadioError::Told { reason: crate::demo::script().cannot }));
     desk.leave_demo();
 }
 
@@ -225,7 +229,9 @@ fn what_answers_him_is_handed_to_be_read_aloud_until_it_is_heard() {
     say();
     say();
     let t = link.next(false, "").unwrap().unwrap();
-    assert!(t.agent == "demo-shop-1" && t.say.starts_with("Demo shop one. ") && t.say.contains("This is a demo"), "{}", t.say);
+    let script = crate::demo::script();
+    let shop_one = script.agents.iter().find(|a| a.id.as_str() == "demo-shop-1").unwrap();
+    assert_eq!((t.agent.as_str(), t.say.clone(), t.words.clone()), ("demo-shop-1", crate::demo::aloud(shop_one, &script.reply), script.reply.clone()));
     // lost on the way: handed again
     assert_eq!(link.next(false, "").unwrap().map(|again| again.id), Some(t.id.clone()));
     link.call::<at::Heard>(None, &Default::default(), &Heard { id: t.id }).unwrap();

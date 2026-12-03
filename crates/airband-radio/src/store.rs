@@ -37,6 +37,15 @@ pub(crate) struct Saved {
     pub(crate) direct: Vec<String>,
 }
 
+/// What it costs him when what he sends (`outbox`), the chat (`chat`) or both could not be kept.
+pub(crate) fn lost(outbox: bool, chat: bool) -> &'static str {
+    match (outbox, chat) {
+        (true, true) => "What you send and the chat are lost if the app closes.",
+        (true, false) => "What you send is lost if the app closes.",
+        _ => "The chat is lost if the app closes.",
+    }
+}
+
 impl crate::kept::Rejoin for Saved {
     /// What he said while the file could not be read is still to go, after what was waiting before; the chat
     /// has every line either holds, each in its newer form; the place in the feed is the one this launch
@@ -146,9 +155,9 @@ impl Store {
         let (outbox_saved, chat_saved) = (outbox_save.map(crate::kept::Save::saved), chat_save.saved());
         // one word for him for each change, the first time in a row either could not be kept
         let told = match (outbox_saved.as_ref().and_then(airband_io::kept::Saved::news), chat_saved.news()) {
-            (Some(why), Some(_)) => Some(format!("{} What you send and the chat are lost if the app closes.", crate::kept::not_kept(why))),
-            (Some(why), None) => Some(format!("{} What you send is lost if the app closes.", crate::kept::not_kept(why))),
-            (None, Some(why)) => Some(format!("{} The chat is lost if the app closes.", crate::kept::not_kept(why))),
+            (Some(why), Some(_)) => Some(format!("{} {}", crate::kept::not_kept(why), lost(true, true))),
+            (Some(why), None) => Some(format!("{} {}", crate::kept::not_kept(why), lost(true, false))),
+            (None, Some(why)) => Some(format!("{} {}", crate::kept::not_kept(why), lost(false, true))),
             (None, None) => None,
         };
         self.moved.notify_all();

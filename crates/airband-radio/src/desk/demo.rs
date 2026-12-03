@@ -28,9 +28,11 @@ pub(super) struct KeptDemo {
     pub(super) file: crate::kept::File<Trying>,
 }
 
+/// What this file holds, for him when it could not be read.
+pub(crate) const DEMO_WHAT: &str = "Whether the demo is open";
 impl KeptDemo {
     pub(super) fn open(dir: &str) -> KeptDemo {
-        let (now, file) = crate::kept::File::open(dir, "demo.json", "Whether the demo is open", "Whether the demo is open is not kept if the app closes.");
+        let (now, file) = crate::kept::File::open(dir, "demo.json", DEMO_WHAT, "Whether the demo is open is not kept if the app closes.");
         KeptDemo { now, file }
     }
     /// Whether he is trying it now.
