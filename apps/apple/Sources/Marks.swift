@@ -41,7 +41,7 @@ struct AgentMarks: View {
     }
 }
 /// An agent he pinned, in the row of teams: its badge the height of the row, with the dot for what it is doing on
-/// its corner and what it said that he has not read.
+/// its corner.
 struct PinnedAgent: View {
     let pin: DeskPin
 
@@ -50,7 +50,6 @@ struct PinnedAgent: View {
             .overlay(alignment: .bottomTrailing) {
                 StateDot(state: pin.state).id(pin.state).padding(3).background(Palette.ground, in: Circle()).offset(x: 4, y: 4)
             }
-            .overlay(alignment: .topTrailing) { Unread(count: pin.unread).offset(x: 6, y: -5) }
             .padding(.horizontal, 2)
     }
 }
