@@ -366,8 +366,9 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(reminded.again.id, reminded.first.id)
         let woke = try XCTUnwrap(tower.next(after: pushedBefore, to: address, within: 60, shown) { if case .opened(let n) = opening($0, pairing) { n.message == reminded.first.id } else { false } }, "the question woke the phone")
         let (remindShown, _) = try deliver(woke)
-        let to = remindShown.userInfo
-        phone.desk.openMessage(station: try XCTUnwrap(to["station"] as? String), message: reminded.first.id, rev: try XCTUnwrap((to["rev"] as? NSNumber)?.uint64Value), room: to["room"] as? String ?? "", agent: to["agent"] as? String ?? "", from: "", words: "")
+        let to = try XCTUnwrap(carried(remindShown.userInfo))
+        XCTAssertEqual(to.message, reminded.first.id)
+        phone.desk.openMessage(station: to.station, message: to.message, rev: to.rev, room: to.room, agent: to.agent, from: "", words: "")
         let remindView = try phone.until("the question is in the chat", seconds: 60) { v in v.opening?.message == reminded.first.id && v.opening?.state == .here ? v : nil }
         let remindLine = try XCTUnwrap(remindView.feed.first { $0.id == reminded.first.id })
         XCTAssertEqual(remindLine.text, remindShown.body, "the chat says what the notification said")
