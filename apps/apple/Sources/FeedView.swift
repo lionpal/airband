@@ -468,12 +468,25 @@ private struct FeedRows: View {
     let openLive: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
 
+    /// His messages that follow another of his to the same agents within a few minutes: drawn close under it.
+    private var following: Set<String> {
+        let feed = model.view.feed
+        var ids = Set<String>()
+        for (before, m) in zip(feed, feed.dropFirst()) where before.his && m.his && !m.to.isEmpty && m.to == before.to && m.at >= before.at && m.at - before.at < Self.together {
+            ids.insert(m.id)
+        }
+        return ids
+    }
+    /// How close in time two of his messages are for the second to go under the first, in milliseconds.
+    private static let together: UInt64 = 10 * 60 * 1000
+
     var body: some View {
+        let following = following
         VStack(alignment: .leading, spacing: 14) {
             ForEach(model.view.feed, id: \.id) { m in
                 Group {
                     if m.his {
-                        Mine(m: m)
+                        Mine(m: m, follows: following.contains(m.id)).padding(.top, following.contains(m.id) ? -9 : 0)
                     } else if m.needsYou {
                         Question(m: m)
                     } else {

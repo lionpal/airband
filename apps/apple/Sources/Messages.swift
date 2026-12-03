@@ -226,13 +226,21 @@ struct Question: View {
 struct Mine: View {
     @EnvironmentObject var model: RadioModel
     let m: ChatMessage
-    /// A long one shows its first lines; a tap opens it whole, and another closes it.
+    /// It follows another of his to the same agents: drawn close under it, without saying again whom it is to.
+    var follows = false
+    /// A long one shows its first lines; a tap opens it whole, in place, and another closes it.
     @State private var whole = false
-    private var long: Bool { m.long }
+    /// Its words take more than the lines shown.
+    @State private var cut = false
+    @State private var full: CGFloat = 0
+    @State private var shown: CGFloat = 0
+    private var long: Bool { m.long || cut }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            if m.to.isEmpty && m.sending {
+            if follows {
+                EmptyView()
+            } else if m.to.isEmpty && m.sending {
                 // on its way, with his computer to say whom it is for: the room the line takes once it does
                 Color.clear.frame(height: 26)
             } else if !m.to.isEmpty {
@@ -274,6 +282,14 @@ struct Mine: View {
             VStack(alignment: .trailing, spacing: 4) {
                 Text(whole ? model.whole(m) : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                     .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
+                    // the same words with no limit, unseen, to tell whether five lines cut them
+                    .background(alignment: .top) {
+                        Text(m.text).font(.system(size: 16, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                            .hidden().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
+                    .onChange(of: full) { _, _ in if !whole { cut = full > shown + 1 } }
+                    .onChange(of: shown) { _, _ in if !whole { cut = full > shown + 1 } }
                 if long {
                     Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ground.opacity(0.45))
                 }
