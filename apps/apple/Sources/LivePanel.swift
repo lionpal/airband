@@ -73,7 +73,9 @@ struct LivePanel: View {
     private var lines: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                // not lazy: at most a hundred lines, and a lazy stack guesses the height of lines it has not laid out,
+                // so going to the end stopped short of it once lines wrapped
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(items, id: \.id) { item in
                         LiveRow(item: item) {
                             model.look(agent: item.agent)
@@ -81,9 +83,10 @@ struct LivePanel: View {
                         }
                         .transition(.asymmetric(insertion: still ? .identity : .opacity.combined(with: .offset(y: 6)), removal: .identity))
                     }
-                    Color.clear.frame(height: 1).id("end")
+                    // the room under the last line is part of the end, so going to the end shows all of it
+                    Color.clear.frame(height: 30).id("end")
                 }
-                .padding(.horizontal, 10).padding(.bottom, 30)
+                .padding(.horizontal, 10)
                 .animation(still ? nil : .easeOut(duration: 0.2), value: items.last?.id)
             }
             .defaultScrollAnchor(.bottom)
@@ -135,10 +138,11 @@ private struct LiveRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 9) {
-                Badge(text: item.badge, colour: item.colour, size: 22)
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Badge(text: item.badge, colour: item.colour, size: 22).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                // wrapped, up to five lines: enough to read what it is doing, never a wall
                 (Text(item.callsign).fontWeight(.semibold).foregroundColor(Palette.soft) + Text("  ") + Text(item.text).foregroundColor(colour))
-                    .font(.system(size: 14)).lineLimit(1).truncationMode(.tail)
+                    .font(.system(size: 14)).lineLimit(5).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Text(Self.time(item.at)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Palette.dim)
             }
