@@ -305,6 +305,12 @@ impl Link {
         self.direct.lock().unwrap().addrs.clone()
     }
 
+    /// The version of the radio protocol spoken with this tower: the newest both read.
+    #[allow(dead_code, reason = "a placeholder the version agreed with each tower takes the place of")]
+    pub(crate) fn speaks(&self) -> u32 {
+        airband_core::radio::SPEAKS.newest
+    }
+
     /// The tower has given addresses that have not been tried yet (or not lately), and none is being tried now:
     /// the next request finds out whether it is there.
     pub(crate) fn untried(&self) -> bool {

@@ -16,7 +16,7 @@ The only things read by rule are a radio's own buttons (sent as typed acts, neve
 agent, and the shape of a credential.
 
 ```
- agents ──▶ adapters ──airband.agent/1──▶ ┌────────────┐ ◀──airband.radio/8──▶ radio core ──▶ hosts ──▶ you
+ agents ──▶ adapters ──airband.agent/1──▶ ┌────────────┐ ◀──airband.radio/9──▶ radio core ──▶ hosts ──▶ you
  (any harness, any model, any job)        │ the tower  │      (sealed: straight, or        (phone, terminal,
  agents ◀── delivery kinds ◀───────────── │ dispatcher │       through the relay)           car, desktop)
                                           └────────────┘

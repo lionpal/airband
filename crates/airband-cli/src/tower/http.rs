@@ -123,8 +123,8 @@ async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response
     // told so and goes no further
     if req.uri().path().starts_with(airband_core::radio::PATH) {
         let speaks = req.headers().get(SCHEMA_HEADER).and_then(|v| v.to_str().ok()).unwrap_or_default();
-        if speaks != airband_core::radio::SCHEMA {
-            log(format!("a request said it speaks {}, and this version of airband takes {}", if speaks.is_empty() { "no version" } else { speaks }, airband_core::radio::SCHEMA));
+        if !matches!(airband_core::radio::SPEAKS.read(speaks), airband_core::schema::Said::Speaks(_)) {
+            log(format!("a request said it speaks {}, and this version of airband takes {}", if speaks.is_empty() { "no version" } else { speaks }, airband_core::radio::SPEAKS));
             return No(Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() }).into_response();
         }
     }
@@ -496,6 +496,10 @@ pub(super) mod tests {
             let body: Refusal = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
             assert_eq!(body, Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() });
         }
+        // a phone a version behind is answered: an old app keeps working with a new tower
+        let older = airband_core::radio::SPEAKS.at(airband_core::radio::SPEAKS.oldest);
+        let req = Request::builder().method("POST").uri("/v1/radio/ready").header("authorization", "Bearer radio").header(RADIO_HEADER, "phone").header(SCHEMA_HEADER, older);
+        assert_eq!(router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap().status(), StatusCode::OK);
         // the tower's own reporters are not radios: they speak the agent protocol, and are not asked this
         let req = Request::builder().method("DELETE").uri("/v1/agent/permission/p1").header("authorization", "Bearer own").body(axum::body::Body::empty()).unwrap();
         assert_eq!(router(app.clone()).oneshot(req).await.unwrap().status(), StatusCode::OK);

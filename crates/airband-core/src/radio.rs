@@ -1,4 +1,4 @@
-//! `airband.radio/8` ([`SCHEMA`]): what goes between the tower and a radio (the app on the phone, in the car, on a desk).
+//! `airband.radio/9` ([`SCHEMA`], read back to [`SPEAKS`]`.oldest`): what goes between the tower and a radio (the app on the phone, in the car, on a desk).
 //!
 //! The radio asks; the tower answers. All under `/v1/radio/`; every route, with the types it takes and gives,
 //! is one [`wire::Endpoint`] in [`wire::at`]. Sent straight to the tower with
@@ -29,7 +29,18 @@ pub mod wire;
 pub use asks::*;
 pub use feed::*;
 
-pub const SCHEMA: &str = "airband.radio/8";
+/// The versions of this protocol this build reads and answers in. A tower answers a radio in the version the
+/// radio said; a radio speaks the newest version its tower reads (docs/protocols.md, "Compatibility").
+pub const SPEAKS: crate::schema::Speaks = crate::schema::Speaks { name: "airband.radio", oldest: 8, newest: 9 };
+/// What this build writes: [`SPEAKS`] at its newest.
+pub const SCHEMA: &str = "airband.radio/9";
+
+/// The radio protocol, for a [`crate::schema::Schema`] field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Protocol;
+impl crate::schema::Versioned for Protocol {
+    const SPEAKS: crate::schema::Speaks = SPEAKS;
+}
 
 /// Where every request of a radio's goes on the tower. A radio's token opens these and nothing else.
 pub const PATH: &str = "/v1/radio/";
@@ -395,6 +406,11 @@ pub enum Part {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_this_build_writes_is_the_newest_version_it_reads() {
+        assert_eq!(SCHEMA, SPEAKS.schema());
+    }
 
     #[test]
     fn a_kind_or_an_agent_the_tower_does_not_say_in_full_is_not_read() {
