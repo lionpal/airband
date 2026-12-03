@@ -35,23 +35,17 @@ jobs:
           if cargo tree -p airband-core -e normal --prefix none | grep -qiE '^(ureq|reqwest|hyper) '; then echo "airband-core depends on an HTTP client"; exit 1; fi
           if grep -rnE 'std::fs|use std::fs|\bfs::' crates/airband-core/src; then echo "airband-core touches files"; exit 1; fi
   e2e:
-    name: End to end (relay, held agents)
+    name: End to end, every suite that needs no model (tools/suites.py)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # with the stand-ins, which these suites set and refuse to run without (tools/wire.py, require_stand_ins)
+      - run: python3 -m pip install -r tools/requirements.txt
+      # with the stand-ins, which the suites set and refuse to run without (tools/wire.py, require_stand_ins)
       - run: cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins
-      - name: What he says while the computer is away is kept by the relay and delivered
-        run: python3 tools/e2e-relay.py
-      - name: The built tower against the built relay, for the pull itself (two towers, a restart, kept words)
-        run: python3 tools/e2e-pull.py
-      - name: Agents the tower runs itself, with a stand-in for the agent
-        run: python3 tools/e2e-held.py
-      - name: Things an agent made, end to end
-        run: python3 tools/e2e-links.py
+      - run: python3 tools/suites.py run
   e2e-windows:
     name: End to end on Windows (held agents, Claude Code's pipe, the sign-in task)
     runs-on: windows-latest
@@ -60,8 +54,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p airband-cli
-      - run: python tools/e2e-windows.py
+      - run: python -m pip install -r tools/requirements.txt
+      - run: cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins
+      - run: python tools/suites.py run
   android:
     name: Radio core for Android
     runs-on: ubuntu-latest

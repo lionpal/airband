@@ -1,37 +1,71 @@
-"""What every suite needs to speak to a tower as a radio of this build: the protocol version core declares.
-
-Read from core's own constant so the suites never carry a copy of it.
+"""What every suite needs to speak to a tower as a radio of this build, and to seal and open what a pairing
+carries: the protocols' schemas, headers, routes and key labels, read from the build itself (`airband wire`,
+crates/airband-core/src/facts.rs), so no suite carries a copy of any of them.
 """
-import hashlib, hmac, json, os, re, socket, subprocess, sys, urllib.parse
+import hashlib, hmac, json, os, socket, subprocess, sys, urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-with open(os.path.join(ROOT, "crates", "airband-core", "src", "radio.rs")) as f:
-    SCHEMA = re.search(r'^pub const SCHEMA: &str = "([^"]+)";$', f.read(), re.M).group(1)
-SCHEMA_HEADER = "x-airband-schema"
+BUILT = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release")
+# a program's file name on Windows ends in .exe
+EXE = ".exe" if os.name == "nt" else ""
+BIN, RELAY_BIN = os.path.join(BUILT, "airband" + EXE), os.path.join(BUILT, "airband-relay" + EXE)
+BUILD = ("    CARGO_TARGET_DIR=target/stand-ins cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins\n"
+         "and run the suite with the same CARGO_TARGET_DIR.")
 
 
-def require_stand_ins(binary):
+def _facts():
+    if not os.path.isfile(BIN):
+        sys.exit(f"{BIN} is not built. Build it with the stand-ins:\n{BUILD}")
+    said = subprocess.run([BIN, "wire"], capture_output=True, text=True)
+    try:
+        return json.loads(said.stdout) if said.returncode == 0 else sys.exit(f"{BIN} does not say its protocols (it has no `airband wire`). Build it again:\n{BUILD}")
+    except ValueError:
+        sys.exit(f"{BIN} said its protocols in something other than JSON. Build it again:\n{BUILD}")
+
+
+FACTS = _facts()
+SCHEMA = FACTS["radio"]["schema"]
+SCHEMA_HEADER = FACTS["radio"]["headers"]["schema"]
+RADIO_HEADER = FACTS["radio"]["headers"]["radio"]
+PRESENCE_HEADER = FACTS["radio"]["headers"]["presence"]
+AGENT_SCHEMA = FACTS["agent"]["schema"]
+RELAY = FACTS["relay"]
+STATUS = FACTS["tower"]["status"]
+
+
+def path(route, **parts):
+    """A radio route's path (its name as core's `at` module has it: `Utterance`, `Feed`, ...), with `{id}` filled."""
+    p = FACTS["radio"]["routes"][route]["path"]
+    return p.replace("{id}", urllib.parse.quote(parts["id"], safe="")) if "id" in parts else p
+
+
+def relay_path(route, channel, **parts):
+    """A relay route's path for a channel (`call`, `queue`, `pull`, `push`, `reply`, `channel`)."""
+    p = RELAY["routes"][route].replace("{channel}", channel)
+    return p.replace("{id}", urllib.parse.quote(parts["id"], safe="")) if "id" in parts else p
+
+
+def require_stand_ins(binary=BIN):
     """Stop the suite unless `binary` was built with the `stand-ins` feature, as it states in `airband version
     --json`. A build without it ignores every AIRBAND_STAND_IN_* switch and reads his real logins, keychain and
     network in their place, so a suite that sets one never runs on such a build."""
-    build = ("    CARGO_TARGET_DIR=target/stand-ins cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins\n"
-             "and run the suite with the same CARGO_TARGET_DIR.")
     if not os.path.isfile(binary):
-        sys.exit(f"{binary} is not built. Build it with the stand-ins:\n{build}")
+        sys.exit(f"{binary} is not built. Build it with the stand-ins:\n{BUILD}")
     stated = subprocess.run([binary, "version", "--json"], capture_output=True, text=True)
     try:
         features = json.loads(stated.stdout)["features"] if stated.returncode == 0 else None
     except (ValueError, KeyError, TypeError):
         features = None
     if not isinstance(features, list):
-        sys.exit(f"{binary} does not say what it was built with (it has no `airband version --json`). Build it again, with the stand-ins:\n{build}")
+        sys.exit(f"{binary} does not say what it was built with (it has no `airband version --json`). Build it again, with the stand-ins:\n{BUILD}")
     if "stand-ins" not in features:
-        sys.exit(f"{binary} was built without the stand-ins feature, so it would act on his real logins and network. Build it with them:\n{build}")
+        sys.exit(f"{binary} was built without the stand-ins feature, so it would act on his real logins and network. Build it with them:\n{BUILD}")
 
 
 def free_port():
-    """A port nothing on this machine listens on now: each suite's own tower, relay and stand-ins take one, so
-    the suites run side by side without reaching each other's."""
+    """A port nothing on this machine listens on now, for a program that takes its port from its settings. Another
+    may take it before the program binds it: `harness.Tower` and `harness.Relay` start again on another one when
+    theirs ends before it answers."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -47,11 +81,20 @@ def reason(body):
     return (body.get("reason") or "") if refusal(body) else ""
 
 
+def _hkdf(secret, label, size=32, salt=None):
+    """HKDF-SHA256 (RFC 5869), as core derives every key of a pairing."""
+    prk = hmac.new(salt if salt is not None else RELAY["schema"].encode(), secret, hashlib.sha256).digest()
+    out, block, n = b"", b"", 1
+    while len(out) < size:
+        block = hmac.new(prk, block + label.encode() + bytes([n]), hashlib.sha256).digest()
+        out, n = out + block, n + 1
+    return out[:size]
+
+
 def derive(secret):
-    """What both ends make from a pairing secret (crates/airband-core/src/relay.rs): HKDF-SHA256, RFC 5869."""
-    prk = hmac.new(b"airband.relay/1", bytes.fromhex(secret), hashlib.sha256).digest()
-    take = lambda label: hmac.new(prk, label.encode() + b"\x01", hashlib.sha256).digest()
-    return {"channel": take("channel")[:16].hex(), "radio": take("radio").hex()}
+    """The channel and the radio's token a pairing secret makes."""
+    secret = bytes.fromhex(secret)
+    return {"channel": _hkdf(secret, RELAY["labels"]["channel"])[:16].hex(), "radio": _hkdf(secret, RELAY["labels"]["radio"]).hex()}
 
 
 def keys_of(link):
@@ -59,7 +102,32 @@ def keys_of(link):
     return derive(urllib.parse.parse_qs(urllib.parse.urlparse(link).query)["secret"][0])
 
 
-def serving(link):
-    """The line a tower logs once it serves a pairing through the relay. The log names a radio by the start of
-    its channel (`radio_tag` in crates/airband-cli/src/tower/mod.rs), never by the name he gave it."""
-    return f"serving radio {keys_of(link)['channel'][:8]} through"
+class Pairing:
+    """Both ends of one pairing secret, as core makes them (crates/airband-core/src/relay.rs): its channel, its
+    tokens, and sealing and opening each way. Sealing needs Python's `cryptography` (tools/requirements.txt)."""
+
+    def __init__(self, secret=None):
+        self.secret = secret or os.urandom(32).hex()
+        raw, labels = bytes.fromhex(self.secret), RELAY["labels"]
+        self.channel = _hkdf(raw, labels["channel"])[:16].hex()
+        self.pull_token = _hkdf(raw, labels["pull"]).hex()
+        self.radio_token = _hkdf(raw, labels["radio"]).hex()
+        self._keys = {d: _hkdf(raw, labels[d]) for d in ("to_tower", "to_radio", "push")}
+        self._tag = _hkdf(raw, labels["notice_tag"])
+
+    def _bound(self, direction):
+        return f"{RELAY['schema']} {self.channel} {RELAY['labels'][direction]}".encode()
+
+    def seal(self, direction, plain):
+        from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+        nonce = os.urandom(RELAY["nonce"])
+        return nonce + ChaCha20Poly1305(self._keys[direction]).encrypt(nonce, plain, self._bound(direction))
+
+    def open(self, direction, sealed):
+        from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+        n = RELAY["nonce"]
+        return ChaCha20Poly1305(self._keys[direction]).decrypt(sealed[:n], sealed[n:], self._bound(direction))
+
+    def notice_tag(self, line):
+        """The tag a line's notifications are kept under (`Keys::notice_tag`)."""
+        return _hkdf(line.encode(), RELAY["labels"]["notice"], 16, salt=self._tag).hex()
