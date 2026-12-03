@@ -9,6 +9,7 @@ use crate::services::CodingTool;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Condvar;
 pub(crate) use airband_core::ids::StationId;
+mod agent_menu;
 mod agents;
 mod car;
 pub(crate) mod colours;
@@ -303,6 +304,8 @@ pub(crate) struct State {
     /// Long messages he opened, by id: all of what each wrote, or how fetching it stands
     /// ([`Desk::open_whole`]).
     whole: HashMap<String, DeskWhole>,
+    /// Each agent's settings as last fetched ([`agent_menu`]).
+    fetched: agent_menu::Fetched,
 }
 /// What he is looking at: everyone, one team, or one agent; and a team he has just made, which stays open
 /// while it waits for its first agent.

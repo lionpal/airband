@@ -72,6 +72,18 @@ impl Radio {
     pub(crate) fn commands(&self, agent: String) -> Result<airband_core::commands::Commands, RadioError> {
         Ok(self.link.call::<at::Commands>(None, &airband_core::commands::CommandsQuery { agent: agent.into() }, &Nothing {})?)
     }
+    /// An agent's own settings, as its computer reads them. Blocks.
+    pub(crate) fn agent_settings(&self, agent: String) -> Result<airband_core::settings::AgentSettings, RadioError> {
+        Ok(self.link.call::<at::Settings>(None, &airband_core::settings::SettingsQuery { agent: agent.into() }, &Nothing {})?)
+    }
+    /// Change one of an agent's settings, now. Answers with all of them as they now are. Blocks.
+    pub(crate) fn set_setting(&self, ask: &airband_core::settings::SetSetting) -> Result<airband_core::settings::AgentSettings, RadioError> {
+        Ok(self.link.call::<at::SetSetting>(None, &Nothing {}, ask)?)
+    }
+    /// Put an agent away, or bring it back. Blocks.
+    pub(crate) fn archive(&self, agent: String, archived: bool) -> Result<(), RadioError> {
+        self.done::<at::Archive>(&airband_core::radio::ArchiveAgent { agent: agent.into(), archived })
+    }
     /// The folders the coding tools on this computer have had sessions in, newest first. Blocks.
     pub(crate) fn recent(&self) -> Result<airband_core::radio::Recent, RadioError> {
         Ok(self.link.call::<at::Recent>(None, &Nothing {}, &Nothing {})?)

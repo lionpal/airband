@@ -121,6 +121,7 @@ impl Desk {
             // he picked from the list of his agents: it has done its job
             state.agents_open = false;
         }
+        super::agent_menu::due(&self.shared);
         self.shared.host.changed();
     }
 
@@ -181,11 +182,15 @@ impl Desk {
             *unread_from.entry(m.agent.as_deref().unwrap_or_default()).or_default() += 1;
             *unread_in.entry(m.room.as_str()).or_default() += 1;
         }
-        let agents: Vec<&ChatAgent> = state.everyone();
+        // the ones he put away are listed apart, and left out of everything else
+        let (archived, agents): (Vec<&ChatAgent>, Vec<&ChatAgent>) = state.everyone().into_iter().partition(|a| a.archived);
+        let put_away: HashSet<&str> = archived.iter().map(|a| a.id.as_str()).collect();
         // his own messages belong to the room or agent they went to
         let here = |m: &ChatMessage| {
             let about = |id: &String| agent.as_ref().is_none_or(|a| id == a) && room.as_ref().is_none_or(|r| agents.iter().any(|x| x.id == *id && x.room == *r));
-            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) } else { room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
+            // what one he put away said is in its own chat alone
+            let from_archived = m.agent.as_deref().is_some_and(|a| put_away.contains(a)) && agent.as_ref() != m.agent.as_ref();
+            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) } else { !from_archived && room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
         };
         // a question his answer to is on its way is answered: the card and his answer change together, once
         let answering: HashSet<String> = state.computers.iter().flat_map(|s| s.radio.unsent()).filter(|o| o.undelivered.is_none()).filter_map(|o| o.re).collect();
@@ -211,6 +216,8 @@ impl Desk {
         // only for the one agent he is looking at alone: from anywhere else it is never clear whom it stops
         let stoppable = agent.as_ref().and_then(|a| rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.can_stop && m.id == *a)).cloned();
         let stopping = state.stopping.as_ref().and_then(|id| stop_ask(&state, &agents, id));
+        let agent_menu = state.agent_menu(&rooms);
+        let archived: Vec<DeskArchived> = archived.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         // the agents in what he is looking at that are in this state, each with its team's colour
         let in_state = |state: AgentState, one: Option<&String>| -> Vec<DeskWorker> {
             rooms
@@ -247,6 +254,8 @@ impl Desk {
             focus: DeskFocus { room: room.clone(), agent: agent.clone() },
             stoppable,
             stopping,
+            agent_menu,
+            archived,
             poking: super::poke::poking(&state),
             behind,
             agents_open: state.agents_open,
