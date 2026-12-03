@@ -7,6 +7,8 @@ use super::*;
 /// The most of what he pasted that goes, in characters: a link, an error, a few paragraphs go whole, and a
 /// whole file pasted by mistake does not fill his agent's turn. What is cut is said ([`DeskPasted::cut`]).
 pub(crate) const PASTE_MOST: usize = 4_000;
+/// How long after something is copied the way to paste it is offered: 5 minutes.
+const FRESH_MS: u64 = 5 * 60 * 1000;
 /// What he is told when what he pasted was longer than goes.
 const CUT: &str = "That was long, so only its first 4,000 characters go.";
 /// The most of its first line shown on the chip, in characters.
@@ -25,6 +27,10 @@ pub(super) struct Pasted {
     /// clipboard changes.
     #[serde(default)]
     handled: Option<i64>,
+    /// The clipboard's change count he was last seen to have, and when it was first seen, in ms: what was
+    /// copied a while ago is not offered.
+    #[serde(default)]
+    seen: Option<(i64, u64)>,
 }
 impl airband_core::schema::Versioned for Pasted {
     const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.paste", oldest: 1, newest: 1 };
@@ -39,6 +45,9 @@ impl crate::kept::Rejoin for Pasted {
         }
         if since.handled.is_some() {
             self.handled = since.handled;
+        }
+        if since.seen.is_some() {
+            self.seen = since.seen;
         }
     }
 }
@@ -62,9 +71,18 @@ impl KeptPaste {
     pub(super) fn text(&self) -> Option<&str> {
         self.now.text.as_deref()
     }
-    /// The way to paste is offered: the clipboard holds text he has not pasted or put aside.
-    fn offered(&self) -> bool {
-        self.clipboard.is_some_and(|c| self.now.handled != Some(c))
+    /// The way to paste is offered: the clipboard holds text he has not pasted or put aside, copied within
+    /// [`FRESH`]. His computers share their clipboard with the phone, so it changes with every copy there; what
+    /// it holds cannot be read without iOS asking him, so how recent it is stands for whether he means it.
+    fn offered(&self, now_ms: u64) -> bool {
+        self.clipboard.is_some_and(|c| self.now.handled != Some(c) && self.now.seen.is_some_and(|(seen, at)| seen == c && now_ms.saturating_sub(at) < FRESH_MS))
+    }
+    /// The clipboard is at `change`: when that is new, when it was first seen is kept.
+    fn saw(&mut self, change: i64, now_ms: u64) -> Option<crate::kept::Save> {
+        if self.now.seen.is_some_and(|(seen, _)| seen == change) {
+            return None;
+        }
+        self.change(|p| p.seen = Some((change, now_ms)))
     }
     fn change(&mut self, to: impl FnOnce(&mut Pasted)) -> Option<crate::kept::Save> {
         self.file.again(&mut self.now);
@@ -143,7 +161,7 @@ impl State {
     }
     /// The way to paste is offered.
     pub(super) fn paste_offered(&self) -> bool {
-        self.paste.offered()
+        self.paste.offered(now_ms())
     }
 }
 
@@ -152,13 +170,16 @@ impl Desk {
     /// What the clipboard holds now, as the host can tell without reading it: its change count, and whether it
     /// holds text or a link. Told as the app comes forward and whenever the clipboard changes.
     pub fn clipboard(&self, change: i64, has_text: bool) {
-        let changed = {
+        let (changed, save) = {
             let mut state = self.shared.state.lock().unwrap();
             let now = has_text.then_some(change);
             let was = std::mem::replace(&mut state.paste.clipboard, now);
-            was != now
+            let save = if has_text { state.paste.saw(change, now_ms()) } else { None };
+            (was != now, save)
         };
-        if changed {
+        if save.is_some() {
+            self.paste_saved(save);
+        } else if changed {
             self.shared.host.changed();
         }
     }
@@ -222,20 +243,39 @@ mod tests {
     #[test]
     fn the_way_to_paste_is_offered_until_he_pastes_or_puts_that_clipboard_aside() {
         let mut kept = KeptPaste::default();
-        assert!(!kept.offered(), "offered with nothing on the clipboard");
+        let at = 1_000_000;
+        assert!(!kept.offered(at), "offered with nothing on the clipboard");
         kept.clipboard = Some(7);
-        assert!(kept.offered());
+        kept.saw(7, at);
+        assert!(kept.offered(at));
         kept.paste("https://example.com", 7);
-        assert!(!kept.offered(), "offered again after he pasted it");
+        assert!(!kept.offered(at), "offered again after he pasted it");
         assert_eq!(kept.text(), Some("https://example.com"));
         // copied something new: offered again
         kept.clipboard = Some(8);
-        assert!(kept.offered());
+        kept.saw(8, at);
+        assert!(kept.offered(at));
         kept.put_aside(8);
-        assert!(!kept.offered());
+        assert!(!kept.offered(at));
         assert_eq!(kept.text(), Some("https://example.com"), "putting the clipboard aside took off what he pasted");
         kept.clear();
         assert_eq!(kept.text(), None);
+    }
+
+    #[test]
+    fn what_was_copied_a_while_ago_is_not_offered_and_being_seen_again_does_not_make_it_new() {
+        let mut kept = KeptPaste::default();
+        let at = 1_000_000;
+        kept.clipboard = Some(3);
+        kept.saw(3, at);
+        assert!(kept.offered(at + FRESH_MS - 1));
+        // told again as the app comes forward: still the same copy, from when it was first seen
+        assert!(kept.saw(3, at + FRESH_MS).is_none());
+        assert!(!kept.offered(at + FRESH_MS), "offered something copied over five minutes ago");
+        // a new copy is offered
+        kept.clipboard = Some(4);
+        kept.saw(4, at + FRESH_MS);
+        assert!(kept.offered(at + FRESH_MS + 1));
     }
 
     #[test]
