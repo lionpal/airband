@@ -330,7 +330,9 @@ with Suite("phone") as s:
     print(f"The phone's core in a simulator of its own (iOS {runtime['version']}), against this run's tower and relay", flush=True)
     results = os.path.join(s.work, "tests.xcresult")
     r = subprocess.run(["xcodebuild", "test", "-project", os.path.join(ROOT, "apps", "apple", "Airband.xcodeproj"), "-scheme", "AirbandEndToEnd", "-destination", f"id={sim}",
-                        "-derivedDataPath", DERIVED, "-resultBundlePath", results, "-collect-test-diagnostics", "never", f"AIRBAND_RUST_TARGET={wire.APPLE_STAND_INS}"],
+                        "-derivedDataPath", DERIVED, "-resultBundlePath", results, "-collect-test-diagnostics", "never", f"AIRBAND_RUST_TARGET={wire.APPLE_STAND_INS}"]
+                       # AIRBAND_E2E_ONLY: run just these tests (Class/test, comma-separated), say one a full run could not finish
+                       + [f"-only-testing:AirbandEndToEnd/{t.strip()}" for t in os.environ.get("AIRBAND_E2E_ONLY", "").split(",") if t.strip()],
                        env=test_env, stdout=open(s.log("xcodebuild"), "w"), stderr=subprocess.STDOUT)
     # what XCTest came to, each test by name, as the result bundle has it
     read = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", results], capture_output=True, text=True)

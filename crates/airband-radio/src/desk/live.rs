@@ -107,9 +107,12 @@ impl Live {
     }
 
     /// The lines as the panel shows them, oldest first, each in its team's colour now.
-    pub(crate) fn shown(&self, state: &State) -> Vec<LiveItem> {
+    /// The lines for where he is looking: every agent's on everyone's chat, a team's in its room, one agent's
+    /// in its chat. A filter over at most [`LIVE_MOST`] kept lines, so changing where he looks costs nothing.
+    pub(crate) fn shown(&self, state: &State, room: Option<&str>, agent: Option<&str>) -> Vec<LiveItem> {
         self.lines
             .iter()
+            .filter(|(_, l)| agent.is_none_or(|a| l.agent == a) && room.is_none_or(|r| l.room == r))
             .map(|(n, l)| LiveItem { id: n.to_string(), agent: l.agent.clone(), callsign: l.callsign.clone(), badge: l.badge.clone(), colour: state.colour(&l.room), kind: l.kind, text: l.text.clone(), at: l.at })
             .collect()
     }

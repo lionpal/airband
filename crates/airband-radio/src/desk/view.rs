@@ -283,7 +283,7 @@ impl Desk {
             whole,
             videos: state.videos.clone(),
             working,
-            live: state.live.as_ref().map(|l| l.shown(&state)).unwrap_or_default(),
+            live: state.live.as_ref().map(|l| l.shown(&state, room.as_deref(), agent.as_deref())).unwrap_or_default(),
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
             tools: used,
             cannot_reach: cannot_reach(&state),
