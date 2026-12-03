@@ -261,10 +261,10 @@ class AirbandSite extends Stack {
     const names = [ZONE_NAME, `www.${ZONE_NAME}`];
     const cert = new acm.Certificate(this, 'Cert', { domainName: names[0], subjectAlternativeNames: [names[1]], validation: acm.CertificateValidation.fromDns(zone) });
     const bucket = new s3.Bucket(this, 'Pages', { blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL, enforceSSL: true });
-    // What the page may do, said to the browser: run its own script and styles, load its one font, talk to the
+    // What the page may do, said to the browser: run its own script and styles, load its one font and its own pictures, read its own files (install.json) and talk to the
     // relay's sign-up address and nothing else, and never be shown inside another site's frame.
     const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-      + "connect-src https://relay.airband.dev; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+      + "connect-src 'self' https://relay.airband.dev; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     const headers = new cloudfront.ResponseHeadersPolicy(this, 'Headers', {
       securityHeadersBehavior: {
         contentSecurityPolicy: { contentSecurityPolicy: csp, override: true },
