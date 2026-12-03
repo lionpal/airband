@@ -24,15 +24,37 @@ pub(crate) type ByHost<'a> = &'a dyn Fn(&str, &str, ChoiceJob, Vec<u8>) -> Optio
 pub(crate) trait Loaded: Send {
     /// Say `text` in `voice`, handing the sound to `sink` as it is made, until it is over or `stop` says to
     /// leave off.
-    fn speak(&mut self, host: ByHost, voice: &str, text: &str, sink: &mut dyn FnMut(&[u8]), stop: &dyn Fn() -> bool) -> Result<(), String>;
+    fn speak(&mut self, host: ByHost, voice: &str, text: &str, sink: &mut dyn FnMut(&[u8]), stop: &dyn Fn() -> bool) -> Result<(), Trouble>;
     /// The words in a recording: 16-bit little-endian mono PCM at 16 kHz.
-    fn hear(&mut self, host: ByHost, pcm: Vec<u8>) -> Result<String, String>;
+    fn hear(&mut self, host: ByHost, pcm: Vec<u8>) -> Result<String, Trouble>;
 }
 
 /// A program in this build that runs models.
 pub(crate) trait Engine: Sync {
     /// Load the model whose files are in `folder`, as its row describes it.
-    fn load(&self, folder: &Path, m: &Model) -> Result<Box<dyn Loaded>, String>;
+    fn load(&self, folder: &Path, m: &Model) -> Result<Box<dyn Loaded>, Trouble>;
+}
+
+/// Why an engine could not load or run a model.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Trouble {
+    /// Something airband itself knows, in words for him (no capital, no full stop): a row it cannot read, a host
+    /// that gave back nothing.
+    Said(String),
+    /// What the engine's own program said: for the log, never for him.
+    #[cfg_attr(not(feature = "phonon"), allow(dead_code, reason = "made only by an engine in this build"))]
+    Engine(String),
+}
+
+impl Trouble {
+    pub(crate) fn said(why: &str) -> Trouble {
+        Trouble::Said(why.into())
+    }
+    /// What an engine's program said went wrong.
+    #[cfg_attr(not(feature = "phonon"), allow(dead_code, reason = "made only by an engine in this build"))]
+    pub(crate) fn engine(e: impl std::fmt::Display) -> Trouble {
+        Trouble::Engine(e.to_string())
+    }
 }
 
 /// The engines in this build, by the name a row gives.
@@ -98,6 +120,9 @@ pub(crate) fn cannot_run(m: &Model, device: &HostDevice) -> Option<CannotRun> {
     }
 }
 
+/// What he is told when a host's engine gave back nothing.
+const NOTHING: &str = "it gave back nothing";
+
 /// A model run by an engine the host has: nothing is loaded here, the host keeps it.
 struct Hosted {
     engine: String,
@@ -105,14 +130,14 @@ struct Hosted {
 }
 
 impl Loaded for Hosted {
-    fn speak(&mut self, host: ByHost, voice: &str, text: &str, sink: &mut dyn FnMut(&[u8]), _: &dyn Fn() -> bool) -> Result<(), String> {
-        let pcm = host(&self.engine, &self.folder, ChoiceJob::Voice, serde_json::to_vec(&HostVoice { text, voice }).expect("words write as JSON")).ok_or("it gave back nothing")?;
+    fn speak(&mut self, host: ByHost, voice: &str, text: &str, sink: &mut dyn FnMut(&[u8]), _: &dyn Fn() -> bool) -> Result<(), Trouble> {
+        let pcm = host(&self.engine, &self.folder, ChoiceJob::Voice, serde_json::to_vec(&HostVoice { text, voice }).expect("words write as JSON")).ok_or(Trouble::said(NOTHING))?;
         sink(&pcm);
         Ok(())
     }
-    fn hear(&mut self, host: ByHost, pcm: Vec<u8>) -> Result<String, String> {
-        let said = host(&self.engine, &self.folder, ChoiceJob::Ears, pcm).ok_or("it gave back nothing")?;
-        String::from_utf8(said).map_err(|_| "what it heard was not words".into())
+    fn hear(&mut self, host: ByHost, pcm: Vec<u8>) -> Result<String, Trouble> {
+        let said = host(&self.engine, &self.folder, ChoiceJob::Ears, pcm).ok_or(Trouble::said(NOTHING))?;
+        String::from_utf8(said).map_err(|_| Trouble::said("what it heard was not words"))
     }
 }
 
@@ -164,25 +189,33 @@ impl Held {
         Ok(f(loaded.as_mut().unwrap().as_mut()))
     }
     /// Run the model at its job, loading it first: what the engine made, or what went wrong.
-    pub(crate) fn run<T>(&self, f: impl FnOnce(&mut dyn Loaded) -> Result<T, String>) -> Result<T, Fault> {
+    pub(crate) fn run<T>(&self, f: impl FnOnce(&mut dyn Loaded) -> Result<T, Trouble>) -> Result<T, Fault> {
         self.with(f).and_then(|ran| ran.map_err(Fault::Run))
     }
 }
 
-/// What went wrong with a model on this device, in the engine's own words (no capital, no full stop). It is
-/// put in a sentence once, where the job is done ([`Fault::told`]), never wrapped again.
+/// What went wrong with a model on this device. It is put in a sentence once, where the job is done
+/// ([`Fault::told`]), never wrapped again.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Fault {
-    Load(String),
-    Run(String),
+    Load(Trouble),
+    Run(Trouble),
 }
 
 impl Fault {
-    /// In a sentence for him, naming the model.
+    /// In a sentence for him, naming the model. What the engine's program said goes to the log, not to him.
     pub(crate) fn told(&self, name: &str) -> String {
-        match self {
-            Fault::Load(why) => format!("{name} could not be loaded on this phone: {why}."),
-            Fault::Run(why) => format!("{name} did not run on this phone: {why}."),
+        let (Fault::Load(trouble) | Fault::Run(trouble)) = self;
+        let failed = match self {
+            Fault::Load(_) => format!("{name} could not be loaded on this phone"),
+            Fault::Run(_) => format!("{name} did not run on this phone"),
+        };
+        match trouble {
+            Trouble::Said(why) => format!("{failed}: {why}."),
+            Trouble::Engine(words) => {
+                crate::log::line(format_args!("{failed}: {words}"));
+                format!("{failed}.")
+            }
         }
     }
 }
@@ -243,8 +276,10 @@ mod tests {
         // words with a line in them reach the host whole, beside the voice
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&asked[1].3).unwrap(), serde_json::json!({ "text": "Hello.", "voice": "Zoey" }));
         // a host that cannot says so, and nothing is made up in its place
-        assert_eq!(held.run(|m| m.hear(&|_, _, _, _| None, vec![0, 0])), Err(Fault::Run("it gave back nothing".into())));
+        assert_eq!(held.run(|m| m.hear(&|_, _, _, _| None, vec![0, 0])), Err(Fault::Run(Trouble::said(NOTHING))));
         // said once, naming the model
-        assert_eq!(Fault::Run("it gave back nothing".into()).told("Tiny"), "Tiny did not run on this phone: it gave back nothing.");
+        assert_eq!(Fault::Run(Trouble::said(NOTHING)).told("Tiny"), "Tiny did not run on this phone: it gave back nothing.");
+        // what an engine's program said is for the log alone
+        assert_eq!(Fault::Load(Trouble::engine("safetensors: header too large at /var/mobile/x")).told("Tiny"), "Tiny could not be loaded on this phone.");
     }
 }
