@@ -77,9 +77,9 @@ final class ListeningEndToEndTests: XCTestCase {
             host.again()
             phone.desk.talk(re: nil, room: nil, agent: agent)
             let got = try phone.sent(after: before, tower: tower, seconds: 60, "\(service.title): the agent is given what he said")
-            // the stand-in says the very words of the recording
-            XCTAssertEqual(got.line, speech.words, service.title)
             let seen = try XCTUnwrap(tower.listening()[service.provider], "\(service.title) was never reached")
+            // what the agent was given is the very words the service gave as final
+            XCTAssertEqual(got.line, seen.said, service.title)
             XCTAssertEqual(seen.wrong, [], service.title)
             XCTAssertTrue(seen.final, service.title)
             XCTAssertEqual(seen.seconds - (was?.seconds ?? 0), Double(speech.pcm.count) / 32000, accuracy: 0.5, "\(service.title) was not given all of what he said")

@@ -188,11 +188,12 @@ struct Tower {
     }
 
     /// What each listening service's stand-in was given, by provider: seconds of sound, how many unfinished
-    /// answers it gave, whether it gave its final words, and anything wrong with what it was sent.
+    /// answers it gave, whether it gave its final words and what they were, and anything wrong with what it was sent.
     struct Listened: Decodable {
         let seconds: Double
         let partials: Int
         let final: Bool
+        let said: String?
         let wrong: [String]
     }
     func listening() throws -> [String: Listened] {

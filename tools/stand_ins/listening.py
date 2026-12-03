@@ -64,7 +64,7 @@ class Listening:
         self.words = words.split()
         self.lock = threading.Lock()
         # by service: seconds of sound it was given, how many partial answers it gave, whether it gave its final
-        # words, and anything wrong with what it was sent
+        # words and what they were (`said`), and anything wrong with what it was sent
         self.seen = {}
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         self.port = server.server_address[1]
@@ -150,7 +150,7 @@ class Listening:
                         rate = struct.unpack("<I", body[riff + 24 : riff + 28])[0]
                         if rate != 16000:
                             outer.note(service, wrong=f"rate {rate}")
-                        outer.note(service, seconds=(len(body) - riff - 44) / 32000, final=True)
+                        outer.note(service, seconds=(len(body) - riff - 44) / 32000, final=True, said=" ".join(outer.words))
                     return self.answer(200, {"text": " ".join(outer.words)})
                 self.answer(404, {"error": f"no stand-in for {path}"})
 
@@ -183,9 +183,10 @@ class Listening:
             head_len = struct.unpack(">H", data[:2])[0]
             audio = data[2 + head_len :]
             if not audio:
-                say("speech.phrase", {"RecognitionStatus": "Success", "DisplayText": " ".join(self.words) + ".", "Offset": 0, "Duration": 1})
+                said = " ".join(self.words) + "."
+                say("speech.phrase", {"RecognitionStatus": "Success", "DisplayText": said, "Offset": 0, "Duration": 1})
                 say("turn.end", {})
-                self.note(service, final=True)
+                self.note(service, final=True, said=said)
                 continue
             if audio[:4] == b"RIFF":
                 if struct.unpack("<I", audio[24:28])[0] != 16000:
@@ -210,7 +211,7 @@ class Listening:
             pcm = base64.b64decode(v.get("audio_base_64", ""))
             if v.get("commit"):
                 self.send(conn, json.dumps({"message_type": "committed_transcript", "text": " ".join(self.words)}))
-                self.note(service, final=True)
+                self.note(service, final=True, said=" ".join(self.words))
                 continue
             heard += len(pcm) / 32000
             self.note(service, seconds=len(pcm) / 32000)
@@ -232,7 +233,7 @@ class Listening:
             if real.get("audioStreamEnd"):
                 self.send(conn, json.dumps({"serverContent": {"inputTranscription": {"text": " ".join(self.words)}}}))
                 self.send(conn, json.dumps({"serverContent": {"turnComplete": True}}))
-                self.note(service, final=True)
+                self.note(service, final=True, said=" ".join(self.words))
                 continue
             audio = real.get("audio", {})
             if audio.get("mimeType") != "audio/pcm;rate=16000":
@@ -254,7 +255,7 @@ class Listening:
             if v.get("type") == "input_audio_buffer.commit":
                 self.send(conn, json.dumps({"type": "input_audio_buffer.committed", "item_id": "i1"}))
                 self.send(conn, json.dumps({"type": "conversation.item.input_audio_transcription.completed", "item_id": "i1", "content_index": 0, "transcript": " ".join(self.words)}))
-                self.note(service, final=True)
+                self.note(service, final=True, said=" ".join(self.words))
                 continue
             if v.get("type") != "input_audio_buffer.append":
                 self.note(service, wrong=f"a message of type {v.get('type')}")
