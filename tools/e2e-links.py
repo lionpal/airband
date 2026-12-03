@@ -5,105 +5,101 @@
                                                          a few seconds, no model, no network
 
 A real tower in a throwaway home. A Claude Code session is played to it through `airband hook claude-code`,
-with hook payloads and transcript lines in the shapes Claude Code really writes (taken from real sessions; see
-the adapter's tests for the captured ones). Checked: a pull request the session opened and a page it published
-are cards, from Claude Code's own records and nothing else; an address no tool said anything about is a plain
-link by its site, however it reads; each is reported once; and it is all kept when the tower starts again.
+with hook payloads and transcript lines taken from the adapter's own fixtures (captured from real sessions;
+harness.ClaudeCodeShapes), changed only in what each check is about. Checked: a pull request the session opened
+and a page it published are cards, from Claude Code's own records and nothing else; an address no tool said
+anything about is a plain link by its site, however it reads; each is reported once; and it is all kept when the
+tower starts again.
 """
-import json, os, shutil, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import json, os, subprocess
 import wire
+from harness import ClaudeCodeShapes, Suite, until
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "airband")
-wire.require_stand_ins(BIN)
-PORT = wire.free_port()
-work = tempfile.mkdtemp(prefix="airband-links-")
-home, shop, tools = os.path.join(work, "home"), os.path.join(work, "code", "shop"), os.path.join(work, "bin")
-for d in (os.path.join(home, ".airband"), shop, tools):
-    os.makedirs(d)
-OWN, RADIO = "links-own-token", "links-radio-token"
-json.dump({"port": PORT, "token": OWN, "radio_token": RADIO, "relay": None, "name": "Charles", "station": "links"}, open(os.path.join(home, ".airband", "config.json"), "w"))
-env = dict(os.environ, HOME=home)
-env.pop("AIRBAND_INTERNAL", None)
-results = []
-def check(name, ok, detail=""):
-    results.append(ok)
-    print(("  ok    " if ok else "  FAIL  ") + name + (f"   [{detail}]" if detail and not ok else ""), flush=True)
-def http(method, path, body=None):
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"authorization": f"Bearer {RADIO}", "content-type": "application/json", wire.SCHEMA_HEADER: wire.SCHEMA, "x-airband-radio": "links", "x-airband-presence": json.dumps({"on_call": False, "showing_chat": True})})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read() or b"null")
-    except (urllib.error.HTTPError, urllib.error.URLError):
-        return None
-def report(agent, *words):
-    return subprocess.run([BIN, "report", "--id", agent, "--harness", "claude-code", "--cwd", shop, *words], env=env, capture_output=True, text=True)
-def hook(notification):
-    return subprocess.run([BIN, "hook", "claude-code"], input=json.dumps(notification), env=dict(env, AIRBAND_INCLUDE_HEADLESS="1"), capture_output=True, text=True)
-def links_of(has):
-    f = http("GET", "/v1/radio/feed?since=0") or {"messages": []}
-    hits = [m for m in f["messages"] if has in m.get("text", "")]
-    return {l["address"]: l for l in hits[-1].get("links", [])} if hits else {}
-def until(what, seconds=100):
-    for _ in range(seconds * 2):
-        got = what()
-        if got: return got
-        time.sleep(0.5)
-    return None
-tower = subprocess.Popen([BIN, "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-try:
-    check("the tower started", until(lambda: http("GET", "/v1/radio/feed?since=0") is not None, 20) is not None)
+wire.require_stand_ins()
+PULL_REQUEST, ARTIFACT = "pull-request", "claude-artifact"  # the catalogue's link rows (catalog/links), by id
+
+with Suite("links") as s:
+    shop = s.folder("code", "shop")
+    tower = s.tower()
+    tower.env.pop("AIRBAND_INTERNAL", None)  # as on his computer: the hooks are an outside tool's
+    tower.start()
+    shapes = ClaudeCodeShapes()
+
+    def report(agent, *words):
+        r = subprocess.run([wire.BIN, "report", "--id", agent, "--harness", "claude-code", "--cwd", shop, *words], env=tower.env, capture_output=True, text=True)
+        s.must(f"`airband report {words[0]}` is taken", r.returncode == 0, r.stderr[-200:])
+
+    def hook(payload):
+        r = subprocess.run([wire.BIN, "hook", "claude-code"], input=json.dumps(payload), env=dict(tower.env, AIRBAND_INCLUDE_HEADLESS="1"), capture_output=True, text=True)
+        s.must(f"the {payload['hook_event_name']} hook is taken", r.returncode == 0, r.stderr[-200:])
+
+    def newer(before):
+        """The first message in the chat that is not one of `before` (ids), or None: what was said next. The
+        chat shows an address as words of its own, so a message is found by its id, never by its text."""
+        return next((m for m in tower.messages() if m["id"] not in before), None)
+
+    def links_of(message):
+        m = message()
+        return {l["address"]: l for l in m.get("links", [])} if m else {}
 
     pull, page, plain, unsaid = "https://github.com/acme/shop/pull/12", "https://claude.ai/artifact/linkscheck123", "https://docs.example.com/retries?x=1", "https://github.com/acme/shop/pull/99"
-    transcript = os.path.join(work, "transcript.jsonl")
-    base = {"session_id": "0a25b62f-4e7b-428f-a854-073b3dd9fe98", "cwd": shop, "transcript_path": transcript, "permission_mode": "default"}
+    transcript = os.path.join(s.work, "transcript.jsonl")
+    base = {"session_id": "0a25b62f-4e7b-428f-a854-073b3dd9fe98", "cwd": shop, "transcript_path": transcript}
+
     def wrote(entry):
-        open(transcript, "a").write(json.dumps(entry) + "\n")
+        with open(transcript, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+
     def stop(words):
-        hook({**base, "hook_event_name": "Stop", "stop_hook_active": False, "last_assistant_message": words})
+        """The session ends its turn saying `words`: how to find that message in the chat."""
+        before = {m["id"] for m in tower.messages()}
+        hook(shapes.hook("Stop", **base, last_assistant_message=words))
+        s.must("what it said is in the chat", until(lambda: newer(before), 20))
+        found = newer(before)["id"]
+        return lambda: next((m for m in tower.messages() if m["id"] == found), None)
 
-    print("A Claude Code session opens a pull request and publishes a page")
-    wrote({"type": "pr-link", "prNumber": 3, "prUrl": "https://github.com/acme/shop/pull/3", "prRepository": "acme/shop"})  # from before anyone was watching
-    hook({**base, "hook_event_name": "SessionStart", "source": "startup"})
-    hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "fix the duplicate charges"})
-    # as Claude Code writes them: the pull request into its transcript (twice, as it does), the page as its tool's answer
-    for _ in range(2):
-        wrote({"type": "pr-link", "prNumber": 12, "prUrl": pull, "prRepository": "acme/shop", "sessionId": base["session_id"], "timestamp": "2026-11-22T00:09:45.224Z"})
-    hook({**base, "hook_event_name": "PostToolUse", "tool_name": "Artifact", "tool_input": {"file_path": os.path.join(shop, "plan.html"), "icon": "test"},
-          "tool_response": {"url": page, "path": os.path.join(shop, "plan.html"), "artifact_id": "1687a527-01d7-4833-9328-96aa99574dec", "title": "Refund plan", "updated": False, "owned": True, "audience": "owner", "seq": 1}})
-    stop(f"The fix is up for review. Background: {plain}. See also {unsaid}. The plan is published.")
-    cards = until(lambda: (lambda l: l if len(l) == 4 else None)(links_of("The fix is up")), 20) or links_of("The fix is up")
-    check("the pull request it opened is a card, though it did not write the address out", (cards.get(pull, {}).get("name"), cards.get(pull, {}).get("title")) == ("Pull request", "acme/shop #12"), str(cards))
-    check("the page it published is a card with the title its tool gave", (cards.get(page, {}).get("name"), cards.get(page, {}).get("title")) == ("Artifact", "Refund plan"), str(cards.get(page)))
-    check("an address no tool said anything about is a plain link by its site", (cards.get(plain, {}).get("kind"), cards.get(plain, {}).get("host"), cards.get(plain, {}).get("title")) == (None, "docs.example.com", None), str(cards.get(plain)))
-    check("so is one that reads like a pull request", (cards.get(unsaid, {}).get("kind"), cards.get(unsaid, {}).get("name"), cards.get(unsaid, {}).get("host")) == (None, None, "github.com"), str(cards.get(unsaid)))
-    check("a pull request from before the tower was watching is not shown", "https://github.com/acme/shop/pull/3" not in cards)
+    with s.section("A Claude Code session opens a pull request and publishes a page"):
+        before = shapes.record("pr-link", prNumber=3, prUrl="https://github.com/acme/shop/pull/3", prRepository="acme/shop")
+        before.pop("sessionId", None)
+        wrote(before)  # from before anyone was watching
+        hook(shapes.hook("SessionStart", **base, source="startup"))
+        hook(shapes.hook("UserPromptSubmit", **base, prompt="fix the duplicate charges"))
+        # as Claude Code writes them: the pull request into its transcript (twice, as it does), the page as its tool's answer
+        for _ in range(2):
+            wrote(shapes.record("pr-link", prNumber=12, prUrl=pull, prRepository="acme/shop", sessionId=base["session_id"]))
+        artifact = shapes.hook("PostToolUse", "Artifact", **base)
+        artifact["tool_input"] = {**artifact["tool_input"], "file_path": os.path.join(shop, "plan.html")}
+        artifact["tool_response"] = {**artifact["tool_response"], "url": page, "path": os.path.join(shop, "plan.html"), "title": "Refund plan"}
+        hook(artifact)
+        up = stop(f"The fix is up for review. Background: {plain}. See also {unsaid}. The plan is published.")
+        cards = until(lambda: (lambda l: l if len(l) == 4 else None)(links_of(up)), 20) or links_of(up)
+        card = lambda address: cards.get(address, {})
+        s.check("the pull request it opened is a card, though it did not write the address out", (card(pull).get("kind"), card(pull).get("title")) == (PULL_REQUEST, "acme/shop #12"), cards)
+        s.check("the page it published is a card with the title its tool gave", (card(page).get("kind"), card(page).get("title")) == (ARTIFACT, "Refund plan"), card(page))
+        s.check("an address no tool said anything about is a plain link by its site", (card(plain).get("kind"), card(plain).get("host"), card(plain).get("title")) == (None, "docs.example.com", None), card(plain))
+        s.check("so is one that reads like a pull request", (card(unsaid).get("kind"), card(unsaid).get("host")) == (None, "github.com"), card(unsaid))
+        s.check("a pull request from before the tower was watching is not shown", "https://github.com/acme/shop/pull/3" not in cards)
 
-    print("Each is reported once")
-    hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "thanks"})
-    stop("Glad to help with that.")
-    until(lambda: any("Glad to help" in m.get("text", "") for m in (http("GET", "/v1/radio/feed?since=0") or {"messages": []})["messages"]), 20)
-    check("the next thing it says has no cards", links_of("Glad to help") == {}, str(links_of("Glad to help")))
-    hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "where is it"})
-    stop(f"Again, it is at {pull} for you.")
-    again = until(lambda: links_of("Again, it is at"), 10) or {}
-    check("when it writes the address out later, that is the same card", again.get(pull, {}).get("title") == "acme/shop #12", str(again))
+    with s.section("Each is reported once"):
+        hook(shapes.hook("UserPromptSubmit", **base, prompt="thanks"))
+        glad = stop("Glad to help with that.")
+        s.check("the next thing it says has no cards", links_of(glad) == {}, links_of(glad))
+        hook(shapes.hook("UserPromptSubmit", **base, prompt="where is it"))
+        again = stop(f"Again, it is at {pull} for you.")
+        cards = until(lambda: links_of(again), 10) or {}
+        s.check("when it writes the address out later, that is the same card", (cards.get(pull, {}).get("kind"), cards.get(pull, {}).get("title")) == (PULL_REQUEST, "acme/shop #12"), cards)
 
-    print("Any tool can say what it made")
-    report("b1", "made", "https://preview.example.com/build/7", "Checkout preview")
-    report("b1", "said", "The preview is ready.")
-    said = until(lambda: links_of("The preview is ready"), 10) or {}
-    check("a thing reported with `airband report made` is shown by the title given", (said.get("https://preview.example.com/build/7", {}).get("title"), said.get("https://preview.example.com/build/7", {}).get("kind")) == ("Checkout preview", None), str(said))
+    with s.section("Any tool can say what it made"):
+        report("b1", "made", "https://preview.example.com/build/7", "Checkout preview")
+        before = {m["id"] for m in tower.messages()}
+        report("b1", "said", "The preview is ready.")
+        s.must("what it said is in the chat", until(lambda: newer(before), 10))
+        preview_said = newer(before)["id"]
+        cards = until(lambda: links_of(lambda: next((m for m in tower.messages() if m["id"] == preview_said), None)), 10) or {}
+        preview = cards.get("https://preview.example.com/build/7", {})
+        s.check("a thing reported with `airband report made` is shown by the title given", (preview.get("title"), preview.get("kind")) == ("Checkout preview", None), cards)
 
-    print("It is kept when the tower starts again")
-    tower.terminate(); tower.wait(timeout=20)
-    tower = subprocess.Popen([BIN, "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    kept = until(lambda: links_of("The fix is up"), 20) or {}
-    check("the cards are as they were", (kept.get(page, {}).get("title"), kept.get(pull, {}).get("name")) == ("Refund plan", "Pull request"), str(kept))
-finally:
-    tower.terminate()
-    if "--keep" not in sys.argv:
-        shutil.rmtree(work, ignore_errors=True)
-print(f"\n{sum(results)} of {len(results)} passed")
-sys.exit(0 if all(results) else 1)
+    with s.section("It is kept when the tower starts again"):
+        tower.restart()
+        kept = until(lambda: links_of(up), 20) or {}
+        s.check("the cards are as they were", (kept.get(page, {}).get("title"), kept.get(pull, {}).get("kind")) == ("Refund plan", PULL_REQUEST), kept)
