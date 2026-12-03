@@ -132,3 +132,22 @@ fn where_the_computer_can_be_reached_straight_is_known_from_launch() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(known, home);
 }
+
+#[test]
+fn opening_asks_for_the_chat_alone_and_says_where_the_phone_stands_in_that_request() {
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::Feed>(&Feed { station: "studio".into(), rev: 1, ..Feed::default() });
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let t = tower.clone();
+    let desk = Desk::through("", host, move |_| t.clone());
+    desk.set_links(vec![LINK.into()]);
+    until(&desk, |v| v.online);
+    // a few rounds of following, with the chat in front of him the whole time
+    thread::sleep(Duration::from_millis(100));
+    let showing = desk.shared.state.lock().unwrap().computers[0].radio.link.presence().showing_chat;
+    desk.stop();
+    // A request of its own to say so, beside the first request for the chat, would be the one to try the
+    // computer's own addresses on opening, and the chat would come the long way round.
+    assert_eq!(tower.asked_on::<at::Presence>(), 0, "{:?}", tower.asked.lock().unwrap());
+    assert!(showing, "every request says the chat is in front of him");
+}
