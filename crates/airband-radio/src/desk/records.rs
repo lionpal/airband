@@ -224,6 +224,9 @@ pub struct DeskView {
     /// Who is at work now in what he is looking at, each with its team's colour: shown at the foot of the chat,
     /// where a chat shows who is typing.
     pub working: Vec<DeskWorker>,
+    /// What every agent said and did lately, oldest first, as it came in: the panel he slides up from the line
+    /// of who is at work. Only while it is open ([`Desk::show_live`]); empty otherwise.
+    pub live: Vec<LiveItem>,
     /// What a new agent starts on when he is not asked.
     pub new_agent: NewAgentDefaults,
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.

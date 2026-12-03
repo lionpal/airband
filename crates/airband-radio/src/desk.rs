@@ -21,6 +21,8 @@ mod follow;
 mod ids;
 mod intents;
 mod kept_shared;
+mod live;
+pub use live::{LiveItem, LiveKind};
 mod looking;
 pub use kept_shared::DeskTile;
 mod mention;
@@ -312,6 +314,8 @@ pub(crate) struct State {
     whole: HashMap<String, DeskWhole>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
     fetched: agent_menu::Fetched,
+    /// The live panel's lines, while it is open ([`Desk::show_live`]). Nothing while it is shut.
+    live: Option<live::Live>,
 }
 /// What he is looking at: everyone, one team, or one agent; and a team he has just made, which stays open
 /// while it waits for its first agent.
