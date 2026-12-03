@@ -8,10 +8,10 @@ fn another_tower() -> Response {
 }
 
 pub(super) async fn open(State(relay): State<Arc<Relay>>, Path(channel): Path<String>, headers: HeaderMap) -> Response {
-    let (true, false, Some(radio)) = (valid_channel(&channel), bearer(&headers).is_empty(), radio_hash_given(&headers)) else {
+    let (true, Some(pull), Some(radio)) = (valid_channel(&channel), bearer(&headers), radio_hash_given(&headers)) else {
         return say(StatusCode::BAD_REQUEST, "a channel is 32 hex characters and needs a pull token and its radio's token hash");
     };
-    let hash = token_hash(bearer(&headers));
+    let hash = token_hash(pull);
     // opening again is how a tower checks it is still known after a relay restart, and what it does when it
     // starts over or lost its connection. Another tower's pull held open is not kicked by it (Channel::contend),
     // and what it says it is still answering for stays in its hands (Channel::reopened)

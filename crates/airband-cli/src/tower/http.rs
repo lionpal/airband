@@ -119,14 +119,14 @@ fn serve<E: Endpoint, H: Handler<T, Arc<App>>, T: 'static>(router: Router<Arc<Ap
     router.route(E::PATH, method)
 }
 
-use airband_core::token::same;
+use airband_core::token::shows;
 
 /// Two tokens. The tower's own opens everything. A radio's opens `/v1/radio/` only: it must not be able to
 /// report as an agent, because an agent can name a command for the tower to run.
 async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
-    let given = airband_core::token::bearer(req.headers().get("authorization").and_then(|v| v.to_str().ok())).as_bytes();
-    let own = same(given, app.cfg().token.as_bytes());
-    let radio = same(given, app.cfg().radio_token.as_bytes()) && req.uri().path().starts_with(airband_core::radio::PATH);
+    let given = req.headers().get("authorization").and_then(|v| v.to_str().ok());
+    let own = shows(given, &app.cfg().token);
+    let radio = shows(given, &app.cfg().radio_token) && req.uri().path().starts_with(airband_core::radio::PATH);
     if !(own || radio) {
         // a token that opens nothing: 401, so the radio knows its pairing is wrong, not that this one route is shut
         return No(Refusal::NotPaired).into_response();
@@ -240,8 +240,11 @@ pub(super) mod tests {
 
     /// A tower with nothing in it whose processes and ways to agents are these stand-ins.
     pub(in crate::tower) fn app_on(name: &str, mut settings: serde_json::Value, procs: Arc<dyn edges::procs::Procs + Send>, deliverer: Option<Arc<dyn edges::deliver::Deliverer + Send>>) -> Arc<App> {
-        settings["token"] = "own".into();
-        settings["radio_token"] = "radio".into();
+        for (token, is) in [("token", "own"), ("radio_token", "radio")] {
+            if settings.get(token).is_none() {
+                settings[token] = is.into();
+            }
+        }
         // a file of its own every time: a test that makes more than one under one name never has one take the
         // file from under another whose saver is still writing it
         let path = std::env::temp_dir().join(format!("airband-http-{name}-{}.db", crate::config::random_hex(6)));
@@ -504,6 +507,20 @@ pub(super) mod tests {
         assert_eq!(res.status().as_u16(), 403);
         let body: Refusal = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert_eq!(body, Refusal::NotAllowed);
+    }
+
+    /// A token left empty in the settings opens nothing: no header, and an empty one, are no token.
+    #[tokio::test]
+    async fn an_empty_token_opens_nothing_even_where_the_settings_left_one_empty() {
+        let app = app_with("empty-token", serde_json::json!({ "token": "", "radio_token": "" }));
+        for auth in [None, Some("Bearer ")] {
+            let mut req = Request::builder().method("GET").uri(super::super::STATUS_PATH);
+            if let Some(a) = auth {
+                req = req.header("authorization", a);
+            }
+            let res = router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(res.status().as_u16(), 401, "{auth:?}");
+        }
     }
 
     #[tokio::test]
