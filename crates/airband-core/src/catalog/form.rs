@@ -18,6 +18,8 @@ pub enum Malformed {
     /// An offer's id that cannot be one, or is there twice.
     OfferId { provider: String, offer: String },
     Interface { provider: String, interface: String },
+    /// An offer's way of handing a key (`auth`) that is not a header and what stands before it.
+    Auth { provider: String, offer: String },
     /// A setting's name that cannot be one, or is there twice.
     Setting { provider: String, field: String },
     /// A provider with a voice that has no name.
@@ -60,6 +62,7 @@ impl std::fmt::Display for Malformed {
             Malformed::ProviderTwice(id) => write!(f, "{id} is listed twice"),
             Malformed::OfferId { provider, offer } => write!(f, "{provider}: \"{offer}\" cannot be an offer's id, or is there twice"),
             Malformed::Interface { provider, interface } => write!(f, "{provider}: \"{interface}\" cannot be an interface's name"),
+            Malformed::Auth { provider, offer } => write!(f, "{provider}/{offer}: how it is handed a key is not a header and what stands before it"),
             Malformed::Setting { provider, field } => write!(f, "{provider}: \"{field}\" cannot be a setting's name, or is there twice"),
             Malformed::UnnamedVoice(provider) => write!(f, "{provider}: a voice with no name"),
             Malformed::NoUsualVoice(Voiced::Offer { provider, offer }) => write!(f, "{provider} {offer}: names no usual voice of its own"),
@@ -98,6 +101,9 @@ pub fn check(c: &Catalog) -> Result<(), Malformed> {
             }
             if !plain(&o.by.interface) {
                 return Err(Malformed::Interface { provider: p.id.clone(), interface: o.by.interface.clone() });
+            }
+            if o.by.said(crate::catalog::ByKey::Auth).is_some() && o.by.auth().is_none() {
+                return Err(Malformed::Auth { provider: p.id.clone(), offer: o.id.clone() });
             }
             for a in &o.asks {
                 // a setting sits beside `kind`, `offer` and `key` where it is written down

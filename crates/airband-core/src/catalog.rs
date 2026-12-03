@@ -397,6 +397,18 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_whose_offer_says_how_it_takes_a_key_in_another_shape_is_not_well_formed() {
+        let mut c = read(BUILT_IN).unwrap();
+        let (p, o) = c.providers.iter().enumerate().find_map(|(i, p)| p.offers.iter().position(|o| o.by.auth().is_some()).map(|j| (i, j))).unwrap();
+        let mut provider = (*c.providers[p]).clone();
+        let mut offer = (*provider.offers[o]).clone();
+        offer.by.with.insert("auth".into(), serde_json::json!("authorization"));
+        provider.offers[o] = Arc::new(offer);
+        c.providers[p] = Arc::new(provider);
+        assert!(matches!(check(&c), Err(Malformed::Auth { .. })), "{:?}", check(&c));
+    }
+
+    #[test]
     fn a_copy_whose_voice_row_names_no_usual_voice_of_its_own_is_not_well_formed() {
         check(built()).unwrap();
         let mut c = read(BUILT_IN).unwrap();

@@ -67,7 +67,8 @@ impl By {
         self.with.get(name.name())
     }
     /// How this service is handed a key: the header it goes in and what stands before it there. Nothing when
-    /// the row does not say; an interface that sends a key then has no way to, and says so.
+    /// the row does not say; an interface that sends a key then has no way to, and says so. A row that says it in
+    /// another shape is never taken ([`crate::catalog::Malformed::Auth`]).
     pub fn auth(&self) -> Option<Auth> {
         self.with.get(crate::catalog::ByKey::Auth.name()).and_then(|a| serde_json::from_value(a.clone()).ok())
     }

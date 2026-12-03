@@ -60,7 +60,13 @@ fn write_as(path: &Path, bytes: &[u8], leave: Leave, taking: Taking) -> std::io:
     }
     // beside it, so taking its name is one step on the same disk; hidden, and never the same name twice
     let part = path.with_file_name(format!(".{name}.part-{}", airband_core::encode::random_hex(4)));
-    let was = std::fs::metadata(path).ok().map(|m| m.permissions());
+    // who could read the one it replaces; one whose record cannot be read is not written over, as it may be
+    // private and the new one would not be
+    let was = match std::fs::metadata(path) {
+        Ok(m) => Some(m.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     // Only its owner can read it while it is being written, whenever it may hold what must stay private: it
