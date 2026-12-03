@@ -51,7 +51,7 @@ struct AgentsMenu: View {
                 row(dot: nil, title: "all agents", strong: true, on: model.room == nil && model.only == nil, inset: 0) {
                     model.look()
                 }
-                ForEach(model.view.rooms, id: \.id) { room in
+                ForEach(model.view.listed, id: \.id) { room in
                     row(dot: room.state, title: room.name, strong: true, on: model.room == room.id && model.only == nil, inset: 0, colour: room.colour) {
                         // a second tap on the one he is looking at goes back to everyone
                         let was = model.room == room.id && model.only == nil

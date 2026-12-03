@@ -150,6 +150,10 @@ pub struct DeskView {
     pub feed: Vec<ChatMessage>,
     /// One per team with an agent on the radio, each known by its room id ([`DeskRoom::id`]). Not narrowed by what he is looking at.
     pub rooms: Vec<DeskRoom>,
+    /// The same teams, for the list of his agents: the team whose agent was active last first, and in each the
+    /// agent active last first (by the newest line in the chat from it or to it). The order it had when the list
+    /// opened is kept while it is open; a team or agent new since then comes after.
+    pub listed: Vec<DeskRoom>,
     /// How many things agents have said that he has not had in front of him, over all of them. While the chat
     /// is on screen none of these are in what he is looking at.
     pub unread: u32,
@@ -554,10 +558,15 @@ pub struct DeskTake {
     pub busy: bool,
 }
 
+/// Whether how the tries at sending it go is worth showing him: only once they have gone on for ten seconds and
+/// said something, while it has not been turned away.
+pub(crate) fn still_trying(o: &crate::Outgoing) -> bool {
+    o.undelivered.is_none() && !o.trail.is_empty() && o.last_tried >= o.at + 10_000
+}
+
 impl From<&crate::Outgoing> for DeskOutgoing {
     fn from(o: &crate::Outgoing) -> Self {
-        // how the tries go is worth showing only once they have gone on for ten seconds and said something
-        let trying = (o.undelivered.is_none() && !o.trail.is_empty() && o.last_tried >= o.at + 10_000)
+        let trying = still_trying(o)
             .then(|| format!("Trying. {}{}", o.trail.join(" "), if o.tries > 1 { format!(" {} tries.", o.tries) } else { String::new() }));
         DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, recording: false }
     }

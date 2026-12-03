@@ -214,10 +214,12 @@ struct Tower {
     }
 
     /// The script could not do what it was asked, and what it said.
-    struct Refused: Error, CustomStringConvertible {
+    struct Refused: LocalizedError, CustomStringConvertible {
         let path: String
         let body: String
         var description: String { "\(path): \(body)" }
+        /// A test that fails on it says which route and what the script answered, not only that it failed.
+        var errorDescription: String? { description }
     }
 
     /// One of control.json's routes, with its `{x}` parts and its query filled in.

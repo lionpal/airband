@@ -196,6 +196,15 @@ extension FeedView {
                 .frame(minHeight: 18).padding(.horizontal, 14).padding(.vertical, 4)
                 .frosted(RoundedRectangle(cornerRadius: 16), strength: 0.8).padding(.horizontal, 8).frame(maxWidth: .infinity)
                 .animation(.easeOut(duration: 0.12), value: model.hearing)
+                // his words are still on their way to the listening service: said quietly under them, over what
+                // is below, so nothing moves when it comes and goes
+                .overlay(alignment: .bottom) {
+                    if model.behind != nil {
+                        Text("Catching up\u{2026}").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
+                            .fixedSize().offset(y: 20).transition(.opacity).allowsHitTesting(false)
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: model.behind != nil)
                 // a tap on his words closes the microphone and puts them in the box, to finish by hand
                 .onTapGesture {
                     draft = model.cancelTalk()

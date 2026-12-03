@@ -2118,3 +2118,50 @@ fn a_poke_of_one_agent_names_it() {
     assert_eq!(super::poke::line(&["shop two".into()]), "Poked shop two");
     assert_eq!(super::poke::line(&["a".into(), "b".into(), "c".into()]), "Poked 3 agents");
 }
+
+/// Words whose tries have gone on a while: his line stays where it is in the chat, and how the tries go is
+/// shown with what is being sent, as before his line was in the chat at all.
+#[test]
+fn words_still_being_tried_say_how_the_tries_go_and_their_line_stays_in_the_chat() {
+    let mut state = State::default();
+    state.computers.push(station("mini", 1, &[("shop two", "shop")], Vec::new()));
+    let desk = desk_of(state);
+    let now = airband_core::clock::now_ms();
+    let fresh = Outgoing { at: now, ..Outgoing::new("fresh".into(), "just said".into(), None, None, None, Vec::new(), Vec::new()) };
+    let long = Outgoing { at: now - 20_000, last_tried: now, tries: 3, trail: vec!["The relay could not be reached.".into()], ..Outgoing::new("long".into(), "said a while ago".into(), None, None, None, Vec::new(), Vec::new()) };
+    {
+        let state = desk.shared.state.lock().unwrap();
+        let radio = &state.computers[0].radio;
+        radio.queue_as(fresh, crate::radio::Carry::Nothing);
+        radio.queue_as(long, crate::radio::Carry::Nothing);
+    }
+    let v = desk.view();
+    assert_eq!(v.sending.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["long"], "only the one tried a while is with what is being sent");
+    assert!(v.sending[0].trying.is_some());
+    assert!(["fresh", "long"].iter().all(|id| v.feed.iter().any(|m| m.id == *id && m.his && m.sending)), "both are his lines in the chat");
+}
+
+/// The list of his agents: the team active last first, and in it the agent active last first; nothing moves
+/// while the list is open, and the next time it opens it is in the order of activity again.
+#[test]
+fn his_agents_are_listed_active_last_first_and_stay_put_while_the_list_is_open() {
+    let said = |id: &str, at: u64, from: &str| ChatMessage { at, ..msg(id, at, from, "", false) };
+    let mut state = State::default();
+    // shop one spoke last of all; ff one before it; shop two and ff two never
+    state.computers.push(station("mini", 1, &[("shop one", "shop"), ("shop two", "shop"), ("ff one", "ff"), ("ff two", "ff")], vec![said("a", 10, "ff one"), said("b", 20, "shop one")]));
+    let desk = desk_of(state);
+    let order = |v: &DeskView| v.listed.iter().map(|r| (r.name.clone(), r.members.iter().map(|m| m.callsign.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let pair = |team: &str, members: &[&str]| (team.to_string(), members.iter().map(|m| m.to_string()).collect::<Vec<_>>());
+    desk.show_agents(true);
+    let open = desk.view();
+    assert_eq!(order(&open), [pair("shop", &["shop one", "shop two"]), pair("ff", &["ff one", "ff two"])]);
+    // the chips keep their own order
+    assert_eq!(open.rooms.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["ff", "shop"]);
+    // ff two speaks while the list is open: nothing moves under his finger
+    desk.shared.state.lock().unwrap().computers[0].messages.push(said("c", 30, "ff two"));
+    assert_eq!(order(&desk.view()), order(&open));
+    // opened again, it is in the order of activity
+    desk.show_agents(false);
+    desk.show_agents(true);
+    assert_eq!(order(&desk.view()), [pair("ff", &["ff two", "ff one"]), pair("shop", &["shop one", "shop two"])]);
+}

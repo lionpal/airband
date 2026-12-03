@@ -16,7 +16,7 @@ import UIKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, behind: [], poking: nil, agentsOpen: false, whole: [:], working: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, behind: [], poking: nil, agentsOpen: false, whole: [:], working: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -40,6 +40,9 @@ import UIKit
     var calling: Bool { view.calling }
     @Published var status: RadioStatus = .idle
     @Published var hearing = "" // what he has said so far, while he is still speaking
+    /// While he talks to a live listening service over a slow line: how many seconds of what he said have not
+    /// reached it yet, as the core says. Nil once it has caught up.
+    @Published var behind: UInt32?
     /// What the voice is saying now, when the voice service says when each word is spoken: the text, where each
     /// word starts in it, when each is said (seconds into the clip), and when the clip began to sound.
     @Published var caption: Caption?
@@ -297,6 +300,8 @@ import UIKit
             view = now
         }
         letGoOfSent()
+        let behindNow = desk.listeningBehind()
+        if behindNow != behind { behind = behindNow }
         #if DEBUG
         // development only: `-airband.devReadying talking` shows the microphone open while it gets ready
         if Dev.text("devReadying") == "talking" { view.mic = .open }
