@@ -3,7 +3,7 @@ with them, a poke, and new agents he starts by saying so."""
 import base64, os, shutil, subprocess
 
 import wire
-from e2e_parts.fixture import NAME, effect, launching, sent_to
+from e2e_parts.fixture import FROM_PHONE, effect, launching, sent_to
 from harness import Stop
 
 
@@ -22,7 +22,7 @@ def answering(e):
         s.check("an agent named by the two letters his phone shows for it gets it (model)", sent_to(e.said("C I, run the import again with the new supplier file")) == ["import"])
         s.check("a team named alone narrows it to that team, and the work decides which of its agents (model)", sent_to(e.said("to catalog. how is the supplier import going, did all the parts come in")) == ["import"])
         handed = last("page")
-        s.check("what an agent gets is his words with one line in front and nothing after", len(handed) == 2 and handed[1] == "and keep the price next to it" and NAME in handed[0], handed)
+        s.check("what an agent gets is his words with one line in front and nothing after", len(handed) == 2 and handed[1] == "and keep the price next to it" and handed[0] == FROM_PHONE, handed)
         # what his phone adds when he is paired with a second computer: the agents he can see that this tower does not have
         there = [{"id": "w1", "callsign": "warehouse stock", "badge": "WS", "group": "warehouse", "team": "t-warehouse", "said": "Counted the shelves in bay 4: 212 units, 9 short of what the system says.", "ago": 40}]
         ours = ("page", "import", "rates", "refunds", "payouts")

@@ -134,7 +134,7 @@ class Computer:
         self.relay = subprocess.Popen([RELAY], env=dict(os.environ, PORT=str(relay_port), HOST="127.0.0.1", AIRBAND_RELAY_DATA=data), stdout=open(suite.log(f"{way}-relay"), "a"), stderr=subprocess.STDOUT)
         suite.must(f"{way}: the relay starts", until(lambda: listening(relay_port), 20))
         self.far = Far(relay_port, DELAY)
-        json.dump({"port": self.port, "token": "own", "radio_token": "radio", "name": "Charles", "station": "Sim Desk", "relay": f"http://127.0.0.1:{self.far.port}",
+        json.dump({"port": self.port, "token": "own", "radio_token": "radio", "station": "Sim Desk", "relay": f"http://127.0.0.1:{self.far.port}",
                    "summarizer": {"kind": "none"}, "lan": way == "near", "permission_wait": 600}, open(os.path.join(self.home, ".airband", "config.json"), "w"))
         self.env = dict(os.environ, HOME=self.home, AIRBAND_STAND_IN_NO_PRIVATE_NETWORK="1")
         if way == "unreachable":
