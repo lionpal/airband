@@ -414,8 +414,7 @@ with Suite("held") as s:
         say(at + "ask")
         card = until(lambda: [m for m in feed()["messages"] if m.get("permission") and m.get("open")], 8)
         s.must("its request for leave is put to him", card, feed()["messages"][-3:])
-        # typed: waits for the request's own `what` on the feed's message (the card's wording is the tower's)
-        s.check("as the command itself", card[0]["text"] == "Wants to run `make deploy`. Allow?" and card[0]["options"] == ["Allow", "Deny"], card)
+        s.check("as the command itself", (tower.leave(card[0]["id"]) or {}).get("what") == "run `make deploy`" and card[0]["options"] == ["Allow", "Deny"], (card, tower.leave(card[0]["id"])))
         s.check("Allow is his yes", effect("Allow", re=card[0]["id"], act={"kind": "verdict", "allow": True}) == {"effect": "leave", "allow": True})
         s.check("his yes picks the agent's own choice for this once, never the one for always", until(lambda: "answer this-once" in noted(), 8), noted())
         until(lambda: one()["state"] != "working")
@@ -463,8 +462,7 @@ with Suite("held") as s:
         Fake.pending["ses_watched"] = [request(1, "make deploy")]
         card = until(leave, 8)
         s.must("its request for leave is put to him", card, feed()["messages"][-3:])
-        # typed: waits for the request's own `what` on the feed's message (the card's wording is the tower's)
-        s.check("as the command itself", card[0]["text"] == "Wants to run `make deploy`. Allow?", card)
+        s.check("as the command itself", (tower.leave(card[0]["id"]) or {}).get("what") == "run `make deploy`", tower.leave(card[0]["id"]))
         say("Allow", re=card[0]["id"], act={"kind": "verdict", "allow": True})
         s.check("his yes is sent to the server as this once", until(lambda: ("per_1", {"decision": "once", "message": None}) in Fake.replies, 8), Fake.replies)
         Fake.pending["ses_watched"] = [request(2, "rm -rf build")]

@@ -79,6 +79,10 @@ with Suite("agy") as s:
     def cards(a):
         return [m for m in tower.messages() if a and m.get("permission") and m.get("agent") == a["id"]]
 
+    def what(card):
+        """What a request for leave asked to do, in its tool's own words, as the tower keeps it."""
+        return (tower.leave(card["id"]) or {}).get("what")
+
     def new_card(a, before):
         """An open request for leave from this agent that was not there before."""
         return [c for c in cards(a) if c.get("open") and c["id"] not in before]
@@ -104,8 +108,8 @@ with Suite("agy") as s:
         held = s.must("it is on the radio, held", until(lambda: agy(True), 60), tower.roster())
         s.check("and says the model it runs on", until(lambda: (agy(True) or {}).get("model"), 60), agy(True))
         card = until(lambda: new_card(agy(True), set()), 120)
-        # typed: waits for a request's own data on the card (its tool and what it acts on); its words are the tower's
-        s.check("its request to run a command is put to him as the command itself", card and card[0]["text"] == "Wants to run `echo airband-probe > made.txt`. Allow?", card)
+        # what it asked to do, as the tower keeps the request (the words come from agy's catalogue row)
+        s.check("its request to run a command is put to him as the command itself", card and what(card[0]) == "run `echo airband-probe > made.txt`", card and tower.leave(card[0]["id"]))
         s.check("nothing has run while it waits for him", not os.path.exists(os.path.join(shop, "made.txt")))
         s.must("it is a request for leave he can answer", card)
         s.check("his yes is taken as a yes", (verdict(card[0], True) or {}).get("effect") == {"effect": "leave", "allow": True})
@@ -115,8 +119,7 @@ with Suite("agy") as s:
         before = {c["id"] for c in cards(agy(True))}
         tower.utter("Use your shell tool to run exactly this command, and nothing else: touch denied.txt\nThen reply with exactly the word over.", to=[held["id"]], seconds=180)
         card = until(lambda: new_card(agy(True), before), 120)
-        # typed: waits for a request's own data on the card (its tool and what it acts on)
-        s.check("his next words are its next turn, and its next request is put to him", card and card[0]["text"] == "Wants to run `touch denied.txt`. Allow?", cards(agy(True)))
+        s.check("his next words are its next turn, and its next request is put to him", card and what(card[0]) == "run `touch denied.txt`", card and tower.leave(card[0]["id"]))
         s.must("its next request is open", card)
         s.check("his no is taken as a no", (verdict(card[0], False) or {}).get("effect") == {"effect": "leave", "allow": False})
         s.check("his no stops it: nothing ran, and its turn ends", until(idle(True), 120) and not os.path.exists(os.path.join(shop, "denied.txt")), agy(True))
@@ -135,18 +138,17 @@ with Suite("agy") as s:
         s.check("once agy has said what it runs on, an agent can be started on Gemini 4 Neon", (launching(told) or {}).get("model") == "gemini-4-neon", told)
         neon = s.must("it is on the radio, held", until(lambda: agy(True), 60), tower.roster())
         card = until(lambda: new_card(agy(True), set()), 120)
-        # typed: waits for a request's own data on the card (its tool and the file it acts on)
-        s.check("a file it writes is put to him as that file (write_file, its Path)", card and card[0]["text"] == f"Wants to write the file {os.path.join(shop, 'hello.txt')}. Allow?", cards(agy(True)))
+        wrote = f"write the file {os.path.join(shop, 'hello.txt')}"
+        s.check("a file it writes is put to him as that file (write_file, its Path)", card and what(card[0]) == wrote, card and tower.leave(card[0]["id"]))
         s.must("its request to write is open", card)
         verdict(card[0], True)
         s.check("his yes lets it write it", until(lambda: file_text(os.path.join(shop, "hello.txt")).strip() == "hi there", 60))
         until(idle(True), 120)
-        edited = f"Wants to edit the file {notes}. Allow?"
+        edited = f"edit the file {notes}"
         before = {c["id"] for c in cards(agy(True))}
         tower.utter("Use your file-editing tool (not the shell) to change the line beta to BETA in notes.txt.\nThen reply with exactly the word done.", to=[neon["id"]], seconds=180)
         card = until(lambda: new_card(agy(True), before), 120)
-        # typed: waits for a request's own data on the card (its tool and the file it acts on)
-        s.check("a file it edits is put to him as that file (edit_file, its Path)", card and card[0]["text"] == edited, cards(agy(True)))
+        s.check("a file it edits is put to him as that file (edit_file, its Path)", card and what(card[0]) == edited, card and tower.leave(card[0]["id"]))
         s.must("its request to edit is open", card)
         verdict(card[0], True)
         s.check("his yes lets it edit it", until(lambda: file_text(notes).split() == ["alpha", "BETA", "gamma"], 60), file_text(notes))
@@ -160,15 +162,14 @@ with Suite("agy") as s:
             if not card:
                 break
             before.add(card[0]["id"])
-            put.append(card[0]["text"])
+            put.append(what(card[0]))
             verdict(card[0], True)
             if until(lambda: file_text(notes).split() == ["ALPHA", "BETA", "GAMMA"], 20):
                 break
-        # typed: waits for a request's own data on the card (its tool and the file it acts on)
         s.check("several changes to a file are put to him as that file", put and all(t == edited for t in put), put)
         s.check("and they are made", until(lambda: file_text(notes).split() == ["ALPHA", "BETA", "GAMMA"], 60), file_text(notes))
-        # typed: waits for a request's own data on the card (its tool): each of its requests is one its row has words for
-        s.check("none of its requests is put as a tool its row has no words for", not [c for c in cards(agy(True)) if not c["text"].startswith(("Wants to run `", "Wants to write the file ", "Wants to edit the file "))], [c["text"] for c in cards(agy(True))])
+        # every request it made is one of the three it was asked for, each in its row's own words
+        s.check("none of its requests is put as a tool its row has no words for", {what(c) for c in cards(agy(True))} <= {wrote, edited}, [what(c) for c in cards(agy(True))])
         tower.http("POST", wire.path("End"), {"agent": neon["id"]})
         until(lambda: agy(True) is None, 30)
 

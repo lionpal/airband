@@ -176,8 +176,7 @@ with Suite("push") as s:
         s.must("a permission card wakes the phone that was there a moment ago", pushed(3))
         note = shown(shows()[2])
         s.check("it says it is a permission card, and is put as a question", note.get("permission") is True and shows()[2]["question"] is True, note)
-        # typed: waits for the request's own `what` on the notice (the card's wording is the tower's)
-        s.check("it says what will run, word for word", note["text"] == "Wants to run `npm run deploy`. Allow?", note)
+        s.check("it says what will run, word for word", (tower.leave(note["id"]) or {}).get("what") == "run `npm run deploy`", (note, tower.leave(note["id"])))
         reply = allow(note)
         asking.join(40)
         s.check("Allow, sent as the answer to the message the notification named, lets it run", reply.get("effect") == {"effect": "leave", "allow": True} and out[-1:] == [0], (reply, out))
@@ -206,15 +205,14 @@ with Suite("push") as s:
     with s.section("The app has been closed a while, and an agent asks leave"):
         http("POST", wire.path("Push"), {"provider": "apns", "token": ADDRESS})
         # No radio heard from for longer than the tower counts one as there (`THERE`, a minute): the phone is in his
-        # pocket. That is a span of the tower's clock with nothing to wait on, and no radio may speak meanwhile.
-        steady(lambda: True, 65)
+        # pocket. No radio may speak meanwhile; the tower's page says when it no longer counts one as there.
+        s.must("after a while with no radio heard from, the tower counts none as there", until(lambda: (tower.status() or {}).get("following") is False, 90, 1))
         before, out[:] = len(shows()), []
         asking = threading.Thread(target=ask_permission); asking.start()
         s.must("the request is still put to him, and the phone is woken for it", pushed(before + 1))
         note = shown(shows()[before])
         s.check("as a permission card, for the lock screen's Allow and Deny", note.get("permission") is True and not note.get("cut"), note)
-        # typed: waits for the request's own `what` on the notice (the card's wording is the tower's)
-        s.check("with the command", note["text"] == "Wants to run `npm run deploy`. Allow?", note)
+        s.check("with the command", (tower.leave(note["id"]) or {}).get("what") == "run `npm run deploy`", (note, tower.leave(note["id"])))
         reply = allow(note, showing=False)
         asking.join(40)
         s.check("Allow from the notification lets it run", reply.get("effect") == {"effect": "leave", "allow": True} and out[-1:] == [0], (reply, out))

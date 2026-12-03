@@ -226,14 +226,13 @@ with Suite("relay-e2e") as s:
             s.must("the tower serves the pairing again", until(lambda: tower.link(keys["channel"]) == "relay", 40), tower.paired(keys["channel"]))
             # the radio as it runs on the phone, the whole time: it hears where the tower is while the relay is there
             heard = s.log("feed")
-            watch = subprocess.Popen([wire.BIN, "feed", "--link", link], env=phone_env, stdout=open(heard, "w"), stderr=subprocess.STDOUT)
+            watch = subprocess.Popen([wire.BIN, "feed", "--json", "--link", link], env=phone_env, stdout=open(heard, "w"), stderr=subprocess.STDOUT)
             s.on_end(lambda: watch.poll() is None and (watch.terminate(), watch.wait(10)))
 
             def seen(words):
-                # typed: waits for `airband feed --json`: the terminal feed prints each message as a line of words,
-                # and the words looked for are the agent's own, which this suite made
+                """The radio has the agent's message with exactly these words (which this suite made)."""
                 with open(heard) as f:
-                    return words in f.read()
+                    return any(json.loads(line).get("text") == words for line in f if line.startswith("{"))
 
             tower.report("a1", project, "said", "said with the relay still there")
             s.must("with the relay still there, the radio hears the agent", until(lambda: seen("said with the relay still there"), 30))
