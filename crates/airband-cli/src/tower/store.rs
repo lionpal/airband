@@ -5,7 +5,8 @@
 //! - `events`: every `airband.agent/1` event as it arrived, understood or not (minus any delivery token), for good.
 //!   This is the raw record: what the judge is tested against, and what an adapter's tests should replay.
 //! - `receipts`: every utterance id the tower has taken, with the answer it gave. A retry of the same id gets the
-//!   same answer and is never delivered twice, across restarts.
+//!   same answer and is never delivered twice, across restarts. With it (`trail`), how it came and how long it
+//!   took to answer: what `/v1/status` lists of what was answered lately, across restarts too.
 //! - `deliveries`: each attempt to hand his words to an agent, and how it went, by the agent's id (and what it was
 //!   called then, for reading the record).
 //! - `replays`: the id of every sealed request a radio sent the tower, with when, for as long as one counts as
@@ -210,7 +211,8 @@ impl Store {
         ))
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         // a file an older build made has the columns added since
-        for (table, column) in [("receipts", "intended"), ("deliveries", "agent")] {
+        // (an added column keeps the version: an older build reads past it)
+        for (table, column) in [("receipts", "intended"), ("deliveries", "agent"), ("receipts", "trail")] {
             Store::add_column(&db, table, column).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // made now, or from before the version was kept (which has this shape): stamped with the shape it has
@@ -474,6 +476,30 @@ impl Store {
         }
     }
 
+    /// How something he said came and how long it took to answer, written to its receipt: kept and let go with it.
+    pub(super) fn note_answered(&self, answered: &status::Answered) -> Result<(), String> {
+        let text = serde_json::to_string(answered).map_err(|e| e.to_string())?;
+        let db = crate::lock::held(&self.db);
+        db.execute("update receipts set trail = ?2 where id = ?1", params![answered.id, text]).map(drop).map_err(|e| e.to_string())
+    }
+
+    /// The last `n` things he said that were answered, in the order they were taken, oldest first. One whose record
+    /// does not read is left out, and said in the log.
+    pub(super) fn answered_lately(&self, n: usize) -> Result<VecDeque<status::Answered>, String> {
+        let db = crate::lock::held(&self.db);
+        let mut asked = db.prepare("select id, trail from receipts where trail is not null order by at desc, rowid desc limit ?1").map_err(|e| e.to_string())?;
+        let rows = asked.query_map(params![n as i64], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
+        let mut lately = VecDeque::new();
+        for row in rows {
+            let (id, text) = row.map_err(|e| e.to_string())?;
+            match serde_json::from_str(&text) {
+                Ok(one) => lately.push_front(one),
+                Err(e) => log(format!("database: what is kept of how utterance {id} was answered could not be read ({})", unread(&e))),
+            }
+        }
+        Ok(lately)
+    }
+
     /// Is this the first time a sealed request of this id has come? Ids are kept for `keep_ms` after they came,
     /// across restarts, so a recorded request played back after the tower started again is still dropped. An
     /// error says it could not be checked: the request is not run, since it could be a second time.
@@ -664,6 +690,29 @@ mod tests {
         let s = Store::open(&path).unwrap();
         assert_eq!(s.first_time("r1", 1_060, 100), Ok(false), "the tower started again and still knows it");
         assert_eq!(s.first_time("r1", 1_200, 100), Ok(true), "too old to count as fresh: forgotten");
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// What `/v1/status` lists of what was answered lately is kept with the receipts: across a restart, and let go
+    /// when they are.
+    #[test]
+    fn how_his_words_were_answered_is_kept_across_restarts_and_goes_with_its_receipt() {
+        let (s, path) = store("answered-lately");
+        let one = |id: &str| status::Answered { id: id.into(), radio: "r".into(), via: Some(status::Via::Relay), took_ms: 7 };
+        for id in ["u1", "u2", "u3"] {
+            assert!(matches!(s.begin_receipt(id), Receipt::Begun));
+        }
+        s.note_answered(&one("u1")).unwrap();
+        s.note_answered(&one("u2")).unwrap();
+        assert_eq!(s.answered_lately(5).unwrap(), [one("u1"), one("u2")], "only what was answered, oldest first");
+        assert_eq!(s.answered_lately(1).unwrap(), [one("u2")], "the newest, when fewer are asked for");
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.answered_lately(5).unwrap(), [one("u1"), one("u2")], "the tower started again and still has them");
+        // a receipt old enough to go takes its record with it
+        s.hold().execute("update receipts set at = 0 where id = 'u1'", []).unwrap();
+        s.prune();
+        assert_eq!(s.answered_lately(5).unwrap(), [one("u2")]);
         let _ = std::fs::remove_file(path);
     }
 

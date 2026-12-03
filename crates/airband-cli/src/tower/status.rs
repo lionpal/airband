@@ -32,9 +32,10 @@ pub(crate) struct Status {
     pub(crate) pending: Vec<Pending>,
     /// The last changes to what is read out, each with what it was, what it became and why.
     pub(crate) aloud: VecDeque<AloudChange>,
-    /// The last things radios said that were answered, each with how it came.
-    #[serde(default)]
-    pub(crate) utterances: VecDeque<Answered>,
+    /// The last things radios said that were answered, each with how it came, as the database keeps them (for as
+    /// long as it keeps their receipts); left out when the database could not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) utterances: Option<VecDeque<Answered>>,
     /// The last notifications the relay was asked to pass to a phone, each with what came of it.
     #[serde(default)]
     pub(crate) pushes: VecDeque<PushAsked>,
@@ -215,7 +216,6 @@ pub(crate) struct Trail(Mutex<Lately>);
 #[derive(Default)]
 struct Lately {
     links: HashMap<String, Link>,
-    utterances: VecDeque<Answered>,
     pushes: VecDeque<PushAsked>,
     local_model: Option<LocalModel>,
 }
@@ -238,9 +238,6 @@ impl Trail {
             Some(link) => lately.links.insert(channel.to_string(), link),
             None => lately.links.remove(channel),
         };
-    }
-    pub(crate) fn answered(&self, one: Answered) {
-        keep(&mut self.lately().utterances, one);
     }
     pub(crate) fn pushed(&self, one: PushAsked) {
         keep(&mut self.lately().pushes, one);
@@ -287,6 +284,14 @@ impl Status {
         app.reap();
         let cfg = app.cfg();
         let kept = tokio::time::timeout(COUNTED_WITHIN, app.db(|store| store.counts())).await.ok().flatten().map(|(messages, events)| Kept { messages, events });
+        let utterances = match tokio::time::timeout(COUNTED_WITHIN, app.db(|store| store.answered_lately(KEPT))).await {
+            Ok(Ok(lately)) => Some(lately),
+            Ok(Err(why)) => {
+                log(format!("database: what was answered lately could not be read ({why})"));
+                None
+            }
+            Err(_) => None,
+        };
         // its PATH is looked through on the disk
         let unfound = {
             let cfg = cfg.clone();
@@ -321,7 +326,7 @@ impl Status {
                 asked.drain(..asked.len().saturating_sub(KEPT));
                 asked
             },
-            utterances: lately.utterances.clone(),
+            utterances,
             pushes: lately.pushes.clone(),
             local_model: lately.local_model,
             unfound,
@@ -385,15 +390,21 @@ mod tests {
         app.trail.link(&channel, None);
         assert_eq!(paired().await["link"], serde_json::Value::Null, "no longer served");
         app.trail.pushed(PushAsked { radio: channel.clone(), line: "l1".into(), withdraw: false, came: Pushed::Gone });
-        app.trail.answered(Answered { id: "u1".into(), radio: channel.clone(), via: Via::of(Some(Via::RelayKept.header())), took_ms: 3 });
+        let answered = |one: Answered| {
+            assert!(matches!(app.store.begin_receipt(&one.id), super::super::store::Receipt::Begun));
+            app.store.note_answered(&one).unwrap();
+        };
+        answered(Answered { id: "u1".into(), radio: channel.clone(), via: Via::of(Some(Via::RelayKept.header())), took_ms: 3 });
         let page = serde_json::to_value(Status::of(&app).await).unwrap();
         assert_eq!(page["pushes"][0]["came"], serde_json::json!({ "came": "gone" }));
         assert_eq!(page["utterances"][0]["via"], "relay_kept");
         // only so many are kept
         for n in 0..KEPT + 5 {
-            app.trail.answered(Answered { id: format!("u{n}"), radio: channel.clone(), via: Some(Via::Straight), took_ms: 1 });
+            answered(Answered { id: format!("u{n}"), radio: channel.clone(), via: Some(Via::Straight), took_ms: 1 });
         }
-        assert_eq!(Status::of(&app).await.utterances.len(), KEPT);
+        let lately = Status::of(&app).await.utterances.unwrap();
+        assert_eq!(lately.len(), KEPT);
+        assert_eq!(lately.back().map(|a| a.id.clone()), Some(format!("u{}", KEPT + 4)), "the newest last");
     }
 
     #[test]

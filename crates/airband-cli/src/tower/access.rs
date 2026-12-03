@@ -68,7 +68,7 @@ impl App {
     fn hold(&self) -> std::sync::MutexGuard<'_, Inner> {
         let mut inner = crate::lock::held(&self.inner);
         for id in self.saver.written() {
-            inner.answering.remove(&id);
+            inner.answering.done(&id);
         }
         inner
     }
