@@ -122,7 +122,8 @@ is heard through its hooks once they have reported.
 | `activity` | What it is doing right now, in a few words (`text`). Shown small while it works, never kept, never read aloud. |
 | `model` | The model it runs on and how hard it is set to think (`name`, `effort`), as a person would say them: "Opus 4.7", "high". |
 | `took` | It has taken in what the tower gave it under `receipt` (a `held` delivery): the messages that delivery carried are marked read. For a tool whose own record does not name the receipt. |
-| `stopped` | Its turn is over and it wrote nothing: it was stopped, or had nothing to say. It is waiting from now, as after a `said`. With `why`, the turn failed, and he is told in those words. |
+| `stopped` | Its turn is over and it wrote nothing: it was stopped, or had nothing to say. It is waiting from now, as after a `said`. With `why`, the turn failed, and he is told in those words. Optional `ended` says how, when the tool says: `failed`, `interrupted` (he stopped it part way), `disconnected` (the session was taken from under it), or `unsaid` (its record shows it ended and the tool sent no word: the tower found it). |
+| `helpers` | How many helpers it set going in the background are still running (`running`), of the kinds that end by themselves: sent as a turn ends and as each finishes. While any is running it shows at work, though its turn has ended. |
 | `signoff` | It is gone. |
 
 | `deliver.kind` | How the tower gets his reply to the agent |

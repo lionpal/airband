@@ -22,6 +22,9 @@ pub(super) mod every {
     pub(in crate::tower) const ACTIVITY: Duration = Duration::from_secs(2);
     /// Agents at work without a word for some minutes are looked at for a note on the way.
     pub(in crate::tower) const PROGRESS: Duration = Duration::from_secs(60);
+    /// The record of each agent at work is read for a turn that ended with no word from its tool: one that reads
+    /// ended twice running, this far apart, is taken as ended.
+    pub(in crate::tower) const SETTLE: Duration = Duration::from_secs(60);
     /// The folders his coding tools have had sessions in are read again.
     pub(in crate::tower) const WORKED: Duration = Duration::from_secs(60);
     /// What an agent's tool could not hand over while the tower was away is looked for.

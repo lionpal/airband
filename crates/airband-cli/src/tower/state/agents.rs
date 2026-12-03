@@ -75,7 +75,8 @@ impl Inner {
     /// counts as working for [`STILL_ITS_OWN_WORK_MS`] and as stalled after. No tool says whether that work is
     /// still running.
     pub(in crate::tower) fn state_of(&self, s: &Session, open: &HashSet<String>) -> AgentState {
-        if !s.waiting {
+        // at work on a turn, or its turn is over and helpers of its own still run in the background
+        if !s.waiting || s.helpers > 0 {
             return AgentState::Working;
         }
         // It stopped only to wait for something of its own that is still running: that is still work, for a

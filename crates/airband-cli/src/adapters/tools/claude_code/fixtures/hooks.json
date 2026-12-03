@@ -302,6 +302,96 @@
    "session_id": "s1",
    "cwd": "/x/shop",
    "transcript_path": "$D/home/.claude/projects/-x-shop/s1.jsonl",
+   "permission_mode": "default",
+   "hook_event_name": "Stop",
+   "stop_hook_active": false,
+   "last_assistant_message": "Two helpers are on it.",
+   "background_tasks": [
+    {
+     "id": "a1",
+     "type": "subagent",
+     "status": "running",
+     "description": "map the columns"
+    },
+    {
+     "id": "a2",
+     "type": "subagent",
+     "status": "running",
+     "description": "map the columns"
+    },
+    {
+     "id": "b1",
+     "type": "shell",
+     "status": "running",
+     "description": "map the columns"
+    }
+   ],
+   "session_crons": []
+  }
+ },
+ {
+  "hook": {
+   "session_id": "s1",
+   "cwd": "/x/shop",
+   "transcript_path": "$D/home/.claude/projects/-x-shop/s1.jsonl",
+   "permission_mode": "default",
+   "hook_event_name": "SubagentStop",
+   "stop_hook_active": false,
+   "agent_id": "a1",
+   "agent_type": "general-purpose",
+   "agent_transcript_path": "$D/home/.claude/projects/-x-shop/s1/subagents/agent-a1.jsonl",
+   "last_assistant_message": "Mapped.",
+   "background_tasks": [
+    {
+     "id": "a1",
+     "type": "subagent",
+     "status": "running",
+     "description": "map the columns"
+    },
+    {
+     "id": "a2",
+     "type": "subagent",
+     "status": "running",
+     "description": "map the columns"
+    },
+    {
+     "id": "b1",
+     "type": "shell",
+     "status": "running",
+     "description": "map the columns"
+    }
+   ],
+   "session_crons": []
+  }
+ },
+ {
+  "hook": {
+   "session_id": "s1",
+   "cwd": "/x/shop",
+   "transcript_path": "$D/home/.claude/projects/-x-shop/s1.jsonl",
+   "permission_mode": "default",
+   "hook_event_name": "StopFailure",
+   "error": "rate_limit",
+   "error_details": "Too many requests."
+  }
+ },
+ {
+  "hook": {
+   "session_id": "s1",
+   "cwd": "/x/shop",
+   "transcript_path": "$D/home/.claude/projects/-x-shop/s1.jsonl",
+   "permission_mode": "default",
+   "hook_event_name": "Interrupt",
+   "source": "user",
+   "reason": "stop",
+   "via": "terminal"
+  }
+ },
+ {
+  "hook": {
+   "session_id": "s1",
+   "cwd": "/x/shop",
+   "transcript_path": "$D/home/.claude/projects/-x-shop/s1.jsonl",
    "hook_event_name": "SessionEnd",
    "reason": "exit"
   }

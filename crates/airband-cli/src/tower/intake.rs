@@ -206,6 +206,14 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
             inner.tell();
             return Ok(());
         }
+        // work of its own still running in the background keeps it at work after its turn ends
+        Event::Helpers { running } => {
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
+            if s.helpers != running {
+                log(format!("{logged}: {running} of its helpers running in the background"));
+            }
+            s.helpers = running;
+        }
         // a radio that is looking sees the roster change
         Event::Tasks { change } => change.apply(&mut inner.session(&id).unwrap().tasks),
         Event::Model { name, effort } => {
@@ -259,11 +267,14 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
         Event::Notice { text, leave: false } => enqueue(&mut inner, &id, true, text, Some(Kind::NeedsYou), Vec::new(), Some(Note::AtKeyboard)),
         // its turn is over with nothing said: it is waiting, like after anything it says. A turn that failed
         // is something he must know, in the tool's own words.
-        Event::Stopped { why } => {
+        Event::Stopped { why, ended } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.waiting = true;
             s.doing = None;
             s.subagents = 0;
+            if let Some(ended) = ended {
+                log(format!("{logged}: its turn ended with nothing said ({ended:?})"));
+            }
             if let Some(why) = why.map(|w| w.trim().to_string()).filter(|w| !w.is_empty()) {
                 // the tool's words can quote his: the log has their length only
                 log(format!("{logged}: its turn failed ({} characters said why)", why.chars().count()));

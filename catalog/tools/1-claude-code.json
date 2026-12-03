@@ -227,6 +227,10 @@
       }
     },
     "server_tool": "__",
+    "helper_tasks": [
+      "subagent",
+      "workflow"
+    ],
     "account_id": [
       {
         "place": {

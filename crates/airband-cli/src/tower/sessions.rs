@@ -64,6 +64,10 @@ pub(super) struct Session {
     /// is. Kept, since the tool tells only what changes.
     #[serde(default)]
     pub(super) tasks: Vec<airband_core::agent::Task>,
+    /// How many helpers it set going in the background are still running, as its tool last said
+    /// ([`airband_core::agent::Event::Helpers`]): while any is, it is at work though its turn has ended.
+    #[serde(default)]
+    pub(super) helpers: u32,
 }
 /// Words of his held for an agent the tower runs until it stops: the chat line they are, by its id, and the
 /// words. Kept as the pair `[line, words]`, the shape it has always been kept in.
@@ -87,7 +91,7 @@ impl From<Queued> for (String, String) {
 impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
-        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new() }
+        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0 }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

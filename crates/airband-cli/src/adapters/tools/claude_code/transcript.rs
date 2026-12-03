@@ -309,6 +309,49 @@ pub(super) fn step_in(tail: &str) -> Option<String> {
     tool_uses(tail).iter().rev().find_map(|(_, name, input)| step(name, input))
 }
 
+/// Where a session's latest turn stands, by the last records of its transcript that say: its last 256 KB.
+pub(crate) fn turn(agent: &Agent) -> crate::adapters::Turn {
+    tail_of(agent, 256 * 1024).map(|tail| turn_in(&tail)).unwrap_or(crate::adapters::Turn::Unsaid)
+}
+
+/// Where the latest turn stands, by the newest record in `tail` that says, its helpers' records left out:
+/// - Claude Code's own mark of a turn's end (`system`, `turn_duration`): it ended.
+/// - an answer that is an error the API gave (`isApiErrorMessage`): it failed.
+/// - the session's history taken from it (`history-suppression`: signed in to another account, or moved to
+///   another device): it was taken away.
+/// - an answer with a tool call in it, or one that stopped for a call: going, since the call's result is not there yet, however long it runs.
+/// - a tool's result, or his words: going, as the model has yet to answer.
+/// - an answer that is finished (`stop_reason`) with no call in it: it ended.
+///
+/// A part of an answer still being written has no `stop_reason`: that says nothing.
+pub(super) fn turn_in(tail: &str) -> crate::adapters::Turn {
+    use crate::adapters::Turn;
+    use airband_core::agent::TurnEnded;
+    for line in tail.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        if entry["isSidechain"] == true {
+            continue;
+        }
+        let said = match entry["type"].as_str() {
+            Some("system") if entry["subtype"] == "turn_duration" => Turn::Ended(TurnEnded::Unsaid),
+            Some("history-suppression") => Turn::Ended(TurnEnded::Disconnected),
+            Some("assistant") if entry["isApiErrorMessage"] == true => Turn::Ended(TurnEnded::Failed),
+            Some("assistant") => {
+                let calls = entry["message"]["content"].as_array().is_some_and(|parts| parts.iter().any(|p| p["type"] == "tool_use"));
+                match (calls, entry["message"]["stop_reason"].as_str()) {
+                    (true, _) | (false, Some("tool_use")) => Turn::Going,
+                    (false, Some(_)) => Turn::Ended(TurnEnded::Unsaid),
+                    (false, None) => Turn::Unsaid,
+                }
+            }
+            Some("user") => Turn::Going,
+            _ => continue,
+        };
+        return said;
+    }
+    Turn::Unsaid
+}
+
 /// Every step a session has taken since `since`, oldest first. From the end of its transcript only: a turn
 /// longer than that reaches back is told by its later steps.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {
@@ -354,6 +397,26 @@ pub(super) fn step(tool: &str, input: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where a turn stands, by the records at the end of transcripts shaped as Claude Code 2.1 writes them.
+    #[test]
+    fn a_turn_reads_ended_by_its_records_and_never_while_a_tool_call_runs() {
+        use crate::adapters::Turn;
+        use airband_core::agent::TurnEnded;
+        // signed in to another account and let go by Remote Control: Claude Code sent no Stop
+        assert_eq!(turn_in(include_str!("fixtures/turns/disconnected.jsonl")), Turn::Ended(TurnEnded::Disconnected));
+        assert_eq!(turn_in(include_str!("fixtures/turns/api-error.jsonl")), Turn::Ended(TurnEnded::Failed));
+        assert_eq!(turn_in(include_str!("fixtures/turns/ended.jsonl")), Turn::Ended(TurnEnded::Unsaid));
+        // a command with no result yet runs however long it takes; a helper's records after it change nothing
+        assert_eq!(turn_in(include_str!("fixtures/turns/long-tool.jsonl")), Turn::Going);
+        // stopped with Esc: the record reads as his line, so the Interrupt hook is what ends it
+        assert_eq!(turn_in(include_str!("fixtures/turns/interrupted.jsonl")), Turn::Going);
+        // an answer still being written, a line cut off part way, and nothing at all say nothing
+        let writing = r#"{"type":"assistant","isSidechain":false,"message":{"stop_reason":null,"content":[{"type":"text","text":"x"}]}}"#;
+        assert_eq!(turn_in(writing), Turn::Unsaid);
+        assert_eq!(turn_in(r#"{"type":"system","subtype":"turn_dur"#), Turn::Unsaid);
+        assert_eq!(turn_in(""), Turn::Unsaid);
+    }
 
     #[test]
     fn a_note_from_before_versions_reads_and_one_a_newer_build_kept_is_left_and_nothing_is_read() {

@@ -86,7 +86,8 @@
           },
           "event": {
             "type": "stopped",
-            "why": "quota exhausted"
+            "why": "quota exhausted",
+            "ended": "failed"
           }
         }
       ],

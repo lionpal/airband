@@ -19,6 +19,7 @@ airband_core::row_keys! {
         CredentialsFile = "credentials_file",
         EntryEnv = "entry_env",
         HeadlessEntry = "headless_entry",
+        HelperTasks = "helper_tasks",
         HooksFile = "hooks_file",
         InboxEnv = "inbox_env",
         InboxScheme = "inbox_scheme",

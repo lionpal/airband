@@ -154,6 +154,20 @@ pub(crate) struct Record {
     /// The steps an agent has taken since a moment (milliseconds since 1970), oldest first, each as the few
     /// words the tool has for it: what it set out to do, not how it went.
     pub(crate) steps: fn(&Agent, u64) -> Vec<String>,
+    /// Where its latest turn stands, by what the tool's record says last: for a turn whose end the tool sent no
+    /// word of. Read only of one thought at work that has written nothing for a while.
+    pub(crate) turn: fn(&Agent) -> Turn,
+}
+
+/// Where an agent's latest turn stands, by its tool's record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// Still going: a tool call it made has no result yet, or the model has yet to answer.
+    Going,
+    /// Over, and how.
+    Ended(airband_core::agent::TurnEnded),
+    /// The record does not say: none, or it ends part way through a line.
+    Unsaid,
 }
 
 /// What a tool held through the Agent Client Protocol reads in a way of its own.
@@ -374,6 +388,11 @@ pub(crate) fn touched(agent: &Agent) -> Vec<String> {
 /// The steps this agent has taken since `since`, if its harness's adapter can tell.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.steps)(agent, since)).unwrap_or_default()
+}
+
+/// Where this agent's latest turn stands, if its harness's adapter can tell.
+pub(crate) fn turn(agent: &Agent) -> Turn {
+    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.turn)(agent)).unwrap_or(Turn::Unsaid)
 }
 
 /// What he has typed to this agent at its keyboard since `from`, if its harness's adapter can tell.

@@ -231,7 +231,7 @@ fn watch(tower: Tower) {
                     }
                     if idle > was_idle && idle >= busy {
                         // its turn is over: its newest answer is what it said, and with none it only stopped
-                        let ended = get(&newest_answer_at(id)).map(|messages| newest_answer(&messages).map(|text| Event::Said { text, kind: None, turn: None }).unwrap_or(Event::Stopped { why: None }));
+                        let ended = get(&newest_answer_at(id)).map(|messages| newest_answer(&messages).map(|text| Event::Said { text, kind: None, turn: None }).unwrap_or(Event::Stopped { why: None, ended: None }));
                         if ended.is_some_and(|event| send(id, cwd, event)) {
                             (told_busy, told_idle) = (told_busy.max(busy), idle);
                         }

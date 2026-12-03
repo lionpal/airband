@@ -45,6 +45,40 @@ pub(super) async fn activity_loop(app: Arc<App>) {
     }
 }
 
+/// A turn can end with no word from its tool: Claude Code sends no `Stop` when the session is taken from under it
+/// (signed in to another account, moved to another device), and an older one none for a turn an error or he
+/// ended. Without this the agent shows at work for ever. Once a minute the record of each agent the tower thinks
+/// at work is read for where its turn stands ([`crate::adapters::turn`]).
+pub(super) async fn settle_loop(app: Arc<App>) {
+    let mut seen = HashMap::new();
+    loop {
+        tokio::time::sleep(super::tasks::every::SETTLE).await;
+        settle(&app, &mut seen).await;
+    }
+}
+
+/// One look at the agents at work, `seen` holding what the look before found. One whose record said its turn
+/// ended at both looks, and that is at work still, has its turn ended as its record says: a minute is long
+/// enough for any word its tool was still to send. One with a tool call still running never reads ended, however
+/// long the call runs.
+pub(super) async fn settle(app: &Arc<App>, seen: &mut HashMap<String, crate::adapters::Turn>) {
+    let working: Vec<agent::Agent> = app.read().sessions.iter().filter(|s| !s.waiting).map(|s| s.agent.clone()).collect();
+    seen.retain(|id, _| working.iter().any(|a| &a.id == id));
+    let read = tokio::task::spawn_blocking(move || working.into_iter().map(|a| (crate::adapters::turn(&a), a)).collect::<Vec<_>>()).await.unwrap_or_default();
+    for (turn, agent) in read {
+        let before = seen.insert(agent.id.clone(), turn);
+        let crate::adapters::Turn::Ended(ended) = turn else { continue };
+        if before != Some(turn) || !app.read().find(&agent.id).is_some_and(|s| !s.waiting) {
+            continue;
+        }
+        seen.remove(&agent.id);
+        log(format!("{}: its turn ended with no word from its tool ({ended:?})", short_id(&agent.id)));
+        if let Err(e) = intake::take(app, agent::AgentEvent::new(agent, agent::Event::Stopped { why: None, ended: Some(ended) })) {
+            log(format!("its ended turn was not taken: {e:?}"));
+        }
+    }
+}
+
 /// An agent that works for a long time says nothing until it stops, and things he would want to know happen
 /// on the way. Once a minute: for each agent that has been at work without a word for some minutes, the labels
 /// of its steps since then go to the model, which writes one line if there is something in them for him and
@@ -92,5 +126,83 @@ pub(super) async fn progress_loop(app: Arc<App>) {
             inner.record(Entry { short: Some(note.clone()), ..Entry::said(config::random_hex(8), &s, Some(Kind::Fyi), note) });
             inner.tell();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent::{AgentEvent, Event, TurnEnded};
+
+    fn ev(agent: &agent::Agent, event: Event) -> AgentEvent {
+        AgentEvent::new(agent.clone(), event)
+    }
+
+    /// A Claude Code session at work by the tower's account, whose transcript is this fixture.
+    fn at_work(app: &Arc<App>, id: &str, fixture: &str) -> agent::Agent {
+        let transcript = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/turns").join(fixture);
+        let meta = serde_json::Map::from_iter([("transcript".to_string(), serde_json::Value::String(transcript.display().to_string()))]);
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), meta, ..crate::adapters::agent_with(id, "claude-code") };
+        intake::take(app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(app, ev(&agent, Event::Working)).unwrap();
+        agent
+    }
+
+    fn waiting(app: &Arc<App>, id: &str) -> bool {
+        app.read().find(id).unwrap().waiting
+    }
+
+    /// Sessions whose turns ended with no word from Claude Code are taken as ended once their transcripts have
+    /// said so at two looks running; one with a command still running stays at work however long it runs.
+    #[tokio::test]
+    async fn a_turn_its_tool_never_said_ended_is_ended_by_its_record_and_one_running_a_command_is_not() {
+        let app = crate::tower::http::tests::app("settle-turns");
+        let cases = [("gone", "disconnected.jsonl", true), ("failed", "api-error.jsonl", true), ("done", "ended.jsonl", true), ("long", "long-tool.jsonl", false), ("esc", "interrupted.jsonl", false)];
+        for (id, fixture, _) in cases {
+            at_work(&app, id, fixture);
+        }
+        let mut seen = HashMap::new();
+        settle(&app, &mut seen).await;
+        // one look is not enough: its tool may still be about to say
+        assert!(cases.iter().all(|(id, _, _)| !waiting(&app, id)));
+        settle(&app, &mut seen).await;
+        for (id, _, ends) in cases {
+            assert_eq!(waiting(&app, id), ends, "{id}");
+        }
+        // he stopped it with Esc: the Interrupt hook ends it
+        let esc = app.read().find("esc").unwrap().agent.clone();
+        intake::take(&app, ev(&esc, Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted) })).unwrap();
+        assert!(waiting(&app, "esc"));
+        // one that went back to work before the second look is left to it
+        let done = app.read().find("done").unwrap().agent.clone();
+        intake::take(&app, ev(&done, Event::Working)).unwrap();
+        settle(&app, &mut seen).await;
+        assert!(!waiting(&app, "done"), "it read ended once since it went back to work");
+    }
+
+    /// A turn that ended with two helpers running in the background is at work until the last finishes; one whose
+    /// process has gone is let go, helpers and all.
+    #[tokio::test]
+    async fn helpers_running_after_its_turn_keep_it_at_work_until_the_last_is_done() {
+        let app = crate::tower::http::tests::app("helpers-running");
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), pid: Some(4_000_001), ..crate::adapters::agent_with("lead", "claude-code") };
+        let state = || {
+            let inner = app.read();
+            inner.state_of(inner.find("lead").unwrap(), &HashSet::new())
+        };
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(&app, ev(&agent, Event::Working)).unwrap();
+        intake::take(&app, ev(&agent, Event::Said { text: "Two helpers are on it.".into(), kind: None, turn: None })).unwrap();
+        intake::take(&app, ev(&agent, Event::Helpers { running: 2 })).unwrap();
+        assert_eq!(state(), AgentState::Working);
+        intake::take(&app, ev(&agent, Event::Helpers { running: 1 })).unwrap();
+        assert_eq!(state(), AgentState::Working);
+        intake::take(&app, ev(&agent, Event::Helpers { running: 0 })).unwrap();
+        assert_eq!(state(), AgentState::Idle);
+        // its process ended with a helper still running: it is gone
+        intake::take(&app, ev(&agent, Event::Helpers { running: 1 })).unwrap();
+        let looked = state::Looked { ended: HashSet::from([4_000_001]), ..Default::default() };
+        app.change().reap(&looked);
+        assert!(app.read().find("lead").is_none());
     }
 }
