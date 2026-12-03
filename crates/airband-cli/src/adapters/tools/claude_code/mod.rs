@@ -79,7 +79,7 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     })
     .filter(|q| !q.text.is_empty());
     // one too long to put in front of him whole is not asked on the phone: Claude Code asks at its keyboard
-    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::AT_KEYBOARD, question)?;
+    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question)?;
     // where the prompt is seen settled at the keyboard, or by Claude Code itself
     Some(PermissionAsk { settled_in: call_record(hook), ..ask })
 }

@@ -437,7 +437,7 @@ fn leave(params: &Value, agent: Agent) -> Option<airband_core::agent::Permission
     };
     // what the request is called: its title, or with none the protocol's own kind for the call
     let tool = title.or(kind)?;
-    adapters::leave::ask(agent, tool, what, input, "", None)
+    adapters::leave::ask(agent, tool, what, input, adapters::leave::Rest::Unsaid, None)
 }
 
 /// The one of the agent's own choices that is his answer: this once, never for always.

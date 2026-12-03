@@ -23,6 +23,7 @@
     "program": "agy",
     "home": ".gemini",
     "state": "antigravity-cli",
+    "hooks_entry": "airband",
     "hooks_file": "config/hooks.json",
     "presence": "presence",
     "presence_lock": "system",

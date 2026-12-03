@@ -8,6 +8,7 @@ airband_core::row_keys! {
         ConfigFolder = "config_folder",
         Conversations = "conversations",
         CustomizationFolders = "customization_folders",
+        HooksEntry = "hooks_entry",
         HooksFile = "hooks_file",
         LastConversations = "last_conversations",
         PluginsFolder = "plugins_folder",

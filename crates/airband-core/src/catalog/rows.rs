@@ -68,6 +68,10 @@ pub(super) struct ToolRow {
     /// and the tool and its other launchers are kept.
     #[serde(default)]
     launchers: Vec<Value>,
+    /// What every one of its launchers says unless it says otherwise (the models and efforts the tool takes,
+    /// and how it is told them), written once.
+    #[serde(default)]
+    every_launcher: serde_json::Map<String, Value>,
     #[serde(default)]
     with: BTreeMap<String, Value>,
     #[serde(default)]
@@ -171,6 +175,10 @@ pub(super) fn read(text: &str) -> Result<Catalog, NotTaken> {
             let launchers = t
                 .launchers
                 .into_iter()
+                .map(|l| match l {
+                    Value::Object(own) => Value::Object(t.every_launcher.clone().into_iter().chain(own).collect()),
+                    other => other,
+                })
                 .filter_map(|l| serde_json::from_value::<crate::tools::Launcher>(l).map_err(|e| left_out.push(LeftOut { row: t.id.clone(), why: Unused::Unread { part: Part::Launcher, said: e.to_string() } })).ok())
                 .map(|l| crate::tools::Launcher { harness: t.id.clone(), ..l })
                 .collect();

@@ -67,7 +67,7 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     // the row's words for one of Codex's own tools; any other says what it is doing itself
     let what = crate::adapters::leave::what(NAME, tool, input, Some(text(input, "description").unwrap_or_else(|| crate::adapters::leave::as_given(tool, input))))?;
     // one too long to put in front of him whole is not asked on the phone: Codex asks at its keyboard
-    crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::AT_KEYBOARD, None)
+    crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, None)
 }
 
 /// His words into that session as a turn of his own, by Codex's own queue.
@@ -222,7 +222,7 @@ fn leave_of(agent: Agent, request: &Value) -> Option<PermissionAsk> {
     // in its row's words for a command its shell runs
     let input = Value::Object(input);
     let what = crate::adapters::leave::what(NAME, SHELL, &input, None)?;
-    crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::AT_KEYBOARD, None)
+    crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::Rest::AtKeyboard, None)
 }
 
 /// Put a session's pending request for leave to him and give Codex his answer. The server sends a request to

@@ -105,7 +105,7 @@ fn leave(request: &Value, cwd: Option<&str>) -> Option<PermissionAsk> {
     };
     let what = crate::adapters::leave::what(NAME, action, request, Some(own))?;
     // one too long to put in front of him whole is not asked on the phone: it stays on OpenCode's own screen
-    crate::adapters::leave::ask(agent(session, cwd), action, what, request, &format!(" The rest is on the screen of {} itself.", tool()), None)
+    crate::adapters::leave::ask(agent(session, cwd), action, what, request, crate::adapters::leave::Rest::OnScreenOf(&tool()), None)
 }
 
 /// A request waiting for him: its session, the request, and the session's folder.

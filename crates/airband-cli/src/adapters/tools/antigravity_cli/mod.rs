@@ -26,8 +26,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const NAME: &str = "antigravity-cli";
-/// The name its entry in the hooks file goes under.
-const ENTRY: &str = "airband";
 
 /// Its folder (`home`), and its own files in it (`state`), as its row has them.
 fn home() -> PathBuf {
@@ -360,7 +358,7 @@ fn acp_leave(request: &Value, agent: &Agent) -> Option<Box<PermissionAsk>> {
     let input = &call["rawInput"];
     let tool = call["name"].as_str().filter(|t| !t.is_empty())?;
     let what = crate::adapters::leave::what(NAME, tool, input, Some(crate::adapters::leave::as_given(tool, input)))?;
-    crate::adapters::leave::ask(agent.clone(), tool, what, input, "", None).map(Box::new)
+    crate::adapters::leave::ask(agent.clone(), tool, what, input, crate::adapters::leave::Rest::Unsaid, None).map(Box::new)
 }
 
 /// What it runs on, as its hooks say.
@@ -391,7 +389,9 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
 
 /// Its hooks file, only once it has been run on this computer: its own folder is there.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
-    state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Named(ENTRY), shell: crate::adapters::hooks::Shell::Own })
+    // ours go in the hooks file under the name its row gives them (`hooks_entry`)
+    let entry = crate::adapters::tool_row(NAME).map(|t| t.told(crate::adapters::tools::antigravity_cli::Row::HooksEntry)).filter(|e| !e.is_empty())?;
+    state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Named(entry), shell: crate::adapters::hooks::Shell::Own })
 }
 
 #[cfg(test)]
