@@ -32,7 +32,9 @@ use airband_core::relay::{Direction, Keys, NotPushed, PUSH_MOST, PushAnswer, Pus
 mod send;
 #[cfg(test)]
 mod tests;
+mod who_for;
 mod withdraw;
+pub(super) use who_for::{who_for, who_for_settled};
 pub(super) use send::{channel_of, radio_name};
 use send::send;
 #[cfg(test)]
@@ -82,6 +84,10 @@ pub(super) struct Wake {
     /// Every notification asked for, by radio, as the relay was handed it: what the tests look at.
     #[cfg(test)]
     pub(super) asked: Mutex<Vec<(String, PushRequest)>>,
+    /// Each "Who is that for?" the tower considered waking a phone for, and what came of it: woken, not woken
+    /// and why, or settled first. What the tests look at.
+    #[cfg(test)]
+    pub(super) who_for: Mutex<Vec<(airband_core::ids::QuestionId, who_for::Considered)>>,
 }
 
 /// The radios woken for one line.
@@ -113,6 +119,8 @@ impl Wake {
             shown: Mutex::new(store.notified()?),
             #[cfg(test)]
             asked: Mutex::default(),
+            #[cfg(test)]
+            who_for: Mutex::default(),
         })
     }
     /// Keep where each radio can be woken.
@@ -206,7 +214,7 @@ pub(super) fn notice(inner: &Inner, e: &Entry, station: &str) -> Notice {
     let cut = m.permission && m.text.chars().count() > MOST;
     // an agent waits on his answer to it: a request for leave or a question through its tool, not yet over
     let held = e.permit.as_ref().and_then(|id| inner.permits.get(id)).filter(|p| p.decided.is_none());
-    Notice { id: m.id.into_string(), from: m.from, agent: m.agent.map(|a| a.into_string()), badge: m.badge, group: m.group, team: m.team, station: station.into(), text, kind: m.kind, options: if m.permission { Vec::new() } else { m.options }, permission: m.permission, cut, holding: held.is_some(), rev: m.rev, until: held.and_then(|p| p.until), replacing: false, state: agent_state(inner, e) }
+    Notice { id: m.id.into_string(), from: m.from, agent: m.agent.map(|a| a.into_string()), badge: m.badge, group: m.group, team: m.team, station: station.into(), text, kind: m.kind, options: if m.permission { Vec::new() } else { m.options }, permission: m.permission, cut, holding: held.is_some(), rev: m.rev, until: held.and_then(|p| p.until), replacing: false, state: agent_state(inner, e), who_for: None }
 }
 
 /// What the line's agent is doing now, as the roster says it. Nothing for a line no agent on the roster said.

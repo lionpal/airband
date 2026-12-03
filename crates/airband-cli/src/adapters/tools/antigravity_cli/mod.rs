@@ -361,6 +361,13 @@ fn acp_leave(request: &Value, agent: &Agent) -> Option<Box<PermissionAsk>> {
     crate::adapters::leave::ask(agent.clone(), tool, what, input, crate::adapters::leave::Rest::Unsaid, None).map(Box::new)
 }
 
+/// What a session runs with, as far as Antigravity says: the model its hooks name. Its effort and its agent
+/// mode are in no hook or record airband reads, so neither is said, and it is not carried on without them.
+fn ran(agent: &Agent) -> crate::adapters::Ran {
+    use crate::adapters::Said;
+    crate::adapters::Ran { model: agent.meta.get("model").and_then(Value::as_str).map_or(Said::Unsaid, |m| Said::Is(m.to_string())), effort: Said::Unsaid, mode: Said::Unsaid }
+}
+
 /// What it runs on, as its hooks say.
 fn glance(agent: &Agent) -> crate::adapters::Glance {
     crate::adapters::Glance { doing: None, model: agent.meta.get("model").and_then(Value::as_str).map(String::from), effort: None }
@@ -382,6 +389,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
     acp: Some(&crate::adapters::Acp { leave: Some(acp_leave), record: None }),
     glance: Some(glance),
+    ran: Some(ran),
     commands: Some(commands::commands),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
@@ -398,6 +406,14 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Antigravity says the model a session runs on, and nothing of its effort or agent mode.
+    #[test]
+    fn an_antigravity_session_says_its_model_and_nothing_else_it_runs_with() {
+        use crate::adapters::{Ran, Said};
+        let a = agent("c1", Some("/x/shop".into()), Some("gemini-4-neon-low".into()));
+        assert_eq!(ran(&a), Ran { model: Said::Is("gemini-4-neon-low".into()), effort: Said::Unsaid, mode: Said::Unsaid });
+    }
 
     fn hook(event: &str, more: Value) -> Value {
         let mut h = json!({ "conversationId": "c1", "cwd": "/x/shop", "hookEventName": event, "modelName": "gemini-4-neon-low", "workspacePaths": ["/x/shop"], "lastUserInput": "his words" });

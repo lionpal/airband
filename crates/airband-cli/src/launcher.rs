@@ -25,6 +25,9 @@ fn run() -> i32 {
     if !in_a_job_of_my_own() {
         return 2;
     }
+    /// A tower that stopped by failing is started again after this long, so one that fails at once does not
+    /// spin.
+    const AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
     loop {
         let Ok(log) = airband_io::files::log_to(&dir.join("airband.log")) else { return 2 };
         let Ok(log_too) = log.try_clone() else { return 2 };
@@ -37,7 +40,7 @@ fn run() -> i32 {
         if ended.success() {
             return 0;
         }
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        std::thread::sleep(AGAIN_AFTER);
     }
 }
 

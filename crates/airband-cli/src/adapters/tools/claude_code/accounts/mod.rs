@@ -213,9 +213,12 @@ fn saved_token(here: &Here, email: &str, may_refresh: bool) -> Res<String> {
     let o = entry.get(login_key()).ok_or(Trouble::SignInAgain)?;
     let token = o.get("accessToken").and_then(|x| x.as_str()).unwrap_or("");
     let now = airband_core::clock::now_ms() as i64;
-    // also while the refresh token has under a week left, so a login unused for weeks never lapses
-    let refresh_good = o.get("refreshTokenExpiresAt").and_then(|x| x.as_i64()).is_none_or(|t| t > now + 7 * 86_400_000);
-    if refresh_good && !token.is_empty() && o.get("expiresAt").and_then(|x| x.as_i64()).is_some_and(|t| t > now + 120_000) {
+    /// A saved login is refreshed when its access token has under two minutes left, and also while its refresh
+    /// token has under a week left, so a login unused for weeks never lapses.
+    const TOKEN_LEFT_MS: i64 = 120_000;
+    const REFRESH_LEFT_MS: i64 = 7 * 86_400_000;
+    let refresh_good = o.get("refreshTokenExpiresAt").and_then(|x| x.as_i64()).is_none_or(|t| t > now + REFRESH_LEFT_MS);
+    if refresh_good && !token.is_empty() && o.get("expiresAt").and_then(|x| x.as_i64()).is_some_and(|t| t > now + TOKEN_LEFT_MS) {
         return Ok(token.to_string());
     }
     if !may_refresh {
@@ -295,6 +298,10 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
 }
 
 static SWITCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// After a switch the account's name is held in place this many times, this far apart (five seconds in all): a
+/// session still on the old login may write its own back meanwhile.
+const HELD_TIMES: u32 = 5;
+const HELD_EVERY: Duration = Duration::from_secs(1);
 
 fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
     locked(here, || {
@@ -364,8 +371,8 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         let mine = SWITCHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let file = here.account_file.clone();
         Ok(std::thread::spawn(move || {
-            for _ in 0..5 {
-                std::thread::sleep(Duration::from_secs(1));
+            for _ in 0..HELD_TIMES {
+                std::thread::sleep(HELD_EVERY);
                 if SWITCHES.load(std::sync::atomic::Ordering::SeqCst) != mine {
                     return;
                 }

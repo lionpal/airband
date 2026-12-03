@@ -177,6 +177,11 @@ fn typed_line_id(agent: &str, harness_id: &str) -> Option<String> {
     Some(format!("typed-{}", sum.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
+/// With no chat yet, what he typed at an agent's own keyboard is taken in from this far back.
+const TYPED_SINCE_MS: u64 = 24 * 3600 * 1000;
+/// Something he typed that is longer than this (a pasted log) is shown by its opening, and kept whole.
+const TYPED_SHOWN: usize = 1500;
+
 /// How many log lines the tower keeps in memory. The database keeps them all.
 pub(super) const LOG_KEEP: usize = 1000;
 impl Inner {
@@ -224,7 +229,7 @@ impl Inner {
     pub(super) fn told(&mut self, agent_id: &str, told: Vec<crate::adapters::Told>, pictures: Vec<Vec<airband_core::radio::Picture>>, upto: u64) {
         let Some(to) = self.find(agent_id).cloned() else { return };
         // nothing from before the chat he has; with no chat yet, the last day
-        let oldest = self.log.first().map(|e| e.at).unwrap_or_else(|| now_ms().saturating_sub(24 * 3600 * 1000));
+        let oldest = self.log.first().map(|e| e.at).unwrap_or_else(|| now_ms().saturating_sub(TYPED_SINCE_MS));
         // What the tower passed on, now taken in by the agent: the agent's record names the id the delivery went
         // under, and the lines that delivery carried are marked read. Nothing is told from the words.
         for t in told.iter().filter(|t| !t.his) {
@@ -238,7 +243,7 @@ impl Inner {
                 continue;
             }
             // his words as he typed them. Something very long (a pasted log) is shown by its opening and kept whole
-            let (short, more) = (airband_core::prose::clip(&t.text, 1500), t.text.chars().count() > 1500);
+            let (short, more) = (airband_core::prose::clip(&t.text, TYPED_SHOWN), t.text.chars().count() > TYPED_SHOWN);
             self.record_at(Entry { short: Some(short), more, pictures, ..Entry::his(id, std::slice::from_ref(&to), t.text) }, t.at);
         }
         if let Some(s) = self.session(agent_id) {

@@ -12,6 +12,11 @@ impl Drop for Reading {
     }
 }
 
+/// The most lines one request for the chat is given, so it fits any count of lines; and how many one that says
+/// neither how many nor since when is given.
+const LINES_MOST: u32 = 200;
+const LINES_FIRST: u32 = 50;
+
 /// One page of the chat for `radio`, held open until there is something new for it or the wait is over.
 ///
 /// `since=<rev>` is how a radio follows it: everything new or changed after that change count, oldest change
@@ -44,8 +49,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
         app.readers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Reading(app.clone())
     });
-    // at most 200, so it fits any count of lines
-    let limit = limit.unwrap_or(if since.is_some() { 200 } else { 50 }).clamp(1, 200) as usize;
+    let limit = limit.unwrap_or(if since.is_some() { LINES_MOST } else { LINES_FIRST }).clamp(1, LINES_MOST) as usize;
     // agents that have gone are let go before the first look; after it, this waits on changes and only looks
     app.reap();
     let mut changes = app.watch_changes();

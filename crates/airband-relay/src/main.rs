@@ -109,12 +109,15 @@ async fn relay_from_env() -> (Arc<Relay>, Router) {
     let store = chosen.channels;
     // the database may be waking up or briefly unreachable at start: wait for it rather than start empty
     let mut saved = store.load().await;
-    for attempt in 1..=10 {
+    /// How many times, and how far apart, the channel list is read before the relay gives up: a minute in all.
+    const LOAD_TRIES: u32 = 10;
+    const LOAD_APART: Duration = Duration::from_secs(6);
+    for attempt in 1..=LOAD_TRIES {
         if saved.is_ok() {
             break;
         }
-        eprintln!("airband-relay: cannot read the channel list from {} (try {attempt} of 10): {}", store.describe(), saved.as_ref().unwrap_err());
-        tokio::time::sleep(Duration::from_secs(6)).await;
+        eprintln!("airband-relay: cannot read the channel list from {} (try {attempt} of {LOAD_TRIES}): {}", store.describe(), saved.as_ref().unwrap_err());
+        tokio::time::sleep(LOAD_APART).await;
         saved = store.load().await;
     }
     let saved = saved.unwrap_or_else(|e| {
@@ -141,13 +144,15 @@ async fn relay_from_env() -> (Arc<Relay>, Router) {
     };
     let relay = Arc::new(Relay::new(push, channels, store, admission).with_ended(saved.ended));
     // what a tower never came back for is cleared at start and then every hour, not only at start
+    /// How often what a tower never came back for is cleared.
+    const PURGE_EVERY: Duration = Duration::from_secs(3600);
     let purging = relay.clone();
     tokio::spawn(async move {
         loop {
             if let Err(e) = purging.store.held_purge().await {
                 eprintln!("airband-relay: could not clear old kept messages: {e}");
             }
-            tokio::time::sleep(Duration::from_secs(3600)).await;
+            tokio::time::sleep(PURGE_EVERY).await;
         }
     });
     (relay, office)
@@ -166,6 +171,9 @@ fn routes(relay: Arc<Relay>) -> Router {
         .with_state(relay)
 }
 
+/// The port listened on when `PORT` does not say.
+const PORT: u16 = 7474;
+
 #[tokio::main]
 async fn main() {
     if let Some(other) = std::env::args().nth(1) {
@@ -173,7 +181,7 @@ async fn main() {
         std::process::exit(1);
     }
     let port: u16 = match var("PORT") {
-        None => 7474,
+        None => PORT,
         Some(p) => p.parse().unwrap_or_else(|_| {
             eprintln!("airband-relay: PORT \"{p}\" is not a port number");
             std::process::exit(1)

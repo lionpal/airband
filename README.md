@@ -2,7 +2,7 @@
 
 <h1 align="center">airband</h1>
 
-<p align="center"><b>Squad comms for your Claudes, Codexes and OpenCodes.</b><br>Voice channels to manage all your agent teams.</p>
+<p align="center"><b>Voice-first squad comms for your coding agents.</b><br>Voice channels to manage all your agent teams.</p>
 
 <p align="center"><a href="https://airband.dev">airband.dev</a> · <a href="https://airband.dev/architecture">How it works</a></p>
 

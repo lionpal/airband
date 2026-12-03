@@ -30,6 +30,9 @@ pub(crate) enum Aloud {
 }
 /// Why something an agent said is not read out: the same reasons a radio is told in the radio protocol.
 pub(super) use airband_core::radio::NotRead as Dropped;
+
+/// How many of the latest changes to what is read aloud the status page keeps.
+const ALOUD_KEPT: usize = 20;
 /// Does a line dropped for this reason count as one he missed, when it was dropped while he had reading aloud
 /// on? Not one that was never for his ears, and not one said before he turned reading on.
 fn missed(why: Dropped) -> bool {
@@ -122,7 +125,7 @@ impl Inner {
         }
         log(&line);
         self.aloud_trail.push_back(change);
-        while self.aloud_trail.len() > 20 {
+        while self.aloud_trail.len() > ALOUD_KEPT {
             self.aloud_trail.pop_front();
         }
     }

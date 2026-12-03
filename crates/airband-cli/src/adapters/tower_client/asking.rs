@@ -56,9 +56,12 @@ impl Asking {
 /// look that reached the server (what it finds then was said before the tower started) and says whether it
 /// reached it. Blocks.
 pub(crate) fn watching(there: impl Fn() -> bool, mut look: impl FnMut(bool) -> bool) -> ! {
+    /// How often a server that is there is looked at, and one that is not.
+    const THERE_EVERY: Duration = Duration::from_secs(2);
+    const AWAY_EVERY: Duration = Duration::from_secs(20);
     let mut first = true;
     loop {
-        std::thread::sleep(Duration::from_secs(if there() { 2 } else { 20 }));
+        std::thread::sleep(if there() { THERE_EVERY } else { AWAY_EVERY });
         if look(first) {
             first = false;
         }
@@ -127,7 +130,13 @@ pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
 /// taken back. When the tool could no longer be heard the answer is [`Answer::Lost`], never a settled request.
 pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> Still>) -> Answer {
     let Ok(Some(reach)) = config::reach() else { return Answer::Nobody };
-    let here = TowerHere::reached(&reach, Duration::from_secs(40));
+    /// How long the tower has to answer one call: longer than any one wait asked of it here.
+    const TOWER_WITHIN: Duration = Duration::from_secs(40);
+    /// The longest one wait asked of the tower; while the tool can also be asked whether it still waits, the
+    /// longest before it is asked again.
+    const WAIT_MOST: u64 = 20;
+    const STILL_ASKED_EVERY: u64 = 3;
+    let here = TowerHere::reached(&reach, TOWER_WITHIN);
     let Ok(Said::Took(asked)) = here.call::<at::Permission>(None, &Nothing {}, Some(request)) else { return Answer::Nobody };
     if asked.state != airband_core::agent::Leave::Pending {
         return Answer::Nobody;
@@ -142,7 +151,7 @@ pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> 
                 break;
             }
         }
-        let left = until.saturating_duration_since(std::time::Instant::now()).as_secs().clamp(1, if still.is_some() { 3 } else { 20 });
+        let left = until.saturating_duration_since(std::time::Instant::now()).as_secs().clamp(1, if still.is_some() { STILL_ASKED_EVERY } else { WAIT_MOST });
         // the tower went away mid-wait: stop waiting and let the harness ask
         let Ok(Said::Took(now)) = here.call::<at::PermissionAnswer>(Some(&asked.id), &WaitQuery { wait: left }, None) else { return Answer::Unanswered };
         use airband_core::agent::Leave;

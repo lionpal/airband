@@ -67,11 +67,19 @@ pub(super) fn refused_pull(relay: &str, why: Result<PullRefused, &str>) -> Strin
     }
 }
 
+/// The first and the longest pause between pulls that fail or are refused, and before a kept message whose
+/// answer did not reach the relay is handed over again: each pause in a row is twice the one before.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LONGEST_PAUSE: Duration = Duration::from_secs(15);
+/// How long a pull asked to ask again waits first ([`PullRefused::AskAgain`]), and how often a link with no
+/// relay looks whether it has been stopped.
+const A_MOMENT: Duration = Duration::from_secs(1);
+
 /// The pull loop's own bookkeeping: whether the channel is open, how long to wait before trying again, and what
 /// he has been told (each thing once, not every few seconds).
 struct Loop {
     open: bool,
-    wait: u64,
+    wait: Duration,
     /// How long to wait after a kept message was let go without its answer reaching the relay, before the pull
     /// that has it handed over again: nothing the first time, longer each time in a row, and back to nothing
     /// once a pull finds nothing waiting. An answer that keeps failing to get there is not handed and failed
@@ -84,19 +92,19 @@ struct Loop {
 
 impl Loop {
     fn nap(&mut self) {
-        std::thread::sleep(Duration::from_secs(self.wait));
-        self.wait = (self.wait * 2).min(15);
+        std::thread::sleep(self.wait);
+        self.wait = (self.wait * 2).min(LONGEST_PAUSE);
     }
     /// Asked to ask again ([`PullRefused::AskAgain`]): nothing for him. The relay has let the other tower's pull
     /// go, and only that tower pulling again says it is still there; nothing tells this one when it would have,
     /// so it gives it a second, the one pause here that stands for no fact.
     fn again(&self) {
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(A_MOMENT);
     }
     /// A kept message was let go without its answer reaching the relay: wait before it is handed over again.
     fn let_go(&mut self) {
         std::thread::sleep(self.let_go);
-        self.let_go = (self.let_go * 2).clamp(Duration::from_secs(1), Duration::from_secs(15));
+        self.let_go = (self.let_go * 2).clamp(FIRST_PAUSE, LONGEST_PAUSE);
     }
     /// A refusal, said once for each reason, then a pause. `None` is a reason that could not be read.
     fn refused(&mut self, relay: &str, why: Result<PullRefused, &str>) {
@@ -121,13 +129,13 @@ impl Serve {
             self.link(Some(Link::Here));
             log(format!("serving {} at this computer's own addresses, with no relay", self.tag));
             while !self.stop.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(A_MOMENT);
             }
             return Ended::Stopped;
         };
         let inbox = self.inbox.clone();
         let inbox = crate::lock::held(&inbox);
-        let mut at = Loop { open: false, wait: 1, let_go: Duration::ZERO, told: false, told_refused: Vec::new() };
+        let mut at = Loop { open: false, wait: FIRST_PAUSE, let_go: Duration::ZERO, told: false, told_refused: Vec::new() };
         // the number of the last pull made, and of the one in flight
         let (mut pulls, mut in_flight) = (0u64, None);
         while !self.stop.load(Ordering::SeqCst) {
@@ -206,7 +214,7 @@ impl Serve {
                 log(format!("serving {} through {relay}", self.tag));
                 // opened again, the relay hands again whatever it had handed and is not still answered for
                 crate::lock::held(&self.pulling).reopened();
-                (at.open, at.wait, at.told) = (true, 1, false);
+                (at.open, at.wait, at.told) = (true, FIRST_PAUSE, false);
             }
             // the relay keeps this channel closed for good: it was unpaired, and only a new pairing opens one
             Ok(RelaySaid::Closed) => {
@@ -264,7 +272,7 @@ impl Serve {
                 // the relay has taken this pull, and so heard what it got
                 crate::lock::held(&self.pulling).taken();
                 self.link(Some(Link::Relay));
-                at.wait = 1;
+                at.wait = FIRST_PAUSE;
                 // a request with no id could never be answered: the relay has broken its side of the contract
                 let Some(id) = id else {
                     return log(format!("{relay} handed over a request for {} with no id; it cannot be answered", self.tag));
@@ -283,7 +291,7 @@ impl Serve {
                 crate::lock::held(&self.pulling).taken();
                 self.link(Some(Link::Relay));
                 // nothing waiting, kept or not: whatever kept failing is over
-                (at.wait, at.let_go) = (1, Duration::ZERO);
+                (at.wait, at.let_go) = (FIRST_PAUSE, Duration::ZERO);
             }
             // the relay restarted without its data, or the channel changed hands: open it again
             Pull::Gone(said) => {

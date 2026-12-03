@@ -322,7 +322,7 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let keys = Keys::derive(&laptop).unwrap();
     let seal_as = |p: &Pushed| airband_core::encode::base64(&keys.seal(Direction::Push, &serde_json::to_vec(p).unwrap()));
     let seal = |n: &Notice| seal_as(&Pushed::Show { notice: n.clone() });
-    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking) };
+    let question = Notice { who_for: None, id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking) };
     let open = |links: Vec<String>, sealed: String, colours: HashMap<String, u8>| match open_notice(links, Some(sealed), colours) {
         NoticeOpening::Opened { notice } => Ok(notice),
         NoticeOpening::Plain { why } => Err(why),

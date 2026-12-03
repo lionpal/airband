@@ -61,6 +61,9 @@ pub(super) struct Call {
     /// it asked him back ("Who is that for?"). Only an utterance that answers that id takes them; a later
     /// question never puts an earlier one out.
     asked: Vec<Asked>,
+    /// The "Who is that for?" questions settled lately, by id, with what became of their words: a later answer
+    /// to one (from a notification, after he answered in the app) sends nothing, and says why.
+    settled_asked: std::collections::VecDeque<(airband_core::ids::QuestionId, airband_core::radio::Stale)>,
     /// Ideas for a new agent whose project the tower could not work out, each held under the id of the
     /// question it asked him back ("Which project?").
     unplaced: Vec<Unplaced>,
@@ -111,6 +114,8 @@ impl Presence {
 }
 /// How many questions put back to him one radio holds answers open for. Past that the oldest is let go.
 const OPEN_QUESTIONS: usize = 8;
+/// How many settled "Who is that for?" questions one radio remembers, to say why a late answer sends nothing.
+const SETTLED_QUESTIONS: usize = 64;
 
 impl Call {
     /// Hold words he said under the question asked about them.
@@ -124,9 +129,27 @@ impl Call {
     pub(super) fn asked_for(&self, answers: Option<&str>) -> Option<Asked> {
         self.asked.iter().find(|a| answers == Some(a.question.as_str())).cloned()
     }
-    /// The question is settled: what it held is let go.
-    pub(super) fn resolve_asked(&mut self, question: &airband_core::ids::QuestionId) {
+    /// The question is settled, and its words went (`Stale::Sent`) or were let go: what it held is let go, and
+    /// what became of it is remembered for a later answer to it.
+    pub(super) fn resolve_asked(&mut self, question: &airband_core::ids::QuestionId, became: airband_core::radio::Stale) {
+        let before = self.asked.len();
         self.asked.retain(|a| a.question != *question);
+        if self.asked.len() < before {
+            self.settled_asked.push_back((question.clone(), became));
+            while self.settled_asked.len() > SETTLED_QUESTIONS {
+                self.settled_asked.pop_front();
+            }
+        }
+    }
+    /// Why an answer to this question finds no words held under it: what became of them when it was settled, or
+    /// not held, when this radio has no record of it. Nothing while it still holds them, or holds an idea under
+    /// it (an answer to "Which project?" or "Which should start it?").
+    pub(super) fn stale(&self, question: &airband_core::ids::QuestionId) -> Option<airband_core::radio::Stale> {
+        let held = self.asked.iter().any(|a| a.question == *question) || self.unplaced.iter().any(|u| u.question == *question) || self.unstarted.iter().any(|u| u.question == *question);
+        if held {
+            return None;
+        }
+        Some(self.settled_asked.iter().rev().find(|(q, _)| q == question).map_or(airband_core::radio::Stale::NotHeld, |(_, became)| *became))
     }
     /// Hold an idea under the question asked about where it goes.
     pub(super) fn hold_unplaced(&mut self, unplaced: Unplaced) {
@@ -188,6 +211,10 @@ impl Inner {
     /// kept for one starting from nothing.
     pub(super) fn settled_for(&self, radio: &str, since: Option<u64>) -> Vec<airband_core::radio::Settled> {
         self.settled.iter().filter(|s| s.radio == radio && s.rev > since.unwrap_or(0)).map(|s| s.settled.clone()).collect()
+    }
+    /// The change count at which what came of `id` was put in this radio's feed: nothing before it is.
+    pub(super) fn settled_at(&self, radio: &str, id: &str) -> Option<u64> {
+        self.settled.iter().find(|s| s.radio == radio && s.settled.id.as_str() == id).map(|s| s.rev)
     }
     /// A radio says where it stands, as it does with every request. One that has just come on a call is free
     /// to be handed something, and what it had when it was last on one is still to be heard.
@@ -260,6 +287,9 @@ pub(super) async fn next_line(app: &Arc<App>, radio: &str, q: airband_core::radi
     }
 }
 
+/// A radio that could not read a line aloud is sent nothing more for this long.
+const QUIET_AFTER_UNHEARD: Duration = Duration::from_secs(60);
+
 /// A radio was handed something to read out and no sound came of it. It goes back in the queue, the reason is
 /// written down, and that radio is handed nothing more for a minute.
 pub(super) fn not_heard(app: &App, radio: &str, u: airband_core::radio::Unheard) {
@@ -272,7 +302,7 @@ pub(super) fn not_heard(app: &App, radio: &str, u: airband_core::radio::Unheard)
         inner.set_aloud(id, Aloud::Waiting);
     }
     let call = inner.call(radio);
-    call.quiet_until = Some(Instant::now() + Duration::from_secs(60));
+    call.quiet_until = Some(Instant::now() + QUIET_AFTER_UNHEARD);
     call.ready = true;
     call.outbox = None;
     call.handed = None;

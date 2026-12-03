@@ -1,0 +1,1 @@
+{"data":{"id":"ses_dc39d3b0effeTkjE0Hg9JYZE1T","projectID":"6fde72779e41952ea18f7554c5fc974503c795cd","agent":"plan","model":{"id":"big-pickle","providerID":"opencode","variant":"default"},"cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1796309435640,"updated":1796309439118},"location":{"directory":"/x/shop"}}}

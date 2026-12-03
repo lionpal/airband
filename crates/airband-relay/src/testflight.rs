@@ -156,8 +156,14 @@ pub(crate) struct Invites {
     asc: tokio::sync::Mutex<Option<Asc>>,
 }
 
+/// How long one request to App Store Connect has, how long it has to connect, and how long an idle connection is
+/// kept.
+const ASC_WITHIN: Duration = Duration::from_secs(10);
+const ASC_CONNECT_WITHIN: Duration = Duration::from_secs(4);
+const ASC_IDLE_KEPT: Duration = Duration::from_secs(90);
+
 fn client() -> Web {
-    Web::new(Duration::from_secs(10), Duration::from_secs(4), Duration::from_secs(90))
+    Web::new(ASC_WITHIN, ASC_CONNECT_WITHIN, ASC_IDLE_KEPT)
 }
 
 impl Invites {

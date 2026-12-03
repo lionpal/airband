@@ -22,9 +22,10 @@ enum Leave {
 /// The file a path names, through any symbolic links: a file that is a link (into a folder of his dotfiles,
 /// say) is written where the link points, so the link stays a link.
 fn through_links(path: &Path) -> std::io::Result<PathBuf> {
+    /// As many links in a row as the system itself follows before it gives up.
+    const LINKS_MOST: u32 = 40;
     let mut at = path.to_path_buf();
-    // as many links in a row as the system itself follows before it gives up
-    for _ in 0..40 {
+    for _ in 0..LINKS_MOST {
         match std::fs::symlink_metadata(&at) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 let to = std::fs::read_link(&at)?;
@@ -134,7 +135,9 @@ pub fn read_part(path: &Path, from: u64, most: u64) -> std::io::Result<Vec<u8>> 
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path)?;
     file.seek(SeekFrom::Start(from))?;
-    let mut buf = Vec::with_capacity(usize::try_from(most).unwrap_or(0).min(1 << 20));
+    /// The most room made ahead, in bytes: a part larger than this grows its room as it is read.
+    const ROOM_AHEAD: usize = 1 << 20;
+    let mut buf = Vec::with_capacity(usize::try_from(most).unwrap_or(0).min(ROOM_AHEAD));
     file.take(most).read_to_end(&mut buf)?;
     Ok(buf)
 }
