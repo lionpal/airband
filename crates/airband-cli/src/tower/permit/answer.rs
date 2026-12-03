@@ -1,0 +1,63 @@
+//! His answer to a request for leave, or to a question an agent's tool put to him, said in reply to it.
+use super::*;
+
+/// What `re` is, as far as permission goes.
+pub(in crate::tower) enum Leave {
+    /// Not a request for leave: an ordinary message, or a question of the agent's (whatever he says to that
+    /// is its answer).
+    No,
+    /// A request for leave the harness is still waiting on.
+    Waiting,
+    /// A request for leave that is over: answered, withdrawn, replaced by a newer one, or from before the
+    /// tower last started. Nothing he says to it now allows or refuses anything, and nothing is passed on.
+    Over,
+}
+
+/// Is what he just said a reply to a request for leave, and does that request still wait? A request whose
+/// harness has stopped asking after it is closed here, so he is never told "Allowed" about one nobody will
+/// collect.
+pub(in crate::tower) fn asked_leave(app: &App, re: Option<&str>) -> Leave {
+    let mut inner = app.change();
+    let Some(entry) = re else { return Leave::No };
+    if !inner.log.iter().any(|e| e.id == entry && e.leave.is_some()) {
+        return Leave::No;
+    }
+    match inner.permits.iter().find(|(_, p)| p.entry == entry && p.decided.is_none()).map(|(id, p)| (id.clone(), p.live())) {
+        Some((_, true)) => Leave::Waiting,
+        Some((id, false)) => {
+            let ended = inner.permits[&id].unwaited();
+            inner.close_permit(&id, ended);
+            Leave::Over
+        }
+        None => Leave::Over,
+    }
+}
+
+/// His answer to a request, said in reply to it. `verdict` is what his words came to for a request for leave:
+/// yes, no, or (None) his own words that are not a yes, which refuse it and go back as the reason. `said` is the
+/// id the radio sent his answer under: his line in the chat takes it.
+pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, re: Option<&str>, verdict: Option<bool>) -> Option<Reply> {
+    let say = |s: &str| Some(reply(s, false));
+    let mut inner = app.change();
+    let waiting = |p: &Permit| p.decided.is_none();
+    let on_question = re.and_then(|r| inner.permits.iter().find(|(_, p)| p.entry == r && waiting(p)).map(|(id, _)| id.clone()));
+    let id = on_question?;
+    let question = inner.permits[&id].question;
+    // to a question of the agent's, whatever he says is the answer
+    let (allow, reason) = match verdict.filter(|_| !question) {
+        Some(allow) => (allow, String::new()),
+        None => (false, text.trim().to_string()),
+    };
+    let (agent_id, entry) = (inner.permits[&id].agent_id.clone(), inner.permits[&id].entry.clone());
+    inner.close_permit(&id, Ended::Answered(allow, reason.clone(), radio.to_string()));
+    let Some(session) = inner.find(&agent_id).cloned() else { return say("That agent has gone.") };
+    log(format!("← radio: {} characters → {} is {} {}", text.chars().count(), short_id(&session.agent.id), if question { "answered" } else if allow { "allowed" } else { "refused" }, if reason.is_empty() || question { String::new() } else { "with his reason".into() }));
+    let shown = if allow { ALLOW.to_string() } else if reason.is_empty() { DENY.into() } else { reason };
+    // under the id the radio sent it with, as any line of his: the radio shows it as on its way until the chat
+    // has that id, and would otherwise show his answer twice
+    let line = inner.his_line_id(said);
+    inner.record(Entry::his(line, std::slice::from_ref(&session), shown));
+    inner.touch(&entry);
+    // his answer was taken as he gave it, and is in the chat as his own line: the words only confirm it
+    say(&if question { Say::SentToIt } else { Say::Answered { allow } }.said()).map(|r| Reply { done: true, ..r })
+}

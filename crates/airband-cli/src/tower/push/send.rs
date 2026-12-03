@@ -1,0 +1,90 @@
+//! Sending a notification: sealed with the pairing's keys and handed to the relay, for each of a radio's
+//! addresses, and what the relay said of it.
+use super::*;
+
+/// Seal one notification for one radio and ask the relay to pass it to each of that radio's addresses, under
+/// its line's tag.
+pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushed) {
+    let cfg = app.cfg();
+    // only a radio paired through a relay can be woken: the relay is what holds the push service's key
+    let (Some(relay), Some(pairing)) = (cfg.relay.clone(), cfg.pairings.iter().find(|p| channel_of(p).as_deref() == Some(radio))) else { return };
+    let Ok(keys) = Keys::derive(&pairing.secret) else { return };
+    let what = match &pushed {
+        Pushed::Withdraw { id, .. } => format!("line {id} (no longer news)"),
+        Pushed::Show { notice: n } => format!("line {} ({}{})", n.id, if n.permission { "permission" } else if n.kind == Some(Kind::NeedsYou) { "question" } else { "report" }, if n.replacing { ", in newer words, quietly in place of the one shown" } else { "" }),
+    };
+    let Some(asks) = requests(&keys, pushed, targets) else { return log(format!("push: {what} is too long to send to {}", radio_tag(radio))) };
+    #[cfg(test)]
+    crate::lock::held(&app.push.asked).extend(asks.iter().map(|a| (radio.to_string(), a.clone())));
+    let client = airband_io::http::Client::new(Duration::from_secs(20));
+    for (target, ask) in targets.iter().zip(asks) {
+        let res = client.send(airband_io::http::Ask::post(keys.to(&relay, Route::Push)).header("authorization", keys.as_tower()).json(&ask));
+        let outcome = match res {
+            Err(e) => format!("the relay could not be reached ({e})"),
+            Ok(mut res) => {
+                let status = res.status().as_u16();
+                // what the relay says, typed
+                match res.body_mut().read_json::<PushAnswer>() {
+                    Ok(answer) if answer.sent => "sent".into(),
+                    Ok(PushAnswer { why: Some(NotPushed::Gone), .. }) => {
+                        let mut all = crate::lock::held(&app.push.targets);
+                        if let Some(mine) = all.get_mut(radio) {
+                            mine.retain(|t| t != target);
+                            if mine.is_empty() {
+                                all.remove(radio);
+                            }
+                        }
+                        app.push.keep_targets(&all);
+                        format!("{}; forgotten", NotPushed::Gone)
+                    }
+                    Ok(PushAnswer { why: Some(why), .. }) => format!("not sent: {why}"),
+                    // no answer of the push route's shape: what the status says, and nothing more is claimed
+                    Ok(_) => format!("the relay answered {status} with no word on whether it was sent"),
+                    Err(_) => format!("the relay answered {:?} with no push answer", crate::tower::RelaySaid::of(status)),
+                }
+            }
+        };
+        log(format!("push: asked the relay to wake {} for {what}: {outcome}", radio_tag(radio)));
+    }
+}
+
+/// What the relay is asked to pass on to each of these addresses: the notification sealed with the pairing's key,
+/// kept under its line's tag. Nothing for one that will not fit in a push however much of its words are cut.
+pub(super) fn requests(keys: &Keys, mut pushed: Pushed, targets: &[PushTarget]) -> Option<Vec<PushRequest>> {
+    let sealed = loop {
+        let sealed = keys.seal(Direction::Push, &serde_json::to_vec(&pushed).unwrap());
+        if sealed.len() <= PUSH_MOST {
+            break sealed;
+        }
+        // too long for one push: he gets the opening, and the rest when he opens it
+        let Pushed::Show { notice: note } = &mut pushed else { return None };
+        let keep = note.text.chars().count() * 2 / 3;
+        if keep < 20 {
+            return None;
+        }
+        note.text = airband_core::prose::cut(&note.text, keep);
+        // cut: never an Allow under part of a command, and still a request for leave
+        note.cut |= note.permission;
+    };
+    let sealed = airband_core::encode::base64(&sealed);
+    // every notification about a line is kept under its tag: what takes one down takes its place
+    let replaces = Some(keys.notice_tag(pushed.line()));
+    // newer words in place of one shown are as quiet as what takes one down: he was woken for it once
+    let (question, quiet, until) = match &pushed {
+        Pushed::Show { notice } => (notice.kind == Some(Kind::NeedsYou), notice.replacing, notice.until),
+        Pushed::Withdraw { .. } => (false, true, None),
+    };
+    Some(targets.iter().map(|t| PushRequest { provider: t.provider, to: t.token.clone(), sealed: sealed.clone(), question, replaces: replaces.clone(), quiet, until }).collect())
+}
+
+/// What a radio is called where he reads about it (the log, `airband status`): the name its pairing was given,
+/// found by the channel the radio is known by; a radio that came with the tower's own token is known by its name.
+pub(in crate::tower) fn radio_name(cfg: &Config, radio: &str) -> String {
+    cfg.pairings.iter().find(|p| channel_of(p).as_deref() == Some(radio)).map_or_else(|| radio.to_string(), |p| p.name.clone())
+}
+
+/// A pairing's id as its radio is known by: the relay channel its secret gives. Nothing for one whose secret
+/// gives no keys.
+pub(in crate::tower) fn channel_of(pairing: &config::PairedRadio) -> Option<String> {
+    Keys::derive(&pairing.secret).ok().map(|k| k.channel)
+}

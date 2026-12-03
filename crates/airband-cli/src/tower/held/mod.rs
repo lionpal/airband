@@ -14,6 +14,14 @@
 //! so one whose holder has gone (the computer was restarted) is carried on from where its session was.
 use super::*;
 use edges::holder::{say, socket, status};
+
+mod carry;
+mod starting;
+#[cfg(test)]
+use carry::*;
+use starting::*;
+pub(super) use carry::{can_take_over, carried_on, carry_on, take_over};
+pub(super) use starting::start;
 pub(super) use crate::hold::NotStarted;
 
 /// One held agent, as remembered across restarts.
@@ -50,19 +58,6 @@ pub(super) fn offers(inner: &Inner, name: &str, launcher: &config::Launcher) -> 
     if launcher.says_its_settings() { inner.menus.get(name).cloned().unwrap_or_default() } else { launcher.offers() }
 }
 
-/// An agent that is there: what its tool calls its session, and what it said a session can be set to.
-struct Started {
-    session: Option<String>,
-    offers: airband_core::tools::Offers,
-}
-
-/// Remember what a launcher's agent said it can be set to, when it is the agent that says.
-fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airband_core::tools::Offers) {
-    if app.cfg().launchers.get(launcher).is_some_and(config::Launcher::says_its_settings) {
-        inner.menus.insert(launcher.to_string(), offers);
-    }
-}
-
 /// Tell a held agent's holder something.
 async fn tell_holder(kept: &Kept, tell: crate::hold::Tell) -> Result<(), String> {
     edges::holder::tell(&kept.id, tell).await
@@ -71,121 +66,6 @@ async fn tell_holder(kept: &Kept, tell: crate::hold::Tell) -> Result<(), String>
 /// A session id of the usual shape, made here so the agent is known by it before it has said a word.
 pub(super) fn new_id() -> String {
     airband_core::encode::uuid_v4()
-}
-
-/// How long a new agent is given to be there. One that speaks the Agent Client Protocol through a program
-/// fetched on first use takes a while the first time.
-const STARTS_WITHIN: Duration = Duration::from_secs(150);
-
-/// Start the program for `kept`, new or carried on, in a holder of its own (`airband hold`): a process apart
-/// from the tower, so the agent goes on when the tower is restarted. Returns once the agent is there (the
-/// holder says so), with what its tool calls its session; or with why it is not.
-async fn spawn(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<Started, NotStarted> {
-    spawn_with(app, &*app.procs, kept, fresh).await
-}
-
-/// What starts a held agent's holder: this program's `hold`, told the socket, the folder, the program and how
-/// its turns are given. Nothing is started here.
-fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &std::path::Path, kept: &Kept, fresh: bool) -> Result<(edges::procs::Run, Vec<String>), String> {
-    let launcher = cfg.launchers.get(&kept.launcher).ok_or_else(|| format!("no launcher called {} is configured", kept.launcher))?;
-    let held = launcher.held.as_ref().ok_or_else(|| format!("the launcher {} does not hold its agents", kept.launcher))?;
-    let mut holder = edges::procs::Run { program: me, ..Default::default() };
-    holder.arg("hold").arg("--sock").arg(sock).arg("--cwd").arg(&kept.cwd).arg("--id").arg(&kept.id).arg("--harness").arg(&launcher.harness);
-    // whether the program was started under the id the tower chose: one that was reports under it by itself
-    let mut given_id = false;
-    holder.arg("--by").arg(crate::hold::By::of(held).word());
-    let program: Vec<String> = match held {
-        config::Held::Lines { fresh: new, resume, line, stop } => {
-            holder.arg("--line").arg(line);
-            if let Some(stop) = stop {
-                holder.arg("--stop").arg(stop);
-            }
-            let mut fill = |a: &String| {
-                given_id |= a.contains("{id}");
-                airband_core::template::filled(a, &[("cwd", &kept.cwd), ("id", &kept.id)])
-            };
-            let argv = launcher.command(kept.model.as_deref(), kept.effort.as_deref(), &mut fill);
-            let session: Vec<String> = if fresh { new } else { resume }.iter().map(&mut fill).collect();
-            argv.into_iter().chain(session).collect()
-        }
-        config::Held::Acp { program, mode } => {
-            if let Some(mode) = mode {
-                holder.arg("--mode").arg(mode);
-            }
-            // set by its holder from what the agent itself lists, or it does not start
-            if let Some(m) = &kept.model {
-                holder.arg("--model").arg(m);
-            }
-            if let Some(e) = &kept.effort {
-                holder.arg("--effort").arg(e);
-            }
-            if !fresh {
-                // carried on by what the agent's own tool calls its session, or not at all
-                holder.arg("--session").arg(kept.session.as_ref().ok_or("the tower does not know what its session was called")?);
-            }
-            program.clone()
-        }
-    };
-    holder.arg("--");
-    for a in &program {
-        holder.arg(a);
-    }
-    // AIRBAND_INTERNAL must not leak in: the agent has to report to the tower. AIRBAND_HELD tells its adapter
-    // that this tower holds it, so it says so when it reports in.
-    holder.unset = vec![crate::vars::INTERNAL.into(), crate::vars::HELD_ID.into()];
-    holder.set.push((crate::vars::HELD.into(), "1".into()));
-    // a program that does not know the id reports under whatever its tool calls the session: its adapter is
-    // told the id to report under
-    if !given_id && matches!(held, config::Held::Lines { .. }) {
-        holder.set.push((crate::vars::HELD_ID.into(), kept.id.clone()));
-    }
-    Ok((holder, program))
-}
-
-async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, kept: &Kept, fresh: bool) -> Result<Started, NotStarted> {
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let sock = socket(&kept.id);
-    let (holder, program) = holder_run(&app.cfg(), me, &sock, kept, fresh)?;
-    #[cfg(unix)]
-    {
-        if let Some(dir) = sock.parent() {
-            airband_io::files::private_folder(dir).map_err(|e| format!("cannot make {} private: {e}", dir.display()))?;
-        }
-        airband_io::files::remove(&sock).ok();
-    }
-    procs.start_apart(holder).map_err(|e| format!("its holder did not start: {e}"))?;
-    let called = program.first().cloned().unwrap_or_default();
-    let until = Instant::now() + STARTS_WITHIN;
-    let mut listening = false;
-    while Instant::now() < until {
-        match status(&kept.id).await {
-            Ok(crate::hold::State::Ready { session, offers }) => return Ok(Started { session, offers }),
-            Ok(crate::hold::State::Failed { why }) => return Err(NotStarted::Failed(why)),
-            Ok(crate::hold::State::NoSuch(no)) => return Err(NotStarted::NoSuch(no)),
-            Ok(_) => listening = true,
-            // its holder has gone again without a word: the program could not be started at all
-            Err(_) if listening => return Err(format!("{called} did not start").into()),
-            Err(_) => {}
-        }
-        tokio::time::sleep(Duration::from_millis(150)).await;
-    }
-    // not there in time: it is not left to turn up later as an agent nobody was told about
-    // a holder that turns up late and cannot be told to end is said: it may run on with nobody told of it
-    if let Err(e) = say(&kept.id, format!("{}\n", crate::hold::Tell::End.line()).as_bytes()).await {
-        log(format!("{called} was late and could not be told to end ({e}); it may still start"));
-    }
-    Err(format!("{called} had not started after {} seconds", STARTS_WITHIN.as_secs()).into())
-}
-
-/// Carry on a held agent whose holder has gone, and remember what its session is called now.
-async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
-    let started = spawn(app, kept, false).await.map_err(|e| e.to_string())?;
-    let mut inner = app.change();
-    if let Some(k) = inner.held.iter_mut().find(|k| k.id == kept.id) {
-        k.session = started.session.or(k.session.take());
-    }
-    learn(app, &mut inner, &kept.launcher, started.offers);
-    Ok(())
 }
 
 /// Give a held agent one message of his as its next turn. One whose process has gone (the computer restarted,
@@ -331,83 +211,6 @@ impl Inner {
     }
 }
 
-/// Start a new held agent in `cwd` and give it its task. It returns once the agent is there, and not before:
-/// one that could not be started is an error that says why, and nothing is left on the radio. With no task it
-/// is left waiting for his first word, on the radio at once so he can see it and speak to it.
-/// `model` and `effort` are what he asked for it to be set to, as its tool takes them.
-/// `line` is the chat line the task is written as, so the agent taking it in marks that line seen.
-/// Why it did not start is [`NotStarted`]: what he is told, and what only the log is.
-pub(super) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, model: Option<String>, effort: Option<String>, task: &str, line: &str) -> Result<String, NotStarted> {
-    let harness = app.cfg().launchers.get(launcher).map(|l| l.harness.clone()).ok_or_else(|| format!("no launcher called {launcher} is configured"))?;
-    // nothing is started that no team could hold: it would run with nobody able to speak to it
-    if !a_team_can_hold(&app.read(), cwd) {
-        return Err(NotStarted::Told("That folder has no name a team could have.".into()));
-    }
-    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None };
-    let started = spawn(app, &kept, true).await?;
-    kept.session = started.session;
-    let taken = {
-        let mut inner = app.change();
-        learn(app, &mut inner, launcher, started.offers);
-        inner.held.push(kept.clone());
-        let taken = task.is_empty().then(|| inner.check_in(&Agent { id: kept.id.clone(), harness, cwd: Some(cwd.to_string()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() }));
-        if let Some(s) = inner.session(&kept.id) {
-            s.waiting = true;
-        }
-        taken
-    };
-    if taken == Some(None) {
-        end(app, &kept.id).await;
-        return Err(NotStarted::Told(Say::NoTeam(Unteamed::NotStarted).said()));
-    }
-    if task.is_empty() {
-        app.kick.notify_one();
-    } else if let Err(why) = tell(app, &kept.id, task, &[line.to_string()]).await {
-        // started for this task and it could not be given: it is not left running without it
-        end(app, &kept.id).await;
-        return Err(NotStarted::Failed(why));
-    }
-    Ok(kept.id)
-}
-
-/// The tower has started: carry on every agent it was holding, so each is there to be spoken to. One whose
-/// session cannot be carried on is let go.
-pub(super) async fn carry_on(app: &Arc<App>) {
-    // only the ones still on the radio: one that signed off is finished, and nothing of it is kept
-    let kept: Vec<Kept> = {
-        let mut inner = app.change();
-        inner.drop_held_off_the_radio();
-        inner.held.clone()
-    };
-    let disk = app.read().disk.clone();
-    for k in to_carry_on(kept, &*disk) {
-        // one at a time with a delivery that may be starting it too
-        let reviving = app.reviving.one_at_a_time(&k.id);
-        let _one = reviving.lock().await;
-        // its holder outlived the last tower, or a delivery started it: it is running, and there is nothing to do
-        if status(&k.id).await.is_ok() {
-            continue;
-        }
-        if let Err(e) = revive(app, &k).await {
-            log(format!("could not carry on held agent {}: {e}", short_id(&k.id)));
-        }
-    }
-}
-
-/// The held agents worth carrying on: the ones whose folder is still there. One whose folder has gone could
-/// not be started in it, and is said and left.
-fn to_carry_on(kept: Vec<Kept>, folders: &dyn edges::folders::Folders) -> Vec<Kept> {
-    kept.into_iter()
-        .filter(|k| {
-            let there = folders.exists(&k.cwd);
-            if !there {
-                log(format!("did not carry on held agent {}: its folder is gone", short_id(&k.id)));
-            }
-            there
-        })
-        .collect()
-}
-
 impl Inner {
     /// Let go of what is kept of held agents that are no longer on the radio.
     pub(super) fn drop_held_off_the_radio(&mut self) {
@@ -453,105 +256,6 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
 /// An agent has signed off: if the tower held it, it holds it no more.
 pub(super) fn forget(inner: &mut Inner, id: &str) {
     inner.held.retain(|k| k.id != id);
-}
-
-/// The launcher that carries on an agent of `harness` the tower holds: of the launchers of that harness that
-/// hold their agents, by the one rule (`launch::which_launcher`): his usual launcher when it is one of them,
-/// else the only one, else he is asked.
-fn holder_for(cfg: &config::Config, harness: &str) -> launch::Starts {
-    let holding: Vec<LauncherId> = cfg.launchers.iter().filter(|(_, l)| l.harness == harness && l.held.is_some()).map(|(name, _)| LauncherId::new(name.as_str())).collect();
-    launch::which_launcher(cfg.launcher.as_ref(), &holding)
-}
-
-/// The coding tools whose agents a launcher here would carry on, by the one rule (`holder_for`): what a
-/// take-over needs of this computer's settings.
-pub(super) fn carried_on(cfg: &config::Config) -> Vec<String> {
-    let mut tools: Vec<String> = cfg.launchers.values().filter(|l| l.held.is_some()).map(|l| l.harness.clone()).filter(|h| matches!(holder_for(cfg, h), launch::Starts::This(_))).collect();
-    tools.sort();
-    tools.dedup();
-    tools
-}
-
-/// Whether the tower can take this agent over as things are: it does not run it already, a launcher here
-/// carries on its tool's agents (`carried`, from [`carried_on`]), and it knows the agent's folder, its process
-/// and a team to put it in. Whether it is in the middle of something is asked at the moment he taps.
-pub(super) fn can_take_over(inner: &Inner, s: &Session, carried: &[String]) -> bool {
-    s.agent.deliver != Some(Deliver::Held) && carried.contains(&s.agent.harness) && s.agent.pid.is_some() && s.agent.cwd.as_deref().is_some_and(|cwd| a_team_can_hold(inner, cwd))
-}
-
-/// Take over an agent he started in a terminal of his own: end that process and carry the same session on in
-/// one the tower holds. Only for an agent whose process the tower knows, so that two never run one session.
-pub(super) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), String> {
-    let (session, launcher) = {
-        let inner = app.read();
-        let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
-        // carried on by a launcher that runs this agent's own harness: never one tool's session under another
-        let launcher = holder_for(&app.cfg(), &s.agent.harness);
-        (s, launcher)
-    };
-    if session.agent.deliver == Some(Deliver::Held) {
-        return Err("airband already runs this one.".into());
-    }
-    let launcher = match launcher {
-        launch::Starts::This(launcher) => launcher.to_string(),
-        launch::Starts::Nobody => return Err(format!("No launcher here runs {} agents itself.", session.agent.harness)),
-        // the take-over is a button, which carries no answer back: he is told the names to choose between
-        launch::Starts::Which(several) => {
-            let named: Vec<String> = launch::sayable(&app.cfg(), &several).into_iter().map(|(_, n)| n).collect();
-            return Err(format!("It could be carried on by {}, and none of them is the usual one, so it was left running in its terminal.", super::route::either(&named)));
-        }
-    };
-    let cwd = session.agent.cwd.clone().ok_or("airband does not know which folder it is in.")?;
-    let pid = session.agent.pid.ok_or("airband cannot find it running on this computer. Close it in its terminal, then start it from here.")?;
-    if !session.waiting {
-        return Err("It is in the middle of something. Take it over when it has stopped.".into());
-    }
-    // nothing is ended that the tower could not then hold: a team must be there for it before its terminal
-    // session goes
-    if !a_team_can_hold(&app.read(), &cwd) {
-        return Err(Say::NoTeam(Unteamed::LeftRunning).said());
-    }
-    // ending it signs it off: written down first is the team it goes back to, by whoever put it there
-    app.change().put(id, &session.team, session.moved.unwrap_or(Mover::Tower));
-    // ask it to end, and wait for it to be gone: two processes must never run one session, so the one the
-    // tower holds can only start once this one has ended
-    if edges::procs::end_and_wait(&*app.procs, pid).await.is_err() {
-        return Err("Its terminal session did not end. Close it there, then try again.".into());
-    }
-    let mut kept = Kept { id: id.to_string(), cwd, launcher, model: None, effort: None, session: Some(id.to_string()) };
-    // ending it signed it off; it reports in again from the new process, under the same id
-    let started = spawn(app, &kept, false).await.map_err(|e| format!("Its terminal session ended, but airband could not carry it on: {e}"))?;
-    kept.session = started.session.or(kept.session);
-    let taken = {
-        let mut inner = app.change();
-        learn(app, &mut inner, &kept.launcher, started.offers);
-        inner.held.retain(|k| k.id != id);
-        inner.held.push(kept);
-        // it is on the radio from now, before it has reported in: held, and reachable
-        let mut agent = session.agent.clone();
-        agent.deliver = Some(Deliver::Held);
-        agent.pid = None;
-        let taken = inner.check_in(&agent).is_some();
-        if taken {
-            if !inner.keep_name(id, session.callsign.clone()) {
-                log(format!("{} was taken while it moved, so it keeps the name it came back with", short_id(id)));
-            }
-            if let Some(s) = inner.session(id) {
-                s.agent.deliver = Some(Deliver::Held);
-                s.agent.pid = None;
-                s.waiting = true;
-            }
-            inner.tell();
-        }
-        taken
-    };
-    if !taken {
-        // the session goes on in the holder just started: let it go, so nothing runs that nobody can speak to
-        end(app, id).await;
-        return Err(Say::NoTeam(Unteamed::Stopped).said());
-    }
-    log(format!("took over {}", short_id(id)));
-    Ok(())
 }
 
 #[cfg(test)]

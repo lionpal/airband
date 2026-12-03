@@ -1,0 +1,400 @@
+//! Permission, asked from the phone. A harness that would stop and ask at the keyboard can ask the tower first:
+//! the request goes into the feed as a question with Allow and Deny, and his answer goes back to the harness.
+//!
+//! What this must never do is decide. The tower passes on his answer and nothing else: there is no default, no
+//! "whatever you think best", and nothing a model says counts as a yes. The line he reads is built from what the
+//! harness sent, word for word, not rewritten, because it is what will run on his computer. If no radio is
+//! there to be asked, the harness is told so at once and asks in its own way.
+//!
+//! Here: a request put to him, waited on and withdrawn. `answer` is his answer to one; `records` watches the
+//! tools' own records of the calls.
+use super::*;
+use airband_core::agent::{PermissionAsk, PermissionState};
+
+mod answer;
+mod records;
+pub(super) use answer::{Leave, answer, asked_leave};
+use records::*;
+pub(super) use records::{Watching, look_at_records};
+
+/// One request for permission.
+pub(super) struct Permit {
+    pub(super) agent_id: String,
+    /// The log line that puts it to him.
+    pub(super) entry: String,
+    /// His answer, once he has given it: allowed or not, and his reason if he refused with one.
+    pub(super) decided: Option<(bool, String)>,
+    pub(super) asked: Instant,
+    /// When the harness last asked where this stands. It asks every few seconds while it waits; one that has
+    /// stopped asking has stopped waiting.
+    pub(super) polled: Instant,
+    /// It is a question of the agent's, not a request for leave: whatever he says is the answer.
+    pub(super) question: bool,
+    /// When the tool stops waiting on it, in seconds since 1970, if the tool said.
+    pub(super) until: Option<u64>,
+}
+impl Permit {
+    /// How it ended once nobody waits on it: past the time its tool gave it, the tool settled it itself;
+    /// otherwise nobody asks after it any more.
+    pub(super) fn unwaited(&self) -> Ended {
+        if self.until.is_some_and(|t| airband_core::clock::now_secs() >= t) { Ended::RanOut } else { Ended::Gone }
+    }
+    /// Is the harness still waiting on this? A decided one waits to be collected; an undecided one is over
+    /// when the harness has stopped asking after it, the time its tool gave it is up, or an hour has gone by.
+    pub(super) fn live(&self) -> bool {
+        let in_time = self.until.is_none_or(|t| airband_core::clock::now_secs() < t);
+        self.asked.elapsed() < Duration::from_secs(3600) && (self.decided.is_some() || (in_time && self.polled.elapsed() < Duration::from_secs(60)))
+    }
+}
+
+/// Why a request was not put to him, as the log says it. The harness then asks at its own keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotAsked {
+    /// It came in a shape this tower does not read.
+    OtherSchema,
+    /// His settings say requests are not put to him (`permission_wait` is 0).
+    TurnedOff,
+    /// No radio is following the chat or on a call, and no phone has said where it can be woken.
+    NobodyToAsk,
+    /// The agent it is for could not be put on the radio.
+    NoAgent,
+    /// The time the tool gave it was over before it came.
+    PastItsTime,
+}
+
+impl NotAsked {
+    fn said(self) -> &'static str {
+        match self {
+            NotAsked::OtherSchema => "it came in a shape this tower does not read",
+            NotAsked::TurnedOff => "putting requests to him is turned off (permission_wait is 0)",
+            NotAsked::NobodyToAsk => "no radio is there and no phone can be woken",
+            NotAsked::NoAgent => "the agent it is for could not be put on the radio",
+            NotAsked::PastItsTime => "the time its tool gave it was over before it came",
+        }
+    }
+}
+
+/// A harness asks. The question goes into the feed, and the id comes back for fetching the answer.
+pub(super) fn ask(app: &Arc<App>, ask: PermissionAsk) -> PermissionState {
+    // A tool that settles its own prompt meanwhile writes down how: watched here, not by the hook, which the tool
+    // can end with no word. Its first look is now, as the request comes: the call it is for is the one open now,
+    // or the next one written.
+    let watch = ask.settled_in.as_ref().and_then(|record| crate::adapters::settled(&ask.agent.harness, record)).map(|mut watch| {
+        // a first look finds the call; nothing is settled before the call it is for is known
+        let _first: Option<crate::adapters::Settled> = watch();
+        watch
+    });
+    match put(app, &ask, watch) {
+        Ok(state) => state,
+        Err(why) => {
+            log(format!("{}: asks permission; not put to him, so it is asked at the keyboard: {}", short_id(&ask.agent.id), why.said()));
+            PermissionState { state: agent::Leave::Nobody, ..PermissionState::default() }
+        }
+    }
+}
+
+fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch>) -> Result<PermissionState, NotAsked> {
+    if ask.schema != agent::SCHEMA {
+        return Err(NotAsked::OtherSchema);
+    }
+    if app.cfg().permission_wait == 0 {
+        return Err(NotAsked::TurnedOff);
+    }
+    if wait_for(app.cfg().permission_wait, ask.until) == 0 {
+        return Err(NotAsked::PastItsTime);
+    }
+    let mut inner = app.change();
+    // no radio is following the chat or on a call, and no phone can be woken to be told: there is nobody to ask
+    if !inner.following() && !inner.connected() && !app.push.can_wake(&app.cfg()) {
+        return Err(NotAsked::NobodyToAsk);
+    }
+    if inner.check_in(&ask.agent).is_none() {
+        return Err(NotAsked::NoAgent);
+    }
+    let agent_id = ask.agent.id.clone();
+    let session = {
+        let Some(s) = inner.session(&agent_id) else { return Err(NotAsked::NoAgent) };
+        s.waiting = true;
+        s.clone()
+    };
+    // one request at a time from each agent: an earlier one it has moved on from is withdrawn
+    let earlier: Vec<String> = inner.permits.iter().filter(|(_, p)| p.agent_id == agent_id && p.decided.is_none()).map(|(id, _)| id.clone()).collect();
+    for id in earlier {
+        inner.close_permit(&id, Ended::Replaced);
+    }
+    inner.no_longer_waiting(&agent_id);
+    // The tool's nudge that it asks leave at its keyboard can come before its request does (they come by two
+    // hooks, in no set order). When the agent's latest line is that nudge, the card takes its place: one line,
+    // the request itself.
+    let nudge = ask.question.is_none().then(|| inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(agent_id.as_str()))).flatten().filter(|e| e.note == Some(airband_core::radio::Note::LeaveAtKeyboard)).map(|e| e.id.clone());
+    if let Some(line) = &nudge {
+        log(format!("{}: its request takes the place of its tool's nudge that it asks at the keyboard", short_id(&agent_id)));
+        inner.log.retain(|e| &e.id != line);
+        // the card is a notification of its own, not the nudge's
+        inner.pushed.remove(line);
+    }
+    let (id, entry_id) = (config::random_hex(8), nudge.unwrap_or_else(|| config::random_hex(8)));
+    let what = ask.what.trim();
+    // a question of the agent's is put as the question it is, with its own answers; anything else as "may I"
+    let (line, options, detail, more) = match &ask.question {
+        Some(q) => {
+            log(format!("{}: asks him a question", short_id(&session.agent.id)));
+            let choices: Vec<String> = q.choices.iter().filter(|c| c.chars().count() <= 28).take(4).cloned().collect();
+            let all = if q.choices.is_empty() { q.text.clone() } else { format!("{}\n\n{}", q.text, q.choices.iter().map(|c| format!("- {c}")).collect::<Vec<_>>().join("\n")) };
+            // a long question is shown by its opening; all of it is one tap away, as for any message
+            let line = airband_core::prose::clip(&q.text, 220);
+            let more = !q.choices.is_empty() || q.text.chars().count() > 220;
+            (line, if choices.len() == q.choices.len() { choices } else { Vec::new() }, all, more)
+        }
+        None => {
+            log(format!("{}: asks permission ({} characters)", short_id(&session.agent.id), what.chars().count()));
+            let line = Request::waiting(what).line().unwrap_or_default();
+            let more = !ask.detail.trim().is_empty();
+            let detail = if more { ask.detail.clone() } else { line.clone() };
+            (line, vec![ALLOW.into(), DENY.into()], detail, more)
+        }
+    };
+    // on a call it is read out like any other question
+    inner.record(Entry { short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request::waiting(what)), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
+    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), until: ask.until });
+    // he had the chat open a moment ago and may have put the phone down since: it is woken if so
+    push::consider(app, &mut inner, &entry_id);
+    inner.tell();
+    if let Some(watch) = watch {
+        watch_settled(app.clone(), id.clone(), entry_id.clone(), watch);
+    }
+    Ok(PermissionState { id, state: agent::Leave::Pending, message: String::new(), wait_seconds: wait_for(app.cfg().permission_wait, ask.until) })
+}
+
+/// How long the harness is to wait on him now: his setting, and never past the tool's own time for it.
+fn wait_for(setting: u64, until: Option<u64>) -> u64 {
+    until.map_or(setting, |t| setting.min(t.saturating_sub(airband_core::clock::now_secs())))
+}
+
+/// Where a request stands. Held open for up to `wait` seconds while there is no answer.
+pub(super) async fn state(app: &Arc<App>, id: &str, wait: u64) -> PermissionState {
+    let until = tokio::time::Instant::now() + Duration::from_secs(wait.min(airband_core::radio::wire::FeedQuery::WAIT_MOST as u64));
+    // the harness is asking now, and again when this answers: that is what says it still waits on him
+    let polled = |app: &App| {
+        if let Some(permit) = app.change().permits.get_mut(id) {
+            permit.polled = Instant::now();
+        }
+    };
+    polled(app);
+    let mut changes = app.watch_changes();
+    loop {
+        let (decided, tool_until) = match app.read().permits.get(id) {
+            None => return PermissionState { id: id.into(), state: agent::Leave::Gone, ..PermissionState::default() },
+            Some(permit) => (permit.decided.clone(), permit.until),
+        };
+        if let Some((allow, message)) = decided {
+            // handed over: the harness has its answer
+            app.change().permits.remove(id);
+            return PermissionState { id: id.into(), state: if allow { agent::Leave::Allow } else { agent::Leave::Deny }, message, wait_seconds: 0 };
+        }
+        // woken when the state changes, and only then looked at again
+        if tokio::time::timeout_at(until, changes.changed()).await.is_err() {
+            polled(app);
+            return PermissionState { id: id.into(), state: agent::Leave::Pending, message: String::new(), wait_seconds: wait_for(app.cfg().permission_wait, tool_until) };
+        }
+    }
+}
+
+/// The harness has stopped waiting: it asks in its own way, or the request was settled there. The question in
+/// the feed is no longer one he can answer from here, and says which.
+pub(super) fn withdraw(app: &App, id: &str, why: airband_core::radio::wire::Withdrawn) {
+    use airband_core::radio::wire::Withdrawn;
+    let mut inner = app.change();
+    if let Some(p) = inner.permits.get(id) {
+        let agent = p.agent_id.clone();
+        log(format!("{}: its request for leave is taken back: {}", short_id(&agent), match why {
+            Withdrawn::Unanswered => "no answer from the phone in time; it asks at the keyboard",
+            Withdrawn::SettledThere => "it was settled at the keyboard",
+            Withdrawn::RanOut => "the time its tool gave it ran out",
+            Withdrawn::RefusedByTool => "its tool refused it itself",
+            Withdrawn::ToolLost => "its tool could no longer be heard; it is put to him again once it can be",
+        }));
+    }
+    inner.close_permit(id, match why {
+        Withdrawn::Unanswered => Ended::AtKeyboard,
+        Withdrawn::SettledThere => Ended::SettledThere,
+        Withdrawn::RanOut => Ended::RanOut,
+        Withdrawn::RefusedByTool => Ended::RefusedByTool,
+        Withdrawn::ToolLost => Ended::ToolLost,
+    });
+    inner.tell();
+}
+
+/// How a request ended (`Inner::close_permit`).
+pub(super) enum Ended {
+    /// He answered: yes or no, his reason with a no, and the radio he answered from.
+    Answered(bool, String, String),
+    /// The harness stopped waiting for the phone and is asking at its keyboard.
+    AtKeyboard,
+    /// The tool says it was settled at its keyboard: answered there, or refused by the tool itself.
+    SettledThere,
+    /// The time the tool gave it ran out: the tool settled it itself.
+    RanOut,
+    /// The tool refused it itself, by its own rules, with nobody's answer.
+    RefusedByTool,
+    /// The tool could no longer be heard while it was on his phone: it is put to him again once it can be.
+    ToolLost,
+    /// The same agent asked something newer.
+    Replaced,
+    /// Nobody asks after it any more: it was answered at the keyboard, or the agent has gone.
+    Gone,
+}
+
+impl Ended {
+    /// How its line says it ended, when it was not by his answer from here.
+    fn unanswered(&self) -> Option<RequestEnded> {
+        match self {
+            Ended::Answered(..) => None,
+            Ended::AtKeyboard => Some(RequestEnded::AtKeyboard),
+            Ended::SettledThere => Some(RequestEnded::SettledThere),
+            Ended::RanOut => Some(RequestEnded::RanOut),
+            Ended::RefusedByTool => Some(RequestEnded::RefusedByTool),
+            Ended::ToolLost => Some(RequestEnded::ToolLost),
+            Ended::Replaced => Some(RequestEnded::Replaced),
+            Ended::Gone => Some(RequestEnded::Gone),
+        }
+    }
+    /// Whether the agent is waiting on him once it ended this way: it asks at its own keyboard now, or may (its
+    /// tool could not be heard), or it asked something newer.
+    fn still_waits(&self) -> bool {
+        matches!(self, Ended::AtKeyboard | Ended::ToolLost | Ended::Replaced)
+    }
+}
+
+/// What the Allow and Deny buttons send: the two answers that need no reading.
+pub(super) use airband_core::radio::{ALLOW, DENY};
+
+/// A line that is, or was, a request for leave: what it asked to do, and how it ended once it is over. The
+/// line's words are made from this, so its ending is never read back out of its text.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Request {
+    /// What it asked leave to do. Nothing for a line kept before this was written down.
+    pub(super) what: Option<String>,
+    /// How the request ended without his answer; nothing while it waits, or once he answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) ended: Option<RequestEnded>,
+}
+
+/// How a request for leave ended, when it was not by his answer from here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum RequestEnded {
+    /// The agent asks at its own keyboard now.
+    AtKeyboard,
+    /// It was settled at the tool's own keyboard.
+    SettledThere,
+    /// The time the tool gave it ran out, and the tool settled it itself.
+    RanOut,
+    /// The tool refused it itself, by its own rules, with nobody's answer.
+    RefusedByTool,
+    /// The tool could no longer be heard while it was on his phone; it is put to him again once it can be.
+    ToolLost,
+    /// The same agent asked something newer.
+    Replaced,
+    /// Nobody asked after it any more: it was answered at the keyboard, or the agent has gone.
+    Gone,
+    /// The tower started again while it waited, and no harness waits on anything asked before that.
+    TowerRestarted,
+    /// He allowed it, from a radio.
+    Allowed,
+    /// He refused it, from a radio.
+    Refused,
+}
+
+impl Request {
+    /// A request still waiting on him.
+    pub(super) fn waiting(what: &str) -> Request {
+        Request { what: Some(what.to_string()), ended: None }
+    }
+    /// The line he sees for it, when what it asked is known.
+    pub(super) fn line(&self) -> Option<String> {
+        self.what.as_deref().map(|what| Say::Leave { what, ended: self.ended }.said())
+    }
+}
+
+impl Inner {
+    /// A request ends: he answered it, the harness stopped waiting and asks at its keyboard, it asked
+    /// something newer, or it is gone. This is the one way any of those happens. The line stops offering an
+    /// answer (and, unanswered, says where the question went), it leaves the call queue, and the agent is
+    /// waiting on him from now only if it is asking at its keyboard.
+    pub(super) fn close_permit(&mut self, id: &str, ended: permit::Ended) {
+        let ended_before = self.ended.len();
+        let (agent_id, entry) = match &ended {
+            // his answer waits here for the harness to collect it
+            permit::Ended::Answered(allow, reason, _) => {
+                let Some(permit) = self.permits.get_mut(id) else { return };
+                permit.decided = Some((*allow, reason.clone()));
+                (permit.agent_id.clone(), permit.entry.clone())
+            }
+            _ => {
+                let Some(permit) = self.permits.remove(id) else { return };
+                (permit.agent_id, permit.entry)
+            }
+        };
+        match ended {
+            // answered: a request for leave offers nothing more, and says what he said
+            permit::Ended::Answered(allow, ..) => self.end_line(&entry, Dropped::Answered, |e| {
+                if let Some(request) = e.leave.as_mut() {
+                    e.options.clear();
+                    request.ended = Some(if allow { permit::RequestEnded::Allowed } else { permit::RequestEnded::Refused });
+                    if let Some(line) = request.line() {
+                        e.short = Some(line);
+                    }
+                }
+            }),
+            _ => {
+                if let Some(how) = ended.unanswered() {
+                    self.close_line(&entry, how);
+                }
+            }
+        }
+        // answered from a radio: that radio has it done with already, and only the others have its
+        // notification taken down
+        if let permit::Ended::Answered(_, _, radio) = &ended {
+            super::push::done_on(self, ended_before, radio);
+        }
+        if let Some(s) = self.session(&agent_id) {
+            s.waiting = ended.still_waits();
+        }
+    }
+    /// At start: no harness is waiting on anything asked before the tower stopped, so every request for leave
+    /// still offering an answer is over.
+    pub(super) fn close_requests_from_before(&mut self) {
+        let open: Vec<String> = self.log.iter().filter(|e| e.leave.is_some() && !e.options.is_empty()).map(|e| e.id.clone()).collect();
+        for id in open {
+            self.close_line(&id, permit::RequestEnded::TowerRestarted);
+        }
+    }
+    /// The line of a request that is over.
+    pub(super) fn close_line(&mut self, entry: &str, how: permit::RequestEnded) {
+        self.end_line(entry, Dropped::PermissionEnded, |e| {
+            e.options.clear();
+            if let Some(request) = e.leave.as_mut() {
+                request.ended = Some(how);
+                if let Some(line) = request.line() {
+                    e.short = Some(line);
+                }
+            }
+        });
+    }
+    /// A line that was waiting on a request stops waiting: it is changed as `change` says, it leaves the
+    /// call queue for the reason given if he had not heard it yet, and every radio sees it again.
+    fn end_line(&mut self, entry: &str, why: Dropped, change: impl FnOnce(&mut Entry)) {
+        if let Some(e) = self.log.iter_mut().find(|e| e.id == entry) {
+            e.permit = None;
+            change(e);
+        }
+        if self.log.iter().any(|e| e.id == entry && e.aloud.unheard()) {
+            self.set_aloud(entry, Aloud::dropped(why));
+        }
+        self.touch(entry);
+    }
+}
+
+#[cfg(test)]
+mod tests;
