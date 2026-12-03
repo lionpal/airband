@@ -20,10 +20,10 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
         log(format!("cannot find {} on this PATH; run `airband install` again once it is installed", p.words()));
     }
     let port = cfg.port;
-    local::listen_after(port);
     let local_model = judge::local_model(&cfg.summarizer);
     // the database is read before anything is served, and on no thread that serves
     let app = open(cfg)?;
+    app.settings.local.listen_after(port);
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     rt.block_on(async move {
         let router = http::router(app.clone());
@@ -115,7 +115,8 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
         }
     });
     if let Some((model, server)) = local_model {
-        tasks.once("local model", move || match local::ensure(&model, &server, local::Patience::Long) {
+        let here = app.settings.local.clone();
+        tasks.once("local model", move || match here.ensure(&model, &server, local::Patience::Long) {
             Ok(_) => log("local model: ready"),
             Err(why) => log(format!("local model: {why}")),
         });
@@ -193,7 +194,8 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let push = push::Wake::load(&store, saver.keeper())?;
     let reached = reached::Reached::load(&store, saver.keeper())?;
     SAVER.set(saver.flusher()).ok();
-    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), procs: Arc::new(edges::procs::SystemProcs), deliverer: None, listening: Default::default(), replies: Default::default() });
+    let procs: Arc<dyn edges::procs::Procs + Send> = Arc::new(edges::procs::SystemProcs);
+    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer: None, listening: Default::default(), replies: Default::default() });
     // what was changed while starting (a credential masked in a kept message) is written now, not at the next
     // thing an agent says
     drop(app.change());

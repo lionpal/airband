@@ -15,18 +15,19 @@ pub(crate) fn triage(cfg: Config) -> Result<(), String> {
 pub(crate) fn try_model(cfg: &Config) -> Result<String, String> {
     let rt = runtime()?;
     // a model on this computer is fetched the first time: wait through that, and say so
-    local::listen_after(cfg.port);
+    let settings = Settings::held(cfg.clone());
+    settings.local.listen_after(cfg.port);
     if let Some((model, server)) = judge::local_model(&cfg.summarizer) {
         println!("  Fetching the model and starting it. The first time this is a few gigabytes and takes a while.");
-        if let Err(why) = local::ensure(&model, &server, local::Patience::Long) {
-            local::stop();
+        if let Err(why) = settings.local.ensure(&model, &server, local::Patience::Long) {
+            settings.local.stop();
             return Err(why);
         }
     }
     println!("  Asking it something…");
-    let answered = rt.block_on(judge::ask_model(&Settings::held(cfg.clone()), judge::READY.into())).map(|_| "It answers.".into());
+    let answered = rt.block_on(judge::ask_model(&settings, judge::READY.into())).map(|_| "It answers.".into());
     // a model this command started on this computer is stopped again: the tower starts its own
-    local::stop();
+    settings.local.stop();
     answered
 }
 

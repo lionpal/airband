@@ -12,6 +12,12 @@ pub(in crate::tower) trait Folders: Send + Sync {
     fn real(&self, folder: &str) -> String;
     /// The folder as he would read it: under his home it starts with `~`.
     fn shown(&self, at: &Path) -> String;
+    /// What is at this path as it really is on disk, links followed, when anything is there.
+    fn found(&self, path: &Path) -> Option<std::path::PathBuf>;
+    /// The names of the folders inside this one he would see: none whose name starts with a dot.
+    fn inside(&self, at: &Path) -> std::io::Result<Vec<String>>;
+    /// Make a folder, and those it is in.
+    fn make(&self, at: &Path) -> std::io::Result<()>;
 }
 
 /// This computer's own disk.
@@ -28,6 +34,16 @@ impl Folders for Disk {
     fn shown(&self, at: &Path) -> String {
         let home = crate::config::home();
         shown_under(&[airband_io::files::real_path(&home).ok(), Some(home)].into_iter().flatten().collect::<Vec<_>>(), at)
+    }
+    fn found(&self, path: &Path) -> Option<std::path::PathBuf> {
+        airband_io::files::real_path(path).ok()
+    }
+    fn inside(&self, at: &Path) -> std::io::Result<Vec<String>> {
+        let entries = airband_io::files::entries(at)?;
+        Ok(entries.into_iter().filter(|e| e.is_dir()).filter_map(|e| Some(e.file_name()?.to_str()?.to_string())).filter(|name| !name.starts_with('.')).collect())
+    }
+    fn make(&self, at: &Path) -> std::io::Result<()> {
+        airband_io::files::make_folder(at)
     }
 }
 
@@ -89,6 +105,16 @@ impl Folders for FakeFolders {
     fn shown(&self, at: &Path) -> String {
         shown_under(&["/home/him".into()], at)
     }
+    fn found(&self, path: &Path) -> Option<std::path::PathBuf> {
+        Some(self.real(&path.display().to_string())).filter(|f| self.exists(f)).map(Into::into)
+    }
+    /// The folders it holds one step inside this one.
+    fn inside(&self, at: &Path) -> std::io::Result<Vec<String>> {
+        Ok(self.0.iter().filter_map(|f| Path::new(f).strip_prefix(at).ok()).filter(|rest| rest.components().count() == 1).map(|rest| rest.display().to_string()).filter(|name| !name.starts_with('.')).collect())
+    }
+    fn make(&self, _at: &Path) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::ReadOnlyFilesystem.into())
+    }
 }
 
 #[cfg(test)]
@@ -107,6 +133,15 @@ mod tests {
         }
         fn shown(&self, at: &Path) -> String {
             at.display().to_string()
+        }
+        fn found(&self, path: &Path) -> Option<std::path::PathBuf> {
+            Some(path.to_path_buf())
+        }
+        fn inside(&self, _at: &Path) -> std::io::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn make(&self, _at: &Path) -> std::io::Result<()> {
+            Ok(())
         }
     }
 

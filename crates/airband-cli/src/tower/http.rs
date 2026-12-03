@@ -227,7 +227,7 @@ pub(super) mod tests {
         let saver = saver::Saver::start(store.clone());
         let push = push::Wake::load(&store, saver.keeper()).unwrap();
         let reached = reached::Reached::load(&store, saver.keeper()).unwrap();
-        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), procs, deliverer, listening: Default::default(), replies: Default::default() })
+        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default() })
     }
 
     fn presence(radio: Option<RadioId>, header: Option<&str>) -> Request {

@@ -222,7 +222,8 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     let task = idea.task.as_str();
     let say = |s: String| reply(s, false);
     let (project, cwd) = (place.name.as_str(), place.folder.clone());
-    if !std::path::Path::new(&cwd).is_dir() {
+    let disk = app.read().disk.0.clone();
+    if !disk.exists(&cwd) {
         return Err(say(format!("The folder for {project} is gone.")));
     }
     let (named, launcher) = starter(app, idea, by).map_err(|e| say(e.words()))?;
@@ -291,8 +292,9 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     // AIRBAND_INTERNAL must not leak in: the new agent has to report to the tower
     // A launcher hands the agent off and ends: its ending is what says how it went, waited for as long as it
     // takes. Never cut short on a clock while it goes on, which could start a second agent when he asks again.
-    let run = tokio::process::Command::from(airband_io::child::command(program)).args(args).current_dir(&cwd).env_remove(INTERNAL_ENV).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output();
-    match run.await {
+    let mut run = edges::procs::Run::of(program, args);
+    (run.folder, run.unset) = (Some(cwd.clone().into()), vec![INTERNAL_ENV.to_string()]);
+    match app.procs.run(run).await {
         Ok(out) if out.status.success() => {
             log(format!("launched by {named}{with}, with a task of {} characters", task.chars().count()));
             // handed off to a program of its own: nothing says which agent it becomes when it reports in

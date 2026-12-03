@@ -14,37 +14,48 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::OnceLock;
 
-/// Where the server listens: ten ports up from the tower's own, on the loopback address only. Set once, as the
-/// tower starts.
-static PORT: OnceLock<u16> = OnceLock::new();
-/// The server this run started, and the model it has.
-static RUNNING: Mutex<Option<(String, Child)>> = Mutex::new(None);
-/// Held while the program that runs a model is fetched, apart from `RUNNING`: a fetch takes minutes, and what
-/// only asks whether the model is ready is not kept waiting through it.
-static FETCHING: Mutex<()> = Mutex::new(());
-
-/// `fetch`, one at a time. A [`Patience::Long`] caller waits for one already under way; any other is told the
-/// program is still being fetched.
-fn fetched_apart<T>(patience: Patience, fetch: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let _one = match patience {
-        Patience::Long => crate::lock::held(&FETCHING),
-        Patience::Moment => match FETCHING.try_lock() {
-            Ok(one) => one,
-            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return Err("the program that runs the model is still being fetched".into()),
-        },
-    };
-    fetch()
+/// The model run on this computer for one set of settings ([`Settings`]): where its server listens, the server
+/// this run started, and the fetch of its program.
+#[derive(Default)]
+pub(crate) struct Local {
+    /// Where the server listens: ten ports up from the tower's own, on the loopback address only. Set once, as
+    /// the tower (or `airband setup`) starts.
+    port: OnceLock<u16>,
+    /// The server this run started, and the model it has.
+    running: Mutex<Option<(String, Child)>>,
+    /// Held while the program that runs a model is fetched, apart from `running`: a fetch takes minutes, and
+    /// what only asks whether the model is ready is not kept waiting through it.
+    fetching: Mutex<()>,
 }
 
-pub(crate) fn listen_after(tower_port: u16) {
-    PORT.set(tower_port.saturating_add(10)).ok();
-}
+impl Local {
+    /// `fetch`, one at a time. A [`Patience::Long`] caller waits for one already under way; any other is told the
+    /// program is still being fetched.
+    fn fetched_apart<T>(&self, patience: Patience, fetch: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let _one = match patience {
+            Patience::Long => crate::lock::held(&self.fetching),
+            Patience::Moment => match self.fetching.try_lock() {
+                Ok(one) => one,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return Err("the program that runs the model is still being fetched".into()),
+            },
+        };
+        fetch()
+    }
 
-/// The port the model's server listens on: set from the tower's own when it starts ([`listen_after`]). Never
-/// one made up here: a server on a port nobody set could be another tower's.
-fn port() -> Result<u16, String> {
-    PORT.get().copied().ok_or_else(|| "airband has not said where its local model listens".to_string())
+    pub(crate) fn listen_after(&self, tower_port: u16) {
+        self.port.set(tower_port.saturating_add(10)).ok();
+    }
+
+    /// The port the model's server listens on: set from the tower's own when it starts ([`Local::listen_after`]). Never
+    /// one made up here: a server on a port nobody set could be another tower's.
+    fn port(&self) -> Result<u16, String> {
+        self.port.get().copied().ok_or_else(|| "airband has not said where its local model listens".to_string())
+    }
+
+    fn address(&self) -> Result<String, String> {
+        Ok(format!("http://127.0.0.1:{}", self.port()?))
+    }
 }
 
 fn dir() -> PathBuf {
@@ -59,9 +70,7 @@ fn server_row(id: &str) -> Result<&'static airband_core::catalog::Server, String
 fn program(server: &airband_core::catalog::Server) -> PathBuf {
     dir().join(&server.program)
 }
-fn address() -> Result<String, String> {
-    Ok(format!("http://127.0.0.1:{}", port()?))
-}
+
 
 /// Fetch the server program, if it is not here yet. Blocks while it downloads (about 17 MB).
 fn fetch(server: &airband_core::catalog::Server) -> Result<PathBuf, String> {
@@ -86,9 +95,9 @@ fn fetch(server: &airband_core::catalog::Server) -> Result<PathBuf, String> {
     }
     let packed = dir().join(&archive.file);
     airband_io::files::write_atomic(&packed, &bytes).map_err(|e| e.to_string())?;
-    let unpacked = airband_io::child::command(crate::platform::TAR).arg("-xzf").arg(&packed).arg("-C").arg(dir()).status().map_err(|e| format!("could not unpack it: {e}"))?;
+    let unpacked = edges::procs::Procs::run_here(&edges::procs::SystemProcs, edges::procs::Run::of(crate::platform::TAR, [std::ffi::OsString::from("-xzf"), packed.clone().into(), "-C".into(), dir().into()]));
     airband_io::files::remove(&packed).ok();
-    if !unpacked.success() || !program.is_file() {
+    if !unpacked || !program.is_file() {
         return Err("the program that runs the model could not be unpacked".into());
     }
     Ok(program)
@@ -99,34 +108,35 @@ fn ended(child: &mut Child) -> bool {
     child.try_wait().is_ok_and(|done| done.is_some())
 }
 
-fn healthy() -> bool {
-    let client = airband_io::http::Client::new(Duration::from_secs(2));
-    address().is_ok_and(|at| crate::adapters::taken(client.send(airband_io::http::Ask::get(format!("{at}/health")))).is_some())
-}
-
-
-/// A server left by a tower that was stopped: only the one this tower recorded starting (its process and
-/// the moment that process started, on two lines), and only if a process with that number still started at
-/// that moment. Its number alone could have been given to another program since.
-fn end_the_last_one() {
-    let note = dir().join("server.pid");
-    let noted = airband_io::files::read_text(&note).ok().flatten().unwrap_or_default();
-    let mut lines = noted.lines();
-    // the moment is kept in seconds
-    let at = |t: &str| t.trim().parse::<u64>().ok();
-    if let (Some(pid), Some(was)) = (lines.next().and_then(|p| p.trim().parse::<u32>().ok()), lines.next().and_then(at))
-        && crate::platform::started(pid) == Some(was)
-    {
-        // gone, by looking: then its port is free for the one started next
-        if edges::procs::end_and_wait_here(&edges::procs::SystemProcs, pid).is_err() {
-            log("local model: the server a tower before this one started did not end when asked");
-        }
+impl Local {
+    fn healthy(&self) -> bool {
+        let client = airband_io::http::Client::new(Duration::from_secs(2));
+        self.address().is_ok_and(|at| crate::adapters::taken(client.send(airband_io::http::Ask::get(format!("{at}/health")))).is_some())
     }
-    airband_io::files::remove(&note).ok();
-    if let Ok(port) = port()
-        && !port_free(port)
-    {
-        log(format!("local model: another program holds port {port}, so the server cannot listen there"));
+
+    /// A server left by a tower that was stopped: only the one this tower recorded starting (its process and
+    /// the moment that process started, on two lines), and only if a process with that number still started at
+    /// that moment. Its number alone could have been given to another program since.
+    fn end_the_last_one(&self) {
+        let note = dir().join("server.pid");
+        let noted = airband_io::files::read_text(&note).ok().flatten().unwrap_or_default();
+        let mut lines = noted.lines();
+        // the moment is kept in seconds
+        let at = |t: &str| t.trim().parse::<u64>().ok();
+        if let (Some(pid), Some(was)) = (lines.next().and_then(|p| p.trim().parse::<u32>().ok()), lines.next().and_then(at))
+            && crate::platform::started(pid) == Some(was)
+        {
+            // gone, by looking: then its port is free for the one started next
+            if edges::procs::end_and_wait_here(&edges::procs::SystemProcs, pid).is_err() {
+                log("local model: the server a tower before this one started did not end when asked");
+            }
+        }
+        airband_io::files::remove(&note).ok();
+        if let Ok(port) = self.port()
+            && !port_free(port)
+        {
+            log(format!("local model: another program holds port {port}, so the server cannot listen there"));
+        }
     }
 }
 
@@ -140,12 +150,14 @@ fn end(keeper: &mut Child) {
     edges::procs::end_child(&edges::procs::SystemProcs, keeper);
 }
 
-/// Stop the server, when something else reads from now on.
-pub(crate) fn stop() {
-    if let Some((_, mut child)) = crate::lock::held(&RUNNING).take() {
-        end(&mut child);
+impl Local {
+    /// Stop the server, when something else reads from now on.
+    pub(crate) fn stop(&self) {
+        if let Some((_, mut child)) = crate::lock::held(&self.running).take() {
+            end(&mut child);
+        }
+        airband_io::files::remove(&dir().join("server.pid")).ok();
     }
-    airband_io::files::remove(&dir().join("server.pid")).ok();
 }
 
 /// How long a caller waits for a model run on this computer to be ready.
@@ -157,66 +169,67 @@ pub(crate) enum Patience {
     Moment,
 }
 
-/// The address to speak to `model` at, starting its server if it is not running. The first time, the
-/// program and then the model are fetched, which takes minutes: a [`Patience::Long`] caller waits through
-/// that, and any other is told it is not ready yet. Blocks.
-pub(crate) fn ensure(model: &str, server: &str, patience: Patience) -> Result<String, String> {
-    let server = server_row(server)?;
-    let at = address()?;
-    let port = port()?;
-    let alive = || crate::lock::held(&RUNNING).as_mut().is_some_and(|(has, child)| has == model && !ended(child));
-    if !alive() {
-        // fetched before `RUNNING` is held: a caller asking only whether it is ready is answered meanwhile
-        let program = fetched_apart(patience, || fetch(server))?;
-        let mut running = crate::lock::held(&RUNNING);
-        // started meanwhile by another caller
-        let alive = running.as_mut().is_some_and(|(has, child)| has == model && !ended(child));
-        if !alive {
-            if let Some((_, mut old)) = running.take() {
-                end(&mut old);
-            }
-            end_the_last_one();
-            log(format!("local model: starting {model} (the model is fetched the first time)"));
-            let out = airband_io::files::for_writing(&dir().join("server.log")).map_err(|e| e.to_string())?;
-            // The server is started under a small shell that ends it when this tower is gone, however the tower
-            // went: a model left running by itself would hold gigabytes of memory for nobody. The same shell
-            // ends it when it is told to stop.
-            const KEEPER: &str = "trap 'kill \"$c\" \"$w\" 2>/dev/null' TERM INT; \"$@\" & c=$!; ( while kill -0 \"$AIRBAND_TOWER_PID\" 2>/dev/null; do sleep 2; done; kill \"$c\" 2>/dev/null ) & w=$!; wait \"$c\"";
-            let child = airband_io::child::command(crate::platform::SH)
-                .args(["-c", KEEPER, "sh"])
-                .arg(&program)
-                .env("AIRBAND_TOWER_PID", std::process::id().to_string())
-                // what it is started with and in is its row's to say
-                .args(server.args.iter().map(|a| airband_core::template::filled(a, &[("model", model), ("port", &port.to_string())])))
-                .envs(server.env.iter().map(|(name, value)| (name.clone(), airband_core::template::filled(value, &[("models", &dir().join("models").display().to_string())]))))
-                .stdin(Stdio::null())
-                .stdout(out.try_clone().map_err(|e| e.to_string())?)
-                .stderr(out)
-                .spawn()
-                .map_err(|e| format!("the program that runs the model did not start: {e}"))?;
-            // with the moment it started; one whose start cannot be read is not noted, and so is never ended later
-            if let Some(began) = crate::platform::started(child.id()) {
-                // a note that cannot be kept means a later start cannot end this one: said, and the model still runs
-                if let Err(e) = airband_io::files::write_atomic(&dir().join("server.pid"), format!("{}\n{began}\n", child.id())) {
-                    super::log(format!("the model program's note could not be kept: {e}"));
+impl Local {
+    /// The address to speak to `model` at, starting its server if it is not running. The first time, the
+    /// program and then the model are fetched, which takes minutes: a [`Patience::Long`] caller waits through
+    /// that, and any other is told it is not ready yet. Blocks.
+    pub(crate) fn ensure(&self, model: &str, server: &str, patience: Patience) -> Result<String, String> {
+        let server = server_row(server)?;
+        let at = self.address()?;
+        let port = self.port()?;
+        let alive = || crate::lock::held(&self.running).as_mut().is_some_and(|(has, child)| has == model && !ended(child));
+        if !alive() {
+            // fetched before `running` is held: a caller asking only whether it is ready is answered meanwhile
+            let program = self.fetched_apart(patience, || fetch(server))?;
+            let mut running = crate::lock::held(&self.running);
+            // started meanwhile by another caller
+            let alive = running.as_mut().is_some_and(|(has, child)| has == model && !ended(child));
+            if !alive {
+                if let Some((_, mut old)) = running.take() {
+                    end(&mut old);
                 }
+                self.end_the_last_one();
+                log(format!("local model: starting {model} (the model is fetched the first time)"));
+                let out = airband_io::files::for_writing(&dir().join("server.log")).map_err(|e| e.to_string())?;
+                // The server is started under a small shell that ends it when this tower is gone, however the tower
+                // went: a model left running by itself would hold gigabytes of memory for nobody. The same shell
+                // ends it when it is told to stop.
+                const KEEPER: &str = "trap 'kill \"$c\" \"$w\" 2>/dev/null' TERM INT; \"$@\" & c=$!; ( while kill -0 \"$AIRBAND_TOWER_PID\" 2>/dev/null; do sleep 2; done; kill \"$c\" 2>/dev/null ) & w=$!; wait \"$c\"";
+                let mut run = edges::procs::Run::of(crate::platform::SH, ["-c", KEEPER, "sh"]);
+                run.arg(&program);
+                // what it is started with and in is its row's to say
+                for a in &server.args {
+                    run.arg(airband_core::template::filled(a, &[("model", model), ("port", &port.to_string())]));
+                }
+                run.set = std::iter::once(("AIRBAND_TOWER_PID".to_string(), std::process::id().to_string()))
+                    .chain(server.env.iter().map(|(name, value)| (name.clone(), airband_core::template::filled(value, &[("models", &dir().join("models").display().to_string())]))))
+                    .collect();
+                let child = edges::procs::start_beside(&run, out).map_err(|e| format!("the program that runs the model did not start: {e}"))?;
+                // with the moment it started; one whose start cannot be read is not noted, and so is never ended later
+                if let Some(began) = crate::platform::started(child.id()) {
+                    // a note that cannot be kept means a later start cannot end this one: said, and the model still runs
+                    if let Err(e) = airband_io::files::write_atomic(&dir().join("server.pid"), format!("{}\n{began}\n", child.id())) {
+                        super::log(format!("the model program's note could not be kept: {e}"));
+                    }
+                }
+                *running = Some((model.to_string(), child));
             }
-            *running = Some((model.to_string(), child));
+        }
+        let until = Instant::now() + if patience == Patience::Long { Duration::from_secs(45 * 60) } else { Duration::from_secs(2) };
+        loop {
+            if self.healthy() {
+                return Ok(format!("{at}/v1"));
+            }
+            if crate::lock::held(&self.running).as_mut().is_some_and(|(_, child)| ended(child)) {
+                return Err(format!("the program that runs the model stopped. Its log is {}", dir().join("server.log").display()));
+            }
+            if Instant::now() >= until {
+                return Err("the model on this computer is still getting ready".into());
+            }
+            std::thread::sleep(Duration::from_millis(500));
         }
     }
-    let until = Instant::now() + if patience == Patience::Long { Duration::from_secs(45 * 60) } else { Duration::from_secs(2) };
-    loop {
-        if healthy() {
-            return Ok(format!("{at}/v1"));
-        }
-        if crate::lock::held(&RUNNING).as_mut().is_some_and(|(_, child)| ended(child)) {
-            return Err(format!("the program that runs the model stopped. Its log is {}", dir().join("server.log").display()));
-        }
-        if Instant::now() >= until {
-            return Err("the model on this computer is still getting ready".into());
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
+
 }
 
 #[cfg(test)]
@@ -237,8 +250,10 @@ mod tests {
     #[test]
     fn a_caller_asking_only_whether_the_model_is_ready_is_never_kept_waiting_through_a_fetch() {
         let (started, release) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let local = std::sync::Arc::new(Local::default());
+        let fetching_local = local.clone();
         let fetching = std::thread::spawn(move || {
-            fetched_apart(Patience::Long, || {
+            fetching_local.fetched_apart(Patience::Long, || {
                 started.0.send(()).unwrap();
                 release.1.recv().ok();
                 Ok(())
@@ -246,10 +261,10 @@ mod tests {
         });
         started.1.recv().unwrap();
         // under way: told so at once, never fetched twice
-        let asked = fetched_apart(Patience::Moment, || Ok("fetched again"));
+        let asked = local.fetched_apart(Patience::Moment, || Ok("fetched again"));
         assert!(asked.is_err());
         release.0.send(()).unwrap();
         fetching.join().unwrap().unwrap();
-        assert_eq!(fetched_apart(Patience::Moment, || Ok("fetched")), Ok("fetched"));
+        assert_eq!(local.fetched_apart(Patience::Moment, || Ok("fetched")), Ok("fetched"));
     }
 }

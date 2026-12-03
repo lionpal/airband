@@ -32,8 +32,9 @@ pub(super) async fn events(State(app): State<Arc<App>>, body: String) -> Answer<
 }
 
 /// One part of a file he is attaching. Answers with how much of the file is whole from its start.
-pub(super) async fn attachment(Sent(part): Sent<at::Attachment>) -> Answer<at::Attachment> {
-    match tokio::task::spawn_blocking(move || attachments::take(part)).await {
+pub(super) async fn attachment(State(app): State<Arc<App>>, Sent(part): Sent<at::Attachment>) -> Answer<at::Attachment> {
+    let kept = app.attachments.clone();
+    match tokio::task::spawn_blocking(move || kept.take(part)).await {
         Ok(Ok(next)) => Ok(Json(wire::AttachmentNext { next })),
         Ok(Err(why)) => Err(no(why)),
         Err(_) => Err(No(Refusal::NotNow { reason: "That part of the file could not be taken just now.".into() })),

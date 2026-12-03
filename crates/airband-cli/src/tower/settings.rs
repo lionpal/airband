@@ -21,6 +21,10 @@ pub(crate) struct Settings {
     /// Held while the file is looked at and read: two looks never read it at once, and nothing else waits on a
     /// look but another look.
     looking: Mutex<()>,
+    /// The model the tower runs on this computer, when that is what reads.
+    pub(crate) local: Arc<local::Local>,
+    /// The processes a model that is a program is run as.
+    pub(super) procs: Arc<dyn edges::procs::Procs + Send>,
 }
 
 /// How often the file is looked at for a change while the tower runs.
@@ -41,7 +45,7 @@ impl Settings {
     /// not known here: a stamp taken now could be of a file another process (`airband pair`) wrote since they
     /// were read, and its change would never be read. So none is kept, and the first look reads the file again.
     pub(crate) fn new(cfg: Config) -> Settings {
-        let settings = Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: Some(config::file()) }), failed: Mutex::new(None), looking: Mutex::new(()) };
+        let settings = Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: Some(config::file()) }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) };
         settings.look();
         settings
     }
@@ -139,7 +143,7 @@ impl Settings {
     /// Settings as given, never read from the file again or written to it: for a command that asks one
     /// question, and for tests.
     pub(crate) fn held(cfg: Config) -> Settings {
-        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: None }), failed: Mutex::new(None), looking: Mutex::new(()) }
+        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: None }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) }
     }
 }
 
@@ -149,7 +153,7 @@ mod tests {
 
     /// Settings read from a file of a test's own, never written.
     fn reading(cfg: Config, file: &std::path::Path) -> Settings {
-        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: config::stamp_of(file), unread: None, file: Some(file.to_path_buf()) }), failed: Mutex::new(None), looking: Mutex::new(()) }
+        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: config::stamp_of(file), unread: None, file: Some(file.to_path_buf()) }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) }
     }
 
     fn write(file: &std::path::Path, text: &str, age: u64) {

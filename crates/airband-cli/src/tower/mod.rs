@@ -16,6 +16,7 @@
 //! - `state`: what the tower remembers, all of it in one place (`Inner`), the tables of it that are kept, and
 //!   what is asked of the whole
 //! - `sessions`: the agents on the radio, what each is called and which team it is in
+//! - `walk`: his folders as a radio walks them to choose where a new team works, and the team made there
 //! - `teams`: his teams by id, how each is named, made, renamed and settled at the start, and the places a new
 //!   agent can be started in
 //! - `entries`: the chat log's lines
@@ -83,6 +84,7 @@ mod settings;
 use settings::Settings;
 mod status;
 mod tasks;
+mod walk;
 pub(crate) use probe::{progress, triage, try_model};
 pub(crate) use serve::run;
 pub(crate) use status::{STATUS_PATH, Status};
@@ -215,6 +217,8 @@ pub(crate) struct App {
     watching: permit::Watching,
     /// The processes on this computer, as the tower asks after them and starts and ends them.
     procs: Arc<dyn edges::procs::Procs + Send>,
+    /// The files he attaches, as they arrive and are kept ([`attachments::Attachments`]).
+    attachments: Arc<attachments::Attachments>,
     /// The way his words get to agents in place of the real ones ([`edges::deliver::AgentWays`]), when a test
     /// puts one there; the real ones need the tower itself, so they are made from it.
     deliverer: Option<Arc<dyn edges::deliver::Deliverer + Send>>,

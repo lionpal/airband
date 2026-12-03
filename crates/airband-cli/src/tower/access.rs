@@ -128,6 +128,12 @@ mod tests {
         fn start_apart(&self, _run: edges::procs::Run) -> Result<(), String> {
             Ok(())
         }
+        fn run(&self, _run: edges::procs::Run) -> edges::Boxed<'static, std::io::Result<std::process::Output>> {
+            Box::pin(async { Err(std::io::Error::other("nothing is run here")) })
+        }
+        fn run_here(&self, _run: edges::procs::Run) -> bool {
+            false
+        }
     }
 
     #[tokio::test]

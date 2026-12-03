@@ -31,9 +31,10 @@ pub(in crate::tower) async fn set_reader(settings: &Settings, wanted: airband_co
     // a model on this computer is fetched the first time it is chosen: this call waits through that, and only
     // this one (every other is told it is not ready yet, and gives the message as written)
     if let Some((model, server)) = local_model(&using) {
-        tokio::task::spawn_blocking(move || super::local::ensure(&model, &server, super::local::Patience::Long)).await.map_err(|e| e.to_string())?.map_err(|more| said(Failed(Trouble::Program, more)))?;
+        let local = settings.local.clone();
+        tokio::task::spawn_blocking(move || local.ensure(&model, &server, super::local::Patience::Long)).await.map_err(|e| e.to_string())?.map_err(|more| said(Failed(Trouble::Program, more)))?;
     }
-    ask(&using, READY.into(), None).await.map_err(said)?;
+    ask(settings, &using, READY.into(), None).await.map_err(said)?;
     let keyed = p.key;
     settings.change(|cfg| {
         if keyed {
@@ -46,7 +47,7 @@ pub(in crate::tower) async fn set_reader(settings: &Settings, wanted: airband_co
     settings.asked(None);
     // a model this tower was running for the last choice is stopped, unless it is the new one too
     if local_model(&using).is_none() {
-        super::local::stop();
+        settings.local.stop();
     }
     log(format!("a radio chose what reads: {}", offer.label));
     Ok(offer.label.to_string())

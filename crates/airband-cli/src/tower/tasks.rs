@@ -127,13 +127,7 @@ impl Tasks {
 
     /// Run `job` once on a thread of its own, as `name`: for one piece of work that waits the whole time it runs.
     pub(super) fn once(&self, name: &'static str, job: impl FnOnce() + Send + 'static) {
-        let started = std::thread::Builder::new().name(format!("airband-{name}")).spawn(move || {
-            THREAD_JOB.with(|n| n.set(Some(name)));
-            job();
-        });
-        if let Err(e) = started {
-            log(format!("background work '{name}' could not be started ({e})"));
-        }
+        apart(name, job);
     }
 
     /// The names of the jobs running, in the order they were started.
@@ -149,6 +143,18 @@ impl Tasks {
                 Stop::Thread(stop) => stop.store(true, Ordering::SeqCst),
             }
         }
+    }
+}
+
+/// Run `job` once on a thread of its own, as `name`: a piece of work begun by something that happened (a video
+/// he attached) that waits on another program the whole time it runs.
+pub(super) fn apart(name: &'static str, job: impl FnOnce() + Send + 'static) {
+    let started = std::thread::Builder::new().name(format!("airband-{name}")).spawn(move || {
+        THREAD_JOB.with(|n| n.set(Some(name)));
+        job();
+    });
+    if let Err(e) = started {
+        log(format!("background work '{name}' could not be started ({e})"));
     }
 }
 
