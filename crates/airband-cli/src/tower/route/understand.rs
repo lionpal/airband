@@ -248,7 +248,7 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: 
 fn known_by(callsign: &Callsign, called: &airband_core::routing::Called) -> String {
     let whole = if called.said == callsign.text() { String::new() } else { format!("whole callsign {}; ", callsign.text()) };
     let own = if callsign.named { format!("; its own name {}", callsign.number) } else { String::new() };
-    format!("{whole}letters {}{own}", callsign.badge())
+    format!("{whole}letters {}{own}", called.badge)
 }
 
 /// Whether an agent is working now, or when it last did anything the chat shows (`active`, in milliseconds since

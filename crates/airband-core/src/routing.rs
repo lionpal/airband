@@ -63,15 +63,19 @@ impl Callsign {
             None => self.number.clone(),
         }
     }
-    /// Two characters to stand for it where the whole callsign will not fit: the team's initial and its number,
-    /// or the initial of the name he gave it. "shop three" is S3, "catalog part page" is CP.
+    /// Two characters to stand for it where its whole callsign is shown ([`Callsign::shown`]): the initial of
+    /// the team's name and then its number, or the initial of the name he gave it. "shop three" is S3,
+    /// "catalog part page" is CP, "companies airband airband" is CA.
     pub fn badge(&self) -> String {
-        let initial = |w: &str| w.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
         let second = match figure(&self.number).filter(|_| !self.named) {
             Some(n) => n.to_string(),
             None => initial(self.number.split_whitespace().next().unwrap_or("")),
         };
-        format!("{}{}", initial(&self.project), second)
+        format!("{}{second}", initial(&self.project))
+    }
+    /// This callsign as it is called in full: shown and said whole, with the badge of the whole name.
+    fn whole(&self) -> Called {
+        Called { shown: self.shown(), said: self.text(), badge: self.badge() }
     }
     /// Is this one of the names the tower hands out by number ("shop two"), and not one he gave?
     pub fn numbered(&self) -> bool {
@@ -109,6 +113,20 @@ pub struct Called {
     pub shown: String,
     /// As it is said: "airband", "shop three".
     pub said: String,
+    /// Two characters to stand for it, worked out from the name as shown: "A" for "airband", "S3" for
+    /// "shop 3", "WR" for "warehouse removals".
+    pub badge: String,
+}
+
+/// The first letter or figure of a word, as a capital.
+fn initial(w: &str) -> String {
+    w.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default()
+}
+
+/// The badge of a name of its own, shown without its team's: the initials of its first two words, or of its one
+/// word. The same rule as a whole callsign's ([`Callsign::badge`]), where the team's name is the first word.
+fn badge_of(shown: &str) -> String {
+    shown.split_whitespace().take(2).map(initial).collect()
 }
 
 /// What each of these agents (every agent he can see, on every computer) is called, in the same order. An agent
@@ -121,12 +139,12 @@ pub fn short_names(all: &[Callsign]) -> Vec<Called> {
     all.iter()
         .enumerate()
         .map(|(i, c)| {
-            let whole = Called { shown: c.shown(), said: c.text() };
+            let whole = c.whole();
             // a number is no name of its own, even one its tool gave it ("orders two")
             if !c.named || figure(&c.number).is_some() {
                 return whole;
             }
-            let own = Called { shown: c.number.clone(), said: c.number.clone() };
+            let own = Called { shown: c.number.clone(), said: c.number.clone(), badge: badge_of(&c.number) };
             if c.number == c.project {
                 return own;
             }
@@ -155,7 +173,7 @@ impl Names {
     }
     /// What this one is called; its whole callsign when it is not one of them.
     pub fn called(&self, c: &Callsign) -> Called {
-        self.of.iter().find(|(have, _)| have == c).map(|(_, called)| called.clone()).unwrap_or_else(|| Called { shown: c.shown(), said: c.text() })
+        self.of.iter().find(|(have, _)| have == c).map(|(_, called)| called.clone()).unwrap_or_else(|| c.whole())
     }
 }
 
@@ -353,6 +371,22 @@ mod tests {
         assert_eq!(p("@shop2\n\n\tfn x()"), (Some(1), "\tfn x()".to_string()));
         assert_eq!(p("@shop2   leave it"), (Some(1), "leave it".to_string()));
         assert_eq!(p("@shop2\n@shop1\n  both").1, "  both");
+    }
+
+    /// The badge is worked out from the name as shown, by one rule for a short name and a whole one.
+    #[test]
+    fn the_badge_follows_the_name_as_shown() {
+        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named };
+        let badges = |all: &[Callsign]| short_names(all).into_iter().map(|n| (n.shown, n.badge)).collect::<Vec<_>>();
+        let pair = |shown: &str, badge: &str| (shown.to_string(), badge.to_string());
+        // shown by its own name: the badge of that name, never of the whole callsign
+        assert_eq!(badges(&[c("companies airband", "airband", true), c("shop", "three", false)]), [pair("airband", "A"), pair("shop 3", "S3")]);
+        assert_eq!(badges(&[c("work", "warehouse removals", true)]), [pair("warehouse removals", "WR")]);
+        // two alike, shown whole: the badge of the whole name
+        assert_eq!(badges(&[c("shop", "fixes", true), c("site", "fixes", true)]), [pair("shop fixes", "SF"), pair("site fixes", "SF")]);
+        assert_eq!(badges(&[c("companies airband", "airband", true), c("other", "airband", true)])[0], pair("companies airband airband", "CA"));
+        // one not in the roster it was worked out for is called whole, with the whole name's badge
+        assert_eq!(Names::new(&[]).called(&c("shop", "twelve", false)).badge, "S12");
     }
     #[test]
     fn next_callsign() {

@@ -322,8 +322,9 @@ impl Inner {
         // a callsign is shown from its parts while its agent is here; one that has gone keeps what it was called
         let to = if e.to_agents.is_empty() { e.to.clone() } else { e.to_agents.iter().zip(&e.to).map(|(id, was)| self.find(id).map(|s| self.called(s).shown).unwrap_or_else(|| was.clone())).collect() };
         let badge = match (sender, e.to_agents.as_slice()) {
-            (Some(s), _) => s.callsign.badge(),
-            (None, [one]) if e.his => self.find(one).map(|s| s.callsign.badge()).unwrap_or_default(),
+            // worked out from the name it is shown by, as the phone works it out
+            (Some(s), _) => self.called(s).badge,
+            (None, [one]) if e.his => self.find(one).map(|s| self.called(s).badge).unwrap_or_default(),
             _ => String::new(),
         };
         Message {
