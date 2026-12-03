@@ -97,7 +97,8 @@ extension FeedView {
             Button { withAnimation(.snappy(duration: 0.2)) { showQuick.toggle() } } label: {
                 Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).rotationEffect(.degrees(showQuick ? 45 : 0))
                     .foregroundStyle(showQuick ? Palette.ground : Palette.ink)
-                    .frame(width: 44, height: 54).background(showQuick ? Palette.ink : Palette.field, in: RoundedRectangle(cornerRadius: 22))
+                    // round, as tall as the box and the send button beside it
+                    .frame(width: 54, height: 54).background(showQuick ? Palette.ink : Palette.field, in: Circle())
             }
             .buttonStyle(.plain).accessibilityLabel("Attach, or quick messages")
             TextField("", text: $draft, prompt: Text(placeholder).foregroundColor(Palette.quiet), axis: .vertical)
