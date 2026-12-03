@@ -106,7 +106,7 @@ fn pieces(pcm: &[i16], rate: u32, most: usize) -> Vec<&[i16]> {
         let loudness = |frame: &[i16]| frame.iter().map(|s| u64::from(s.unsigned_abs())).sum::<u64>();
         // the quietest frame's end, counted from the window's start; the latest of equals, so a piece is as
         // long as it can be
-        let quiet = window.chunks_exact(CUT_FRAME).enumerate().min_by_key(|(i, f)| (loudness(f), std::cmp::Reverse(*i))).map_or(within, |(i, _)| (i + 1) * CUT_FRAME);
+        let quiet = window.as_chunks::<CUT_FRAME>().0.iter().enumerate().min_by_key(|(i, f)| (loudness(&f[..]), std::cmp::Reverse(*i))).map_or(within, |(i, _)| (i + 1) * CUT_FRAME);
         let (piece, rest) = left.split_at(most - within + quiet);
         out.push(piece);
         left = rest;

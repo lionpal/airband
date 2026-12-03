@@ -641,20 +641,23 @@ impl Capture {
         let opened = mic.record_start(crate::ears::RATE);
         self.held().opened = Some(opened);
         self.moved.notify_all();
-        while opened {
-            let bytes = mic.record_read();
-            if bytes.is_empty() {
-                break;
-            }
-            let told = {
-                let mut held = self.held();
-                let told = held.rec.keep(&bytes);
-                held.waiting.push_back(bytes);
-                told
-            };
-            self.moved.notify_all();
-            if let Some(told) = told {
-                takes.say(told);
+        // a microphone that did not open gives nothing
+        if opened {
+            loop {
+                let bytes = mic.record_read();
+                if bytes.is_empty() {
+                    break;
+                }
+                let told = {
+                    let mut held = self.held();
+                    let told = held.rec.keep(&bytes);
+                    held.waiting.push_back(bytes);
+                    told
+                };
+                self.moved.notify_all();
+                if let Some(told) = told {
+                    takes.say(told);
+                }
             }
         }
         // all he said is off the microphone, and on the phone

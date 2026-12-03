@@ -8,7 +8,7 @@ extension FeedView {
         HStack(spacing: 10) {
             if model.paired && !wide {
                 // everyone, each team and each agent in it, to pick one to look at and talk to
-                Button { showAgents = true } label: {
+                Button { model.showAgents(true) } label: {
                     RoundIcon("line.3.horizontal", side: 40, glyph: 17, weight: .semibold)
                 }
                 .buttonStyle(.plain).accessibilityLabel("Agents")
@@ -44,15 +44,10 @@ extension FeedView {
                 .buttonStyle(.plain).disabled(model.view.poked.isEmpty).opacity(model.view.poked.isEmpty ? 0.3 : 1)
                 .accessibilityLabel(model.view.poked.isEmpty ? "Poke" : "Poke " + model.view.poked.map(\.callsign).joined(separator: ", "))
                 .accessibilityHint("Tells every agent that has stopped without finishing to keep going") }
-                // stop what an agent is doing, when one he can stop is at work in what he is looking at
-                let stoppable = model.view.stoppable
-                if stoppable.count == 1 {
-                    Button { model.stop(stoppable[0]) } label: { stopLabel }.buttonStyle(.plain).accessibilityLabel("Stop \(stoppable[0].callsign)")
-                } else if stoppable.count > 1 {
-                    Menu {
-                        ForEach(stoppable, id: \.id) { agent in Button("Stop \(agent.callsign)") { model.stop(agent) } }
-                    } label: { stopLabel }
-                    .accessibilityLabel("Stop an agent")
+                // stop what the one agent he is looking at is doing: only there, as the core says, and only once he
+                // has said yes to the question naming it (`stopAlert`)
+                if let agent = model.view.stoppable {
+                    Button { model.askStop(agent) } label: { stopLabel }.buttonStyle(.plain).accessibilityLabel("Stop \(agent.callsign)")
                 }
             }
         }

@@ -101,6 +101,12 @@ impl Desk {
         self.shared.host.changed();
     }
 
+    /// Open or close the list of his agents: by its button, or a swipe from the edge on the view of everyone.
+    pub fn show_agents(&self, open: bool) {
+        self.shared.state.lock().unwrap().agents_open = open;
+        self.shared.host.changed();
+    }
+
     /// Look at one team (its room id), one agent (its id), or with neither, everyone. Whatever he was looking at
     /// before is let go. The next [`Desk::view`] shows it.
     pub fn look(&self, room: Option<String>, agent: Option<String>) {
@@ -112,6 +118,8 @@ impl Desk {
             // message he picked may no longer be in view
             state.opening = None;
             state.picked = None;
+            // he picked from the list of his agents: it has done its job
+            state.agents_open = false;
         }
         self.shared.host.changed();
     }
@@ -176,15 +184,21 @@ impl Desk {
             let about = |id: &String| agent.as_ref().is_none_or(|a| id == a) && room.as_ref().is_none_or(|r| agents.iter().any(|x| x.id == *id && x.room == *r));
             if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) } else { room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
         };
-        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| !m.fyi && here(m)).cloned().map(|m| ChatMessage { open: state.is_open(&m.id), ..m }).collect();
+        // a question his answer to is on its way is answered: the card and his answer change together, once
+        let answering: HashSet<String> = state.computers.iter().flat_map(|s| s.radio.unsent()).filter(|o| o.undelivered.is_none()).filter_map(|o| o.re).collect();
+        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| !m.fyi && here(m)).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
         let extra = feed.len().saturating_sub(FEED_SHOWN);
         feed.drain(..extra);
         // what the notifications brought while the app was away, in their words until the chat has it
         feed.extend(brought(&state, &all).into_iter().filter(|m| here(m)));
         // the message he opened from its notification, in the notification's words until the chat has it
         feed.extend(state.opening.as_ref().and_then(|o| stand_in(&state, &all, o)));
+        // what he sent that his computer's chat does not have yet, as it will show there, under its own id
+        feed.extend(on_its_way(&state, &agents).into_iter().filter(|m| here(m)));
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);
-        let stoppable = rooms.iter().filter(|r| room.as_ref().is_none_or(|x| r.id == *x)).flat_map(|r| r.members.iter()).filter(|m| m.can_stop && agent.as_ref().is_none_or(|a| m.id == *a)).cloned().collect();
+        // only for the one agent he is looking at alone: from anywhere else it is never clear whom it stops
+        let stoppable = agent.as_ref().and_then(|a| rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.can_stop && m.id == *a)).cloned();
+        let stopping = state.stopping.as_ref().and_then(|id| stop_ask(&state, &agents, id));
         // the agents in what he is looking at that are in this state, each with its team's colour
         let in_state = |state: AgentState, one: Option<&String>| -> Vec<DeskWorker> {
             rooms
@@ -209,7 +223,7 @@ impl Desk {
         let used: Vec<crate::services::CodingTool> = self.shared.chooser.tools().iter().filter_map(|id| tools.iter().find(|t| t.id == *id).cloned()).collect();
         let away: Vec<String> = if state.computers.len() > 1 { state.computers.iter().filter(|s| s.tried && !s.online).map(|s| state.computer_name(&s.id())).collect() } else { Vec::new() };
         let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
-        let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && !m.to.is_empty()).map(|m| DeskLatest { message: m.id.clone(), read_at: (m.seen > 0).then_some(m.seen) });
+        let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: (m.seen > 0).then_some(m.seen), sending: m.sending });
         let composer = super::compose::composer(&state, &all, &rooms, &agents);
         DeskView {
             mic: state.mic_shown(),
@@ -219,6 +233,8 @@ impl Desk {
             opening: state.opening.as_ref().map(|o| opening_state(&state, &all, o)),
             focus: DeskFocus { room: room.clone(), agent: agent.clone() },
             stoppable,
+            stopping,
+            agents_open: state.agents_open,
             working,
             after_files: state.after_files.as_ref().map(|w| w.label.clone().unwrap_or_else(|| w.text.clone())),
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
@@ -292,7 +308,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     // what an agent is waiting on him for: its newest question still open
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
-        let member = DeskMember { tasks: a.tasks.clone(), take_over: a.take_over, tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()).unwrap_or_default() } else { String::new() } };
+        let member = DeskMember { tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()).unwrap_or_default() } else { String::new() } };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -329,6 +345,13 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
 const TAP_TO_ANSWER: &str = "Tap to answer";
 
 /// What the place he types says of an agent his words cannot reach.
+/// The agent he asked to stop, named as the chat shows it and with its computer: nothing once it has left.
+fn stop_ask(state: &State, agents: &[&ChatAgent], id: &str) -> Option<DeskStopAsk> {
+    let agent = agents.iter().find(|a| a.id == id)?;
+    let computer = state.with_agent(id).map(|c| state.computer_name(&c.id()))?;
+    Some(DeskStopAsk { agent: id.to_string(), title: format!("Stop {} on {computer}?", agent.callsign), line: "It stops what it is doing now and stays on the radio.".into() })
+}
+
 pub(super) fn no_way_in(callsign: &str) -> String {
     format!("airband can\u{2019}t send messages to {callsign}.")
 }
@@ -340,7 +363,6 @@ pub(super) fn no_way_in(callsign: &str) -> String {
 /// and not at all once the chat has them from one of those computers, unless a copy was not delivered, which
 /// is shown so he can send it again or let it go, with why for every copy that was not.
 fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent: Option<&str>) -> Vec<DeskOutgoing> {
-    let in_chat = |id: &str| state.computers.iter().any(|s| s.messages.iter().any(|m| m.id == id));
     let agents = state.everyone();
     let room_of = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.room.clone());
     let named = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.callsign.clone()).unwrap_or_else(|| "an agent that has gone".into());
@@ -354,7 +376,9 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
     let mut shown: Vec<(Outgoing, Vec<String>)> = Vec::new();
     let waiting = state.computers.iter().flat_map(|s| s.radio.unsent().into_iter().chain(s.landing.iter().filter(|(_, at)| at.elapsed() < super::LANDING).map(|(o, _)| o.clone())));
     // one handed over is in the chat already, as his line, and shown there as held or not
-    for o in waiting.filter(|o| (o.undelivered.is_some() || (!in_chat(&o.id) && o.stage != crate::Stage::Handed)) && here(o)) {
+    // one on its way is in the feed already, as it will be in the chat ([`on_its_way`]): only one that was not
+    // delivered is shown here, with what he can do about it
+    for o in waiting.filter(|o| o.undelivered.is_some() && here(o)) {
         let why = o.undelivered.is_some().then(|| crate::outbox::not_delivered_why(&o, &named));
         match shown.iter_mut().find(|(have, _)| have.id == o.id) {
             // the copy not delivered is the one he has to act on, and every such copy says why
@@ -379,6 +403,72 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
             DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, ..DeskOutgoing::from(o) }
         })
         .collect()
+}
+
+/// What he sent that is on its way and his computers' chats do not have yet, each as his line in the chat will
+/// be, under the same id: the chat's own line takes its place when it comes, and nothing moves. One not
+/// delivered is not here: it is in [`DeskView::sending`], with what he can do about it.
+fn on_its_way(state: &State, agents: &[&ChatAgent]) -> Vec<ChatMessage> {
+    let in_chat = |id: &str| state.computers.iter().any(|s| s.messages.iter().any(|m| m.id == id));
+    let mut seen: Vec<String> = Vec::new();
+    let waiting = state.computers.iter().flat_map(|s| s.radio.unsent().into_iter().chain(s.landing.iter().filter(|(_, at)| at.elapsed() < super::LANDING).map(|(o, _)| o.clone())));
+    let mut out: Vec<ChatMessage> = Vec::new();
+    for o in waiting {
+        if seen.contains(&o.id) {
+            // a copy of it for another computer: the one not delivered decides, and it is not shown here
+            if o.undelivered.is_some() {
+                out.retain(|m| m.id != o.id);
+            }
+            continue;
+        }
+        seen.push(o.id.clone());
+        if o.undelivered.is_some() || in_chat(&o.id) {
+            continue;
+        }
+        // to the agents he picked, or the one he was looking at; with neither, his computer decides
+        let to_agents: Vec<String> = if o.to.is_empty() { o.sent_from.agent.iter().cloned().collect() } else { o.to.clone() };
+        let named: Vec<&&ChatAgent> = to_agents.iter().filter_map(|id| agents.iter().find(|a| a.id == *id)).collect();
+        let one = (named.len() == 1).then(|| named[0]);
+        out.push(ChatMessage {
+            seq: u64::MAX,
+            id: o.id.clone(),
+            at: o.at,
+            from: String::new(),
+            his: true,
+            group: String::new(),
+            team: String::new(),
+            room: o.sent_from.room.clone().unwrap_or_default(),
+            to: named.iter().map(|a| a.callsign.clone()).collect(),
+            to_agents,
+            needs_you: false,
+            fyi: false,
+            stalled: false,
+            marks: Vec::new(),
+            text: o.shown(),
+            long: false,
+            queued: false,
+            held_there: false,
+            seen: 0,
+            options: Vec::new(),
+            recommended: None,
+            permission: false,
+            pictures: Vec::new(),
+            links: Vec::new(),
+            agent: None,
+            station: String::new(),
+            computer_name: String::new(),
+            open: false,
+            badge: one.map(|a| a.badge.clone()).unwrap_or_default(),
+            colour: one.and_then(|a| state.colours.of(&a.room)),
+            read: None,
+            own_session: false,
+            answer_apart: false,
+            news: false,
+            sending: true,
+        });
+    }
+    out.sort_by_key(|m| m.at);
+    out
 }
 
 /// What he said aloud that is not on its way, each in a line: not heard, being heard again, or heard and not

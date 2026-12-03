@@ -182,7 +182,10 @@ struct Mine: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            if !m.to.isEmpty {
+            if m.to.isEmpty && m.sending {
+                // on its way, with his computer to say whom it is for: the room the line takes once it does
+                Color.clear.frame(height: 26)
+            } else if !m.to.isEmpty {
                 // who it went to, with that agent's badge when it went to one. A tap shows only that agent, so
                 // what he says next goes to it
                 Button { if m.toAgents.count == 1 { model.look(agent: m.toAgents[0]) } } label: {
@@ -246,16 +249,22 @@ struct Mine: View {
             }
             }
             }
-            // has it got there, and has the agent read it: one tick when it is delivered, two and the time once
-            // the agent has taken it in (an agent busy with something else may not for a long while)
+            // on its way, got there, and read by the agent: nothing while it is on its way, one tick when it is
+            // delivered, two and the time once the agent has taken it in (an agent busy with something else may
+            // not for a long while). One line of the same height throughout, so the line above never moves
             if let delivery = model.view.latest, delivery.message == m.id {
                 HStack(spacing: 4) {
-                    Image(systemName: delivery.readAt != nil ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
-                    Text(delivery.readAt.map { "read " + Date(ms: $0).formatted(date: .omitted, time: .shortened) } ?? "delivered")
-                        .font(.system(size: 11, weight: .medium))
+                    if delivery.sending {
+                        Text("sending").font(.system(size: 11, weight: .medium))
+                    } else {
+                        Image(systemName: delivery.readAt != nil ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
+                        Text(delivery.readAt.map { "read " + Date(ms: $0).formatted(date: .omitted, time: .shortened) } ?? "delivered")
+                            .font(.system(size: 11, weight: .medium))
+                    }
                 }
+                .frame(height: 14)
                 .foregroundStyle(delivery.readAt != nil ? Palette.signal.opacity(0.85) : Palette.dim)
-                .accessibilityLabel(delivery.readAt != nil ? "Read" : "Delivered, not read yet")
+                .accessibilityLabel(delivery.sending ? "Sending" : delivery.readAt != nil ? "Read" : "Delivered, not read yet")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 50)

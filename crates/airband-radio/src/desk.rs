@@ -42,6 +42,8 @@ use talk::Mic;
 mod station_host;
 mod takes;
 pub(crate) use takes::hear_held_back;
+mod takeover;
+pub use takeover::DeskTakeOver;
 mod tell;
 mod tile;
 #[cfg(test)]
@@ -285,6 +287,12 @@ pub(crate) struct State {
     context: Option<String>,
     /// The connection page is open ([`Desk::connection_open`]).
     connection: bool,
+    /// Take-overs he asked for that have not been done ([`takeover`]).
+    take_overs: takeover::TakeOvers,
+    /// The agent he asked to stop, by id, until he says yes or no ([`Desk::ask_stop`]).
+    stopping: Option<String>,
+    /// The list of his agents is open beside the chat ([`Desk::show_agents`]).
+    agents_open: bool,
 }
 /// What he is looking at: everyone, one team, or one agent; and a team he has just made, which stays open
 /// while it waits for its first agent.

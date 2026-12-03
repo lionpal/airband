@@ -11,6 +11,9 @@ struct WorkingFoot: View {
     private let step: CGFloat = 16
     /// The height of the bubble's one line, kept free over the badges.
     private static let bubbleRoom: CGFloat = 26
+    /// All of it: the bubble's room, the badges' line under it, and the room between and above them. Kept at
+    /// the foot of the chat whether anyone is at work or not.
+    static let height: CGFloat = 2 + bubbleRoom + 6 + 24
 
     var body: some View {
         let shown = Array(workers.prefix(most))
@@ -30,6 +33,7 @@ struct WorkingFoot: View {
                 Text(words).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.quiet).lineLimit(1)
                 Dots()
             }
+            .frame(height: 24)
         }
         .padding(.leading, 6).padding(.top, 2)
         .animation(.easeOut(duration: 0.18), value: ticker.who)

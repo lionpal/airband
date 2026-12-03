@@ -40,6 +40,9 @@ pub(super) struct Inner {
     pub(super) here: String,
     /// The agents the tower runs itself.
     pub(super) held: Vec<held::Kept>,
+    /// Take-overs he asked for, by the agent's id: under way, or the last one, when it failed
+    /// ([`held::take_over`]).
+    pub(super) taking_over: HashMap<String, airband_core::radio::TakingOver>,
     /// What an agent of each launcher that says so itself last said it can be set to, by the launcher's name
     /// (`held::offers`).
     pub(super) menus: BTreeMap<String, airband_core::tools::Offers>,

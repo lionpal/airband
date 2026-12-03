@@ -133,6 +133,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         own_session: false,
         answer_apart: false,
         news: false,
+        sending: false,
     })
 }
 

@@ -100,7 +100,8 @@ extension FeedView {
             .buttonStyle(.plain).accessibilityLabel("Attach, or quick messages")
             TextField("", text: $draft, prompt: Text(placeholder).foregroundColor(Palette.quiet), axis: .vertical)
                 .lineLimit(1...4).focused($typing).font(.system(size: 17))
-                .padding(.horizontal, 20).frame(minHeight: 54)
+                // room above and below, so lines never touch the box's edge; one line is as tall as the buttons
+                .padding(.horizontal, 14).padding(.vertical, 14).frame(minHeight: 54)
                 .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
             let empty = draft.isBlank
             Button {

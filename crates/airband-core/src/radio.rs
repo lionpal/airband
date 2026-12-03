@@ -505,6 +505,64 @@ pub enum Reach {
     NoWayIn { take_over: bool },
 }
 
+/// A take-over he asked for (`POST takeover`), as its computer knows it: under way, or failed and why. Once it
+/// is done the agent is held ([`feed::RosterEntry::held`]) and this is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TakingOver {
+    /// Its terminal session is being ended and carried on by airband.
+    Taking,
+    /// It was not taken over, and why.
+    Failed { why: TakeOverFailed },
+}
+
+/// Why an agent was not taken over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TakeOverFailed {
+    /// It is no longer running.
+    NotRunning,
+    /// airband runs it already.
+    AlreadyHeld,
+    /// No launcher on that computer runs this tool's agents itself.
+    NoLauncher { tool: String },
+    /// Several launchers could carry it on and none is the usual one: it was left running.
+    SeveralLaunchers { launchers: Vec<String> },
+    /// The computer does not know which folder it is in.
+    NoFolder,
+    /// The computer cannot find it running.
+    NoProcess,
+    /// It is in the middle of something.
+    Busy,
+    /// No team could hold it, so it was left running in its terminal.
+    NoTeam,
+    /// Its terminal session did not end.
+    DidNotEnd,
+    /// Its terminal session ended, but it could not be carried on, with what went wrong.
+    NotCarriedOn { why: String },
+    /// It was carried on, but no team could hold it, so it was stopped.
+    Stopped,
+}
+
+impl TakeOverFailed {
+    /// In words for him.
+    pub fn said(&self) -> String {
+        match self {
+            TakeOverFailed::NotRunning => "That agent is no longer running.".into(),
+            TakeOverFailed::AlreadyHeld => "airband already runs this one.".into(),
+            TakeOverFailed::NoLauncher { tool } => format!("No launcher here runs {tool} agents itself."),
+            TakeOverFailed::SeveralLaunchers { launchers } => format!("It could be carried on by {}, and none of them is the usual one, so it was left running in its terminal.", rules::either(launchers)),
+            TakeOverFailed::NoFolder => "airband does not know which folder it is in.".into(),
+            TakeOverFailed::NoProcess => "airband cannot find it running on this computer. Close it in its terminal, then start it from here.".into(),
+            TakeOverFailed::Busy => "It is in the middle of something. Take it over when it has stopped.".into(),
+            TakeOverFailed::NoTeam => "It has no team airband can put it in, so it was left running in its terminal.".into(),
+            TakeOverFailed::DidNotEnd => "Its terminal session did not end. Close it there, then try again.".into(),
+            TakeOverFailed::NotCarriedOn { why } => format!("Its terminal session ended, but airband could not carry it on: {why}"),
+            TakeOverFailed::Stopped => "It has no team airband can put it in, so it was stopped.".into(),
+        }
+    }
+}
+
 /// Which form of a message a radio asks for (`GET message/{id}`).
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

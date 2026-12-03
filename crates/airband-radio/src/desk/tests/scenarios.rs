@@ -55,7 +55,9 @@ fn n25_what_did_not_go_is_still_shown_after_a_relaunch_and_can_be_let_go() {
     // the app is opened again
     let desk = opened(&dir);
     desk.set_links(vec![nobody(1)]);
-    let shown: Vec<String> = looked(&desk, None, None).sending.into_iter().map(|o| o.id).collect();
+    // the one still on its way as his line in the chat; the one given up on with what he can do about it
+    let view = looked(&desk, None, None);
+    let shown: Vec<String> = view.feed.into_iter().filter(|m| m.sending).map(|m| m.id).chain(view.sending.into_iter().map(|o| o.id)).collect();
     let kept: Vec<String> = radio_at(&desk, 0).unsent().into_iter().map(|o| o.id).collect();
     let let_go = desk.discard_unsent(given_up.clone());
     desk.stop();

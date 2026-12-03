@@ -46,20 +46,19 @@ impl Desk {
     /// now.
     pub fn tap(&self, message_id: String, tapped: Tapped) -> Result<(), RadioError> {
         let radio = self.owner(&message_id)?;
-        let sent = {
+        let text = {
             let mut state = self.shared.state.lock().unwrap();
-            let text = match &tapped {
+            state.unpick(&message_id);
+            match &tapped {
                 Tapped::Option { index } => state.message(&message_id).and_then(|(_, m)| m.options.get(*index as usize).cloned()),
                 Tapped::Allow | Tapped::Deny | Tapped::YourCall => Some(tapped.words()),
-            };
-            state.unpick(&message_id);
-            text.map(|text| {
-                state.answered.insert(message_id.clone());
-                (text, radio)
-            })
+            }
         };
-        if let Some((text, radio)) = sent {
-            radio.queue_as(Outgoing { re: Some(message_id), ..Outgoing::of(text) }.with_act(Some(&tapped.act())), Carry::Nothing);
+        if let Some(text) = text {
+            // on its way first: from then on the question shows as answered, with his answer under it, in one
+            // change of the screen ([`Desk::view`])
+            radio.queue_as(Outgoing { re: Some(message_id.clone()), ..Outgoing::of(text) }.with_act(Some(&tapped.act())), Carry::Nothing);
+            self.shared.state.lock().unwrap().answered.insert(message_id);
         }
         self.shared.host.changed();
         Ok(())
@@ -153,19 +152,6 @@ impl Desk {
             radio.send_again(&id, &fresh, None);
         }
         self.shared.host.changed();
-    }
-    /// He tapped "Take over and send" on a message that did not reach an agent with no way in
-    /// ([`DeskOutgoing::take_over`]): its computer takes that agent over, and then the message goes to it, once.
-    /// When the take-over does not happen the message stays as it was, not delivered, and he is told why.
-    /// Blocks: call it off the main thread.
-    pub fn take_over_and_send(&self, id: String) -> Result<(), RadioError> {
-        let agent = self.view().sending.into_iter().find(|o| o.id == id).and_then(|o| o.take_over).ok_or_else(|| RadioError::gone("message"))?;
-        // the computer that has the agent is the one the message did not reach it on
-        let radio = self.senders_of(&id).into_iter().find(|r| r.unsent_one(&id).and_then(|o| o.undelivered).is_some_and(|u| u.missed().iter().any(|m| m.agent == agent))).ok_or_else(|| RadioError::gone("message"))?;
-        radio.take_over(agent.clone())?;
-        radio.send_again(&id, &random_hex(12), Some(agent));
-        self.shared.host.changed();
-        Ok(())
     }
     /// Let go of a message that was not delivered (every copy not delivered, for words sent to several
     /// computers). Returns its words, for putting back where he types.

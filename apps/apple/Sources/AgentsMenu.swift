@@ -65,7 +65,7 @@ struct AgentsMenu: View {
                     .padding(.top, 4)
                     ForEach(room.members, id: \.id) { agent in
                         let list = tasks(of: agent)
-                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station.isEmpty ? 27 : 50) + (list.isEmpty ? 0 : 34), colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.doing) {
+                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station.isEmpty ? 27 : 50) + (list.isEmpty ? 0 : 34), colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing) {
                             let was = model.only == agent.id
                             model.look(agent: was ? nil : agent.id)
                         }
@@ -92,11 +92,11 @@ struct AgentsMenu: View {
                                 Button("Move to \(other.name)") { model.moveAgent(agent, to: .room(room: other.id)) }
                             }
                             Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
-                            if !agent.held {
+                            if !agent.held && !agent.beingTakenOver {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
                             }
                             if agent.canStop {
-                                Button { model.stop(agent) } label: { Label("Stop what it is doing", systemImage: "stop.fill") }
+                                Button { model.askStop(agent) } label: { Label("Stop what it is doing", systemImage: "stop.fill") }
                             }
                             if agent.ends {
                                 Button(role: .destructive) { ending = agent } label: { Label("End this agent", systemImage: "xmark.circle") }

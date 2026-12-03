@@ -54,9 +54,14 @@ extension RadioModel {
     }
 
     /// Stop what an agent is doing, now. What he said to it meanwhile it then reads together.
-    func stop(_ agent: DeskMember) {
-        tell("It did not stop.") { try self.desk.stopAgent(agent: agent.id) }
+    func askStop(_ agent: DeskMember) { desk.askStop(agent: agent.id) }
+    /// He said yes to stopping the agent he was asked about (`view.stopping`).
+    func confirmStop() {
+        tell("It did not stop.") { try self.desk.confirmStop() }
     }
+    func cancelStop() { desk.cancelStop() }
+    /// Open or close the list of his agents.
+    func showAgents(_ open: Bool) { desk.showAgents(open: open) }
 
     /// End an agent its computer runs: it finishes and leaves the radio.
     func end(_ agent: DeskMember) {
@@ -86,9 +91,16 @@ extension RadioModel {
     func sendAgain(_ o: DeskOutgoing) { desk.sendAgain(id: o.id) }
     /// Ask again who a message that went to no one is for: the "Who is this for?" card comes back for it.
     func pickFor(_ o: DeskOutgoing) { desk.pickFor(id: o.id) }
-    /// Take over the agent a message did not reach, then send it there once.
+    /// Take over the agent a message did not reach, then send it there once. The agent shows it is being
+    /// taken over at once; the core sends the message when it has been.
     func takeOverAndSend(_ o: DeskOutgoing) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         tell("It was not taken over.") { try self.desk.takeOverAndSend(id: o.id) }
+    }
+    /// Take over the agent that asked, then give it the answer he tapped.
+    func takeOverAndAnswer(_ m: ChatMessage, _ tapped: Tapped) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        tell("It was not taken over.") { try self.desk.takeOverAndAnswer(messageId: m.id, tapped: tapped) }
     }
     /// Let go of a message that was not sent. Its words come back, for a screen that puts them back where he
     /// types; Delete drops them.
@@ -103,6 +115,7 @@ extension RadioModel {
 
     /// Have its computer take over an agent he started in a terminal, so his words reach it as his own.
     func takeOver(_ agent: DeskMember) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         tell("It was not taken over.") { try self.desk.takeOver(agent: agent.id) }
     }
 

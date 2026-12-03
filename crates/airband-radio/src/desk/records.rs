@@ -32,6 +32,8 @@ pub struct DeskLatest {
     pub message: String,
     /// When an agent it went to took it in (milliseconds since 1970); nothing while it is only delivered.
     pub read_at: Option<u64>,
+    /// It is still on its way ([`ChatMessage::sending`]).
+    pub sending: bool,
 }
 /// An agent waiting on him while he is on a call: a banner on the lock screen and the car's screen.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -95,6 +97,8 @@ pub struct DeskMember {
     pub tool_name: String,
     /// Its computer can take it over: his words cannot reach it as it runs now, and would then.
     pub take_over: bool,
+    /// A take-over he asked for: under way, or why it failed ([`Desk::take_over`]).
+    pub taking_over: Option<DeskTakeOver>,
     /// Its task list, in order, when its tool keeps one: how far along it is. Empty when there is none, and
     /// then nothing of it is shown.
     pub tasks: Vec<AgentTask>,
@@ -191,8 +195,15 @@ pub struct DeskView {
     /// The message he opened the app from a notification for, and where it stands: still being caught up to,
     /// in the feed (scroll to it and mark it), or not in the chat and why.
     pub opening: Option<DeskOpening>,
-    /// The agents he can stop now, in what he is looking at: at work, and run by their computer.
-    pub stoppable: Vec<DeskMember>,
+    /// The agent he can stop from the top of the chat: only while he is looking at that one agent alone, it is
+    /// at work, and its computer can stop it. Nothing on every other view: stopping from there is the agents
+    /// list's, one named agent at a time.
+    pub stoppable: Option<DeskMember>,
+    /// He asked to stop an agent and has not said yes yet ([`Desk::ask_stop`]): who, named so he cannot mistake
+    /// it.
+    pub stopping: Option<DeskStopAsk>,
+    /// The list of his agents is open ([`Desk::show_agents`]), however he opened it.
+    pub agents_open: bool,
     /// Who is at work now in what he is looking at, each with its team's colour: shown at the foot of the chat,
     /// where a chat shows who is typing.
     pub working: Vec<DeskWorker>,
@@ -225,6 +236,16 @@ pub struct DeskView {
     pub context: Option<Vec<ChatMessage>>,
     /// How each computer was last reached, while the connection page is open ([`Desk::connection_open`]).
     pub reach: Option<Vec<DeskReach>>,
+}
+/// Asking him before an agent is stopped: whom, by the name the chat shows and its computer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskStopAsk {
+    /// The agent, by id.
+    pub agent: String,
+    /// The question: "Stop airband on Mac mini?"
+    pub title: String,
+    /// What stopping does, under it.
+    pub line: String,
 }
 /// A computer that reads no version of airband's radio protocol that this phone reads.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

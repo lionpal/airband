@@ -362,6 +362,10 @@ pub struct RosterEntry {
     /// none. A radio that does not know this field leaves it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<crate::agent::Task>,
+    /// A take-over he asked for that is under way, or the last one, when it failed. Nothing once it is done
+    /// (the agent is then held), and nothing from a tower older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taking_over: Option<crate::radio::TakingOver>,
 }
 
 fn is_zero(n: &u64) -> bool {

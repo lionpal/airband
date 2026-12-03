@@ -16,7 +16,7 @@ import UIKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: [], working: [], afterFiles: nil, newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentsOpen: false, working: [], afterFiles: nil, newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -121,26 +121,35 @@ import UIKit
         let center = NotificationCenter.default
         // coming forward: what the notifications brought meanwhile is shown, and a request left open when the
         // app went away is dead by now, so the computers are asked again, at once, before the app is even active
+        // each is told on the main queue: on the main actor, as the model is
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            Timings.mark("foreground")
-            self?.setFront(true)
-            self?.showArrived()
-            // before the screen is drawn: whatever the computers have answered by now is on it from the first frame
-            self?.refresh()
-            DispatchQueue.global(qos: .userInitiated).async { self?.desk.wake() }
+            MainActor.assumeIsolated {
+                Timings.mark("foreground")
+                self?.setFront(true)
+                self?.showArrived()
+                // before the screen is drawn: whatever the computers have answered by now is on it from the first frame
+                self?.refresh()
+                let desk = self?.desk
+                DispatchQueue.global(qos: .userInitiated).async { desk?.wake() }
+            }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Timings.mark("active")
-            self?.setFront(true)
-            // also when it was only covered (Control Center, a call): the desk leaves a computer that answered lately
-            DispatchQueue.global(qos: .userInitiated).async { self?.desk.wake() }
+            MainActor.assumeIsolated {
+                Timings.mark("active")
+                self?.setFront(true)
+                // also when it was only covered (Control Center, a call): the desk leaves a computer that answered lately
+                let desk = self?.desk
+                DispatchQueue.global(qos: .userInitiated).async { desk?.wake() }
+            }
         }
-        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.wentAway() }
-        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.setFront(false) }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.wentAway() } }
+        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.setFront(false) } }
         // links that could not be read before the phone was first unlocked are read once it is
         center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.links(self.desk.linksRead(kept: Keychain.links().kept))
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.links(self.desk.linksRead(kept: Keychain.links().kept))
+            }
         }
         links(desk.linksRead(kept: kept.kept))
         showArrived()

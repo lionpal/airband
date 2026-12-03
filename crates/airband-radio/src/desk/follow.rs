@@ -40,6 +40,11 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         if let Some(lost) = round.colours.and_then(crate::kept::Save::write) {
             shared.host.note(lost);
         }
+        // what he wanted to say to an agent he had taken over goes now, once
+        if !round.taken_over.is_empty() {
+            let desk = Desk::on(shared.clone());
+            round.taken_over.into_iter().for_each(|(agent, then)| desk.then(&agent, Some(then)));
+        }
         if let Some(why) = round.reads_trouble {
             let name = shared.state.lock().unwrap().computer_name(&station);
             shared.host.note(format!("{name}: summaries are not working. {why} You are getting each message as it was written. To change what makes them, open Settings, then Summaries."));
@@ -94,6 +99,8 @@ struct Round {
     fails: u32,
     /// What it now says it is called, and its model, to be kept with its chat once the lock is let go.
     renamed: Option<String>,
+    /// Agents its roster now says were taken over, with what was to go to each once they were.
+    taken_over: Vec<(String, Vec<super::takeover::Then>)>,
     remodelled: Option<String>,
 }
 
@@ -105,7 +112,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
     let mut state = shared.state.lock().unwrap();
     let open: HashSet<String> = state.computers.iter().flat_map(|s| s.open.iter().cloned()).collect();
     let computer = state.live(station, epoch)?;
-    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours: None, refused: false, his: computer.his(), fails: 0, renamed: None, remodelled: None };
+    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours: None, refused: false, his: computer.his(), fails: 0, renamed: None, remodelled: None, taken_over: Vec::new() };
     match got {
         Ok(followed) => {
             let feed = &followed.chat;
@@ -134,6 +141,9 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             }
             computer.reads_failed = followed.reads_failed;
             computer.agents = feed.agents.clone();
+            let taken_over = state.take_overs.roster(&feed.agents);
+            round.taken_over = taken_over;
+            let Some(computer) = state.live(station, epoch) else { return Some(round) };
             computer.open = feed.open.iter().cloned().collect();
             computer.quick = feed.quick.clone();
             // the radio keeps the chat itself, each line in its current form

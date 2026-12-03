@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: 0, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: String::new(), computer_name: String::new(), open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: 0, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: String::new(), computer_name: String::new(), open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
 }
 fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -44,7 +44,7 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
         failing_since: None,
         reading: None,
         reads_failed: None,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { taking_over: None, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -426,7 +426,9 @@ fn his_words_sent_to_two_computers_are_one_line_in_his_chat() {
     let (mini, macbook) = (ids(0), ids(1));
     assert_eq!(mini, macbook, "the copies are not one line");
     let id = mini[0].clone();
-    assert_eq!(desk.view().sending.iter().filter(|o| o.shown == "@all stop").count(), 1, "on its way twice");
+    let on_way = desk.view();
+    assert_eq!(on_way.feed.iter().filter(|m| m.his && m.text == "@all stop").count(), 1, "on its way twice");
+    assert!(on_way.feed.iter().any(|m| m.id == id && m.sending) && on_way.sending.is_empty());
     // each computer's chat now has it, under the one id: one line in the feed, and nothing still on its way
     {
         let mut state = desk.shared.state.lock().unwrap();
@@ -436,11 +438,54 @@ fn his_words_sent_to_two_computers_are_one_line_in_his_chat() {
     }
     let view = looked(&desk, None, None);
     assert_eq!(view.feed.iter().filter(|m| m.his && m.text == "@all stop").count(), 1, "his line is in the chat twice");
-    assert!(view.sending.is_empty(), "a line in the chat is still shown on its way");
+    assert!(view.sending.is_empty() && view.feed.iter().all(|m| !m.sending), "a line in the chat is still shown on its way");
     // in the chat from one computer and still on its way to the other: still the one line
     desk.shared.state.lock().unwrap().computers[1].messages.retain(|m| m.id != id);
     let view = desk.view();
     assert_eq!(view.feed.iter().filter(|m| m.his && m.text == "@all stop").count() + view.sending.len(), 1);
+}
+
+#[test]
+fn an_answer_on_its_way_and_the_question_it_answers_change_together() {
+    let desk = desk_of(two());
+    let radio = desk.shared.state.lock().unwrap().computers[0].radio.clone();
+    assert!(desk.view().feed.iter().any(|m| m.id == "q1" && m.open));
+    // his answer is on its way and nothing else has been marked yet: the question is answered all the same,
+    // in the same view that first has his answer
+    radio.queue_as(Outgoing { re: Some("q1".into()), ..Outgoing::of("Allow".into()) }, Carry::Nothing);
+    let view = desk.view();
+    assert!(view.feed.iter().any(|m| m.id == "q1" && !m.open));
+    assert!(view.feed.last().is_some_and(|m| m.sending && m.text == "Allow"));
+}
+
+#[test]
+fn what_he_sends_is_one_line_with_one_id_from_on_its_way_to_read() {
+    let desk = desk_of(two());
+    desk.look(None, Some("shop two".into()));
+    desk.send("ship it".into(), None, None, Some("shop two".into()));
+    let id = desk.shared.state.lock().unwrap().computers[0].radio.unsent()[0].id.clone();
+    // on its way: his line, at the end of the chat, to the agent it is for, as the chat will have it
+    let view = desk.view();
+    let line = view.feed.last().unwrap().clone();
+    assert_eq!((line.id.as_str(), line.his, line.sending, line.text.as_str()), (id.as_str(), true, true, "ship it"));
+    assert_eq!(line.to_agents, ["shop two"]);
+    assert_eq!(view.latest, Some(DeskLatest { message: id.clone(), read_at: None, sending: true }));
+    assert!(view.sending.is_empty(), "shown twice: in the chat and on its way");
+    // it is handed over, and his computer's chat has it: the same line, by the same id, and only once
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let o = state.computers[0].radio.unsent()[0].clone();
+        state.computers[0].radio.store.change(|s| s.outbox.retain(|x| x.id != o.id));
+        state.computers[0].landing.push((o, std::time::Instant::now()));
+        state.computers[0].messages.push(ChatMessage { text: "ship it".into(), to: vec!["shop two".into()], to_agents: vec!["shop two".into()], ..msg(&id, 50, "you", "", false) });
+    }
+    let view = desk.view();
+    assert_eq!(view.feed.iter().filter(|m| m.id == id).count(), 1, "the chat's own line came as a second one");
+    assert_eq!(view.feed.last().map(|m| (m.id.as_str(), m.sending)), Some((id.as_str(), false)));
+    assert_eq!(view.latest, Some(DeskLatest { message: id.clone(), read_at: None, sending: false }));
+    // read: still the one line, and only what is under it says so
+    desk.shared.state.lock().unwrap().computers[0].messages.iter_mut().filter(|m| m.id == id).for_each(|m| m.seen = 77);
+    assert_eq!(desk.view().latest, Some(DeskLatest { message: id, read_at: Some(77), sending: false }));
 }
 
 #[test]
@@ -826,7 +871,7 @@ fn what_he_sent_that_has_not_gone_is_still_shown_after_the_app_opens_again() {
     first.stop();
     let again = Desk::open(dir.display().to_string(), host);
     again.set_links(vec![link]);
-    let shown: Vec<String> = looked(&again, None, None).sending.into_iter().map(|o| o.shown).collect();
+    let shown: Vec<String> = looked(&again, None, None).feed.into_iter().filter(|m| m.sending).map(|m| m.text).collect();
     again.stop();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(shown, ["hello"]);
@@ -1215,18 +1260,41 @@ fn the_core_says_whom_he_can_stop_where_an_agent_can_move_and_which_answers_woul
     let desk = desk_of(state);
     let view = desk.view();
     let member = |id: &str| view.rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.id == id).unwrap().clone();
-    // only the one its computer says can be stopped
-    assert_eq!(view.stoppable.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["shop two"]);
+    // on the view of every agent, nobody is stopped from the top: it would not be clear whom
+    assert_eq!(view.stoppable, None);
     // each moves only to the other teams on its own computer
     assert_eq!(member("shop two").move_to, [backoffice]);
-    assert_eq!(member("backoffice login fix").move_to, [shop]);
+    assert_eq!(member("backoffice login fix").move_to, std::slice::from_ref(&shop));
     assert!(member("ff one").move_to.is_empty());
     // an answer from here would not count only for an agent the tower does not run
     let apart = |id: &str| view.feed.iter().find(|m| m.id == id).unwrap().answer_apart;
     assert!(!apart("q1") && apart("q2"));
-    // looking at another team, there is no one to stop
+    // nor on a team's
+    desk.look(Some(shop.clone()), None);
+    assert_eq!(desk.view().stoppable, None);
+    // looking at that one agent alone: it, the one its computer says can be stopped; and not the other
+    desk.look(Some(shop), Some("shop two".into()));
+    assert_eq!(desk.view().stoppable.map(|m| m.id), Some("shop two".into()));
+    desk.look(None, Some("shop one".into()));
+    assert_eq!(desk.view().stoppable, None);
     desk.look(Some(ff), None);
-    assert!(desk.view().stoppable.is_empty());
+    assert_eq!(desk.view().stoppable, None);
+    // asking to stop names it and its computer, and nothing stops until he says yes
+    desk.ask_stop("shop two".into());
+    let asked = desk.view().stopping.unwrap();
+    assert_eq!((asked.agent.as_str(), asked.title.as_str()), ("shop two", "Stop shop two on mini?"));
+    desk.cancel_stop();
+    assert_eq!(desk.view().stopping, None);
+    // it stopped working before he said yes: his yes stops nothing, and asks nothing of its computer
+    desk.ask_stop("shop two".into());
+    desk.shared.state.lock().unwrap().computers[0].agents.iter_mut().filter(|a| a.id == "shop two").for_each(|a| a.stops = Some(false));
+    assert_eq!(desk.confirm_stop(), Ok(()));
+    assert_eq!(desk.view().stopping, None);
+    // the list of his agents, however it was opened, closes once he picks from it
+    desk.show_agents(true);
+    assert!(desk.view().agents_open);
+    desk.look(None, Some("shop two".into()));
+    assert!(!desk.view().agents_open);
 }
 
 #[test]
@@ -1248,9 +1316,9 @@ fn words_said_aloud_go_once_under_their_recordings_id_and_trying_again_never_sen
     assert_eq!(deliver(&desk.shared, text, None, None, None, None, take), None);
     assert_eq!(radio.unsent().iter().map(|o| (o.id.clone(), o.text.clone())).collect::<Vec<_>>(), [(id.clone(), "ship it".to_string())]);
     assert_eq!(stage(&id), Some(Stage::Sent { text: "ship it".into() }));
-    // on its way, it shows as his message, with its recording; there is nothing else to show for it
+    // on its way, it shows as his message; there is nothing else to show for it
     let view = desk.view();
-    assert!(view.sending.iter().any(|o| o.id == id && o.recording) && view.takes.is_empty());
+    assert!(view.feed.iter().any(|m| m.id == id && m.sending) && view.sending.is_empty() && view.takes.is_empty());
     // trying it again does nothing: the outbox has it
     desk.take_again(id.clone());
     assert_eq!(radio.unsent().len(), 1);
@@ -1865,10 +1933,10 @@ fn the_line_under_his_latest_message_says_delivered_or_read_and_only_for_one_tha
     mine.to_agents = vec!["shop two".into()];
     state.computers[0].messages.push(mine.clone());
     let desk = desk_of(state);
-    assert_eq!(desk.view().latest, Some(DeskLatest { message: "m1".into(), read_at: None }));
+    assert_eq!(desk.view().latest, Some(DeskLatest { message: "m1".into(), read_at: None, sending: false }));
     // the agent took it in
     desk.shared.state.lock().unwrap().computers[0].messages.last_mut().unwrap().seen = 77;
-    assert_eq!(desk.view().latest, Some(DeskLatest { message: "m1".into(), read_at: Some(77) }));
+    assert_eq!(desk.view().latest, Some(DeskLatest { message: "m1".into(), read_at: Some(77), sending: false }));
     // waiting its turn, or held on his computer: no line
     desk.shared.state.lock().unwrap().computers[0].messages.last_mut().unwrap().queued = true;
     assert_eq!(desk.view().latest, None);
