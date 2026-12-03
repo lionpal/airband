@@ -281,9 +281,13 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
         // the notice that it has been idle only repeats the Stop that came just before it. Claude Code says
         // which kind a notice is; none is told from its wording. One for a permission prompt follows the
         // PermissionRequest hook, which has put the request to him already when there was someone to ask.
+        // Only the kinds that ask him for something are passed on; the rest are Claude Code telling itself how it
+        // is getting on (it is using the computer, it signed in, a helper finished, a dialog closed) and nothing
+        // for him to answer. A kind it adds later is not passed on until it is listed here.
         Some(Hook::Notification) => match (text(hook, "message"), hook["notification_type"].as_str()) {
-            (Some(_), Some("idle_prompt")) | (None, _) => Vec::new(),
-            (Some(message), kind) => vec![Event::Notice { text: message, leave: kind == Some("permission_prompt") }],
+            (Some(message), Some("permission_prompt" | "worker_permission_prompt")) => vec![Event::Notice { text: message, leave: true }],
+            (Some(message), Some("agent_needs_input" | "auth_storage_failure")) => vec![Event::Notice { text: message, leave: false }],
+            _ => Vec::new(),
         },
         // it is handing part of the work to a subagent
         Some(at @ (Hook::PreToolUse | Hook::PostToolUse)) if is_subagent(hook) => vec![Event::Subagent { done: at == Hook::PostToolUse, what: hook["tool_input"]["description"].as_str().unwrap_or("").to_string() }],
@@ -799,8 +803,13 @@ mod tests {
     fn claude_code_idle_notification_is_dropped() {
         // by the kind Claude Code says it is, whatever its words: the same words under another kind are passed on
         assert!(events(&json!({ "session_id": "s1", "hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "Claude is waiting for your input" })).is_empty());
-        let other = events(&json!({ "session_id": "s1", "hook_event_name": "Notification", "notification_type": "auth_success", "message": "Claude is waiting for your input" }));
-        assert_eq!(other[0].event, Event::Notice { text: "Claude is waiting for your input".into(), leave: false });
+        let asks = events(&json!({ "session_id": "s1", "hook_event_name": "Notification", "notification_type": "agent_needs_input", "message": "Claude is waiting for your input" }));
+        assert_eq!(asks[0].event, Event::Notice { text: "Claude is waiting for your input".into(), leave: false });
+        // how it is getting on is not a question for him, whatever it says, and neither is a kind not listed
+        for kind in ["computer_use_enter", "computer_use_exit", "auth_success", "agent_completed", "elicitation_complete", "plugin_notification", "a_kind_from_later"] {
+            assert!(events(&json!({ "session_id": "s1", "hook_event_name": "Notification", "notification_type": kind, "message": "Claude is using your computer · press Esc to stop" })).is_empty(), "{kind}");
+        }
+        assert!(events(&json!({ "session_id": "s1", "hook_event_name": "Notification", "message": "no kind given" })).is_empty());
         let prompt = events(&json!({ "session_id": "s1", "hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission" }));
         assert_eq!(prompt[0].event, Event::Notice { text: "Claude needs your permission".into(), leave: true });
         assert!(events(&json!({ "session_id": "s1", "hook_event_name": "Stop", "last_assistant_message": "" })).is_empty());

@@ -243,25 +243,7 @@
       "answers": null
     },
     {
-      "events": [
-        {
-          "schema": "airband.agent/1",
-          "via": "hook",
-          "agent": {
-            "id": "s1",
-            "harness": "claude-code",
-            "cwd": "/x/shop",
-            "title": "shop 2",
-            "meta": {
-              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"
-            }
-          },
-          "event": {
-            "type": "notice",
-            "text": "Claude is waiting for your input"
-          }
-        }
-      ],
+      "events": [],
       "ask": null,
       "answers": null
     },
