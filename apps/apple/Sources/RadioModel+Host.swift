@@ -41,12 +41,6 @@ extension RadioModel {
         engines[engine]?(folder, job, input)
     }
 
-    /// The core asks for a recording to be heard while the listening model is still being got ready: by this
-    /// app's own listening engine, on the GPU.
-    nonisolated func hearMeanwhile(engine: String, folder: String, input: Data) -> Data? {
-        engine == NeuralEngineListening.name ? ownListening.meanwhile(folder: folder, pcm: input) : nil
-    }
-
     /// How far the voice has got in what it is saying, in characters, by the clock of the sound itself.
     func captionReached() -> Int {
         guard let caption, let position = voice.clipPosition() else { return 0 }

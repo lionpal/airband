@@ -91,8 +91,9 @@ extension FeedView {
     }
 
     /// The box he types in, with the way to attach and the way back to talking.
-    /// The listening model he chose is getting ready, and the microphone is shut: it stays shut until it is ready.
-    private var waitingForEars: Bool { model.micReadying != nil && !model.listening }
+    /// The listening model he chose is getting ready, no backup can hear him, and the microphone is shut: it
+    /// stays shut until it is ready. The core says so.
+    private var waitingForEars: Bool { !model.micOpens && !model.listening }
 
     private var typingRow: some View {
         HStack(spacing: 10) {
@@ -200,8 +201,9 @@ extension FeedView {
                     .frosted(RoundedRectangle(cornerRadius: 16), strength: 0.8).padding(.horizontal, 8).frame(maxWidth: .infinity)
             }
             .accessibilityHidden(true)
-        } else if model.hearing.isEmpty, model.micOpen, let readying = model.micReadying {
-            // talking before the listening model is ready: what he says is kept, and heard once it is
+        } else if model.hearing.isEmpty, model.micOpen, !model.micOpens, let readying = model.micReadying {
+            // talking before the listening model is ready, with nothing to hear him meanwhile: what he says is
+            // kept, and heard once it is. With a backup, the backup hears him
             Text(readying.talking).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft)
                 .lineLimit(2).multilineTextAlignment(.center)
                 .padding(.horizontal, 14).padding(.vertical, 5)

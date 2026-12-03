@@ -104,6 +104,8 @@ fn of_model(m: &Model, line: String, chosen: bool, state: ChoiceState) -> Choice
         readying: None,
         action: None,
         live: false,
+        backup: false,
+        can_back_up: false,
     }
 }
 
@@ -132,6 +134,8 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
         voice,
         readying: None,
         action: None,
+        backup: false,
+        can_back_up: false,
     };
     if job == ChoiceJob::Reads {
         // his computer's own list once it has said; until then, what this build knows a computer can use
@@ -205,13 +209,19 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
     if let Some((m, why)) = &facts.cannot {
         out.push(of_model(m, why.said().into(), false, ChoiceState::CannotRun { why: why.said().into() }));
     }
+    // a backup hears him only while a model he chose for this phone is not ready: shown with that alone
+    let backs_up = job == ChoiceJob::Ears && pick.as_ref().is_some_and(|p| p.place == ChoicePlace::Phone);
+    let backup = saved.backup().filter(|_| backs_up);
     for s in crate::services::services(job.job()) {
         let chosen = pick.as_ref().is_some_and(|p| p.place == ChoicePlace::Service && p.id == s.kind && p.offer == s.offer);
         let has_key = (facts.has_key)(&s.kind);
+        let is_backup = backup.as_ref().is_some_and(|b| b.place == ChoicePlace::Service && b.id == s.kind && b.offer == s.offer);
+        // only one whose key is here already: picking a backup never asks for one
+        let can_back_up = backs_up && !chosen && !is_backup && s.key && has_key;
         let state = working(&service_id(&s.kind, &s.offer)).or(failed(chosen)).unwrap_or(if s.key && !has_key { ChoiceState::NeedsKey } else { ChoiceState::Ready });
         // with none named, the usual answer the row gives for its voice
         let voice = pick.as_ref().filter(|_| chosen).and_then(|p| p.set.get(crate::models::field::VOICE.name()).cloned()).filter(|v| !v.is_empty()).unwrap_or_else(|| s.usual_voice.clone());
-        out.push(of_service(s, chosen, has_key, voice, state));
+        out.push(Choice { backup: is_backup, can_back_up, ..of_service(s, chosen, has_key, voice, state) });
     }
     out
 }

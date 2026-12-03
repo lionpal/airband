@@ -189,6 +189,7 @@ impl Desk {
         // before the state is held: the choices ask the host for its keys
         let settings = self.settings_shown();
         let mic_readying = self.shared.chooser.mic_readying();
+        let mic_opens = !self.shared.mic_waits();
         let mut state = self.shared.state.lock().unwrap();
         let (room, agent) = (state.focus.room.clone(), state.focus.agent.clone());
         let all = state.merged();
@@ -321,6 +322,7 @@ impl Desk {
             asking: state.asking.as_ref().map(|asking| asked(&state, &agents, asking)),
             composer,
             mic_readying,
+            mic_opens,
             settings,
             tile: DeskTile::default(),
             context: None,

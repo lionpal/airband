@@ -80,6 +80,10 @@ pub(super) struct Saved {
     pub(super) ears: Option<Pick>,
     #[serde(default)]
     pub(super) voice: Option<Pick>,
+    /// What hears him while the listening model he chose is not ready yet: a service with a key of his. Never
+    /// the same as `ears`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) ears_backup: Option<Pick>,
     #[serde(default)]
     pub(super) reads: Option<Intent<ReadsWanted>>,
     /// The coding tools he uses, by id, in the order he added them. The order decides nothing.
@@ -112,6 +116,7 @@ impl airband_io::kept::Keepable for Saved {}
 pub(super) struct Touched {
     ears: bool,
     voice: bool,
+    ears_backup: bool,
     reads: bool,
     tools: bool,
     offered: bool,
@@ -129,6 +134,7 @@ impl Touched {
     pub(super) fn add(&mut self, before: &Saved, after: &Saved) {
         self.ears |= before.ears != after.ears;
         self.voice |= before.voice != after.voice;
+        self.ears_backup |= before.ears_backup != after.ears_backup;
         self.reads |= before.reads != after.reads;
         self.tools |= before.tools != after.tools || before.summary_tool != after.summary_tool;
         self.offered |= before.offered != after.offered;
@@ -145,6 +151,9 @@ impl crate::kept::Rejoin for Saved {
         }
         if t.voice {
             self.voice = since.voice;
+        }
+        if t.ears_backup {
+            self.ears_backup = since.ears_backup;
         }
         if t.reads {
             self.reads = since.reads;
@@ -190,6 +199,11 @@ impl Saved {
             ChoiceJob::Voice => self.voice.clone(),
             ChoiceJob::Reads => None,
         }
+    }
+
+    /// His backup for listening, while it is something other than what he chose to listen with.
+    pub(super) fn backup(&self) -> Option<Pick> {
+        self.ears_backup.clone().filter(|b| self.ears.as_ref().is_none_or(|e| !(e.place == b.place && e.id == b.id && e.offer == b.offer)))
     }
 
     /// The coding tools he uses are these. The one whose sign-in writes his summaries stays while he still uses

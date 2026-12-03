@@ -20,11 +20,6 @@ mod ptts;
 /// gives). Nothing when the host could not.
 pub(crate) type ByHost<'a> = &'a dyn Fn(&str, &str, ChoiceJob, Vec<u8>) -> Option<Vec<u8>>;
 
-/// How the host is asked to hear a recording with a listening model it is still getting ready, on a slower part
-/// of the device ([`crate::Engine::hear_meanwhile`]): the engine's name, the model's folder, and the recording.
-/// The words, as UTF-8; nothing when the host cannot.
-pub(crate) type Meanwhile<'a> = &'a dyn Fn(&str, &str, Vec<u8>) -> Option<Vec<u8>>;
-
 /// A model, loaded and ready to run.
 pub(crate) trait Loaded: Send {
     /// Say `text` in `voice`, handing the sound to `sink` as it is made, until it is over or `stop` says to
@@ -197,15 +192,6 @@ impl Held {
     /// Run the model at its job, loading it first: what the engine made, or what went wrong.
     pub(crate) fn run<T>(&self, f: impl FnOnce(&mut dyn Loaded) -> Result<T, Trouble>) -> Result<T, Fault> {
         self.with(f).and_then(|ran| ran.map_err(Fault::Run))
-    }
-    /// The words in a recording, heard while it is still being got ready: by the host, on a slower part of the
-    /// device, without waiting for that work (`hear`, its [`crate::Engine::hear_meanwhile`]). Nothing when the
-    /// host cannot, or gives back what is not words, and for an engine in this build.
-    pub(crate) fn meanwhile(&self, hear: Meanwhile, pcm: Vec<u8>) -> Option<String> {
-        if HERE.iter().any(|(name, _)| *name == self.m.engine) {
-            return None;
-        }
-        String::from_utf8(hear(&self.m.engine, &self.folder.display().to_string(), pcm)?).ok()
     }
 }
 

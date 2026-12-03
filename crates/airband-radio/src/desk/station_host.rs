@@ -162,9 +162,6 @@ impl Engine for ComputerHost {
     fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
         self.shared.host.run_model(engine, folder, job, input)
     }
-    fn hear_meanwhile(&self, engine: String, folder: String, input: Vec<u8>) -> Option<Vec<u8>> {
-        self.shared.host.hear_meanwhile(engine, folder, input)
-    }
 }
 impl Typed for ComputerHost {
     // a phone's own voice and recognition are never used

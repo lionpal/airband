@@ -818,9 +818,6 @@ impl Engine for Replay<'_> {
     fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
         self.host.run_model(engine, folder, job, input)
     }
-    fn hear_meanwhile(&self, engine: String, folder: String, input: Vec<u8>) -> Option<Vec<u8>> {
-        self.host.hear_meanwhile(engine, folder, input)
-    }
 }
 impl Typed for Replay<'_> {
     fn speak(&self, text: String) {

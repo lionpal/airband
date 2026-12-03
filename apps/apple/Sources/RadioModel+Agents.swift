@@ -331,9 +331,9 @@ extension RadioModel {
     /// The same, about a message known by its id: what he says answers it. The core says whether the
     /// microphone opens or closes; the phone's audio follows it.
     @MainActor func talk(re message: String?) async {
-        // Not while the listening model he chose is getting ready: nothing can hear him until it is (build 120
-        // let him talk then, and what he said sat on Sending with no way out). Closing it is always let through.
-        if view.mic == .shut, micReadying != nil { return }
+        // Not while the core says it stays shut: the listening model he chose is getting ready and no backup can
+        // hear him meanwhile. Closing it is always let through.
+        if view.mic == .shut, !micOpens { return }
         if view.mic == .shut, !(await micAllowed()) { return }
         // `message`: he is looking at something of one agent's (a picture, say) and this is about that
         // the message he picked, when he names none: the core's
