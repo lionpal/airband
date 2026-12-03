@@ -12,13 +12,71 @@ message's `kind` and `note`, and a command's `kind`, `source` and `runs` (`at-co
 whole numbers that fit in 32 bits (change counts and positions in 64). Ids are strings, each of one kind
 (`airband_core::ids`): an agent's, a message's, an utterance's, a team's, a question's.
 
-Compatibility: none with older versions. Each side reads the other's documents as they are written: a `type`,
-`kind` or reason it does not have is refused, not skipped. A change to what is sent goes out in one release of
-the tower, the relay and the app together; one a peer of the release before would misread is a new version.
-
 Two tokens open the tower's port, which listens on 127.0.0.1 and the computer's Tailscale addresses. Its own
 (`token` in `~/.airband/config.json`) opens everything. A radio's (`radio_token`), which is what a direct
 pairing link carries, opens `/v1/radio/` only.
+
+## Compatibility
+
+His phone and his computers are updated on different days (the App Store, TestFlight, Homebrew and the install
+script each move on their own), a holder outlives the tower that started it, and the notification extension
+can be one build while the app is another. So everything said between long-lived processes and everything kept
+on disk says its version, and an older peer keeps working.
+
+A version is written `<name>/<number>` (`airband.radio/9`, `airband.kept.choices/1`). A build reads a range
+of numbers for each (`airband_core::schema::Speaks`: the oldest it still reads and the newest, which it
+writes). What another build said is read once, into one of four answers (`Speaks::read`): a version this build
+reads, one older than it reads, one newer, or not this protocol at all. A `schema` field is a
+`schema::Schema<P>`, which refuses any other as it is read. Every reader decides from those, never from words.
+
+1. A reader passes over fields it does not know. A new field is optional, and its absence means "not said",
+   never a guessed value. Our own catalogue rows are the one place a field nobody reads is refused: under the
+   core's tests, so a misspelt field fails where it is written, while a build of before still reads a row
+   with fields added since.
+2. Anything an older reader would misread is a new version number: a new enum value, a field that becomes
+   required, a field whose meaning changes, a route the other side must have. A renamed or newly typed field
+   keeps its JSON exactly.
+3. A build goes on answering every version from its `oldest` up, each in that version's own shape: the tower
+   answers a radio in the version it asked in, and never sends version N something N lacks
+   (`radio::InVersion`). What 9 added, and what a radio of 8 gets instead:
+
+   | In `airband.radio/9` | A radio of 8 | A radio of 9 with a tower of 8 |
+   |---|---|---|
+   | `stops` on a roster entry | not sent | not said: no Stop is offered |
+   | `reading` in the feed | not sent | a change of what reads is seen by `reads_failed` alone |
+   | `POST seen` | it says "on screen" by `heard`, as 8 did, and is answered as before | it says it by `heard`, as 8 did (`OnScreen::of`) |
+   | `state` on a pushed `Notice` | ignored | not said: the tile keeps what it had |
+   | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
+
+4. A radio speaks to each tower the newest version both read (`Link::speaks`). It starts at its own newest;
+   a tower that answers `other_version` naming an older version the radio reads is spoken to in that one, and
+   the newest is tried again every ten minutes and on each new connection, so a tower that was updated is
+   found.
+5. With no version in common the answer is a refusal that says which side is older (`schema::Older`; for a
+   radio, `other_version` with `older`), and the phone shows "update the app" or "update airband on
+   <computer>" from that type (`DeskView.update`). The relay's pull says the same with `older: tower|relay`.
+6. A kept file is `{"schema": "airband.kept.<file>/<n>", …}` (`airband_io::kept`). One with no `schema` is the
+   shape from before versions, read as version 0, which is today's. One of a version newer than this build
+   reads is left exactly as it is and never written over (`Loaded::Newer`), and what this build does instead
+   is said where it is read: nothing is chosen, the tile says nothing, the relay refuses the channel's request.
+   The tower's database says its version in `pragma user_version`; a tower does not start on a newer one, and
+   says why. The hold protocol is `airband.hold/1`, and a line with no version is from before versions. The
+   pairing link (`schema=airband.pair/1`), the catalogue document (`airband.catalog/1`, apart from `rev`) and
+   the record a notification carries from the extension to the app (`airband.notice-carry/1`; one with no
+   version is read in the keys from before) say theirs too.
+7. A release is never made of a tower that cannot answer a live app. `apps/apple/live-builds.json` lists the
+   radio versions every app build in the App Store and TestFlight speaks; the core's tests fail when
+   `radio::SPEAKS` no longer reads one of them (`this_build_reads_a_version_every_live_app_build_speaks`), the
+   Release workflow refuses such a release (`scripts/release-speaks.py`) and writes what it speaks into
+   `latest.json` (`speaks: {radio, agent}`, as `airband version --json` prints it), and `airband install`
+   refuses a build that cannot read the version a paired phone last spoke. When an app that speaks a new
+   version ships, its line in `live-builds.json` changes with it; a version leaves a tower's `oldest` only when
+   no live build speaks it.
+
+What cannot be kept for a build that came before versions: an older app or extension finds an object where it
+kept a bare list or map (notices, arrived, team colours, the trail, model timings, colours) and starts that
+file over; an older tower binary still rewrites `config.json` and drops settings it does not know; an older
+relay refuses its own versioned files rather than write over them.
 
 ## `airband.agent/1`: agents → tower
 

@@ -83,8 +83,9 @@ The compiler keeps some of them, so they cannot drift:
 | Something else a client can ask | An `Endpoint` in `airband-core/src/radio/wire.rs` (its path, method, query, body and answer), its handler in `tower/http/`, a method on `Radio` | Three files |
 | Another place to keep relay data | A type that implements `ChannelStore` in `airband-relay/src/store/` (beside `folder.rs`, `postgres.rs`, `dynamo_store.rs`), chosen in `airband-relay/src/store.rs`; `Store` is a `Box<dyn ChannelStore>` | Two files |
 
-If a change does not fit a row, it is probably a new protocol field. Add the field as optional, default it, and
-old peers keep working.
+If a change does not fit a row, it is probably a new protocol field. Add the field as optional, with its absence
+meaning "not said", and old peers keep working; one an old peer would misread is a new version
+(`docs/protocols.md`, "Compatibility").
 
 ## Settings and keys
 
@@ -401,13 +402,16 @@ so a line of chat the build cannot read never sets them aside. The catalogue doc
 
 ## Compatibility
 
-There is none with older versions: only the current release matters. The tower, its adapters (the same
-binary), the relay and the phone's core read what each other sends as it is written, and a `type`, `kind` or
-reason one does not have is refused, never skipped. Each protocol says its version (`radio::SCHEMA`,
-`relay::PULL_VERSION`); a request in another one is refused with which side to update. What the tower and the
-phone keep is read in the shape this build writes: nothing reads an older shape, an older name or an older
-file. The published catalogue is checked against the one compiled into the build being released
-(`scripts/publish-catalog.sh`).
+His phone, his computers, a holder and the notification extension are updated at different times, so each
+reads what an older one says and keeps, and refuses what a newer one says only with a typed reason that says
+which side to update. Everything said between long-lived processes and everything kept on disk says its
+version (`airband_core::schema`); a build reads a range of them and answers each in its own shape. A radio
+speaks to each tower the newest version both read; with none in common the phone shows "update the app" or
+"update airband on <computer>" from the type. A kept file with no version is from before versions and is
+read; one a newer build kept is never written over. A release of the tower must read every version a live
+app build speaks (`apps/apple/live-builds.json`, checked by the core's tests and the Release workflow). The
+rules, and what each version added: `docs/protocols.md`, "Compatibility". The published catalogue is checked
+against the one compiled into the build being released (`scripts/publish-catalog.sh`).
 
 ## Names
 
