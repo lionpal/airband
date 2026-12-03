@@ -184,6 +184,9 @@ pub struct Tool {
     pub model_names: BTreeMap<String, String>,
     /// Ids the tool writes where a model's would be that name no model, and are never shown as one.
     pub not_models: Vec<String>,
+    /// The settings its agents have that he can see and change from his phone (`crate::settings`). Which value
+    /// is the widest access is said here, so these too are always this build's own.
+    pub settings: Vec<crate::settings::RowSetting>,
 }
 
 impl Tool {
@@ -786,6 +789,28 @@ mod tests {
         assert!(with(&|d| d["tools"][0]["launchers"][0]["argv"][0] = "other".into()).is_err());
         assert!(with(&|d| d["tools"].as_array_mut().unwrap().push(serde_json::json!({ "id": "new", "name": "New", "launchers": [{ "name": "new", "held": { "by": "acp", "program": ["x"] } }] }))).is_err());
         assert!(with(&|d| d["tools"].as_array_mut().unwrap().push(serde_json::json!({ "id": "new", "name": "New" }))).is_ok());
+    }
+
+    #[test]
+    fn a_tools_settings_are_well_formed_and_which_is_widest_is_this_builds_own() {
+        let built = read(BUILT_IN).unwrap();
+        let claude = built.tools.iter().find(|t| t.id == "claude-code").unwrap();
+        assert!(claude.settings.iter().any(|s| s.role == crate::settings::Role::Access && !s.widest.is_empty()), "the row marks its widest access");
+        let doc = |edit: &dyn Fn(&mut Value)| {
+            let mut doc: Value = serde_json::from_str(BUILT_IN).unwrap();
+            edit(&mut doc);
+            read(&doc.to_string())
+        };
+        let at = |d: &Value| d["tools"].as_array().unwrap().iter().position(|t| t["id"] == "claude-code").unwrap();
+        // a role twice, or a widest value that is not one of the setting's own, is not well formed
+        let twice = doc(&|d| { let i = at(d); let first = d["tools"][i]["settings"][0].clone(); d["tools"][i]["settings"].as_array_mut().unwrap().push(first) }).unwrap();
+        assert!(matches!(check(&twice), Err(Malformed::ToolSettings(_))));
+        let stray = doc(&|d| { let i = at(d); d["tools"][i]["settings"][2]["widest"] = serde_json::json!(["nothing-like-it"]) }).unwrap();
+        assert!(matches!(check(&stray), Err(Malformed::ToolSettings(_))));
+        // a later copy that drops the widest mark would drop the question before it: not taken
+        let dropped = doc(&|d| { let i = at(d); d["tools"][i]["settings"][2]["widest"] = serde_json::json!([]) }).unwrap();
+        assert!(allowed(&dropped, &built).is_err());
+        assert!(allowed(&doc(&|_| {}).unwrap(), &built).is_ok());
     }
 
     #[test]

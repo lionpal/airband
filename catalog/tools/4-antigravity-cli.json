@@ -65,5 +65,25 @@
     "config_folder": "config",
     "plugins_folder": "plugins",
     "builtin_folder": "builtin"
-  }
+  },
+  "settings": [
+    {
+      "id": "model",
+      "role": "model",
+      "name": "Model",
+      "acp": "model"
+    },
+    {
+      "id": "effort",
+      "role": "effort",
+      "name": "Effort",
+      "acp": "thought_level"
+    },
+    {
+      "id": "mode",
+      "role": "access",
+      "name": "Mode",
+      "acp": "mode"
+    }
+  ]
 }

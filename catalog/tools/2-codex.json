@@ -110,5 +110,40 @@
     "system_skills": ".system",
     "plugins_cache": "plugins/cache",
     "plugin_manifest": ".codex-plugin/plugin.json"
-  }
+  },
+  "settings": [
+    {
+      "id": "model",
+      "role": "model",
+      "name": "Model",
+      "acp": "model"
+    },
+    {
+      "id": "effort",
+      "role": "effort",
+      "name": "Effort",
+      "acp": "thought_level"
+    },
+    {
+      "id": "mode",
+      "role": "access",
+      "name": "Permissions",
+      "acp": "mode",
+      "widest": [
+        "agent-full-access"
+      ]
+    },
+    {
+      "id": "plan",
+      "role": "plan",
+      "name": "Plan",
+      "acp": "collaboration_mode"
+    },
+    {
+      "id": "fast",
+      "role": "speed",
+      "name": "Speed",
+      "acp": "speed"
+    }
+  ]
 }

@@ -80,6 +80,8 @@ pub(super) struct ToolRow {
     model_names: BTreeMap<String, String>,
     #[serde(default)]
     not_models: Vec<String>,
+    #[serde(default)]
+    settings: Vec<crate::settings::RowSetting>,
 }
 
 #[derive(Deserialize)]
@@ -182,7 +184,7 @@ pub(super) fn read(text: &str) -> Result<Catalog, NotTaken> {
                 .filter_map(|l| serde_json::from_value::<crate::tools::Launcher>(l).map_err(|e| left_out.push(LeftOut { row: t.id.clone(), why: Unused::Unread { part: Part::Launcher, said: e.to_string() } })).ok())
                 .map(|l| crate::tools::Launcher { harness: t.id.clone(), ..l })
                 .collect();
-            Tool { id: t.id, name: t.name, maker: t.maker, first: t.first, launchers, with: t.with, commands: t.commands, model_names: t.model_names, not_models: t.not_models }
+            Tool { id: t.id, name: t.name, maker: t.maker, first: t.first, launchers, with: t.with, commands: t.commands, model_names: t.model_names, not_models: t.not_models, settings: t.settings }
         })
         .collect();
     // a phrase or a retired id that is not text is left out and said, like any row; `rev` is what the copy is, so

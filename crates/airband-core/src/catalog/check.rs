@@ -237,6 +237,7 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
     // a later copy says about that is not kept: a tool new to this build comes with no way to start it.
     for t in newer.tools.iter_mut() {
         (t.launchers, t.with) = own_start(built, &t.id);
+        t.settings = built.tools.iter().find(|b| b.id == t.id).map(|b| b.settings.clone()).unwrap_or_default();
         // what models are called is only names: the copy's are taken, over this build's for the same id, and
         // a name this build has that the copy does not say stays
         if let Some(own) = built.tools.iter().find(|b| b.id == t.id) {
@@ -318,6 +319,10 @@ pub(super) fn allowed(newer: &Catalog, built: &Catalog) -> Result<(), Forbidden>
     // the same for how a coding tool is started: only what this build came with
     for t in &newer.tools {
         if (t.launchers.clone(), t.with.clone()) != own_start(built, &t.id) {
+            return Err(Forbidden::Program(t.id.clone()));
+        }
+        // which value is the widest access is this build's own: a copy that said otherwise could drop the question
+        if t.settings != built.tools.iter().find(|b| b.id == t.id).map(|b| b.settings.clone()).unwrap_or_default() {
             return Err(Forbidden::Program(t.id.clone()));
         }
     }

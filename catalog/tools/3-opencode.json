@@ -63,5 +63,25 @@
     "data_home": ".local/share",
     "data_env": "XDG_DATA_HOME",
     "record": "opencode/opencode.db"
-  }
+  },
+  "settings": [
+    {
+      "id": "model",
+      "role": "model",
+      "name": "Model",
+      "acp": "model"
+    },
+    {
+      "id": "effort",
+      "role": "effort",
+      "name": "Effort",
+      "acp": "thought_level"
+    },
+    {
+      "id": "agent",
+      "role": "plan",
+      "name": "Agent",
+      "acp": "mode"
+    }
+  ]
 }

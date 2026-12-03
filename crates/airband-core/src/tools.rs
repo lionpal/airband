@@ -136,6 +136,9 @@ pub enum Held {
         /// agent started this way cannot be stopped from a radio.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop: Option<String>,
+        /// How its settings are changed and read while it runs, when it can be (`crate::settings`).
+        #[serde(default, skip_serializing_if = "LinesSettings::is_empty")]
+        settings: LinesSettings,
     },
     /// A program that speaks the Agent Client Protocol (agentclientprotocol.com) on its standard input and
     /// output. The holder speaks it back, and reports for the agent.
@@ -146,6 +149,48 @@ pub enum Held {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<String>,
     },
+}
+
+/// How a program driven by lines has its settings changed and read while it runs: the lines written, and
+/// where in the lines it prints the answer and each value are, by the fields of its own protocol.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct LinesSettings {
+    /// For each setting by its row's id: one line of input that changes it, with `{id}` a new id for the
+    /// request and `{value}` the value as a JSON string.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub set: BTreeMap<String, String>,
+    /// Where it says whether it took a change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<LinesAnswer>,
+    /// For each setting by its row's id: the lines that say its value, and where in them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reads: BTreeMap<String, LinesRead>,
+}
+impl LinesSettings {
+    pub fn is_empty(&self) -> bool {
+        self.set.is_empty() && self.reads.is_empty()
+    }
+}
+
+/// Where a program's answer to a change is: the field holding the request's id, and the field that says how
+/// it went, with the value that means it was taken.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct LinesAnswer {
+    pub id: Vec<String>,
+    pub ok: Vec<String>,
+    pub ok_is: String,
+}
+
+/// The lines that say a setting's value: those whose top-level fields have these values (`where`), with the
+/// value at `at`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct LinesRead {
+    #[serde(rename = "where", default)]
+    pub when: BTreeMap<String, String>,
+    pub at: Vec<String>,
 }
 
 #[cfg(test)]
