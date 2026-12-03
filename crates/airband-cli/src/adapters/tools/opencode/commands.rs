@@ -13,7 +13,7 @@
 use super::NAME;
 use crate::adapters::commands::{Found, Naming, Written, command_files, from_listed, runs_by, upward};
 use airband_core::agent::Agent;
-use airband_core::commands::{Kind, Listed, Source};
+use airband_core::commands::{CommandKind, Listed, Source};
 use std::path::{Path, PathBuf};
 
 pub(super) fn commands(agent: &Agent, listed: Option<&[Listed]>) -> Option<Found> {
@@ -63,7 +63,7 @@ fn in_settings(file: &Path, source: Source, watch: &mut Vec<PathBuf>) -> Vec<Wri
     }
     watch.push(file.to_path_buf());
     let Some(settings) = airband_io::files::read_text(file).ok().flatten().and_then(|t| serde_json::from_str::<Settings>(&t).ok()) else { return Vec::new() };
-    settings.command.into_iter().map(|(name, e)| Written { name, about: e.description, hint: None, kind: Kind::Command, source }).collect()
+    settings.command.into_iter().map(|(name, e)| Written { name, about: e.description, hint: None, kind: CommandKind::Command, source }).collect()
 }
 
 #[cfg(test)]
@@ -78,10 +78,10 @@ mod tests {
         let written = written(Some(&root.join("project")), &root.join("config"), &mut watch);
         let got = from_listed(&listed, &written, airband_core::commands::Runs::AtComputer);
         let by = |n: &str| got.iter().find(|c| c.name == n).map(|c| (c.kind, c.source)).unwrap();
-        assert_eq!(by("init"), (Some(Kind::Command), Some(Source::Tool)));
-        assert_eq!(by("release/notes"), (Some(Kind::Command), Some(Source::Project)), "named by its path in the commands folder");
-        assert_eq!(by("standup"), (Some(Kind::Command), Some(Source::His)));
-        assert_eq!(by("fix-tests"), (Some(Kind::Command), Some(Source::Project)), "from the settings file");
+        assert_eq!(by("init"), (Some(CommandKind::Command), Some(Source::Tool)));
+        assert_eq!(by("release/notes"), (Some(CommandKind::Command), Some(Source::Project)), "named by its path in the commands folder");
+        assert_eq!(by("standup"), (Some(CommandKind::Command), Some(Source::His)));
+        assert_eq!(by("fix-tests"), (Some(CommandKind::Command), Some(Source::Project)), "from the settings file");
         assert!(got.iter().all(|c| c.runs == airband_core::commands::Runs::AtComputer), "reached as words: listed, none runs");
         assert!(watch.contains(&root.join("project/.opencode/commands/release/notes.md")));
     }

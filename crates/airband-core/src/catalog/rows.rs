@@ -154,7 +154,7 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
     let contact = each::<Contact>(doc.contact, "contact", &mut left_out);
     let machines = each::<Machines>(doc.machines, "machine", &mut left_out);
     // a secret's shape that would mask nothing, or every word, is no shape: it is left out and said
-    let secrets = each::<crate::redact::Shape>(doc.secrets, "secret", &mut left_out)
+    let secrets = each::<crate::redact::SecretShape>(doc.secrets, "secret", &mut left_out)
         .into_iter()
         .filter(|s| {
             let usable = !s.prefix.is_empty() && s.least > 0;

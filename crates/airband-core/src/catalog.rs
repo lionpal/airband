@@ -72,7 +72,7 @@ pub struct Catalog {
     pub links: Vec<crate::links::LinkKind>,
     /// The shapes credentials come in (`redact.rs`), one row an issuer's shape: what is kept out of the chat's
     /// copy of what is said. Always the ones compiled in, so no later copy can take one away.
-    pub secrets: Vec<crate::redact::Shape>,
+    pub secrets: Vec<crate::redact::SecretShape>,
     /// Terminals a message can be typed into (`catalog/terminals/`): the program, and the words that type a
     /// line into one of its panes and press Enter. Always the ones compiled in: they are programs run.
     pub terminals: Vec<Terminal>,
@@ -167,6 +167,48 @@ pub(crate) fn scalar_text(said: Option<&Value>) -> String {
     }
 }
 
+/// One file of a phone model: its path under the model's folder, its size in bytes, and its SHA-256 in hex.
+/// In a row as `[path, size, sha256]`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(from = "(String, u64, String)", into = "(String, u64, String)")]
+pub struct ModelFile {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+impl From<(String, u64, String)> for ModelFile {
+    fn from((path, size, sha256): (String, u64, String)) -> ModelFile {
+        ModelFile { path, size, sha256 }
+    }
+}
+
+impl From<ModelFile> for (String, u64, String) {
+    fn from(f: ModelFile) -> (String, u64, String) {
+        (f.path, f.size, f.sha256)
+    }
+}
+
+/// One voice of a voice model: its name, and a few words on how it sounds. In a row as `[name, about]`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(from = "(String, String)", into = "(String, String)")]
+pub struct ModelVoice {
+    pub name: String,
+    pub about: String,
+}
+
+impl From<(String, String)> for ModelVoice {
+    fn from((name, about): (String, String)) -> ModelVoice {
+        ModelVoice { name, about }
+    }
+}
+
+impl From<ModelVoice> for (String, String) {
+    fn from(v: ModelVoice) -> (String, String) {
+        (v.name, v.about)
+    }
+}
+
 /// A model that runs on the phone itself.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, serde(deny_unknown_fields))]
@@ -186,12 +228,12 @@ pub struct PhoneModel {
     pub base: String,
     /// Each file: its path under the model's folder, its size, and its SHA-256. A file that does not match is
     /// not kept.
-    pub files: Vec<(String, u64, String)>,
+    pub files: Vec<ModelFile>,
     /// For a voice model: the voices he can choose between, the usual one first. Each is a name (its file is
     /// `voices/<name>.safetensors`, and a short clip of it is at `previews/<name>.m4a` beside the model) and
     /// a few words on how it sounds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub voices: Vec<(String, String)>,
+    pub voices: Vec<ModelVoice>,
     /// For a voice model: the name of the voice used until he picks one. One of `voices`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub usual_voice: String,

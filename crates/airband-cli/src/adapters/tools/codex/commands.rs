@@ -57,7 +57,7 @@ fn plugins(home: &Path, skills_dir: &str, watch: &mut Vec<PathBuf>) -> Vec<Writt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airband_core::commands::Kind;
+    use airband_core::commands::CommandKind;
 
     #[test]
     fn what_its_session_lists_is_given_kind_and_source_by_the_skill_files_codex_reads() {
@@ -67,11 +67,11 @@ mod tests {
         let written = written(Some(&root.join("project")), &root.join("codex-home"), &root.join("user"), &mut watch);
         let got = from_listed(&listed, &written, airband_core::commands::Runs::Here);
         let by = |n: &str| got.iter().find(|c| c.name == n).map(|c| (c.kind, c.source, c.hint.clone())).unwrap();
-        assert_eq!(by("review-branch"), (Some(Kind::Command), Some(Source::Tool), Some("branch name".into())));
-        assert_eq!(by("$ship"), (Some(Kind::Skill), Some(Source::Project), None));
-        assert_eq!(by("$tidy"), (Some(Kind::Skill), Some(Source::His), None));
-        assert_eq!(by("$imagegen"), (Some(Kind::Skill), Some(Source::Tool), None));
-        assert_eq!(by("$sheets:budget"), (Some(Kind::Skill), Some(Source::Plugin), None));
+        assert_eq!(by("review-branch"), (Some(CommandKind::Command), Some(Source::Tool), Some("branch name".into())));
+        assert_eq!(by("$ship"), (Some(CommandKind::Skill), Some(Source::Project), None));
+        assert_eq!(by("$tidy"), (Some(CommandKind::Skill), Some(Source::His), None));
+        assert_eq!(by("$imagegen"), (Some(CommandKind::Skill), Some(Source::Tool), None));
+        assert_eq!(by("$sheets:budget"), (Some(CommandKind::Skill), Some(Source::Plugin), None));
         assert_eq!(got.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), listed.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), "in the tool's own order");
         assert!(watch.contains(&root.join("project/.agents/skills/ship/SKILL.md")));
     }

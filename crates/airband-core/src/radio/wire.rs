@@ -79,7 +79,7 @@ pub struct FeedQuery {
     pub after: u64,
     /// The most lines to send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<usize>,
+    pub limit: Option<u32>,
     /// The roster's change count this radio last saw: a change to the roster alone also ends the wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roster: Option<u64>,
@@ -116,7 +116,7 @@ pub struct MessageText {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartQuery {
     #[serde(default)]
-    pub from: usize,
+    pub from: u32,
 }
 
 /// `POST attachment`'s answer: how much of the file is whole from its start.
@@ -134,7 +134,7 @@ pub struct ReadsSet {
 /// `POST ready`'s answer: how many transmissions are still to be heard.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadyAnswer {
-    pub waiting: usize,
+    pub waiting: u32,
 }
 
 /// `GET accounts`: read them again now, not from what was kept.

@@ -63,7 +63,7 @@ pub(super) const WHOLE: &str = ".whole";
 /// The version the catalogue names is on this device, whole: each file was checked against its hash before
 /// it took its name.
 pub(crate) fn current(dir: &str, m: &Model) -> bool {
-    m.files.iter().all(|(to, size, _)| std::fs::metadata(version_folder(dir, m).join(to)).is_ok_and(|f| f.is_file() && f.len() == *size))
+    m.files.iter().all(|airband_core::catalog::ModelFile { path: to, size, .. }| std::fs::metadata(version_folder(dir, m).join(to)).is_ok_and(|f| f.is_file() && f.len() == *size))
 }
 
 /// Where to run the model from: the version the catalogue names when it is here whole; else a version
@@ -155,7 +155,7 @@ mod tests {
         let models = || airband_core::catalog::current().models.clone().into_iter();
         for m in models() {
             assert!(!m.files.is_empty() && !m.credit.is_empty() && m.base.starts_with("https://"), "{}", m.kind);
-            assert!(m.files.iter().all(|(to, size, sha)| !to.starts_with('/') && *size > 0 && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())), "{}", m.kind);
+            assert!(m.files.iter().all(|airband_core::catalog::ModelFile { path: to, size, sha256: sha }| !to.starts_with('/') && *size > 0 && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())), "{}", m.kind);
             assert_eq!(models().filter(|o| o.kind == m.kind).count(), 1, "{} is listed twice", m.kind);
         }
         // nothing is here until it is fetched
@@ -165,7 +165,7 @@ mod tests {
 
     /// A model like one in the catalogue, with two small files.
     fn small(version: &str) -> Model {
-        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Voice, engine: "ptts".into(), version: version.into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)), ("voices/b.bin".into(), 2, "0".repeat(64))], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() }
+        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Voice, engine: "ptts".into(), version: version.into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into(), ("voices/b.bin".into(), 2, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() }
     }
     fn put(folder: &Path) {
         std::fs::create_dir_all(folder.join("voices")).unwrap();

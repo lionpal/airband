@@ -280,7 +280,7 @@ impl From<FetchFailed> for RadioError {
 pub(crate) fn fetch_local_model(dir: String, m: &Model, host: Option<Arc<dyn Transfers>>) -> Result<(), FetchFailed> {
     let _one = FETCHING.lock().unwrap_or_else(|e| e.into_inner());
     let folder = version_folder(&dir, m);
-    OF.store(m.files.iter().map(|f| f.1).sum(), Ordering::SeqCst);
+    OF.store(m.files.iter().map(|f| f.size).sum(), Ordering::SeqCst);
     GOT.store(0, Ordering::SeqCst);
     DONE.store(false, Ordering::SeqCst);
     *FOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(m.kind.clone());
@@ -288,7 +288,7 @@ pub(crate) fn fetch_local_model(dir: String, m: &Model, host: Option<Arc<dyn Tra
     let mut wanted: Vec<Piece> = Vec::new();
     // pieces already here and whole, by file and where each starts
     let mut ready: BTreeMap<(usize, u64), Piece> = BTreeMap::new();
-    for (i, (to, size, sha)) in m.files.iter().enumerate() {
+    for (i, airband_core::catalog::ModelFile { path: to, size, sha256: sha }) in m.files.iter().enumerate() {
         let path = folder.join(to);
         let whole = len_of(&path) == Some(*size);
         let mut joined = 0;
@@ -353,7 +353,7 @@ pub(crate) fn fetch_local_model(dir: String, m: &Model, host: Option<Arc<dyn Tra
                 let client = crate::net::Client::download(Duration::from_secs(15), Duration::from_secs(30));
                 for _ in 0..AT_ONCE.min(wanted.len()) {
                     let (queue, client, tx, stop) = (queue.clone(), client.clone(), tx.clone(), &stop);
-                    let sizes: Vec<u64> = m.files.iter().map(|f| f.1).collect();
+                    let sizes: Vec<u64> = m.files.iter().map(|f| f.size).collect();
                     scope.spawn(move || {
                         while !stop.load(Ordering::SeqCst) {
                             let Some(p) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { break };

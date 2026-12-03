@@ -11,7 +11,8 @@ const DOTS: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2
 /// One shape a credential comes in, as its issuer fixes it: a row of the catalogue (`catalog/secrets/`). Rows
 /// are tried in order, so a longer prefix comes before a shorter one that starts it.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Default)]
-pub struct Shape {
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct SecretShape {
     pub id: String,
     pub prefix: String,
     /// How the body after the prefix is built.
@@ -75,7 +76,7 @@ pub fn redact(text: &str) -> String {
 
 /// Where `rest` starts a credential of this shape: how much of it is kept as it is, and how much the
 /// credential takes.
-fn matched(shape: &Shape, rest: &str, at_word: bool) -> Option<(usize, usize)> {
+fn matched(shape: &SecretShape, rest: &str, at_word: bool) -> Option<(usize, usize)> {
     let body = rest.strip_prefix(shape.prefix.as_str())?;
     let p = shape.prefix.len();
     let run = |s: &str, also: &[u8]| s.bytes().take_while(|b| b.is_ascii_alphanumeric() || also.contains(b)).count();

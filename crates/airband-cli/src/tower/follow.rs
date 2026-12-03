@@ -44,7 +44,8 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
         app.readers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Reading(app.clone())
     });
-    let limit = limit.unwrap_or(if since.is_some() { 200 } else { 50 }).clamp(1, 200);
+    // at most 200, so it fits any count of lines
+    let limit = limit.unwrap_or(if since.is_some() { 200 } else { 50 }).clamp(1, 200) as usize;
     // agents that have gone are let go before the first look; after it, this waits on changes and only looks
     app.reap();
     let mut changes = app.watch_changes();

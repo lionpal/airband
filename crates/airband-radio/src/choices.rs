@@ -517,7 +517,7 @@ impl Chooser {
 /// model has it. A voice it does not have is never swapped for another of its voices.
 fn voice_of(m: &Model, picked: &str) -> Result<String, Cannot> {
     let wanted = m.voice(picked);
-    m.voices.iter().map(|v| &v.0).find(|name| name.as_str() == wanted).cloned().ok_or_else(|| match picked.is_empty() {
+    m.voices.iter().map(|v| &v.name).find(|name| name.as_str() == wanted).cloned().ok_or_else(|| match picked.is_empty() {
         true => Cannot::NoVoiceNamed { model: m.name.clone() },
         false => Cannot::VoiceGone { model: m.name.clone(), voice: picked.to_string() },
     })
@@ -592,7 +592,7 @@ mod tests {
             assert!(matches!(at(&|_| (true, false)).state, ChoiceState::Stale { .. }));
             assert!(at(HERE).state == ChoiceState::Ready && at(HERE).free && at(HERE).line == "Runs on this phone");
             // with no voice named, its usual one is the one shown
-            assert_eq!(at(HERE).voice, m.voices[0].0);
+            assert_eq!(at(HERE).voice, m.voices[0].name);
         }
     }
 
@@ -889,8 +889,8 @@ mod tests {
             assert_eq!(chosen(&desk.choices(ChoiceJob::Voice)), vec![m.kind.as_str()]);
             assert!(matches!(state(ChoiceJob::Voice, &m.kind), (true, ChoiceState::NeedsDownload { .. })));
             // one of its voices, by name
-            desk.choose_voice(m.voices[1].0.clone()).unwrap();
-            assert_eq!(desk.choices(ChoiceJob::Voice).into_iter().find(|c| c.chosen).unwrap().voice, m.voices[1].0);
+            desk.choose_voice(m.voices[1].name.clone()).unwrap();
+            assert_eq!(desk.choices(ChoiceJob::Voice).into_iter().find(|c| c.chosen).unwrap().voice, m.voices[1].name);
             // It is chosen and is not on this device: it is still the one that is to speak. Asked to, it says
             // why it cannot; nothing else speaks in its place. Its card offers the download, with its size,
             // and sends him nowhere else.
@@ -947,7 +947,7 @@ mod ready_tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.bin"), "abc").unwrap();
         std::fs::write(folder.join(crate::models::WHOLE), "").unwrap();
-        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64))], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() }
+        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() }
     }
 
     #[test]
@@ -1021,7 +1021,7 @@ mod voice_tests {
         let mut m = (*crate::models::models(&HostDevice::default()).chain(airband_core::catalog::current().models.clone()).find(|m| m.job == Job::Voice).unwrap()).clone();
         m.usual_voice = String::new();
         assert_eq!(voice_of(&m, "").unwrap_err(), Cannot::NoVoiceNamed { model: m.name.clone() });
-        let first = m.voices[0].0.clone();
+        let first = m.voices[0].name.clone();
         assert_eq!(voice_of(&m, &first).unwrap(), first);
     }
 }

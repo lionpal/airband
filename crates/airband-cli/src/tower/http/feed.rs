@@ -31,7 +31,7 @@ pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>,
 /// The next part of a picture's kept copy.
 /// From where in its kept copy (`from`, from the beginning when it is not given).
 pub(super) async fn picture_part(Path(id): Path<String>, Ask(wire::PartQuery { from }): Ask<at::Picture>) -> Answer<at::Picture> {
-    match tokio::task::spawn_blocking(move || pictures::part(&id, from)).await {
+    match tokio::task::spawn_blocking(move || pictures::part(&id, from as usize)).await {
         Ok(part) => part.map(Json).map_err(No),
         Err(_) => Err(No(Refusal::NotNow { reason: Say::PictureUnread.said() })),
     }

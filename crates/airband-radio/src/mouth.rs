@@ -234,7 +234,7 @@ mod tests {
         // every voice it offers speaks, and changing voice does not load the model again
         let mut took = Vec::new();
         let mut loaded: Option<Arc<Held>> = None;
-        for (name, _) in m.voices.clone() {
+        for airband_core::catalog::ModelVoice { name, .. } in m.voices.clone() {
             let held = mouth.held(&m, folder(&dir, &m));
             assert!(loaded.as_ref().is_none_or(|was| Arc::ptr_eq(was, &held)));
             loaded = Some(held.clone());

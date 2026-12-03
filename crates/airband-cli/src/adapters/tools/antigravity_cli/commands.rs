@@ -47,7 +47,7 @@ fn written(cwd: Option<&Path>, home: &Path, watch: &mut Vec<PathBuf>) -> Vec<Wri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airband_core::commands::Kind;
+    use airband_core::commands::CommandKind;
 
     #[test]
     fn what_its_session_lists_is_given_kind_and_source_by_the_skill_folders_agy_reads() {
@@ -57,11 +57,11 @@ mod tests {
         let written = written(Some(&root.join("project")), &root.join("gemini"), &mut watch);
         let got = from_listed(&listed, &written, airband_core::commands::Runs::Here);
         let by = |n: &str| got.iter().find(|c| c.name == n).map(|c| (c.kind, c.source)).unwrap();
-        assert_eq!(by("goal"), (Some(Kind::Command), Some(Source::Tool)));
-        assert_eq!(by("migrate-db"), (Some(Kind::Skill), Some(Source::Project)));
-        assert_eq!(by("weekly"), (Some(Kind::Skill), Some(Source::His)));
-        assert_eq!(by("swarm-plan"), (Some(Kind::Skill), Some(Source::Plugin)));
+        assert_eq!(by("goal"), (Some(CommandKind::Command), Some(Source::Tool)));
+        assert_eq!(by("migrate-db"), (Some(CommandKind::Skill), Some(Source::Project)));
+        assert_eq!(by("weekly"), (Some(CommandKind::Skill), Some(Source::His)));
+        assert_eq!(by("swarm-plan"), (Some(CommandKind::Skill), Some(Source::Plugin)));
         // named by its frontmatter, not its folder
-        assert_eq!(by("antigravity-guide"), (Some(Kind::Skill), Some(Source::Tool)));
+        assert_eq!(by("antigravity-guide"), (Some(CommandKind::Skill), Some(Source::Tool)));
     }
 }

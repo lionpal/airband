@@ -201,7 +201,7 @@ fn listed(said: &[Said], written: &[Written], runs: airband_core::commands::Runs
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airband_core::commands::Kind;
+    use airband_core::commands::CommandKind;
 
     fn fixture() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/commands")
@@ -233,11 +233,11 @@ mod tests {
         let written = written(&root.join("project"), &home, &mut watch);
         let got = listed(&said, &written, airband_core::commands::Runs::Here);
         let by = |n: &str| got.iter().find(|c| c.name == n).unwrap().clone();
-        assert_eq!((by("greet").kind, by("greet").source, by("greet").hint.as_deref()), (Some(Kind::Skill), Some(Source::Project), Some("<name>")));
-        assert_eq!((by("deploy").kind, by("deploy").source), (Some(Kind::Command), Some(Source::Project)));
+        assert_eq!((by("greet").kind, by("greet").source, by("greet").hint.as_deref()), (Some(CommandKind::Skill), Some(Source::Project), Some("<name>")));
+        assert_eq!((by("deploy").kind, by("deploy").source), (Some(CommandKind::Command), Some(Source::Project)));
         // a synced skill is kept a folder down in his own
-        assert_eq!((by("notes").kind, by("notes").source), (Some(Kind::Skill), Some(Source::His)));
-        assert_eq!((by("lint:check").kind, by("lint:check").source), (Some(Kind::Command), Some(Source::Plugin)));
+        assert_eq!((by("notes").kind, by("notes").source), (Some(CommandKind::Skill), Some(Source::His)));
+        assert_eq!((by("lint:check").kind, by("lint:check").source), (Some(CommandKind::Command), Some(Source::Plugin)));
         // its own: no file of it, and no kind made up for it
         assert_eq!((by("compact").kind, by("compact").source, by("compact").hint.as_deref()), (None, Some(Source::Tool), Some("<instructions>")));
         assert_eq!((by("dataviz").kind, by("dataviz").source), (None, Some(Source::Tool)));

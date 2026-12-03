@@ -470,7 +470,7 @@ impl Transport for DemoTower {
                 let mut chat = self.chat.lock().unwrap();
                 chat.handed = None;
                 self.moved.notify_all();
-                Ok(wire::ReadyAnswer { waiting: chat.to_read.len() })
+                Ok(wire::ReadyAnswer { waiting: u32::try_from(chat.to_read.len()).unwrap_or(u32::MAX) })
             }))
             .or_else(|| on::<at::Presence>(&asked, |_, _| Ok(Done {})))
             .or_else(|| on::<at::Seen>(&asked, |_, seen| self.change(|c| c.seen(&seen.ids))))

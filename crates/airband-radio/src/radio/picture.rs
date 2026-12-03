@@ -15,7 +15,7 @@ impl Radio {
         }
         let (mut bytes, mut from) = (Vec::new(), 0u32);
         loop {
-            let part = self.link.call::<at::Picture>(Some(&id), &wire::PartQuery { from: from as usize }, &Nothing {})?;
+            let part = self.link.call::<at::Picture>(Some(&id), &wire::PartQuery { from }, &Nothing {})?;
             bytes.extend(airband_core::encode::unbase64(&part.data).ok_or_else(|| crate::choices::told("Your computer sent a picture that could not be read."))?);
             if part.done {
                 break;

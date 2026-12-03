@@ -35,7 +35,7 @@ pub(super) async fn seen(State(app): State<Arc<App>>, RadioId(radio): RadioId, S
 
 /// A radio is ready for the next line ([`calls::ready_for_more`]).
 pub(super) async fn ready(State(app): State<Arc<App>>, RadioId(radio): RadioId) -> Answer<at::Ready> {
-    Ok(Json(wire::ReadyAnswer { waiting: calls::ready_for_more(&app, &radio) }))
+    Ok(Json(wire::ReadyAnswer { waiting: u32::try_from(calls::ready_for_more(&app, &radio)).unwrap_or(u32::MAX) }))
 }
 
 /// Something he said ([`route::take`]): answered at once, with what comes of it told in the feed.

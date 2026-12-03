@@ -224,7 +224,7 @@ pub enum Event {
     Said {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<Kind>,
+        kind: Option<Attention>,
         /// The tool's own id for the turn this ends, when it has one. A tool that can be heard from two ways
         /// (its hooks and its server) says the same turn by both: the tower takes what a turn said once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -306,7 +306,7 @@ pub enum Event {
 /// protocol has it too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Kind {
+pub enum Attention {
     /// It is stopped until he answers or acts.
     NeedsYou,
     /// It finished a piece of work, or found something he would want to know.
@@ -319,14 +319,14 @@ pub enum Kind {
     Unjudged,
 }
 
-impl From<Kind> for crate::radio::Kind {
-    fn from(kind: Kind) -> Self {
+impl From<Attention> for crate::radio::Kind {
+    fn from(kind: Attention) -> Self {
         match kind {
-            Kind::NeedsYou => crate::radio::Kind::NeedsYou,
-            Kind::Report => crate::radio::Kind::Report,
-            Kind::Fyi => crate::radio::Kind::Fyi,
-            Kind::Stalled => crate::radio::Kind::Stalled,
-            Kind::Unjudged => crate::radio::Kind::Unjudged,
+            Attention::NeedsYou => crate::radio::Kind::NeedsYou,
+            Attention::Report => crate::radio::Kind::Report,
+            Attention::Fyi => crate::radio::Kind::Fyi,
+            Attention::Stalled => crate::radio::Kind::Stalled,
+            Attention::Unjudged => crate::radio::Kind::Unjudged,
         }
     }
 }
@@ -457,13 +457,13 @@ mod tests {
     fn what_an_agent_may_say_is_the_agent_protocols_own_and_spelled_as_version_1_spells_it() {
         // matched whole: a value added here does not build until it is spelled here, and the radio's own values
         // are not this list
-        for kind in [Kind::NeedsYou, Kind::Report, Kind::Fyi, Kind::Stalled, Kind::Unjudged] {
+        for kind in [Attention::NeedsYou, Attention::Report, Attention::Fyi, Attention::Stalled, Attention::Unjudged] {
             let one = match kind {
-                Kind::NeedsYou => "needs-you",
-                Kind::Report => "report",
-                Kind::Fyi => "fyi",
-                Kind::Stalled => "stalled",
-                Kind::Unjudged => "unjudged",
+                Attention::NeedsYou => "needs-you",
+                Attention::Report => "report",
+                Attention::Fyi => "fyi",
+                Attention::Stalled => "stalled",
+                Attention::Unjudged => "unjudged",
             };
             assert_eq!(serde_json::to_value(kind).unwrap(), one);
             // and each is the radio value of the same name
@@ -503,7 +503,7 @@ mod tests {
         let e: AgentEvent = serde_json::from_str(j).unwrap();
         assert_eq!(e.agent.deliver, Some(Deliver::Keys { terminal: "tmux".into(), pane: "%3".into() }));
         assert_eq!(e.agent.meta["model"], "gpt-5");
-        assert_eq!(e.event, Event::Said { text: "Done.".into(), kind: Some(Kind::Report), turn: None });
+        assert_eq!(e.event, Event::Said { text: "Done.".into(), kind: Some(Attention::Report), turn: None });
         for odd in [
             r#"{"schema":"airband.agent/1","agent":{"id":"a1","harness":"x","deliver":{"kind":"carrier-pigeon"}},"event":{"type":"checkin"}}"#,
             r#"{"schema":"airband.agent/1","agent":{"id":"a1","harness":"x"},"event":{"type":"molting"}}"#,

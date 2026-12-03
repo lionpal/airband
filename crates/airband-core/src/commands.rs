@@ -19,7 +19,7 @@ pub struct Listed {
 /// What kind of thing it is, in the tool's own terms (each tool's row says what it calls each kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Kind {
+pub enum CommandKind {
     /// Written down as a skill: a folder with its `SKILL.md`.
     Skill,
     /// One of the tool's own commands, or one he wrote as a command file.
@@ -65,7 +65,7 @@ pub struct Command {
     pub hint: Option<String>,
     /// Nothing when neither the tool nor its files say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<Kind>,
+    pub kind: Option<CommandKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
     pub runs: Runs,
@@ -100,10 +100,10 @@ pub struct Terms {
 
 impl Terms {
     /// What one of this kind is called; nothing when its kind is not known or the row does not say.
-    pub fn of(&self, kind: Option<Kind>) -> Option<&str> {
+    pub fn of(&self, kind: Option<CommandKind>) -> Option<&str> {
         let said = match kind? {
-            Kind::Skill => &self.skill,
-            Kind::Command => &self.command,
+            CommandKind::Skill => &self.skill,
+            CommandKind::Command => &self.command,
         };
         (!said.is_empty()).then_some(said.as_str())
     }
@@ -178,8 +178,8 @@ mod tests {
     #[test]
     fn a_kind_is_called_what_the_tools_row_calls_it_and_nothing_is_made_up() {
         let terms = Terms { term: "Skills".into(), skill: "skill".into(), command: String::new() };
-        assert_eq!(terms.of(Some(Kind::Skill)), Some("skill"));
-        assert_eq!(terms.of(Some(Kind::Command)), None);
+        assert_eq!(terms.of(Some(CommandKind::Skill)), Some("skill"));
+        assert_eq!(terms.of(Some(CommandKind::Command)), None);
         assert_eq!(terms.of(None), None);
     }
 

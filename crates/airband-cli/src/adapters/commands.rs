@@ -4,7 +4,7 @@
 //! tool's own (its folder under `tools/`); reading one is here. Only names and the few words of the frontmatter
 //! are read; nothing of what one says to do is kept or logged.
 use airband_core::agent::Deliver;
-use airband_core::commands::{Command, Kind, Runs, Source};
+use airband_core::commands::{Command, CommandKind, Runs, Source};
 use std::path::{Path, PathBuf};
 
 /// What an adapter found an agent's tool takes, and the files and folders whose change means it must be asked
@@ -21,7 +21,7 @@ pub(crate) struct Written {
     pub(crate) name: String,
     pub(crate) about: String,
     pub(crate) hint: Option<String>,
-    pub(crate) kind: Kind,
+    pub(crate) kind: CommandKind,
     pub(crate) source: Source,
 }
 
@@ -94,7 +94,7 @@ pub(crate) fn skills(dir: &Path, source: Source, watch: &mut Vec<PathBuf>) -> Ve
         watch.push(file);
         let f = front(&text);
         let Some(name) = f.name.or_else(|| sub.file_name().map(|n| n.to_string_lossy().into_owned())) else { continue };
-        found.push(Written { name, about: f.description.unwrap_or_default(), hint: f.hint, kind: Kind::Skill, source });
+        found.push(Written { name, about: f.description.unwrap_or_default(), hint: f.hint, kind: CommandKind::Skill, source });
     }
     found
 }
@@ -134,7 +134,7 @@ fn files_below(dir: &Path, above: &str, source: Source, naming: Naming, watch: &
             Naming::File => own,
             Naming::Path => format!("{above}{own}"),
         };
-        found.push(Written { name, about: f.description.unwrap_or_default(), hint: f.hint, kind: Kind::Command, source });
+        found.push(Written { name, about: f.description.unwrap_or_default(), hint: f.hint, kind: CommandKind::Command, source });
     }
 }
 
@@ -179,7 +179,7 @@ pub(crate) fn from_listed(listed: &[airband_core::commands::Listed], written: &[
                 name: l.name.clone(),
                 about: l.about.clone(),
                 hint: l.hint.clone().or_else(|| file.and_then(|w| w.hint.clone())),
-                kind: Some(file.map_or(Kind::Command, |w| w.kind)),
+                kind: Some(file.map_or(CommandKind::Command, |w| w.kind)),
                 source: Some(file.map_or(Source::Tool, |w| w.source)),
                 runs,
             }
