@@ -118,8 +118,14 @@ impl Turn {
             Listened::Said { text, take } => {
                 let _kept = deliver(&self.shared, text, None, aim.re, aim.room, aim.agent, take);
             }
-            // its recording waits in the chat, to be heard again
-            Listened::Unheard { .. } => self.shared.host.changed(),
+            // its recording waits in the chat, to be heard again: by itself once the listening service can be
+            // reached, when that is all that was wrong
+            Listened::Unheard { why, .. } => {
+                if crate::ears::heard_when_back(&why) {
+                    super::takes::hear_when_back(&self.shared);
+                }
+                self.shared.host.changed();
+            }
             // he said nothing, or let it go
             Listened::Nothing => {}
             // why was said where it was found out (`ears.rs`): nothing chosen, what he chose could not, or
@@ -254,6 +260,12 @@ impl Desk {
             }
         }
         self.talk(question, Some(room), Some(agent))
+    }
+    /// While he talks to a live listening service over a slow line: how many whole seconds of what he has said
+    /// have not reached it yet, so his words on screen are catching up. Nothing when it is keeping up. All he
+    /// says is recorded on the phone either way, and goes when the line lets it. Read it when told of a change.
+    pub fn listening_behind(&self) -> Option<u32> {
+        self.shared.state.lock().unwrap().behind
     }
     /// Why the microphone would be opened for nothing as things are, in words for him: nothing is chosen to
     /// listen with, or what he chose cannot be used. Nothing when something can listen.

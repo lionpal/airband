@@ -82,34 +82,37 @@ pub(super) fn lasts(by: &By) -> Option<u64> {
 /// How long a service is given to answer when it is asked for a pass.
 const PASS_WAIT: Duration = Duration::from_secs(8);
 
-/// What he is told when a service answered and gave nothing to listen with.
-pub(super) fn no_pass(service: &Provider) -> String {
-    airband_core::providers::Answering::of(service).no_answer()
+/// A service answered and gave nothing to listen with: what he is told, in the service's name.
+pub(super) fn no_pass(service: &Provider) -> Unheard {
+    Unheard::Service { why: airband_core::providers::Answering::of(service).no_answer() }
 }
 
 /// A pass that a service gives as one field of a JSON answer.
-pub(super) fn pass_field(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str, body: Option<Value>, field: &str) -> Result<String, String> {
+pub(super) fn pass_field(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str, body: Option<Value>, field: &str) -> Result<String, Unheard> {
     let mut res = ask_pass(by, service, set, key, body)?;
     res.body_mut().read_json::<Value>().ok().and_then(|v| v[field].as_str().map(String::from)).ok_or_else(|| no_pass(service))
 }
 
 /// A pass that a service gives as the whole of its answer.
-pub(super) fn pass_whole(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<String, String> {
+pub(super) fn pass_whole(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<String, Unheard> {
     ask_pass(by, service, set, key, None)?.body_mut().read_to_string().map_err(|_| no_pass(service))
 }
 
 /// Ask a live service for a pass, the way every dialect here does: one request to where its row says
 /// (`pass`), with the key presented as its row says (`auth`), and `body` when the dialect sends one. The
-/// answer comes back for the dialect to take its pass from. Err says why not, in words for him, naming the
-/// service as its row does.
-pub(super) fn ask_pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str, body: Option<Value>) -> Result<crate::net::Response, String> {
-    let url = airband_core::providers::fill(by.text(crate::models::field::PASS), &|field| set.get(field).cloned().unwrap_or_default()).map_err(|why| why.said())?;
-    let req = crate::services::keyed(crate::net::Ask::post(&url), by, key)?;
+/// answer comes back for the dialect to take its pass from. Err says why not: the service could not be reached
+/// (worth trying again once it can), or it said no, in words for him naming it as its row does, or his
+/// settings cannot make the request.
+pub(super) fn ask_pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str, body: Option<Value>) -> Result<crate::net::Response, Unheard> {
+    let url = airband_core::providers::fill(by.text(crate::models::field::PASS), &|field| set.get(field).cloned().unwrap_or_default()).map_err(|why| Unheard::Cannot { why: why.said() })?;
+    let req = crate::services::keyed(crate::net::Ask::post(&url), by, key).map_err(|why| Unheard::Cannot { why })?;
     let req = match body {
         Some(body) => req.json(&body),
         None => req.header("Content-Length", "0"),
     };
-    airband_io::http::sent(&airband_core::providers::Answering::of(service), crate::net::Client::new(PASS_WAIT).send(req))
+    let res = crate::net::Client::new(PASS_WAIT).send(req).map_err(|_| Unheard::Unreachable)?;
+    airband_core::providers::Answering::of(service).status(res.status().as_u16()).map_err(|why| Unheard::Service { why })?;
+    Ok(res)
 }
 
 #[cfg(test)]
