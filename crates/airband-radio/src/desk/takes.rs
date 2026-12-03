@@ -148,9 +148,6 @@ impl Engine for Quiet {
     fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
         self.shared.host.run_model(engine, folder, job, input)
     }
-    fn hear_meanwhile(&self, engine: String, folder: String, input: Vec<u8>) -> Option<Vec<u8>> {
-        self.shared.host.hear_meanwhile(engine, folder, input)
-    }
 }
 impl Typed for Quiet {}
 
@@ -194,9 +191,6 @@ impl Screen for Side {
 impl Engine for Side {
     fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
         self.shared.host.run_model(engine, folder, job, input)
-    }
-    fn hear_meanwhile(&self, engine: String, folder: String, input: Vec<u8>) -> Option<Vec<u8>> {
-        self.shared.host.hear_meanwhile(engine, folder, input)
     }
 }
 impl Typed for Side {}

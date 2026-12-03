@@ -32,9 +32,6 @@ impl DeskHost for Noted {
     fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
         None
     }
-    fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
-        None
-    }
 }
 
 #[test]

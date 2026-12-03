@@ -45,10 +45,6 @@ struct Mic {
     /// What the host's model engine gives back (nothing: it could not), and how many times it was asked.
     model: Mutex<Option<Vec<u8>>>,
     asked: Mutex<usize>,
-    /// What the host gives back hearing it meanwhile, while the model is not ready (nothing: it cannot), and
-    /// how many times it was asked.
-    meanwhile: Mutex<Option<Vec<u8>>>,
-    asked_meanwhile: Mutex<usize>,
     /// What was shown of his words as he spoke.
     shown: Mutex<Vec<String>>,
     /// How far behind the service he was shown it was, each time that changed.
@@ -58,7 +54,7 @@ struct Mic {
 }
 impl Mic {
     fn of(sound: &[u8], pause: Duration) -> Mic {
-        Mic { left: Mutex::new(sound.chunks(3200).map(<[u8]>::to_vec).collect()), pause, stopped: Mutex::new(false), told: Mutex::new(0), model: Mutex::new(None), asked: Mutex::new(0), meanwhile: Mutex::new(None), asked_meanwhile: Mutex::new(0), shown: Mutex::new(Vec::new()), behind: Mutex::new(Vec::new()), said: Mutex::new(Vec::new()) }
+        Mic { left: Mutex::new(sound.chunks(3200).map(<[u8]>::to_vec).collect()), pause, stopped: Mutex::new(false), told: Mutex::new(0), model: Mutex::new(None), asked: Mutex::new(0), shown: Mutex::new(Vec::new()), behind: Mutex::new(Vec::new()), said: Mutex::new(Vec::new()) }
     }
 }
 impl Microphone for Mic {
@@ -93,10 +89,6 @@ impl Engine for Mic {
     fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
         *self.asked.lock().unwrap() += 1;
         self.model.lock().unwrap().clone()
-    }
-    fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
-        *self.asked_meanwhile.lock().unwrap() += 1;
-        self.meanwhile.lock().unwrap().clone()
     }
 }
 impl Typed for Mic {}
@@ -334,9 +326,6 @@ fn a_model_not_ready_yet_is_not_run_and_what_he_said_waits_with_why() {
     let Listened::Unheard { take, why } = ears.hear_way(&mic, super::Mic::Model(held.clone()), true, Aim::default()) else { panic!("not kept as unheard") };
     assert_eq!(why, Unheard::NotReady { model: "Tiny".into() });
     assert_eq!(*mic.asked.lock().unwrap(), 0, "the engine was asked while it was not ready");
-    // the host could not hear it meanwhile, and the microphone was closed as he finished
-    assert_eq!(*mic.asked_meanwhile.lock().unwrap(), 1);
-    assert!(*mic.stopped.lock().unwrap());
     // all of it is kept, with the reason the chat shows beside it. He was told as he opened the microphone
     // (`Readying::talking`), and is not told again: nothing went wrong, and it is heard by itself once ready
     assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why: why.clone() }), Some(sound.len())));
@@ -348,37 +337,6 @@ fn a_model_not_ready_yet_is_not_run_and_what_he_said_waits_with_why() {
     let got = ears.by(&crate::takes::Replay::of(&mic, &ears.takes().replay(&take).unwrap(), false), super::Mic::Model(held), true);
     let Listened::Said { text, .. } = ears.takes().heard_again(&take, got) else { panic!("not heard once ready") };
     assert_eq!(text, "ship it");
-}
-
-#[test]
-fn a_model_not_ready_yet_is_heard_meanwhile_by_the_host_and_what_he_said_is_sent() {
-    // the same model on a slower part of the phone, with no minutes of getting it ready first
-    let dir = Folder::new();
-    let ears = ears_in(&dir);
-    let held = host_model();
-    let sound = speech(2);
-    let mic = Mic::of(&sound, Duration::ZERO);
-    *mic.meanwhile.lock().unwrap() = Some(b" ship it ".to_vec());
-    let Listened::Said { text, take } = ears.hear_way(&mic, super::Mic::Model(held.clone()), true, Aim::default()) else { panic!("not heard meanwhile") };
-    assert_eq!(text, "ship it");
-    assert_eq!((*mic.asked_meanwhile.lock().unwrap(), *mic.asked.lock().unwrap()), (1, 0));
-    assert!(*mic.stopped.lock().unwrap());
-    assert_eq!(kept(&ears, &dir, &take.unwrap()), (Some(Stage::Heard { text }), Some(sound.len())));
-    assert_eq!(*mic.told.lock().unwrap(), 0);
-    // it is still not ready: nothing here says it is
-    assert!(!held.ready());
-}
-
-#[test]
-fn a_model_not_ready_yet_that_hears_no_words_meanwhile_keeps_what_he_said_for_when_it_is() {
-    let dir = Folder::new();
-    let ears = ears_in(&dir);
-    let sound = speech(2);
-    let mic = Mic::of(&sound, Duration::ZERO);
-    *mic.meanwhile.lock().unwrap() = Some(b" ".to_vec());
-    let Listened::Unheard { take, why } = ears.hear_way(&mic, super::Mic::Model(host_model()), true, Aim::default()) else { panic!("not kept as unheard") };
-    assert_eq!(why, Unheard::NotReady { model: "Tiny".into() });
-    assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why }), Some(sound.len())));
 }
 
 #[test]

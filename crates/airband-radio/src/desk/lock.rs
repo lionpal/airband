@@ -126,10 +126,6 @@ impl DeskHost for Unlocked {
         not_held("the host's run_model");
         self.0.run_model(engine, folder, job, input)
     }
-    fn hear_meanwhile(&self, engine: String, folder: String, input: Vec<u8>) -> Option<Vec<u8>> {
-        not_held("the host's hear_meanwhile");
-        self.0.hear_meanwhile(engine, folder, input)
-    }
     fn secret(&self, name: String) -> Option<String> {
         not_held("the host's secret");
         self.0.secret(name)
