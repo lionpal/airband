@@ -48,6 +48,8 @@ pub(super) enum Say<'a> {
     Answered { allow: bool },
     /// His answer to a question of an agent's, taken.
     SentToIt,
+    /// He answered a "Who is that for?" whose words are no longer held, for this reason: nothing was sent.
+    Stale(airband_core::radio::Stale),
 }
 
 /// What waits on his answer when no model could read it.
@@ -106,6 +108,11 @@ impl Say<'_> {
             Say::Leave { what, ended } => format!("Wants to {what}.{}", leave_ending(ended)),
             Say::Answered { allow } => airband_core::radio::rules::answered(allow).into(),
             Say::SentToIt => "Sent to it.".into(),
+            Say::Stale(why) => match why {
+                airband_core::radio::Stale::Sent => "That was sent already.".into(),
+                airband_core::radio::Stale::LetGo => "You answered that already.".into(),
+                airband_core::radio::Stale::NotHeld => "Those words are no longer here. Say them again.".into(),
+            },
         }
     }
 }

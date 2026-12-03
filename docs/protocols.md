@@ -50,6 +50,8 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `POST seen` | it says "on screen" by `heard`, as 8 did, and is answered as before | it says it by `heard`, as 8 did (`OnScreen::of`) |
    | `state` on a pushed `Notice` | ignored | not said: the tile keeps what it had |
    | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
+   | `who_for` on a pushed `Notice` (added within 9) | ignored: it shows `text`, which asks the same in words, and a reply typed under it is words of their own | not said: he is not woken to say who his words are for |
+   | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
 
 4. A radio speaks to each tower the newest version both read (`Link::speaks`). It starts at its own newest;
    a tower that answers `other_version` naming an older version the radio reads is spoken to in that one, and
@@ -227,7 +229,7 @@ ids of files sent with `POST attachment`. `others` are the agents on his screen 
 has, each `{ id, callsign, group, team, badge, said, ago }`. `to` is the agents he picked on his screen, by id;
 `act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are.
 
-A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over, pending, settles, effect }`.
+A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over, pending, settles, effect, stale_answer }`.
 `done` and `request_over` are one state (`Came`): at most one is set. `done` says that what he asked was done whole and
 `say` only confirms it: a radio with a screen already shows his words in the chat, so it shows `say` only when
 `done` is not set. `say` is spoken back and `listen` asks for the
@@ -249,7 +251,12 @@ answered: the words he was asked it about went with them, and the radio lets go 
 delivered. `effect`, new in `airband.radio/9`, is what came of it as data, for whatever reads the answer without
 reading `say` (`radio::Effect`): `{ "effect": "sent", to }` with the agents his words went to by id, `leave` with
 `allow`, `answered`, `needs_yes_or_no`, `nobody_stopped`, `launching`, or `not_launched` with `why`. Left out
-when nothing came of it that it names, and for a radio of 8.
+when nothing came of it that it names, and for a radio of 8. `stale_answer`, added within `airband.radio/9`, says
+that an agent picked with no words in answer to a "Who is that for?" (`answers`) found its words no longer held,
+so nothing was sent: `{ question, why }`, `why` being `sent` (an earlier answer sent them, in the app or from a
+notification), `let_go` (an earlier answer settled it without them: new words of his, or a button) or `not_held`
+(the tower holds nothing under that id: let go after newer questions, or it started again since; whether they
+went is not known). Left out for a radio of 8.
 
 Chat mode and the rest:
 
@@ -486,13 +493,13 @@ hour in all; one refused by either is counted by neither, and an opening that op
 
 A radio that has given the tower an address (`POST push`) is woken for a message judged `needs-you` or
 `report`, one no model read (`unjudged`), a permission card, or a question a harness puts to him, while the message
-is news (still to be heard). Once per message, and not on a radio that is
+is news (still to be heard); and for a "Who is that for?" about words he said from it (see below). Once per message, and not on a radio that is
 on a call or showing the chat: such a radio asks for what follows a message within a moment of getting it, and
 one that follows without showing it says so (`showing_chat: false` in its `Presence`).
 
 What is sealed is a `Pushed` (`feed.rs`): `{ "act": "show", "notice": Notice }` or `{ "act": "withdraw", id, why }`.
 The `Notice` is `{ id, from, agent, badge, group, team, station, text, kind, options, permission, cut, holding,
-rev, until, replacing, state }`. `state` (new in `airband.radio/9`) is what its agent is doing as it is sent, as the roster says it. `replacing` marks a notice that takes the place of the one shown under the same tag
+rev, until, replacing, state, who_for }`. `state` (new in `airband.radio/9`) is what its agent is doing as it is sent, as the roster says it. `replacing` marks a notice that takes the place of the one shown under the same tag
 (the line as a model read it, after the phone was first woken with it as written): quietly, with no sound, no
 banner and the screen left dark, and not at all once he has put that one away. `text` is the line exactly as the chat shows it (cut only to fit), and `rev` the line's change
 count, which the app follows the chat to before it shows the message (`Desk::open_message`). `holding` says an
@@ -515,6 +522,32 @@ message", "An agent needs you" or "An earlier message is out of date"), which is
 service learn only that a notification was sent, when, to which phone, whether it was a question, and which earlier one (by an id that means nothing else) it takes the place of. The phone
 opens it with `open_notice` in the radio core. An answer given on the notification is an ordinary
 `POST utterance` with `re` set to the notification's `id`.
+
+When the tower cannot tell which agent his words are for, it holds them and asks him back (`ask`, `question`
+in its reply). Working that out can take a model a while, and he may have put the app away meanwhile: then the
+radio that said them is woken with the question, once. Not while he has the answer in front of him: the tower
+waits for the answer to be in that radio's feed, and a radio showing the chat that asks for what follows it, as
+for a line, has it; one on a call has it read out. The `Notice` then carries `who_for` (added within
+`airband.radio/9`; a phone that does not read it shows `text`, which asks the same in words):
+
+```json
+{ "held": "q-7c1e…", "words": "move the order to friday", "cut": false,
+  "candidates": [{ "agent": "8f2c…", "name": "shop 2", "badge": "S2", "computer": "studio" }] }
+```
+
+`held` is the id the words are held under (the reply's `question`), and the notice's `id` too, so what takes the
+notification down goes under its tag. `words` are his, cut to fit when long (`cut`); what goes to the agent is
+the whole of what the tower holds. `candidates` are the agents they could be for, in the order the tower ranks
+them, each by id, by its name as a screen shows it, its badge and the computer that has it. All of it is in the
+sealed notice; the relay and Apple see only what they see of any notification, and no question id: `replaces`
+is its tag.
+
+His answer from the notification is the one the app sends when he picks a candidate: `POST utterance` with a new
+`id`, `answers` set to `held`, `to` the one agent he picked, and no `text`. It is answered like any utterance
+(`{ state: "taken" }`, then the `Reply` in the feed and to the same id asked again). The first answer to a
+question sends the words held to the agent picked (`effect` `sent`, `settles` the question), once. Any later
+answer, from the app or a notification, sends nothing and says why in `stale_answer`. When the question is settled,
+the notification is taken down (`withdraw`, `why` `not_read` `answered`).
 
 ### When the tower is away
 

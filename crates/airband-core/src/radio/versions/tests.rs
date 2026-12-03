@@ -65,6 +65,7 @@ fn full() -> Feed {
         pending: vec!["a1".into()],
         settles: Some(QuestionId::new("q0")),
         effect: Some(Box::new(crate::radio::Effect::Sent { to: vec!["a1".into()] })),
+        stale_answer: Some(crate::radio::StaleAnswer { question: QuestionId::new("q2"), why: crate::radio::Stale::Sent }),
     };
     Feed {
         reading: Some(crate::radio::Reading::Nothing),
@@ -136,7 +137,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "roster[].stops", "roster[].gives_back"] {
+    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "roster[].stops", "roster[].gives_back"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }
