@@ -346,11 +346,15 @@ struct Unsent: View {
     @EnvironmentObject var model: RadioModel
     let o: DeskOutgoing
     @State private var taking = false
+    /// Cut to five lines like a sent one, from the start: a tap opens it, another closes it.
+    @State private var whole = false
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
             Text(o.shown).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
+                .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
                 .padding(.horizontal, 14).padding(.vertical, 9)
+                .contentShape(Rectangle()).onTapGesture { whole.toggle() }
                 .background(Palette.ink.opacity(o.notDelivered == nil ? 0.45 : 0.3), in: RoundedRectangle(cornerRadius: 18))
             if let line = o.notDelivered {
                 Text(line).font(.system(size: 13)).foregroundStyle(Palette.ask).multilineTextAlignment(.trailing)
