@@ -45,7 +45,7 @@ body { background: var(--ground); color: var(--ink); font-family: var(--sans); m
 .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
 .hero { display: grid; grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 64px; align-items: center; margin-top: 36px; }
 .pitch { min-width: 0; }
-.lead { display: flex; flex-direction: column; align-items: flex-start; gap: 28px; }
+.lead, .steps { display: flex; flex-direction: column; align-items: flex-start; gap: 28px; }
 h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.04em; font-weight: 700; margin: 0; text-wrap: balance; min-width: 0; }
 /* the turning word has a line of its own, so the headline is the same height whichever word shows; the clip reaches
    below the line (and the margin takes it back) so a g or a p is never cut off */
@@ -419,13 +419,15 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .bd { display: inline-grid; place-items: center; width: 15px; height: 15px; margin-right: 5px; border-radius: 4.5px; background: var(--team, var(--dim)); color: var(--ground); font: 700 7.5px var(--sans); font-style: normal; letter-spacing: 0; vertical-align: -3px; }
 .cl .bd { width: 3.4cqw; height: 3.4cqw; margin-right: 0; border-radius: 1cqw; font-size: 1.7cqw; }
 
-/* narrow: one column. The words, then the demo, then the three points. */
+/* narrow: one column. The words, then the demo, then the steps, then the points. */
 @media (max-width: 900px) {
   .hero { display: flex; flex-direction: column; align-items: stretch; gap: 40px; margin-top: 30px; }
   .pitch { display: contents; }
-  .lead { order: 1; }
+  .lead { display: contents; }
+  .words { order: 1; }
   .stage { order: 2; gap: 8px 14px; }
-  .points { order: 3; margin-top: 4px; }
+  .steps { order: 3; }
+  .points { order: 4; margin-top: 4px; }
   .term header { font-size: 8px; }
   .term header em { display: none; }
   .lines { font-size: 6.5px; line-height: 1.45; padding: 3px 7px 5px; }
@@ -465,6 +467,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
       <h1 aria-label="Voice-first squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Voice-first<br>squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
       <p class="sub">Your coding agents reach you on your phone the moment they need you. Just answer out loud.</p>
     </div>
+    <div class="steps">
     <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span></p>
     <div class="get">
       <code id="cmd">curl -fsSL https://airband.dev/install.sh | sh</code>
@@ -481,6 +484,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
       <li>Claude Code</li><li>Codex</li><li>OpenCode</li><li>Antigravity CLI</li>
     </ul>
     <a class="setup" href="/setup">Step-by-step setup →</a>
+    </div>
   </div>
   <ul class="points">
     <li><b>Never keep an agent waiting.</b><span>Its question reaches your phone the moment it asks.</span></li>
