@@ -127,9 +127,7 @@ fn address(grant: &Pass, query: &[(&'static str, String)]) -> Result<url::Url, (
     let mut url = grant.stream()?;
     if !query.is_empty() {
         let pairs: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let added = crate::with_query("", &pairs);
-        let all = [url.query(), added.strip_prefix('?')].into_iter().flatten().filter(|q| !q.is_empty()).collect::<Vec<_>>().join("&");
-        url.set_query(Some(&all));
+        url = url::Url::parse(&crate::with_query(url.as_str(), &pairs)).map_err(|_| ())?;
     }
     Ok(url)
 }

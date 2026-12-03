@@ -560,12 +560,33 @@ impl RadioError {
     }
 }
 
-/// An address of a service with its query, each value encoded. The tower's own addresses are made by core
-/// ([`airband_core::radio::wire::address`]).
+/// An address of a service with `pairs` after whatever query it has of its own, each value encoded. The
+/// tower's own addresses are made by core ([`airband_core::radio::wire::address`]).
 pub(crate) fn with_query(base: &str, pairs: &[(&str, &str)]) -> String {
+    if pairs.is_empty() {
+        return base.to_string();
+    }
     let mut q = url::form_urlencoded::Serializer::new(String::new());
     q.extend_pairs(pairs);
-    format!("{base}?{}", q.finish())
+    let joint = match base.find('?') {
+        None => "?",
+        Some(at) if at + 1 == base.len() || base.ends_with('&') => "",
+        Some(_) => "&",
+    };
+    format!("{base}{joint}{}", q.finish())
+}
+
+#[cfg(test)]
+mod query_tests {
+    #[test]
+    fn a_query_goes_after_the_one_an_address_has_of_its_own() {
+        let pairs = [("model", "a b"), ("rate", "16000")];
+        assert_eq!(super::with_query("https://x.example/v1", &pairs), "https://x.example/v1?model=a+b&rate=16000");
+        assert_eq!(super::with_query("https://x.example/v1?key=k", &pairs), "https://x.example/v1?key=k&model=a+b&rate=16000");
+        assert_eq!(super::with_query("https://x.example/v1?", &pairs), "https://x.example/v1?model=a+b&rate=16000");
+        assert_eq!(super::with_query("https://x.example/v1?key=k&", &pairs), "https://x.example/v1?key=k&model=a+b&rate=16000");
+        assert_eq!(super::with_query("https://x.example/v1?key=k", &[]), "https://x.example/v1?key=k");
+    }
 }
 
 /// What he is told when his computer could not be reached: the one wording, on the screen
