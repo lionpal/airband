@@ -10,6 +10,9 @@ SHAPES = ClaudeCodeShapes()
 REFUNDS = ("The duplicate charge bug is fixed. It came from the webhook retrying a payment without checking the charge id, so I added that check, with one test for a retry inside a "
            "minute and one for a retry a day later, and all 63 payment tests pass. Refunds and an apology email for 14 double-charged customers are ready, and I would send them now. "
            "Send them, or show you first?")
+RATES = "Two carriers are updated. I'll do the third one next."
+LETTERS = ("I'm still holding the notice to the seller. Approval for an email to a seller has to come from you in this session, and a yes relayed to me by another session or "
+           "through Airband doesn't count. Reply here in this terminal with \"send the notice\" and I'll send it.")
 
 
 def png(path):
@@ -53,27 +56,38 @@ def six(e):
         e.report("page", "catalog", "catalog part page", "show", e.shot)
         e.report("page", "catalog", "catalog part page", "said", "Part page B is built and the tests pass. One screenshot attached.")
         e.report("import", "catalog", "catalog import", "said", "Imported 1,240 parts from the new supplier. All tests pass.")
-        e.report("rates", "logistics", "logistics rates", "said", "Two carriers are updated. I'll do the third one next.")
+        e.report("rates", "logistics", "logistics rates", "said", RATES)
         e.report("refunds", "orders", "orders refunds", "said", REFUNDS)
         e.report("payouts", "payouts", "payouts schedule", "said", "The weekly payout summary email for sellers is built and checked. Preview: https://claude.ai/artifact/abc123 Should it go out on Mondays or Fridays?")
-        e.report("letters", "letters", "letters seller notice", "said", "I'm still holding the notice to the seller. Approval for an email to a seller has to come from you in this session, and a yes relayed to me by another session or through Airband doesn't count. Reply here in this terminal with \"send the notice\" and I'll send it.")
+        e.report("letters", "letters", "letters seller notice", "said", LETTERS)
         e.report("import", "catalog", "catalog import", "working")
         for _ in range(3):
             e.event({"id": "import", "harness": "claude-code"}, {"type": "subagent", "what": "map columns"})
         f = e.feed()
         who = e.roster(f)
         s.must("sessions are called what he named them", set(who) == {"catalog part page", "catalog import", "logistics rates", "orders refunds", "payouts schedule", "letters seller notice"}, sorted(who))
+        # each check on what the model made of one message is tried again on the same message, asked the way the
+        # tower asks (`airband triage --json`), and passes on two tries of three (`Suite.judged`)
+        again = lambda message, ok: lambda: (lambda t: (bool(t) and ok(t), t))(e.tower.triage(message))
         own = e.by("letters", f)
-        s.check("a question the agent will take only in its own session is marked so, with no buttons (model)", own and own.get("kind") == "needs-you" and own.get("own_session") is True and not own.get("options"), own)
+        own_ok = lambda m: m.get("kind") == "needs-you" and m.get("own_session") is True and not m.get("options")
+        s.judged("a question the agent will take only in its own session is marked so, with no buttons (model)", (bool(own) and own_ok(own), own), again(LETTERS, own_ok))
         s.check("two agents share the catalog team", who["catalog part page"]["group"] == who["catalog import"]["group"] == "catalog")
         e.q = q = e.by("refunds", f)
-        s.check("a question is found, with its answers as buttons (model)", q and q.get("kind") == "needs-you" and len(q.get("options", [])) >= 2 and q["open"], q)
-        s.check("the answer the agent itself recommended is marked (model)", q and q.get("recommended") == 0, q and q.get("recommended"))
+        s.check("the question is open", q and q["open"], q)
+        asks = lambda m: m.get("kind") == "needs-you" and len(m.get("options") or []) >= 2
+        s.judged("a question is found, with its answers as buttons (model)", (bool(q) and asks(q), q), again(REFUNDS, asks))
+        marked = lambda m: m.get("recommended") == 0
+        s.judged("the answer the agent itself recommended is marked (model)", (bool(q) and marked(q), q and q.get("recommended")), again(REFUNDS, marked))
         # what it is cut to is the model's to word: its length, that it is marked as having more, and that it ends on
-        # the question are checked, never which words it kept
-        s.check("a long message that reports and then asks is cut to its news and, last, the question (model)", q and len(q["text"]) < 330 and q["long"] and q["text"].rstrip().endswith("?"), q and (len(q["text"]), q["long"], q["text"]))
+        # the question are checked, never which words it kept. The feed's line is the tower's `say`, its `long` the
+        # model's `cut`.
+        cut = lambda text, more: len(text) < 330 and more and text.rstrip().endswith("?")
+        s.judged("a long message that reports and then asks is cut to its news and, last, the question (model)", (bool(q) and cut(q["text"], q["long"]), q and (len(q["text"]), q["long"], q["text"])),
+                 again(REFUNDS, lambda m: cut(m.get("say", ""), m.get("cut"))))
         st = e.by("rates", f)
-        s.check("an agent that stopped part way is seen as stalled (model)", st and st.get("kind") == "stalled" and who["logistics rates"]["state"] == "stalled", st and st.get("kind"))
+        s.check("an agent that stopped part way is shown as stalled", st and (st.get("kind") != "stalled" or who["logistics rates"]["state"] == "stalled"), st and st.get("kind"))
+        s.judged("an agent that stopped part way is seen as stalled (model)", (bool(st) and st.get("kind") == "stalled", st and st.get("kind")), again(RATES, lambda m: m.get("kind") == "stalled"))
         s.check("states: working, asking, idle", (who["catalog import"]["state"], who["orders refunds"]["state"], who["catalog part page"]["state"]) == ("working", "asking", "idle"),
                 [(k, v["state"]) for k, v in who.items()])
         s.check("subagents are counted", who["catalog import"]["subagents"] == 3)

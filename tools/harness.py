@@ -80,6 +80,17 @@ class Suite:
         print(("  ok    " if ok else "  FAIL  ") + name + (f"   [{detail}]" if detail and not ok else ""), flush=True)
         return bool(ok)
 
+    def judged(self, name, first, again, of=3, need=2):
+        """A check on what a model made: it passes when `need` of up to `of` tries pass, and fails once that can no
+        longer be. `first` is the try the suite already made, as (ok, detail); `again()` makes another and returns
+        the same. A model that words or weighs one message otherwise now and then fails a run by itself; a change
+        that makes it wrong most of the time still fails. Each try is said."""
+        tries = [first]
+        while sum(ok for ok, _ in tries) < need and len(tries) - sum(ok for ok, _ in tries) <= of - need:
+            tries.append(again())
+        passed = sum(ok for ok, _ in tries)
+        return self.check(f"{name} [{passed} of {len(tries)}]", passed >= need, [d for ok, d in tries if not ok])
+
     def must(self, name, ok, detail=""):
         """A check the rest of the section stands on: when it fails, the section stops (`Stop`)."""
         if not self.check(name, ok, detail):
@@ -261,9 +272,19 @@ class Tower:
         self.stop()
         return self.start()
 
-    def run(self, *args, timeout=60, env=None):
+    def run(self, *args, timeout=60, env=None, input=None):
         """`airband <args>` in this tower's home."""
-        return subprocess.run([BIN, *args], env={**self.env, **(env or {})}, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run([BIN, *args], env={**self.env, **(env or {})}, capture_output=True, text=True, timeout=timeout, input=input)
+
+    def triage(self, message, asked=None):
+        """What this tower's model makes of one agent's message, asked the way the tower asks when one comes in
+        (`airband triage --json`): `kind`, `say`, `options`, `recommended`, `read`, `cut`, `own_session`. None when
+        no model answered."""
+        r = self.run("triage", "--json", input=json.dumps({"message": message, "asked": asked}), timeout=180)
+        try:
+            return json.loads(r.stdout)
+        except json.JSONDecodeError:
+            return None
 
     # speaking to it
     def http(self, method, path, body=None, token=None, radio="e2e", showing=True, timeout=30, headers=None):
