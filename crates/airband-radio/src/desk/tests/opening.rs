@@ -81,11 +81,11 @@ fn opened_with_no_words_to_show_he_is_told_when_its_computer_is_not_answering_an
     tower.away.store(true, std::sync::atomic::Ordering::SeqCst);
     desk.set_links(vec![LINK.into()]);
     let station = desk.shared.state.lock().unwrap().computers[0].id().to_string();
-    desk.open_message(station, "m1".into(), 9, String::new(), "a1".into(), String::new(), String::new());
+    desk.open_message(station.clone(), "m1".into(), 9, String::new(), "a1".into(), String::new(), String::new());
     // its computer does not answer: said so, in place of a wait with no end
     let out = until(&desk, |v| matches!(v.opening.as_ref().map(|o| &o.state), Some(OpeningState::Gone { why: OpeningGone::OutOfReach, .. })));
     let Some(OpeningState::Gone { why: OpeningGone::OutOfReach, said }) = out.opening.map(|o| o.state) else { panic!("not told it is out of reach") };
-    assert!(said.starts_with("Can\u{2019}t reach"), "{said}");
+    assert_eq!(said, OpeningGone::OutOfReach.said(&desk.shared.state.lock().unwrap().computer_name(&StationId::new(station.clone()))));
     // it is back, and still behind the notification: being caught up to
     tower.away.store(false, std::sync::atomic::Ordering::SeqCst);
     let behind = until(&desk, |v| v.online);

@@ -304,3 +304,23 @@ pub(crate) fn end_with_me() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The machine's own id, as Windows keeps it (`MachineGuid` under `HKLM\SOFTWARE\Microsoft\Cryptography`), read from
+/// the registry's 64-bit view by the system call for it. Nothing when it cannot be read.
+pub(crate) fn machine_guid() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW};
+    let (key, name) = (wide(r"SOFTWARE\Microsoft\Cryptography"), wide("MachineGuid"));
+    // a GUID in its usual form is 36 characters; room for that and its ending
+    let mut text = [0u16; 64];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: `key` and `name` are NUL-terminated and outlive the call; `text` holds `bytes` bytes, which the call
+    // writes no more than, and it says in `bytes` how many it wrote.
+    let read = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, std::ptr::null_mut(), text.as_mut_ptr().cast(), &mut bytes) };
+    if read != 0 {
+        return None;
+    }
+    let chars = (bytes as usize / 2).min(text.len());
+    // what it wrote ends with a NUL
+    let text = String::from_utf16_lossy(&text[..chars]);
+    Some(text.trim_end_matches('\0').trim().to_string()).filter(|t| !t.is_empty())
+}

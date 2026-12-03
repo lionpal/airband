@@ -94,7 +94,7 @@ impl Desk {
             let kept = radio.as_ref().map(|r| r.store.video(&video.id));
             match video_from(&video, kept.as_deref()) {
                 VideoFrom::Phone(path) => {
-                    state.videos.insert(video.id.clone(), DeskVideo::Here { path });
+                    state.videos_mut().insert(video.id.clone(), DeskVideo::Here { path });
                     drop(state);
                     self.shared.host.changed();
                     return;
@@ -103,12 +103,12 @@ impl Desk {
                 VideoFrom::Computer => {}
             }
             let Some(radio) = radio else {
-                state.videos.insert(video.id.clone(), DeskVideo::Failed { why: RadioError::gone("video").said() });
+                state.videos_mut().insert(video.id.clone(), DeskVideo::Failed { why: RadioError::gone("video").said() });
                 drop(state);
                 self.shared.host.changed();
                 return;
             };
-            state.videos.insert(video.id.clone(), DeskVideo::Loading { got: 0.0 });
+            state.videos_mut().insert(video.id.clone(), DeskVideo::Loading { got: 0.0 });
             radio
         };
         self.shared.host.changed();
@@ -117,7 +117,7 @@ impl Desk {
             let last_told = Mutex::new(std::time::Instant::now());
             let step = |got: u64| {
                 let part = if video.bytes == 0 { 0.0 } else { (got as f64 / video.bytes as f64).min(1.0) };
-                shared.state.lock().unwrap().videos.insert(video.id.clone(), DeskVideo::Loading { got: part });
+                shared.state.lock().unwrap().videos_mut().insert(video.id.clone(), DeskVideo::Loading { got: part });
                 // the screen is told a few times a second at most, however fast the parts land
                 let mut told = last_told.lock().unwrap();
                 if told.elapsed() > Duration::from_millis(250) {
@@ -130,7 +130,7 @@ impl Desk {
                 Ok(path) => DeskVideo::Here { path },
                 Err(e) => DeskVideo::Failed { why: e.said() },
             };
-            shared.state.lock().unwrap().videos.insert(video.id, got);
+            shared.state.lock().unwrap().videos_mut().insert(video.id, got);
             shared.host.changed();
         });
     }

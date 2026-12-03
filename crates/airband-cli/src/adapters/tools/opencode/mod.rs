@@ -124,6 +124,7 @@ fn put_to_him(session: String, request: Value, cwd: Option<String>, asked: Arc<M
     // it can be answered on OpenCode's own screen meanwhile: then it is no longer in the list, and the question
     // is taken back from the phone
     let still = || {
+        // OpenCode that cannot be asked leaves the question with him: it is never taken back unseen
         let waits = get(&format!("/api/session/{session}/permission")).is_none_or(|list| list["data"].as_array().is_some_and(|l| l.iter().any(|r| r["id"] == id.as_str())));
         if waits { crate::adapters::Still::Waiting } else { crate::adapters::Still::Settled }
     };

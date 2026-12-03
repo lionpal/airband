@@ -4,14 +4,21 @@ use super::Config;
 
 /// This computer's addresses on its local network: the private ranges, and nothing a stranger could route to.
 pub(crate) fn lan_addrs() -> Vec<std::net::Ipv4Addr> {
-    if_addrs::get_if_addrs()
-        .unwrap_or_default()
+    interfaces()
         .into_iter()
         .filter_map(|i| match i.ip() {
             std::net::IpAddr::V4(a) if a.is_private() => Some(a),
             _ => None,
         })
         .collect()
+}
+
+/// This machine's network interfaces as the system gives them. None, said in the log, when it gives none.
+fn interfaces() -> Vec<if_addrs::Interface> {
+    if_addrs::get_if_addrs().unwrap_or_else(|e| {
+        eprintln!("airband: this computer's network addresses could not be read ({e}), so none is offered to a phone");
+        Vec::new()
+    })
 }
 
 /// This machine's addresses in the shared address space, 100.64.0.0/10 (RFC 6598): the range a private
@@ -23,8 +30,7 @@ pub(crate) fn overlay_addrs() -> Vec<std::net::Ipv4Addr> {
     if crate::adapters::stand_in("AIRBAND_STAND_IN_NO_PRIVATE_NETWORK").is_some() {
         return Vec::new();
     }
-    if_addrs::get_if_addrs()
-        .unwrap_or_default()
+    interfaces()
         .into_iter()
         .filter_map(|i| match i.ip() {
             std::net::IpAddr::V4(a) if a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]) => Some(a),

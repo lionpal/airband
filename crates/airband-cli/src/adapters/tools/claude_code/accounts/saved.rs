@@ -103,7 +103,7 @@ pub(super) fn keep(here: &Here, email: &str, oauth: &Value, account: &Value) -> 
         return Err(newer_login(email, v).into());
     }
     let entry = Entry { schema: SAVED_LOGIN.schema(), email, oauth_account: account, saved_at: airband_core::clock::now_ms(), login: [(super::login_key(), oauth)].into() };
-    here.vault.write(&vault::Item::Saved, email, &serde_json::to_string(&entry).unwrap_or_default())?;
+    here.vault.write(&vault::Item::Saved, email, &serde_json::to_string(&entry).expect("a saved login writes"))?;
     if !list.iter().any(|e| e == email) {
         list.push(email.into());
         write_index(here, &list)?;

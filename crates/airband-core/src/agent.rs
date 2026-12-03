@@ -468,7 +468,7 @@ impl std::fmt::Debug for Event {
             Event::Notice { text, leave } => f.debug_struct("Notice").field("text", &Withheld(text)).field("leave", leave).finish(),
             // the tasks' titles are the agent's words about his work: how many, never what
             Event::Tasks { change } => f.debug_struct("Tasks").field("op", &change.op()).finish(),
-            other => f.write_str(&serde_json::to_string(other).unwrap_or_default()),
+            other => f.write_str(&serde_json::to_string(other).map_err(|_| std::fmt::Error)?),
         }
     }
 }

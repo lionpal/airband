@@ -67,7 +67,9 @@ fn found(program: &OsStr) -> Option<std::ffi::OsString> {
         return None;
     }
     let path = if FRESH_PATH.load(std::sync::atomic::Ordering::Relaxed) { system_path() } else { None }.or_else(|| std::env::var_os("PATH"))?;
-    let endings: Vec<String> = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into()).split(';').filter(|e| !e.is_empty()).map(String::from).collect();
+    // with no PATHEXT set, the endings Windows' own command line runs then
+    const PATHEXT_UNSET: &str = ".COM;.EXE;.BAT;.CMD";
+    let endings: Vec<String> = std::env::var("PATHEXT").unwrap_or_else(|_| PATHEXT_UNSET.into()).split(';').filter(|e| !e.is_empty()).map(String::from).collect();
     std::env::split_paths(&path).find_map(|dir| {
         let as_named = std::path::Path::new(name).extension().is_some().then(|| dir.join(name));
         as_named.into_iter().chain(endings.iter().map(|e| dir.join(format!("{name}{e}")))).find(|p| p.is_file()).map(std::path::PathBuf::into_os_string)

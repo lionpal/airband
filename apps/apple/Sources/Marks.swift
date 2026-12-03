@@ -32,12 +32,12 @@ struct AgentMarks: View {
                 Image(systemName: "terminal").font(.system(size: 13, weight: .medium))
             }
             // the core names its computer only when he has several
-            if !agent.station.isEmpty {
-                Image(systemName: model.icon(of: agent.station)).font(.system(size: 14, weight: .medium))
+            if let station = agent.station {
+                Image(systemName: model.icon(of: station)).font(.system(size: 14, weight: .medium))
             }
         }
         .foregroundStyle(Palette.quiet)
-        .accessibilityElement().accessibilityLabel([agent.toolName, model.computerName(agent.station)].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityElement().accessibilityLabel([agent.toolName, agent.station.map(model.computerName) ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 /// An agent he pinned, in the row of teams: its badge the height of the row, with the dot for what it is doing on
@@ -70,11 +70,13 @@ struct PinToggle: View {
 }
 /// How many things have been said somewhere he is not looking: a small count. Nothing when there are none.
 struct Unread: View {
+    /// The highest count written out; past it, it is written with a plus.
+    private static let mostWritten: UInt32 = 99
     let count: UInt32
 
     var body: some View {
         if count > 0 {
-            Text(count > 99 ? "99+" : "\(count)").font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(count > Self.mostWritten ? "\(Self.mostWritten)+" : "\(count)").font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
                 .foregroundStyle(Palette.ground).padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
                 .background(Palette.ink, in: Capsule()).accessibilityHidden(true)
         }

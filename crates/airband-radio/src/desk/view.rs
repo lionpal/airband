@@ -57,16 +57,28 @@ impl crate::kept::Rejoin for Marks {
     }
 }
 
+/// What this file holds, for him when it could not be read.
+pub(crate) const READ_WHAT: &str = "What you have read, and your main computer,";
+/// What a save of this file that failed costs him.
+pub(crate) const READ_LOST: &str = "What you have read, your main computer and its picture are not kept if the app closes.";
 impl ReadMarks {
     pub(super) fn load(dir: &str) -> Self {
         // nothing read yet, or what was read not known: the count begins now
-        let (kept, file, loaded) = crate::kept::File::opened(dir, "read.json", "What you have read, and your main computer,", "What you have read, your main computer and its picture are not kept if the app closes.");
+        let (kept, file, loaded) = crate::kept::File::opened(dir, "read.json", READ_WHAT, READ_LOST);
         ReadMarks { marks: if loaded == airband_io::kept::Loaded::Read { kept } else { Marks::begun() }, file }
     }
     /// Keep them on the device: the save, to write once the desk's lock is let go.
     pub(super) fn keep(&mut self) -> crate::kept::Save {
         self.file.again_as(&mut self.marks, |found| found.unwrap_or_else(Marks::begun));
         self.file.save(&self.marks)
+    }
+    /// Let go of where he read up to for agents not in `agents`: no computer has them, nor anything they said.
+    /// The save, when any was let go.
+    pub(super) fn keep_only(&mut self, agents: &HashSet<String>) -> Option<crate::kept::Save> {
+        let had = self.marks.upto.len();
+        // his own lines and those of no agent are read up to under no agent's id, which always stays
+        self.marks.upto.retain(|agent, _| agent.is_empty() || agents.contains(agent));
+        (self.marks.upto.len() < had).then(|| self.keep())
     }
     pub(super) fn unread(&self, m: &ChatMessage) -> bool {
         !m.his && !m.fyi && m.at > self.marks.upto.get(m.agent.as_deref().unwrap_or_default()).copied().unwrap_or(self.marks.since)
@@ -250,7 +262,7 @@ impl Desk {
         let used: Vec<crate::services::CodingTool> = self.shared.chooser.tools().iter().filter_map(|id| tools.iter().find(|t| t.id == *id).cloned()).collect();
         let away: Vec<String> = if state.computers.len() > 1 { state.computers.iter().filter(|s| s.tried && !s.online).map(|s| state.computer_name(&s.id())).collect() } else { Vec::new() };
         let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
-        let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: (m.seen > 0).then_some(m.seen), sending: m.sending });
+        let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: m.seen, sending: m.sending });
         let composer = super::compose::composer(&state, &all, &rooms, &agents);
         let whole = feed.iter().filter_map(|m| state.whole.get(&m.id).map(|w| (m.id.clone(), w.clone()))).collect();
         let view = DeskView {
@@ -324,13 +336,13 @@ impl Desk {
 #[uniffi::export]
 impl Desk {
     /// What was said between him and an agent just before one of its messages, oldest first: the context for
-    /// a question.
+    /// a question, the last [`THREAD_BEFORE`] of it.
     pub fn thread(&self, message_id: String) -> Vec<ChatMessage> {
         let state = self.shared.state.lock().unwrap();
         let Some((computer, m)) = state.message(&message_id) else { return Vec::new() };
         let Some(agent) = m.agent.as_ref() else { return Vec::new() };
         let before: Vec<ChatMessage> = computer.messages.iter().filter(|b| b.seq < m.seq && (b.agent.as_ref() == Some(agent) || (b.his && b.to_agents.contains(agent)))).cloned().collect();
-        before[before.len().saturating_sub(5)..].to_vec()
+        before[before.len().saturating_sub(THREAD_BEFORE)..].to_vec()
     }
 }
 
@@ -373,7 +385,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     // what an agent is waiting on him for: its newest question still open
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
-        let member = DeskMember { pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()).unwrap_or_default() } else { String::new() } };
+        let member = DeskMember { pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None } };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -396,7 +408,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     rooms.sort_by(|a, b| a.name.cmp(&b.name));
     rooms.iter_mut().for_each(|r| r.members.sort_by(|a, b| a.callsign.cmp(&b.callsign)));
     // an agent moves only to another team on its own computer
-    let on: Vec<(String, Vec<String>)> = rooms.iter().map(|r| (r.id.clone(), r.members.iter().map(|m| m.station.clone()).collect())).collect();
+    let on: Vec<(String, Vec<Option<String>>)> = rooms.iter().map(|r| (r.id.clone(), r.members.iter().map(|m| m.station.clone()).collect())).collect();
     for r in rooms.iter_mut() {
         let id = r.id.clone();
         for m in r.members.iter_mut() {
@@ -527,15 +539,15 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         long: false,
         queued: false,
         held_there: false,
-        seen: 0,
+        seen: None,
         options: Vec::new(),
         recommended: None,
         permission: false,
         pictures: super::uploads::looks_of(state, id, &[]).unwrap_or_default(),
         links: Vec::new(),
         agent: None,
-        station: String::new(),
-        computer_name: String::new(),
+        station: None,
+        computer_name: None,
         open: false,
         badge: one.map(|a| a.badge.clone()).unwrap_or_default(),
         colour: one.and_then(|a| state.colours.of(&a.room)),
@@ -613,6 +625,12 @@ fn to_update(state: &State) -> Vec<DeskUpdate> {
         .collect()
 }
 
+/// How many messages before a question are shown with it, as what led to it.
+const THREAD_BEFORE: usize = 5;
+
+/// How many agents are offered for his words that reached no agent.
+const ASK_CHOICES: usize = 8;
+
 /// Who his words that reached no agent may be for: the tower's guesses first, in its order; then everyone
 /// else, whoever spoke last first.
 fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
@@ -622,7 +640,7 @@ fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
     let guessed = asking.guesses.iter().filter_map(|id| agents.iter().copied().find(|a| a.id == *id));
     DeskAsk {
         text: asking.message.shown(),
-        choices: guessed.chain(rest).take(8).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
+        choices: guessed.chain(rest).take(ASK_CHOICES).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
     }
 }
 

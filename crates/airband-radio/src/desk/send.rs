@@ -391,6 +391,9 @@ pub(super) fn place(shared: &Arc<Shared>, from: &StationId, message: Outgoing, a
         let _words = kept.discard(&kept_id);
     }
 }
+/// How much of each other agent's last message the tower is given, in characters, to tell who his words are for.
+const OTHER_SAID_MOST: usize = 240;
+
 /// The agents on his screen that computers other than `pick` have, each with the last thing it said: for the
 /// tower his words are going to. In one room, only that room's.
 fn others(state: &State, pick: &StationId, room: Option<&str>) -> Vec<airband_core::radio::Other> {
@@ -407,7 +410,7 @@ fn others(state: &State, pick: &StationId, room: Option<&str>) -> Vec<airband_co
         .filter(|(_, a)| room.is_none_or(|r| a.room == r) && seen.insert(a.id.clone()))
         .map(|(s, a)| {
             let last = s.messages.iter().rev().find(|m| m.agent.as_deref() == Some(a.id.as_str()) && !m.fyi);
-            airband_core::radio::Other { id: a.id.as_str().into(), callsign: a.callsign.clone(), badge: a.badge.clone(), group: a.group.clone(), team: airband_core::ids::TeamId::new(a.team.clone()), said: last.map(|m| m.text.chars().take(240).collect()).unwrap_or_default(), ago: last.map(|m| now.saturating_sub(m.at) / 1000).unwrap_or(0) }
+            airband_core::radio::Other { id: a.id.as_str().into(), callsign: a.callsign.clone(), badge: a.badge.clone(), group: a.group.clone(), team: airband_core::ids::TeamId::new(a.team.clone()), said: last.map(|m| m.text.chars().take(OTHER_SAID_MOST).collect()).unwrap_or_default(), ago: last.map(|m| now.saturating_sub(m.at) / 1000).unwrap_or(0) }
         })
         .collect()
 }

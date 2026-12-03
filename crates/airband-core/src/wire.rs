@@ -177,9 +177,10 @@ pub fn address<E: Endpoint>(id: Option<&str>, query: &E::Query) -> String {
 }
 
 /// A query type written as the part of an address after `?`: each field that has a value, in order. A field
-/// with none is left out, so the reader takes its default.
+/// with none is left out, so the reader takes its default. A query type is a struct of plain fields; one that
+/// does not write as an object is a mistake in this build.
 pub fn query_of<Q: Serialize>(query: &Q) -> String {
-    let serde_json::Value::Object(fields) = serde_json::to_value(query).unwrap_or_default() else { return String::new() };
+    let serde_json::Value::Object(fields) = serde_json::to_value(query).expect("a query writes") else { panic!("a query writes as an object of its fields") };
     fields
         .into_iter()
         .filter_map(|(k, v)| {

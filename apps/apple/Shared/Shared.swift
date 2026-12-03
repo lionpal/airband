@@ -94,14 +94,6 @@ enum Stored {
         guard let data = try? JSONEncoder().encode(value), let text = String(data: data, encoding: .utf8) else { return false }
         return Keychain.write(key, text, in: place)
     }
-    /// From the app's own settings: what is not there, or does not read, is `empty`. Nothing secret is kept here.
-    static func setting<T: Decodable>(_ key: String, or empty: T) -> T {
-        UserDefaults.standard.string(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: Data($0.utf8)) } ?? empty
-    }
-    static func keepSetting<T: Encodable>(_ key: String, _ value: T) {
-        guard let data = try? JSONEncoder().encode(value), let text = String(data: data, encoding: .utf8) else { return }
-        UserDefaults.standard.set(text, forKey: key)
-    }
 }
 
 /// The buttons on a notification. iOS wants each set of buttons registered ahead under a name (a category):

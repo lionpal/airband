@@ -283,7 +283,7 @@ impl Desk {
         let view = self.view();
         let (said, computers) = {
             let state = self.shared.state.lock().unwrap();
-            let said: Vec<ChatMessage> = state.merged().into_iter().map(|m| ChatMessage { open: state.is_open(&m.id), ..m }).collect();
+            let said: Vec<ChatMessage> = state.merged().iter().map(|m| ChatMessage { open: state.is_open(&m.id), ..m.clone() }).collect();
             let computers: Vec<(DeskComputer, bool)> = state.computers.iter().map(|c| (state.shown(c), c.online)).collect();
             (said, computers)
         };
@@ -314,10 +314,15 @@ pub(crate) fn car_view(view: &DeskView, said: &[ChatMessage], computers: &[(Desk
     CarView { paired: true, launch: Some(CarAct::Talk { agent: None, re: None, listen: false }), tabs, agent, voice }
 }
 
+/// Where an agent or a team comes in the car's lists: by how it stands (waiting on him first), then by name.
+fn standing(state: AgentState, name: &str) -> (CarState, &str) {
+    (CarState::of(state), name)
+}
+
 /// Every agent, in the order the car lists them: by how it stands (waiting on him first), then by name.
 fn ordered(view: &DeskView) -> Vec<(&DeskMember, Option<u8>)> {
     let mut all: Vec<(&DeskMember, Option<u8>)> = view.rooms.iter().flat_map(|r| r.members.iter().map(move |m| (m, r.colour))).collect();
-    all.sort_by(|(a, _), (b, _)| CarState::of(a.state).cmp(&CarState::of(b.state)).then_with(|| a.callsign.cmp(&b.callsign)));
+    all.sort_by(|(a, _), (b, _)| standing(a.state, &a.callsign).cmp(&standing(b.state, &b.callsign)));
     all
 }
 
@@ -342,12 +347,12 @@ fn agents_tab(view: &DeskView) -> CarTab {
 /// Each team under its name, the one that most needs him first, with its agents and how each stands.
 fn teams_tab(view: &DeskView) -> CarTab {
     let mut rooms: Vec<&DeskRoom> = view.rooms.iter().collect();
-    rooms.sort_by(|a, b| CarState::of(a.state).cmp(&CarState::of(b.state)).then_with(|| a.name.cmp(&b.name)));
+    rooms.sort_by(|a, b| standing(a.state, &a.name).cmp(&standing(b.state, &b.name)));
     let sections = rooms
         .into_iter()
         .map(|r| {
             let mut members: Vec<&DeskMember> = r.members.iter().collect();
-            members.sort_by(|a, b| CarState::of(a.state).cmp(&CarState::of(b.state)).then_with(|| a.callsign.cmp(&b.callsign)));
+            members.sort_by(|a, b| standing(a.state, &a.callsign).cmp(&standing(b.state, &b.callsign)));
             CarSection { header: Some(r.name.clone()), rows: members.into_iter().map(|m| agent_row(m, r.colour, true)).collect() }
         })
         .collect();
@@ -445,7 +450,7 @@ mod tests {
     use super::*;
 
     fn member(id: &str, state: AgentState, question: &str) -> DeskMember {
-        DeskMember { pinned: false, tasks: Vec::new(), taking_over: None, id: id.into(), callsign: id.into(), state, subagents: 0, doing: None, badge: id[..2].to_uppercase(), model: String::new(), effort: String::new(), number: String::new(), station: String::new(), held: true, terminal: false, ends: false, gives_back: false, can_stop: false, move_to: Vec::new(), unread: 0, question: String::new(), question_id: question.into(), harness: "h".into(), tool_name: String::new(), take_over: false }
+        DeskMember { pinned: false, tasks: Vec::new(), taking_over: None, id: id.into(), callsign: id.into(), state, subagents: 0, doing: None, badge: id[..2].to_uppercase(), model: String::new(), effort: String::new(), number: String::new(), station: None, held: true, terminal: false, ends: false, gives_back: false, can_stop: false, move_to: Vec::new(), unread: 0, question: String::new(), question_id: question.into(), harness: "h".into(), tool_name: String::new(), take_over: false }
     }
     fn room(id: &str, members: Vec<DeskMember>) -> DeskRoom {
         let state = members.iter().map(|m| m.state).min_by_key(|s| CarState::of(*s)).unwrap_or(AgentState::Idle);
@@ -455,7 +460,7 @@ mod tests {
         DeskView { mic: MicState::Shut, calling: false, banners: Vec::new(), latest: None, opening: None, paired: true, demo: false, online: true, connecting: false, near: false, away: Vec::new(), feed: Vec::new(), rooms, pinned: Vec::new(), listed: Vec::new(), unread: 0, several_computers: false, unread_elsewhere: 0, poked: Vec::new(), quick: Vec::new(), sending: Vec::new(), takes: Vec::new(), stations: Vec::new(), colours: HashMap::new(), main_computer: None, choose_main: false, uploads: Vec::new(), asking: None, intents: Vec::new(), commands: None, mentions: None, focus: DeskFocus { room: None, agent: focus.map(str::to_string) }, stoppable: None, stopping: None, agent_menu: None, archived: Vec::new(), poking: None, behind: Vec::new(), agents_open: false, whole: HashMap::new(), videos: HashMap::new(), working: Vec::new(), live: Vec::new(), new_agent: NewAgentDefaults::default(), tools: Vec::new(), cannot_reach: "Can\u{2019}t reach your computer.".into(), update: Vec::new(), no_way_in: None, composer: DeskComposer::default(), mic_readying: None, settings: None, tile: DeskTile::default(), context: None, reach: None }
     }
     fn said(id: &str, agent: &str, at: u64) -> ChatMessage {
-        ChatMessage { seq: at, id: id.into(), at, his: false, from: agent.into(), group: String::new(), team: String::new(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: false, fyi: false, marks: Vec::new(), stalled: false, text: format!("**{id}** said"), long: false, queued: false, held_there: false, seen: 0, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(agent.into()), station: String::new(), computer_name: String::new(), open: false, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
+        ChatMessage { seq: at, id: id.into(), at, his: false, from: agent.into(), group: String::new(), team: String::new(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: false, fyi: false, marks: Vec::new(), stalled: false, text: format!("**{id}** said"), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(agent.into()), station: None, computer_name: None, open: false, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
     }
     fn computer(id: &str) -> DeskComputer {
         DeskComputer { id: id.into(), name: id.into(), shape: MachineShape::Mini, picture: ComputerPicture::Mini }

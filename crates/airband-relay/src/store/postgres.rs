@@ -104,14 +104,16 @@ impl AdminStore for Pg {
             .query("select email, extract(epoch from joined_at)::bigint, invite, extract(epoch from invited_at)::bigint from waitlist", &[])
             .await
             .map_err(StoreError::failed)?;
+        // a time on record before 1970 was never written by the relay: the record is not what it kept
+        let since_1970 = |at: i64| u64::try_from(at).map_err(|_| StoreError::Unreadable("a time on the waiting list is before 1970".into()));
         rows.iter()
             .map(|r| {
                 let invite = match (r.get::<_, Option<String>>(2), r.get::<_, Option<i64>>(3)) {
                     (None, None) => None,
-                    (Some(how), Some(at)) => Some(Invite { how: invited_named(&how)?, at: at.max(0) as u64 }),
+                    (Some(how), Some(at)) => Some(Invite { how: invited_named(&how)?, at: since_1970(at)? }),
                     _ => return Err(StoreError::Unreadable("an invite on record has its kind or its time and not both".into())),
                 };
-                Ok(Request { email: r.get(0), joined_at: r.get::<_, i64>(1).max(0) as u64, invite })
+                Ok(Request { email: r.get(0), joined_at: since_1970(r.get::<_, i64>(1))?, invite })
             })
             .collect()
     }

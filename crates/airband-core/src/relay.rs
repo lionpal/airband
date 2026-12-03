@@ -378,7 +378,7 @@ impl Keys {
     }
     /// A request sealed for the tower.
     pub fn seal_call(&self, call: &Call) -> Vec<u8> {
-        self.seal(Direction::ToTower, &serde_json::to_vec(call).unwrap_or_default())
+        self.seal(Direction::ToTower, &serde_json::to_vec(call).expect("a call writes"))
     }
     /// A request as a radio sealed it. Nothing for bytes this pairing's key does not open or that are not one.
     pub fn open_call(&self, sealed: &[u8]) -> Option<Call> {
@@ -396,18 +396,18 @@ impl Keys {
     }
     /// An answer sealed for the radio.
     pub fn seal_answer(&self, answer: &Answer) -> Vec<u8> {
-        self.seal(Direction::ToRadio, &serde_json::to_vec(answer).unwrap_or_default())
+        self.seal(Direction::ToRadio, &serde_json::to_vec(answer).expect("an answer writes"))
     }
     /// An answer sealed for the radio, to go through a relay: no larger than [`MAX_MESSAGE`]. One that would be
     /// is not cut short or left for the relay to turn away (the radio would wait and hear nothing); the radio is
     /// answered with the typed too-big refusal, under the same id.
     pub fn seal_answer_for_relay(&self, answer: &Answer) -> Vec<u8> {
-        let plain = serde_json::to_vec(answer).unwrap_or_default();
+        let plain = serde_json::to_vec(answer).expect("an answer writes");
         if plain.len() + SEALING <= MAX_MESSAGE {
             return self.seal(Direction::ToRadio, &plain);
         }
         let no = crate::radio::wire::Refusal::TooBig;
-        let body = serde_json::to_value(&no).unwrap_or_default();
+        let body = serde_json::to_value(&no).expect("a refusal writes");
         self.seal_answer(&Answer { id: answer.id.clone(), status: no.status(), body })
     }
     /// The tower's answer to one request, by the request's id. Nothing for bytes this pairing's key does

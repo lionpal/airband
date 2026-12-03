@@ -183,9 +183,9 @@ fn the_trail_never_holds_the_id_a_request_names() {
     let radio = radio_of(&desk, &link(1));
     let id = airband_core::encode::random_hex(8);
     radio.picture(id.clone()).ok();
-    let trail = radio.link_trail();
+    let (trail, lines) = (radio.link_trail(), radio.link.lines());
     desk.stop();
-    assert!(trail.iter().any(|l| l.contains("/picture/")), "the failed request is not in the trail: {trail:?}");
+    assert!(lines.iter().any(|l| matches!(l, crate::link::Line::Step(s) if s.what == crate::link::what_of::<at::Picture>())), "the failed request is not in the trail: {trail:?}");
     assert!(trail.iter().all(|l| !l.contains(&id)), "{trail:?}");
 }
 
@@ -237,7 +237,7 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     let up = airband_core::encode::random_hex(12);
     let kept = radio.store.video(&up);
     let look = DeskLook { still: "/phone/clip.jpg".into(), width: 1080, height: 1920, seconds: Some(12.5), video: true };
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: source.display().to_string(), name: "a.mov".into(), look: Some(look.clone()) });
+    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: source.display().to_string(), name: "a.mov".into(), look: Some(look.clone()) });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
     // waiting for the file: his line, with the video as the phone has it, a quarter of the way there, and the
     // video itself kept on the phone
@@ -249,6 +249,7 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     // the file gets there and the words go: the same line, under the same id, with the same picture
     let words = {
         let mut state = desk.shared.state.lock().unwrap();
+        state.changed();
         state.uploads[0].shown.state = UploadState::Ready;
         settled(&mut state).expect("the words were let go")
     };
@@ -260,7 +261,7 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     // his computer's chat has it, with its own copy: still the phone's picture, at the same size, and its id,
     // and the video still plays from the phone
     let theirs = ChatVideo { id: up.clone(), bytes: 12, on_phone: None };
-    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { his: true, pictures: vec![ChatPicture { id: "p9".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None, video: Some(theirs) }], ..msg(&id, 50, "you", "", false) });
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { his: true, pictures: vec![ChatPicture { id: "p9".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None, video: Some(theirs) }], ..msg(&id, 50, "you", "", false) });
     let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
     assert!(!line.sending);
     assert_eq!(line.pictures, [ChatPicture { id: "p9".into(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: None, video: Some(video.clone()) }]);
@@ -294,7 +295,7 @@ fn a_video_not_on_the_phone_is_fetched_from_his_computer_once_and_kept() {
     let radio = radio_of(&desk, &link(1));
     let vid = airband_core::encode::random_hex(12);
     let video = ChatVideo { id: vid.clone(), bytes: 12, on_phone: None };
-    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { pictures: vec![ChatPicture { id: "p1".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None, video: Some(video.clone()) }], ..msg("m1", 50, "shop one", "shop", false) });
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { pictures: vec![ChatPicture { id: "p1".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None, video: Some(video.clone()) }], ..msg("m1", 50, "shop one", "shop", false) });
     let shown = |desk: &Desk| desk.view().feed.into_iter().find(|m| m.id == "m1").unwrap().pictures[0].video.clone().unwrap();
     assert_eq!(shown(&desk).on_phone, None, "a video not fetched yet is not on the phone");
     desk.open_video("m1".into(), video.clone());
@@ -318,7 +319,7 @@ fn a_video_that_stops_coming_part_way_is_not_kept_and_says_why() {
     let radio = radio_of(&desk, &link(1));
     let vid = airband_core::encode::random_hex(12);
     let video = ChatVideo { id: vid.clone(), bytes: 400_000, on_phone: None };
-    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { pictures: vec![ChatPicture { id: "p1".into(), width: 1, height: 1, on_phone: None, seconds: None, sent: None, video: Some(video.clone()) }], ..msg("m1", 50, "shop one", "shop", false) });
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { pictures: vec![ChatPicture { id: "p1".into(), width: 1, height: 1, on_phone: None, seconds: None, sent: None, video: Some(video.clone()) }], ..msg("m1", 50, "shop one", "shop", false) });
     desk.open_video("m1".into(), video);
     assert_eq!(video_settled(&desk, &vid), Some(DeskVideo::Failed { why: "Your computer sent only part of that video.".into() }));
     desk.stop();

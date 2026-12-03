@@ -162,8 +162,10 @@ pub enum NoticeButtonSet {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 #[serde(rename_all = "kebab-case", tag = "why")]
 pub enum NoticeTrouble {
-    /// No pairing is kept on this device.
+    /// No pairing a notification can come through (one through a relay) is kept on this device.
     NoPairings,
+    /// A pairing kept on this device could not be read, and none that could opens it.
+    PairingUnreadable,
     /// The pairings could not be read where they are kept (the host's error code).
     KeysUnreadable { status: i32 },
     /// It carried nothing sealed, or what it carried is not base64.
@@ -172,16 +174,20 @@ pub enum NoticeTrouble {
     NoPairingOpensIt,
     /// It opened, but is not a notification of this version's shape.
     NotANotice,
+    /// The system gave what it carried in a form that cannot be changed, so it is shown as it came.
+    NotChangeable,
 }
 
 impl std::fmt::Display for NoticeTrouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NoticeTrouble::NoPairings => f.write_str("no computer is paired on this phone"),
+            NoticeTrouble::PairingUnreadable => f.write_str("a pairing kept on this phone could not be read"),
             NoticeTrouble::KeysUnreadable { status } => write!(f, "the pairings could not be read (error {status})"),
             NoticeTrouble::NotSealed => f.write_str("it carried nothing this phone can open"),
             NoticeTrouble::NoPairingOpensIt => f.write_str("none of the computers paired here sent it"),
             NoticeTrouble::NotANotice => f.write_str("it is from a different version of airband"),
+            NoticeTrouble::NotChangeable => f.write_str("the system gave it in a form that cannot be changed"),
         }
     }
 }
@@ -210,15 +216,23 @@ pub fn open_notice(links: Vec<String>, sealed: Option<String>, colours: std::col
 
 fn opened(links: Vec<String>, sealed: Option<String>, colours: std::collections::HashMap<String, u8>) -> Result<NoticeOpening, NoticeTrouble> {
     let sealed = sealed.and_then(|s| airband_core::encode::unbase64(&s)).ok_or(NoticeTrouble::NotSealed)?;
-    let keys: Vec<Keys> = links.iter().filter_map(|link| match Pairing::parse(link).ok()? {
-        Pairing::Relay { secret, .. } => Keys::derive(&secret).ok(),
-        _ => None,
+    // a pairing on this device straight to a computer has no notifications to open; one that cannot be read may
+    // have been the one that sent it, and is said when none of the others opens it
+    let read: Vec<Option<Keys>> = links.iter().filter_map(|link| match Pairing::parse(link) {
+        Ok(Pairing::Relay { secret, .. }) => Some(Keys::derive(&secret).ok()),
+        Ok(_) => None,
+        Err(_) => Some(None),
     }).collect();
-    if keys.is_empty() {
-        return Err(NoticeTrouble::NoPairings);
-    }
-    let several = links.len() > 1;
-    let (keys, plain) = keys.into_iter().find_map(|k| k.open(Direction::Push, &sealed).ok().map(|p| (k, p))).ok_or(NoticeTrouble::NoPairingOpensIt)?;
+    let unreadable = read.iter().any(Option::is_none);
+    let keys: Vec<Keys> = read.into_iter().flatten().collect();
+    let (several, relayed) = (links.len() > 1, keys.len());
+    let opened = keys.into_iter().find_map(|k| k.open(Direction::Push, &sealed).ok().map(|p| (k, p)));
+    let (keys, plain) = match opened {
+        Some(opened) => opened,
+        None if unreadable => return Err(NoticeTrouble::PairingUnreadable),
+        None if relayed == 0 => return Err(NoticeTrouble::NoPairings),
+        None => return Err(NoticeTrouble::NoPairingOpensIt),
+    };
     let n = match serde_json::from_slice(&plain).map_err(|_| NoticeTrouble::NotANotice)? {
         airband_core::radio::Pushed::Show { notice } => notice,
         airband_core::radio::Pushed::Withdraw { id, why } => return Ok(NoticeOpening::Withdrawn { tag: keys.notice_tag(&id), message: id, why }),

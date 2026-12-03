@@ -54,6 +54,19 @@ pub(super) fn current() -> Option<&'static str> {
     JOB.try_with(|name| *name).ok().or_else(|| THREAD_JOB.with(|name| name.get()))
 }
 
+/// Run `work` on one of the runtime's threads for work that blocks, and give back what it made. Nothing, said in
+/// the log as `what`, when it did not finish: a failure in it stops the whole tower first
+/// (`serve::stop_whole_on_failure`), so that is the tower stopping, or a failure in a test.
+pub(super) async fn blocking<T: Send + 'static>(what: &'static str, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(made) => Some(made),
+        Err(e) => {
+            log(format!("{what} did not finish ({})", if e.is_panic() { "it failed" } else { "the tower is stopping" }));
+            None
+        }
+    }
+}
+
 /// The tower's background jobs: each that is running, by name, with the way to stop it.
 #[derive(Default)]
 pub(crate) struct Tasks {

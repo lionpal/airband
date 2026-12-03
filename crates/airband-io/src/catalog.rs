@@ -73,21 +73,57 @@ impl Fetch for Published {
     }
 }
 
+/// The kept copy and its signature, in one file (`airband.kept.catalog/1`), so the two are always written
+/// together: a copy is never kept beside the signature of another.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptPair {
+    /// The catalogue's bytes, as they were signed: its JSON is UTF-8.
+    catalog: String,
+    sig: String,
+}
+impl airband_core::schema::Versioned for KeptPair {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.catalog", oldest: 1, newest: 1 };
+}
+impl crate::kept::Keepable for KeptPair {}
+
+/// Where the pair is kept in `dir`.
+fn pair_at(dir: &Path) -> std::path::PathBuf {
+    dir.join(KEPT).with_extension("pair.json")
+}
+
 /// Use the newest catalogue kept in `dir`, if it is newer than the one built in. Nothing is fetched. Returns
 /// what is worth a line in a log. `speaks` says whether this program has the code for an offer.
 pub fn load_kept(dir: &Path, speaks: &dyn Fn(&Offer) -> bool) -> Vec<Said> {
-    let at = dir.join(KEPT);
-    let (doc, sig) = (crate::files::read_bytes(&at), crate::files::read_text(&at.with_extension("json.sig")));
-    match (doc, sig) {
-        (Ok(Some(doc)), Ok(Some(sig))) => match accept(&doc, &sig) {
-            Ok(taken) => said_of(news(&taken, speaks)),
-            Err(why) => vec![Said::KeptNotUsed(why)],
-        },
-        // none kept yet: nothing to say
-        (Ok(None), Ok(None)) => Vec::new(),
-        (Err(e), _) | (_, Err(e)) => vec![Said::KeptUnreadable(e.to_string())],
-        (Ok(_), Ok(_)) => vec![Said::KeptHalf],
+    let (doc, sig) = match crate::kept::read::<KeptPair>(&pair_at(dir)) {
+        Ok(Some(pair)) => (pair.catalog.into_bytes(), pair.sig),
+        Err(e) => return vec![Said::KeptUnreadable(e)],
+        // kept by a build from before the pair: the copy and its signature in two files beside each other
+        Ok(None) => {
+            let at = dir.join(KEPT);
+            match (crate::files::read_bytes(&at), crate::files::read_text(&at.with_extension("json.sig"))) {
+                (Ok(Some(doc)), Ok(Some(sig))) => (doc, sig),
+                // none kept yet: nothing to say
+                (Ok(None), Ok(None)) => return Vec::new(),
+                (Err(e), _) | (_, Err(e)) => return vec![Said::KeptUnreadable(e.to_string())],
+                (Ok(_), Ok(_)) => return vec![Said::KeptHalf],
+            }
+        }
+    };
+    match accept(&doc, &sig) {
+        Ok(taken) => said_of(news(&taken, speaks)),
+        Err(why) => vec![Said::KeptNotUsed(why)],
     }
+}
+
+/// Keep this copy and its signature in `dir`, written whole and together: one that could not be is said, and the
+/// copy kept before stays as it was. The two files of a build from before the pair are let go once it is kept.
+fn keep(dir: &Path, doc: &[u8], sig: String) -> Vec<Said> {
+    let kept = std::str::from_utf8(doc).map_err(std::io::Error::other).and_then(|catalog| crate::kept::save(&pair_at(dir), &KeptPair { catalog: catalog.to_string(), sig }));
+    if let Err(e) = kept {
+        return vec![Said::NotKept(e.to_string())];
+    }
+    let at = dir.join(KEPT);
+    [at.with_extension("json.sig"), at].iter().filter_map(|old| crate::files::remove(old).err().map(|e| Said::NotKept(format!("{} could not be removed ({e})", old.display())))).collect()
 }
 
 /// Fetch the published catalogue and, if it is airband's and newer, use it and keep it in `dir`. True when
@@ -108,13 +144,7 @@ pub fn refresh_from(from: &dyn Fetch, dir: &Path, speaks: &dyn Fn(&Offer) -> boo
         Ok(taken) => {
             let mut lines = said_of(news(&taken, speaks));
             if taken.newer {
-                // each written whole; a pair that could not both be written is said (the next start then reads
-                // the one built in, as the signature no longer fits)
-                let at = dir.join(KEPT);
-                let kept = crate::files::write_atomic(&at, &doc).and_then(|_| crate::files::write_atomic(&at.with_extension("json.sig"), sig));
-                if let Err(e) = kept {
-                    lines.push(Said::NotKept(e.to_string()));
-                }
+                lines.extend(keep(dir, &doc, sig));
             }
             (taken.newer, lines)
         }
@@ -183,5 +213,23 @@ mod tests {
         assert_eq!(Published.get(&serve("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")), Err(NotFetched::Status(404)));
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         assert_eq!(Published.get(&format!("http://{free}/catalog.json")), Err(NotFetched::Unreachable));
+    }
+
+    #[test]
+    fn a_copy_and_its_signature_are_kept_together_in_one_file_and_two_from_before_are_still_read() {
+        let dir = folder();
+        let not_signed = || vec![Said::KeptNotUsed(airband_core::catalog::NotTaken::NotSigned)];
+        // kept by a build from before the pair: still read
+        std::fs::write(dir.join(KEPT), b"{}").unwrap();
+        std::fs::write(dir.join(KEPT).with_extension("json.sig"), b"not a signature").unwrap();
+        assert_eq!(load_kept(&dir, &|_| true), not_signed());
+        // kept now: one file, read in place of the two, which are let go
+        assert!(keep(&dir, b"{}", "not a signature".into()).is_empty());
+        assert!(pair_at(&dir).exists() && !dir.join(KEPT).exists() && !dir.join(KEPT).with_extension("json.sig").exists());
+        assert_eq!(load_kept(&dir, &|_| true), not_signed());
+        // one that cannot be read is said
+        std::fs::write(pair_at(&dir), b"{ half").unwrap();
+        assert!(matches!(load_kept(&dir, &|_| true).as_slice(), [Said::KeptUnreadable(_)]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

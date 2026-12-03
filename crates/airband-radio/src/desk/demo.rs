@@ -28,9 +28,11 @@ pub(super) struct KeptDemo {
     pub(super) file: crate::kept::File<Trying>,
 }
 
+/// What this file holds, for him when it could not be read.
+pub(crate) const DEMO_WHAT: &str = "Whether the demo is open";
 impl KeptDemo {
     pub(super) fn open(dir: &str) -> KeptDemo {
-        let (now, file) = crate::kept::File::open(dir, "demo.json", "Whether the demo is open", "Whether the demo is open is not kept if the app closes.");
+        let (now, file) = crate::kept::File::open(dir, "demo.json", DEMO_WHAT, "Whether the demo is open is not kept if the app closes.");
         KeptDemo { now, file }
     }
     /// Whether he is trying it now.
@@ -67,6 +69,7 @@ impl Desk {
     pub fn leave_demo(&self) {
         let gone: Vec<Computer> = {
             let mut state = self.shared.state.lock().unwrap();
+            state.changed();
             let (gone, kept) = std::mem::take(&mut state.computers).into_iter().partition(Computer::is_demo);
             state.computers = kept;
             gone
@@ -103,6 +106,7 @@ impl Desk {
                 radio.stop();
                 return;
             }
+            state.changed();
             state.computers.push(computer);
         }
         let shared = self.shared.clone();
@@ -138,7 +142,7 @@ fn forget(state: &mut State, demo: &Computer) -> Vec<crate::kept::Save> {
     if state.asking.as_ref().is_some_and(|a| a.at == id) {
         state.asking = None;
     }
-    state.uploads.retain(|u| {
+    state.uploads_mut().retain(|u| {
         if u.station == id {
             u.dropped.store(true, Ordering::SeqCst);
         }
@@ -150,5 +154,6 @@ fn forget(state: &mut State, demo: &Computer) -> Vec<crate::kept::Save> {
     marks.pictures.remove(id.as_str());
     let read = (marks.upto.len() + marks.pictures.len() < had).then(|| state.read.keep());
     let rooms: HashSet<String> = demo.agents.iter().map(|a| a.room.clone()).collect();
+    state.changed();
     read.into_iter().chain(state.colours.let_go(&rooms)).collect()
 }

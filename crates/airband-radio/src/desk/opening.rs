@@ -56,7 +56,7 @@ pub enum OpeningGone {
 
 impl OpeningGone {
     /// In words for him. `computer` is what the computer it came from is called.
-    fn said(self, computer: &str) -> String {
+    pub(crate) fn said(self, computer: &str) -> String {
         match self {
             OpeningGone::NotPaired => UNPAIRED.into(),
             OpeningGone::NotKept => "That message is no longer in the chat.".into(),
@@ -84,7 +84,7 @@ pub(super) fn brought(state: &State, all: &[ChatMessage]) -> Vec<ChatMessage> {
 
 /// Is the chat still to reach the notification, with the message not in it yet?
 fn behind(state: &State, all: &[ChatMessage], o: &Opening) -> bool {
-    let held = all.iter().any(|m| m.id == o.message && (m.station.is_empty() || m.station == o.station.as_str()));
+    let held = all.iter().any(|m| m.id == o.message && m.station.as_deref().is_none_or(|s| s == o.station.as_str()));
     !held && state.computer(&o.station).is_some_and(|c| c.radio.followed_to() < o.rev)
 }
 
@@ -118,15 +118,15 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         long: false,
         queued: false,
         held_there: false,
-        seen: 0,
+        seen: None,
         options: Vec::new(),
         recommended: None,
         permission: false,
         pictures: Vec::new(),
         links: Vec::new(),
         agent: Some(o.agent.clone()).filter(|a| !a.is_empty()),
-        station: if several { o.station.to_string() } else { String::new() },
-        computer_name: if several { state.computer_name(&o.station) } else { String::new() },
+        station: several.then(|| o.station.to_string()),
+        computer_name: several.then(|| state.computer_name(&o.station)),
         open: false,
         badge: agent.map(|a| a.badge.clone()).unwrap_or_default(),
         read: None,
@@ -144,7 +144,7 @@ pub(super) fn opening_state(state: &State, all: &[ChatMessage], o: &Opening) -> 
     let now = match state.computer(&o.station) {
         None => gone(OpeningGone::NotPaired),
         // the chat has it, however far it has been followed: he does not wait for more than the message
-        Some(_) if all.iter().any(|m| m.id == o.message && (m.station.is_empty() || m.station == o.station.as_str())) => OpeningState::Here,
+        Some(_) if all.iter().any(|m| m.id == o.message && m.station.as_deref().is_none_or(|s| s == o.station.as_str())) => OpeningState::Here,
         Some(c) if c.radio.followed_to() >= o.rev => gone(OpeningGone::NotKept),
         // still behind it: shown in the notification's words meanwhile
         Some(_) if !o.words.trim().is_empty() => OpeningState::Here,

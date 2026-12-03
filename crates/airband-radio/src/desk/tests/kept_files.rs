@@ -44,9 +44,13 @@ fn a_file_of_his_that_could_not_be_read_is_told_once_as_the_app_opens() {
     let _desk = Desk::open(dir.display().to_string(), host.clone());
     let notes = host.0.lock().unwrap().clone();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(notes.len(), 3, "{notes:?}");
-    assert!(notes.iter().all(|n| n.contains("could not be read") && n.contains("old copy is kept")), "{notes:?}");
-    assert!(notes.iter().any(|n| n.starts_with("Team colours")) && notes.iter().any(|n| n.starts_with("What you chose in Settings")), "{notes:?}");
+    // each set aside, and said so once
+    let set_aside = |what| crate::kept::damaged(&airband_io::kept::Loaded::SetAside { why: String::new() }, what).unwrap();
+    let mut told = notes.clone();
+    told.sort();
+    let mut expected = vec![set_aside(crate::desk::view::READ_WHAT), set_aside(crate::desk::colours::COLOURS_WHAT), set_aside(crate::choices::CHOICES_WHAT)];
+    expected.sort();
+    assert_eq!(told, expected);
 }
 
 #[test]
@@ -64,7 +68,9 @@ fn a_file_of_his_a_newer_build_kept_is_told_and_left_exactly_as_it_is() {
     let notes = host.0.lock().unwrap().clone();
     let left: Vec<String> = files.iter().map(|f| std::fs::read_to_string(dir.join(f)).unwrap()).collect();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(notes.iter().filter(|n| n.contains("newer Airband")).count(), files.len(), "{notes:?}");
+    let newer_kept = |what| crate::kept::damaged(&airband_io::kept::Loaded::Newer { version: 9, why: String::new() }, what).unwrap();
+    let whats = [crate::desk::view::READ_WHAT, crate::desk::colours::COLOURS_WHAT, crate::choices::CHOICES_WHAT, crate::desk::intents::INTENTS_WHAT, crate::desk::demo::DEMO_WHAT];
+    assert!(whats.iter().all(|what| notes.contains(&newer_kept(what))), "{notes:?}");
     for (file, left) in files.iter().zip(left) {
         assert_eq!(left, newer(file), "{file}");
     }

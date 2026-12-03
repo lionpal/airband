@@ -3,6 +3,8 @@ apps/apple/Generated/
 apps/apple/*.xcodeproj/
 apps/apple/build/
 .DS_Store
+# what macOS writes beside each file on a disk that keeps no resource forks (AppleDouble)
+._*
 apps/apple/Info.plist
 infra/node_modules/
 infra/cdk.out/

@@ -39,6 +39,20 @@ fn through_links(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 fn write(path: &Path, bytes: &[u8], leave: Leave) -> std::io::Result<()> {
+    write_as(path, bytes, leave, Taking::Replace)
+}
+
+/// How the whole new file takes its name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Taking {
+    /// Over whatever is there.
+    Replace,
+    /// Only while nothing is there: a file that appeared meanwhile is left as it is, and the write fails with
+    /// `AlreadyExists`.
+    OnlyNew,
+}
+
+fn write_as(path: &Path, bytes: &[u8], leave: Leave, taking: Taking) -> std::io::Result<()> {
     let path = &through_links(path)?;
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).ok_or_else(|| std::io::Error::other("not a file's name"))?;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -46,7 +60,13 @@ fn write(path: &Path, bytes: &[u8], leave: Leave) -> std::io::Result<()> {
     }
     // beside it, so taking its name is one step on the same disk; hidden, and never the same name twice
     let part = path.with_file_name(format!(".{name}.part-{}", airband_core::encode::random_hex(4)));
-    let was = std::fs::metadata(path).ok().map(|m| m.permissions());
+    // who could read the one it replaces; one whose record cannot be read is not written over, as it may be
+    // private and the new one would not be
+    let was = match std::fs::metadata(path) {
+        Ok(m) => Some(m.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     // Only its owner can read it while it is being written, whenever it may hold what must stay private: it
@@ -63,11 +83,34 @@ fn write(path: &Path, bytes: &[u8], leave: Leave) -> std::io::Result<()> {
         }
         f.sync_all()
     });
-    let written = written.and_then(|_| std::fs::rename(&part, path));
+    let written = written.and_then(|_| match taking {
+        Taking::Replace => std::fs::rename(&part, path),
+        // a second name for the whole file, which the system refuses when the name is taken; then the first goes
+        Taking::OnlyNew => std::fs::hard_link(&part, path).map(|_| {
+            std::fs::remove_file(&part).ok();
+        }),
+    });
     if written.is_err() {
         std::fs::remove_file(&part).ok();
     }
-    written
+    // the new name itself is on the disk only once the folder holding it is
+    written.and_then(|_| sync_folder(path))
+}
+
+/// Put what the folder holding `path` says (which file has which name) on the disk. Unix only: Windows puts a
+/// file's new name on the disk with the rename itself, and a folder cannot be opened to ask it.
+fn sync_folder(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+            // a file system that keeps no such record (some network and FUSE ones) has nothing to put there
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported) => {}
+            other => other?,
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 /// The path of a file beside `path`, named as it is with `tail` after its name: `model.bin` and `.part` make
@@ -88,6 +131,12 @@ pub fn write_atomic(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()>
 /// permissions it had, and a new one can be read only by its owner.
 pub fn write_keeping(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     write(path, bytes.as_ref(), Leave::AsItWasOrPrivate)
+}
+
+/// The same as [`write_keeping`], only when nothing is at `path`: a file there already, or one that appears while
+/// this is written, is left as it is and the write fails with `AlreadyExists`. A new one only its owner can read.
+pub fn write_new_keeping(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    write_as(path, bytes.as_ref(), Leave::AsItWasOrPrivate, Taking::OnlyNew)
 }
 
 /// The same, for a file only its owner may read (it holds a token or a key). It is made that way from the
@@ -318,6 +367,17 @@ pub fn lock(path: &Path) -> std::io::Result<Lock> {
     // the system's own lock on the open file (flock on Unix, LockFileEx on Windows): every process asks the same one
     file.lock()?;
     Ok(Lock { file })
+}
+
+/// Wait for the system's lock on the file at `path` itself and hold it, without making it: for a file another
+/// program keeps, which is never written through this handle. Nothing when it is not there.
+pub fn hold(path: &Path) -> std::io::Result<Option<Lock>> {
+    let file = match std::fs::File::open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    file.lock()?;
+    Ok(Some(Lock { file }))
 }
 
 /// Whether another process holds a lock on the file at `path` right now (the system's own lock, as [`lock`]

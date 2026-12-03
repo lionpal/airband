@@ -92,6 +92,12 @@ fn terms(tool: &str) -> Option<Terms> {
 }
 
 impl Slash {
+    /// Keep the lists of these agents alone: an agent no computer has any more is let go.
+    fn only(&mut self, agents: &std::collections::HashSet<String>) {
+        self.got.retain(|id, _| agents.contains(id));
+        self.asks.retain(|id, _| agents.contains(id));
+        self.asked_at.retain(|id, _| agents.contains(id));
+    }
     /// The box now holds `text`, for `agent`. `lists` are the agents whose lists matter, each with the roster's
     /// count of its tool's lists: the one agent, or every agent in view when there is no one agent. Answers with
     /// the agents whose list is to be asked for, and the number of each ask: never on a timer. For one agent its
@@ -193,7 +199,10 @@ fn box_now(shared: &Arc<Shared>, text: String, agent: Option<String>) {
 /// listed them anew since it was.
 pub(super) fn roster_came(shared: &Arc<Shared>) {
     let (text, agent) = {
-        let state = shared.state.lock().unwrap();
+        let mut state = shared.state.lock().unwrap();
+        // what was kept for an agent no computer has any more goes
+        let there: std::collections::HashSet<String> = state.everyone().into_iter().map(|a| a.id.clone()).collect();
+        state.slash.only(&there);
         (state.slash.text.clone(), state.slash.agent.clone())
     };
     box_now(shared, text, agent);

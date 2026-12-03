@@ -57,7 +57,7 @@ pub(super) async fn look(app: Arc<App>, agent_id: String) {
         (s, said, teams, folders)
     };
     let agent = session.agent.clone();
-    let touched = tokio::task::spawn_blocking(move || crate::adapters::touched(&agent)).await.unwrap_or_default();
+    let Some(touched) = super::tasks::blocking("reading the folders an agent worked in", move || crate::adapters::touched(&agent)).await else { return };
     // with nothing to go on but its words, it stays where it is
     if touched.is_empty() {
         return;

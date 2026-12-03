@@ -75,7 +75,7 @@ pub(super) struct Inner {
     /// Requests for permission that are waiting for his answer, or have just had it, by id.
     pub(super) permits: HashMap<String, Permit>,
     /// Ids of the lines a notification has been decided for, so each is decided once.
-    pub(super) pushed: HashSet<String>,
+    pub(super) pushed: super::push::Decided,
     /// Lines that stopped being news, for the notification each phone was woken with to be taken down
     /// (`push::withdraw_ended`).
     pub(super) ended: Vec<super::push::Ending>,

@@ -539,3 +539,17 @@ fn long_words_he_is_asked_who_for_are_cut_to_fit_and_still_sent() {
     assert!(who_for.cut && words.starts_with(who_for.words.trim_end_matches('…')), "the opening of his words, marked cut");
     assert_eq!((notice.text, who_for.candidates.len()), (note.text, 2), "the question and every candidate whole");
 }
+
+#[test]
+fn a_full_set_of_decided_lines_lets_go_of_the_oldest_alone() {
+    let mut decided = Decided::default();
+    for n in 0..=DECIDED_KEPT {
+        assert!(decided.insert(&format!("l{n}")));
+    }
+    // the oldest is let go; every recent one is still decided, and is not decided again
+    assert!(!decided.contains("l0"));
+    assert!(decided.contains("l1") && decided.contains(&format!("l{DECIDED_KEPT}")));
+    assert!(!decided.insert(&format!("l{DECIDED_KEPT}")));
+    decided.remove("l1");
+    assert!(decided.insert("l1"));
+}

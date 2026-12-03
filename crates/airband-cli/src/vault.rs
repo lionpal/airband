@@ -219,16 +219,11 @@ mod file {
                 format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
             }
             #[cfg(not(target_os = "macos"))]
-            if cfg!(windows) {
-                // the value alone, as PowerShell's Get-ItemPropertyValue gives it, not read out of a table
-                airband_io::child::command("powershell")
-                    .args(["-NoProfile", "-NonInteractive", "-Command", r"Get-ItemPropertyValue -Path 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid"])
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                    .unwrap_or_default()
-            } else {
+            {
+                // the machine's GUID, read from the registry by the system call for it: no program is run for it
+                #[cfg(windows)]
+                return crate::win::machine_guid().unwrap_or_default();
+                #[cfg(not(windows))]
                 ["/etc/machine-id", "/var/lib/dbus/machine-id"].iter().find_map(|p| airband_io::files::read_text(std::path::Path::new(p)).ok().flatten()).unwrap_or_default().trim().to_string()
             }
         })
@@ -448,16 +443,21 @@ fn sealed_and_checked(kept: &Map<String, Value>, read: impl FnOnce() -> Result<M
 }
 
 /// Keys sealed in the file by a run that could not use the keychain are moved into it by one that can: the
-/// tower, at its start. Says so when it moved them.
-pub(crate) fn settle() -> bool {
+/// tower, at its start. True when it moved them, false when there was nothing to move, and why when it could
+/// not: the keys then stay in the file, which is still read.
+pub(crate) fn settle() -> Result<bool, String> {
     #[cfg(target_os = "macos")]
-    if keychain() && file::has()
-        && let Ok(kept) = file::get()
-            && mac::put(&kept).is_ok() && mac::get().is_ok_and(|back| back == kept) {
-                // moved only when the file is gone too: one left would be read again in place of the keychain
-                return file::forget().is_ok();
-            }
-    false
+    if keychain() && file::has() {
+        let kept = file::get()?;
+        mac::put(&kept)?;
+        if !mac::get().is_ok_and(|back| back == kept) {
+            return Err("the keychain did not give back what was put in it".into());
+        }
+        // moved only when the file is gone too: one left would be read again in place of the keychain
+        file::forget()?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

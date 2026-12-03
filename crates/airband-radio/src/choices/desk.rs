@@ -27,7 +27,7 @@ impl<'a> SendingReads<'a> {
     /// These computers, once nothing else is sending to any of them. Blocks while something is.
     fn wait_for(shared: &'a Shared, stations: Vec<StationId>) -> SendingReads<'a> {
         let busy = |s: &State| s.telling.iter().any(|(k, c)| *k == IntentKind::Reads && stations.contains(c));
-        let mut state = shared.moved.wait_while(shared.state.lock().unwrap(), |s| busy(s)).unwrap();
+        let mut state = shared.state.wait_while(&shared.moved, shared.state.lock().unwrap(), |s| busy(s));
         state.telling.extend(stations.iter().map(|c| (IntentKind::Reads, c.clone())));
         SendingReads { shared, stations }
     }
@@ -458,8 +458,11 @@ impl Desk {
             });
             // every computer it reached said no: nothing changed anywhere, and he is told why
             if !per.is_empty() && per.values().all(|r| r.why_not().is_some()) {
-                let state = self.shared.state.lock().unwrap();
-                let why: Vec<String> = per.iter().map(|(c, r)| if per.len() == 1 { r.why_not().unwrap_or_default() } else { format!("{}: {}", state.computer_name(c), r.why_not().unwrap_or_default()) }).collect();
+                let why: Vec<String> = {
+                    let state = self.shared.state.lock().unwrap();
+                    per.iter().map(|(c, r)| if per.len() == 1 { r.why_not().unwrap_or_default() } else { format!("{}: {}", state.computer_name(c), r.why_not().unwrap_or_default()) }).collect()
+                };
+                // the host is told once the state is let go
                 return done(Err(told(why.join(" ")).into()));
             }
             // what is offered and in use is the main computer's: the one he chose, or the only one

@@ -19,13 +19,15 @@ pub(super) async fn activity_loop(app: Arc<App>) {
         if everyone.is_empty() {
             continue;
         }
-        let (found, typed) = tokio::task::spawn_blocking(move || {
+        let Some((found, typed)) = super::tasks::blocking("looking at what each agent is doing", move || {
             // what he has typed to each at its own keyboard since the last look: he sees it in the chat as he goes
             let typed: Vec<_> = everyone.into_iter().map(|(a, upto)| (intake::typed_since(&a, upto), a.id, upto)).filter(|((told, _, now), _, was)| !told.is_empty() || now != was).collect();
             (looked_at.into_iter().map(|a| (crate::adapters::glance(&a), a.id)).collect::<Vec<_>>(), typed)
         })
         .await
-        .unwrap_or_default();
+        else {
+            continue;
+        };
         let mut inner = app.change();
         for ((told, pictures, upto), id, _) in typed {
             inner.told(&id, told, pictures, upto);
@@ -138,7 +140,7 @@ pub(super) async fn progress_loop(app: Arc<App>) {
         for (agent, since) in due {
             looked.insert(agent.id.clone(), now_ms());
             let looked_at = agent.clone();
-            let steps = tokio::task::spawn_blocking(move || crate::adapters::steps(&looked_at, since)).await.unwrap_or_default();
+            let Some(steps) = super::tasks::blocking("reading an agent's steps for a note on the way", move || crate::adapters::steps(&looked_at, since)).await else { continue };
             if steps.len() < FEWEST {
                 continue;
             }

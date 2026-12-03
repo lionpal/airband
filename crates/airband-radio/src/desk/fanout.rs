@@ -55,7 +55,7 @@ pub(crate) fn fan_out<T: Send>(targets: Vec<(StationId, Arc<Radio>)>, op: impl F
             .map(|(id, asking)| {
                 // a fault while asking is not an answer: it is asked again when it is reached, and the log says so
                 let reach = asking.join().unwrap_or_else(|_| {
-                    eprintln!("airband: asking one computer stopped with a fault");
+                    crate::log::line("asking one computer stopped with a fault");
                     Reach::Unreachable
                 });
                 (id, reach)

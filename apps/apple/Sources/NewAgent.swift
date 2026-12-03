@@ -4,6 +4,8 @@ import SwiftUI
 /// have lately had sessions in are offered first; any other folder on the computer is reached by walking to
 /// it. The agent is started there with nothing to do yet.
 struct NewAgentSheet: View {
+    /// How many recent folders are offered.
+    private static let recentShown = 8
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
     @State private var computer = ""
@@ -53,7 +55,7 @@ struct NewAgentSheet: View {
                     label("Recent folders")
                     VStack(spacing: 8) {
                         if loading && recent.isEmpty { ProgressView().tint(Palette.quiet).frame(maxWidth: .infinity, minHeight: 52) }
-                        ForEach(recent.prefix(8), id: \.folder) { r in
+                        ForEach(recent.prefix(Self.recentShown), id: \.folder) { r in
                             row(r.name.isEmpty ? r.shown : r.name, r.shown, meta(r), chosen: place?.folder == r.folder && place?.make == false) {
                                 place = Place(folder: r.folder, shown: r.shown, team: r.team)
                                 name = r.name

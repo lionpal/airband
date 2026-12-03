@@ -170,8 +170,16 @@ async fn auth(State(app): State<Arc<App>>, req: Request, next: Next) -> Response
 /// Every request from a radio says where the radio stands: on a call or not, showing the chat or not. It is
 /// written down before the request is run, so every rule about whether he is there reads what the radio said.
 async fn presence_said(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    // a presence this build cannot read (a radio of another version) leaves what the radio said last; said in the
+    // log once, as such a radio says it on every request
+    static UNREAD_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let said = req.headers().get(PRESENCE_HEADER).map(|v| v.to_str().ok().and_then(|v| serde_json::from_str::<airband_core::radio::Presence>(v).ok()));
+    if let Some(None) = said
+        && !UNREAD_SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            log("a radio said where it stands in a way this tower cannot read, so what it said before stands");
+        }
     if req.uri().path().starts_with(airband_core::radio::PATH)
-        && let Some(said) = req.headers().get(PRESENCE_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| serde_json::from_str::<airband_core::radio::Presence>(v).ok())
+        && let Some(Some(said)) = said
         && let Some(RadioId(radio)) = req.extensions().get::<RadioId>() {
             app.reached.by(radio);
             app.change().radio_says(radio, said);
@@ -472,9 +480,9 @@ pub(super) mod tests {
     async fn a_radio_is_known_by_its_pairing_name_exactly_and_never_by_a_made_up_one() {
         let app = app("radio-id");
         // from a pairing whose name is not plain letters: kept under that name, as push and settled answers find it
-        let res = router(app.clone()).oneshot(presence(Some(RadioId("Charles's phone ☎".into())), None)).await.unwrap();
+        let res = router(app.clone()).oneshot(presence(Some(RadioId("Sam's phone ☎".into())), None)).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        assert!(app.read().calls.contains_key("Charles's phone ☎"));
+        assert!(app.read().calls.contains_key("Sam's phone ☎"));
         // a header cannot stand in for a pairing the link already named
         let res = router(app.clone()).oneshot(presence(Some(RadioId("kitchen".into())), Some("someone else"))).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);

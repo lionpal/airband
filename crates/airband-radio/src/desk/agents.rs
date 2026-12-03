@@ -4,27 +4,27 @@ use super::*;
 #[uniffi::export]
 impl Desk {
     /// The folders inside one of his on a computer, for choosing where a new team works. `computer` is its
-    /// [`DeskComputer::id`], or empty when he has only one; `under` is a folder's whole path, or empty for his
+    /// [`DeskComputer::id`], or nothing when he has only one; `under` is a folder's whole path, or empty for his
     /// home folder. Blocks: call it off the main thread.
-    pub fn folders(&self, computer: String, under: String) -> Result<DeskFolders, RadioError> {
-        let f = self.station_radio(&StationId::new(computer.as_str()))?.folders(under)?;
+    pub fn folders(&self, computer: Option<String>, under: String) -> Result<DeskFolders, RadioError> {
+        let f = self.station_radio(computer.map(StationId::new).as_ref())?.folders(under)?;
         Ok(DeskFolders { path: f.path, shown: f.shown, up: f.up, folders: f.folders.into_iter().map(|f| DeskFolder { name: f.name, path: f.path }).collect(), team: f.team, has_team: f.has_team })
     }
     /// The folders the coding tools on a computer have had sessions in, newest first, then the teams there
-    /// that no tool has a record of. `computer` is its [`DeskComputer::id`], or empty when he has only one. Blocks: call it
+    /// that no tool has a record of. `computer` is its [`DeskComputer::id`], or nothing when he has only one. Blocks: call it
     /// off the main thread.
-    pub fn recent_folders(&self, computer: String) -> Result<Vec<DeskRecent>, RadioError> {
+    pub fn recent_folders(&self, computer: Option<String>) -> Result<Vec<DeskRecent>, RadioError> {
         // each tool by its name; one this phone's catalogue does not have is left out, never shown by its id
-        Ok(self.station_radio(&StationId::new(computer.as_str()))?.recent()?.folders.into_iter().map(|r| DeskRecent { tools: r.tools.iter().filter_map(|t| crate::services::tool_name(t)).collect(), folder: r.folder, shown: r.shown, name: r.name, team: r.team.is_some(), at: r.at }).collect())
+        Ok(self.station_radio(computer.map(StationId::new).as_ref())?.recent()?.folders.into_iter().map(|r| DeskRecent { tools: r.tools.iter().filter_map(|t| crate::services::tool_name(t)).collect(), folder: r.folder, shown: r.shown, name: r.name, team: r.team.is_some(), at: r.at }).collect())
     }
     /// Make a new team on a computer, or start another agent in one that is there: its name as he wrote it,
     /// and the folder its agents work in (with `make`, the folder a new one called by that name is made in).
     /// Its first agent is started there with nothing to do yet. Blocks: call it off the main thread.
     /// `tool` is the coding tool its first agent is, by id; nothing is the computer's usual one.
-    /// `computer` is its [`DeskComputer::id`], or empty when he has only one. Answers with the team's room on
+    /// `computer` is its [`DeskComputer::id`], or nothing when he has only one. Answers with the team's room on
     /// his screen ([`DeskRoom::id`]).
-    pub fn new_team(&self, computer: String, name: String, folder: String, make: bool, tool: Option<String>) -> Result<String, RadioError> {
-        let (radio, station) = self.station_of(&StationId::new(computer.as_str()))?;
+    pub fn new_team(&self, computer: Option<String>, name: String, folder: String, make: bool, tool: Option<String>) -> Result<String, RadioError> {
+        let (radio, station) = self.station_of(computer.map(StationId::new).as_ref())?;
         let room = room_id(&station, &radio.new_project(name, folder, make, tool.filter(|t| !t.is_empty()))?);
         // he is shown the team at once, and it stays open, empty, until its first agent shows up
         {
@@ -76,7 +76,7 @@ impl Desk {
     /// Move one computer's sessions to another of its accounts. `station`, `harness` and `id` are as
     /// [`Desk::accounts`] gave them. Blocks: call it off the main thread.
     pub fn use_account(&self, station: String, harness: String, id: String) -> Result<StationAccounts, RadioError> {
-        let radio = self.station_radio(&StationId::new(station.as_str()))?;
+        let radio = self.station_radio(Some(&StationId::new(station.as_str())))?;
         let computer = self.shared.state.lock().unwrap().named_radios().into_iter().map(|(c, _)| c).find(|c| c.id == station).ok_or_else(|| crate::choices::told(UNPAIRED))?;
         radio.use_account(&computer, harness, id)
     }
@@ -102,7 +102,7 @@ impl Desk {
         {
             // shown as the tower now has it, without waiting for the next look at the feed
             let mut state = self.shared.state.lock().unwrap();
-            for s in state.computers.iter_mut().filter(|s| s.agents.iter().any(|a| a.id == agent)) {
+            for s in state.computers_mut().filter(|s| s.agents.iter().any(|a| a.id == agent)) {
                 for a in s.agents.iter_mut().filter(|a| a.id == agent) {
                     a.call(now.callsign.clone());
                     a.team = now.team.to_string();
@@ -123,7 +123,7 @@ impl Desk {
         {
             // shown as the tower now has it, without waiting for the next look at the feed
             let mut state = self.shared.state.lock().unwrap();
-            for a in state.computers.iter_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.room == room) {
+            for a in state.computers_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.room == room) {
                 a.call(airband_core::routing::Callsign { project: now.clone(), ..a.parts() });
             }
             state.name_everyone();

@@ -110,6 +110,11 @@ enum Tries {
     Untried(Vec<String>),
 }
 
+/// What the trail calls a request to this endpoint: its method and its path, with nothing filled in.
+pub(crate) fn what_of<E: Endpoint>() -> String {
+    format!("{} {}", E::METHOD, E::PATH)
+}
+
 /// One request as it is sealed for the tower, whichever way it goes: each try is sealed afresh, under an id of
 /// its own, saying where this radio stood when it was made.
 #[derive(Clone)]
@@ -386,7 +391,11 @@ impl Link {
 
     /// The trail, oldest first, a line for each step.
     pub(crate) fn trail(&self) -> Vec<String> {
-        self.trail.lines.lock().unwrap().lines.iter().map(Line::told).collect()
+        self.lines().iter().map(Line::told).collect()
+    }
+    /// The trail as it is kept, oldest first.
+    pub(crate) fn lines(&self) -> Vec<Line> {
+        self.trail.lines.lock().unwrap().lines.iter().cloned().collect()
     }
 
     /// How the tower can be reached each way, from the last try each way since the app opened: through the relay
@@ -581,13 +590,13 @@ impl Link {
             let began = std::time::Instant::now();
             let json = |v: serde_json::Result<Value>| v.expect("a request type writes as JSON");
             let got = transport.exchange(Asked { method: E::METHOD, endpoint: E::PATH, id, query: json(serde_json::to_value(query)), body: json(serde_json::to_value(body)), speaks });
-            self.note(steps, ordered, began, &format!("{} {}", E::METHOD, E::PATH), Way::Paired, got.as_ref().map(|(status, _)| *status).map_err(Clone::clone));
+            self.note(steps, ordered, began, &what_of::<E>(), Way::Paired, got.as_ref().map(|(status, _)| *status).map_err(Clone::clone));
             return self.answer(got?, steps);
         }
         let path = wire::address::<E>(id, query);
         let body = (E::METHOD == Method::Post).then(|| serde_json::to_value(body).expect("a request type writes as JSON"));
         // the trail names the endpoint, never the ids in its path: a message's or a picture's id is his
-        let got = self.sealed(speaks, E::METHOD, &path, &format!("{} {}", E::METHOD, E::PATH), body, ordered, steps)?;
+        let got = self.sealed(speaks, E::METHOD, &path, &what_of::<E>(), body, ordered, steps)?;
         self.answer(got, steps)
     }
 
@@ -607,7 +616,7 @@ impl Link {
             Ok(Said::Trouble(200)) => (Err(LinkError::Unreadable(Way::Paired)), Err(LinkError::Unreadable(Way::Paired))),
             Ok(Said::Trouble(status)) => (Ok(status), Err(LinkError::Trouble(status))),
         };
-        self.note(steps, ordered, began, &format!("{} {}", E::METHOD, E::PATH), Way::Paired, noted);
+        self.note(steps, ordered, began, &what_of::<E>(), Way::Paired, noted);
         got
     }
 
@@ -826,14 +835,13 @@ mod tests {
         let (got, steps) = link.utterance_once(&said("0123456789ab", "ship it"));
         assert_eq!(got.err(), Some(LinkError::Unreachable(Way::Relay)));
         assert_eq!(steps.iter().map(|s| s.way).collect::<Vec<_>>(), [Way::Near, Way::Relay]);
-        assert!(steps.iter().all(|s| s.outcome.is_err() && s.what == "POST /v1/radio/utterance"));
+        assert!(steps.iter().all(|s| s.outcome.is_err() && s.what == what_of::<at::Utterance>()));
         // the link's own trail has them too, a line each, with nothing of what he said
         // (a port nobody listens on refuses at once on some systems and is silent on others: either is his
         // computer not answering)
-        let trail = link.trail();
-        assert_eq!(trail.len(), 2);
-        assert!(trail[0].contains("by own network: your computer did not answer") && trail[1].contains("by relay: there was no connection to the relay"), "{trail:?}");
-        assert!(!trail.iter().any(|l| l.contains("ship it")));
+        let ways: Vec<(Way, Option<LinkError>)> = link.lines().into_iter().filter_map(|l| if let Line::Step(s) = l { Some((s.way, s.outcome.err())) } else { None }).collect();
+        assert_eq!(ways, [(Way::Near, Some(LinkError::Unreachable(Way::Near))), (Way::Relay, Some(LinkError::Unreachable(Way::Relay)))]);
+        assert!(!link.trail().iter().any(|l| l.contains("ship it")));
         // the address that did not answer is left alone for a while: the next try goes by the relay only
         let (_, again) = link.utterance_once(&said("0123456789ab", "ship it"));
         assert_eq!(again.iter().map(|s| s.way).collect::<Vec<_>>(), [Way::Relay]);
@@ -854,10 +862,13 @@ mod tests {
         link.remark("one".into());
         link.remark("two".into());
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let trail = link.trail();
+        let lines = link.lines();
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(trail[0].contains("could not be read"), "{trail:?}");
-        assert_eq!(trail.iter().filter(|l| l.contains("lost when the app closes")).count(), 1, "{trail:?}");
+        let remarks: Vec<String> = lines.into_iter().filter_map(|l| if let Line::Remark { what, .. } = l { Some(what) } else { None }).collect();
+        // what it was told when it opened, and the first save that failed, beside the two lines
+        let opened = crate::kept::damaged(&airband_io::kept::Loaded::LeftInPlace { why: String::new() }, TRAIL_WHAT);
+        let lost = format!("{} {TRAIL_LOST}", crate::kept::Unkept::InTheWay.said());
+        assert_eq!(remarks, [opened.unwrap(), "one".into(), lost, "two".into()], "{remarks:?}");
     }
 
     #[test]
@@ -893,7 +904,9 @@ mod tests {
         // each way's failure, in whichever order they came; what follows a `?` is not kept
         let trail = link.trail();
         assert_eq!(trail.len(), 2, "{trail:?}");
-        assert!(trail.iter().any(|l| l.contains("GET /v1/radio/feed by own network")) && trail.iter().any(|l| l.contains("GET /v1/radio/feed by relay")), "{trail:?}");
+        let mut ways: Vec<Way> = link.lines().into_iter().filter_map(|l| if let Line::Step(s) = l { (s.what == what_of::<at::Feed>()).then_some(s.way) } else { None }).collect();
+        ways.sort_by_key(|w| *w as u8);
+        assert_eq!(ways, [Way::Relay, Way::Near], "{trail:?}");
     }
 
     /// The requests a stand-in tower was handed, each one's path and body.

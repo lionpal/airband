@@ -69,8 +69,8 @@ pub struct DeskMember {
     pub effort: String,
     /// What tells it from the others of its team, for a place that already shows the team: "two", "removals".
     pub number: String,
-    /// The computer it is on, by its [`DeskComputer::id`], when he is paired with more than one; empty otherwise.
-    pub station: String,
+    /// The computer it is on, by its [`DeskComputer::id`], when he is paired with more than one; nothing otherwise.
+    pub station: Option<String>,
     /// The tower runs it itself, so his words reach it as his own. One that is not was started outside it
     /// and is only left messages from outside; the tower can take it over.
     pub held: bool,
@@ -634,10 +634,13 @@ pub struct DeskTake {
     pub busy: bool,
 }
 
-/// Whether how the tries at sending it go is worth showing him: only once they have gone on for ten seconds and
-/// said something, while it has not been turned away.
+/// How long the tries at sending something go on before how they go is shown to him, in milliseconds.
+const TRYING_SHOWN_AFTER_MS: u64 = 10_000;
+
+/// Whether how the tries at sending it go is worth showing him: only once they have gone on for
+/// [`TRYING_SHOWN_AFTER_MS`] and said something, while it has not been turned away.
 pub(crate) fn still_trying(o: &crate::Outgoing) -> bool {
-    o.undelivered.is_none() && !o.trail.is_empty() && o.last_tried >= o.at + 10_000
+    o.undelivered.is_none() && !o.trail.is_empty() && o.last_tried >= o.at + TRYING_SHOWN_AFTER_MS
 }
 
 impl From<&crate::Outgoing> for DeskOutgoing {

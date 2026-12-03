@@ -83,7 +83,7 @@ const PORT = RELAY.port;
 const US = INFRA.us;
 if (US && US.region !== undefined && US.region !== RELAY.region) throw new Error(`AIRBAND_INFRA puts the relay in ${US.region}, and infra/deployment.json in ${RELAY.region}.`);
 // The Secrets Manager secret the relay in the United States reads its App Store Connect key from, for the TestFlight
-// invites Charles sends from the admin page: {"keyId","issuerId","key"} (scripts/testflight-invite-key.sh puts it
+// invites sent from the admin page: {"keyId","issuerId","key"} (scripts/testflight-invite-key.sh puts it
 // there). The app and its external group the invites are to are named beside it in deployment.json.
 const TESTFLIGHT_SECRET = RELAY.secrets.testflight;
 // The one address allowed into the admin page (relay.airband.dev/admin) and its password, hashed:

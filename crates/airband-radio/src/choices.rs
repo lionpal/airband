@@ -220,6 +220,9 @@ impl WorkBegun {
     }
 }
 
+/// What this file holds, for him when it could not be read.
+pub(crate) const CHOICES_WHAT: &str = "What you chose in Settings";
+
 /// The key kept on this phone for a provider, when there is one.
 pub(crate) fn kept_key(host: &dyn DeskHost, provider: &str) -> Option<String> {
     host.secret(provider.to_string()).filter(|k| !k.is_empty())
@@ -234,7 +237,7 @@ impl Chooser {
     /// and cannot be read now (damaged, or kept by a newer build) is not known: nothing is taken as chosen in its
     /// place, and he is told ([`Chooser::opened`]), so a new install's choices never stand in for his own.
     pub(crate) fn open(dir: &str, device: HostDevice) -> Chooser {
-        let (kept, keeper, loaded, opened) = crate::kept::opened::<Saved>(crate::kept::file(dir, "choices.json"), "What you chose in Settings");
+        let (kept, keeper, loaded, opened) = crate::kept::opened::<Saved>(crate::kept::file(dir, "choices.json"), CHOICES_WHAT);
         let saved = Mutex::new(match loaded {
             airband_io::kept::Loaded::Fresh => Saved::fresh(&device),
             _ => kept,
@@ -544,7 +547,7 @@ impl Chooser {
             // only what this set going: his own download for the job, started meanwhile, goes on
             self.rest_from_preparing(job, &m.kind);
             if let Err(why) = went {
-                eprintln!("airband: {} could not be got ready: {why}", m.kind);
+                crate::log::line(format_args!("{} could not be got ready: {why}", m.kind));
             }
         }
         self.apply(host, senses);

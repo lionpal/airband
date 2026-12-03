@@ -34,7 +34,15 @@ impl Route<'_> {
     ];
     /// The route's pattern for the relay's router.
     pub fn pattern(self) -> &'static str {
-        Route::PATTERNS.iter().find(|(_, r)| std::mem::discriminant(r) == std::mem::discriminant(&self)).map(|(p, _)| *p).unwrap_or_default()
+        let at = match self {
+            Route::Channel => 0,
+            Route::Pull => 1,
+            Route::Reply(_) => 2,
+            Route::Call => 3,
+            Route::Queue => 4,
+            Route::Push => 5,
+        };
+        Route::PATTERNS[at].0
     }
     /// Its path for this channel: its pattern ([`Route::PATTERNS`]) filled in, so each path is written once.
     pub fn on(self, channel: &str) -> String {

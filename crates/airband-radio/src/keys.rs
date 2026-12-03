@@ -6,6 +6,9 @@ use airband_core::providers::{Check, KeyCheck, Method, Provider};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+/// How long a service is given to answer a key's test.
+const TEST_WAIT: Duration = Duration::from_secs(20);
+
 /// How a key is tested: [`check`], or a stand-in for it where no service may be called.
 pub(crate) type Test = fn(&Check, &str, &BTreeMap<String, String>) -> KeyCheck;
 
@@ -32,7 +35,7 @@ pub(crate) fn check(check: &Check, key: &str, settings: &BTreeMap<String, String
         Method::Get => crate::net::Verb::Get,
     };
     let ask = crate::net::Ask::to(verb, url).header(check.auth.header.as_str(), check.auth.value(key)).headers(check.headers.iter());
-    let answered = crate::net::Client::new(Duration::from_secs(20)).send(ask);
+    let answered = crate::net::Client::new(TEST_WAIT).send(ask);
     match answered {
         Ok(res) => check.read(res.status().as_u16()),
         Err(_) => KeyCheck::Unreachable,

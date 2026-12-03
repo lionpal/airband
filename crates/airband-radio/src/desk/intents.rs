@@ -134,6 +134,17 @@ impl Intents {
     pub(crate) fn want_for_phone(&mut self, on: bool) -> bool {
         Self::want(&mut self.for_phone, on)
     }
+    /// Let go of how computers not in `paired` stood with each: they are no longer his. True when any was.
+    pub(crate) fn paired_only(&mut self, paired: &std::collections::HashSet<StationId>) -> bool {
+        fn slot<T>(intent: &mut Option<Intent<T>>, paired: &std::collections::HashSet<StationId>) -> bool {
+            let Some(intent) = intent else { return false };
+            let had = intent.per.len();
+            intent.per.retain(|c, _| paired.contains(c));
+            intent.per.len() < had
+        }
+        // each slot is let go of, whichever had any
+        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.for_phone, paired)].contains(&true)
+    }
 }
 
 impl crate::kept::Rejoin for Intents {
@@ -165,9 +176,11 @@ pub(crate) struct KeptIntents {
     pub(crate) file: crate::kept::File<Intents>,
 }
 
+/// What this file holds, for him when it could not be read.
+pub(crate) const INTENTS_WHAT: &str = "What your computers were told";
 impl KeptIntents {
     pub(crate) fn open(dir: &str) -> KeptIntents {
-        let (now, file) = crate::kept::File::open(dir, "intents.json", "What your computers were told", "Your computers may be told again what they already know.");
+        let (now, file) = crate::kept::File::open(dir, "intents.json", INTENTS_WHAT, "Your computers may be told again what they already know.");
         KeptIntents { now, file }
     }
     /// Change them, with the save to write once the desk's lock is let go.

@@ -20,7 +20,7 @@ final class TileTests: XCTestCase {
          line("r3", "shop four", "S4", 0, "Merged the cart fix. Tests pass.")]
     }
     private var working: [TileWork] {
-        [TileWork(agent: "mito two", callsign: "mito two", badge: "M2", colour: 4, doing: "Lightening the molecule models"),
+        [TileWork(agent: "dock two", callsign: "dock two", badge: "D2", colour: 4, doing: "Lightening the product photos"),
          TileWork(agent: "shop one", callsign: "shop one", badge: "S1", colour: 0, doing: "Running the test suite"),
          TileWork(agent: "site two", callsign: "site two", badge: "S2", colour: 1, doing: nil)]
     }
@@ -59,7 +59,7 @@ final class TileTests: XCTestCase {
         XCTAssertFalse(shared.keepTile(facts: states[0].1))
         XCTAssertTrue(shared.keepTile(facts: states[2].1))
         guard case .working(let agents) = try kept(shared).small else { return XCTFail() }
-        XCTAssertEqual(agents.map(\.doing), ["Lightening the molecule models", "Running the test suite", nil])
+        XCTAssertEqual(agents.map(\.doing), ["Lightening the product photos", "Running the test suite", nil])
         XCTAssertEqual(TileFace(view: try kept(shared), family: .systemSmall).opens, OpenWith.talk)
         XCTAssertTrue(shared.keepTile(facts: states[3].1))
         XCTAssertEqual(try kept(shared).small, .quiet)

@@ -48,7 +48,7 @@ impl ChatAgent {
 }
 
 pub(crate) fn chat(m: airband_core::radio::Message) -> ChatMessage {
-    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen.unwrap_or(0), options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: String::new(), computer_name: String::new(), open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false }
+    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false }
 }
 
 pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
@@ -108,8 +108,8 @@ pub struct ChatMessage {
     pub queued: bool,
     /// His own words, held at his computer by the agent's tool until he lets them in there.
     pub held_there: bool,
-    /// For his own words: when the agent took them in, in milliseconds since 1970; 0 while that is not known.
-    pub seen: u64,
+    /// For his own words: when the agent took them in, in milliseconds since 1970. Nothing while that is not known.
+    pub seen: Option<u64>,
     /// Answers he can give with one tap: show each as a button and send the one tapped with `re` set to this message.
     pub options: Vec<String>,
     /// Which of `options` the agent itself recommended, if it said. Mark only that one; with none, mark none.
@@ -125,10 +125,10 @@ pub struct ChatMessage {
     /// The agent that said it: stable while that agent runs, whatever it is called. Nothing for his own messages.
     pub agent: Option<String>,
     /// Which computer it came from, by its [`crate::DeskComputer::id`], when he is paired with several and a
-    /// [`Desk`] merged them. Empty otherwise.
-    pub station: String,
-    /// That computer's name, to show beside who said it, when he is paired with several. Empty otherwise.
-    pub computer_name: String,
+    /// [`Desk`] merged them. Nothing otherwise.
+    pub station: Option<String>,
+    /// That computer's name, to show beside who said it, when he is paired with several. Nothing otherwise.
+    pub computer_name: Option<String>,
     /// It needs him and nothing has answered it yet. An inbox shows these.
     pub open: bool,
     /// Two characters for who said it ("S3", "CP"), and its team's place in the host's list of team colours.

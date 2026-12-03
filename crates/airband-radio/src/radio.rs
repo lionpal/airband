@@ -22,6 +22,9 @@ pub(crate) struct Kept {
     /// The record of how requests went, beside the saved chat on this device.
     pub(crate) trail: Arc<crate::link::Trail>,
 }
+/// What he is told of an answer his computer could not take yet, after why.
+pub(crate) const KEPT_FOR_LATER: &str = "It is on this phone and goes when it can.";
+
 impl Kept {
     pub(crate) fn open(data_dir: &str, host: Arc<dyn RadioHost>) -> Kept {
         let trail = crate::link::Trail::open((!data_dir.is_empty()).then(|| std::path::Path::new(data_dir).join("trail.json")));
@@ -585,7 +588,8 @@ impl Radio {
     /// Send this now, trying a few times, and say what became of it ([`AnswerOutcome`]).
     fn send_now(&self, out: Outgoing) -> AnswerOutcome {
         let u = out.utterance();
-        let mut failed = LinkError::Unreachable(Way::Relay);
+        const _: () = assert!(crate::retry::NOW_TRIES > 0, "sent now is tried at least once");
+        let mut failed = None;
         for attempt in 0..crate::retry::NOW_TRIES {
             if attempt > 0 {
                 thread::sleep(crate::retry::NOW_APART);
@@ -614,11 +618,12 @@ impl Radio {
                     self.enqueue(Outgoing { undelivered: Some(NotDelivered::Refused { why: why.clone() }), ..out });
                     return AnswerOutcome::Refused { why: format!("{why} {KEPT_IN_CHAT}") };
                 }
-                Err(e) => failed = e,
+                Err(e) => failed = Some(e),
             }
         }
         self.enqueue(out);
-        AnswerOutcome::KeptForLater { why: format!("{} It is on this phone and goes when it can.", failed.said()) }
+        let failed = failed.expect("every try that did not return failed");
+        AnswerOutcome::KeptForLater { why: format!("{} {KEPT_FOR_LATER}", failed.said()) }
     }
 
 }
