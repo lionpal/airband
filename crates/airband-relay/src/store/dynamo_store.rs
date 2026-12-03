@@ -7,7 +7,7 @@ use crate::dynamo::{Pages, b};
 fn next_ms() -> u64 {
     static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
     let now = airband_core::clock::now_ms();
-    let mut last = LAST.lock().unwrap();
+    let mut last = held(&LAST);
     *last = now.max(*last + 1);
     *last
 }

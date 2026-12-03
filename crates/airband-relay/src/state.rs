@@ -134,6 +134,135 @@ impl Channel {
     }
 }
 
+/// What a pull is to do next, as its channel says ([`Channel::next_for`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Next {
+    /// A newer pull came: this one's connection is gone, and what it was handed would be lost with it.
+    LetGo,
+    /// Hand over this radio's request, by its id.
+    Request(String, Bytes),
+    /// Look in the store for a message kept for the tower, as at this count of keeps ([`Channel::kept_due`]).
+    LookForKept(u64),
+    /// Nothing to hand over: wait to be woken.
+    Wait,
+}
+
+/// Why a radio's call was not put in line for its tower ([`Channel::call`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NotCarried {
+    /// Refused, as the radio is told ([`CallRefused`]).
+    Refused(CallRefused),
+    /// As many as a channel may have are already waiting ([`MAX_IN_FLIGHT`]).
+    TooMany,
+}
+
+impl Channel {
+    /// The tower opened its channel again (it was already known). Another tower's held pull is not let go for it
+    /// ([`Channel::contend`]); what it says it is still answering for stays in its hands ([`Channel::reopened`]);
+    /// and, opened, a tower pulls next.
+    pub(super) fn opened_again(&mut self, tower: Option<&str>, answering: Option<&str>) -> Result<(), PullRefused> {
+        self.contend(tower)?;
+        self.reopened(answering);
+        self.pulls_again = true;
+        Ok(())
+    }
+    /// A pull from `tower` begins: may it go on, and the number it goes by if so. Held open from now on, it is the
+    /// channel's live pull; whether its tower comes back is said when it is answered.
+    pub(super) fn pull_begins(&mut self, tower: Option<String>, said: Said) -> Result<u64, PullRefused> {
+        self.contend(tower.as_deref())?;
+        let me = self.pulled(said);
+        self.pulls_again = false;
+        self.live = Some((tower, me));
+        Ok(me)
+    }
+    /// What pull `me` is to do now: let go, hand over the next radio's request (a radio that gave up leaves its
+    /// request behind, which is passed over), look for what was kept while the tower was away, or wait.
+    pub(super) fn next_for(&mut self, me: u64) -> Next {
+        if self.pulls != me {
+            return Next::LetGo;
+        }
+        while let Some((id, sealed)) = self.queue.pop_front() {
+            if self.waiting.contains_key(&id) {
+                self.handed.push((id.clone(), sealed.clone()));
+                self.pulls_again = true;
+                return Next::Request(id, sealed);
+            }
+        }
+        // one at a time, the oldest first, the next only once this one is taken
+        self.kept_due().map_or(Next::Wait, Next::LookForKept)
+    }
+    /// The store found message `id` kept for pull `me`'s tower. Handed over only if `me` is still the latest pull
+    /// and no kept message is in the tower's hands: otherwise it stays kept, for the newer pull.
+    pub(super) fn hand_kept(&mut self, me: u64, id: &str) -> bool {
+        if self.pulls != me || self.holding.is_some() {
+            return false;
+        }
+        self.holding = Some((id.to_string(), Got::Handed));
+        self.pulls_again = true;
+        true
+    }
+    /// Pull `me` was held its whole time and is answered with nothing: its tower pulls again at once.
+    pub(super) fn held_out(&mut self, me: u64) {
+        if self.pulls == me {
+            self.pulls_again = true;
+        }
+    }
+    /// Pull `pull` is over, answered or its connection gone: it is no longer the one another tower is refused for.
+    pub(super) fn pull_ended(&mut self, pull: u64) {
+        if self.live.as_ref().is_some_and(|(_, live)| *live == pull) {
+            self.live = None;
+        }
+    }
+    /// The store has let kept message `id` go: it is no longer in the tower's hands, and the tower is woken for
+    /// the next.
+    pub(super) fn kept_taken(&mut self, id: &str) {
+        if self.holding.as_ref().is_some_and(|(held, _)| held == id) {
+            self.holding = None;
+        }
+        self.wake.notify_one();
+    }
+    /// A radio's request, `id`, put in line for its tower, whose answer comes on the receiver; with the number of
+    /// the pull it was put in line under. Not while the tower is away, nor an `ordered` one while older words are
+    /// still being handed over (it is turned back to join the end of that line), nor past [`MAX_IN_FLIGHT`].
+    pub(super) fn call(&mut self, id: &str, sealed: Bytes, ordered: bool) -> Result<(oneshot::Receiver<Bytes>, u64), NotCarried> {
+        if !self.pulling() {
+            return Err(NotCarried::Refused(CallRefused::Away));
+        }
+        if self.has_held && ordered {
+            return Err(NotCarried::Refused(CallRefused::Behind));
+        }
+        if self.waiting.len() >= MAX_IN_FLIGHT {
+            return Err(NotCarried::TooMany);
+        }
+        let (tx, rx) = oneshot::channel();
+        self.waiting.insert(id.to_string(), tx);
+        self.queue.push_back((id.to_string(), sealed));
+        self.wake.notify_one();
+        Ok((rx, self.pulls))
+    }
+    /// A radio's call waited its whole [`ANSWER_WAIT`]. If no pull came since it was put in line (`pulls_then`)
+    /// and none is held open, the tower that was to pull again never did and is not there: [`CallRefused::Away`],
+    /// and it is no longer taken to be coming back. Otherwise it was there and did not answer.
+    pub(super) fn call_unanswered(&mut self, pulls_then: u64) -> CallRefused {
+        if self.live.is_none() && self.pulls == pulls_then {
+            self.pulls_again = false;
+            CallRefused::Away
+        } else {
+            CallRefused::TowerSilent
+        }
+    }
+    /// The tower's answer to request `id`, handed to its radio. False when nobody is waiting for it any more.
+    pub(super) fn answer(&mut self, id: &str, sealed: Bytes) -> bool {
+        self.waiting.remove(id).is_some_and(|radio| radio.send(sealed).is_ok())
+    }
+    /// Its radio stopped waiting for request `id`, answered or not: nothing of it stays.
+    pub(super) fn forget_call(&mut self, id: &str) {
+        self.waiting.remove(id);
+        self.queue.retain(|(queued, _)| queued != id);
+        self.handed.retain(|(handed, _)| handed != id);
+    }
+}
+
 /// What a pull said about the pulls before it.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Said<'a> {
@@ -219,18 +348,18 @@ impl Relay {
     /// any other.
     pub(super) fn admit(&self, asks: Asks, channel: &str, headers: &HeaderMap) -> Result<(), Box<Response>> {
         let now = Instant::now();
-        if !self.limits.lock().unwrap().address(asks, &caller(headers), now) {
+        if !held(&self.limits).address(asks, &caller(headers), now) {
             return Err(Box::new(say(StatusCode::TOO_MANY_REQUESTS, "too many requests from this address; try again in a minute")));
         }
         let shown = token_hash(bearer(headers));
-        if !self.channels.lock().unwrap().get(channel).is_some_and(|ch| same(&shown, &ch.radio_hash)) {
-            if self.ended.lock().unwrap().get(channel).is_some_and(|radio| same(&shown, radio)) {
+        if !held(&self.channels).get(channel).is_some_and(|ch| same(&shown, &ch.radio_hash)) {
+            if held(&self.ended).get(channel).is_some_and(|radio| same(&shown, radio)) {
                 return Err(Box::new(call_refused(CallRefused::Ended)));
             }
             return Err(Box::new(not_the_radio()));
         }
         // counted only now, so a stranger who knows a channel's name cannot use up its radio's share
-        if !self.limits.lock().unwrap().channel(asks, channel, now) {
+        if !held(&self.limits).channel(asks, channel, now) {
             return Err(Box::new(say(StatusCode::TOO_MANY_REQUESTS, "too many requests on this channel; try again in a minute")));
         }
         Ok(())
@@ -245,14 +374,14 @@ impl Relay {
         if status == wanted {
             return;
         }
-        let (in_flight, has_held, pulling) = self.channels.lock().unwrap().get(channel).map(|ch| (ch.waiting.len(), ch.has_held, ch.pulling())).unwrap_or_default();
+        let (in_flight, has_held, pulling) = held(&self.channels).get(channel).map(|ch| (ch.waiting.len(), ch.has_held, ch.pulling())).unwrap_or_default();
         eprintln!("{}", failed_line(route, channel, status.as_u16(), began.elapsed(), bytes, (in_flight, has_held, pulling)));
     }
 
     /// Do this to the channel, if this request carries its tower's pull token: what it came to, or the answer
     /// for a request that may not.
     pub(super) fn with_tower<R>(&self, channel: &str, headers: &HeaderMap, then: impl FnOnce(&mut Channel) -> R) -> Result<R, Box<Response>> {
-        self.as_tower(&mut self.channels.lock().unwrap(), channel, headers).map(then)
+        self.as_tower(&mut held(&self.channels), channel, headers).map(then)
     }
 
     /// The channel, if this request carries its tower's pull token.
@@ -274,6 +403,69 @@ mod tests {
         assert!(!line.contains(&channel[..7]));
         // a name that is not a channel's at all says nothing of itself either
         assert!(failed_line("queue", "../../etc/passwd", 400, Duration::ZERO, 0, (0, false, false)).contains("queue on ecad answered 400"));
+    }
+
+    #[test]
+    fn a_call_is_put_in_line_only_while_its_tower_is_there_in_order_and_within_the_channels_share() {
+        let mut ch = Channel::new("p".into(), "r".into());
+        let sealed = || Bytes::from_static(b"sealed");
+        ch.has_held = false;
+        assert_eq!(ch.call("a", sealed(), false).err(), Some(NotCarried::Refused(CallRefused::Away)));
+        ch.pulls_again = true;
+        // ordered words wait behind kept ones; others do not
+        ch.has_held = true;
+        assert_eq!(ch.call("a", sealed(), true).err(), Some(NotCarried::Refused(CallRefused::Behind)));
+        ch.has_held = false;
+        let (_waiting, pulls) = ch.call("a", sealed(), true).unwrap();
+        assert_eq!((pulls, ch.queue.len(), ch.waiting.len()), (0, 1, 1));
+        for i in 1..MAX_IN_FLIGHT {
+            std::mem::forget(ch.call(&i.to_string(), sealed(), false).unwrap());
+        }
+        assert_eq!(ch.call("one more", sealed(), false).err(), Some(NotCarried::TooMany));
+        ch.forget_call("a");
+        assert!(!ch.waiting.contains_key("a") && !ch.queue.iter().any(|(id, _)| id == "a"));
+    }
+
+    #[test]
+    fn a_pull_hands_over_the_next_request_and_one_let_go_takes_nothing() {
+        let mut ch = Channel::new("p".into(), "r".into());
+        ch.has_held = false;
+        let first = ch.pull_begins(Some("t1".into()), Said::default()).unwrap();
+        assert_eq!((ch.pulling(), ch.live.clone()), (true, Some((Some("t1".into()), first))));
+        assert_eq!(ch.next_for(first), Next::Wait);
+        let _radio = ch.call("r1", Bytes::from_static(b"sealed"), false).unwrap();
+        // a newer pull of the same tower: the older one is let go and is handed nothing
+        let second = ch.pull_begins(Some("t1".into()), Said::default()).unwrap();
+        assert_eq!(ch.next_for(first), Next::LetGo);
+        assert_eq!(ch.next_for(second), Next::Request("r1".into(), Bytes::from_static(b"sealed")));
+        assert!(ch.pulls_again);
+        // the older pull ending does not end the newer one
+        ch.pull_ended(first);
+        assert!(ch.live.is_some());
+        ch.pull_ended(second);
+        assert!(ch.live.is_none());
+        // a kept message found for a pull no longer the latest stays kept
+        assert!(!ch.hand_kept(first, "k1"));
+        assert!(ch.hand_kept(second, "k1") && ch.holding == Some(("k1".into(), Got::Handed)));
+        assert!(!ch.hand_kept(second, "k2"), "one at a time");
+        ch.kept_taken("k1");
+        assert!(ch.holding.is_none());
+    }
+
+    #[test]
+    fn a_call_that_waited_its_whole_time_says_whether_the_tower_was_there() {
+        let mut ch = Channel::new("p".into(), "r".into());
+        ch.has_held = false;
+        ch.pulls_again = true;
+        let (_radio, then) = ch.call("r1", Bytes::from_static(b"sealed"), false).unwrap();
+        // no pull since, none held open: away, and no longer taken to be coming back
+        assert_eq!(ch.call_unanswered(then), CallRefused::Away);
+        assert!(!ch.pulling());
+        // a pull came meanwhile: it was there and did not answer
+        let me = ch.pull_begins(None, Said::default()).unwrap();
+        assert_eq!(ch.call_unanswered(then), CallRefused::TowerSilent);
+        ch.held_out(me);
+        assert!(ch.pulls_again);
     }
 
     #[test]

@@ -136,7 +136,7 @@ fn write_waitlist(dir: &Path, all: &Waitlist) -> Result<(), String> {
     airband_io::files::write_private(&file, bytes).map_err(|e| format!("cannot save {}: {e}", file.display()))
 }
 fn join_waitlist(dir: &Path, email: &str) -> Result<(), String> {
-    let _one = LISTS.lock().unwrap();
+    let _one = held(&LISTS);
     let mut all = read_waitlist(dir)?;
     if all.contains_key(email) {
         return Ok(());
@@ -145,14 +145,14 @@ fn join_waitlist(dir: &Path, email: &str) -> Result<(), String> {
     write_waitlist(dir, &all)
 }
 fn invited(dir: &Path, email: &str, how: Invited, at: u64) -> Result<(), String> {
-    let _one = LISTS.lock().unwrap();
+    let _one = held(&LISTS);
     let mut all = read_waitlist(dir)?;
     let Some(entry) = all.get_mut(email) else { return Err("that address is not on the waiting list".into()) };
     entry.invite = Some(Invite { how, at });
     write_waitlist(dir, &all)
 }
 fn waitlist(dir: &Path) -> Result<Vec<Request>, String> {
-    let _one = LISTS.lock().unwrap();
+    let _one = held(&LISTS);
     Ok(read_waitlist(dir)?.into_iter().map(|(email, e)| Request { email, joined_at: e.joined_at, invite: e.invite }).collect())
 }
 /// sessions.json: each admin sign-in's hash and when it runs out. Read the same way as the lists.
@@ -166,7 +166,7 @@ fn write_sessions(dir: &Path, all: &Sessions) -> Result<(), String> {
     airband_io::files::write_private(&file, bytes).map_err(|e| format!("cannot save {}: {e}", file.display()))
 }
 fn session_start(dir: &Path, hash: &str, expires: u64) -> Result<(), String> {
-    let _one = LISTS.lock().unwrap();
+    let _one = held(&LISTS);
     let mut all = read_sessions(dir)?;
     // the ones that have run out go whenever one is added
     let now = airband_core::clock::now_secs();
@@ -175,11 +175,11 @@ fn session_start(dir: &Path, hash: &str, expires: u64) -> Result<(), String> {
     write_sessions(dir, &all)
 }
 fn session_live(dir: &Path, hash: &str, now: u64) -> Result<bool, String> {
-    let _one = LISTS.lock().unwrap();
+    let _one = held(&LISTS);
     Ok(read_sessions(dir)?.get(hash).is_some_and(|until| in_time(*until, now)))
 }
 fn session_end(dir: &Path, hash: &str) -> Result<(), String> {
-    let _one = LISTS.lock().unwrap();
+    let _one = held(&LISTS);
     let mut all = read_sessions(dir)?;
     if all.remove(hash).is_some() {
         write_sessions(dir, &all)?;
@@ -187,7 +187,7 @@ fn session_end(dir: &Path, hash: &str) -> Result<(), String> {
     Ok(())
 }
 fn remove(dir: &Path, channel: &str, radio_hash: &str) -> Result<(), String> {
-    let _one = LISTS.lock().unwrap();
+    let _one = held(&LISTS);
     // closed on record first: a tower still pulling is refused from here on, even if the rest fails
     let mut closed = read_closed(dir)?;
     let radio = Some(radio_hash.to_string());
@@ -200,11 +200,11 @@ fn remove(dir: &Path, channel: &str, radio_hash: &str) -> Result<(), String> {
         write_channels(dir, &all)?;
     }
     // what was kept for it goes too, under the lock every keeping takes, which then finds it closed
-    let _held = HELD.lock().unwrap();
+    let _held = held(&HELD);
     airband_io::files::remove_folder(&held_dir(dir, channel)).map_err(|e| format!("the channel is closed, but what was kept for it could not be removed: {e}"))
 }
 fn add(dir: &Path, channel: &str, pull_hash: &str, radio_hash: &str) -> Result<Added, String> {
-    let _one = LISTS.lock().unwrap();
+    let _one = held(&LISTS);
     if read_closed(dir)?.contains_key(channel) {
         return Ok(Added::Closed);
     }
@@ -217,7 +217,7 @@ fn add(dir: &Path, channel: &str, pull_hash: &str, radio_hash: &str) -> Result<A
     write_channels(dir, &all).map(|()| Added::Open(saved))
 }
 fn hold(dir: &Path, channel: &str, id: &str, sealed: &[u8], most: usize) -> Result<Held, String> {
-    let _one = HELD.lock().unwrap();
+    let _one = held(&HELD);
     if read_closed(dir)?.contains_key(channel) {
         return Ok(Held::Closed);
     }
@@ -240,7 +240,7 @@ fn hold(dir: &Path, channel: &str, id: &str, sealed: &[u8], most: usize) -> Resu
     held_keep(&held, &list).map(|_| Held::Kept)
 }
 fn held_next(dir: &Path, channel: &str) -> Result<Option<(String, Vec<u8>)>, String> {
-    let _one = HELD.lock().unwrap();
+    let _one = held(&HELD);
     let held = held_dir(dir, channel);
     let mut list = held_list(&held)?;
     list.items.sort_by_key(|h| h.seq);
@@ -269,13 +269,13 @@ fn held_next(dir: &Path, channel: &str) -> Result<Option<(String, Vec<u8>)>, Str
     Ok(found)
 }
 fn held_done(dir: &Path, channel: &str, id: &str) -> Result<(), String> {
-    let _one = HELD.lock().unwrap();
+    let _one = held(&HELD);
     let held = held_dir(dir, channel);
     let mut list = held_list(&held)?;
     drop_from(&held, &mut list, |h| h.id == id)
 }
 fn held_purge(dir: &Path) -> Result<(), String> {
-    let _one = HELD.lock().unwrap();
+    let _one = held(&HELD);
     // a held folder that is not there has nothing in it; one that cannot be read is said. One channel that
     // cannot be cleared does not stop the rest from being cleared.
     let channels = airband_io::files::entries(&dir.join("held")).map_err(|e| format!("cannot read the kept messages' folder: {e}"))?;

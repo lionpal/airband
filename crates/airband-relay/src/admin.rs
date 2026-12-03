@@ -154,7 +154,7 @@ impl Admin {
 
     /// May another sign-in be tried from this address now? Counts it if so.
     fn try_allowed(&self, from: &Caller) -> bool {
-        let mut tries = self.tries.lock().unwrap();
+        let mut tries = held(&self.tries);
         let (by_address, all) = &mut *tries;
         limits::all_or_none(&mut [&mut (by_address, from), &mut (all, &())], Instant::now()).is_ok()
     }
@@ -535,12 +535,12 @@ mod tests {
         assert_eq!(out["results"][0]["invite"]["how"], "new");
         assert_eq!(out["results"][1]["outcome"], "not_on_list");
         // Apple was asked for the one chosen, and nobody else; the list says so
-        assert_eq!(apple.lock().unwrap().testers.len(), 1);
+        assert_eq!(held(&apple).testers.len(), 1);
         let listed = relay.store.waitlist().await.unwrap();
         let of = |e: &str| listed.iter().find(|r| r.email == e).unwrap().invite.map(|i| i.how);
         assert_eq!((of("a@example.com"), of("b@example.com")), (Some(Invited::New), None));
         // Apple says no: told why, and nothing recorded
-        apple.lock().unwrap().refuse = Some((409, "STATE_ERROR"));
+        held(&apple).refuse = Some((409, "STATE_ERROR"));
         let out = body(ask(r#"["b@example.com"]"#).await).await;
         assert_eq!(out["results"][0]["outcome"], "failed");
         assert!(out["results"][0]["why"].as_str().unwrap().contains("STATE_ERROR"));

@@ -15,6 +15,7 @@ use airband_core::relay::{PushRequest, PushService};
 use airband_core::encode::base64_url;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+use crate::held;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -174,7 +175,7 @@ impl Apns {
 
     /// The pass Apple asks for with every notification: a JWT signed with the key (ES256).
     fn pass(&self) -> Result<String, Unsent> {
-        let mut pass = self.pass.lock().unwrap();
+        let mut pass = held(&self.pass);
         if let Some((made, when)) = pass.as_ref()
             && when.elapsed() < PASS_FOR {
                 return Ok(made.clone());
@@ -223,7 +224,7 @@ impl Apns {
             return match (status, reason.as_deref()) {
                 // the pass went stale between two notifications: make another and try once more
                 (403, Some("ExpiredProviderToken")) if !tried_again => {
-                    *self.pass.lock().unwrap() = None;
+                    *held(&self.pass) = None;
                     tried_again = true;
                     continue;
                 }

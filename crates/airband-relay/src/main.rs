@@ -53,7 +53,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::Router;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, oneshot};
 use airband_core::relay::{HELD_MOST, MAX_MESSAGE, NotPushed, PushAnswer, PushRequest, token_hash};
@@ -74,6 +74,14 @@ use handlers::*;
 use limits::*;
 use state::*;
 use waitlist::*;
+
+/// A lock of the relay's, taken: the one way every `Mutex` here is locked, under one policy. A lock whose holder
+/// panicked is taken as that holder left it. What these guard is what the relay holds in memory for requests in
+/// flight (channels, counts, a signed pass) and the folder store's turn at its files, and each request checks it
+/// again as it comes; refusing every request from then on would end the relay for everyone over one.
+pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A setting from the environment, trimmed. Nothing when it is not set or says nothing.
 fn var(k: &str) -> Option<String> {
