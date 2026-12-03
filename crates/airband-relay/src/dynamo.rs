@@ -13,6 +13,22 @@ use ring::{digest, hmac};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// How long one request to AWS has, how long it has to connect, and how long an idle connection is kept for the
+/// next.
+const CALL_WITHIN: Duration = Duration::from_secs(10);
+const CONNECT_WITHIN: Duration = Duration::from_secs(4);
+const IDLE_KEPT: Duration = Duration::from_secs(50);
+/// Credentials once had are used for this long before they are asked for again.
+const CREDS_KEPT: Duration = Duration::from_secs(900);
+/// How long the instance's metadata service, on the machine itself, has to answer.
+const METADATA_WITHIN: Duration = Duration::from_secs(2);
+/// How many times one operation is tried. Before each try after the first it waits twice as long as before,
+/// from twice `FIRST_WAIT_MS`, and up to `APART_MS` more for each try so far, so two requests that collided do
+/// not try again together.
+const TRIES: u32 = 6;
+const FIRST_WAIT_MS: u64 = 40;
+const APART_MS: u64 = 97;
+
 /// The DynamoDB operations the relay sends, each with the permissions it needs, in one place: the enum the
 /// relay sends by ([`Dynamo::call`] takes nothing else) is made from this table. The list its role is given is
 /// written in `infra/relay-dynamodb.json`, which the stack reads (`infra/cdk.mjs`), and a test holds that file to
@@ -283,7 +299,7 @@ pub(crate) fn region_from_env() -> Option<String> {
 
 impl Dynamo {
     pub(crate) fn new(region: String) -> Dynamo {
-        Dynamo { region, http: Web::new(Duration::from_secs(10), Duration::from_secs(4), Duration::from_secs(50)), creds: tokio::sync::Mutex::new(None) }
+        Dynamo { region, http: Web::new(CALL_WITHIN, CONNECT_WITHIN, IDLE_KEPT), creds: tokio::sync::Mutex::new(None) }
     }
     pub(crate) fn region(&self) -> &str {
         &self.region
@@ -291,7 +307,7 @@ impl Dynamo {
 
     async fn creds(&self) -> Result<Creds, Failed> {
         let mut have = self.creds.lock().await;
-        if let Some((creds, _)) = have.as_ref().filter(|(_, when)| when.elapsed() < Duration::from_secs(900)) {
+        if let Some((creds, _)) = have.as_ref().filter(|(_, when)| when.elapsed() < CREDS_KEPT) {
             return Ok(creds.clone());
         }
         let fresh = match (var("AWS_ACCESS_KEY_ID"), var("AWS_SECRET_ACCESS_KEY")) {
@@ -305,9 +321,8 @@ impl Dynamo {
     /// The instance's role, from the metadata service (IMDSv2: a session token first, then the role's keys).
     async fn instance_creds(&self) -> Result<Creds, String> {
         const AT: &str = "http://169.254.169.254/latest";
-        let quick = Duration::from_secs(2);
         let text = |ask: Ask| async move {
-            let answer = self.http.send(ask.within(quick)).await.map_err(|e| e.to_string())?;
+            let answer = self.http.send(ask.within(METADATA_WITHIN)).await.map_err(|e| e.to_string())?;
             if !(200..300).contains(&answer.status) {
                 return Err(format!("status {}", answer.status));
             }
@@ -339,11 +354,11 @@ impl Dynamo {
         let host = format!("dynamodb.{}.amazonaws.com", self.region);
         let bytes = serde_json::to_vec(&body).expect("JSON can be written");
         let mut last = Failed::of(Kind::Unsent(Unsent::TimedOut));
-        for attempt in 0..6u32 {
+        for attempt in 0..TRIES {
             if attempt > 0 {
                 // a little longer each time, and never the same wait as another request that collided with this one
-                let apart = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos() as u64 % 97).unwrap_or(0);
-                tokio::time::sleep(Duration::from_millis((40 << attempt) + apart * attempt as u64)).await;
+                let apart = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos() as u64 % APART_MS).unwrap_or(0);
+                tokio::time::sleep(Duration::from_millis((FIRST_WAIT_MS << attempt) + apart * attempt as u64)).await;
             }
             let creds = self.creds().await?;
             let secs = airband_core::clock::now_secs();

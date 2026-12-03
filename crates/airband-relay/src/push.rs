@@ -120,6 +120,15 @@ impl Push {
     }
 }
 
+/// How long Apple keeps a notification for a phone that is off, in seconds: a question for a day, anything else
+/// for an hour.
+const QUESTION_KEPT: u64 = 86_400;
+const OTHER_KEPT: u64 = 3600;
+/// How long a request to Apple has, how long it has to connect, and how long an idle connection is kept.
+const APPLE_WITHIN: Duration = Duration::from_secs(15);
+const APPLE_CONNECT_WITHIN: Duration = Duration::from_secs(15);
+const APPLE_IDLE_KEPT: Duration = Duration::from_secs(600);
+
 /// What Apple is handed for a notification, and until when it keeps it for a phone that is off. What shows if
 /// the phone cannot open it (the app's extension did not run) is the same few words every time.
 fn apple_body(ask: &PushRequest, now: u64) -> (String, u64) {
@@ -141,7 +150,7 @@ fn apple_body(ask: &PushRequest, now: u64) -> (String, u64) {
     }
     // kept by Apple for a phone that is off: a question for a day, anything else for an hour, and never past
     // the time the tower says it is worth something
-    let kept = now + if ask.question { 86_400 } else { 3600 };
+    let kept = now + if ask.question { QUESTION_KEPT } else { OTHER_KEPT };
     let until = ask.until.map_or(kept, |u| u.min(kept));
     (serde_json::json!({ "aps": aps, "sealed": ask.sealed }).to_string(), until)
 }
@@ -165,13 +174,15 @@ pub(crate) struct Apns {
     pass: Mutex<Option<(String, Instant)>>,
 }
 
+/// A signed pass is made again after this long: inside the hour Apple takes one for, and past the twenty
+/// minutes it wants between new ones.
 const PASS_FOR: Duration = Duration::from_secs(40 * 60);
 
 impl Apns {
     /// `key` is the text of the .p8 file: PKCS#8, base64, between its two marker lines.
     pub(crate) fn new(key: &str, key_id: &str, team: &str, topic: &str, host: &str) -> Result<Apns, NotAKey> {
         let key = sign::p8(key)?;
-        let http = Web::new(Duration::from_secs(15), Duration::from_secs(15), Duration::from_secs(600));
+        let http = Web::new(APPLE_WITHIN, APPLE_CONNECT_WITHIN, APPLE_IDLE_KEPT);
         Ok(Apns { key, key_id: key_id.into(), team: team.into(), topic: topic.into(), host: host.trim_end_matches('/').into(), http, pass: Mutex::new(None) })
     }
 
