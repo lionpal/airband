@@ -414,6 +414,29 @@ mod tests {
         assert_eq!(SCHEMA, SPEAKS.schema());
     }
 
+    /// Every build of the app that is out, and the versions of this protocol each speaks
+    /// (apps/apple/live-builds.json). A tower of this build talks to each, or it is not released: the release
+    /// workflow checks the same (scripts/release-speaks.py) before anything is published.
+    #[test]
+    fn this_build_reads_a_version_every_live_app_build_speaks() {
+        #[derive(serde::Deserialize)]
+        struct Live {
+            builds: Vec<Build>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Build {
+            app: String,
+            radio: crate::schema::Range,
+        }
+        let live: Live = serde_json::from_str(include_str!("../../../apps/apple/live-builds.json")).unwrap();
+        assert!(!live.builds.is_empty());
+        for b in live.builds {
+            assert!(SPEAKS.common(b.radio).is_some(), "the app {} speaks {:?}, and this build reads none of it ({SPEAKS})", b.app, b.radio);
+        }
+        // and a phone of this build talks to a tower that speaks only the oldest of them
+        assert!(SPEAKS.reads(SPEAKS.oldest));
+    }
+
     #[test]
     fn a_kind_or_an_agent_the_tower_does_not_say_in_full_is_not_read() {
         let t: Result<Transmission, _> = serde_json::from_str(r#"{"id":"a","callsign":"shop one","kind":"celebration","say":"x"}"#);

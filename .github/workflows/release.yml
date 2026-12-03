@@ -4,7 +4,7 @@ name: Release
 #   https://airband.dev/releases/<version>/airband-<version>-<target>.zip       Windows' (install.ps1 takes it)
 #   https://airband.dev/releases/<version>/airband-<version>.<tag>.bottle.tar.gz   the same, as Homebrew wants it
 #   (each with its checksum at the same address plus .sha256)
-#   https://airband.dev/releases/latest.json                                    ({"version": "<version>"})
+#   https://airband.dev/releases/latest.json      ({"version": "<version>", "speaks": {"radio": {"oldest", "newest"}, "agent": …}})
 # The files are served from airband.dev, so an install does not depend on GitHub. They go in
 # the homepage's bucket under releases/, which the site's deploy leaves alone (see `exclude` in infra/cdk.mjs).
 # The Homebrew tap (github.com/lionpal/homebrew-airband) reads latest.json and the checksums and updates its
@@ -98,6 +98,13 @@ jobs:
         run: echo "SITE_REGION=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["site"]["region"])' infra/deployment.json)" >> "$GITHUB_ENV"
       - uses: aws-actions/configure-aws-credentials@v4
         with: { role-to-assume: '${{ vars.AWS_DEPLOY_ROLE_ARN }}', aws-region: '${{ env.SITE_REGION }}' }
+      # what this release speaks, before anything of it is published: a tower updated to a release that reads no
+      # version of the radio protocol a live build of the app speaks could not talk to that phone
+      - name: Check it speaks to every app build that is out (apps/apple/live-builds.json)
+        run: |
+          tar -xzf dist/airband-*-x86_64-unknown-linux-gnu.tar.gz -C "$RUNNER_TEMP" airband
+          "$RUNNER_TEMP/airband" version --json > "$RUNNER_TEMP/build.json"
+          python3 -I scripts/release-speaks.py "$RUNNER_TEMP/build.json" apps/apple/live-builds.json > "$RUNNER_TEMP/latest.json"
       - name: Publish what was built
         env: { BUCKET: '${{ secrets.RELEASES_BUCKET }}' }
         run: |
@@ -112,7 +119,7 @@ jobs:
       - name: Name it the latest
         env: { BUCKET: '${{ secrets.RELEASES_BUCKET }}' }
         run: |
-          printf '{"version": "%s"}\n' "$version" > latest.json
+          cp "$RUNNER_TEMP/latest.json" latest.json
           aws s3 cp latest.json "s3://$BUCKET/releases/latest.json" --content-type application/json --cache-control 'public, max-age=60' --only-show-errors
           curl -fsS https://airband.dev/releases/latest.json
       - name: Tag the commit

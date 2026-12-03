@@ -170,6 +170,11 @@ async fn presence_said(State(app): State<Arc<App>>, req: Request, next: Next) ->
             app.reached.by(radio);
             app.change().radio_says(radio, said);
         }
+    // and which version of the radio protocol it spoke, so another copy of airband can tell before it takes this
+    // tower's place whether it could still talk to it (`reached::unanswered`)
+    if let (Some(RadioId(radio)), Some(Speaking(version))) = (req.extensions().get::<RadioId>(), req.extensions().get::<Speaking>()) {
+        app.reached.spoke(radio, *version);
+    }
     next.run(req).await
 }
 
@@ -521,6 +526,8 @@ pub(super) mod tests {
         let older = airband_core::radio::SPEAKS.at(airband_core::radio::SPEAKS.oldest);
         let req = Request::builder().method("POST").uri("/v1/radio/ready").header("authorization", "Bearer radio").header(RADIO_HEADER, "phone").header(SCHEMA_HEADER, &older);
         assert_eq!(router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap().status(), StatusCode::OK);
+        // and what it spoke is kept, for a later build to check before it takes this tower's place
+        assert_eq!(app.reached.spoken_by("phone"), Some(airband_core::radio::SPEAKS.oldest));
         // and answered in its own version: the feed it reads says so, and is in that version's shape
         for speaks in [older, airband_core::radio::SCHEMA.to_string()] {
             let req = Request::builder().method("GET").uri("/v1/radio/feed?after=0&wait=0").header("authorization", "Bearer radio").header(RADIO_HEADER, "phone").header(SCHEMA_HEADER, &speaks);

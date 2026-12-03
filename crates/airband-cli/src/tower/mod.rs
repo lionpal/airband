@@ -88,6 +88,7 @@ mod status;
 mod tasks;
 mod walk;
 pub(crate) use probe::{progress, triage, try_model};
+pub(crate) use reached::unanswered;
 pub(crate) use serve::run;
 pub(crate) use status::{STATUS_PATH, Status};
 pub(crate) use relay_link::{RelaySaid, close_channel};
