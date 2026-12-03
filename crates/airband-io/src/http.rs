@@ -222,6 +222,7 @@ impl From<airband_core::radio::wire::Method> for Verb {
         match m {
             Method::Get => Verb::Get,
             Method::Post => Verb::Post,
+            Method::Put => Verb::Put,
             Method::Delete => Verb::Delete,
         }
     }

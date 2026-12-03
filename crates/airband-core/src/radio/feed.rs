@@ -366,6 +366,14 @@ pub struct RosterEntry {
     /// (the agent is then held), and nothing from a tower older than this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taking_over: Option<crate::radio::TakingOver>,
+    /// How many times its settings have been changed from a radio: a radio that holds them asks for them again
+    /// when this changes (`GET settings`). New in `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub settings: u64,
+    /// He put it away (`POST archive`): it is left out of the chat and its teams, and kept for him to find. One
+    /// that ended is still listed while it is archived. New in `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
 }
 
 fn is_zero(n: &u64) -> bool {

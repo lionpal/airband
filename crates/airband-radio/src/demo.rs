@@ -231,7 +231,7 @@ impl DemoTower {
                     (false, Some(_)) => AgentState::Working,
                     (false, None) => AgentState::Idle,
                 };
-                RosterEntry { id: a.id.to_string().into(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None }
+                RosterEntry { id: a.id.to_string().into(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, settings: 0, archived: false }
             })
             .collect()
     }
@@ -482,6 +482,8 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.dismiss(&gone.message)))
             .or_else(|| on::<at::Stop>(&asked, |_, stop| self.stop(&stop.agent)))
             .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))
+            // its agents have no settings of their own tool's to change
+            .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { agent: ask.agent, settings: Vec::new() })))
             // everything else is something only a real computer does
             .unwrap_or_else(|| refused(&Refusal::told(self.script.cannot.as_str())));
         // he left while it was being answered, or before

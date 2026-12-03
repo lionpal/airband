@@ -50,12 +50,15 @@
 //! - `serve`: starting the tower up: its keys settled, its state opened, its jobs started, its addresses served
 //! - `settings`: the settings while it runs, read again when the file changes and changed by writing it first
 //! - `commands`: the commands and skills each agent's tool takes, kept until a file they were read from changes
+//! - `agent_settings`: an agent's own settings (its model, effort, permissions), read from its tool and changed
+//!   only when he asks from his phone
 //! - `reached`: which paired radios have reached this tower
 //! - `say`: every sentence it tells him that is said from more than one place
 //! - `accounts`, `local`, `links`, `access`, `loops`, `probe`, `status`: a tool's accounts, a model run on this
 //!   computer, links in messages, the locks on the tower's state, the jobs that watch agents at work, the
 //!   commands that try a model, and the tower's page about itself
 mod accounts;
+mod agent_settings;
 mod aloud;
 mod attachments;
 mod calls;

@@ -68,7 +68,26 @@ pub(super) struct Session {
     /// ([`airband_core::agent::Event::Helpers`]): while any is, it is at work though its turn has ended.
     #[serde(default)]
     pub(super) helpers: u32,
+    /// How many times its settings have been changed from a radio: told in the roster, so a radio holding them
+    /// asks again.
+    #[serde(default)]
+    pub(super) settings_rev: Count,
+    /// He put it away: it is left out of the chat and its teams until he brings it back, or it asks him
+    /// something.
+    #[serde(default)]
+    pub(super) archived: bool,
 }
+/// An agent he put away, as it was when he did: what lists it for him once it has ended.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Archived {
+    pub(super) id: String,
+    pub(super) callsign: Callsign,
+    pub(super) team: TeamId,
+    pub(super) harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) model: Option<String>,
+}
+
 /// Words of his held for an agent the tower runs until it stops: the chat line they are, by its id, and the
 /// words. Kept as the pair `[line, words]`, the shape it has always been kept in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +110,7 @@ impl From<Queued> for (String, String) {
 impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
-        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0 }
+        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, settings_rev: Count::default(), archived: false }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

@@ -33,12 +33,14 @@ pub(crate) struct Saved {
     pub(in crate::tower) placed: BTreeMap<AgentId, sessions::Placed>,
     #[serde(default)]
     pub(in crate::tower) links: links::Book,
+    #[serde(default)]
+    pub(in crate::tower) archived: Vec<sessions::Archived>,
 }
 
 /// The tables kept from one run to the next, each under its own key in the database's state table, so one that
 /// cannot be read is set aside alone and a change to one writes only that one.
 #[cfg(test)]
-pub(in crate::tower) const KEPT: [&str; 7] = ["sessions", "teams", "held", "menus", "tools", "placed", "links"];
+pub(in crate::tower) const KEPT: [&str; 8] = ["sessions", "teams", "held", "menus", "tools", "placed", "links", "archived"];
 
 /// What is to be written after a change to the state: the kept tables whose contents changed, and the messages
 /// that are new or changed. Made while the state is held, written by the saver after it is let go.
@@ -81,6 +83,7 @@ impl Inner {
             ("tools", serde_json::to_string(&self.tools)),
             ("placed", serde_json::to_string(&self.placed)),
             ("links", serde_json::to_string(&self.links)),
+            ("archived", serde_json::to_string(&self.archived)),
         ];
         let mut changed = Vec::new();
         for (key, text) in tables {

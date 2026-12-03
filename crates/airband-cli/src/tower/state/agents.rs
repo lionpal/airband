@@ -117,7 +117,28 @@ impl Inner {
             Some(_) => Reach::Reaches,
             None => Reach::NoWayIn { take_over: crate::tower::held::can_take_over(self, s, &holding.carried) },
         };
-        self.sessions.iter().map(|s| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state: self.state_of(s, &open), subagents: s.subagents, doing: s.doing.clone().filter(|_| !s.waiting), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned() }).collect()
+        self.sessions.iter().map(|s| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state: self.state_of(s, &open), subagents: s.subagents, doing: s.doing.clone().filter(|_| !s.waiting), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), settings: s.settings_rev.now(), archived: s.archived })
+            // and the ones he put away that have ended since: listed for him to find, and nothing more
+            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, settings: 0, archived: true }))
+            .collect()
+    }
+    /// Put an agent away (`archived`), or bring it back. One that is on the radio is marked; it is also kept
+    /// as it is now, so it is still listed for him once it has ended. False when there is no such agent.
+    pub(in crate::tower) fn archive(&mut self, id: &str, archived: bool) -> bool {
+        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone() });
+        let known = snapshot.is_some() || self.archived.iter().any(|a| a.id == id);
+        self.archived.retain(|a| a.id != id);
+        if let Some(s) = self.session(id) {
+            s.archived = archived;
+        }
+        if archived && let Some(snapshot) = snapshot {
+            self.archived.push(snapshot);
+        }
+        known
+    }
+    /// Whether a line is from an agent he put away.
+    pub(in crate::tower) fn is_archived(&self, agent: Option<&str>) -> bool {
+        agent.is_some_and(|a| self.archived.iter().any(|x| x.id == a))
     }
     pub(in crate::tower) fn roster(&self) -> String {
         if self.sessions.is_empty() {

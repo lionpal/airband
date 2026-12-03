@@ -12,6 +12,25 @@ pub(super) async fn agent_commands(State(app): State<Arc<App>>, Ask(q): Ask<at::
     commands::of(&app, &q.agent).await.map(Json).map_err(no)
 }
 
+/// An agent's settings, as they are now.
+pub(super) async fn agent_settings(State(app): State<Arc<App>>, Ask(q): Ask<at::Settings>) -> Answer<at::Settings> {
+    agent_settings::of(&app, q.agent.as_str()).await.map(Json).map_err(no)
+}
+
+/// He changed one of an agent's settings.
+pub(super) async fn set_setting(State(app): State<Arc<App>>, Sent(s): Sent<at::SetSetting>) -> Answer<at::SetSetting> {
+    agent_settings::set(&app, s).await.map(Json).map_err(|why| match why {
+        agent_settings::Refused::Told(why) => no(why),
+        agent_settings::Refused::BadAsk(why) => No(Refusal::BadAsk { reason: why }),
+    })
+}
+
+/// He put an agent away, or brought it back.
+pub(super) async fn archive(State(app): State<Arc<App>>, Sent(a): Sent<at::Archive>) -> Answer<at::Archive> {
+    held::archive(&app, a.agent.as_str(), a.archived).await.map_err(no)?;
+    done()
+}
+
 /// He stopped what an agent is doing.
 pub(super) async fn stop_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::Stop>) -> Answer<at::Stop> {
     held::stop(&app, &to.agent).await.map_err(no)?;

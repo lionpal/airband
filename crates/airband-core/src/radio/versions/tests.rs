@@ -53,6 +53,8 @@ fn full() -> Feed {
         tasks: vec![crate::agent::Task { id: "1".into(), title: "x".into(), status: crate::agent::TaskStatus::Active }],
         stops: Some(true),
         taking_over: Some(crate::radio::TakingOver::Failed { why: crate::radio::TakeOverFailed::Busy }),
+        settings: 2,
+        archived: true,
     };
     let reply = Reply {
         say: "x".into(),
