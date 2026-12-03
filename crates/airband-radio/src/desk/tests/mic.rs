@@ -385,7 +385,10 @@ fn talk_over(delay: Duration, never: bool) -> (u128, u128, Desk, Arc<Timed>, Arc
     thread::sleep(Duration::from_millis(1000));
     assert_eq!(desk.talk(None, None, None), MicTap::Closed);
     phone.phone.close();
-    let (opened, shown) = (phone.opened.lock().unwrap().expect("the microphone never opened"), phone.shown.lock().unwrap().expect("his words were never shown"));
+    // His words are read again on a thread of their own, and on a busy computer the first reading can come just
+    // after he taps again. When it came is what is measured, so it is waited for, not looked for once.
+    assert!(within(|| phone.shown.lock().unwrap().is_some()), "his words were never shown");
+    let (opened, shown) = (phone.opened.lock().unwrap().expect("the microphone never opened"), phone.shown.lock().unwrap().expect("his words were shown"));
     (opened, shown, desk, phone, link, dir)
 }
 
