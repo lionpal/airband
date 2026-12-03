@@ -1249,7 +1249,7 @@
       {
         "id": "a2",
         "at": 1795109880000,
-        "text": "Message from Charles, sent through Airband: a human said this",
+        "text": "Message from Sam, sent through Airband: a human said this",
         "images": [],
         "his": false
       },
@@ -1283,9 +1283,9 @@
         "his": true
       }
     ],
-    "at": 4719,
+    "at": 4715,
     "told_again": 0,
-    "at_again": 4719,
+    "at_again": 4715,
     "no_transcript": {
       "doing": null,
       "model": null,

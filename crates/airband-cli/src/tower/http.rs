@@ -471,9 +471,9 @@ pub(super) mod tests {
     async fn a_radio_is_known_by_its_pairing_name_exactly_and_never_by_a_made_up_one() {
         let app = app("radio-id");
         // from a pairing whose name is not plain letters: kept under that name, as push and settled answers find it
-        let res = router(app.clone()).oneshot(presence(Some(RadioId("Charles's phone ☎".into())), None)).await.unwrap();
+        let res = router(app.clone()).oneshot(presence(Some(RadioId("Sam's phone ☎".into())), None)).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        assert!(app.read().calls.contains_key("Charles's phone ☎"));
+        assert!(app.read().calls.contains_key("Sam's phone ☎"));
         // a header cannot stand in for a pairing the link already named
         let res = router(app.clone()).oneshot(presence(Some(RadioId("kitchen".into())), Some("someone else"))).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
