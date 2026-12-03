@@ -38,6 +38,8 @@ struct ChoiceCard<Extra: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+            // for the UI tests (apps/apple/UITests), which check a page's choices are still there once it is shown
+            .accessibilityIdentifier("choice")
             if chosen || open { extra() }
         }
         .padding(.horizontal, 14).padding(.vertical, 13)

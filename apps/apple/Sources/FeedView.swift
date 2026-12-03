@@ -521,6 +521,8 @@ private struct FeedRows: View {
                     }
                 }
                 .id(m.id)
+                // for the UI tests (apps/apple/UITests), which find the newest message and check it is in view
+                .accessibilityIdentifier("message")
                 // the message he opened from its notification
                 .background(model.view.opening.map { $0.message == m.id && $0.state == .here } == true ? Palette.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 18))
                 // his own line comes up from the box he sent it from; anything else fades in, rising a little,

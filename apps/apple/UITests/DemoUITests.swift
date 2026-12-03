@@ -1,0 +1,171 @@
+// What he sees, driven as he drives it: the app in its demo (no computer), tapped, typed into and swiped on the
+// simulator. Each test checks what is on the screen, and waits for it rather than for a while.
+//   xcodebuild test -scheme AirbandUITests -destination <a simulator>, or tools/ui-tests.sh
+import XCTest
+
+class DemoTestCase: XCTestCase {
+    let app = XCUIApplication()
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    /// The app opened on the demo's chat of everyone, past the first run, with no notifications asked for and the
+    /// half button on the left edge. `extra`: more of the development switches (apps/apple/Sources/Dev.swift).
+    func launch(_ extra: [String] = []) {
+        app.launchArguments = ["-airband.onboarded", "YES", "-airband.devDemo", "YES", "-airband.devNoPush", "YES", "-airband.edgeSide", "left"] + extra
+        app.launch()
+        XCTAssert(app.buttons["airband. Pairing."].waitForExistence(timeout: 30), "the app did not open")
+    }
+
+    /// The chip of everyone's chat, which is there only on that chat.
+    var everyone: XCUIElement { app.buttons["all agents"] }
+
+    /// Wait up to `seconds` for `fact` to hold, looking again as the screen changes.
+    func until(_ seconds: TimeInterval, _ fact: @escaping () -> Bool) -> Bool {
+        let held = expectation(for: NSPredicate { _, _ in fact() }, evaluatedWith: nil)
+        return XCTWaiter().wait(for: [held], timeout: seconds) == .completed
+    }
+
+    /// `fact` holds for all of `seconds`: for what must not happen, which nothing can be waited for.
+    func steady(_ seconds: TimeInterval, _ fact: @escaping () -> Bool) -> Bool {
+        let broke = expectation(for: NSPredicate { _, _ in !fact() }, evaluatedWith: nil)
+        broke.isInverted = true
+        return XCTWaiter().wait(for: [broke], timeout: seconds) == .completed && fact()
+    }
+}
+
+/// Settings' Listening and Voice pages: their choices are there once the page is shown, and stay. In 1.3 they
+/// flashed and went, because pushing a page over the list told the core Settings had closed.
+final class SettingsUITests: DemoTestCase {
+    func testListeningKeepsItsChoices() { keepsItsChoices("Listening") }
+
+    func testVoiceKeepsItsChoices() { keepsItsChoices("Voice") }
+
+    private func openSettings() {
+        app.buttons["airband. Pairing."].tap()
+        XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 10), "Settings did not open")
+    }
+
+    /// The page's choices, opened from the list, and again once back on it, and again once Settings is closed and
+    /// opened again.
+    private func keepsItsChoices(_ page: String) {
+        launch()
+        openSettings()
+        for time in ["first", "second", "after Settings opened again"] {
+            if time == "after Settings opened again" {
+                app.navigationBars["Settings"].buttons["Done"].tap()
+                XCTAssert(app.navigationBars["Settings"].waitForNonExistence(timeout: 10), "Settings did not close")
+                openSettings()
+            }
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch
+            XCTAssert(row.waitForExistence(timeout: 10), "Settings has no \(page) row (\(time) time)")
+            row.tap()
+            XCTAssert(app.navigationBars[page].waitForExistence(timeout: 10), "the \(page) page did not open (\(time) time)")
+            let choices = app.buttons.matching(identifier: "choice")
+            XCTAssert(choices.firstMatch.waitForExistence(timeout: 10), "the \(page) page shows no choices (\(time) time)")
+            XCTAssert(steady(2) { choices.count > 0 }, "the \(page) page's choices went within 2 s (\(time) time)")
+            XCTAssert(app.navigationBars[page].exists, "the \(page) page closed by itself (\(time) time)")
+            app.navigationBars[page].buttons["Settings"].tap()
+            XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 10), "back from \(page) did not reach Settings (\(time) time)")
+        }
+    }
+}
+
+/// An agent's chat: the keyboard keeps its newest message in view, and both ways back reach everyone's chat.
+final class ChatUITests: DemoTestCase {
+    /// The demo's first agent, by its id in the demo's script (crates/airband-radio/src/demo/script.json).
+    private let agent = "demo-shop-1"
+
+    /// The half button on the left edge, which is there only in a team's or an agent's chat.
+    private var edgeBack: XCUIElement { app.buttons["Back"] }
+
+    private var box: XCUIElement {
+        let field = app.textFields.firstMatch
+        return field.exists ? field : app.textViews.firstMatch
+    }
+
+    /// The agent's chat, as a tap on it would open it.
+    private func openAgent() {
+        launch(["-airband.devLook", agent])
+        XCTAssert(edgeBack.waitForExistence(timeout: 20), "the agent's chat did not open")
+        XCTAssertFalse(everyone.exists, "everyone's chip is still there in the agent's chat")
+    }
+
+    /// The bottom of the newest message, on the screen: the lowest of the messages' parts.
+    private var newestBottom: CGFloat {
+        app.descendants(matching: .any).matching(identifier: "message").allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
+    }
+
+    func testKeyboardKeepsTheNewestMessageInView() {
+        openAgent()
+        // a chat taller than the screen: a few lines typed to the agent, each answered by the demo
+        app.buttons["Type"].tap()
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        let messages = app.descendants(matching: .any).matching(identifier: "message")
+        for n in 1...5 {
+            let before = messages.count
+            box.typeText("Line \(n) for the agent")
+            app.buttons["Send"].tap()
+            XCTAssert(until(10) { messages.count >= before + 2 }, "line \(n) and its answer did not show")
+        }
+        // the box closed, and the chat left and come back to, so it is opened fresh
+        app.buttons["Back to talking"].tap()
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up")
+        edgeBack.tap()
+        XCTAssert(everyone.waitForExistence(timeout: 5), "back did not reach everyone's chat")
+        // opened again from the list of agents, as he would
+        app.buttons["Agents"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo shop 1,")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5), "the list of agents has no demo shop 1")
+        row.tap()
+        XCTAssert(edgeBack.waitForExistence(timeout: 5), "the agent's chat did not open again")
+        app.buttons["Type"].tap()
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        box.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssert(keyboard.waitForExistence(timeout: 5), "no keyboard came up")
+        let inView = until(3) { self.newestBottom > 0 && self.newestBottom <= self.box.frame.minY + 1 }
+        XCTAssert(inView, "the newest message (bottom at \(newestBottom)) is under the text box (top at \(box.frame.minY)) or the keyboard (top at \(keyboard.frame.minY))")
+    }
+
+    func testEdgeButtonGoesBackToEveryone() {
+        openAgent()
+        edgeBack.tap()
+        XCTAssert(everyone.waitForExistence(timeout: 5), "the half button did not go back to everyone's chat")
+        XCTAssert(everyone.isSelected, "everyone's chip is not the one chosen")
+        XCTAssertFalse(edgeBack.exists, "the half button is still there on everyone's chat")
+    }
+
+    func testSwipeFromTheLeftGoesBackToEveryone() {
+        openAgent()
+        // from the very edge, above the half button (which hangs in the middle of it), most of the way across
+        let window = app.windows.firstMatch
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.3)).withOffset(CGVector(dx: 4, dy: 0))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: window.frame.width * 0.75, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssert(everyone.waitForExistence(timeout: 5), "a swipe from the left edge did not go back to everyone's chat")
+        XCTAssert(everyone.isSelected, "everyone's chip is not the one chosen")
+    }
+}
+
+/// The paste button by the + button, and the way to add an account.
+final class ComposerUITests: DemoTestCase {
+    func testPasteButtonClearsThePlusButton() throws {
+        UIPasteboard.general.string = "https://airband.dev"
+        launch()
+        let paste = app.buttons["Paste"]
+        guard paste.waitForExistence(timeout: 10) else { throw XCTSkip("the system's paste button did not show for what the test copied") }
+        let plus = app.buttons["Attach, or quick messages"]
+        XCTAssert(plus.exists, "no + button")
+        let overlap = paste.frame.intersection(plus.frame)
+        XCTAssert(overlap.isNull || overlap.width * overlap.height < 1, "the paste button \(paste.frame) covers the + button \(plus.frame)")
+    }
+
+    /// The demo's Settings list has no Accounts row (it is for a paired computer): the page is opened as that row
+    /// would open it, by its development switch.
+    func testAccountsOffersTheCommandToAdd() throws {
+        launch(["-airband.devAccounts", "YES"])
+        XCTAssert(app.navigationBars["Accounts"].waitForExistence(timeout: 10), "the Accounts page did not open")
+        XCTAssert(app.buttons["Copy airband accounts add"].waitForExistence(timeout: 15), "the Accounts page has no row to copy `airband accounts add`")
+    }
+}

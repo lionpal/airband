@@ -201,3 +201,22 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
     scheme:
       testTargets: [AirbandEndToEnd]
+  # What he sees, screen by screen: the app driven as he drives it, in its demo (no computer), on the simulator.
+  # Catches what the core's tests cannot, such as a page that empties once it is shown:
+  # xcodebuild test -scheme AirbandUITests, or tools/ui-tests.sh on a simulator of its own
+  AirbandUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Airband
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.airband.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Airband
+        # it drives the app from outside and calls none of the Rust core
+        OTHER_LDFLAGS: ""
+    scheme:
+      testTargets: [AirbandUITests]
