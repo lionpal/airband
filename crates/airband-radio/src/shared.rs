@@ -1,7 +1,8 @@
 //! What the app and its notification extension both keep that is no secret, in the folder they share (an iPhone
 //! App Group's container): each team's colour, the sets of buttons a notification can carry, what became
-//! of the latest notifications (for the connection record), and what the tile shows ([`crate::tile`]). Keys and
-//! pairing links stay where the host keeps secrets.
+//! of the latest notifications (for the connection record), what the latest ones said (for the chat, before
+//! the computer is asked), and what the tile shows ([`crate::tile`]). Keys and pairing links stay where the host
+//! keeps secrets.
 //!
 //! Two processes write here. Each kind is changed under a lock on a file beside it, held across processes, so
 //! one never writes over what the other has just kept.
@@ -42,6 +43,13 @@ impl SharedFolder {
     }
     fn notices_now(&self) -> (Vec<NoticeShown>, Keeper) {
         let (kept, keeper, loaded) = Keeper::open::<Vec<NoticeShown>>(Some(self.at("notices.json")));
+        if let Some(trouble) = loaded.trouble() {
+            eprintln!("airband: {trouble}");
+        }
+        (kept, keeper)
+    }
+    fn arrived_now(&self) -> (Vec<Arrived>, Keeper) {
+        let (kept, keeper, loaded) = Keeper::open::<Vec<Arrived>>(Some(self.at("arrived.json")));
         if let Some(trouble) = loaded.trouble() {
             eprintln!("airband: {trouble}");
         }
@@ -123,6 +131,30 @@ impl SharedFolder {
         keeper.save(&kept).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
     }
 
+    /// Keep what a notification just opened ([`crate::open_notice`]) says, for the app to show in the chat the
+    /// moment it opens ([`crate::Desk::arrived`]): newest last, no more than [`KEPT_ARRIVED`], a message once, in
+    /// its newest words. One that takes a line down lets that message's go. False when it was not kept.
+    pub fn keep_arrived(&self, opening: crate::NoticeOpening, at: u64) -> bool {
+        let Some(_held) = self.locked("arrived.lock") else { return false };
+        let (mut kept, keeper) = self.arrived_now();
+        match opening {
+            crate::NoticeOpening::Opened { notice: n } => {
+                kept.retain(|a| a.message != n.message);
+                kept.push(Arrived { station: n.station, message: n.message, rev: n.rev, from: n.title, words: n.body, room: n.room, agent: n.agent, at });
+                let extra = kept.len().saturating_sub(KEPT_ARRIVED);
+                kept.drain(..extra);
+            }
+            crate::NoticeOpening::Withdrawn { message, .. } => kept.retain(|a| a.message != message),
+            crate::NoticeOpening::Plain { .. } => return true,
+        }
+        keeper.save(&kept).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
+    }
+
+    /// What the latest notifications said, oldest first.
+    pub fn arrived(&self) -> Vec<Arrived> {
+        self.arrived_now().0
+    }
+
     /// What became of the latest notifications, oldest first.
     pub fn notices(&self) -> Vec<NoticeShown> {
         self.notices_now().0
@@ -174,6 +206,29 @@ fn newest_first(kept: Vec<Vec<String>>, options: Vec<String>) -> Vec<Vec<String>
 
 /// How many notifications' outcomes are kept.
 pub const KEPT_NOTICES: usize = 20;
+
+/// How many notifications' words are kept for the chat.
+pub const KEPT_ARRIVED: usize = 20;
+
+/// What one notification said, as the phone opened it: the chat shows it in these words from the moment the app
+/// opens until the computer's own chat has the message ([`crate::Desk::arrived`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+pub struct Arrived {
+    /// The computer it came from, as [`crate::OpenedNotice::station`].
+    pub station: String,
+    /// The message it is about.
+    pub message: String,
+    /// The message's change count when it was sent.
+    pub rev: u64,
+    /// Who it is from and what it says, as the notification showed them.
+    pub from: String,
+    pub words: String,
+    /// Its team's room and its agent, either empty when it had none.
+    pub room: String,
+    pub agent: String,
+    /// When it arrived, in milliseconds since 1970.
+    pub at: u64,
+}
 
 /// What the phone did with one notification: when, and what it showed. No words of it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
@@ -275,6 +330,36 @@ mod tests {
         let lines = shared.notice_lines();
         assert!(lines.last().unwrap().ends_with("shown without its words: the pairings could not be read (error -25308)"), "{lines:?}");
         assert!(lines[0].ends_with("request for leave m4 shown with Allow and Deny"), "{lines:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A notification as the phone opened it.
+    fn opened(message: &str, rev: u64, body: &str) -> crate::NoticeOpening {
+        crate::NoticeOpening::Opened { notice: crate::OpenedNotice { station: "ch1".into(), message: message.into(), title: "shop 1".into(), subtitle: String::new(), body: body.into(), badge: "S1".into(), colour: None, room: "ch1/shop".into(), agent: "a1".into(), question: false, options: Vec::new(), permission: false, buttons: crate::NoticeButtonSet::Reply, thread: "ch1/a1".into(), level: crate::NoticeLevel::Active, tag: format!("t{message}"), rev, replacing: false } }
+    }
+
+    #[test]
+    fn what_each_notification_said_is_kept_for_the_chat_once_in_its_newest_words_until_it_is_taken_down() {
+        let (shared, dir) = folder();
+        assert!(shared.arrived().is_empty());
+        for n in 0..KEPT_ARRIVED + 2 {
+            assert!(shared.keep_arrived(opened(&format!("m{n}"), n as u64, "Done."), 1_000 + n as u64));
+        }
+        let kept = shared.arrived();
+        assert_eq!(kept.len(), KEPT_ARRIVED);
+        assert_eq!(kept[0].message, "m2");
+        // newer words for one already kept: once, last, in those words
+        assert!(shared.keep_arrived(opened("m5", 5, "Done, with the summary."), 9_000));
+        let kept = shared.arrived();
+        assert_eq!(kept.iter().filter(|a| a.message == "m5").count(), 1);
+        let last = kept.last().unwrap();
+        assert_eq!((last.message.as_str(), last.words.as_str(), last.from.as_str(), last.station.as_str(), last.room.as_str(), last.agent.as_str(), last.rev, last.at), ("m5", "Done, with the summary.", "shop 1", "ch1", "ch1/shop", "a1", 5, 9_000));
+        // taken down: no longer news, so not shown
+        assert!(shared.keep_arrived(crate::NoticeOpening::Withdrawn { message: "m5".into(), tag: "tm5".into(), why: airband_core::radio::Withdrawn::Heard }, 9_500));
+        assert!(!shared.arrived().iter().any(|a| a.message == "m5"));
+        // one that could not be opened changes nothing
+        assert!(shared.keep_arrived(crate::NoticeOpening::Plain { why: crate::NoticeTrouble::NotSealed }, 9_600));
+        assert_eq!(shared.arrived().len(), KEPT_ARRIVED - 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 

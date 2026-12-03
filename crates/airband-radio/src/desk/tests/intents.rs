@@ -97,10 +97,13 @@ fn a_computer_not_reached_is_sent_the_choice_when_it_is_and_then_it_is_kept_for_
     desk.choose_for(ChoiceJob::Reads, id, None, HashMap::new(), false).unwrap();
     let waiting = reads_lines(&desk);
     assert_eq!(laptop.asked_on::<at::Reads>(), 0);
-    // it is reached: it is sent the choice, and with every computer having it nothing is left waiting
+    // it is reached: it is sent the choice, by its own connection, and with every computer having it nothing is
+    // left waiting
     laptop.away.store(false, std::sync::atomic::Ordering::SeqCst);
-    let epoch = desk.shared.state.lock().unwrap().computer(&laptop_id).map(|c| c.epoch).unwrap();
-    crate::choices::tell_reads(&desk.shared, &laptop_id, epoch, true);
+    let began = std::time::Instant::now();
+    while standing_of(&desk, &laptop_id) != Some(super::super::intents::Delivery::Done) && began.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(20));
+    }
     let kept = desk.shared.chooser.reads_intent();
     let after = reads_lines(&desk);
     desk.stop();
@@ -287,6 +290,7 @@ fn reached_without_rounds(desk: &Desk, link: &str) -> (StationId, u64) {
         tried: true,
         answered_at: Some(std::time::Instant::now()),
         answered_wall: Some(std::time::SystemTime::now()),
+        connected: std::time::SystemTime::now(),
         fails: 0,
         failing_since: None,
         reads: String::new(),

@@ -18,6 +18,8 @@ enum Opening {
         }
         // the tile learns of it here too, when the app may not be running
         Opening.tile(opening)
+        // and the chat: what it says is on screen the moment the app opens, before the computer is asked
+        _ = Together.folder?.keepArrived(opening: opening, at: UInt64(Date().timeIntervalSince1970 * 1000))
         let note: OpenedNotice
         switch opening {
         case .plain(let why): return hand(request.content, .plain(why: why))

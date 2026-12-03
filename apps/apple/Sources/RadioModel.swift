@@ -120,11 +120,18 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         }
         #endif
         let center = NotificationCenter.default
-        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in Timings.mark("foreground") }
+        // coming forward: what the notifications brought meanwhile is shown, and a request left open when the
+        // app went away is dead by now, so the computers are asked again, at once, before the app is even active
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Timings.mark("foreground")
+            self?.setFront(true)
+            self?.showArrived()
+            DispatchQueue.global(qos: .userInitiated).async { self?.desk.wake() }
+        }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Timings.mark("active")
             self?.setFront(true)
-            // a request left open when the app went away is dead by now: ask the computers again, at once
+            // also when it was only covered (Control Center, a call): the desk leaves a computer that answered lately
             DispatchQueue.global(qos: .userInitiated).async { self?.desk.wake() }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.wentAway() }
@@ -135,7 +142,15 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
             self.connect(links)
         }
         if let links { connect(links) }
+        showArrived()
         Timings.mark("linked")
+    }
+
+    /// What the notifications that arrived while the app was away said, as the extension kept it: in the chat at
+    /// once, in their words, until each computer's chat has the message.
+    private func showArrived() {
+        guard let folder = Together.folder else { return }
+        desk.arrived(arrived: folder.arrived())
     }
 
     /// The kept pairing links, or nil when the Keychain could not be read: then nothing is connected and nothing

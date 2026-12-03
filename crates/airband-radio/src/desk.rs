@@ -128,6 +128,8 @@ pub(crate) struct Computer {
     /// The same moment by the clock on the wall. The other clock stands still while the phone sleeps, so an
     /// hour in his pocket is a few seconds by it; this one says how long ago it really was.
     answered_wall: Option<std::time::SystemTime>,
+    /// When its connection was made, by the clock on the wall: one made a moment ago is the one asking now.
+    connected: std::time::SystemTime,
     fails: u32,
     failing_since: Option<std::time::Instant>,
     /// What reads the agents' messages there, by name.
@@ -155,6 +157,8 @@ pub(super) const LANDING: Duration = Duration::from_secs(15);
 /// that and a margin has a dead line. A timer standing in for a fact: iOS does not say which of the app's
 /// requests it cut when it put the app away.
 const DEAD_LINE: Duration = Duration::from_secs(airband_core::HOLD.as_secs() + 7);
+/// A connection made this recently is still making its first request: asking afresh would only start it again.
+const FRESH: Duration = Duration::from_secs(5);
 /// What he is told when the team he picked has no agents left, so no computer has it.
 pub(super) const NO_TEAM: &str = "That team has no agents now.";
 impl Computer {
@@ -173,6 +177,7 @@ impl Computer {
             tried: false,
             answered_at: None,
             answered_wall: None,
+            connected: std::time::SystemTime::now(),
             fails: 0,
             failing_since: None,
             reads: String::new(),
@@ -239,6 +244,8 @@ pub(crate) struct State {
     focus: Focus,
     /// The message he opened the app from a notification for, while he is still on it.
     opening: Option<Opening>,
+    /// What the notifications that arrived while the app was away said ([`Desk::arrived`]).
+    arrived: Vec<crate::Arrived>,
     /// Whether he is trying the demo, as this device keeps it.
     demo: KeptDemo,
     /// The box he types in, as far as the commands it can offer go.
@@ -579,12 +586,14 @@ impl Desk {
     }
     /// The app is in front of him again. A request that was open when it went to the background is dead and
     /// would not be noticed for most of a minute, so a computer that has not answered lately is asked afresh,
-    /// now. Cheap to call whenever the app comes forward.
+    /// now, unless its connection was made a moment ago and is asking already (the app has just been launched).
+    /// Cheap to call whenever the app comes forward.
     pub fn wake(&self) {
         let stale: Vec<StationId> = {
             let state = self.shared.state.lock().unwrap();
             // by the clock on the wall: the phone slept while the app was away, and the other clock did not count it
-            state.computers.iter().filter(|s| s.answered_wall.is_none_or(|t| t.elapsed().map_or(true, |gone| gone > DEAD_LINE))).map(|s| s.id()).collect()
+            let past = |t: Option<std::time::SystemTime>, by: Duration| t.is_none_or(|t| t.elapsed().map_or(true, |gone| gone > by));
+            state.computers.iter().filter(|s| past(s.answered_wall, DEAD_LINE) && past(Some(s.connected), FRESH)).map(|s| s.id()).collect()
         };
         self.reconnect_these(stale);
     }
@@ -595,7 +604,9 @@ impl Desk {
     pub fn catch_up(&self, seconds: u32) -> bool {
         let began = std::time::Instant::now();
         self.reconnect();
-        let all_answered = || self.shared.state.lock().unwrap().computers.iter().all(|s| s.answered_at.is_some_and(|t| t >= began));
+        // answered on the connection just made: an answer to the one before, landing as it was replaced, says
+        // nothing of now
+        let all_answered = || self.shared.state.lock().unwrap().computers.iter().all(|s| s.answered_at.is_some_and(|t| t >= began) && s.answered_wall.is_some_and(|t| t >= s.connected));
         // a timer standing in for a fact: the system gives a woken app a few seconds and does not say how many are left
         while !all_answered() {
             if began.elapsed() >= Duration::from_secs(seconds.into()) {
@@ -654,6 +665,7 @@ impl Desk {
                     continue;
                 };
                 computer.epoch = epoch;
+                computer.connected = std::time::SystemTime::now();
                 std::mem::replace(&mut computer.radio, radio.clone())
             };
             self.shared.moved.notify_all();

@@ -18,6 +18,40 @@ impl Trail {
         }
         Arc::new(Trail { lines: Mutex::new(lines), keeper })
     }
+
+    /// Write a step down: in `steps` for whoever is following this one request, and in the trail itself when
+    /// it failed, when it carried something he said, or when it is the first to work after a failure.
+    pub(super) fn note(&self, steps: &mut Vec<Step>, ordered: bool, began: std::time::Instant, what: &str, way: Way, outcome: Result<u16, LinkError>) {
+        let step = Step { at: now_ms(), what: what.to_string(), way, outcome, ms: began.elapsed().as_millis() as u64 };
+        let recovered = step.outcome.is_ok() && self.last_by(way).is_some_and(|s| s.outcome.is_err());
+        if step.outcome.is_err() || ordered || recovered {
+            self.keep(Line::Step(step.clone()));
+        }
+        steps.push(step);
+    }
+
+    /// Add a line to the trail, and to its file.
+    pub(super) fn keep(&self, line: Line) {
+        let mut trail = self.lines.lock().unwrap();
+        // a file that could not be read when the app opened: once it can be, its lines come first
+        crate::kept::again(&self.keeper, &mut *trail);
+        trail.push_back(line);
+        while trail.len() > TRAIL {
+            trail.pop_front();
+        }
+        // the record is for him to read: one that could not be kept says so in itself, the first time in a row
+        if let Some(why) = self.keeper.save(&*trail).news() {
+            trail.push_back(Line::Remark { at: now_ms(), what: format!("{} The lines after this are lost when the app closes.", crate::kept::not_kept(why)) });
+        }
+    }
+
+    /// How the last try each way went.
+    pub(super) fn last_by(&self, way: Way) -> Option<Step> {
+        self.lines.lock().unwrap().iter().rev().find_map(|l| match l {
+            Line::Step(s) if s.way == way => Some(s.clone()),
+            _ => None,
+        })
+    }
 }
 
 impl crate::kept::Rejoin for std::collections::VecDeque<Line> {
