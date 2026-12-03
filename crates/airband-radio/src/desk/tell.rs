@@ -7,15 +7,25 @@ use super::*;
 use airband_core::radio::PushTarget;
 use airband_core::relay::PushService;
 
-#[uniffi::export]
+/// What the screens read of these, through [`Desk::view`] ([`crate::DeskSettings`]).
 impl Desk {
     /// How the model that writes his summaries is told to write them: his own text, or the usual one in full
     /// until he changes it. For the box he edits it in. The rest of what that model is told is his computer's,
     /// and fixed.
-    pub fn summary_brief(&self) -> String {
+    pub(crate) fn summary_brief(&self) -> String {
         let state = self.shared.state.lock().unwrap();
         airband_core::summary::how(state.intents.now.brief.as_ref().and_then(|i| i.wanted.0.as_deref())).to_string()
     }
+
+    /// Whether each new agent session on his computers is told that he reads it on his phone, and how to write
+    /// for that. Off until he turns it on.
+    pub(crate) fn for_phone(&self) -> bool {
+        self.shared.state.lock().unwrap().intents.now.for_phone.as_ref().is_some_and(|i| i.wanted)
+    }
+}
+
+#[uniffi::export]
+impl Desk {
 
     /// Write his summaries this way from now on: `text` is the whole of how, in his words. Every computer is
     /// told, now and whenever one is reached. Err, in words for him, when it cannot be used.
@@ -28,12 +38,6 @@ impl Desk {
     /// Back to the usual text.
     pub fn reset_summary_brief(&self) {
         self.want_brief(None);
-    }
-
-    /// Whether each new agent session on his computers is told that he reads it on his phone, and how to write
-    /// for that. Off until he turns it on.
-    pub fn for_phone(&self) -> bool {
-        self.shared.state.lock().unwrap().intents.now.for_phone.as_ref().is_some_and(|i| i.wanted)
     }
 
     /// Turn it on or off: every computer is told, now and whenever one is reached. Sessions already running

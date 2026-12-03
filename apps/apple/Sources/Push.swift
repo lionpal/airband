@@ -47,38 +47,38 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// With the app in front the chat already shows it. Only "not sent" is worth a banner there.
+    /// With the app in front the chat already shows it: the core says which are worth a banner there.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        done(notification.request.content.categoryIdentifier == NoticeButtons.failed ? [.banner, .sound] : [])
+        done(noticeInFront(carry: notification.request.content.userInfo[noticeCarryKey()] as? String) ? [.banner, .sound] : [])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
-        let info = response.notification.request.content.userInfo
-        let (room, agent) = (info["room"] as? String ?? "", info["agent"] as? String ?? "")
-        // what the agent is called now: the notification carries only its id
+        let carry = response.notification.request.content.userInfo[noticeCarryKey()] as? String
+        // a tap on the notification itself has no button; what to do is the core's
+        let action = response.actionIdentifier == UNNotificationDefaultActionIdentifier ? nil : response.actionIdentifier
         // the system calls this on the main thread
         let model = MainActor.assumeIsolated { RadioModel.shared }
-        let called = MainActor.assumeIsolated { model.member(agent)?.agent.callsign }
-        let text: String?
-        var tapped: Tapped?
-        switch response.actionIdentifier {
-        case UNNotificationDefaultActionIdentifier:
-            // a tap on the notification itself: open on that message, once the chat has caught up to it
-            let (station, message, rev) = (info["station"] as? String ?? "", info["message"] as? String ?? "", (info["rev"] as? NSNumber)?.uint64Value ?? 0)
-            // who it is from and what it says, as the notification showed them: the chat shows these until it has the message
-            let (from, words) = (info["from"] as? String ?? "", info["words"] as? String ?? "")
+        let todo = noticeResponse(carry: carry, action: action, typed: (response as? UNTextInputNotificationResponse)?.userText)
+        switch todo {
+        case .open(let station, let message, let rev, let room, let agent, let from, let words):
+            // open on that message, once the chat has caught up to it, in the notification's words until then
             DispatchQueue.main.async {
-                if !message.isEmpty { model.openMessage(station: station, message: message, rev: rev, room: room, agent: agent, from: from, words: words) }
+                model.openMessage(station: station, message: message, rev: rev, room: room, agent: agent, from: from, words: words)
                 done()
             }
             return
-        case NoticeButtons.typed: text = (response as? UNTextInputNotificationResponse)?.userText
-        case let id:
-            // what the button stood for, read by the core from the id it made the button with, and its words
-            let button = noticeButton(action: id, options: info["options"] as? [String] ?? [])
-            (text, tapped) = (button?.words, button?.tapped)
+        case .look(let room, let agent):
+            DispatchQueue.main.async {
+                model.look(room: room, agent: agent)
+                done()
+            }
+            return
+        case .nothing: return done()
+        case .answer: break
         }
-        guard let text = text?.trimmed, !text.isEmpty, let station = info["station"] as? String, let message = info["message"] as? String else { return done() }
+        guard case .answer(let station, let message, let room, let agent, let text, let tapped, let notice) = todo else { return done() }
+        // what the agent is called now: the notification carries only its id
+        let called = MainActor.assumeIsolated { model.member(agent)?.agent.callsign }
         // the system allows some seconds for this with the app behind the lock screen. When they run out
         // before the core has an answer, he is told it is still on its way, and the work is let go
         let finish = Once()
@@ -89,8 +89,7 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
                 UIApplication.shared.endBackgroundTask(task)
             }
         }
-        // one notice for this answer: what is said later replaces what was said before it
-        let notice = "answer-" + message
+        // one notice for this answer (`notice`): what is said later replaces what was said before it
         task = UIApplication.shared.beginBackgroundTask(withName: "answer") {
             Self.say(notice, answerNotice(outcome: nil, callsign: called, text: text), room: room, agent: agent)
             end()
@@ -130,7 +129,7 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         content.body = told.body
         content.sound = .default
         content.categoryIdentifier = NoticeButtons.failed
-        content.userInfo = ["room": room, "agent": agent]
+        content.userInfo = [noticeCarryKey(): noticeCarry(carry: .told(room: room, agent: agent))]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notice, content: content, trigger: nil))
     }
 }

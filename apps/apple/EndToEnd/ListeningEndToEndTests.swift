@@ -19,7 +19,7 @@ final class ListeningEndToEndTests: XCTestCase {
         XCTAssertEqual(phone.desk.setLinks(links: [pairing.link]).links, [pairing.link])
         let agent = try phone.agentOnline()
 
-        let model = try XCTUnwrap(phone.desk.choices(job: .ears).first { $0.place == .phone }, "a listening model is offered on this phone")
+        let model = try XCTUnwrap(earChoices(phone.desk).first { $0.place == .phone }, "a listening model is offered on this phone")
         // chosen: fetched, then got ready, which Settings shows while it happens
         let choosing = DispatchQueue(label: "choosing")
         var chose: Result<Void, Error>?
@@ -30,11 +30,11 @@ final class ListeningEndToEndTests: XCTestCase {
         }
         var sawPreparing = false
         while done.wait(timeout: .now() + 0.2) == .timedOut {
-            if case .preparing? = phone.desk.choices(job: .ears).first(where: { $0.id == model.id })?.readying?.step { sawPreparing = true }
+            if case .preparing? = earChoices(phone.desk).first(where: { $0.id == model.id })?.readying?.step { sawPreparing = true }
         }
         try XCTUnwrap(chose).get()
         XCTAssertTrue(sawPreparing, "Settings never said it was being got ready")
-        let chosen = try XCTUnwrap(phone.desk.choices(job: .ears).first { $0.id == model.id })
+        let chosen = try XCTUnwrap(earChoices(phone.desk).first { $0.id == model.id })
         XCTAssertTrue(chosen.chosen)
         XCTAssertEqual(chosen.state, .ready)
         XCTAssertNil(phone.desk.cannotListen())
@@ -64,7 +64,7 @@ final class ListeningEndToEndTests: XCTestCase {
         defer { phone.unpair() }
         XCTAssertEqual(phone.desk.setLinks(links: [pairing.link]).links, [pairing.link])
         let agent = try phone.agentOnline()
-        let services = phone.desk.choices(job: .ears).filter { $0.place == .service }
+        let services = earChoices(phone.desk).filter { $0.place == .service }
         XCTAssertEqual(Set(services.map(\.provider)), ["azure", "elevenlabs", "gemini", "openai", "groq", "local"])
         for service in services {
             try phone.desk.chooseFor(job: .ears, id: service.id, key: service.key ? "stand-in-key" : nil, settings: [:], later: false)
@@ -208,4 +208,10 @@ final class Speaking: DeskHost, @unchecked Sendable {
     func watching() -> Bool { true }
     func secret(name: String) -> String? { lock.lock(); defer { lock.unlock() }; return secrets[name] }
     func keepSecret(name: String, value: String?) { lock.lock(); secrets[name] = value; lock.unlock() }
+}
+
+/// What can listen, and how each stands, as Settings shows it: the core says it while a screen of them is open.
+private func earChoices(_ desk: Desk) -> [Choice] {
+    desk.settingsOpen(open: true)
+    return desk.view().settings?.jobs.first { $0.job == .ears }?.choices ?? []
 }

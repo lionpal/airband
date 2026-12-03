@@ -225,7 +225,8 @@ extension ChoiceJob {
 
 /// Everything he can choose for one job, as cards: the one chosen is marked, and tapping another chooses it.
 /// The same view is the body of that job's first-run screen and of its Settings page. It draws what the core
-/// lists (`RadioModel.choices`); what it decides is only how a card opens.
+/// lists (`RadioModel.choices`), which the core says again whenever any of it changes, fetching included; what
+/// it decides is only how a card opens.
 struct ChoicePicker: View {
     @EnvironmentObject var model: RadioModel
     let job: ChoiceJob
@@ -234,10 +235,8 @@ struct ChoicePicker: View {
     @State private var asking: Choice?
     @State private var more = false
     @State private var wrong: String?
-    private let tick = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
-    private var all: [Choice] { model.choices[job] ?? [] }
-    private var working: Bool { all.contains { if case .working = $0.state { return true } else { return false } } }
+    private var all: [Choice] { model.choices(job) }
     /// The computers that said no to what writes his summaries, each with why.
     private var refused: [DeskReachLine] { model.view.intents.first { $0.kind == .reads }?.computers ?? [] }
 
@@ -252,11 +251,10 @@ struct ChoicePicker: View {
                 .id(c.id)
             }
             MoreServices(shown: $more)
-            ContactRow(from: .job(job: job))
+            ContactRow(note: model.jobs.first { $0.job == job }?.contact)
             if let wrong { Text(wrong).font(.system(size: 13)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .onAppear {
-            model.refreshChoices(); model.refreshCatalog()
             #if DEBUG
             // development only: `-airband.devOpen <service>` opens that service's card, as a tap on it would
             if let dev = Dev.text("devOpen") {
@@ -264,9 +262,6 @@ struct ChoicePicker: View {
             }
             #endif
         }
-        .onChange(of: model.catalogRev) { _, _ in model.refreshChoices() }
-        // while something is being fetched, how far along it is
-        .onReceive(tick) { _ in if working { model.refreshChoices() } }
         .confirmationDialog(asking.map { job.asks($0.title, download: $0.megabytesToFetch) } ?? "", isPresented: $asking.isSet(), titleVisibility: .visible) {
             Button(asking?.megabytesToFetch == nil ? "Switch" : "Download") { if let c = asking { choose(c) } }
             Button("Cancel", role: .cancel) {}
@@ -413,7 +408,7 @@ struct ToolsPicker: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ForEach(codingTools(), id: \.id) { tool in
+            ForEach(model.settings?.codingTools ?? [], id: \.id) { tool in
                 let on = model.tools.contains(tool.id)
                 ChoiceCard(title: tool.name, chosen: on, mark: Marks.tool(tool.id)) {
                     if single {
@@ -426,10 +421,10 @@ struct ToolsPicker: View {
                     }
                 }
             }
-            ContactRow(from: .tools)
+            ContactRow(note: model.settings?.toolsContact)
         }
-        .confirmationDialog("Which sign-in writes your summaries?", isPresented: Binding(get: { !single && model.summaryTool.ask }, set: { _ in }), titleVisibility: .visible) {
-            ForEach(codingTools().filter { model.summaryTool.can.contains($0.id) }, id: \.id) { tool in
+        .confirmationDialog("Which sign-in writes your summaries?", isPresented: Binding(get: { !single && model.summaryTool?.ask == true }, set: { _ in }), titleVisibility: .visible) {
+            ForEach((model.settings?.codingTools ?? []).filter { model.summaryTool?.can.contains($0.id) == true }, id: \.id) { tool in
                 Button(tool.name) { model.setSummaryTool(tool.id) }
             }
         }

@@ -34,7 +34,7 @@ extension RadioModel {
     func work(_ done: @escaping (String?) -> Void, _ call: @escaping () throws -> Void) {
         ask("That did not work. Try again.", call) { _, wrong in
             self.keepModelsOutOfBackup()
-            self.refreshChoices()
+            self.refresh()
             done(wrong)
         }
     }

@@ -57,11 +57,18 @@ import XCTest
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "the video to trim again was let go")
     }
 
+    func testWhatTheKeychainGaveGoesToTheCoreAsItWasAndAFailedReadIsNeverNothingKept() {
+        XCTAssertEqual(KeychainRead<[String]>.found(["a"]).kept, .found(links: ["a"]))
+        XCTAssertEqual(KeychainRead<[String]>.none.kept, .nothing)
+        XCTAssertEqual(KeychainRead<[String]>.failed(-25308).kept, .unread)
+    }
+
     func testAPastedLinkThatIsNotOneIsToldAsThat() {
         let board = UIPasteboard.withUniqueName()
         defer { UIPasteboard.remove(withName: board.name) }
         board.string = "  not a link\n"
-        XCTAssertEqual(RadioModel.shared.pairPasted(from: board), RadioModel.notALink)
+        // what he is told is the core's, the same as for any other words that are not a link
+        XCTAssertEqual(RadioModel.shared.pairPasted(from: board), RadioModel.shared.desk.pair(link: "not a link").told)
         board.string = nil
         XCTAssertNotNil(RadioModel.shared.pairPasted(from: board))
     }

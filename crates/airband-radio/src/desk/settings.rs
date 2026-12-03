@@ -1,0 +1,267 @@
+//! What his Settings and the first run show, as part of [`Desk::view`]: each job with what can be chosen for it,
+//! his coding tools, how his summaries are written, and which step of the first run he is on. Worked out only
+//! while one of those screens is open ([`Desk::settings_open`]): it asks the host for the keys it keeps.
+//!
+//! While something is being fetched or got ready, the desk watches how far it has got and tells the host each
+//! time that changes ([`watch_work`]): a screen never asks again on a timer of its own.
+use super::*;
+use crate::choices::{Choice, ContactFrom, ContactNote, DownloadAsk, SummaryTool};
+
+/// How long a newer catalogue is not asked for again once it has been: opening Settings again a moment later
+/// asks nothing.
+const CATALOGUE_AGAIN: Duration = Duration::from_secs(300);
+/// How often what is being fetched or got ready is looked at while it is under way.
+const WORK_LOOK: Duration = Duration::from_millis(250);
+
+/// One job he chooses something for, as Settings and the first run show it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DeskJob {
+    pub job: ChoiceJob,
+    /// Everything he can choose for it, in the order to show it, each with how it stands.
+    pub choices: Vec<Choice>,
+    /// What is chosen for it, in a few words, for its row in Settings.
+    pub chosen: String,
+    /// A text to the person who makes airband, for the end of its list. Nothing when this build names no one.
+    pub contact: Option<ContactNote>,
+}
+
+/// What his Settings and the first run show.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DeskSettings {
+    /// Each job, in the order the first run asks about them.
+    pub jobs: Vec<DeskJob>,
+    /// Every coding tool airband works with, in the order to show them.
+    pub coding_tools: Vec<crate::services::CodingTool>,
+    /// The ones he uses, by id.
+    pub tools: Vec<String>,
+    /// Whose sign-in writes his summaries, and whether he is to be asked which.
+    pub summary_tool: SummaryTool,
+    /// A text to the person who makes airband, for the end of the list of coding tools, and for Settings.
+    pub tools_contact: Option<ContactNote>,
+    pub contact: Option<ContactNote>,
+    /// What the first run asks once before it downloads anything: the models chosen for this phone that are not
+    /// on it. Nothing when there are none.
+    pub downloads: Option<DownloadAsk>,
+    /// How his summaries are to be written, the whole text.
+    pub brief: String,
+    /// New agent sessions are told he reads them on his phone.
+    pub for_phone: bool,
+    /// The first run, while he is going through it.
+    pub first_run: Option<FirstRun>,
+}
+
+/// One screen of the first run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FirstRunPage {
+    /// The coding agent he uses most.
+    Tools,
+    /// What does one job.
+    Job { job: ChoiceJob },
+    /// Putting airband on his computer and pairing the two.
+    Computer,
+}
+
+/// What the main button of a first-run screen does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FirstRunGo {
+    /// On to the next screen, or done.
+    Continue,
+    /// Scan the code his computer shows.
+    Scan,
+}
+
+/// Where he is in the first run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FirstRun {
+    /// The screen he is on, counted from 0.
+    pub at: u32,
+    /// How many screens there are: the computer's is left out for someone paired already.
+    pub steps: u32,
+    pub page: FirstRunPage,
+    /// What the main button does, and whether it can be pressed yet: the first screen waits for him to pick a
+    /// coding agent, and none is picked for him.
+    pub go: FirstRunGo,
+    pub can_go: bool,
+    /// There is a screen to go back to.
+    pub back: bool,
+    /// A pairing link can be pasted here.
+    pub paste: bool,
+    /// He is paired on the computer's screen, by the scan, a link or the demo: the first run is over.
+    pub done: bool,
+}
+
+/// What the main button of the first run did ([`Desk::first_run_go`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FirstRunNext {
+    /// On to the next screen.
+    Moved,
+    /// The first run is over: fetch what he chose and close.
+    Finish,
+    /// Open the scanner.
+    Scan,
+    /// Nothing: it cannot be pressed yet, or no first run is open.
+    Nothing,
+}
+
+/// Which screen of the first run he is on.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FirstRunAt(u32);
+
+impl FirstRunAt {
+    /// The first run's screens, for this many jobs, paired or not, with these coding tools chosen.
+    fn shown(self, jobs: &[ChoiceJob], paired: bool, tools: bool) -> FirstRun {
+        let at = self.0;
+        let last = jobs.len() as u32 + 1;
+        let page = match at {
+            0 => FirstRunPage::Tools,
+            n if n <= jobs.len() as u32 => FirstRunPage::Job { job: jobs[n as usize - 1] },
+            _ => FirstRunPage::Computer,
+        };
+        FirstRun {
+            at,
+            // someone paired already is only shown the choices: no computer's screen
+            steps: if paired && at < last { last } else { last + 1 },
+            page,
+            go: if at >= last { FirstRunGo::Scan } else { FirstRunGo::Continue },
+            can_go: at != 0 || tools,
+            back: at > 0,
+            paste: at >= last,
+            done: paired && at >= last,
+        }
+    }
+}
+
+#[uniffi::export]
+impl Desk {
+    /// One of the screens that choose things (Settings, the first run) is open, or all are closed: while one is,
+    /// [`DeskView::settings`] says what they show, and a newer catalogue of what can be chosen is asked for.
+    pub fn settings_open(&self, open: bool) {
+        let ask = {
+            let mut state = self.shared.state.lock().unwrap();
+            state.settings = open;
+            let due = open && state.catalogue_asked.is_none_or(|at| at.elapsed() > CATALOGUE_AGAIN);
+            if due {
+                state.catalogue_asked = Some(std::time::Instant::now());
+            }
+            due && !self.data_dir.is_empty()
+        };
+        self.shared.host.changed();
+        if ask {
+            let (dir, shared) = (self.data_dir.clone(), Arc::downgrade(&self.shared));
+            thread::spawn(move || {
+                if crate::catalog::refresh_catalog(dir)
+                    && let Some(shared) = shared.upgrade()
+                {
+                    shared.host.changed();
+                }
+            });
+        }
+    }
+
+    /// The first run begins, at this screen (0 for the first). [`DeskSettings::first_run`] says where he is.
+    pub fn first_run_open(&self, at: u32) {
+        self.shared.state.lock().unwrap().first_run = Some(FirstRunAt(at));
+        self.settings_open(true);
+    }
+
+    /// The main button of the first run: on to the next screen, the end, or the scanner.
+    pub fn first_run_go(&self) -> FirstRunNext {
+        let jobs = self.choice_jobs();
+        let tools = !self.shared.chooser.tools().is_empty();
+        let next = {
+            let mut state = self.shared.state.lock().unwrap();
+            let paired = !state.computers.is_empty();
+            let Some(at) = state.first_run.as_mut() else { return FirstRunNext::Nothing };
+            let last = jobs.len() as u32 + 1;
+            match at.shown(&jobs, paired, tools) {
+                FirstRun { can_go: false, .. } => return FirstRunNext::Nothing,
+                // the last of the choices, for someone paired already: done
+                FirstRun { at: n, .. } if n + 1 == last && paired => FirstRunNext::Finish,
+                FirstRun { at: n, .. } if n < last => {
+                    at.0 += 1;
+                    FirstRunNext::Moved
+                }
+                _ => FirstRunNext::Scan,
+            }
+        };
+        self.shared.host.changed();
+        next
+    }
+
+    /// Back a screen in the first run.
+    pub fn first_run_back(&self) {
+        if let Some(at) = self.shared.state.lock().unwrap().first_run.as_mut() {
+            at.0 = at.0.saturating_sub(1);
+        }
+        self.shared.host.changed();
+    }
+
+    /// The first run is over.
+    pub fn first_run_close(&self) {
+        self.shared.state.lock().unwrap().first_run = None;
+        self.settings_open(false);
+    }
+}
+
+impl Desk {
+    /// What Settings and the first run show, while one of them is open. Takes the state's lock in turn: the
+    /// choices ask the host for its keys, which is never done holding it.
+    pub(super) fn settings_shown(&self) -> Option<DeskSettings> {
+        let (open, paired, first_run) = {
+            let state = self.shared.state.lock().unwrap();
+            (state.settings, !state.computers.is_empty(), state.first_run)
+        };
+        if !open {
+            return None;
+        }
+        let jobs: Vec<ChoiceJob> = self.choice_jobs();
+        let tools = self.tools();
+        Some(DeskSettings {
+            first_run: first_run.map(|at| at.shown(&jobs, paired, !tools.is_empty())),
+            jobs: jobs.into_iter().map(|job| DeskJob { job, chosen: self.chosen_label(job), choices: self.choices(job), contact: crate::choices::contact_note(ContactFrom::Job { job }) }).collect(),
+            coding_tools: crate::services::coding_tools(),
+            tools,
+            summary_tool: self.summary_tool(),
+            tools_contact: crate::choices::contact_note(ContactFrom::Tools),
+            contact: crate::choices::contact_note(ContactFrom::Settings),
+            downloads: self.downloads_wanted(),
+            brief: self.summary_brief(),
+            for_phone: self.for_phone(),
+        })
+    }
+}
+
+/// How far what is being done for each job has got, as the screens show it: what changes on its own while a
+/// download or getting a model ready goes on.
+fn work_now(chooser: &crate::choices::Chooser) -> Option<Vec<crate::choices::Progress>> {
+    let jobs = [ChoiceJob::Reads, ChoiceJob::Ears, ChoiceJob::Voice];
+    let now: Vec<_> = jobs.iter().map(|job| chooser.progress(*job)).collect();
+    now.iter().any(|(work, _)| work.is_some()).then_some(now)
+}
+
+/// While anything is being fetched or got ready, look at how far it has got a few times a second and tell the
+/// host when that has changed, and once more when it is over. Nothing is looked at while nothing is under way.
+/// Ends with the desk.
+pub(super) fn watch_work(shared: std::sync::Weak<Shared>) {
+    thread::spawn(move || {
+        let mut last = None;
+        loop {
+            let Some(held) = shared.upgrade() else { return };
+            let waiter = held.chooser.work_begun();
+            let seen = waiter.seen();
+            let now = work_now(&held.chooser);
+            if now != last {
+                held.host.changed();
+                last = now;
+            }
+            let busy = last.is_some();
+            drop(held);
+            if busy {
+                thread::sleep(WORK_LOOK);
+            } else {
+                // until something is set going, or a while, so a desk let go ends this
+                waiter.wait_past(seen, Duration::from_secs(2));
+            }
+        }
+    });
+}

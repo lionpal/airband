@@ -156,12 +156,13 @@ impl Desk {
             self.shared.host.changed();
         }
     }
-    /// What the commands of the agent his words would go to are called, for the way into the list beside the
-    /// box: that agent's tool's word for them, or a word for any tool's when they would not go to one agent.
-    pub fn commands_title(&self, agent: Option<String>) -> String {
-        let state = self.shared.state.lock().unwrap();
-        agent.and_then(|id| state.everyone().into_iter().find(|a| a.id == id).and_then(|a| terms(&a.harness))).map_or_else(|| NEUTRAL.to_string(), |t| t.term)
-    }
+}
+
+/// What the commands of an agent of this tool are called, for the way into the list beside the box
+/// ([`super::DeskComposer::commands_title`]): that tool's word for them, or a word for any tool's when his words
+/// would not go to one agent.
+pub(super) fn title_for(tool: Option<&str>) -> String {
+    tool.and_then(terms).map_or_else(|| NEUTRAL.to_string(), |t| t.term)
 }
 
 /// The box holds `text`, for `agent`: their list is asked for when one is due.

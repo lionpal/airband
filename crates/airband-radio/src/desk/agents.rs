@@ -145,7 +145,11 @@ impl Desk {
     /// its computer does not let it go, it waits on him here again. Blocks: call it off the main thread.
     pub fn dismiss(&self, message_id: String) -> Result<(), RadioError> {
         let radio = self.radio_of(&message_id).ok_or_else(|| RadioError::gone("message"))?;
-        let hid = self.shared.state.lock().unwrap().answered.insert(message_id.clone());
+        let hid = {
+            let mut state = self.shared.state.lock().unwrap();
+            state.unpick(&message_id);
+            state.answered.insert(message_id.clone())
+        };
         self.shared.host.changed();
         let done = radio.dismiss(message_id.clone());
         // his computer did not let it go: it still waits on him, and is shown again

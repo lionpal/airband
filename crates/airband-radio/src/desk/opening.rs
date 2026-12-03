@@ -173,6 +173,8 @@ impl Desk {
             let all = state.merged();
             let ask = behind(&state, &all, &opening);
             state.opening = Some(opening);
+            // he is on that message now: one he had picked before is let go
+            state.picked = None;
             ask
         };
         if ask {

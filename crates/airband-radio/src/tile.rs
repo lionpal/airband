@@ -85,11 +85,33 @@ pub enum TileShows {
     Quiet,
 }
 
+/// Where a tap on the tile, or on one of its lines, takes him.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TileOpens {
+    /// Answer this agent, by its id, hands free: its question is read and the microphone opens.
+    Answer { agent: String },
+    /// Open the microphone, for whoever his words are for.
+    Talk,
+}
+
+impl TileOpens {
+    /// A tap on a line answers the agent waiting on him; on anything else, it talks.
+    fn of(waiting: Option<&TileLine>) -> TileOpens {
+        waiting.map_or(TileOpens::Talk, |l| TileOpens::Answer { agent: l.agent.clone() })
+    }
+}
+
 /// One line of a larger tile: in order, the agents waiting on him, then the news, then who is working.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TileItem {
-    Waiting { line: TileLine },
+    /// An agent waiting on him; a tap on the line answers it (`opens`). Nothing in a file kept before lines said.
+    Waiting {
+        line: TileLine,
+        #[serde(default)]
+        opens: Option<TileOpens>,
+    },
     News { line: TileLine },
     Working { work: TileWork },
 }
@@ -106,6 +128,12 @@ pub struct TileView {
     pub top: Option<TileItem>,
     /// How many agents are waiting on him, all told.
     pub waiting: u32,
+    /// Where a tap on the small tile takes him, and on any larger one or the lock screen's line. Nothing in a
+    /// file kept before the tile said: then a tap only opens the app.
+    #[serde(default)]
+    pub small_opens: Option<TileOpens>,
+    #[serde(default)]
+    pub opens: Option<TileOpens>,
 }
 
 /// What the shared folder keeps for the tile: the facts, the lines that stopped being news, and what that
@@ -133,7 +161,7 @@ impl TileFacts {
     }
     /// Every line a larger tile could show, most pressing first.
     fn items(&self) -> Vec<TileItem> {
-        let waiting = self.waiting.iter().map(|l| TileItem::Waiting { line: l.clone() });
+        let waiting = self.waiting.iter().map(|l| TileItem::Waiting { line: l.clone(), opens: Some(TileOpens::of(Some(l))) });
         let news = self.news.iter().map(|l| TileItem::News { line: l.clone() });
         let working = self.working.iter().map(|w| TileItem::Working { work: w.clone() });
         waiting.chain(news).chain(working).collect()
@@ -142,7 +170,12 @@ impl TileFacts {
     fn view(&self) -> TileView {
         let items = self.items();
         let first = |n: usize| items.iter().take(n).cloned().collect::<Vec<_>>();
-        TileView { small: self.shows(), medium: first(MEDIUM), large: first(LARGE), extra_large: first(EXTRA_LARGE), top: items.first().cloned(), waiting: self.waiting.len() as u32 }
+        let small = self.shows();
+        let small_opens = Some(TileOpens::of(match &small {
+            TileShows::Waiting { line, .. } => Some(line),
+            _ => None,
+        }));
+        TileView { small, medium: first(MEDIUM), large: first(LARGE), extra_large: first(EXTRA_LARGE), top: items.first().cloned(), waiting: self.waiting.len() as u32, small_opens, opens: Some(TileOpens::of(self.waiting.first())) }
     }
     /// Without the lines that stopped being news, and no more than is kept.
     fn without(mut self, gone: &[String]) -> TileFacts {
@@ -242,10 +275,10 @@ mod tests {
         assert!(matches!(&answered.shows.small, TileShows::News { lines } if lines[0].message == "r1"));
         // heard: nothing left but quiet
         let heard = answered.heard(&withdrawn("r1"));
-        assert_eq!(heard.shows, TileView::default());
+        assert_eq!(heard.shows, TileFacts::default().view());
         // a chat that has not caught up yet cannot put either back
         let stale = heard.with_chat(TileFacts { waiting: vec![line("q1", "site", "Keep the old page?")], news: vec![line("r1", "shop", "The cart works again.")], working: Vec::new() });
-        assert_eq!(stale.shows, TileView::default());
+        assert_eq!(stale.shows, TileFacts::default().view());
     }
 
     #[test]
@@ -261,7 +294,7 @@ mod tests {
         assert_eq!(kinds(&view.medium), "qqn");
         assert_eq!(kinds(&view.large), "qqnnnn");
         assert_eq!(kinds(&view.extra_large), "qqnnnnwww");
-        assert_eq!(view.top, Some(TileItem::Waiting { line: line("q1", "shop", "Ship it?") }));
+        assert_eq!(view.top, Some(TileItem::Waiting { line: line("q1", "shop", "Ship it?"), opens: Some(TileOpens::Answer { agent: "shop".into() }) }));
         assert_eq!(view.waiting, 2);
     }
 
@@ -292,6 +325,24 @@ mod tests {
         assert_eq!(serde_json::to_string(&TileShows::Working { agents: vec![work("ops", None)] }).unwrap(), r#"{"kind":"working","agents":[{"agent":"ops","callsign":"ops","badge":"W1","colour":null,"doing":null}]}"#);
         assert_eq!(serde_json::to_string(&TileShows::Quiet).unwrap(), r#"{"kind":"quiet"}"#);
         assert_eq!(serde_json::to_string(&TileItem::Working { work: work("ops", Some("Testing")) }).unwrap(), r#"{"kind":"working","work":{"agent":"ops","callsign":"ops","badge":"W1","colour":null,"doing":"Testing"}}"#);
-        assert_eq!(serde_json::to_string(&TileView::default()).unwrap(), r#"{"small":{"kind":"quiet"},"medium":[],"large":[],"extra_large":[],"top":null,"waiting":0}"#);
+        assert_eq!(serde_json::to_string(&TileView::default()).unwrap(), r#"{"small":{"kind":"quiet"},"medium":[],"large":[],"extra_large":[],"top":null,"waiting":0,"small_opens":null,"opens":null}"#);
+        assert_eq!(serde_json::to_string(&TileOpens::Answer { agent: "shop".into() }).unwrap(), r#"{"kind":"answer","agent":"shop"}"#);
+        assert_eq!(serde_json::to_string(&TileOpens::Talk).unwrap(), r#"{"kind":"talk"}"#);
+    }
+
+    #[test]
+    fn a_tap_answers_the_agent_waiting_on_him_and_otherwise_talks() {
+        let answer = |agent: &str| Some(TileOpens::Answer { agent: agent.into() });
+        let asking = TileFacts { waiting: vec![line("q1", "shop", "Ship it?"), line("q2", "site", "Which?")], news: vec![line("r1", "docs", "Done.")], working: Vec::new() }.view();
+        assert_eq!((asking.small_opens.clone(), asking.opens.clone()), (answer("shop"), answer("shop")));
+        // each waiting line answers its own agent; news is no way to answer anyone
+        let rows: Vec<Option<TileOpens>> = asking.large.iter().map(|i| match i { TileItem::Waiting { opens, .. } => opens.clone(), _ => None }).collect();
+        assert_eq!(rows, [answer("shop"), answer("site"), None]);
+        let news = TileFacts { news: vec![line("r1", "docs", "Done.")], ..TileFacts::default() }.view();
+        assert_eq!((news.small_opens, news.opens), (Some(TileOpens::Talk), Some(TileOpens::Talk)));
+        // a file kept before the tile said where a tap goes reads as not said, never as a guess
+        let old: TileView = serde_json::from_str(r#"{"small":{"kind":"quiet"},"medium":[{"kind":"waiting","line":{"message":"q1","agent":"shop","callsign":"shop 1","badge":"S1","colour":1,"text":"x"}}],"large":[],"extra_large":[],"top":null,"waiting":1}"#).unwrap();
+        assert_eq!((old.small_opens, old.opens), (None, None));
+        assert!(matches!(&old.medium[0], TileItem::Waiting { opens: None, .. }));
     }
 }

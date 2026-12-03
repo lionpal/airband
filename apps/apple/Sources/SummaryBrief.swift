@@ -33,7 +33,10 @@ struct SummaryBriefPage: View {
     }
 
     private func load() {
-        (text, kept, wrong) = (model.desk.summaryBrief(), model.desk.summaryBrief(), nil)
+        // the page opens from Settings, so the core says the brief: read again after a change to it
+        model.refresh()
+        guard let brief = model.settings?.brief else { return }
+        (text, kept, wrong) = (brief, brief, nil)
     }
 
     private func save() {

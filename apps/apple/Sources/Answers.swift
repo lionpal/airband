@@ -92,7 +92,7 @@ struct Answers: View {
     private func respond(wide: Bool) -> some View {
         HStack(spacing: 10) {
             Button {
-                model.replyingTo = m
+                model.pick(m.id)
                 after()
                 Task { await model.talk() }
             } label: {
@@ -106,7 +106,7 @@ struct Answers: View {
             }
             .buttonStyle(.plain).accessibilityLabel("Answer by voice")
             Button {
-                model.replyingTo = m
+                model.pick(m.id)
                 after()
                 model.typeNow = true
             } label: {
@@ -165,10 +165,8 @@ struct ContextView: View {
     @Environment(\.dismiss) private var dismiss
     let m: ChatMessage
 
-    /// The last few things between him and this agent before the question.
-    private var before: [ChatMessage] {
-        model.thread(before: m)
-    }
+    /// The last few things between him and this agent before the question, as the core says while this is open.
+    private var before: [ChatMessage] { model.view.context ?? [] }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -208,6 +206,7 @@ struct ContextView: View {
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
         }
         .darkPage()
-        .onAppear { model.loadFull(m) }
+        .onAppear { model.loadFull(m); model.desk.contextOpen(message: m.id); model.refresh() }
+        .onDisappear { model.desk.contextOpen(message: nil); model.refresh() }
     }
 }

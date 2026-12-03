@@ -16,7 +16,7 @@ import UIKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: [], working: [], afterFiles: nil, newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", noWayIn: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: [], working: [], afterFiles: nil, newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -27,7 +27,8 @@ import UIKit
     /// He reads everything each agent wrote, not the short form, unless he closes one.
     @Published var showWhole = UserDefaults.standard.bool(forKey: "airband.show.whole") { didSet { UserDefaults.standard.set(showWhole, forKey: "airband.show.whole") } }
     @Published var pictureFiles: [String: String] = [:] // picture id → the file it was fetched into
-    @Published var replyingTo: ChatMessage?
+    /// The message he picked to answer, by id, as the core keeps it: what he sends or says next answers it.
+    var picked: String? { view.composer.picked }
     /// Something he must be told. It goes by itself after a few seconds; a tap takes it away sooner.
     @Published var problem: String? {
         didSet {
@@ -62,9 +63,6 @@ import UIKit
     let voice = Voice()
     /// Opened once, in `init`, before anything else can ask for it; the core's own object, safe on any thread.
     nonisolated(unsafe) private(set) var desk: Desk!
-    private var links: [String] = []
-    /// Whether the kept pairing links have been read. Until they are, nothing is written over them.
-    private var linksRead = false
     var fetching: Set<String> = []
     /// Fetching full text and pictures: a few at a time on shared threads, not a thread each.
     let fetch = DispatchQueue(label: "dev.airband.fetch", qos: .userInitiated, attributes: .concurrent)
@@ -94,17 +92,21 @@ import UIKit
         // development only: `-airband.devTools '("<a tool id>")'` opens as someone who uses those coding tools, for a screenshot
         if let tools = Dev.list("devTools") { desk.setTools(tools: tools) }
         #endif
-        var links: [String]? = readLinks()
+        // the desk keeps each team's colour and what the tile holds in the folder the extensions read
+        if let folder = Together.folder { desk.useShared(folder: folder) }
+        var kept = Keychain.links()
         #if DEBUG
         // development only: `xcrun simctl launch <sim> dev.airband.app -airband.devLink <pairing link>` pairs without the
         // system's "Open in airband?" prompt, which a script cannot tap
         if let dev = Dev.text("devLink"), isPairingLink(link: dev.split(separator: " ").first.map(String.init) ?? "") {
-            links = dev.split(separator: " ").map(String.init) // several links, separated by spaces
+            kept = .found(dev.split(separator: " ").map(String.init)) // several links, separated by spaces
         }
         #endif
         #if DEBUG
         // development only: `-airband.devDemo YES` opens the demo, as its button would, for a screenshot (the car's)
-        if Dev.flag("devDemo") && links?.isEmpty != false { DispatchQueue.main.async { self.tryDemo() } }
+        if Dev.flag("devDemo") {
+            if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.tryDemo() } }
+        }
         #endif
         #if DEBUG
         // development only: `-airband.devMic YES` opens the microphone a few seconds after launch, as a tap on
@@ -139,10 +141,10 @@ import UIKit
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.setFront(false) }
         // links that could not be read before the phone was first unlocked are read once it is
         center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, !self.linksRead, let links = self.readLinks() else { return }
-            self.connect(links)
+            guard let self else { return }
+            self.links(self.desk.linksRead(kept: Keychain.links().kept))
         }
-        if let links { connect(links) }
+        links(desk.linksRead(kept: kept.kept))
         showArrived()
         Timings.mark("linked")
     }
@@ -154,17 +156,6 @@ import UIKit
         desk.arrived(arrived: folder.arrived())
     }
 
-    /// The kept pairing links, or nil when the Keychain could not be read: then nothing is connected and nothing
-    /// is written, and he is told.
-    private func readLinks() -> [String]? {
-        switch Keychain.links() {
-        case .found(let links): linksRead = true; return links
-        case .none: linksRead = true; return []
-        case .failed: problem = RadioModel.linksUnread; return nil
-        }
-    }
-    nonisolated static let linksUnread = "Can\u{2019}t read your pairings yet. Unlock your phone."
-    nonisolated static let notALink = "That is not a pairing link. Run airband pair on your computer."
     nonisolated static let keysUnread = "Can\u{2019}t read your keys yet. Unlock your phone and try again."
     nonisolated static let keyNotKept = "Couldn\u{2019}t keep your key on this phone. Try again."
 
@@ -188,26 +179,25 @@ import UIKit
     }
 
     /// The link `airband pair` prints: opened from Messages or Mail, or pasted. Each computer has its own; pairing
-    /// another adds it.
-    /// What was wrong with this link, in words for him, or nothing when it was taken.
+    /// another adds it. What was wrong, in words for him, or nothing when it was taken.
     @discardableResult
-    func pair(with link: String) -> String? {
-        let link = link.trimmed
-        let wrong: String?
-        if !isPairingLink(link: link) {
-            wrong = RadioModel.notALink
-        } else if !linksRead {
-            wrong = RadioModel.linksUnread
-        } else {
-            wrong = links.contains(link) ? nil : connect(links + [link])
+    func pair(with link: String) -> String? { links(desk.pair(link: link)) }
+
+    func forgetAll() { links(desk.forgetAll()) }
+
+    /// Do what the core said after a change to the pairings: keep the links it gives in the Keychain, and tell
+    /// him what it says. What he was told, or nothing.
+    @discardableResult
+    private func links(_ now: LinksNow) -> String? {
+        var wrong = now.told
+        if let keep = now.keep {
+            if !Keychain.keepLinks(keep) { wrong = now.notKept }
+            // paired: this is when notifications are worth asking for, and when a new computer needs the phone's address
+            if !keep.isEmpty { DispatchQueue.main.async { Push.shared.setUp() } }
         }
         if let wrong { problem = wrong }
+        refresh()
         return wrong
-    }
-
-    func forgetAll() {
-        guard linksRead else { problem = RadioModel.linksUnread; return }
-        connect([])
     }
 
     /// Try the app with the pretend computer the core has.
@@ -229,20 +219,18 @@ import UIKit
     /// Look at everyone, at one team, or at one agent. Whatever he was answering is let go: it may no longer be
     /// in view. The desk keeps what he is looking at, and lets go of a team that has gone.
     func look(room: String? = nil, agent: String? = nil) {
-        replyingTo = nil
         desk.look(room: room, agent: agent)
         refresh()
     }
     /// A team he has just made: the desk already shows it, empty, until its first agent comes.
     func openMade() {
-        replyingTo = nil
+        desk.pick(message: nil)
         refresh()
     }
 
     /// He tapped a notification: its message is shown on its agent and marked, in the notification's words
     /// (`from`, `words`) until the chat has been followed up to it (`view.opening` says where it stands).
     func openMessage(station: String, message: String, rev: UInt64, room: String, agent: String, from: String, words: String) {
-        replyingTo = nil
         desk.openMessage(station: station, message: message, rev: rev, room: room, agent: agent, from: from, words: words)
         refresh()
     }
@@ -284,18 +272,6 @@ import UIKit
 
     /// Pair exactly these links. What went wrong, in words for him, or nothing.
     @discardableResult
-    private func connect(_ wanted: [String]) -> String? {
-        let paired = desk.setLinks(links: wanted)
-        links = paired.links
-        var wrong: String? = paired.unread
-        if linksRead && !Keychain.keepLinks(links) { wrong = "Couldn\u{2019}t save your pairings on this phone." }
-        if let wrong { problem = wrong }
-        refresh()
-        // paired: this is when notifications are worth asking for, and when a new computer needs the phone's address
-        if !links.isEmpty { DispatchQueue.main.async { Push.shared.setUp() } }
-        return wrong
-    }
-
     func refresh() {
         // what the screen shows is in front of him: read, before it is drawn
         desk.shown()
@@ -303,8 +279,9 @@ import UIKit
         let now = desk.view()
         if now != view {
             if Timings.on, let newest = now.feed.last?.id, newest != view.feed.last?.id { Timings.mark("newest \(newest)") }
-            // a team given its colour just now: the notification extension shows it the same
-            if now.colours != view.colours { Together.keepTeamColours(now.colours) }
+            // the desk wrote the tile's file again: it is given its protection; what it shows changed: drawn again
+            if now.tile.written != view.tile.written, let folder = Together.folder { Board.protect(folder.tilePath()) }
+            if now.tile.shown != view.tile.shown { Board.redraw() }
             view = now
         }
         letGoOfSent()
@@ -314,26 +291,21 @@ import UIKit
             let shown = Set(view.feed.map(\.id))
             full = full.filter { shown.contains($0.key) }
         }
-        refreshChoices()
-        refreshReadying()
+        #if DEBUG
+        // development only: `-airband.devReadying talking` shows the microphone open while it gets ready
+        if Dev.text("devReadying") == "talking" { view.mic = .open }
+        #endif
         syncBanners()
-        syncTile()
     }
 
-    /// Ask the core again how far the listening model has got. Cheap; asked a few times a second while it is
-    /// getting ready.
-    func refreshReadying() {
+    /// The listening model he chose is getting ready, and how far it has got, as the core says: the ring around
+    /// the microphone and the line above it. Nil once it is ready. The core says again each time it moves on.
+    var micReadying: Readying? {
         #if DEBUG
-        // development only: `-airband.devReadying download|compiling|talking` shows the microphone at that step
-        // (talking: opened at it), for a screenshot
-        if let dev = Dev.text("devReadying") {
-            micReadying = readyingShown(step: dev == "download" ? .downloading(got: 141_000_000, of: 345_000_000) : .preparing(done: 1, of: 3))
-            if dev == "talking" { view.mic = .open }
-            return
-        }
+        // development only: `-airband.devReadying download|compiling|talking` shows the microphone at that step, for a screenshot
+        if let dev = Dev.text("devReadying") { return readyingShown(step: dev == "download" ? .downloading(got: 141_000_000, of: 345_000_000) : .preparing(done: 1, of: 3)) }
         #endif
-        let now = desk.micReadying()
-        if now != micReadying { micReadying = now }
+        return view.micReadying
     }
 
     /// Open the microphone for him to talk, unless it is open already; with a question, about that question.
@@ -345,7 +317,7 @@ import UIKit
     func open(_ url: URL) {
         switch OpenWith.route(url) {
         case .talk:
-            replyingTo = nil
+            desk.pick(message: nil)
             openMic()
         case .answer(let agent?):
             answer(agent)
@@ -363,7 +335,6 @@ import UIKit
         Task { @MainActor in
             guard await self.micAllowed() else { return }
             self.stopReading()
-            self.replyingTo = nil
             // what is being read, for the screens; the core reads it, and says what came of the microphone after
             let question = self.member(id)?.agent.questionId
             self.reading = question?.isEmpty == false ? question : nil
@@ -379,34 +350,22 @@ import UIKit
 
     /// The banners up now, by the agent each is for (`RadioModel+Banners.swift`).
     var banners: [String: Activity<NeedsYouAttributes>] = [:]
-    /// What the tile was last given from the chat (`syncTile`).
-    var keptTile: TileFacts?
 
-    /// The coding tools he uses, by id. The core keeps them: what can write his summaries follows from them.
+    /// The coding tools he uses, by id, as the core says while Settings or the first run is open. The core keeps
+    /// them: what can write his summaries follows from them.
     var tools: [String] {
-        get { desk.tools() }
+        get { view.settings?.tools ?? [] }
         set {
-            objectWillChange.send()
             desk.setTools(tools: newValue)
             refresh()
         }
     }
     /// Whose sign-in writes his summaries, among his coding tools, and whether he is to be asked which.
-    var summaryTool: SummaryTool { desk.summaryTool() }
+    var summaryTool: SummaryTool? { view.settings?.summaryTool }
     func setSummaryTool(_ id: String) {
-        objectWillChange.send()
         desk.setSummaryTool(tool: id)
         refresh()
     }
-
-
-    /// Goes up when a newer catalogue of services and models has been taken: what the choosers list is read again.
-    @Published var catalogRev = 0
-    var catalogAsked = Date.distantPast
-
-    /// What he can choose for each job (what writes his summaries, what listens, what speaks) and how each
-    /// choice stands, as the core last said. The core decides all of it; the screens draw this.
-    @Published var choices: [ChoiceJob: [Choice]] = [:]
 
 
     /// The app's own folder: the core keeps what he chose there, and the models that run on this phone.
@@ -427,10 +386,6 @@ import UIKit
     /// The listening model this app runs itself.
     let ownListening = NeuralEngineListening(options: NeuralEngineListening.onPhone) { folder, done, of in modelSteps(folder: folder, done: UInt32(done), of: UInt32(of)) }
 
-    /// The listening model he chose is getting ready, and how far it has got, as the core last said: the ring
-    /// around the microphone and the line above it. Nil once it is ready.
-    @Published var micReadying: Readying?
-
 }
 
 /// Words being spoken, with their timings.
@@ -450,4 +405,15 @@ final class PlayerEnd: NSObject, AVAudioPlayerDelegate {
     var ended: () -> Void = {}
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { DispatchQueue.main.async { self.ended() } }
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) { DispatchQueue.main.async { self.ended() } }
+}
+
+extension KeychainRead<[String]> {
+    /// What the Keychain gave, for the core to decide what comes of it.
+    var kept: KeptLinks {
+        switch self {
+        case .found(let links): .found(links: links)
+        case .none: .nothing
+        case .failed: .unread
+        }
+    }
 }

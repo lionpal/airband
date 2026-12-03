@@ -4,8 +4,9 @@ import SwiftUI
 /// phone saw itself and kept. Nothing here is sent anywhere.
 struct ConnectionPage: View {
     @EnvironmentObject var model: RadioModel
-    @State private var reach: [DeskReach] = []
     @State private var copied = false
+    /// How each computer was last reached, as the core says while this page is open.
+    private var reach: [DeskReach] { model.view.reach ?? [] }
 
     var body: some View {
         Form {
@@ -27,7 +28,8 @@ struct ConnectionPage: View {
             }
         }
         .navigationTitle("Connection").navigationBarTitleDisplayMode(.inline)
-        .onAppear { reach = model.reach() }
+        .onAppear { model.desk.connectionOpen(open: true); model.refresh() }
+        .onDisappear { model.desk.connectionOpen(open: false); model.refresh() }
     }
 
     private func line(_ title: String, _ last: String?) -> some View {

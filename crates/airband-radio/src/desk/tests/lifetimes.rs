@@ -229,15 +229,23 @@ fn each_computer_is_drawn_as_the_shape_its_model_is_and_unknown_when_no_row_list
 
 #[test]
 fn the_default_computer_is_asked_for_only_once_every_computer_has_a_name_and_each_has_one_from_its_link() {
-    let desk = desk_with(vec![(link(1), tower("studio")), (link(2), tower("laptop"))]);
+    let laptop = tower("laptop");
+    let desk = desk_with(vec![(link(1), tower("studio")), (link(2), laptop.clone())]);
     desk.set_links(vec![link(1), link(2)]);
     let view = desk.view();
     // every computer is named from the moment it is paired: the question can be put at once
     assert!(view.stations.iter().all(|c| !c.name.trim().is_empty()), "{:?}", view.stations);
     assert!(view.choose_main);
-    // were one ever without a name, he would not be asked to choose between them
-    desk.shared.state.lock().unwrap().computers[1].name = String::new();
-    assert!(!desk.view().choose_main);
+    // were one ever without a name, he would not be asked to choose between them. Its stand-in stops saying a
+    // name, so a feed still on its way cannot give it one back between the two lines below
+    laptop.answers::<at::Feed>(&Feed::default());
+    let unnamed = (0..200).any(|_| {
+        desk.shared.state.lock().unwrap().computers[1].name = String::new();
+        let asked = desk.view().choose_main;
+        thread::sleep(Duration::from_millis(10));
+        !asked
+    });
+    assert!(unnamed);
     desk.stop();
 }
 
