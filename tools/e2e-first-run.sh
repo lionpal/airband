@@ -11,18 +11,18 @@ set -eu
 airband=$1
 [ ! -e "$HOME/.airband" ] || { echo "airband has been on this computer: nothing was done" >&2; exit 2; }
 out=$(mktemp -d)
-fail() { echo "FAILED: $1"; sed 's#airband://[^ ]*#<link>#g' "$out/last" 2>/dev/null | tail -20; tail -20 "$HOME/.airband/airband.log" 2>/dev/null | sed 's#airband://[^ ]*#<link>#g'; exit 1; }
+fail() { echo "FAILED: $1"; [ ! -e "$out/status" ] || { echo "the last airband status --json:"; cat "$out/status" "$out/status.err" 2>/dev/null; }; sed 's#airband://[^ ]*#<link>#g' "$out/last" 2>/dev/null | tail -20; tail -20 "$HOME/.airband/airband.log" 2>/dev/null | sed 's#airband://[^ ]*#<link>#g'; exit 1; }
 run() { "$airband" "$@" > "$out/last" 2>&1 || fail "airband $* ended with $?"; }
 ok() { echo "ok: $1"; }
 # How the tower stands, as `airband status --json` has it: "down" (it does not answer), "unpaired" (it answers and
 # has no pairing), "unreached" (no phone has reached it with its pairing yet), "reached" (one has), or "unreadable".
 standing() {
-  "$airband" status --json > "$out/status" 2> /dev/null || { echo unreadable; return; }
+  "$airband" status --json > "$out/status" 2> "$out/status.err" || { echo unreadable; return; }
   python3 -c '
 import json, sys
 s = json.load(open(sys.argv[1]))
 paired = s["status"]["paired"] if s["answers"] else None
-print("down" if paired is None else "unpaired" if not paired else "reached" if any(p["reached"] for p in paired) else "unreached")' "$out/status" 2> /dev/null || echo unreadable
+print("down" if paired is None else "unpaired" if not paired else "reached" if any(p["reached"] for p in paired) else "unreached")' "$out/status" 2>> "$out/status.err" || echo unreadable
 }
 # Wait, up to $2 seconds, for the tower to stand as $1 says.
 until_standing() {
