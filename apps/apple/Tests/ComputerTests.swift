@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import Airband
 
-final class ComputerTests: XCTestCase {
+@MainActor final class ComputerTests: XCTestCase {
     func testEveryPictureIsASymbolThatExists() {
         for picture in RadioModel.computerPictures {
             XCTAssertNotNil(UIImage(systemName: RadioModel.symbol(picture)), "\(picture)")

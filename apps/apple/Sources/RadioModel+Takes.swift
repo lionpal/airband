@@ -8,7 +8,7 @@ extension RadioModel {
     /// lets one be written while the phone is locked (he talks on a call with the screen off): readable only
     /// while the phone is unlocked, which is when he plays or retries one. It is left out of backups, so his
     /// voice never leaves the phone that way.
-    static func protectTakes(dataDir: String) {
+    nonisolated static func protectTakes(dataDir: String) {
         var folder = URL(fileURLWithPath: takesFolder(dataDir: dataDir), isDirectory: true)
         let files = FileManager.default
         do {

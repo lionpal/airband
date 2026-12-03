@@ -10,7 +10,9 @@ import ActivityKit
 import SwiftUI
 import UIKit
 
-final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
+/// On the main thread: everything the screens draw from changes there. What the core calls from its own threads
+/// (`RadioModel+Host.swift`) is marked `nonisolated` and reaches the screens' state through the main queue.
+@MainActor final class RadioModel: ObservableObject, DeskHost {
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
@@ -58,7 +60,8 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     @Published var accountsProblem: String?
 
     let voice = Voice()
-    var desk: Desk!
+    /// Opened once, in `init`, before anything else can ask for it; the core's own object, safe on any thread.
+    nonisolated(unsafe) private(set) var desk: Desk!
     private var links: [String] = []
     /// Whether the kept pairing links have been read. Until they are, nothing is written over them.
     private var linksRead = false
@@ -67,7 +70,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     let fetch = DispatchQueue(label: "dev.airband.fetch", qos: .userInitiated, attributes: .concurrent)
     /// Whether the app is in front of him, readable from any thread.
     let frontLock = NSLock()
-    var front = true
+    nonisolated(unsafe) var front = true
 
     var paired: Bool { view.paired }
     var online: Bool { view.online }
@@ -160,10 +163,10 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
         case .failed: problem = RadioModel.linksUnread; return nil
         }
     }
-    static let linksUnread = "Can\u{2019}t read your pairings yet. Unlock your phone."
-    static let notALink = "That is not a pairing link. Run airband pair on your computer."
-    static let keysUnread = "Can\u{2019}t read your keys yet. Unlock your phone and try again."
-    static let keyNotKept = "Couldn\u{2019}t keep your key on this phone. Try again."
+    nonisolated static let linksUnread = "Can\u{2019}t read your pairings yet. Unlock your phone."
+    nonisolated static let notALink = "That is not a pairing link. Run airband pair on your computer."
+    nonisolated static let keysUnread = "Can\u{2019}t read your keys yet. Unlock your phone and try again."
+    nonisolated static let keyNotKept = "Couldn\u{2019}t keep your key on this phone. Try again."
 
     /// The app was put away. Reading messages aloud goes on only where that is wanted with the screen off:
     /// through headphones or a car. From the phone's own speaker it stops.
@@ -221,7 +224,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     func pushAddress(_ token: String) { desk.setPush(provider: .apns, token: token) }
 
     /// An answer given on a notification. Blocks until the computer has it, or says why it does not.
-    func answerNow(station: String, message: String, text: String, tapped: Tapped?) -> AnswerOutcome { desk.answerNow(station: station, messageId: message, text: text, tapped: tapped) }
+    nonisolated func answerNow(station: String, message: String, text: String, tapped: Tapped?) -> AnswerOutcome { desk.answerNow(station: station, messageId: message, text: text, tapped: tapped) }
 
     /// Look at everyone, at one team, or at one agent. Whatever he was answering is let go: it may no longer be
     /// in view. The desk keeps what he is looking at, and lets go of a team that has gone.
@@ -274,7 +277,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     /// What he is told when a computer cannot be reached: which, when more than one could be meant.
     var cannotReach: String { view.cannotReach }
     /// A state as it is read out for someone who cannot see its dot.
-    static func spoken(state: AgentState) -> String { spokenState(state: state) }
+    nonisolated static func spoken(state: AgentState) -> String { spokenState(state: state) }
 
     /// A message's words whole, once they have been fetched; as it came until then.
     func whole(_ m: ChatMessage) -> String { full[m.id] ?? m.text }
@@ -419,7 +422,7 @@ final class RadioModel: ObservableObject, DeskHost, @unchecked Sendable {
     /// The engines this app runs models with itself, by the name a model's row in the catalogue gives. The
     /// core offers a model for one of these only on a system its row allows, and asks for it by this name.
     /// Set once in `init`, before the core is opened and can ask from its own threads.
-    private(set) var engines: [String: (String, ChoiceJob, Data) -> Data?] = [:]
+    nonisolated(unsafe) private(set) var engines: [String: (String, ChoiceJob, Data) -> Data?] = [:]
 
     /// The listening model this app runs itself.
     let ownListening = NeuralEngineListening(options: NeuralEngineListening.onPhone) { folder, done, of in modelSteps(folder: folder, done: UInt32(done), of: UInt32(of)) }

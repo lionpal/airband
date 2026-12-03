@@ -8,17 +8,17 @@ import UIKit
 extension RadioModel {
     /// The keys he has given this phone, by provider. Kept in the Keychain group only the app can read, on this
     /// phone only. Only the core asks for one, to use it: no screen is ever handed a key.
-    private var keys: KeychainRead<[String: String]> {
+    nonisolated private var keys: KeychainRead<[String: String]> {
         Stored.load("airband.keys", in: .appOnly)
     }
 
-    func secret(name: String) -> String? {
+    nonisolated func secret(name: String) -> String? {
         keysLock.lock()
         defer { keysLock.unlock() }
         guard case .found(let all) = keys else { return nil }
         return all[name]
     }
-    func keepSecret(name: String, value: String?) {
+    nonisolated func keepSecret(name: String, value: String?) {
         keysLock.lock()
         defer { keysLock.unlock() }
         // keys that could not be read are never written over with this one alone
@@ -32,12 +32,12 @@ extension RadioModel {
         if !Stored.keep("airband.keys", all, in: .appOnly) { note(text: RadioModel.keyNotKept) }
     }
 
-    func device() -> HostDevice {
+    nonisolated func device() -> HostDevice {
         HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), osBuild: NeuralEngineListening.systemBuild, teamColours: UInt8(TeamColours.rgb.count))
     }
 
     /// The core asks for a model to be run by one of the engines above.
-    func runModel(engine: String, folder: String, job: ChoiceJob, input: Data) -> Data? {
+    nonisolated func runModel(engine: String, folder: String, job: ChoiceJob, input: Data) -> Data? {
         engines[engine]?(folder, job, input)
     }
 
@@ -49,12 +49,12 @@ extension RadioModel {
 
     // MARK: DeskHost: called by the core, on its own threads
 
-    func play(rate: UInt32, pcm: Data, last: Bool) { voice.play(rate: rate, pcm: pcm, last: last) }
-    func recordStart(rate: UInt32) -> Bool { voice.recordStart(rate: rate) }
-    func recordRead() -> Data { voice.recordRead() }
-    func recordStop() { voice.recordStop() }
-    func changed() { DispatchQueue.main.async { self.refresh() } }
-    func status(status: RadioStatus) {
+    nonisolated func play(rate: UInt32, pcm: Data, last: Bool) { voice.play(rate: rate, pcm: pcm, last: last) }
+    nonisolated func recordStart(rate: UInt32) -> Bool { voice.recordStart(rate: rate) }
+    nonisolated func recordRead() -> Data { voice.recordRead() }
+    nonisolated func recordStop() { voice.recordStop() }
+    nonisolated func changed() { DispatchQueue.main.async { self.refresh() } }
+    nonisolated func status(status: RadioStatus) {
         DispatchQueue.main.async {
             self.status = status
             if case .speaking = status {} else { self.caption = nil }
@@ -62,19 +62,19 @@ extension RadioModel {
             if case .listening = status {} else if case .sending = status {} else { self.hearing = "" }
         }
     }
-    func hearing(text: String) { DispatchQueue.main.async { self.hearing = text } }
-    func words(text: String, starts: [UInt32], atMs: [UInt32]) {
+    nonisolated func hearing(text: String) { DispatchQueue.main.async { self.hearing = text } }
+    nonisolated func words(text: String, starts: [UInt32], atMs: [UInt32]) {
         DispatchQueue.main.async {
             let more = zip(starts, atMs).map { (Int($0), Double($1) / 1000) }
             if text.isEmpty { self.caption?.marks.append(contentsOf: more) } else { self.caption = Caption(text: text, marks: more) }
         }
     }
-    func note(text: String) {
+    nonisolated func note(text: String) {
         // he may not be looking at the screen: it is heard as well as shown
         voice.uhOh()
         DispatchQueue.main.async { self.problem = text }
     }
-    func watching() -> Bool {
+    nonisolated func watching() -> Bool {
         frontLock.lock()
         defer { frontLock.unlock() }
         return front
