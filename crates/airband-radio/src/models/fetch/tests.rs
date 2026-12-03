@@ -439,3 +439,15 @@ fn a_desks_download_is_its_own_and_says_nothing_of_another_desks() {
     assert_eq!((other.got, other.offline), (0, false));
     assert_eq!(one.progress().got, 5_000_000);
 }
+
+#[test]
+fn only_a_full_device_is_told_as_out_of_room() {
+    // any error writing a piece was told to him as the device running out of room
+    assert_eq!(not_written(std::io::Error::from(std::io::ErrorKind::StorageFull)), FetchFailed::NoRoom);
+    assert_eq!(not_written(std::io::Error::from(std::io::ErrorKind::PermissionDenied)), FetchFailed::NotWritten);
+    // one rule for what a server's answer to a range means, whoever moved the bytes
+    assert_eq!(answered(200, 0, 10, 10), Ok(()));
+    assert_eq!(answered(200, 4, 10, 10), Err(FetchFailed::NotResumed));
+    assert_eq!(answered(206, 4, 10, 10), Ok(()));
+    assert_eq!(answered(404, 0, 10, 10), Err(FetchFailed::Status(404)));
+}

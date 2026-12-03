@@ -463,10 +463,27 @@ fn sweep_pieces(folder: &Path) {
 fn host_said(status: Option<u16>, p: &Piece, size: u64) -> Result<(), FetchFailed> {
     match status {
         None => Err(FetchFailed::Stopped),
-        Some(206) => Ok(()),
-        Some(200) if p.from == 0 && p.until == size => Ok(()),
-        Some(200) => Err(FetchFailed::NotResumed),
-        Some(other) => Err(FetchFailed::Status(other)),
+        Some(status) => answered(status, p.from, p.until, size),
+    }
+}
+
+/// What the server's status says of bytes `from` up to `until` of a file of `size` asked for by range: the one
+/// rule, for the host's transfers and this core's own. A server that sends the whole file for a range is taken
+/// at its word only when the whole file was asked for.
+fn answered(status: u16, from: u64, until: u64, size: u64) -> Result<(), FetchFailed> {
+    match status {
+        206 => Ok(()),
+        200 if from == 0 && until == size => Ok(()),
+        200 => Err(FetchFailed::NotResumed),
+        other => Err(FetchFailed::Status(other)),
+    }
+}
+
+/// Why writing to the device failed, by what the system said of it: out of room only when it said so.
+fn not_written(e: std::io::Error) -> FetchFailed {
+    match e.kind() {
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => FetchFailed::NoRoom,
+        _ => FetchFailed::NotWritten,
     }
 }
 
@@ -503,7 +520,7 @@ fn join(files: &mut [Building], ready: &mut BTreeMap<(usize, u64), Piece>) -> Re
 fn append(piece: &Path, to: &Path) -> Result<u64, FetchFailed> {
     let mut from = std::fs::File::open(piece).map_err(|_| FetchFailed::NotWritten)?;
     let mut into = std::fs::OpenOptions::new().create(true).append(true).open(to).map_err(|_| FetchFailed::NotWritten)?;
-    let copied = std::io::copy(&mut from, &mut into).map_err(|_| FetchFailed::NoRoom)?;
+    let copied = std::io::copy(&mut from, &mut into).map_err(not_written)?;
     into.sync_all().ok();
     Ok(copied)
 }
@@ -534,13 +551,7 @@ fn fetch_own(client: &crate::net::Client, p: &Piece, size: u64, tx: &mpsc::Sende
     }
     let start = p.from + have;
     let mut res = client.send(crate::net::Ask::get(&p.url).header("range", format!("bytes={start}-{}", p.until - 1))).map_err(|_| FetchFailed::Unreached)?;
-    match res.status().as_u16() {
-        206 => {}
-        // a server that sends the whole file for a range is taken at its word only when the whole file was asked for
-        200 if start == 0 && p.until == size => {}
-        200 => return Err(FetchFailed::NotResumed),
-        other => return Err(FetchFailed::Status(other)),
-    }
+    answered(res.status().as_u16(), start, p.until, size)?;
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&p.to).map_err(|_| FetchFailed::NotWritten)?;
     let mut body = res.body_mut().as_reader();
     let mut buf = vec![0u8; 256 * 1024];
@@ -555,7 +566,7 @@ fn fetch_own(client: &crate::net::Client, p: &Piece, size: u64, tx: &mpsc::Sende
         }
         // never more than was asked for, whatever came
         let n = n.min((p.len() - got) as usize);
-        file.write_all(&buf[..n]).map_err(|_| FetchFailed::NoRoom)?;
+        file.write_all(&buf[..n]).map_err(not_written)?;
         got += n as u64;
         tx.send(Event::Moved { id: p.id.clone(), bytes: got }).ok();
     }
