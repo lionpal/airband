@@ -133,7 +133,7 @@ fn button_words(act: Option<&Act>) -> Option<&'static str> {
 /// plain yes allows it; if his words do not settle it, nothing is decided. `None` when this was not about leave.
 async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
     let re = said.re.as_deref();
-    let over = || Reply { request_over: true, ..say("That request isn't waiting anymore. Nothing was allowed.".into()) };
+    let over = || Reply { request_over: true, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
     let verdict = match permit::asked_leave(app, re) {
         permit::Leave::No => None,
         // an answer to a request that is over answers nothing, and is not passed to the agent as if it did
@@ -536,7 +536,7 @@ mod tests {
         // and the chat has no line of his for it: nothing reached anyone
         assert!(app.read().log.iter().all(|e| !e.his));
         // the roster says so before he types, and that this computer cannot take it over (no launcher holds its tool)
-        assert_eq!(app.read().roster_entries(&[])[0].reach, Reach::NoWayIn { take_over: false });
+        assert_eq!(app.read().roster_entries(&Default::default())[0].reach, Reach::NoWayIn { take_over: false });
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -564,7 +564,7 @@ mod tests {
             inner.check_in(a).unwrap();
         }
         fn reach(inner: &Inner, carried: &[String]) -> Vec<(String, Reach)> {
-            inner.roster_entries(carried).into_iter().map(|r| (r.id, r.reach)).collect()
+            inner.roster_entries(&crate::tower::held::Holding { carried: carried.to_vec(), ..Default::default() }).into_iter().map(|r| (r.id, r.reach)).collect()
         }
         assert_eq!(reach(&inner, &["test".into()]), [("a".into(), Reach::Reaches), ("b".into(), Reach::NoWayIn { take_over: true }), ("c".into(), Reach::NoWayIn { take_over: false })]);
         assert_eq!(reach(&inner, &[])[1], ("b".into(), Reach::NoWayIn { take_over: false }));

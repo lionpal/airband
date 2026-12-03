@@ -43,6 +43,11 @@ pub const ADDRESS: &str = "https://airband.dev/catalog/catalog.json";
 /// The public half of the key that signs the hosted copy.
 const SIGNED_BY: [u8; 32] = include!("catalog.key.in");
 
+/// The shapes of the catalogue document this build reads (`schema`), and the one it is built with. A document
+/// with no `schema` is from before shapes were said, and has the shape of version 1. `rev` is not this: it counts
+/// what the rows say. A copy of a newer shape is not taken; the copy in hand is kept and that is said.
+pub const SPEAKS: crate::schema::Speaks = crate::schema::Speaks { name: "airband.catalog", oldest: 0, newest: 1 };
+
 /// What was put together from `catalog/` when this was built.
 const BUILT_IN: &str = include_str!(concat!(env!("OUT_DIR"), "/catalog.json"));
 
@@ -399,6 +404,21 @@ mod tests {
         let a = hash_of(r#"{"providers":[],"retired":[]}"#).unwrap();
         let b = hash_of(r#"{"providers":[],"retired":[{"provider":"groq"}]}"#).unwrap();
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn a_copy_of_a_newer_shape_is_not_taken_and_one_from_before_shapes_is() {
+        let built_says: Value = serde_json::from_str(BUILT_IN).unwrap();
+        assert_eq!(built_says["schema"], SPEAKS.schema());
+        let newer = offered(&|doc| doc["schema"] = "airband.catalog/2".into());
+        assert!(newer.as_ref().is_err_and(|why| why.contains("newer shape")), "{:?}", newer.map(|_| ()));
+        assert!(offered(&|doc| doc["schema"] = "airband.kept.tile/1".into()).is_err());
+        // as copies were published before the shape was said
+        let (taken, _) = offered(&|doc| {
+            doc.as_object_mut().unwrap().remove("schema");
+        })
+        .unwrap();
+        assert!(taken.is_some());
     }
 
     #[test]

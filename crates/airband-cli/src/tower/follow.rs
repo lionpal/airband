@@ -31,7 +31,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
     if let Some(since) = since {
         let mut inner = app.change();
         // never past what exists: a count from another tower's chat says nothing about this one's
-        let has = since.min(inner.rev);
+        let has = since.min(inner.rev());
         let call = inner.call(radio);
         if call.presence.showing_chat() {
             call.has = call.has.max(has);
@@ -49,25 +49,25 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
     app.reap();
     let mut changes = app.watch_changes();
     // whether an agent with no way in can be taken over goes by this computer's launchers
-    let carried = crate::tower::held::carried_on(&app.cfg());
+    let holding = crate::tower::held::Holding::of(&app.cfg());
     loop {
         // the lines to send, and the change count this answer is good up to
         let (hits, upto, roster_same, settled): (Vec<Entry>, u64, bool, bool) = {
             let inner = app.read();
-            let roster_same = roster_seen.is_none_or(|seen| seen == inner.roster_rev(&carried));
+            let roster_same = roster_seen.is_none_or(|seen| seen == inner.roster_rev(&holding));
             let settled = !inner.settled_for(radio, since).is_empty();
             let team_id = team.clone();
             let wanted = |e: &&Entry| inner.in_view(e, team_id.as_ref(), agent.as_ref().map(|a| a.as_str()));
             match since {
                 Some(0) | None => {
                     let hits: Vec<&Entry> = inner.log.iter().filter(|e| e.seq > after).filter(wanted).collect();
-                    (hits[hits.len().saturating_sub(limit)..].iter().map(|e| (*e).clone()).collect(), inner.rev, roster_same, settled)
+                    (hits[hits.len().saturating_sub(limit)..].iter().map(|e| (*e).clone()).collect(), inner.rev(), roster_same, settled)
                 }
                 Some(since) => {
                     let mut hits: Vec<&Entry> = inner.log.iter().filter(|e| e.rev > since).filter(wanted).collect();
                     hits.sort_by_key(|e| e.rev);
                     // more changed than fits: send the earliest, and say only how far that goes
-                    let upto = if hits.len() > limit { hits[limit - 1].rev } else { inner.rev };
+                    let upto = if hits.len() > limit { hits[limit - 1].rev } else { inner.rev() };
                     (hits.into_iter().take(limit).cloned().collect(), upto, roster_same, settled)
                 }
             }
@@ -98,7 +98,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
         // just made), it is good up to now, and the radio is not sent the same lines again next time
         let sent: HashSet<&String> = hits.iter().map(|e| &e.id).collect();
         let whole = hits.len() < limit || matches!(since, Some(0) | None);
-        let upto = if whole && inner.log.iter().filter(|e| e.rev > upto).all(|e| sent.contains(&e.id)) { inner.rev } else { upto };
+        let upto = if whole && inner.log.iter().filter(|e| e.rev > upto).all(|e| sent.contains(&e.id)) { inner.rev() } else { upto };
         let open = inner.open_ids();
         let messages: Vec<Message> = hits
             .iter()
@@ -109,7 +109,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
                 m
             })
             .collect();
-        return Feed { schema: airband_core::schema::Schema::newest(), rev: upto, messages, roster: inner.roster_entries(&carried), roster_rev: inner.roster_rev(&carried), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq, open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), answers: inner.settled_for(radio, since) };
+        return Feed { schema: airband_core::schema::Schema::newest(), rev: upto, messages, roster: inner.roster_entries(&holding), roster_rev: inner.roster_rev(&holding), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq(), open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), reading: Some(judge::reads_now(&app.settings)), answers: inner.settled_for(radio, since) };
     }
 }
 

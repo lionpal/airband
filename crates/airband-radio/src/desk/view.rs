@@ -30,6 +30,12 @@ pub(super) struct Marks {
     pub(super) pictures: BTreeMap<String, ComputerPicture>,
 }
 
+/// `read.json` (`airband.kept.read/1`; version 0, from before versions, has the same shape).
+impl airband_core::schema::Versioned for Marks {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.read", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for Marks {}
+
 impl Marks {
     /// A device that has kept no count yet: it begins now.
     fn begun() -> Marks {
@@ -54,13 +60,14 @@ impl crate::kept::Rejoin for Marks {
 
 impl ReadMarks {
     pub(super) fn load(dir: &str) -> Self {
-        let (kept, keeper, opened) = crate::kept::open::<Option<Marks>>(crate::kept::file(dir, "read.json"), "What you have read, and your main computer,");
-        ReadMarks { marks: kept.unwrap_or_else(Marks::begun), keeper, opened }
+        // nothing read yet, or what was read not known: the count begins now
+        let (kept, keeper, loaded, opened) = crate::kept::opened::<Marks>(crate::kept::file(dir, "read.json"), "What you have read, and your main computer,");
+        ReadMarks { marks: if loaded == airband_io::kept::Loaded::Read { kept } else { Marks::begun() }, keeper, opened }
     }
     /// Keep them on the device. The words to tell him when they could not be kept.
     #[must_use]
     pub(super) fn keep(&mut self) -> Option<String> {
-        crate::kept::again_as::<Option<Marks>, Marks>(&self.keeper, &mut self.marks, |found| found.flatten().unwrap_or_else(Marks::begun));
+        crate::kept::again_as::<Marks, Marks>(&self.keeper, &mut self.marks, |found| found.unwrap_or_else(Marks::begun));
         crate::kept::told(self.keeper.save(&self.marks), "What you have read, your main computer and its picture are not kept if the app closes.")
     }
     pub(super) fn unread(&self, m: &ChatMessage) -> bool {
@@ -259,7 +266,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     // what an agent is waiting on him for: its newest question still open
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
-        let member = DeskMember { tasks: a.tasks.clone(), take_over: a.take_over, tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.held && a.state == AgentState::Working, move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()).unwrap_or_default() } else { String::new() } };
+        let member = DeskMember { tasks: a.tasks.clone(), take_over: a.take_over, tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()).unwrap_or_default() } else { String::new() } };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),

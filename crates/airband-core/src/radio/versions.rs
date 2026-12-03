@@ -28,7 +28,7 @@ impl<T: InVersion> InVersion for Option<T> {
 
 impl InVersion for Feed {
     fn in_version(self, version: u32) -> Self {
-        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers } = self;
+        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading } = self;
         Feed {
             // it says the version it is in
             schema: crate::schema::Schema::at(version).unwrap_or_default(),
@@ -45,6 +45,8 @@ impl InVersion for Feed {
             open,
             roster_rev,
             answers: answers.in_version(version),
+            // what reads now, by ids: new in 9
+            reading: if version >= 9 { reading } else { None },
         }
     }
 }
@@ -89,8 +91,8 @@ impl InVersion for Message {
 
 impl InVersion for RosterEntry {
     fn in_version(self, version: u32) -> Self {
-        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks } = self;
-        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks }
+        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops } = self;
+        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None } }
     }
 }
 

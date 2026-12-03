@@ -94,8 +94,8 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
 }
 
 /// How many of what waits go to the agent as its next turn: a command alone, or the words before the next one.
-fn next_turn(queue: &[(String, String)]) -> usize {
-    let command = |(_, text): &(String, String)| text.starts_with('/');
+fn next_turn(queue: &[Queued]) -> usize {
+    let command = |q: &Queued| q.words.starts_with('/');
     match queue.first() {
         Some(first) if command(first) => 1,
         _ => queue.iter().position(command).unwrap_or(queue.len()),
@@ -107,23 +107,23 @@ fn next_turn(queue: &[(String, String)]) -> usize {
 /// that starts with "/", as the tool reads it) goes as a turn of its own: joined to other words it would be read
 /// as words. What comes after it waits for the stop after that turn.
 pub(super) async fn flush(app: &Arc<App>, id: &str) {
-    let waiting: Vec<(String, String)> = {
+    let waiting: Vec<Queued> = {
         let mut inner = app.change();
         let Some(s) = inner.session(id).filter(|s| s.waiting && !s.queue.is_empty()) else { return };
         s.waiting = false;
         let take = next_turn(&s.queue);
-        let waiting: Vec<(String, String)> = s.queue.drain(..take).collect();
+        let waiting: Vec<Queued> = s.queue.drain(..take).collect();
         inner.no_longer_waiting(id);
         waiting
     };
-    let words = waiting.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n\n");
-    let told = tell(app, id, &words, &waiting.iter().map(|(line, _)| line.clone()).collect::<Vec<_>>()).await;
+    let words = waiting.iter().map(|q| q.words.as_str()).collect::<Vec<_>>().join("\n\n");
+    let told = tell(app, id, &words, &waiting.iter().map(|q| q.line.clone()).collect::<Vec<_>>()).await;
     let mut inner = app.change();
     match told {
         Ok(()) => {
-            for (line, _) in &waiting {
+            for Queued { line, .. } in &waiting {
                 // a line said to several waits until the last of them has it
-                if inner.sessions.iter().any(|s| s.queue.iter().any(|(l, _)| l == line)) {
+                if inner.sessions.iter().any(|s| s.queue.iter().any(|q| q.line == *line)) {
                     continue;
                 }
                 if let Some(e) = inner.log.iter_mut().find(|e| e.id == *line && e.held == Some(Held::Queued)) {
@@ -144,24 +144,43 @@ pub(super) async fn flush(app: &Arc<App>, id: &str) {
     inner.tell();
 }
 
+/// What this computer's settings say of the agents the tower runs or could run: the tools a launcher here carries
+/// on (for taking one over, [`carried_on`]), and the launchers with a way to stop what their agent is doing.
+/// Read from the settings once for each answer that needs them.
+#[derive(Debug, Clone, Default)]
+pub(in crate::tower) struct Holding {
+    pub(in crate::tower) carried: Vec<String>,
+    pub(in crate::tower) stoppable: Vec<String>,
+}
+
+impl Holding {
+    pub(in crate::tower) fn of(cfg: &config::Config) -> Holding {
+        // a program that reads lines can be stopped only if its launcher says what line stops it
+        let stoppable = cfg.launchers.iter().filter(|(_, l)| !matches!(l.held.as_ref(), None | Some(config::Held::Lines { stop: None, .. }))).map(|(name, _)| name.clone()).collect();
+        Holding { carried: carried_on(cfg), stoppable }
+    }
+}
+
+/// Whether he can stop what this agent is doing from a radio, and why not: the one rule
+/// ([`airband_core::radio::rules::stops`]), which the roster says of every agent and [`stop`] keeps to.
+pub(in crate::tower) fn stops(inner: &Inner, s: &Session, holding: &Holding) -> Result<(), airband_core::radio::rules::CannotStop> {
+    let kept = if s.agent.deliver == Some(Deliver::Held) { inner.kept_held(&s.agent.id) } else { None };
+    let has_a_stop = kept.as_ref().is_some_and(|k| holding.stoppable.contains(&k.launcher));
+    airband_core::radio::rules::stops(kept.is_some(), has_a_stop, !s.waiting)
+}
+
 /// Stop what a held agent is doing, now. What he said to it meanwhile is then read together as its next turn.
 pub(super) async fn stop(app: &Arc<App>, id: &str) -> Result<(), String> {
     let (session, kept) = {
         let inner = app.read();
         let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
-        if s.agent.deliver != Some(Deliver::Held) {
-            return Err("Only an agent airband runs can be stopped from here. Take it over first.".into());
+        if s.agent.deliver == Some(Deliver::Held) && inner.kept_held(id).is_none() {
+            return Err(Say::NoLongerHeld.said());
         }
+        stops(&inner, &s, &Holding::of(&app.cfg())).map_err(|why| why.said().to_string())?;
         let kept = inner.kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
-        // a program that reads lines can be stopped only if its launcher says what line stops it
-        if matches!(app.cfg().launchers.get(&kept.launcher).and_then(|l| l.held.as_ref()), None | Some(config::Held::Lines { stop: None, .. })) {
-            return Err("Its launcher has no way to stop it.".into());
-        }
         (s, kept)
     };
-    if session.waiting {
-        return Err("It is not doing anything.".into());
-    }
     tell_holder(&kept, crate::hold::Tell::Stop).await.map_err(|_| "Its process has gone.".to_string())?;
     log(format!("stopped {}", short_id(&session.agent.id)));
     // a harness may or may not report a stopped turn as finished: either way it is waiting from now
@@ -186,7 +205,7 @@ pub(super) fn unsend(app: &App, line: &str) -> Result<(), String> {
     let mut held_by: Vec<String> = Vec::new();
     for s in inner.sessions.iter_mut() {
         let before = s.queue.len();
-        s.queue.retain(|(id, _)| id != line);
+        s.queue.retain(|q| q.line != line);
         if s.queue.len() != before {
             held_by.push(s.agent.id.clone());
         }
@@ -274,7 +293,7 @@ mod tests {
 
     #[test]
     fn a_command_that_waited_goes_as_a_turn_of_its_own() {
-        let q = |texts: &[&str]| texts.iter().enumerate().map(|(i, t)| (format!("l{i}"), t.to_string())).collect::<Vec<_>>();
+        let q = |texts: &[&str]| texts.iter().enumerate().map(|(i, t)| Queued { line: format!("l{i}"), words: t.to_string() }).collect::<Vec<_>>();
         assert_eq!(next_turn(&q(&["words", "more"])), 2, "words go together");
         assert_eq!(next_turn(&q(&["words", "/review main", "more"])), 1, "the words before the command");
         assert_eq!(next_turn(&q(&["/review main", "more"])), 1, "the command alone");
@@ -306,7 +325,7 @@ mod tests {
             for id in ["a", "b"] {
                 inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with(id, "test") }).unwrap();
             }
-            inner.session("a").unwrap().queue = vec![("l1".into(), "words".into()), ("l2".into(), "more".into())];
+            inner.session("a").unwrap().queue = vec![Queued { line: "l1".into(), words: "words".into() }, Queued { line: "l2".into(), words: "more".into() }];
             inner.log.push(Entry { id: "l1".into(), his: true, to_agents: vec!["a".into(), "b".into()], held: Some(Held::Queued), ..Entry::default() });
             inner.log.push(Entry { id: "l2".into(), his: true, to_agents: vec!["a".into()], held: Some(Held::Queued), ..Entry::default() });
         }
@@ -317,6 +336,39 @@ mod tests {
         assert_eq!(held("l1"), None, "b has it: it stands as said to b");
         assert_eq!(held("l2"), Some(Held::Cancelled));
         assert!(inner.find("a").unwrap().queue.is_empty());
+    }
+
+    /// Whom he can stop from his phone is one rule: the roster says it of every agent, and a stop asked of one
+    /// it says no of is refused for the same reason.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_roster_says_whom_he_can_stop_by_the_rule_a_stop_keeps_to() {
+        let held = |stop: bool| {
+            let mut h = serde_json::json!({ "by": "lines", "fresh": [], "resume": [], "line": "{text}" });
+            if stop {
+                h["stop"] = "{id}".into();
+            }
+            serde_json::json!({ "harness": "test", "argv": ["true"], "held": h })
+        };
+        let app = crate::tower::http::tests::app_with("stops", serde_json::json!({ "launchers": { "stops": held(true), "no-stop": held(false) } }));
+        {
+            let mut inner = app.change();
+            for (id, launcher) in [("a", Some("stops")), ("b", Some("no-stop")), ("c", None)] {
+                let deliver = launcher.map(|_| Deliver::Held);
+                inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver, ..crate::adapters::agent_with(id, "test") }).unwrap();
+                if let Some(launcher) = launcher {
+                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None });
+                }
+            }
+        }
+        let says = |app: &Arc<App>| app.read().roster_entries(&Holding::of(&app.cfg())).into_iter().map(|r| (r.id, r.stops)).collect::<Vec<_>>();
+        assert_eq!(says(&app), [("a".into(), Some(true)), ("b".into(), Some(false)), ("c".into(), Some(false))]);
+        use airband_core::radio::rules::CannotStop;
+        assert_eq!(stop(&app, "b").await, Err(CannotStop::NoWayToStop.said().to_string()));
+        assert_eq!(stop(&app, "c").await, Err(CannotStop::NotRunHere.said().to_string()));
+        // one that has finished its turn is doing nothing to stop
+        app.change().session("a").unwrap().waiting = true;
+        assert_eq!(says(&app)[0], ("a".into(), Some(false)));
+        assert_eq!(stop(&app, "a").await, Err(CannotStop::NotWorking.said().to_string()));
     }
 
     use edges::folders::FakeFolders;

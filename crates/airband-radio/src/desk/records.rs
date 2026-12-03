@@ -76,7 +76,8 @@ pub struct DeskMember {
     pub terminal: bool,
     /// He can end it from here: the computer runs it, or its tool can put a session away.
     pub ends: bool,
-    /// He can stop what it is doing now: it is at work, and run by its computer.
+    /// He can stop what it is doing now, as its computer says ([`crate::ChatAgent::stops`]). False when its
+    /// computer does not say (its airband is older): no Stop is offered for it, and it can be stopped there.
     pub can_stop: bool,
     /// The teams it can be moved to, by their [`DeskRoom::id`], in the order they are shown: the others on its
     /// computer.

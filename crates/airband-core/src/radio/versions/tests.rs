@@ -53,6 +53,7 @@ fn full() -> Feed {
         reach: Reach::NoWayIn { take_over: true },
         commands: 1,
         tasks: vec![crate::agent::Task { id: "1".into(), title: "x".into(), status: crate::agent::TaskStatus::Active }],
+        stops: Some(true),
     };
     let reply = Reply {
         say: "x".into(),
@@ -67,6 +68,7 @@ fn full() -> Feed {
         settles: Some(QuestionId::new("q0")),
     };
     Feed {
+        reading: Some(crate::radio::Reading::Nothing),
         schema: crate::schema::Schema::newest(),
         rev: 1,
         messages: vec![message],

@@ -153,6 +153,8 @@ pub mod at {
         /// Held open up to 25 seconds; `null` when nothing is waiting.
         Next: Get "/v1/radio/next", NextQuery, Nothing => Option<Transmission>;
         Heard: Post "/v1/radio/heard", Nothing, crate::radio::Heard => Done;
+        /// New in `airband.radio/9`: lines on screen in front of him.
+        Seen: Post "/v1/radio/seen", Nothing, crate::radio::Seen => Done;
         Unheard: Post "/v1/radio/unheard", Nothing, crate::radio::Unheard => Done;
         Presence: Post "/v1/radio/presence", Nothing, crate::radio::Presence => Done;
         Ready: Post "/v1/radio/ready", Nothing, Nothing => ReadyAnswer;

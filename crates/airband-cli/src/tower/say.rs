@@ -77,7 +77,7 @@ impl Say<'_> {
             Say::NobodyRunning => "No agents are running.".into(),
             Say::NotRunning => "That agent is no longer running.".into(),
             Say::NoLongerHeld => "airband is no longer running this agent.".into(),
-            Say::WhoFor(names) => format!("Who is that for? {}.", either(names)),
+            Say::WhoFor(names) => airband_core::radio::rules::who_for(names),
             Say::NothingToRepeat => "Nothing to repeat yet.".into(),
             Say::Unread(waiting) => match waiting {
                 Waiting::Project => "That could not be read just now, so the idea is still waiting. Say the project again.".into(),
@@ -96,18 +96,12 @@ impl Say<'_> {
             },
             Say::FolderUnopened => "That folder cannot be opened from here.".into(),
             Say::PictureUnread => "airband could not read that picture.".into(),
-            Say::SentTo { sent, failed } => match (sent.len(), failed.len()) {
-                (0, _) => format!("Could not reach {}.", list(failed)),
-                (n, 0) if n > 3 => format!("Sent to all {n}."),
-                (_, 0) => format!("Sent to {}.", list(sent)),
-                _ => format!("Sent to {}. Could not reach {}.", list(sent), list(failed)),
-            },
+            Say::SentTo { sent, failed } => airband_core::radio::rules::sent_to(sent, failed),
             Say::HowToLaunch(Some(project)) => format!("What should it do? Say launch {project}, then the task."),
             Say::HowToLaunch(None) => "What should it do? Say launch, then the task.".into(),
             Say::ProjectReady(name) => format!("{name} is ready. Say launch {name}, then what it should do."),
             Say::Leave { what, ended } => format!("Wants to {what}.{}", leave_ending(ended)),
-            Say::Answered { allow: true } => "Allowed.".into(),
-            Say::Answered { allow: false } => "Refused.".into(),
+            Say::Answered { allow } => airband_core::radio::rules::answered(allow).into(),
             Say::SentToIt => "Sent to it.".into(),
         }
     }

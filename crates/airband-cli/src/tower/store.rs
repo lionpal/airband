@@ -16,6 +16,10 @@
 //! - `state`: who is on the radio, his teams, the agents the tower holds, and (apart) where each phone can be
 //!   woken. Small, rewritten on change.
 //!
+//! The file says which shape it is in (`pragma user_version`, [`DATABASE`]). One from before that was said (0, with
+//! tables in it) is the shape version 1 has, and is stamped 1. One a newer build made is not opened at all: the
+//! tower does not start on it, and says why, rather than start with an empty chat while every write fails.
+//!
 //! Intent is written before anything is done about it: an utterance has a receipt before it is routed, and the
 //! agents it is for before it is handed to any; an event is in `events` before it is acted on, and one that cannot
 //! be written down is not acted on.
@@ -24,6 +28,19 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) struct Store {
     db: Mutex<Connection>,
+}
+
+/// The shapes of the database this build reads and writes, as `pragma user_version`. 0 is a file from before the
+/// version was kept, which has the shape of 1.
+pub(super) const DATABASE: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.database", oldest: 0, newest: 1 };
+
+/// Why the database is not opened: a newer build made it.
+fn newer(path: &std::path::Path, version: u32) -> String {
+    format!(
+        "{} was written by a newer airband (database version {version}; this one reads up to {}). It is left as it is and the tower does not start on it: run the newer airband, or update this one.",
+        path.display(),
+        DATABASE.newest
+    )
 }
 
 pub(super) enum Receipt {
@@ -173,6 +190,12 @@ impl Store {
         let db = Connection::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         // the database and the two files the database writes beside it, which hold the same lines
         Store::private(path)?;
+        // a newer build's file is not written to at all, not even to make a table it lacks
+        let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let version = u32::try_from(version).unwrap_or(u32::MAX);
+        if version > DATABASE.newest {
+            return Err(newer(path, version));
+        }
         db.execute_batch(&format!(
             "pragma journal_mode = wal;
              pragma cache_size = -256;
@@ -189,6 +212,10 @@ impl Store {
         // a file an older build made has the columns added since
         for (table, column) in [("receipts", "intended"), ("deliveries", "agent")] {
             Store::add_column(&db, table, column).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
+        }
+        // made now, or from before the version was kept (which has this shape): stamped with the shape it has
+        if version < DATABASE.newest {
+            db.execute_batch(&format!("pragma user_version = {}", DATABASE.newest)).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // its log and index are there now that it has been written to
         Store::private(path)?;
@@ -310,8 +337,8 @@ impl Store {
                 log(format!("database: message {} has the id of another and is not written", e.seq));
             }
         }
-        for (id, reply) in &batch.receipts {
-            Self::set_reply(&tx, id, reply)?;
+        for a in &batch.receipts {
+            Self::set_reply(&tx, &a.id, &a.reply)?;
         }
         tx.commit()
     }
@@ -661,7 +688,7 @@ mod tests {
         assert!(matches!(s.begin_receipt("u1"), Receipt::Begun));
         // the answer is written with the line that came of it, in one go
         let line = Entry { seq: 9, id: "said".into(), ..Entry::default() };
-        s.write(&Batch { messages: vec![line], receipts: vec![("u1".into(), Reply { say: "Sent to shop one.".into(), listen: false, ..Reply::default() })], ..Batch::default() }).unwrap();
+        s.write(&Batch { messages: vec![line], receipts: vec![super::state::Answered { id: "u1".into(), reply: Reply { say: "Sent to shop one.".into(), listen: false, ..Reply::default() } }], ..Batch::default() }).unwrap();
         assert!(matches!(s.begin_receipt("u1"), Receipt::Done(r) if r.say == "Sent to shop one."));
         assert_eq!(s.load(10).unwrap().1.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["said"]);
         let _ = std::fs::remove_file(path);
@@ -758,7 +785,7 @@ mod tests {
         inner.move_to("b", &garden, sessions::Mover::Him).unwrap();
         let s_a = inner.session("a").unwrap();
         (s_a.waiting, s_a.last_heard, s_a.subagents, s_a.model, s_a.effort, s_a.reports, s_a.told_upto) = (true, Some("m1".into()), 2, Some("Opus 5.5".into()), Some("high".into()), 3, 77);
-        (s_a.queue, s_a.listed, s_a.hooked, s_a.turn) = (vec![("m2".into(), "and the tests".into())], true, true, Some("turn-9".into()));
+        (s_a.queue, s_a.listed, s_a.hooked, s_a.turn) = (vec![Queued { line: "m2".into(), words: "and the tests".into() }], true, true, Some("turn-9".into()));
         inner.held.push(held::Kept { id: "h1".into(), cwd: "/x/shop".into(), launcher: "some-launcher".into(), model: Some("haiku".into()), effort: Some("low".into()), session: Some("tool-session".into()) });
         inner.tools = vec!["some-tool".into()];
         inner.links.made("a", "https://example.com/preview/7", Some("A preview".into()), Some("artifact".into()));
@@ -771,7 +798,8 @@ mod tests {
         assert_eq!(keys, kept, "every kept table is written");
         s.write(&wrote).unwrap();
         let (saved, _) = s.load(10).unwrap();
-        let mut again = Inner { sessions: saved.sessions, teams: saved.teams, held: saved.held, menus: saved.menus, tools: saved.tools, placed: saved.placed, links: saved.links, ..Inner::default() };
+        let mut again = Inner::default();
+        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links);
         let read = again.changes();
         for (key, text) in &wrote.tables {
             let back = read.tables.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str());
@@ -831,5 +859,36 @@ mod tests {
         crate::lock::held(&s.db).execute("drop table messages", []).unwrap();
         assert!(s.last_counts().is_err());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_database_from_before_versions_is_stamped_and_a_newer_one_is_not_opened_or_written() {
+        // from before versions: tables there, no version said
+        let path = std::env::temp_dir().join(format!("airband-version-{}.db", crate::config::random_hex(4)));
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch("create table state (key text primary key, value text not null); insert into state values ('tools', '[\"kept\"]');").unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.load(10).unwrap().0.tools, ["kept"]);
+        let stamped: i64 = crate::lock::held(&s.db).query_row("pragma user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(stamped, i64::from(DATABASE.newest));
+        drop(s);
+        // a newer build's: not opened, and nothing in it changes
+        let newer = std::env::temp_dir().join(format!("airband-version-{}.db", crate::config::random_hex(4)));
+        {
+            let db = Connection::open(&newer).unwrap();
+            db.execute_batch(&format!("create table messages (shape text); pragma user_version = {};", DATABASE.newest + 1)).unwrap();
+        }
+        let before = std::fs::read(&newer).unwrap();
+        assert!(Store::open(&newer).is_err());
+        assert_eq!(std::fs::read(&newer).unwrap(), before, "a newer database is not written");
+        let tables: Vec<String> = Connection::open(&newer).unwrap().prepare("select name from sqlite_master").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(tables, ["messages"]);
+        for p in [&path, &newer] {
+            for tail in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(airband_io::files::beside(p, tail));
+            }
+        }
     }
 }

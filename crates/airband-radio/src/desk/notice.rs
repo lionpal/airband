@@ -34,6 +34,9 @@ pub struct OpenedNotice {
     pub thread: String,
     /// How hard it breaks in on him.
     pub level: NoticeLevel,
+    /// What its agent is doing as its computer sent it, as the roster says it. Nothing when its computer does not
+    /// say (its airband is older): then it is not known.
+    pub state: Option<crate::AgentState>,
     /// The tag the system keeps it under, the same for every notification about this message: what takes it
     /// down when the message stops being news ([`NoticeOpening::Withdrawn`]).
     pub tag: String,
@@ -220,6 +223,7 @@ fn opened(links: Vec<String>, sealed: Option<String>, colours: std::collections:
         tag,
         rev: n.rev,
         replacing: n.replacing,
+        state: n.state.map(Into::into),
     } })
 }
 

@@ -21,7 +21,7 @@ fn main() {
     let rev = stamped.lines().next().unwrap_or_default().trim();
     let phrases = std::fs::read_to_string(catalog.join("phrases.json")).expect("catalog/phrases.json");
     let document = format!(
-        "{{\"rev\":{rev},\"providers\":[\n{}\n],\"models\":[\n{}\n],\"tools\":[\n{}\n],\"servers\":[\n{}\n],\"links\":[\n{}\n],\"secrets\":[\n{}\n],\"terminals\":[\n{}\n],\"frames\":[\n{}\n],\"installers\":[\n{}\n],\"contact\":[\n{}\n],\"machines\":[\n{}\n],\"phrases\":{}}}\n",
+        "{{\"schema\":\"airband.catalog/1\",\"rev\":{rev},\"providers\":[\n{}\n],\"models\":[\n{}\n],\"tools\":[\n{}\n],\"servers\":[\n{}\n],\"links\":[\n{}\n],\"secrets\":[\n{}\n],\"terminals\":[\n{}\n],\"frames\":[\n{}\n],\"installers\":[\n{}\n],\"contact\":[\n{}\n],\"machines\":[\n{}\n],\"phrases\":{}}}\n",
         rows(&catalog.join("providers")),
         rows(&catalog.join("models")),
         rows(&catalog.join("tools")),

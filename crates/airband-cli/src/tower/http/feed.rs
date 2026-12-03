@@ -1,7 +1,8 @@
 //! The chat as a radio reads it: the feed, one message whole, its pictures, and the computer's status.
 use super::*;
 
-/// Chat mode: the log, each message cut to a line or two, as [`follow::page`] reads it for this radio.
+/// Chat mode: the log, each message cut to a line or two, as [`follow::page`] reads it for this radio, in the
+/// version of the protocol it speaks.
 pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, Speaking(version): Speaking, Ask(q): Ask<at::Feed>) -> Answer<at::Feed> {
     Ok(Json(follow::page(&app, &radio, q).await.in_version(version)))
 }

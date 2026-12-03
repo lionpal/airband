@@ -107,6 +107,12 @@ pub(crate) struct Intents {
     pub(crate) for_phone: Option<Intent<bool>>,
 }
 
+/// `intents.json` (`airband.kept.intents/1`; version 0, from before versions, has the same shape).
+impl airband_core::schema::Versioned for Intents {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.intents", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for Intents {}
+
 impl Intents {
     /// Every computer is to have `wanted` for this kind: a new one when it differs from what is wanted now,
     /// else nothing. True when it changed.
@@ -183,7 +189,7 @@ pub(super) fn lines<T>(intent: &Intent<T>, state: &State) -> Vec<DeskReachLine> 
     state
         .computers
         .iter()
-        .filter(|c| !c.is_demo())
+        .filter(|c| c.his())
         .filter_map(|c| {
             let id = c.id();
             let state_now = match intent.per.get(&id) {

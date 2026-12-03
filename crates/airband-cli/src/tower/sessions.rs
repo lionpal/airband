@@ -37,10 +37,10 @@ pub(super) struct Session {
     /// How far into its harness's record the tower has read what he typed to it at its own keyboard.
     #[serde(default)]
     pub(super) told_upto: u64,
-    /// For one the tower runs itself: what he has said to it while it was in the middle of something, by the
-    /// id of the chat line and the words. Held here, where he can still take it back, until it stops.
+    /// For one the tower runs itself: what he has said to it while it was in the middle of something. Held
+    /// here, where he can still take it back, until it stops.
     #[serde(default)]
-    pub(super) queue: Vec<(String, String)>,
+    pub(super) queue: Vec<Queued>,
     /// Its own tool has listed it among its open sessions. One of these that the tool lists no longer has
     /// gone, whether or not it said so.
     #[serde(default)]
@@ -59,16 +59,35 @@ pub(super) struct Session {
     pub(super) tool_commands: Option<Vec<airband_core::commands::Listed>>,
     /// How many times its tool has listed them anew: told in the roster, so a radio holding the list asks again.
     #[serde(default)]
-    pub(super) tool_commands_rev: u64,
+    pub(super) tool_commands_rev: Count,
     /// Its task list as its tool last told it, for a tool that keeps one: shown on his phone as how far along it
     /// is. Kept, since the tool tells only what changes.
     #[serde(default)]
     pub(super) tasks: Vec<airband_core::agent::Task>,
 }
+/// Words of his held for an agent the tower runs until it stops: the chat line they are, by its id, and the
+/// words. Kept as the pair `[line, words]`, the shape it has always been kept in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "(String, String)", into = "(String, String)")]
+pub(super) struct Queued {
+    pub(super) line: String,
+    pub(super) words: String,
+}
+impl From<(String, String)> for Queued {
+    fn from((line, words): (String, String)) -> Queued {
+        Queued { line, words }
+    }
+}
+impl From<Queued> for (String, String) {
+    fn from(q: Queued) -> (String, String) {
+        (q.line, q.words)
+    }
+}
+
 impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
-        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: 0, tasks: Vec::new() }
+        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new() }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

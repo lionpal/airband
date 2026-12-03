@@ -201,7 +201,7 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
             log(format!("{logged}: its tool lists {} commands and skills", list.len()));
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.tool_commands = Some(list);
-            s.tool_commands_rev += 1;
+            s.tool_commands_rev.next();
             // a radio holding its list sees the roster change and asks again
             inner.tell();
             return Ok(());
@@ -371,15 +371,15 @@ mod taken_tests {
         let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
         let ev = |id: &str, event: serde_json::Value| -> airband_core::agent::AgentEvent { serde_json::from_value(serde_json::json!({ "schema": airband_core::agent::SCHEMA, "id": id, "agent": agent, "event": event })).unwrap() };
         super::take(&app, ev("e1", serde_json::json!({ "type": "checkin" }))).unwrap();
-        let roster = || serde_json::to_value(app.read().roster_entries(&[])).unwrap();
+        let roster = || serde_json::to_value(app.read().roster_entries(&Default::default())).unwrap();
         assert!(roster()[0].get("tasks").is_none(), "no list: nothing in the roster");
-        let before = app.read().roster_rev(&[]);
+        let before = app.read().roster_rev(&Default::default());
         super::take(&app, ev("e2", serde_json::json!({ "type": "tasks", "change": { "op": "added", "task": { "id": "1", "title": "write a", "status": "todo" } } }))).unwrap();
         super::take(&app, ev("e3", serde_json::json!({ "type": "tasks", "change": { "op": "added", "task": { "id": "2", "title": "write b", "status": "todo" } } }))).unwrap();
         super::take(&app, ev("e4", serde_json::json!({ "type": "tasks", "change": { "op": "changed", "id": "1", "status": "done" } }))).unwrap();
         let task = |id: &str, title: &str, status| Task { id: id.into(), title: title.into(), status };
-        assert_eq!(app.read().roster_entries(&[])[0].tasks, [task("1", "write a", TaskStatus::Done), task("2", "write b", TaskStatus::Todo)]);
-        assert_ne!(app.read().roster_rev(&[]), before, "a radio that is looking sees the roster change");
+        assert_eq!(app.read().roster_entries(&Default::default())[0].tasks, [task("1", "write a", TaskStatus::Done), task("2", "write b", TaskStatus::Todo)]);
+        assert_ne!(app.read().roster_rev(&Default::default()), before, "a radio that is looking sees the roster change");
         // its titles are its words about his work: never in the log
         crate::tower::logged::take();
         super::take(&app, ev("e5", serde_json::json!({ "type": "tasks", "change": { "op": "added", "task": { "id": "3", "title": "rename the payroll export", "status": "active" } } }))).unwrap();

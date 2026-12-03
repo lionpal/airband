@@ -97,6 +97,10 @@ pub struct Notice {
     /// away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replacing: bool,
+    /// What its agent is doing as this is sent, as the roster says it. New in `airband.radio/9`: nothing from an
+    /// older tower, and then it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<super::AgentState>,
 }
 
 /// What a sealed notification does on the phone. There is one notification per line, kept by the phone's
@@ -352,6 +356,11 @@ pub struct RosterEntry {
     pub effort: Option<String>,
     /// Whether his words can reach it.
     pub reach: crate::radio::Reach,
+    /// Whether he can stop what it is doing from a radio (`POST stop`), by its computer's own rule
+    /// ([`crate::radio::rules::stops`]). New in `airband.radio/9`: a tower that speaks only 8 does not say, and
+    /// then it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stops: Option<bool>,
     /// How many times its tool has listed its commands and skills anew for its session: a radio that holds its
     /// list asks for it again when this changes (`GET commands`). Zero for a tool that lists them only when asked.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -402,6 +411,10 @@ pub struct Feed {
     /// gets each message as it was written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reads_failed: Option<crate::providers::Trouble>,
+    /// What reads, by its ids: what a radio tells by that what reads there has changed. New in
+    /// `airband.radio/9`: a tower that speaks only 8 does not say, and then it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<crate::radio::Reading>,
     /// The ids of every message that needs him and is still unanswered, whether or not it is in `messages`:
     /// the whole inbox, current as of this answer.
     #[serde(default)]
