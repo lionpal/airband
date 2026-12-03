@@ -52,8 +52,9 @@ fn agent_of(hook: &Value) -> Option<Agent> {
         pid: row_env(crate::adapters::tools::claude_code::Row::PidEnv).and_then(|p| p.parse().ok()),
         // one the tower started and holds is reached through the input it holds, and no other way (`crate::adapters::as_held`)
         deliver: row_env(crate::adapters::tools::claude_code::Row::InboxEnv).and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::InboxScheme).as_str()).map(|path| inbox(path.to_string(), row_env(crate::adapters::tools::claude_code::Row::InboxTokenEnv), &claude_home()))),
-        // where its transcript is, so the tower can ask what it is doing without a hook on every step
-        meta: text(hook, "transcript_path").map(|t| serde_json::Map::from_iter([("transcript".to_string(), Value::String(t))])).unwrap_or_default(),
+        // where its transcript is, so the tower can ask what it is doing without a hook on every step; and the
+        // permission mode it runs in, which every hook but SessionStart says, for a take-over to carry on in
+        meta: [("transcript", text(hook, "transcript_path")), (MODE, text(hook, "permission_mode"))].into_iter().filter_map(|(k, v)| Some((k.to_string(), Value::String(v?)))).collect(),
         ..crate::adapters::agent_with(text(hook, "session_id")?, HARNESS)
     })
 }
@@ -251,6 +252,15 @@ fn files_sent(hook: &Value) -> Vec<String> {
         .filter(|path| path.is_file())
         .map(|path| path.display().to_string())
         .collect()
+}
+
+/// Where an agent's permission mode is kept among what it reports (`Agent::meta`), as its last hook said it.
+const MODE: &str = "permission_mode";
+
+/// The permission mode a session runs in: as its last hook said, or, before any hook has said, as its
+/// transcript last wrote it down (a `permission-mode` record).
+fn mode(agent: &Agent) -> Option<String> {
+    agent.meta.get(MODE).and_then(Value::as_str).map(str::to_string).or_else(|| transcript::mode_written(agent))
 }
 
 /// What one of Claude Code's hooks (`HOOKS`) reports.
@@ -490,7 +500,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
-    record: Some(&crate::adapters::Record { touched, told, steps, turn }),
+    record: Some(&crate::adapters::Record { touched, told, steps, turn, mode }),
     accounts: Some(&ACCOUNTS),
     commands: Some(|agent, _listed| commands::commands(agent)),
     row: <Row as airband_core::catalog::Key>::NAMES,

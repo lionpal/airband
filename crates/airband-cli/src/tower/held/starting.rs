@@ -26,6 +26,11 @@ pub(super) async fn spawn(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<St
     spawn_with(app, &*app.procs, kept, fresh).await
 }
 
+/// Why an agent is not carried on in a permission mode its launcher does not list.
+pub(super) fn not_in_mode(unknown: &airband_core::tools::UnknownMode) -> String {
+    format!("airband cannot carry it on in the permission mode it ran in ({})", unknown.0)
+}
+
 /// What starts a held agent's holder: this program's `hold`, told the socket, the folder, the program and how
 /// its turns are given. Nothing is started here.
 pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &std::path::Path, kept: &Kept, fresh: bool) -> Result<(edges::procs::Run, Vec<String>), String> {
@@ -46,7 +51,13 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
                 given_id |= a.contains("{id}");
                 airband_core::template::filled(a, &[("cwd", &kept.cwd), ("id", &kept.id)])
             };
-            let argv = launcher.command(kept.model.as_deref(), kept.effort.as_deref(), &mut fill);
+            // in the permission mode it ran in when he took it over, or not at all; one started here in what its
+            // tool starts in
+            let mode = match &kept.mode {
+                Some(mode) => launcher.in_mode(mode).map_err(|unknown| not_in_mode(&unknown))?,
+                None => &[],
+            };
+            let argv = launcher.command_in(kept.model.as_deref(), kept.effort.as_deref(), mode, &mut fill);
             let session: Vec<String> = if fresh { new } else { resume }.iter().map(&mut fill).collect();
             argv.into_iter().chain(session).collect()
         }
@@ -144,7 +155,7 @@ pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, m
     if !a_team_can_hold(&app.read(), cwd) {
         return Err(NotStarted::Told("That folder has no name a team could have.".into()));
     }
-    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None };
+    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode: None };
     let started = spawn(app, &kept, true).await?;
     kept.session = started.session;
     let taken = {

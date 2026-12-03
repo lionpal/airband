@@ -263,6 +263,9 @@ pub(crate) struct StatusAgent {
     /// His words can be got to it.
     pub(crate) reachable: bool,
     pub(crate) meta: serde_json::Map<String, Value>,
+    /// For one he took over: the permission mode it is carried on in, by its tool's name for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mode: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -318,7 +321,7 @@ impl Status {
             answering: inner.answering.len(),
             projects: inner.launchable(&worked).into_iter().map(|p| (p.name, p.folder)).collect(),
             kept,
-            sessions: inner.sessions.iter().map(|s| StatusAgent { callsign: s.callsign.text(), harness: s.agent.harness.clone(), cwd: s.agent.cwd.clone(), state: inner.state_of(s, &open), reachable: s.agent.deliver.is_some(), meta: s.agent.meta.clone() }).collect(),
+            sessions: inner.sessions.iter().map(|s| StatusAgent { callsign: s.callsign.text(), harness: s.agent.harness.clone(), cwd: s.agent.cwd.clone(), state: inner.state_of(s, &open), reachable: s.agent.deliver.is_some(), meta: s.agent.meta.clone(), mode: inner.held.iter().find(|k| k.id == s.agent.id).and_then(|k| k.mode.clone()) }).collect(),
             pending: inner.unheard().map(|e| Pending { callsign: inner.sender_name(e), kind: e.kind, say: e.short.clone(), aloud: e.aloud.clone() }).collect(),
             aloud: inner.aloud_trail.clone(),
             leave: {

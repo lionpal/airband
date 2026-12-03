@@ -352,6 +352,15 @@ pub(super) fn turn_in(tail: &str) -> crate::adapters::Turn {
     Turn::Unsaid
 }
 
+/// The permission mode a session's transcript last wrote down (`permission-mode`), from its last 1 MB.
+pub(super) fn mode_written(agent: &Agent) -> Option<String> {
+    tail_of(agent, 1024 * 1024).and_then(|tail| mode_in(&tail))
+}
+
+pub(super) fn mode_in(tail: &str) -> Option<String> {
+    tail.lines().rev().filter_map(|line| serde_json::from_str::<Value>(line).ok()).find(|entry| entry["type"] == "permission-mode").and_then(|entry| entry["permissionMode"].as_str().map(str::to_string))
+}
+
 /// Every step a session has taken since `since`, oldest first. From the end of its transcript only: a turn
 /// longer than that reaches back is told by its later steps.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {

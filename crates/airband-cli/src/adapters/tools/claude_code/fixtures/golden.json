@@ -352,7 +352,8 @@
             "cwd": "/x/shop",
             "title": "shop 2",
             "meta": {
-              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
             }
           },
           "event": {
@@ -369,7 +370,8 @@
             "cwd": "/x/shop",
             "title": "shop 2",
             "meta": {
-              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
             }
           },
           "event": {
@@ -392,7 +394,8 @@
             "cwd": "/x/shop",
             "title": "shop 2",
             "meta": {
-              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
             }
           },
           "event": {
@@ -415,7 +418,8 @@
             "cwd": "/x/shop",
             "title": "shop 2",
             "meta": {
-              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
             }
           },
           "event": {
@@ -439,7 +443,8 @@
             "cwd": "/x/shop",
             "title": "shop 2",
             "meta": {
-              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
             }
           },
           "event": {

@@ -157,6 +157,9 @@ pub(crate) struct Record {
     /// Where its latest turn stands, by what the tool's record says last: for a turn whose end the tool sent no
     /// word of. Read only of one thought at work that has written nothing for a while.
     pub(crate) turn: fn(&Agent) -> Turn,
+    /// The permission mode its session runs in, by the tool's own name for it, when the tool says: what a
+    /// take-over carries it on in.
+    pub(crate) mode: fn(&Agent) -> Option<String>,
 }
 
 /// Where an agent's latest turn stands, by its tool's record.
@@ -388,6 +391,11 @@ pub(crate) fn touched(agent: &Agent) -> Vec<String> {
 /// The steps this agent has taken since `since`, if its harness's adapter can tell.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.steps)(agent, since)).unwrap_or_default()
+}
+
+/// The permission mode this agent's session runs in, if its harness's adapter can tell.
+pub(crate) fn mode(agent: &Agent) -> Option<String> {
+    harness(&agent.harness).and_then(|h| h.record).and_then(|r| (r.mode)(agent))
 }
 
 /// Where this agent's latest turn stands, if its harness's adapter can tell.

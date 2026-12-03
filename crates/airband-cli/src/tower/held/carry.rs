@@ -63,6 +63,25 @@ pub(in crate::tower) fn can_take_over(inner: &Inner, s: &Session, carried: &[Str
     s.agent.deliver != Some(Deliver::Held) && carried.contains(&s.agent.harness) && s.agent.pid.is_some() && s.agent.cwd.as_deref().is_some_and(|cwd| a_team_can_hold(inner, cwd))
 }
 
+/// How an agent he ran in a terminal is carried on by `launcher`, as he ran it: in the permission mode its tool
+/// says it runs in, and at the effort it ran at. Its tool keeps the model itself when the session is carried on.
+/// `Err`, in words for him, when its launcher cannot carry that mode, or carries modes and its tool has not said
+/// which it runs in: it is never carried on in one airband picks.
+pub(super) fn carried_as(cfg: &config::Config, launcher: &str, s: &Session) -> Result<(Option<String>, Option<String>), String> {
+    let l = cfg.launchers.get(launcher).ok_or_else(|| format!("no launcher called {launcher} is configured"))?;
+    let mode = match crate::adapters::mode(&s.agent) {
+        Some(mode) => match l.in_mode(&mode) {
+            Ok(_) => Some(mode),
+            Err(unknown) => return Err(format!("{}, so it was left running in its terminal.", super::starting::not_in_mode(&unknown))),
+        },
+        None if !l.with_mode.is_empty() => return Err("airband cannot tell which permission mode it runs in, so it was left running in its terminal.".into()),
+        None => None,
+    };
+    // the effort it ran at, as its tool takes it: one its launcher does not list is left to the tool
+    let effort = s.effort.clone().filter(|e| l.efforts.contains(e));
+    Ok((mode, effort))
+}
+
 /// Take over an agent he started in a terminal of his own: end that process and carry the same session on in
 /// one the tower holds. Only for an agent whose process the tower knows, so that two never run one session.
 pub(in crate::tower) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), String> {
@@ -90,6 +109,8 @@ pub(in crate::tower) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), 
     if !session.waiting {
         return Err("It is in the middle of something. Take it over when it has stopped.".into());
     }
+    // carried on as he ran it, or not at all: nothing is ended before that is known
+    let (mode, effort) = carried_as(&app.cfg(), &launcher, &session)?;
     // nothing is ended that the tower could not then hold: a team must be there for it before its terminal
     // session goes
     if !a_team_can_hold(&app.read(), &cwd) {
@@ -102,7 +123,7 @@ pub(in crate::tower) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), 
     if edges::procs::end_and_wait(&*app.procs, pid).await.is_err() {
         return Err("Its terminal session did not end. Close it there, then try again.".into());
     }
-    let mut kept = Kept { id: id.to_string(), cwd, launcher, model: None, effort: None, session: Some(id.to_string()) };
+    let mut kept = Kept { id: id.to_string(), cwd, launcher, model: None, effort, session: Some(id.to_string()), mode };
     // ending it signed it off; it reports in again from the new process, under the same id
     let started = spawn(app, &kept, false).await.map_err(|e| format!("Its terminal session ended, but airband could not carry it on: {e}"))?;
     kept.session = started.session.or(kept.session);

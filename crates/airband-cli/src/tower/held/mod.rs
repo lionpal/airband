@@ -42,6 +42,11 @@ pub(crate) struct Kept {
     /// tower knows a session it sees elsewhere (a tool's own server) is this agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) session: Option<String>,
+    /// The permission mode it ran in when he took it over from his terminal, by its tool's name for it: it is
+    /// carried on in that mode every time (`Launcher::with_mode`). Nothing for one started here, which runs in
+    /// whatever its tool starts in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::tower) mode: Option<String>,
 }
 
 /// Is this session, as its own tool calls it, an agent the tower holds? Asked by a watcher that sees every
@@ -282,7 +287,7 @@ mod tests {
     #[test]
     fn what_is_kept_of_a_held_agent_off_the_radio_is_let_go() {
         let mut inner = Inner::default();
-        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None };
+        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None };
         inner.held = vec![kept("on"), kept("off")];
         let on = airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("on", "test") };
         inner.check_in(&on).expect("taken in");
@@ -356,7 +361,7 @@ mod tests {
                 let deliver = launcher.map(|_| Deliver::Held);
                 inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver, ..crate::adapters::agent_with(id, "test") }).unwrap();
                 if let Some(launcher) = launcher {
-                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None });
+                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None, mode: None });
                 }
             }
         }
@@ -374,7 +379,7 @@ mod tests {
     use edges::folders::FakeFolders;
 
     fn kept(id: &str, cwd: &str) -> Kept {
-        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None }
+        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None }
     }
 
     #[test]
@@ -403,6 +408,39 @@ mod tests {
         // carried on, a program with no launcher of that name is never started
         let unknown = Kept { launcher: "gone".into(), ..kept("b", "/work/shop") };
         assert!(holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/b.sock"), &unknown, false).is_err());
+    }
+
+    /// A Claude Code session he ran in a terminal is carried on in the permission mode it ran in, as its transcript
+    /// or its last hook says, and at its effort; one in the usual mode with no flag; never in a mode airband picks.
+    #[test]
+    fn a_session_taken_over_is_carried_on_in_the_permission_mode_it_ran_in() {
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        // the launchers that come with airband, as a tower reads them
+        cfg.launchers = airband_core::catalog::built().tools.iter().flat_map(|t| t.launchers.iter()).map(|l| (l.name.clone(), l.clone())).collect();
+        let launcher = cfg.launchers.values().find(|l| l.harness == "claude-code" && l.held.is_some()).unwrap().name.clone();
+        let session = |meta: Vec<(&str, &str)>, effort: Option<&str>| {
+            let meta = meta.into_iter().map(|(k, v)| (k.to_string(), serde_json::Value::String(v.into()))).collect();
+            let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), meta, ..crate::adapters::agent_with("s1", "claude-code") };
+            Session { effort: effort.map(String::from), ..Session::new(agent, Callsign { project: "shop".into(), number: "1".into(), named: false }, TeamId::new("/w/shop")) }
+        };
+        let program = |mode: Option<String>, effort: Option<String>| {
+            let kept = Kept { launcher: launcher.clone(), mode, effort, ..kept("s1", "/w/shop") };
+            holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept, false).map(|(_, program)| program)
+        };
+        let transcript = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/modes/bypass.jsonl").display().to_string();
+        // its transcript says it ran with no prompts: it is carried on so, at the effort it ran at
+        let (mode, effort) = carried_as(&cfg, &launcher, &session(vec![("transcript", &transcript)], Some("max"))).unwrap();
+        assert_eq!((mode.as_deref(), effort.as_deref()), (Some("bypassPermissions"), Some("max")));
+        let bypass = program(mode, effort).unwrap();
+        assert!(bypass.windows(2).any(|w| w == ["--permission-mode", "bypassPermissions"]) && bypass.windows(2).any(|w| w == ["--effort", "max"]), "{bypass:?}");
+        // its last hook says the usual mode, after its transcript: no flag
+        let (mode, _) = carried_as(&cfg, &launcher, &session(vec![("transcript", &transcript), ("permission_mode", "default")], None)).unwrap();
+        assert_eq!(mode.as_deref(), Some("default"));
+        assert!(!program(mode, None).unwrap().iter().any(|a| a == "--permission-mode"));
+        // a mode its launcher does not carry, or none known: left running in its terminal
+        assert!(carried_as(&cfg, &launcher, &session(vec![("permission_mode", "someday")], None)).is_err());
+        assert!(carried_as(&cfg, &launcher, &session(vec![], None)).is_err());
+        assert!(program(Some("someday".into()), None).is_err(), "a kept mode no longer listed is not carried on in another");
     }
 
     /// A holder that is started, and answers in a version of `airband.hold` newer than this tower reads.
