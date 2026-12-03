@@ -314,10 +314,15 @@ pub(crate) fn car_view(view: &DeskView, said: &[ChatMessage], computers: &[(Desk
     CarView { paired: true, launch: Some(CarAct::Talk { agent: None, re: None, listen: false }), tabs, agent, voice }
 }
 
+/// Where an agent or a team comes in the car's lists: by how it stands (waiting on him first), then by name.
+fn standing(state: AgentState, name: &str) -> (CarState, &str) {
+    (CarState::of(state), name)
+}
+
 /// Every agent, in the order the car lists them: by how it stands (waiting on him first), then by name.
 fn ordered(view: &DeskView) -> Vec<(&DeskMember, Option<u8>)> {
     let mut all: Vec<(&DeskMember, Option<u8>)> = view.rooms.iter().flat_map(|r| r.members.iter().map(move |m| (m, r.colour))).collect();
-    all.sort_by(|(a, _), (b, _)| CarState::of(a.state).cmp(&CarState::of(b.state)).then_with(|| a.callsign.cmp(&b.callsign)));
+    all.sort_by(|(a, _), (b, _)| standing(a.state, &a.callsign).cmp(&standing(b.state, &b.callsign)));
     all
 }
 
@@ -342,12 +347,12 @@ fn agents_tab(view: &DeskView) -> CarTab {
 /// Each team under its name, the one that most needs him first, with its agents and how each stands.
 fn teams_tab(view: &DeskView) -> CarTab {
     let mut rooms: Vec<&DeskRoom> = view.rooms.iter().collect();
-    rooms.sort_by(|a, b| CarState::of(a.state).cmp(&CarState::of(b.state)).then_with(|| a.name.cmp(&b.name)));
+    rooms.sort_by(|a, b| standing(a.state, &a.name).cmp(&standing(b.state, &b.name)));
     let sections = rooms
         .into_iter()
         .map(|r| {
             let mut members: Vec<&DeskMember> = r.members.iter().collect();
-            members.sort_by(|a, b| CarState::of(a.state).cmp(&CarState::of(b.state)).then_with(|| a.callsign.cmp(&b.callsign)));
+            members.sort_by(|a, b| standing(a.state, &a.callsign).cmp(&standing(b.state, &b.callsign)));
             CarSection { header: Some(r.name.clone()), rows: members.into_iter().map(|m| agent_row(m, r.colour, true)).collect() }
         })
         .collect();

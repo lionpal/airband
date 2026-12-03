@@ -48,32 +48,17 @@ impl SharedFolder {
         }
         (if matches!(loaded, Loaded::Newer { .. }) { None } else { Some(kept) }, keeper)
     }
-    fn answer_sets_now(&self) -> (Option<AnswerSets>, Keeper) {
-        self.now(ANSWER_SETS)
-    }
-    fn notices_now(&self) -> (Option<Notices>, Keeper) {
-        self.now(NOTICES)
-    }
-    fn arrived_now(&self) -> (Option<ArrivedFile>, Keeper) {
-        self.now(ARRIVED)
-    }
-    fn tile_now(&self) -> (Option<crate::tile::TileKept>, Keeper) {
-        self.now(TILE)
-    }
     /// Changes what the tile holds, under its lock. Whether what it shows changed; false when it could not be
     /// kept.
     fn change_tile(&self, change: impl FnOnce(&crate::tile::TileKept) -> crate::tile::TileKept) -> bool {
         let Some(_held) = self.locked("tile.lock") else { return false };
         // a newer build's tile is left to it
-        let (Some(kept), keeper) = self.tile_now() else { return false };
+        let (Some(kept), keeper) = self.now::<crate::tile::TileKept>(TILE) else { return false };
         let now = change(&kept);
         if now == kept {
             return false;
         }
         keeper.save(&now).into_result().map_err(crate::log::line).is_ok() && now.shows != kept.shows
-    }
-    fn colours_now(&self) -> (Option<TeamColours>, Keeper) {
-        self.now(COLOURS)
     }
 }
 
@@ -88,13 +73,13 @@ impl SharedFolder {
     /// Each team's colour as last kept: none for a team not in it. None at all when a newer build kept them:
     /// a notification is then shown without its team's colour.
     pub fn colours(&self) -> HashMap<String, u8> {
-        self.colours_now().0.unwrap_or_default().colours
+        self.now::<TeamColours>(COLOURS).0.unwrap_or_default().colours
     }
 
     /// Keep each team's colour as [`crate::DeskView::colours`] gives it. False when it was not kept.
     pub fn keep_colours(&self, colours: HashMap<String, u8>) -> bool {
         let Some(_held) = self.locked("team-colours.lock") else { return false };
-        let (_, keeper) = self.colours_now();
+        let (_, keeper) = self.now::<TeamColours>(COLOURS);
         keeper.save(&TeamColours { colours }).into_result().map_err(crate::log::line).is_ok()
     }
 
@@ -107,7 +92,7 @@ impl SharedFolder {
     pub fn answer_sets(&self, adding: Option<Vec<String>>) -> Option<AnswerSets> {
         let _held = self.locked("answer-sets.lock")?;
         // a newer build's sets are not known here: nothing is registered from them, and they are not written over
-        let (Some(kept), keeper) = self.answer_sets_now() else { return None };
+        let (Some(kept), keeper) = self.now::<AnswerSets>(ANSWER_SETS) else { return None };
         match adding {
             Some(options) => {
                 let sets = AnswerSets { rev: kept.rev + 1, sets: newest_first(kept.sets, options) };
@@ -121,7 +106,7 @@ impl SharedFolder {
     /// Keep what became of a notification, newest last, no more than [`KEPT_NOTICES`]. False when it was not kept.
     pub fn keep_notice(&self, shown: NoticeShown) -> bool {
         let Some(_held) = self.locked("notices.lock") else { return false };
-        let (Some(mut kept), keeper) = self.notices_now() else { return false };
+        let (Some(mut kept), keeper) = self.now::<Notices>(NOTICES) else { return false };
         kept.notices.push(shown);
         let extra = kept.notices.len().saturating_sub(KEPT_NOTICES);
         kept.notices.drain(..extra);
@@ -133,7 +118,7 @@ impl SharedFolder {
     /// its newest words. One that takes a line down lets that message's go. False when it was not kept.
     pub fn keep_arrived(&self, opening: crate::NoticeOpening, at: u64) -> bool {
         let Some(_held) = self.locked("arrived.lock") else { return false };
-        let (Some(mut kept), keeper) = self.arrived_now() else { return false };
+        let (Some(mut kept), keeper) = self.now::<ArrivedFile>(ARRIVED) else { return false };
         let arrived = &mut kept.arrived;
         match opening {
             crate::NoticeOpening::Opened { notice: n } => {
@@ -151,13 +136,13 @@ impl SharedFolder {
     /// What the latest notifications said, oldest first. None when a newer build kept them: the chat waits for
     /// the computer's own.
     pub fn arrived(&self) -> Vec<Arrived> {
-        self.arrived_now().0.unwrap_or_default().arrived
+        self.now::<ArrivedFile>(ARRIVED).0.unwrap_or_default().arrived
     }
 
     /// What became of the latest notifications, oldest first. None when a newer build kept them: the connection
     /// record goes without.
     pub fn notices(&self) -> Vec<NoticeShown> {
-        self.notices_now().0.unwrap_or_default().notices
+        self.now::<Notices>(NOTICES).0.unwrap_or_default().notices
     }
 
     /// The same, as lines for the connection record.
@@ -181,7 +166,7 @@ impl SharedFolder {
     /// What the tile shows, as last kept. Nothing going on when a newer build kept it: what that build kept is
     /// for it to show.
     pub fn tile(&self) -> crate::TileView {
-        self.tile_now().0.unwrap_or_default().shows
+        self.now::<crate::tile::TileKept>(TILE).0.unwrap_or_default().shows
     }
 
     /// Where the tile's file is: the host gives it the protection it needs, and the tile reads it.
@@ -193,7 +178,7 @@ impl SharedFolder {
     /// kept them.
     pub fn answer_sets_rev(&self) -> Option<u64> {
         let _held = self.locked("answer-sets.lock")?;
-        Some(self.answer_sets_now().0?.rev)
+        Some(self.now::<AnswerSets>(ANSWER_SETS).0?.rev)
     }
 }
 
