@@ -28,11 +28,12 @@ impl Asking {
         self.done.contains_key(request)
     }
     /// What came of putting the owner's request to him. Nothing is a try that could not be made (the tool could
-    /// not be followed, or his answer could not be given to it), and is tried again after a while.
+    /// not be followed, or his answer could not be given to it), and is tried again after a while, as is one
+    /// where the tool could no longer be heard.
     pub(crate) fn over(&mut self, owner: &str, request: &str, came: Option<&Answer>) {
         self.busy.remove(owner);
         match came {
-            Some(Answer::Nobody) | None => {
+            Some(Answer::Nobody | Answer::Lost) | None => {
                 // what is past its time is no longer waited out: kept, the set would grow for the tower's life
                 let now = std::time::Instant::now();
                 self.again.retain(|_, until| *until > now);
@@ -58,6 +59,30 @@ pub(crate) enum Answer {
     Nobody,
     /// It was put to him and he did not answer in the time the tower allows, or it was answered elsewhere.
     Unanswered,
+    /// It was put to him and the tool could no longer be heard meanwhile: whether it still waits is not known,
+    /// so the question was taken back and is put to him again once the tool can be heard.
+    Lost,
+}
+
+/// Whether the tool is still waiting on a request, as it says itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Still {
+    /// It still waits for an answer.
+    Waiting,
+    /// It says the request is settled: answered at its keyboard, or ended by the tool itself.
+    Settled,
+    /// It could no longer be heard (its connection ended): nothing is known about the request.
+    Lost,
+}
+
+/// Why a question is taken back from him, from what the tool said last and whether its time ran out. Only a
+/// tool that said so has settled it: one that could no longer be heard still asks at its keyboard.
+fn withdrawn_for(heard: Still, ran_out: bool) -> wire::Withdrawn {
+    match heard {
+        Still::Settled => wire::Withdrawn::SettledThere,
+        Still::Waiting | Still::Lost if ran_out => wire::Withdrawn::RanOut,
+        Still::Waiting | Still::Lost => wire::Withdrawn::Unanswered,
+    }
 }
 
 /// Put a permission request to him through the tower, and wait for his answer. Nothing when there is none to be
@@ -66,14 +91,14 @@ pub(crate) enum Answer {
 pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
     match ask_him_while(request, None) {
         Answer::Said(allow, reason) => Some((allow, reason)),
-        Answer::Nobody | Answer::Unanswered => None,
+        Answer::Nobody | Answer::Unanswered | Answer::Lost => None,
     }
 }
 
 /// The same, for a request that can also be answered somewhere else meanwhile (at the tool's own screen):
 /// `still` is asked every few seconds whether the tool is still waiting, and when it is not the question is
-/// taken back.
-pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> bool>) -> Answer {
+/// taken back. When the tool could no longer be heard the answer is [`Answer::Lost`], never a settled request.
+pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> Still>) -> Answer {
     let Ok(Some(reach)) = config::reach() else { return Answer::Nobody };
     let here = TowerHere::reached(&reach, Duration::from_secs(40));
     let Ok(Said::Took(asked)) = here.call::<at::Permission>(None, &Nothing {}, Some(request)) else { return Answer::Nobody };
@@ -82,9 +107,13 @@ pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> 
     }
     // the tower's wait already ends no later than the tool's own time for it
     let until = std::time::Instant::now() + Duration::from_secs(asked.wait_seconds.max(1));
+    let mut heard = Still::Waiting;
     while std::time::Instant::now() < until {
-        if still.is_some_and(|still| !still()) {
-            break;
+        if let Some(still) = still {
+            heard = still();
+            if heard != Still::Waiting {
+                break;
+            }
         }
         let left = until.saturating_duration_since(std::time::Instant::now()).as_secs().clamp(1, if still.is_some() { 3 } else { 20 });
         // the tower went away mid-wait: stop waiting and let the harness ask
@@ -97,16 +126,32 @@ pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> 
             Leave::Nobody | Leave::Gone => return Answer::Unanswered,
         }
     }
-    // he did not answer, or it was settled at the tool: take the question back at once, saying which, so the feed
-    // does not offer an answer that no longer does anything
+    // he did not answer, it was settled at the tool, or the tool could no longer be heard: take the question back
+    // at once, saying which, so the feed does not offer an answer that no longer does anything
+    if let Some(still) = still
+        && heard == Still::Waiting
+    {
+        heard = still();
+    }
     let ran_out = request.until.is_some_and(|t| airband_core::clock::now_secs() >= t);
-    let why = if still.is_some_and(|still| !still()) {
-        wire::Withdrawn::SettledThere
-    } else if ran_out {
-        wire::Withdrawn::RanOut
-    } else {
-        wire::Withdrawn::Unanswered
-    };
-    here.call::<at::PermissionWithdraw>(Some(&asked.id), &wire::WithdrawQuery { why }, None).ok();
-    Answer::Unanswered
+    here.call::<at::PermissionWithdraw>(Some(&asked.id), &wire::WithdrawQuery { why: withdrawn_for(heard, ran_out) }, None).ok();
+    if heard == Still::Lost { Answer::Lost } else { Answer::Unanswered }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_that_could_no_longer_be_heard_is_asked_again_and_not_called_settled() {
+        assert_eq!(withdrawn_for(Still::Lost, false), wire::Withdrawn::Unanswered);
+        assert_eq!(withdrawn_for(Still::Lost, true), wire::Withdrawn::RanOut);
+        assert_eq!(withdrawn_for(Still::Settled, false), wire::Withdrawn::SettledThere);
+        assert_eq!(withdrawn_for(Still::Waiting, false), wire::Withdrawn::Unanswered);
+        let mut asking = Asking::default();
+        assert!(asking.take("thread"));
+        asking.over("thread", "call_1", Some(&Answer::Lost));
+        assert!(!asking.done("call_1"), "put to him again");
+        assert!(asking.again.contains_key("thread"));
+    }
 }

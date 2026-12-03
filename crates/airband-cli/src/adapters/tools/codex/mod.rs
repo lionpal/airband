@@ -20,6 +20,7 @@
 //! (`/hooks` inside Codex), and again whenever it changes. `airband install` writes the hooks and says so.
 #![expect(clippy::disallowed_macros, reason = "speaks the tool's own app-server protocol")]
 mod commands;
+use crate::adapters::Still;
 use crate::adapters::env;
 use crate::adapters::hooks::{On, on, text};
 use airband_core::agent::{Agent, AgentEvent, Deliver, Event, PermissionAsk};
@@ -241,30 +242,17 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
         key = request_key(&request, &thread);
         let Some(ask) = leave_of(agent.clone(), &request) else { return Some(crate::adapters::Answer::Unanswered) };
         server.socket.get_ref().set_read_timeout(Some(std::time::Duration::from_millis(200))).ok();
-        let (server, settled) = (RefCell::new(server), Cell::new(false));
+        let (server, heard) = (RefCell::new(server), Cell::new(Still::Waiting));
         // read what the server has said since: it says so when the request was answered somewhere else
         let still = || {
-            loop {
-                match server.borrow_mut().socket.read() {
-                    Ok(tungstenite::Message::Text(text)) => {
-                        let said: Value = serde_json::from_str(text.as_str()).unwrap_or_default();
-                        if said["method"] == "serverRequest/resolved" && said["params"]["requestId"] == request["id"] {
-                            settled.set(true);
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => break,
-                    Err(_) => {
-                        settled.set(true);
-                        break;
-                    }
-                }
+            if heard.get() == Still::Waiting {
+                heard.set(heard_since(|| server.borrow_mut().socket.read(), &request["id"]));
             }
-            !settled.get()
+            heard.get()
         };
         let answer = crate::adapters::ask_him_while(&ask, Some(&still));
         if let crate::adapters::Answer::Said(allow, _) = &answer
-            && !settled.get()
+            && heard.get() == Still::Waiting
         {
             // his answer counts once the server has it; one that could not be sent is put to him again
             let mut server = server.borrow_mut();
@@ -274,10 +262,29 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
         }
         Some(answer)
     })();
-    // nobody there to ask, the server could not be followed, or his answer could not be given: tried again in a
-    // while; answered, here or at the keyboard, or left: that request is not asked again, and the next one the
+    // nobody there to ask, the server could not be followed or was lost meanwhile, or his answer could not be
+    // given: tried again in a while; answered, here or at the keyboard, or left: that request is not asked again, and the next one the
     // session waits on is put to him at once
     asking.lock().unwrap().over(&thread, &key, outcome.as_ref());
+}
+
+/// What Codex's server has said about a request since the last look, read until nothing more is there to read:
+/// that it was settled (`serverRequest/resolved` for its id), that the connection ended (the request may still
+/// wait: nothing is known of it), or neither.
+fn heard_since(mut read: impl FnMut() -> tungstenite::Result<tungstenite::Message>, id: &Value) -> Still {
+    loop {
+        match read() {
+            Ok(tungstenite::Message::Text(text)) => {
+                let said: Value = serde_json::from_str(text.as_str()).unwrap_or_default();
+                if said["method"] == "serverRequest/resolved" && said["params"]["requestId"] == *id {
+                    return Still::Settled;
+                }
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Still::Waiting,
+            Err(_) => return Still::Lost,
+        }
+    }
 }
 
 /// What one request of a thread's is known by from one connection to the next: the item it asks about. The
@@ -450,6 +457,20 @@ mod tests {
         assert_eq!(first_seen(false, &over), FirstSeen::Over);
         assert_eq!(first_seen(false, &Some(("t1".to_string(), false))), FirstSeen::Working);
         assert_eq!(first_seen(false, &None), FirstSeen::Nothing);
+    }
+
+    #[test]
+    fn a_dropped_connection_to_codex_is_not_a_request_settled_there() {
+        use tungstenite::Message;
+        let id = Value::from(7);
+        let mut said = vec![Ok(Message::text(r#"{"method":"serverRequest/resolved","params":{"requestId":7}}"#))].into_iter();
+        assert_eq!(heard_since(|| said.next().unwrap(), &id), Still::Settled);
+        let mut other = vec![Ok(Message::text(r#"{"method":"serverRequest/resolved","params":{"requestId":8}}"#)), Err(tungstenite::Error::Io(std::io::ErrorKind::WouldBlock.into()))].into_iter();
+        assert_eq!(heard_since(|| other.next().unwrap(), &id), Still::Waiting, "another request's settling");
+        let mut closed = vec![Err(tungstenite::Error::ConnectionClosed)].into_iter();
+        assert_eq!(heard_since(|| closed.next().unwrap(), &id), Still::Lost);
+        let mut reset = vec![Err(tungstenite::Error::Io(std::io::ErrorKind::ConnectionReset.into()))].into_iter();
+        assert_eq!(heard_since(|| reset.next().unwrap(), &id), Still::Lost);
     }
 
     #[test]
