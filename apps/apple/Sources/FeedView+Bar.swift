@@ -123,8 +123,10 @@ extension FeedView {
                 } else {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     // words nothing could take yet come back to where he typed them
-                    let back = model.send(draft)
+                    let sent = draft
+                    let back = model.send(sent)
                     draft = back ?? ""
+                    if back == nil { justSent = sent }
                     boxSend = back == nil ? .going : nil
                 }
             } label: {
@@ -161,7 +163,14 @@ extension FeedView {
                 if !Task.isCancelled, boxSend == .there { boxSend = nil }
             }
             // anything typed takes the tick's place at once
-            .onChange(of: draft) { _, now in if !now.isBlank, boxSend == .there { boxSend = nil } }
+            .onChange(of: draft) { _, now in
+                // the keyboard put back what was just sent: the box is emptied again. Anything else he typed stays
+                if let sent = justSent, now == sent { draft = ""; justSent = nil; return }
+                if !now.isEmpty { justSent = nil }
+                if !now.isBlank, boxSend == .there { boxSend = nil }
+            }
+            // a moment after it went, nothing the keyboard does is taken for it
+            .task(id: justSent) { guard justSent != nil else { return }; try? await Task.sleep(for: .seconds(1)); justSent = nil }
             .onChange(of: model.view.sending.map(\.id)) { was, now in
                 if boxSend == .going, now.count > was.count { boxSend = .failed }
             }

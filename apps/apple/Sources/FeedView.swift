@@ -10,6 +10,9 @@ struct FeedView: View {
     /// What he sent from the box, as its button shows it: on its way (a small spinner), there (a tick for a
     /// moment), or not sent (try again). Nothing once the button is the microphone again.
     @State var boxSend: BoxSend?
+    /// What he just sent from the box, for a moment: the keyboard can hand back words it was still composing
+    /// (an autocorrection, a prediction) just after the box was emptied, and those are what was sent.
+    @State var justSent: String?
     enum BoxSend: Equatable { case going, there, failed }
     /// The first run: shown once, until he has been through it.
     @State private var onboarding = !UserDefaults.standard.bool(forKey: "airband.onboarded")
