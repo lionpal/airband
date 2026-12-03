@@ -21,9 +21,11 @@ struct AttachTile: View {
     }
 }
 
-/// His photos, newest first, as one row across the top of the + panel: the system's own picker, embedded. It
-/// runs apart from the app and hands over only what he taps, so nothing is asked of him to see his library. A
-/// tap attaches that one at once, the way one picked from the whole library is.
+/// His photos, newest first, as a grid across the top of the + panel that fills its place and scrolls: the
+/// system's own picker, embedded, which draws its square cells, the mark on one picked and a video's length. It
+/// runs apart from the app and hands over only what he taps, so nothing is asked of him to see his library;
+/// for the same reason how many columns it has is the system's to say. A tap attaches that one at once, the
+/// way one picked from the whole library is. Its place is the same size from the first frame.
 struct RecentStrip: View {
     @EnvironmentObject var model: RadioModel
     @State private var picked: [PhotosPickerItem] = []
@@ -31,7 +33,7 @@ struct RecentStrip: View {
 
     var body: some View {
         PhotosPicker(selection: $picked, maxSelectionCount: Int(Prepare.rules.recentAtOnce), selectionBehavior: .continuous, matching: Prepare.picks) {}
-            .photosPickerStyle(.compact)
+            .photosPickerStyle(.inline)
             .photosPickerAccessoryVisibility(.hidden, edges: .all)
             .photosPickerDisabledCapabilities([.search, .collectionNavigation, .stagingArea, .selectionActions])
             .frame(height: 92)

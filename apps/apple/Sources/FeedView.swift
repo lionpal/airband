@@ -408,6 +408,7 @@ struct BarHeight: PreferenceKey {
 private struct FeedRows: View {
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -424,8 +425,9 @@ private struct FeedRows: View {
                 .id(m.id)
                 // the message he opened from its notification
                 .background(model.view.opening.map { $0.message == m.id && $0.state == .here } == true ? Palette.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 18))
-                // his own line comes up from the box he sent it from; anything else fades in where it lands
-                .transition(.asymmetric(insertion: m.sending ? .offset(y: 70).combined(with: .opacity) : .opacity.combined(with: .offset(y: 12)), removal: .opacity))
+                // his own line comes up from the box he sent it from; anything else fades in, rising a little,
+                // where it lands
+                .transition(.asymmetric(insertion: m.sending ? .offset(y: 70).combined(with: .opacity) : .opacity.combined(with: .offset(y: 8)), removal: .opacity))
             }
             if let opening = model.view.opening { OpeningLine(opening: opening) }
             // what he sent that has not reached the tower yet
@@ -442,7 +444,8 @@ private struct FeedRows: View {
         }
         .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
         // what comes and goes moves into place rather than popping
-        .animation(.snappy(duration: 0.3), value: model.view.feed.map(\.id))
+        // a line that arrives: quick, and easing out; none of it with Reduce Motion on
+        .animation(still ? nil : .easeOut(duration: 0.18), value: model.view.feed.map(\.id))
         .animation(.snappy(duration: 0.3), value: model.view.sending.map(\.id))
         .animation(.snappy(duration: 0.3), value: model.view.takes.map(\.id))
         .animation(.snappy(duration: 0.3), value: model.view.working.map(\.id))

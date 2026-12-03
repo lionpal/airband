@@ -46,7 +46,7 @@ struct Report: View {
                 Button { model.pick(picked ? nil : m.id) } label: {
                     // words are laid out once for their width and never moved by an animation: a change to them
                     // (opened, closed, made shorter) is drawn at once, never word by word across the line
-                    Prose(text: whole ? model.whole(m) : m.text, plain: !whole).transaction { $0.animation = nil }
+                    Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
@@ -143,7 +143,7 @@ struct Question: View {
                     .foregroundStyle(m.open ? Palette.ink : Palette.soft)
                     .lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, m.open ? 72 : 0)
-                    .transaction { $0.animation = nil }
+                    .rewritten(m.text)
             }
             .buttonStyle(.plain).accessibilityHint(m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
             .accessibilityAddTraits(picked ? .isSelected : [])
