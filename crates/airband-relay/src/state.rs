@@ -156,6 +156,10 @@ pub(super) struct Relay {
     /// The push services this relay can wake phones through.
     pub(super) push: push::Push,
     pub(super) channels: Mutex<HashMap<String, Channel>>,
+    /// Each channel its tower closed, with the hash of its radio's token: that radio is told its pairing was
+    /// ended ([`CallRefused::Ended`]), not refused as a stranger. Kept as long as the store keeps the channel
+    /// closed, which is for ever.
+    pub(super) ended: Mutex<HashMap<String, String>>,
     pub(super) store: store::Store,
     /// TestFlight invites, sent from the admin page to the addresses Charles chooses.
     pub(super) invites: testflight::Invites,
@@ -193,7 +197,12 @@ pub(super) fn failed_line(route: &str, channel: &str, status: u16, took: Duratio
 
 impl Relay {
     pub(super) fn new(push: push::Push, channels: HashMap<String, Channel>, store: store::Store, admission: Option<String>, invites: testflight::Invites) -> Relay {
-        Relay { push, channels: Mutex::new(channels), store, admission, invites, admin: admin::Admin::unnamed(), signups: Mutex::new(Signups::default()), writing: tokio::sync::Semaphore::new(2), limits: Mutex::new(Limits::new()) }
+        Relay { push, channels: Mutex::new(channels), ended: Mutex::new(HashMap::new()), store, admission, invites, admin: admin::Admin::unnamed(), signups: Mutex::new(Signups::default()), writing: tokio::sync::Semaphore::new(2), limits: Mutex::new(Limits::new()) }
+    }
+
+    /// The same relay, knowing these channels as closed, each with its radio's token hash.
+    pub(super) fn with_ended(self, ended: HashMap<String, String>) -> Relay {
+        Relay { ended: Mutex::new(ended), ..self }
     }
 
     /// The same relay, with this admin sign-in.
@@ -205,7 +214,9 @@ impl Relay {
     /// starts here.
     ///
     /// The radio shows a token made from the pairing secret (`Authorization: Bearer`), whose hash the channel's
-    /// tower gave when it opened the channel. Without that token nothing is taken.
+    /// tower gave when it opened the channel. Without that token nothing is taken. The radio of a channel its
+    /// tower closed is told so ([`CallRefused::Ended`]); anyone else asking about that channel is refused as on
+    /// any other.
     pub(super) fn admit(&self, asks: Asks, channel: &str, headers: &HeaderMap) -> Result<(), Box<Response>> {
         let now = Instant::now();
         if !self.limits.lock().unwrap().address(asks, &caller(headers), now) {
@@ -213,6 +224,9 @@ impl Relay {
         }
         let shown = token_hash(bearer(headers));
         if !self.channels.lock().unwrap().get(channel).is_some_and(|ch| same(&shown, &ch.radio_hash)) {
+            if self.ended.lock().unwrap().get(channel).is_some_and(|radio| same(&shown, radio)) {
+                return Err(Box::new(call_refused(CallRefused::Ended)));
+            }
             return Err(Box::new(not_the_radio()));
         }
         // counted only now, so a stranger who knows a channel's name cannot use up its radio's share

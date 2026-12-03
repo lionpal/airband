@@ -23,7 +23,8 @@
 //! the pairing secret, and the relay holds only their hashes. A channel's name alone gets nothing.
 //!
 //!   PUT    /v1/channels/{c}             tower: open the channel (Bearer pull token; x-airband-radio-hash)
-//!   DELETE /v1/channels/{c}             tower: close it, when its radio has been cut off
+//!   DELETE /v1/channels/{c}             tower: close it, when its radio has been cut off. Its radio is told 410
+//!                                       with CallRefused::Ended from then on
 //!   GET    /v1/channels/{c}/pull        tower: the next sealed request, held up to 25 s (204 when none); one
 //!                                       kept while it was away carries x-airband-kept. Each pull carries
 //!                                       x-airband-pull (2 or 3) and names in x-airband-got what the one before
@@ -109,7 +110,7 @@ async fn relay_from_env() -> Arc<Relay> {
     });
     println!("airband-relay: channels are kept in {}", store.describe());
 
-    let channels = saved.into_iter().map(|(c, saved)| (c, Channel::from(saved))).collect::<HashMap<_, _>>();
+    let channels = saved.open.into_iter().map(|(c, saved)| (c, Channel::from(saved))).collect::<HashMap<_, _>>();
     let admission = var("AIRBAND_RELAY_ADMISSION");
     println!("airband-relay: {} channels known; opening a channel {}", channels.len(), if admission.is_some() { "needs the admission key" } else { "is open to anyone" });
     let push = push::Push::from_env();
@@ -120,7 +121,7 @@ async fn relay_from_env() -> Arc<Relay> {
         std::process::exit(2);
     });
     println!("airband-relay: {}", admin.describe());
-    let relay = Arc::new(Relay::new(push, channels, store, admission, invites).with_admin(admin));
+    let relay = Arc::new(Relay::new(push, channels, store, admission, invites).with_ended(saved.ended).with_admin(admin));
     // what a tower never came back for is cleared at start and then every hour, not only at start
     let purging = relay.clone();
     tokio::spawn(async move {

@@ -76,7 +76,7 @@ pub(super) async fn open(State(relay): State<Arc<Relay>>, Path(channel): Path<St
 }
 
 /// A radio's request not passed on or not kept, saying why ([`CallRefused`]), with the status agreed for it.
-fn call_refused(why: CallRefused) -> Response {
+pub(super) fn call_refused(why: CallRefused) -> Response {
     (StatusCode::from_u16(why.status()).unwrap_or(StatusCode::CONFLICT), axum::Json(why)).into_response()
 }
 
@@ -109,12 +109,22 @@ impl Drop for Live {
 }
 
 pub(super) async fn pull(State(relay): State<Arc<Relay>>, Path(channel): Path<String>, headers: HeaderMap) -> Response {
-    let until = Instant::now() + HOLD;
+    pull_for(relay, channel, headers, HOLD).await
+}
+
+/// A tower's pull, held open for `hold` at most ([`HOLD`] but in tests).
+async fn pull_for(relay: Arc<Relay>, channel: String, headers: HeaderMap, hold: Duration) -> Response {
+    let until = Instant::now() + hold;
     let mut mine = None;
     // declared before the channels are locked, so it is let go after them
     let mut _live: Option<Live> = None;
     loop {
-        let wake = {
+        // what wakes this pull is listened for from while the channel is locked, before the store is read: a
+        // request or a newer pull that comes while the store is read, or before this pull waits, still wakes it
+        // (`notify_waiters` reaches only those already listening)
+        let wake: Arc<Notify>;
+        let mut woken;
+        let due = {
             let mut channels = relay.channels.lock().unwrap();
             let ch = match relay.as_tower(&mut channels, &channel, &headers) {
                 Ok(ch) => ch,
@@ -150,12 +160,16 @@ pub(super) async fn pull(State(relay): State<Arc<Relay>>, Path(channel): Path<St
                     return ([(REQUEST_HEADER, id)], sealed).into_response();
                 }
             }
+            wake = ch.wake.clone();
+            woken = Box::pin(wake.notified());
+            woken.as_mut().enable();
             // then what was kept while it was away: one at a time, the oldest first, the next only once this one is taken
-            (ch.wake.clone(), ch.kept_due())
+            ch.kept_due()
         };
-        let (wake, due) = wake;
         if let Some(seen) = due {
-            match relay.store.held_next(&channel).await {
+            // a store slow to answer never holds the pull past its time: unanswered, it is as a store that failed
+            let read = tokio::time::timeout(until.saturating_duration_since(Instant::now()), relay.store.held_next(&channel)).await;
+            match read.unwrap_or_else(|_| Err("the store did not answer within the pull's hold".to_string())) {
                 Ok(Some((id, sealed))) => {
                     // looked at again after the store was read: a newer pull may have come meanwhile, and what
                     // this one hands over would be lost with its connection. It stays kept for the newer one
@@ -183,24 +197,28 @@ pub(super) async fn pull(State(relay): State<Arc<Relay>>, Path(channel): Path<St
             }
             return StatusCode::NO_CONTENT.into_response();
         }
-        tokio::time::timeout(left, wake.notified()).await.ok();
+        tokio::time::timeout(left, woken).await.ok();
     }
 }
 
 /// A tower closes its channel: the radio it was paired with has been cut off. Without this every channel ever
 /// opened stayed on record.
 pub(super) async fn close(State(relay): State<Arc<Relay>>, Path(channel): Path<String>, headers: HeaderMap) -> Response {
-    if let Err(no) = relay.with_tower(&channel, &headers, |_| ()) {
-        return *no;
-    }
+    let radio = match relay.with_tower(&channel, &headers, |ch| ch.radio_hash.clone()) {
+        Ok(radio) => radio,
+        Err(no) => return *no,
+    };
     // closed on record first: a failure leaves the channel open and the tower is told so (503), rather than a
     // channel gone here and back after a restart. Nothing here tries again: `airband unpair` says it was not
     // closed, and the channel stays on record, though its tower no longer answers on it. Once closed, a tower still running with that pairing that
     // opens it again is refused (410): nothing reopens it but a new pairing.
-    if let Err(e) = relay.store.remove(&channel).await {
+    // its radio's token hash stays with it, so the radio is told the pairing was ended (410), not refused as a
+    // stranger (401)
+    if let Err(e) = relay.store.remove(&channel, &radio).await {
         eprintln!("airband-relay: cannot forget a channel: {}", state::masked(&e, &channel));
         return say(StatusCode::SERVICE_UNAVAILABLE, "the relay could not forget the channel; try again");
     }
+    relay.ended.lock().unwrap().insert(channel.clone(), radio);
     relay.channels.lock().unwrap().remove(&channel);
     StatusCode::NO_CONTENT.into_response()
 }
@@ -284,7 +302,8 @@ pub(super) async fn carry(relay: &Arc<Relay>, channel: &str, headers: &HeaderMap
     let id = random_hex(12);
     let answer = {
         let mut channels = relay.channels.lock().unwrap();
-        let Some(ch) = channels.get_mut(channel) else { return not_the_radio() };
+        // its radio was admitted a moment ago: a channel gone since was closed by its tower
+        let Some(ch) = channels.get_mut(channel) else { return call_refused(CallRefused::Ended) };
         if !ch.pulling() {
             return call_refused(CallRefused::Away);
         }
@@ -456,6 +475,128 @@ mod tests {
         assert_eq!(pull(State(relay.clone()), Path(keys.channel.clone()), tower).await.status().as_u16(), 404);
         assert_eq!(open_as(&relay, &keys, "").await, 410);
         assert!(!relay.channels.lock().unwrap().contains_key(&keys.channel));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[tokio::test]
+    async fn the_radio_of_a_closed_channel_is_told_its_pairing_ended_and_nobody_else_is() {
+        // M20: after `airband unpair` the phone got the same 401 as a stranger, never the 410 `ended` promised
+        let (relay, folder) = relay_in_a_folder(None);
+        let keys = Keys::derive(&airband_core::relay::new_secret()).unwrap();
+        assert_eq!(open_as(&relay, &keys, "").await, 201);
+        assert_eq!(close(State(relay.clone()), Path(keys.channel.clone()), pulling(&keys, None)).await.status().as_u16(), 204);
+        let ended = |(status, body): (u16, String), route| (status, CallRefused::of(route, status, body.as_bytes()));
+        assert_eq!(ended(leave(&relay, &keys.channel, &keys.radio_token, "aaaaaaaa01").await, Route::Queue), (410, Err(Some(CallRefused::Ended))));
+        let auth = token(&keys.radio_token);
+        let calling = call(State(relay.clone()), Path(keys.channel.clone()), with(&[(auth.0, &auth.1)]), Bytes::from_static(b"sealed"));
+        assert_eq!(ended(text(calling.await).await, Route::Call), (410, Err(Some(CallRefused::Ended))));
+        // anyone else asking about it learns nothing: the same 401 as on a channel that never was
+        let stranger = leave(&relay, &keys.channel, "not-the-token", "aaaaaaaa01").await;
+        assert_eq!(stranger, leave(&relay, &"0".repeat(32), "not-the-token", "aaaaaaaa01").await);
+        assert_eq!(stranger.0, 401);
+        assert_eq!(leave(&relay, &keys.channel, "", "aaaaaaaa01").await, stranger);
+        // a relay started again on the same folder still knows it ended
+        let saved = store::folder(folder.clone()).load().await.unwrap();
+        assert!(!saved.open.contains_key(&keys.channel));
+        let again = Arc::new(Relay::new(push::Push::default(), HashMap::new(), store::folder(folder.clone()), None, testflight::Invites::unnamed()).with_ended(saved.ended));
+        assert_eq!(ended(leave(&again, &keys.channel, &keys.radio_token, "aaaaaaaa02").await, Route::Queue), (410, Err(Some(CallRefused::Ended))));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A store that does every job as the folder does, but whose `held_next` says when it has begun and then waits
+    /// to be let go (`go`), as a slow database would.
+    struct Slow {
+        inner: store::Store,
+        began: Arc<Notify>,
+        go: Arc<Notify>,
+    }
+    #[async_trait::async_trait]
+    impl store::ChannelStore for Slow {
+        fn describe(&self) -> String {
+            self.inner.describe()
+        }
+        async fn load(&self) -> Result<store::OnRecord, String> {
+            self.inner.load().await
+        }
+        async fn join_waitlist(&self, email: &str) -> Result<(), String> {
+            self.inner.join_waitlist(email).await
+        }
+        async fn invited(&self, email: &str, how: store::Invited, at: u64) -> Result<(), String> {
+            self.inner.invited(email, how, at).await
+        }
+        async fn waitlist(&self) -> Result<Vec<store::Request>, String> {
+            self.inner.waitlist().await
+        }
+        async fn session_start(&self, hash: &str, expires: u64) -> Result<(), String> {
+            self.inner.session_start(hash, expires).await
+        }
+        async fn session_live(&self, hash: &str, now: u64) -> Result<bool, String> {
+            self.inner.session_live(hash, now).await
+        }
+        async fn session_end(&self, hash: &str) -> Result<(), String> {
+            self.inner.session_end(hash).await
+        }
+        async fn remove(&self, channel: &str, radio_hash: &str) -> Result<(), String> {
+            self.inner.remove(channel, radio_hash).await
+        }
+        async fn add(&self, channel: &str, pull_hash: &str, radio_hash: &str) -> Result<store::Added, String> {
+            self.inner.add(channel, pull_hash, radio_hash).await
+        }
+        async fn hold(&self, channel: &str, id: &str, sealed: &[u8], most: usize) -> Result<store::Held, String> {
+            self.inner.hold(channel, id, sealed, most).await
+        }
+        async fn held_next(&self, channel: &str) -> Result<Option<(String, Vec<u8>)>, String> {
+            self.began.notify_one();
+            self.go.notified().await;
+            self.inner.held_next(channel).await
+        }
+        async fn held_done(&self, channel: &str, id: &str) -> Result<(), String> {
+            self.inner.held_done(channel, id).await
+        }
+        async fn outlive(&self, channel: &str, id: &str) {
+            self.inner.outlive(channel, id).await
+        }
+    }
+    /// A relay on a [`Slow`] store in a folder of its own, the store's two signals, and the folder.
+    fn relay_on_a_slow_store() -> (Arc<Relay>, Arc<Notify>, Arc<Notify>, std::path::PathBuf) {
+        let folder = std::env::temp_dir().join(format!("airband-relay-test-{}", random_hex(6)));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (began, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let slow = Slow { inner: store::folder(folder.clone()), began: began.clone(), go: go.clone() };
+        (Arc::new(Relay::new(push::Push::default(), HashMap::new(), Box::new(slow), None, testflight::Invites::unnamed())), began, go, folder)
+    }
+
+    #[tokio::test]
+    async fn a_pull_reading_the_store_when_it_is_let_go_still_hears_it() {
+        // M20: a pull listened for its wake only once the store had answered, so a newer pull that came while it
+        // read was not heard, and the pull it let go stayed held for its whole 25 s
+        let (relay, began, go, folder) = relay_on_a_slow_store();
+        let keys = Keys::derive(&airband_core::relay::new_secret()).unwrap();
+        assert_eq!(open_as(&relay, &keys, "").await, 201);
+        let as_tower = |tower: &'static str| pull(State(relay.clone()), Path(keys.channel.clone()), pulling_as(&keys, "3", Some(tower), None, None));
+        // a channel just known may have messages kept for it: the first pull reads the store
+        let first = tokio::spawn(as_tower("t1"));
+        began.notified().await;
+        // while it reads, another tower asks, and the first is let go
+        assert_eq!(refused(as_tower("t2").await).await, (409, PullRefused::AskAgain));
+        // the store answers only after that: the first pull still heard it, and ends at once
+        go.notify_one();
+        let ended = tokio::time::timeout(Duration::from_secs(5), first).await.expect("let go at once, not after its hold");
+        assert_eq!(ended.unwrap().status().as_u16(), 204);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[tokio::test]
+    async fn a_store_that_does_not_answer_never_holds_a_pull_past_its_time() {
+        // M20: the store's read was not bounded by the pull's hold
+        let (relay, began, _go, folder) = relay_on_a_slow_store();
+        let keys = Keys::derive(&airband_core::relay::new_secret()).unwrap();
+        assert_eq!(open_as(&relay, &keys, "").await, 201);
+        let pulling = pull_for(relay.clone(), keys.channel.clone(), pulling(&keys, None), Duration::from_millis(200));
+        let answered = tokio::time::timeout(Duration::from_secs(5), pulling).await.expect("answered when its hold ran out");
+        assert_eq!(answered.status().as_u16(), 204);
+        // it did read the store, which never answered
+        tokio::time::timeout(Duration::from_secs(1), began.notified()).await.expect("the store was asked");
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -809,7 +950,7 @@ mod tests {
         assert_eq!(open_as(&relay, &mine, "").await, 201);
         assert_eq!(open_as(&relay, &other, "").await, 201);
         // the radio's token hash is kept with the channel from the moment it is opened
-        assert_eq!(relay.store.load().await.unwrap()[&mine.channel].radio_hash, token_hash(&mine.radio_token));
+        assert_eq!(relay.store.load().await.unwrap().open[&mine.channel].radio_hash, token_hash(&mine.radio_token));
 
         // nothing without the token, with a wrong one, or with another channel's
         let refused = leave(&relay, &mine.channel, "", "aaaaaaaa05").await;
@@ -834,7 +975,7 @@ mod tests {
 
         // a relay started again on the same folder remembers all of it
         let saved = store::folder(folder.clone()).load().await.unwrap();
-        let again = Arc::new(Relay::new(push::Push::default(), saved.into_iter().map(|(c, s)| (c, Channel::from(s))).collect(), store::folder(folder.clone()), None, testflight::Invites::unnamed()));
+        let again = Arc::new(Relay::new(push::Push::default(), saved.open.into_iter().map(|(c, s)| (c, Channel::from(s))).collect(), store::folder(folder.clone()), None, testflight::Invites::unnamed()));
         assert_eq!(leave(&again, &mine.channel, "", "aaaaaaaa07").await, refused);
         assert_eq!(leave(&again, &mine.channel, &mine.radio_token, "aaaaaaaa07").await.0, 202);
         assert_eq!(leave(&again, &other.channel, &other.radio_token, "aaaaaaaa08").await.0, 202);
@@ -887,7 +1028,7 @@ mod tests {
         // its own tower closes it, and it is gone
         let own = token(&mine.pull_token);
         assert_eq!(close(State(relay.clone()), channel(), with(&[(own.0, &own.1)])).await.status().as_u16(), 204);
-        assert!(relay.store.load().await.unwrap().is_empty());
+        assert!(relay.store.load().await.unwrap().open.is_empty());
         let _ = std::fs::remove_dir_all(folder);
     }
 

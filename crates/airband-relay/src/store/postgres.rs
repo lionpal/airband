@@ -84,7 +84,7 @@ impl ChannelStore for Pg {
     fn describe(&self) -> String {
         format!("the database {} on {}", self.name, self.host)
     }
-    async fn load(&self) -> Result<HashMap<String, Saved>, String> {
+    async fn load(&self) -> Result<OnRecord, String> {
         // a database cannot be created from inside itself: ask the server's own `postgres` database
         let admin = self.connect("postgres").await?;
         let exists = admin.query_opt("select 1 from pg_database where datname = $1", &[&self.name]).await.map_err(|e| e.to_string())?.is_some();
@@ -101,12 +101,16 @@ impl ChannelStore for Pg {
              alter table waitlist add column if not exists invite text, add column if not exists invited_at timestamptz;
              create table if not exists admin_sessions (hash text primary key, expires bigint not null);
              create table if not exists relay_closed (channel text primary key, closed_at timestamptz not null default now());
+             alter table relay_closed add column if not exists radio_hash text;
              create table if not exists relay_held (seq bigserial primary key, channel text not null, id text not null, sealed bytea not null, held_at timestamptz not null default now(), unique (channel, id))",
         )
         .await
         .map_err(|e| e.to_string())?;
         let rows = db.query("select channel, pull_hash, radio_hash from relay_channels where channel not in (select channel from relay_closed)", &[]).await.map_err(|e| e.to_string())?;
-        Ok(rows.iter().map(|r| (r.get(0), Saved { pull_hash: r.get(1), radio_hash: r.get(2) })).collect())
+        let open = rows.iter().map(|r| (r.get(0), Saved { pull_hash: r.get(1), radio_hash: r.get(2) })).collect();
+        // one closed before its radio's hash was kept with it has none
+        let rows = db.query("select channel, radio_hash from relay_closed where radio_hash is not null", &[]).await.map_err(|e| e.to_string())?;
+        Ok(OnRecord { open, ended: rows.iter().map(|r| (r.get(0), r.get(1))).collect() })
     }
     async fn join_waitlist(&self, email: &str) -> Result<(), String> {
         let db = self.connect(&self.name).await?;
@@ -150,12 +154,12 @@ impl ChannelStore for Pg {
         let db = self.connect(&self.name).await?;
         db.execute("delete from admin_sessions where hash = $1", &[&hash]).await.map(|_| ()).map_err(|e| e.to_string())
     }
-    async fn remove(&self, channel: &str) -> Result<(), String> {
+    async fn remove(&self, channel: &str, radio_hash: &str) -> Result<(), String> {
         // the channel and what was kept for it, together or not at all
         // closed on record in the same transaction, under the lock keeping takes, so nothing is kept after it
         let mut db = self.connect(&self.name).await?;
         let (tx, _) = on_channel(&mut db, channel).await?;
-        tx.execute("insert into relay_closed (channel) values ($1) on conflict (channel) do nothing", &[&channel]).await.map_err(|e| e.to_string())?;
+        tx.execute("insert into relay_closed (channel, radio_hash) values ($1, $2) on conflict (channel) do nothing", &[&channel, &radio_hash]).await.map_err(|e| e.to_string())?;
         tx.execute("delete from relay_held where channel = $1", &[&channel]).await.map_err(|e| e.to_string())?;
         tx.execute("delete from relay_channels where channel = $1", &[&channel]).await.map_err(|e| e.to_string())?;
         tx.commit().await.map_err(|e| e.to_string())

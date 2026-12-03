@@ -361,7 +361,7 @@ with the hash it holds, in constant time.
 | Who | Routes | Token |
 |---|---|---|
 | The tower | `PUT /v1/channels/<channel>` (open), `GET …/pull` (held 25 s; `x-airband-pull`, `x-airband-got`, `x-airband-tower`, `x-airband-answering`), `POST …/reply/<id>`, `POST …/push`, `DELETE` (close; `airband unpair` sends it) | The pull token. Opening a channel the relay does not know also takes the relay's admission key (`x-airband-admission`), if it has one. 403 with another channel's token: whose a channel is is what the relay's records say, so two towers opening one name at once are told the same. A closed channel is remembered as closed: opening it again is 410, and only a new pairing (a new channel) opens one. |
-| The radio | `POST …/call`, `POST …/queue` | The radio token. 401 without it, with a wrong one, or on a channel that does not exist: the same answer for all three. |
+| The radio | `POST …/call`, `POST …/queue` | The radio token. 401 without it, with a wrong one, or on a channel that does not exist: the same answer for all three. On a channel its tower closed, the radio's own token is answered 410 `ended`, for good: the relay keeps the hash of that radio's token with the closed channel. Any other token there is 401, as above. |
 
 The tower gives the relay the radio token's hash in `x-airband-radio-hash` when it opens the channel; a channel
 is not opened without it, and nobody changes it afterwards.

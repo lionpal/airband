@@ -96,15 +96,22 @@ impl ChannelStore for Dyn {
     fn describe(&self) -> String {
         format!("the DynamoDB table {} in {}", self.channels, self.db.region())
     }
-    async fn load(&self) -> Result<HashMap<String, Saved>, String> {
+    async fn load(&self) -> Result<OnRecord, String> {
         let items = self.db.all(dynamo::Op::Scan, json!({ "TableName": self.channels, "ConsistentRead": true })).await?;
-        Ok(items
-            .iter()
-            .filter_map(|item| match (dynamo::text(item, "channel"), dynamo::text(item, "pull_hash"), dynamo::text(item, "radio_hash")) {
-                (Some(channel), Some(pull_hash), Some(radio_hash)) => Some((channel, Saved { pull_hash, radio_hash })),
-                _ => None,
-            })
-            .collect())
+        let mut on_record = OnRecord::default();
+        for item in &items {
+            match (dynamo::text(item, "channel"), dynamo::number(item, "closed"), dynamo::text(item, "pull_hash"), dynamo::text(item, "radio_hash")) {
+                // closed: one closed before its radio's hash was kept with it has none
+                (Some(channel), Some(_), _, Some(radio_hash)) => {
+                    on_record.ended.insert(channel, radio_hash);
+                }
+                (Some(channel), None, Some(pull_hash), Some(radio_hash)) => {
+                    on_record.open.insert(channel, Saved { pull_hash, radio_hash });
+                }
+                _ => {}
+            }
+        }
+        Ok(on_record)
     }
     async fn join_waitlist(&self, email: &str) -> Result<(), String> {
         self.put_new(&self.waitlist, "email", json!({ "email": s(email), "joined_at": n(airband_core::clock::now_secs()) })).await
@@ -148,9 +155,10 @@ impl ChannelStore for Dyn {
     async fn session_end(&self, hash: &str) -> Result<(), String> {
         self.db.call(dynamo::Op::DeleteItem, json!({ "TableName": self.sessions, "Key": { "hash": s(hash) } })).await.map(|_| ()).map_err(|e| e.to_string())
     }
-    async fn remove(&self, channel: &str) -> Result<(), String> {
-        // the channel's item becomes a closed one, with nothing of its tower's in it: never opened again
-        self.db.call(dynamo::Op::PutItem, json!({ "TableName": self.channels, "Item": { "channel": s(channel), "closed": n(airband_core::clock::now_secs()) } })).await.map_err(|e| e.to_string())?;
+    async fn remove(&self, channel: &str, radio_hash: &str) -> Result<(), String> {
+        // the channel's item becomes a closed one, with nothing of its tower's in it: never opened again. Its
+        // radio's hash stays, so the radio is told its pairing was ended
+        self.db.call(dynamo::Op::PutItem, json!({ "TableName": self.channels, "Item": { "channel": s(channel), "closed": n(airband_core::clock::now_secs()), "radio_hash": s(radio_hash) } })).await.map_err(|e| e.to_string())?;
         // what was kept for it goes too: its count, its line and the messages themselves
         let ask = json!({ "TableName": self.held, "ConsistentRead": true, "KeyConditionExpression": "#c = :c", "ProjectionExpression": "#c, #k", "ExpressionAttributeNames": { "#c": "channel", "#k": "k" }, "ExpressionAttributeValues": { ":c": s(channel) } });
         for item in self.db.all(dynamo::Op::Query, ask).await? {
