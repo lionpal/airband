@@ -9,6 +9,11 @@ BUILT = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "targ
 # a program's file name on Windows ends in .exe
 EXE = ".exe" if os.name == "nt" else ""
 BIN, RELAY_BIN = os.path.join(BUILT, "airband" + EXE), os.path.join(BUILT, "airband-relay" + EXE)
+# Where the phone's core is built with the stand-ins in it (scripts/build-apple.sh with AIRBAND_STAND_INS): a target
+# folder named stand-ins, the only kind that script builds them into. The build the suites run when it is one (as
+# scripts/check.sh makes it), else one of that name inside it: however a suite is started, no link is needed.
+_TARGET = os.path.abspath(os.path.dirname(BUILT))
+APPLE_STAND_INS = _TARGET if os.path.basename(os.path.normpath(_TARGET)) == "stand-ins" else os.path.join(_TARGET, "stand-ins")
 BUILD = ("    CARGO_TARGET_DIR=target/stand-ins cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins\n"
          "and run the suite with the same CARGO_TARGET_DIR.")
 

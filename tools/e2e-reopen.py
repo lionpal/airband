@@ -25,14 +25,16 @@ each piece of what passes for a while each way (AIRBAND_E2E_RELAY_DELAY_MS, 75 b
 the computer, as a relay far away is.
 
 A relay and a tower in a throwaway folder, each on a port nothing else is on, with a stand-in agent; a simulator
-made for this run alone and deleted at the end, so no pairing of his is ever on it. Prints a table of the times,
+made for this run alone (tools/simulator.py: only with room to spare on the Mac's disk, Spotlight off inside it, its
+data in a disk image next to the build, the disk watched while it runs) and deleted however the run ends, so no
+pairing of his is ever on it. Prints a table of the times,
 and with --json the numbers. --max-ms <n> fails the run when the slowest median is over n, --max-launched-ms <n>
 when a launch's median is (`--max-launched-ms 850` is what the app does on a quiet machine: before the launch path
 was cut it took 920 to 1400).
 """
-import argparse, asyncio, json, os, shutil, signal, socket, statistics, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, asyncio, json, os, signal, socket, statistics, subprocess, threading, time, urllib.request
 from datetime import datetime
-import wire
+import harness, simulator, wire
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")))
@@ -40,6 +42,8 @@ BIN, RELAY = os.path.join(TARGET, "release", "airband"), os.path.join(TARGET, "r
 APP = "dev.airband.app"
 SIM_TYPE = os.environ.get("AIRBAND_E2E_SIMULATOR", "com.apple.CoreSimulator.SimDeviceType.iPhone-17")
 DERIVED = os.environ.get("AIRBAND_E2E_DERIVED", os.path.join(TARGET, "reopen-e2e-derived"))
+# what the simulator keeps lives in a disk image next to the build, not on the Mac's own disk (as tools/e2e-phone.py's)
+SIMS_IMAGE = os.environ.get("AIRBAND_E2E_SIMS_REOPEN", os.path.join(TARGET, "reopen-e2e-sims.sparsebundle"))
 DELAY = int(os.environ.get("AIRBAND_E2E_RELAY_DELAY_MS", "75")) / 1000
 # an address on a private network that nothing answers at: a phone away from home is given his computer's like it
 UNREACHABLE = "10.255.255.1"
@@ -55,8 +59,6 @@ ap.add_argument("--max-ms", type=float, help="fail when the slowest median is ov
 ap.add_argument("--max-launched-ms", type=float, help="fail when the median of a launch, any way, is over this")
 ap.add_argument("--no-build", action="store_true", help="use the app built last time")
 args = ap.parse_args()
-
-work = tempfile.mkdtemp(prefix="airband-reopen-e2e-")
 
 
 def listening(port):
@@ -120,26 +122,26 @@ class Far:
 class Computer:
     """A relay behind the stand-in for the internet, and a tower in a folder of its own, reached as `way` says."""
 
-    def __init__(self, way):
+    def __init__(self, suite, way):
         self.way = way
-        self.dir = os.path.join(work, way)
+        self.dir = suite.folder(way)
         self.home, data, self.project = (os.path.join(self.dir, d) for d in ("tower", "relay", "shop"))
         for d in (os.path.join(self.home, ".airband"), data, self.project):
             os.makedirs(d)
+        suite.on_end(self.stop)
         relay_port, self.port = wire.free_port(), wire.free_port()
-        self.relay = subprocess.Popen([RELAY], env=dict(os.environ, PORT=str(relay_port), HOST="127.0.0.1", AIRBAND_RELAY_DATA=data), stdout=open(os.path.join(self.dir, "relay.log"), "a"), stderr=subprocess.STDOUT)
-        if not until(lambda: listening(relay_port), 20):
-            raise SystemExit("the relay did not start")
+        self.tower = None
+        self.relay = subprocess.Popen([RELAY], env=dict(os.environ, PORT=str(relay_port), HOST="127.0.0.1", AIRBAND_RELAY_DATA=data), stdout=open(suite.log(f"{way}-relay"), "a"), stderr=subprocess.STDOUT)
+        suite.must(f"{way}: the relay starts", until(lambda: listening(relay_port), 20))
         self.far = Far(relay_port, DELAY)
         json.dump({"port": self.port, "token": "own", "radio_token": "radio", "name": "Charles", "station": "Sim Desk", "relay": f"http://127.0.0.1:{self.far.port}",
                    "summarizer": {"kind": "none"}, "lan": way == "near", "permission_wait": 600}, open(os.path.join(self.home, ".airband", "config.json"), "w"))
         self.env = dict(os.environ, HOME=self.home, AIRBAND_STAND_IN_NO_PRIVATE_NETWORK="1")
         if way == "unreachable":
             self.env["AIRBAND_STAND_IN_UNREACHABLE"] = UNREACHABLE
-        self.log = os.path.join(self.dir, "tower.log")
+        self.log = suite.log(f"{way}-tower")
         self.tower = subprocess.Popen([BIN, "run"], env=self.env, stdout=open(self.log, "a"), stderr=subprocess.STDOUT)
-        if not until(lambda: listening(self.port), 20):
-            raise SystemExit(f"the tower did not start: {self.log}")
+        suite.must(f"{way}: the tower starts", until(lambda: listening(self.port), 20))
         self.said = 0
         self.report("checkin")
 
@@ -150,7 +152,7 @@ class Computer:
         made = subprocess.run([BIN, "pair", "sim"], env=self.env, capture_output=True, text=True, check=True)
         link = [w for w in made.stdout.split() if w.startswith("airband:")][-1]
         if not until(lambda: wire.serving(link) in open(self.log).read(), 40):
-            raise SystemExit("the tower did not serve the new pairing")
+            raise harness.Stop("the tower serves the new pairing")
         return link
 
     def newest(self):
@@ -169,6 +171,8 @@ class Computer:
 
     def stop(self):
         for p in (self.tower, self.relay):
+            if p is None or p.poll() is not None:
+                continue
             p.terminate()
             try:
                 p.wait(10)
@@ -232,44 +236,42 @@ def suspend(stop):
     os.kill(running["pid"], signal.SIGSTOP if stop else signal.SIGCONT)
 
 
-sim, results, code = None, [], 1
-computers = []
-try:
+results = []
+with harness.Suite("reopen") as s:
     if not args.no_build:
         print("Building the app for the simulator", flush=True)
-        subprocess.run([os.path.join(ROOT, "scripts", "build-apple.sh")], env=dict(os.environ, CARGO_TARGET_DIR=TARGET), check=True, stdout=open(os.path.join(work, "build.log"), "w"), stderr=subprocess.STDOUT)
-    # a simulator fills the Mac's disk quickly when there is little room: not booted with less than this free
-    if shutil.disk_usage("/").free < 8 * 2**30:
-        raise SystemExit("less than 8 GB free on this Mac's disk: no simulator is booted")
-    runtimes = [r for r in json.loads(simctl("list", "runtimes", "-j").stdout)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
-    runtime = max(runtimes, key=lambda r: tuple(int(p) for p in r["version"].split(".")))
-    sim = simctl("create", "airband-reopen-" + os.urandom(4).hex(), SIM_TYPE, runtime["identifier"]).stdout.strip()
-    simctl("boot", sim)
-    simctl("bootstatus", sim, "-b")
+        built = subprocess.run([os.path.join(ROOT, "scripts", "build-apple.sh")], env=dict(os.environ, CARGO_TARGET_DIR=TARGET), stdout=open(s.log("build"), "w"), stderr=subprocess.STDOUT)
+        s.must("the app's core is built for the simulator", built.returncode == 0)
+    runtime = simulator.newest_ios()
+    s.must("this Mac has an iOS simulator runtime", runtime)
+    # made only with room to spare on the Mac's disk, Spotlight off inside it, the disk watched while it runs, and
+    # shut down and deleted however this ends (tools/simulator.py)
+    phone = simulator.Simulator(s, SIM_TYPE, runtime["identifier"], name="airband-reopen", image=SIMS_IMAGE)
+    sim = phone.udid
+    phone.boot()
     for key in ("Assistant Enabled", "Dictation Enabled"):
         simctl("spawn", sim, "defaults", "write", "com.apple.assistant.support", key, "-bool", "false", check=False)
     if not args.no_build or not os.path.isdir(os.path.join(DERIVED, "Build")):
         b = subprocess.run(["xcodebuild", "build", "-project", os.path.join(ROOT, "apps", "apple", "Airband.xcodeproj"), "-scheme", "Airband", "-configuration", "Debug", "-destination", f"id={sim}",
                             "-derivedDataPath", DERIVED, f"AIRBAND_RUST_TARGET={TARGET}"], capture_output=True, text=True)
-        open(os.path.join(work, "xcodebuild.log"), "w").write(b.stdout + b.stderr)
-        if b.returncode != 0:
-            raise SystemExit(f"the app did not build: {work}/xcodebuild.log")
+        with open(s.log("xcodebuild"), "w") as f:
+            f.write(b.stdout + b.stderr)
+        s.must("the app is built", b.returncode == 0)
     app = os.path.join(DERIVED, "Build", "Products", "Debug-iphonesimulator", "Airband.app")
     log = Log(sim)
+    s.on_end(log.stop)
     print(f"Timing opening the app in a simulator of its own (iOS {runtime['version']}), the relay {int(DELAY * 1000)} ms away each way", flush=True)
 
     for way in args.ways.split(","):
         simctl("uninstall", sim, APP, check=False)
         simctl("install", sim, app)
-        computer = Computer(way)
-        computers.append(computer)
+        computer = Computer(s, way)
         link = computer.pair()
         launch = ["launch", sim, APP, "-airband.devLink", link, "-airband.devNoPush", "YES", "-airband.devTimings", "YES", "-airband.onboarded", "YES"]
         newest = computer.news(1)
         t = time.time()
         launched(simctl(*launch))
-        if log.drawn(t, newest, 60) is None:
-            raise SystemExit(f"{way}: the app never drew the newest message after pairing ({work})")
+        s.must(f"{way}: the app draws the newest message after pairing", log.drawn(t, newest, 60) is not None)
         # once settled: its first answers in, the computer's addresses tried
         time.sleep(5)
         for kind in args.kinds.split(","):
@@ -301,19 +303,18 @@ try:
                 launched(simctl(*launch))
                 # drawn before it was brought forward (it was not suspended after all) counts as less than nothing
                 at = log.drawn(said, newest)
-                steps = [(round((a - t) * 1000), s if not s.startswith("newest ") else "newest" + (" (this)" if s == f"newest {newest}" else "")) for a, s in log.since(t)]
+                steps = [(round((a - t) * 1000), st if not st.startswith("newest ") else "newest" + (" (this)" if st == f"newest {newest}" else "")) for a, st in log.since(t)]
                 # when the system started the process, as the app read it: placed at that time, not at when it was logged
-                steps = sorted((round(int(s.split()[1]) - t * 1000), "exec") if s.startswith("exec ") else (m, s) for m, s in steps)
+                steps = sorted((round(int(st.split()[1]) - t * 1000), "exec") if st.startswith("exec ") else (m, st) for m, st in steps)
                 ms = None if at is None else round((at - t) * 1000)
                 results.append({"way": way, "kind": kind, "round": n, "ms": ms, "steps": steps})
                 if os.environ.get("AIRBAND_E2E_DEBUG"):
                     print("    pids", running["pid"], [(round((a - t) * 1000), st, pid) for (a, st), pid in zip(log.lines, log.pids) if a >= said])
-                print(f"  {way:11} {kind:9} {'not drawn' if ms is None else f'{ms} ms':>10}   " + ", ".join(f"{s} {m}" for m, s in steps if m <= (ms or 60000)), flush=True)
+                print(f"  {way:11} {kind:9} {'not drawn' if ms is None else f'{ms} ms':>10}   " + ", ".join(f"{st} {m}" for m, st in steps if m <= (ms or 60000)), flush=True)
                 # back in front and settled before the next round
                 time.sleep(3)
         simctl("terminate", sim, APP, check=False)
         computer.stop()
-    log.stop()
 
     print("\nMedian time to the newest message drawn (ms):")
     medians = {}
@@ -327,24 +328,11 @@ try:
         print(f"  {way:11} " + "   ".join(row))
     if args.json:
         json.dump(results, open(args.json, "w"), indent=1)
-    worst = [m for m in medians.values()]
-    code = 0
-    if None in worst:
-        print("Some openings never drew the newest message.")
-        code = 1
-    elif args.max_ms is not None and max(worst) > args.max_ms:
-        print(f"The slowest median is over {args.max_ms:.0f} ms.")
-        code = 1
-    elif args.max_launched_ms is not None and any(m > args.max_launched_ms for (_, kind), m in medians.items() if kind == "launched"):
-        print(f"A launch's median is over {args.max_launched_ms:.0f} ms.")
-        code = 1
-finally:
-    for c in computers:
-        c.stop()
-    if sim:
-        simctl("shutdown", sim, check=False)
-        simctl("delete", sim, check=False)
-print(f"Logs: {work}" if code else "")
-if code == 0:
-    shutil.rmtree(work, ignore_errors=True)
-sys.exit(code)
+    worst = list(medians.values())
+    s.check("every opening drew the newest message", None not in worst, [k for k, m in medians.items() if m is None])
+    if args.max_ms is not None and None not in worst:
+        s.check(f"the slowest median is at most {args.max_ms:.0f} ms", max(worst) <= args.max_ms, max(worst))
+    if args.max_launched_ms is not None and None not in worst:
+        over = {way: m for (way, kind), m in medians.items() if kind == "launched" and m > args.max_launched_ms}
+        s.check(f"a launch's median is at most {args.max_launched_ms:.0f} ms", not over, over)
+    s.check("the Mac's disk kept its floor", not phone.low.is_set())

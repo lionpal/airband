@@ -119,7 +119,7 @@ with Suite("phone") as s:
     # through the relay only, as in tools/e2e-relay.py: the phone is given no address of the tower's own. A request
     # asked early waits through the whole test: one that gave up would send a notification of its own.
     tower = s.tower(station=CONTRACT["computer"], relay=relay.base, permission_wait=600,
-                    env={"AIRBAND_STAND_IN_NO_PRIVATE_NETWORK": "1", "AIRBAND_REMIND_SECONDS": str(CONTRACT["remindSeconds"])}).start()
+                    env={"AIRBAND_REMIND_SECONDS": str(CONTRACT["remindSeconds"])}).start()
     s.must("the stand-in agent checks in", tower.run("report", "--id", "a1", "--harness", "script", "--cwd", project, "--deliver-command",
                                                      json.dumps([sys.executable, STAND_IN, "deliver", harness.BIN, "a1", project, heard_file]), "checkin").returncode == 0)
     model = subprocess.run(["sysctl", "-n", "hw.model"], capture_output=True, text=True).stdout.strip()
@@ -289,7 +289,7 @@ with Suite("phone") as s:
     control = s.serve(Control)
 
     # first, so no simulator idles while it is built: the Rust core for the simulator, the Swift it is reached by, and the Xcode project
-    built = subprocess.run([os.path.join(ROOT, "scripts", "build-apple.sh")], env=dict(os.environ, CARGO_TARGET_DIR=TARGET, AIRBAND_STAND_INS="1"), stdout=open(s.log("build"), "w"), stderr=subprocess.STDOUT)
+    built = subprocess.run([os.path.join(ROOT, "scripts", "build-apple.sh")], env=dict(os.environ, CARGO_TARGET_DIR=wire.APPLE_STAND_INS, AIRBAND_STAND_INS="1"), stdout=open(s.log("build"), "w"), stderr=subprocess.STDOUT)
     s.must("the app is built for the simulator, with the stand-ins", built.returncode == 0)
     # the newest iOS this Xcode has, and a simulator of its own on it: an iPhone it supports, or the one asked for
     runtime = simulator.newest_ios()
@@ -330,7 +330,7 @@ with Suite("phone") as s:
     print(f"The phone's core in a simulator of its own (iOS {runtime['version']}), against this run's tower and relay", flush=True)
     results = os.path.join(s.work, "tests.xcresult")
     r = subprocess.run(["xcodebuild", "test", "-project", os.path.join(ROOT, "apps", "apple", "Airband.xcodeproj"), "-scheme", "AirbandEndToEnd", "-destination", f"id={sim}",
-                        "-derivedDataPath", DERIVED, "-resultBundlePath", results, "-collect-test-diagnostics", "never", f"AIRBAND_RUST_TARGET={TARGET}"],
+                        "-derivedDataPath", DERIVED, "-resultBundlePath", results, "-collect-test-diagnostics", "never", f"AIRBAND_RUST_TARGET={wire.APPLE_STAND_INS}"],
                        env=test_env, stdout=open(s.log("xcodebuild"), "w"), stderr=subprocess.STDOUT)
     # what XCTest came to, each test by name, as the result bundle has it
     read = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", results], capture_output=True, text=True)

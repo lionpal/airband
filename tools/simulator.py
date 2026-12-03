@@ -68,6 +68,8 @@ class Simulator:
 
     def boot(self):
         simctl("boot", self.udid, check=True)
+        # booted all the way, so every service it starts at boot is loaded and can be taken out
+        simctl("bootstatus", self.udid, "-b")
         threading.Thread(target=self._watch, daemon=True).start()
         still = self.quiet_spotlight()
         print(f"  Spotlight in the simulator: {'off' if not still else 'still running: ' + ', '.join(still)}", flush=True)
