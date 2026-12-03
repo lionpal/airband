@@ -283,8 +283,8 @@ pub enum Event {
         what: String,
     },
     /// How much work it set going in the background is still running, of the kinds that end by themselves (a
-    /// helper agent): sent as a turn ends, and again as each finishes. While any is running it is at work, though
-    /// its turn has ended; it goes back to waiting when the last one is done.
+    /// helper agent): sent as a turn ends, and again as each finishes. Their running alone is not work: after its
+    /// turn has ended it is at work only while a helper is heard from (one finishing, its record written).
     Helpers { running: u32 },
     /// What it is doing right now, in a few words ("Running the tests"). Shown while it works and never kept:
     /// it is not something it said. A harness that cannot be asked sends these as it goes.

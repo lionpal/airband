@@ -51,9 +51,36 @@ pub(super) async fn activity_loop(app: Arc<App>) {
 /// at work is read for where its turn stands ([`crate::adapters::turn`]).
 pub(super) async fn settle_loop(app: Arc<App>) {
     let mut seen = HashMap::new();
+    let mut states = Vec::new();
     loop {
         tokio::time::sleep(super::tasks::every::SETTLE).await;
+        hear_records(&app).await;
         settle(&app, &mut seen).await;
+        // one that has not been heard from in a while is no longer at work, with nothing else changing: a radio
+        // that is looking is told
+        let now = {
+            let inner = app.read();
+            let open = inner.open_ids();
+            inner.sessions.iter().map(|s| (s.agent.id.clone(), inner.state_of(s, &open))).collect::<Vec<_>>()
+        };
+        if now != states {
+            states = now;
+            app.change().tell();
+        }
+    }
+}
+
+/// What the record of each agent that could be at work says of whether it is doing anything: when it and its
+/// helpers' records were last written, and whether a tool call in it is open ([`crate::adapters::heard`]).
+pub(super) async fn hear_records(app: &Arc<App>) {
+    let looked_at: Vec<agent::Agent> = app.read().sessions.iter().filter(|s| !s.waiting || s.helpers > 0).map(|s| s.agent.clone()).collect();
+    let read = tokio::task::spawn_blocking(move || looked_at.into_iter().map(|a| (crate::adapters::heard(&a), a.id)).collect::<Vec<_>>()).await.unwrap_or_default();
+    let mut inner = app.change();
+    for (heard, id) in read {
+        let Some(s) = inner.session(&id) else { continue };
+        s.active_at = s.active_at.max(heard.written.unwrap_or_default()).max(heard.helpers.unwrap_or_default());
+        s.helper_at = s.helper_at.max(heard.helpers.unwrap_or_default());
+        s.calling = heard.calling;
     }
 }
 
@@ -180,29 +207,97 @@ mod tests {
         assert!(!waiting(&app, "done"), "it read ended once since it went back to work");
     }
 
-    /// A turn that ended with two helpers running in the background is at work until the last finishes; one whose
-    /// process has gone is let go, helpers and all.
+    /// What the roster says of one agent at `at` (milliseconds since 1970).
+    fn state_at(app: &Arc<App>, id: &str, at: u64) -> AgentState {
+        let inner = app.read();
+        inner.state_at(inner.find(id).unwrap(), &HashSet::new(), at)
+    }
+
+    const MINUTE: u64 = 60 * 1000;
+
+    /// An agent is at work only while something is happening: a tool call open however long it runs, or anything
+    /// heard from it in the last fifteen minutes. A turn its tool never said was over is not work by itself, and
+    /// it is at work again the moment it is heard from.
     #[tokio::test]
-    async fn helpers_running_after_its_turn_keep_it_at_work_until_the_last_is_done() {
+    async fn an_agent_is_at_work_only_while_a_call_is_open_or_it_was_heard_from_lately() {
+        let app = crate::tower::http::tests::app("active-lately");
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "claude-code") };
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(&app, ev(&agent, Event::Working)).unwrap();
+        let heard = app.read().find("a").unwrap().active_at;
+        assert_ne!(heard, 0, "its turn begun is work");
+        assert_eq!(state_at(&app, "a", heard + 14 * MINUTE), AgentState::Working);
+        // its turn never ended, nothing was heard for sixteen minutes, nothing is open: idle, not asking
+        assert_eq!(state_at(&app, "a", heard + 16 * MINUTE), AgentState::Idle);
+        // a call with no result yet: a long build is work, an hour on
+        app.change().session("a").unwrap().calling = true;
+        assert_eq!(state_at(&app, "a", heard + 60 * MINUTE), AgentState::Working);
+        app.change().session("a").unwrap().calling = false;
+        // heard from again: at work at once
+        app.change().session("a").unwrap().active_at = heard - 60 * MINUTE;
+        assert_eq!(state_at(&app, "a", now_ms()), AgentState::Idle);
+        intake::take(&app, ev(&agent, Event::Activity { text: "Running the tests".into() })).unwrap();
+        assert_eq!(state_at(&app, "a", now_ms()), AgentState::Working);
+        // what the tower or a listing says of it is not work: it being there, its model
+        app.change().session("a").unwrap().active_at = heard - 60 * MINUTE;
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(&app, ev(&agent, Event::Model { name: "Opus".into(), effort: None })).unwrap();
+        assert_eq!(state_at(&app, "a", now_ms()), AgentState::Idle);
+    }
+
+    /// A turn the tower runs itself is going until it says it is over, however quiet it is.
+    #[tokio::test]
+    async fn a_held_agent_is_at_work_while_the_turn_the_tower_runs_is_going() {
+        let app = crate::tower::http::tests::app("active-held");
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(agent::Deliver::Held), ..crate::adapters::agent_with("h", "claude-code") };
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(&app, ev(&agent, Event::Working)).unwrap();
+        assert_eq!(state_at(&app, "h", now_ms() + 120 * MINUTE), AgentState::Working);
+        intake::take(&app, ev(&agent, Event::Stopped { why: None, ended: None })).unwrap();
+        assert_eq!(state_at(&app, "h", now_ms()), AgentState::Idle);
+    }
+
+    /// Helpers running in the background after its turn are not work by themselves: it is at work only while one
+    /// is heard from (one finishing, or its record written) in the last fifteen minutes. One whose process has
+    /// gone is let go, helpers and all.
+    #[tokio::test]
+    async fn helpers_after_its_turn_are_work_only_while_they_are_heard_from() {
         let app = crate::tower::http::tests::app("helpers-running");
         let agent = agent::Agent { cwd: Some("/x/shop".into()), pid: Some(4_000_001), ..crate::adapters::agent_with("lead", "claude-code") };
-        let state = || {
-            let inner = app.read();
-            inner.state_of(inner.find("lead").unwrap(), &HashSet::new())
-        };
         intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
         intake::take(&app, ev(&agent, Event::Working)).unwrap();
         intake::take(&app, ev(&agent, Event::Said { text: "Two helpers are on it.".into(), kind: None, turn: None })).unwrap();
+        // told as its turn ends: they are there, and none has been heard from
         intake::take(&app, ev(&agent, Event::Helpers { running: 2 })).unwrap();
-        assert_eq!(state(), AgentState::Working);
+        assert_eq!(state_at(&app, "lead", now_ms()), AgentState::Idle);
+        // one finished: the other is heard at work, for fifteen minutes
         intake::take(&app, ev(&agent, Event::Helpers { running: 1 })).unwrap();
-        assert_eq!(state(), AgentState::Working);
+        let heard = app.read().find("lead").unwrap().helper_at;
+        assert_eq!(state_at(&app, "lead", heard + 2 * MINUTE), AgentState::Working);
+        assert_eq!(state_at(&app, "lead", heard + 16 * MINUTE), AgentState::Idle);
+        // the last one's record written two minutes ago: at work
+        app.change().session("lead").unwrap().helper_at = now_ms() - 2 * MINUTE;
+        assert_eq!(state_at(&app, "lead", now_ms()), AgentState::Working);
         intake::take(&app, ev(&agent, Event::Helpers { running: 0 })).unwrap();
-        assert_eq!(state(), AgentState::Idle);
+        assert_eq!(state_at(&app, "lead", now_ms()), AgentState::Idle);
         // its process ended with a helper still running: it is gone
         intake::take(&app, ev(&agent, Event::Helpers { running: 1 })).unwrap();
         let looked = state::Looked { ended: HashSet::from([4_000_001]), ..Default::default() };
         app.change().reap(&looked);
         assert!(app.read().find("lead").is_none());
+    }
+
+    /// What a Claude Code session's transcript says is taken at each look: a call with no result yet keeps it at
+    /// work however long it runs, and a turn that read ended leaves it idle once it has been quiet a while.
+    #[tokio::test]
+    async fn its_record_says_whether_a_call_is_open_and_when_it_was_last_written() {
+        let app = crate::tower::http::tests::app("active-record");
+        at_work(&app, "long", "long-tool.jsonl");
+        at_work(&app, "done", "ended.jsonl");
+        hear_records(&app).await;
+        let s = |id: &str| app.read().find(id).unwrap().clone();
+        assert!(s("long").calling && !s("done").calling);
+        assert_eq!(state_at(&app, "long", now_ms() + 60 * MINUTE), AgentState::Working);
+        assert_eq!(state_at(&app, "done", now_ms() + 60 * MINUTE), AgentState::Idle);
     }
 }

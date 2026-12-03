@@ -381,6 +381,8 @@ fn what_an_agent_is_doing() {
     for id in ["q", "s", "d"] {
         inner.session(id).unwrap().waiting = true;
     }
+    // at work on a turn, and heard from a moment ago
+    inner.session("w").unwrap().active_at = now_ms();
     let open = inner.open_ids();
     assert_eq!(open, HashSet::from([q]));
     let state = |id: &str| inner.state_of(inner.find(id).unwrap(), &open);
