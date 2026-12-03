@@ -105,6 +105,8 @@ pub(super) async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, 
             Ok(crate::hold::State::Failed { why }) => return Err(NotStarted::Failed(why)),
             Ok(crate::hold::State::NoSuch(no)) => return Err(NotStarted::NoSuch(no)),
             Ok(_) => listening = true,
+            // it is there and reads no version this tower speaks: it never will, and he is told which to update
+            Err(edges::holder::Unanswered::OtherVersion(older)) => return Err(NotStarted::OtherVersion(older)),
             // its holder has gone again without a word: the program could not be started at all
             Err(_) if listening => return Err(format!("{called} did not start").into()),
             Err(_) => {}

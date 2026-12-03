@@ -57,32 +57,54 @@ async fn connect(id: &str) -> Result<tokio::net::windows::named_pipe::NamedPipeC
     Ok(pipe)
 }
 
+/// Why a holder gave no state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::tower) enum Unanswered {
+    /// None listens: it has ended, or has not started (yet). Why, for the log.
+    NotThere(String),
+    /// It and this tower speak no version of `airband.hold` in common, and this side is the older:
+    /// [`Older::Asker`](airband_core::schema::Older::Asker) when it is this tower.
+    OtherVersion(airband_core::schema::Older),
+    /// What it answered does not read. Why, for the log.
+    Unreadable(String),
+}
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unanswered::NotThere(why) | Unanswered::Unreadable(why) => f.write_str(why),
+            Unanswered::OtherVersion(older) => f.write_str(crate::hold::Answer::whose_older(*older)),
+        }
+    }
+}
+
 /// Where a held agent's holder has got to.
-pub(in crate::tower) async fn status(id: &str) -> Result<crate::hold::State, String> {
-    let answer = say(id, format!("{}\n", crate::hold::status_line()).as_bytes()).await?;
+pub(in crate::tower) async fn status(id: &str) -> Result<crate::hold::State, Unanswered> {
+    let answer = say(id, format!("{}\n", crate::hold::status_line()).as_bytes()).await.map_err(Unanswered::NotThere)?;
     state(&answer)
 }
 /// A holder's answer to a status ask: a [`crate::hold::State`], in a version this tower reads (one from a holder
-/// from before versions says none, and is read as 1); or that it does not read the ask's version.
-pub(in crate::tower) fn state(answer: &str) -> Result<crate::hold::State, String> {
+/// from before versions says none, and is read as 1); or that the two speak no version in common.
+pub(in crate::tower) fn state(answer: &str) -> Result<crate::hold::State, Unanswered> {
     use crate::hold::{Answer, Line, State};
     readable(answer)?;
     match serde_json::from_str::<Line<State>>(answer.trim()) {
         Ok(line) => Ok(line.said),
         Err(e) => match serde_json::from_str::<Line<Answer>>(answer.trim()).map(|l| l.said) {
-            Ok(Answer::OtherVersion { speaks, older }) => Err(Answer::why_other_version(speaks, older)),
-            _ => Err(format!("its holder's answer does not read: {e}")),
+            Ok(Answer::OtherVersion { older, .. }) => Err(Unanswered::OtherVersion(older)),
+            _ => Err(Unanswered::Unreadable(format!("its holder's answer does not read: {e}"))),
         },
     }
 }
-/// Whether a holder's answer is in a version this tower reads.
-fn readable(answer: &str) -> Result<(), String> {
-    use airband_core::schema::Said;
+/// Whether a holder's answer is in a version this tower reads: an answer in a newer one is from a holder newer
+/// than this tower, in an older one from an older holder.
+fn readable(answer: &str) -> Result<(), Unanswered> {
+    use airband_core::schema::{Older, Said};
     match crate::hold::version_of(answer.trim()) {
         Said::Speaks(_) => Ok(()),
-        Said::Newer(n) => Err(format!("its holder answered in airband.hold/{n}, newer than this tower reads ({})", crate::hold::HOLD)),
-        Said::Older(n) => Err(format!("its holder answered in airband.hold/{n}, older than this tower reads ({})", crate::hold::HOLD)),
-        Said::Other => Err("its holder's answer does not say a version of airband.hold".into()),
+        Said::Newer(_) => Err(Unanswered::OtherVersion(Older::Asker)),
+        Said::Older(_) => Err(Unanswered::OtherVersion(Older::Answerer)),
+        Said::Other => Err(Unanswered::Unreadable("its holder's answer does not say a version of airband.hold".into())),
     }
 }
 
@@ -94,7 +116,7 @@ pub(in crate::tower) async fn tell(id: &str, tell: crate::hold::Tell) -> Result<
 /// Whether a holder's answer says it took what it was told: only a typed `taken` counts.
 pub(in crate::tower) fn taken(answer: &str) -> Result<(), String> {
     use crate::hold::{Answer, Line};
-    readable(answer)?;
+    readable(answer).map_err(|e| e.to_string())?;
     match serde_json::from_str::<Line<Answer>>(answer.trim()).map(|l| l.said) {
         Ok(Answer::Taken) => Ok(()),
         Ok(Answer::Refused { why }) => Err(why),
@@ -117,6 +139,7 @@ mod tests {
     #[test]
     fn a_holder_from_before_versions_is_read_and_one_of_a_version_this_tower_does_not_read_is_not() {
         use crate::hold::State;
+        use airband_core::schema::Older;
         // a holder the tower before this one started says no version: its answers are read as 1
         assert!(taken(r#"{"answer":"taken"}"#).is_ok());
         assert_eq!(state(r#"{"state":"ready","offers":{}}"#), Ok(State::Ready { session: None, offers: Default::default() }));
@@ -125,9 +148,13 @@ mod tests {
         assert_eq!(state(r#"{"schema":"airband.hold/1","state":"starting"}"#), Ok(State::Starting));
         // a newer holder's answer, or one saying this tower's line was in a version it does not read, is not taken
         assert!(taken(r#"{"schema":"airband.hold/2","answer":"taken"}"#).is_err());
-        assert!(state(r#"{"schema":"airband.hold/2","state":"starting"}"#).is_err());
+        // which side is older, typed: a holder newer than this tower, or one that says this tower is the older
+        assert_eq!(state(r#"{"schema":"airband.hold/2","state":"starting"}"#), Err(Unanswered::OtherVersion(Older::Asker)));
         let other = r#"{"schema":"airband.hold/1","answer":"other-version","speaks":{"oldest":2,"newest":3},"older":"asker"}"#;
         assert!(taken(other).is_err());
-        assert!(state(other).is_err());
+        assert_eq!(state(other), Err(Unanswered::OtherVersion(Older::Asker)));
+        let older = r#"{"schema":"airband.hold/1","answer":"other-version","speaks":{"oldest":0,"newest":0},"older":"answerer"}"#;
+        assert_eq!(state(older), Err(Unanswered::OtherVersion(Older::Answerer)));
+        assert!(matches!(state("{}"), Err(Unanswered::Unreadable(_))));
     }
 }

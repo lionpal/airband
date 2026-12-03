@@ -405,6 +405,54 @@ mod tests {
         assert!(holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/b.sock"), &unknown, false).is_err());
     }
 
+    /// A holder that is started, and answers in a version of `airband.hold` newer than this tower reads.
+    #[cfg(unix)]
+    struct NewerHolder(edges::procs::FakeProcs);
+
+    #[cfg(unix)]
+    impl edges::procs::Procs for NewerHolder {
+        fn alive(&self, pid: u32) -> bool {
+            self.0.alive(pid)
+        }
+        fn terminate(&self, pid: u32) {
+            self.0.terminate(pid)
+        }
+        fn start_apart(&self, run: edges::procs::Run) -> Result<(), String> {
+            use std::io::{Read, Write};
+            let words = run.words();
+            let at = words.iter().position(|w| w == "--sock").map(|n| words[n + 1].clone()).ok_or("no socket given")?;
+            let listener = std::os::unix::net::UnixListener::bind(at).map_err(|e| e.to_string())?;
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let mut asked = String::new();
+                    drop(stream.read_to_string(&mut asked));
+                    drop(stream.write_all(b"{\"schema\":\"airband.hold/99\",\"state\":\"starting\"}\n"));
+                }
+            });
+            self.0.start_apart(run)
+        }
+        fn run(&self, run: edges::procs::Run) -> edges::Boxed<'static, std::io::Result<std::process::Output>> {
+            self.0.run(run)
+        }
+        fn run_here(&self, run: edges::procs::Run) -> bool {
+            self.0.run_here(run)
+        }
+    }
+
+    /// A holder that speaks no version of the tower's is told as that, with which side is older, at once: never
+    /// waited out and said to have not started.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_holder_of_another_version_is_told_as_which_side_is_older_at_once() {
+        let held = serde_json::json!({ "by": "lines", "fresh": [], "resume": [], "line": "{text}" });
+        let app = crate::tower::http::tests::app_with("holder-newer", serde_json::json!({ "launchers": { "l": { "harness": "tool-one", "argv": ["true"], "held": held } } }));
+        let procs = NewerHolder(edges::procs::FakeProcs::ending_after(None));
+        let began = Instant::now();
+        let started = spawn_with(&app, &procs, &kept(&new_id(), "/work/shop"), true).await;
+        assert_eq!(started.err(), Some(NotStarted::OtherVersion(airband_core::schema::Older::Asker)));
+        assert!(began.elapsed() < Duration::from_secs(10), "told at once, not after {} seconds", STARTS_WITHIN.as_secs());
+    }
+
     #[test]
     fn a_folder_no_team_could_hold_is_never_one_an_agent_is_started_or_taken_over_in() {
         let inner = Inner::default();

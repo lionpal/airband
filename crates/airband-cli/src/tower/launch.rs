@@ -339,7 +339,8 @@ fn not_started_why(why: &held::NotStarted) -> NotLaunched {
             can_be: no.can_be.clone(),
         },
         held::NotStarted::Told(_) => NotLaunched::Refused,
-        held::NotStarted::Failed(_) => NotLaunched::DidNotStart,
+        // which side to update is in the words he is told: the radio protocol has no kind for it
+        held::NotStarted::Failed(_) | held::NotStarted::OtherVersion(_) => NotLaunched::DidNotStart,
     }
 }
 
@@ -374,6 +375,8 @@ fn not_started(project: &str, why: &held::NotStarted) -> String {
     match why {
         held::NotStarted::NoSuch(_) | held::NotStarted::Told(_) => format!("Could not launch in {project}: {why}"),
         held::NotStarted::Failed(_) => format!("Could not launch in {project}: the agent did not start. This computer's airband log says why."),
+        held::NotStarted::OtherVersion(airband_core::schema::Older::Asker) => format!("Could not launch in {project}: airband here is older than what starts the agent. Update airband here."),
+        held::NotStarted::OtherVersion(airband_core::schema::Older::Answerer) => format!("Could not launch in {project}: what starts the agent is an older airband. Update airband here."),
     }
 }
 
@@ -392,6 +395,10 @@ mod tests {
         assert_eq!(not_started_why(&failed), NotLaunched::DidNotStart);
         // what the program said is never passed on to him
         assert!(!not_started("shop", &failed).contains("signed in"));
+        // a holder that speaks no version of the tower's: which side is older, typed, and each told apart
+        let (tower_older, holder_older) = (held::NotStarted::OtherVersion(airband_core::schema::Older::Asker), held::NotStarted::OtherVersion(airband_core::schema::Older::Answerer));
+        assert_eq!(not_started_why(&tower_older), NotLaunched::DidNotStart);
+        assert_ne!(not_started("shop", &tower_older), not_started("shop", &holder_older));
     }
 
     #[tokio::test(flavor = "multi_thread")]
