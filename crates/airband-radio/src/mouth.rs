@@ -265,33 +265,23 @@ mod breaking_off {
         told: Mutex<Vec<String>>,
         played: Mutex<usize>,
     }
-    impl RadioHost for Heard {
-        fn told(&self, text: String) {
-            self.told.lock().unwrap().push(text);
-        }
-        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
-        fn unplaced(&self, _: crate::Outgoing, _: Option<String>, _: Vec<String>) {}
-        fn speak(&self, _: String) {}
-        fn listen(&self) -> Option<String> {
-            None
-        }
-        fn status(&self, _: crate::RadioStatus) {}
+    impl Microphone for Heard {}
+    impl Speaker for Heard {
         fn play(&self, _: u32, pcm: Vec<u8>, _: bool) {
             *self.played.lock().unwrap() += pcm.len();
         }
-        fn record_start(&self, _: u32) -> bool {
-            false
+    }
+    impl Screen for Heard {
+        fn told(&self, text: String) {
+            self.told.lock().unwrap().push(text);
         }
-        fn record_read(&self) -> Vec<u8> {
-            Vec::new()
-        }
-        fn record_stop(&self) {}
+        fn unplaced(&self, _: crate::Outgoing, _: Option<String>, _: Vec<String>) {}
+        fn status(&self, _: crate::RadioStatus) {}
         fn outbox(&self, _: Vec<crate::Outgoing>, _: Option<String>) {}
         fn hearing(&self, _: String) {}
-        fn run_model(&self, _: String, _: String, _: crate::ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-            None
-        }
     }
+    impl Engine for Heard {}
+    impl Typed for Heard {}
 
     #[test]
     fn a_voice_that_breaks_off_partway_is_not_counted_as_heard() {

@@ -311,23 +311,51 @@ impl Ears {
             }
             Way::Mic(mic) => mic,
         };
-        self.hear_by(host, mic, manual, aim)
+        self.hear_way(host, mic, manual, aim)
     }
 
-    /// The same, with the way of hearing him worked out.
-    fn hear_by(&self, host: &dyn RadioHost, mic: Mic, manual: bool, aim: Aim) -> Listened {
-        if !host.record_start(RATE) {
+    /// The same, with the way of hearing him worked out: the host's microphone is written to a new take on a
+    /// thread of its own, from its first sample, while this listens to it.
+    fn hear_way(&self, host: &dyn RadioHost, way: Mic, manual: bool, aim: Aim) -> Listened {
+        let capture = self.chosen.takes.capture(aim);
+        thread::scope(|s| {
+            s.spawn(|| capture.record(&self.chosen.takes, host));
+            self.hear_by(host, way, manual, &capture, host)
+        })
+    }
+
+    /// He opened the microphone himself, and it is being written to a take already (`capture`, from the
+    /// host's microphone `mic`): listen to it until he closes it. When nothing can listen now (what he chose
+    /// changed since he opened it) he is told why, and the recording is kept whole, to hear again.
+    pub(crate) fn hear_captured(&self, host: &dyn RadioHost, capture: &crate::takes::Capture, mic: &dyn crate::Microphone) -> Listened {
+        let why = match self.way() {
+            Way::Mic(way) => return self.hear_by(host, way, true, capture, mic),
+            Way::Nothing(why) => why,
+            // a radio in a terminal opens no microphone: nothing it has could have been written
+            Way::Host => crate::ears::cannot_listen(),
+        };
+        self.forget();
+        let _cannot = self.chosen.ears.fail(host, why.clone());
+        capture.tape(mic).rest(true);
+        capture.ended(&self.chosen.takes, Got::Failed(Unheard::Cannot { why }))
+    }
+
+    /// Listen to `capture`, from the host's microphone `mic`, by the way of hearing worked out.
+    fn hear_by(&self, host: &dyn RadioHost, way: Mic, manual: bool, capture: &crate::takes::Capture, mic: &dyn crate::Microphone) -> Listened {
+        let tape = capture.tape(mic);
+        if !tape.record_start(RATE) {
             host.told("The microphone could not be opened. Check that airband may use it, in Settings.".into());
+            // begun, with nothing recorded in it
+            self.chosen.takes.discard(&capture.id);
             return Listened::Cannot;
         }
-        let tape = self.chosen.takes.tape(host, aim);
-        let got = self.by(&tape, mic, manual);
+        let got = self.by(&crate::Over { mic: &tape, host }, way, manual);
         // the listening stopped before he did: the recording goes on to his end all the same
         if matches!(got, Got::Failed(_)) {
             tape.rest(manual);
         }
         tape.record_stop();
-        let heard = self.chosen.takes.ended(tape.done(), got);
+        let heard = capture.ended(&self.chosen.takes, got);
         self.tell_unheard(host, &heard);
         heard
     }

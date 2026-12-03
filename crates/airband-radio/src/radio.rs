@@ -267,9 +267,11 @@ impl Radio {
     }
 
     /// He opened the microphone himself: listen until the host closes it and hand over what he said. Nothing
-    /// is sent; the caller decides where it goes.
-    pub(crate) fn dictate(&self, aim: crate::takes::Aim, done: Box<dyn FnOnce(Listened) + Send>) {
-        self.dictations.lock().unwrap().send(call::Dictate(aim, done)).ok();
+    /// is sent; the caller decides where it goes. What he says is written to its take already (`capture`, from
+    /// the host's microphone `mic`): this hears it from there. When this radio has stopped, `done` is let go of unrun, and whoever made it hears it another
+    /// way.
+    pub(crate) fn dictate(&self, capture: Arc<crate::takes::Capture>, mic: Arc<dyn Microphone>, done: Box<dyn FnOnce(Listened) + Send>) {
+        self.dictations.lock().unwrap().send(call::Dictate { capture, mic, done }).ok();
     }
 
     /// Put something in the outbox to go to the tower. What it takes with it is said by `carry`: his own next

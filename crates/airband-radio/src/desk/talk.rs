@@ -74,44 +74,92 @@ impl State {
 /// What he is told when he opens the microphone with no computer paired.
 const NO_COMPUTER: &str = "Pair a computer first.";
 
-/// One turn he opened, until the dictation lane is done with it. Dropped without having been heard (the
-/// connection it was handed to was replaced first), it lets the host's microphone go and shuts it.
+/// The host's microphone as the desk opens it for his own turn: stopping it means all he said is off it, and
+/// a tap may open it again.
+struct DeskMic {
+    shared: Arc<Shared>,
+}
+impl crate::Microphone for DeskMic {
+    fn record_start(&self, rate: u32) -> bool {
+        self.shared.host.record_start(rate)
+    }
+    fn record_read(&self) -> Vec<u8> {
+        self.shared.host.record_read()
+    }
+    fn record_stop(&self) {
+        self.shared.host.record_stop();
+        self.shared.state.lock().unwrap().mic_stopped();
+        self.shared.host.changed();
+    }
+}
+
+/// One turn he opened, until what he said has been dealt with. What he says is written to its take from the
+/// moment the microphone opens, whoever comes to listen ([`crate::takes::Capture`]). Handed to a computer's
+/// connection to be heard; when that connection is replaced or stopped before it came for the sound, the
+/// desk hears it itself, from the first sample, and sends it as he aimed it.
 struct Turn {
     shared: Arc<Shared>,
     n: u64,
+    capture: Arc<crate::takes::Capture>,
+    mic: Arc<dyn crate::Microphone>,
+    /// What came of it has been dealt with.
+    done: bool,
 }
 
 impl Turn {
+    /// What the listening made of it: sent as he aimed it, or kept in the chat.
+    fn finish(mut self, heard: Listened) {
+        self.done = true;
+        let aim = self.capture.aim.clone();
+        self.shared.host.hearing(String::new());
+        match heard {
+            // under the id of its recording, which is kept until his computer has it; words that could go
+            // nowhere wait in the chat with their recording: nothing comes back
+            Listened::Said { text, take } => {
+                let _kept = deliver(&self.shared, text, None, aim.re, aim.room, aim.agent, take);
+            }
+            // its recording waits in the chat, to be heard again
+            Listened::Unheard { .. } => self.shared.host.changed(),
+            // he said nothing, or let it go
+            Listened::Nothing => {}
+            // why was said where it was found out (`ears.rs`): nothing chosen, what he chose could not, or
+            // the microphone did not open
+            Listened::Cannot => {}
+        }
+        self.heard();
+    }
     /// What he said has been dealt with.
     fn heard(&self) {
-        let release = {
+        {
             let mut state = self.shared.state.lock().unwrap();
             match state.mic {
-                Mic::Taken(n) if n == self.n => {
-                    state.mic = if state.listening { Mic::Heard(n) } else { Mic::Shut };
-                    false
-                }
-                // the core never came for the audio (nothing could listen after all): the host lets go of it
-                Mic::Open(n) | Mic::Closing(n) if n == self.n => {
-                    state.mic = Mic::Shut;
-                    true
-                }
-                _ => false,
+                Mic::Taken(n) if n == self.n => state.mic = if state.listening { Mic::Heard(n) } else { Mic::Shut },
+                // the microphone never opened: nothing is left of the turn
+                Mic::Open(n) | Mic::Closing(n) if n == self.n => state.mic = Mic::Shut,
+                _ => {}
             }
-        };
-        if release {
-            self.shared.host.record_stop();
         }
         self.shared.host.changed();
     }
 }
 
 impl Drop for Turn {
+    /// Let go of without being dealt with: the connection it was handed to was replaced or stopped before it
+    /// came for the sound. The desk hears it here, from its first sample; nothing he said is let go.
     fn drop(&mut self) {
-        let open = matches!(self.shared.state.lock().unwrap().mic, Mic::Open(n) | Mic::Closing(n) | Mic::Taken(n) if n == self.n);
-        if open {
-            self.heard();
+        if self.done || self.capture.taken() {
+            if !self.done {
+                self.heard();
+            }
+            return;
         }
+        let here = Turn { shared: self.shared.clone(), n: self.n, capture: self.capture.clone(), mic: self.mic.clone(), done: false };
+        self.done = true;
+        thread::spawn(move || {
+            let side = takes::Side { shared: here.shared.clone() };
+            let heard = crate::ears::Ears::new(here.shared.senses.clone()).hear_captured(&side, &here.capture, &*here.mic);
+            here.finish(heard);
+        });
     }
 }
 
@@ -150,7 +198,6 @@ impl Desk {
             }
             // the message he answers is answered when his words go (`deliver`), not when the microphone opens: he
             // may say nothing, or take it back
-            state.discard = false;
             // any computer can do the listening, one that is there first; where the words go is worked out when
             // he sends them, and what he says is kept until then
             let pick = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref()));
@@ -163,34 +210,16 @@ impl Desk {
             (radio, n)
         };
         self.shared.host.changed();
-        let shared = self.shared.clone();
-        let turn = Turn { shared: shared.clone(), n };
-        let aim = crate::takes::Aim { re: re.clone(), room: room.clone(), agent: agent.clone() };
-        radio.dictate(aim, Box::new(move |heard| {
-            shared.host.hearing(String::new());
-            // he took it back: its recording goes with it
-            if std::mem::take(&mut shared.state.lock().unwrap().discard) {
-                if let Listened::Said { take: Some(take), .. } | Listened::Unheard { take, .. } = &heard {
-                    shared.senses.takes.discard(take);
-                }
-                turn.heard();
-                return;
-            }
-            match heard {
-                // under the id of its recording, which is kept until his computer has it
-                // words he said that could go nowhere wait in the chat with their recording: nothing comes back
-                Listened::Said { text, take } => {
-                    let _kept = deliver(&shared, text, None, re, room, agent, take);
-                }
-                // its recording waits in the chat, to be heard again
-                Listened::Unheard { .. } => shared.host.changed(),
-                Listened::Nothing => {}
-                // why was said where it was found out (`ears.rs`): nothing chosen, what he chose could not, or
-                // the microphone did not open
-                Listened::Cannot => {}
-            }
-            turn.heard();
-        }));
+        // what he says is on the phone from its first sample, whenever the listening comes for it
+        let aim = crate::takes::Aim { re, room, agent };
+        let capture = Arc::new(self.shared.senses.takes.capture(aim));
+        let mic: Arc<dyn crate::Microphone> = Arc::new(DeskMic { shared: self.shared.clone() });
+        {
+            let (capture, mic, senses) = (capture.clone(), mic.clone(), self.shared.senses.clone());
+            thread::spawn(move || capture.record(&senses.takes, &*mic));
+        }
+        let turn = Turn { shared: self.shared.clone(), n, capture: capture.clone(), mic: mic.clone(), done: false };
+        radio.dictate(capture, mic, Box::new(move |heard| turn.finish(heard)));
         MicTap::Opened
     }
     /// Answer an agent waiting on him, hands free: he looks at it, its question is read to him with the answers
@@ -235,11 +264,13 @@ impl Desk {
     pub fn set_in_car(&self, car: bool) {
         self.shared.senses.car.store(car, std::sync::atomic::Ordering::SeqCst);
     }
-    /// He took back what he was saying. The host closes the microphone next; nothing is sent.
+    /// He took back what he was saying, whoever opened the microphone for it: he did, or a call did for his
+    /// reply. The host closes the microphone next; nothing is sent, and its recording is deleted: he chose to
+    /// let it go.
     pub fn cancel_talk(&self) {
+        self.shared.senses.takes.let_go_of_recording();
         {
             let mut state = self.shared.state.lock().unwrap();
-            state.discard = true;
             if let Mic::Open(n) = state.mic {
                 state.mic = Mic::Closing(n);
             }

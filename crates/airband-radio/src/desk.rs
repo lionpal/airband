@@ -223,8 +223,6 @@ struct Asking {
 pub(crate) struct State {
     /// What he said that is waiting to be told who it is for.
     asking: Option<Asking>,
-    /// He took back what he was saying: when the microphone closes, nothing is sent.
-    discard: bool,
     /// His turn at the microphone ([`talk`]).
     mic: Mic,
     /// The number of his last turn at the microphone.

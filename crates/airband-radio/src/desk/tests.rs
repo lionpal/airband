@@ -3,29 +3,17 @@ use airband_core::radio::SetReads;
 use airband_core::ids::TeamId;
 
 struct Quiet;
-impl RadioHost for Quiet {
+impl Microphone for Quiet {}
+impl Speaker for Quiet {}
+impl Screen for Quiet {
     fn told(&self, _: String) {}
-    fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
     fn status(&self, _: RadioStatus) {}
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-    fn record_start(&self, _: u32) -> bool {
-        false
-    }
-    fn record_read(&self) -> Vec<u8> {
-        Vec::new()
-    }
-    fn record_stop(&self) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
     fn hearing(&self, _: String) {}
-    fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-        None
-    }
 }
+impl Engine for Quiet {}
+impl Typed for Quiet {}
 
 /// What the desk shows once he looks at a team, an agent, or everyone.
 pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -> DeskView {
@@ -672,31 +660,19 @@ fn lines_kept_on_the_phone_are_in_their_room_before_any_computer_answers() {
 
 /// A radio host that keeps what it was told.
 struct Telling(Mutex<Vec<String>>);
-impl RadioHost for Telling {
+impl Microphone for Telling {}
+impl Speaker for Telling {}
+impl Screen for Telling {
     fn told(&self, text: String) {
         self.0.lock().unwrap().push(text);
     }
-    fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
     fn status(&self, _: RadioStatus) {}
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-    fn record_start(&self, _: u32) -> bool {
-        false
-    }
-    fn record_read(&self) -> Vec<u8> {
-        Vec::new()
-    }
-    fn record_stop(&self) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
     fn hearing(&self, _: String) {}
-    fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-        None
-    }
 }
+impl Engine for Telling {}
+impl Typed for Telling {}
 
 /// A service of the catalogue's that speaks, by its provider's id and its offer's.
 fn voice_row() -> (String, String) {
@@ -1364,19 +1340,7 @@ struct HeldOpen {
     statuses: Mutex<Vec<RadioStatus>>,
     moved: Condvar,
 }
-impl RadioHost for HeldOpen {
-    fn told(&self, _: String) {}
-    fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
-    fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
-    fn status(&self, status: RadioStatus) {
-        self.statuses.lock().unwrap().push(status);
-        self.moved.notify_all();
-    }
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+impl Microphone for HeldOpen {
     fn record_start(&self, _: u32) -> bool {
         *self.open.lock().unwrap() = true;
         self.let_go.notify_all();
@@ -1389,12 +1353,29 @@ impl RadioHost for HeldOpen {
         }
         Vec::new()
     }
-    fn record_stop(&self) {}
+}
+impl Speaker for HeldOpen {}
+impl Screen for HeldOpen {
+    fn told(&self, _: String) {}
+    fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
+    fn status(&self, status: RadioStatus) {
+        self.statuses.lock().unwrap().push(status);
+        self.moved.notify_all();
+    }
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
     fn hearing(&self, _: String) {}
-    fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-        None
+}
+impl Engine for HeldOpen {}
+impl Typed for HeldOpen {}
+/// Hand a radio his dictation as the desk does: what the microphone `mic` gives is written to a take from its
+/// first sample, and the radio hears it from there.
+fn dictate(radio: &Radio, senses: &Arc<Senses>, mic: Arc<HeldOpen>, done: Box<dyn FnOnce(Listened) + Send>) {
+    let capture = Arc::new(senses.takes.capture(crate::takes::Aim::default()));
+    {
+        let (capture, mic, senses) = (capture.clone(), mic.clone(), senses.clone());
+        thread::spawn(move || capture.record(&senses.takes, &*mic));
     }
+    radio.dictate(capture, mic, done);
 }
 impl HeldOpen {
     /// Wait until it has been given `n` statuses.
@@ -1413,9 +1394,9 @@ fn hearing_him_however_long_it_takes_never_holds_up_the_radios_other_work() {
     // a listening model the host runs, not ready yet: the microphone is read to his end all the same
     let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
     senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
-    let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses, Kept::open("", host.clone()), None).unwrap();
+    let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses.clone(), Kept::open("", host.clone()), None).unwrap();
     let (heard, got) = std::sync::mpsc::channel();
-    radio.dictate(crate::takes::Aim::default(), Box::new(move |l| heard.send(matches!(l, Listened::Nothing)).unwrap()));
+    dictate(&radio, &senses, host.clone(), Box::new(move |l| heard.send(matches!(l, Listened::Nothing)).unwrap()));
     // he is talking: the microphone is open and stays open
     assert_eq!(host.until(1), vec![RadioStatus::Listening]);
     // (the status is said just before it opens)
@@ -1441,11 +1422,11 @@ fn on_a_call_nothing_is_read_to_him_while_he_is_talking_and_it_is_read_once_he_h
     senses.mouth.set(Some(crate::mouth::Own::Host));
     let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
     senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
-    let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses, Kept::open("", host.clone()), None).unwrap();
+    let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses.clone(), Kept::open("", host.clone()), None).unwrap();
     radio.calling.store(true, Ordering::SeqCst);
     let speaking = || host.statuses.lock().unwrap().iter().any(|s| matches!(s, RadioStatus::Speaking { .. }));
     let (heard, got) = std::sync::mpsc::channel();
-    radio.dictate(crate::takes::Aim::default(), Box::new(move |l| heard.send(matches!(l, Listened::Nothing)).unwrap()));
+    dictate(&radio, &senses, host.clone(), Box::new(move |l| heard.send(matches!(l, Listened::Nothing)).unwrap()));
     let opened = host.let_go.wait_timeout_while(host.open.lock().unwrap(), Duration::from_secs(10), |open| !*open).unwrap().1;
     assert!(!opened.timed_out());
     // something comes to be read while he is talking: it is not

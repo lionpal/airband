@@ -66,7 +66,7 @@ impl Mic {
         Mic { left: Mutex::new(sound.chunks(3200).map(<[u8]>::to_vec).collect()), pause, stopped: Mutex::new(false), told: Mutex::new(0), model: Mutex::new(None), asked: Mutex::new(0), shown: Mutex::new(Vec::new()) }
     }
 }
-impl RadioHost for Mic {
+impl Microphone for Mic {
     fn record_start(&self, _: u32) -> bool {
         true
     }
@@ -77,26 +77,26 @@ impl RadioHost for Mic {
     fn record_stop(&self) {
         *self.stopped.lock().unwrap() = true;
     }
+}
+impl Speaker for Mic {}
+impl Screen for Mic {
     fn told(&self, _: String) {
         *self.told.lock().unwrap() += 1;
     }
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
     fn status(&self, _: RadioStatus) {}
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
-    fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-    fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-        *self.asked.lock().unwrap() += 1;
-        self.model.lock().unwrap().clone()
-    }
     fn hearing(&self, text: String) {
         self.shown.lock().unwrap().push(text);
     }
 }
+impl Engine for Mic {
+    fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+        *self.asked.lock().unwrap() += 1;
+        self.model.lock().unwrap().clone()
+    }
+}
+impl Typed for Mic {}
 
 /// A listening model the host runs, whose row says the phone gets it ready before first use.
 fn host_model() -> Arc<crate::engines::Held> {
@@ -130,7 +130,7 @@ fn a_line_that_drops_mid_sentence_stops_neither_the_recording_nor_takes_the_word
     let ears = ears_in(&dir);
     let sound = speech(3);
     let mic = Mic::of(&sound, Duration::from_millis(15));
-    let heard = ears.hear_by(&mic, by_stand_in(port), true, Aim::default());
+    let heard = ears.hear_way(&mic, by_stand_in(port), true, Aim::default());
     let Listened::Unheard { take, why } = heard else { panic!("it was taken as heard") };
     assert_eq!(why, Unheard::Dropped);
     // every sample he said is kept, to the end, after the line went
@@ -159,7 +159,7 @@ fn tapping_send_with_sound_still_to_go_sends_only_the_final_words_for_all_of_it(
     let ears = ears_in(&dir);
     // he taps send while most of what he said has not reached the service yet
     let sound = speech(2);
-    let heard = ears.hear_by(&Mic::of(&sound, Duration::ZERO), by_stand_in(port), true, Aim::default());
+    let heard = ears.hear_way(&Mic::of(&sound, Duration::ZERO), by_stand_in(port), true, Aim::default());
     let Listened::Said { text, take: Some(take) } = heard else { panic!("not heard") };
     assert_eq!(text, "ship it and deploy");
     // heard, and kept until his computer has it
@@ -179,7 +179,7 @@ fn final_words_that_never_come_leave_the_take_unheard_with_its_sound_and_nothing
     let dir = Folder::new();
     let ears = ears_in(&dir);
     let sound = speech(1);
-    let heard = ears.hear_by(&Mic::of(&sound, Duration::from_millis(5)), by_stand_in(port), true, Aim::default());
+    let heard = ears.hear_way(&Mic::of(&sound, Duration::from_millis(5)), by_stand_in(port), true, Aim::default());
     let Listened::Unheard { take, .. } = heard else { panic!("words it had not finished were taken for what he said") };
     assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why: Unheard::TimedOut }), Some(sound.len())));
 }
@@ -190,7 +190,7 @@ fn a_take_not_heard_is_heard_again_whole_from_its_recording() {
     let ears = ears_in(&dir);
     // the first time, nothing can be reached
     let sound = speech(2);
-    let Listened::Unheard { take, .. } = ears.hear_by(&Mic::of(&sound, Duration::ZERO), by_stand_in(1), true, Aim::default()) else { panic!() };
+    let Listened::Unheard { take, .. } = ears.hear_way(&Mic::of(&sound, Duration::ZERO), by_stand_in(1), true, Aim::default()) else { panic!() };
     // the second, the service has all of the recording before it answers
     let port = stand_in(|ws| {
         let mut got = 0;
@@ -231,10 +231,14 @@ fn an_upload_closes_the_microphone_when_he_stops_and_not_after_the_upload() {
     let dir = Folder::new();
     let ears = ears_in(&dir);
     let mic = Mic::of(&speech(1), Duration::ZERO);
-    let tape = ears.takes().tape(&mic, Aim::default());
-    assert!(record(&tape, true).is_some());
-    tape.record_stop();
-    tape.record_stop();
+    let capture = ears.takes().capture(Aim::default());
+    let tape = capture.tape(&mic);
+    thread::scope(|s| {
+        s.spawn(|| capture.record(ears.takes(), &mic));
+        assert!(record(&crate::Over { mic: &tape, host: &mic }, true).is_some());
+        tape.record_stop();
+        tape.record_stop();
+    });
     assert!(*mic.stopped.lock().unwrap());
     // stopped once, whoever asks: nothing more is read from it
     assert!(tape.record_read().is_empty());
@@ -247,18 +251,23 @@ fn a_take_ends_at_the_longest_one_is() {
     // a microphone left open, giving sound for as long as it is read
     let longest = crate::takes::LONGEST as usize;
     let mic = Mic::of(&vec![1u8; longest + 32000], Duration::ZERO);
-    let tape = ears.takes().tape(&mic, Aim::default());
+    let capture = ears.takes().capture(Aim::default());
+    let tape = capture.tape(&mic);
     let mut read = 0;
-    loop {
-        let got = tape.record_read();
-        if got.is_empty() {
-            break;
+    thread::scope(|s| {
+        s.spawn(|| capture.record(ears.takes(), &mic));
+        loop {
+            let got = tape.record_read();
+            if got.is_empty() {
+                break;
+            }
+            read += got.len();
         }
-        read += got.len();
-    }
+    });
     assert_eq!(read, longest);
-    let rec = tape.done();
-    assert_eq!(kept(&ears, &dir, &rec.id).1, Some(longest));
+    // the microphone is closed for him there
+    assert!(*mic.stopped.lock().unwrap());
+    assert_eq!(kept(&ears, &dir, &capture.id).1, Some(longest));
 }
 
 #[test]
@@ -272,7 +281,7 @@ fn a_model_not_ready_yet_is_not_run_and_what_he_said_waits_with_why() {
     let sound = speech(2);
     let mic = Mic::of(&sound, Duration::ZERO);
     *mic.model.lock().unwrap() = Some(b"ship it".to_vec());
-    let Listened::Unheard { take, why } = ears.hear_by(&mic, super::Mic::Model(held.clone()), true, Aim::default()) else { panic!("not kept as unheard") };
+    let Listened::Unheard { take, why } = ears.hear_way(&mic, super::Mic::Model(held.clone()), true, Aim::default()) else { panic!("not kept as unheard") };
     assert_eq!(why, Unheard::NotReady { model: "Tiny".into() });
     assert_eq!(*mic.asked.lock().unwrap(), 0, "the engine was asked while it was not ready");
     // all of it is kept, with the reason the chat shows beside it. He was told as he opened the microphone
@@ -297,7 +306,7 @@ fn a_model_that_gives_back_nothing_leaves_what_he_said_unheard_and_says_so() {
     held.set_ready(true);
     let sound = speech(2);
     let mic = Mic::of(&sound, Duration::ZERO);
-    let Listened::Unheard { take, why } = ears.hear_by(&mic, super::Mic::Model(held), true, Aim::default()) else { panic!("its silence was taken for his") };
+    let Listened::Unheard { take, why } = ears.hear_way(&mic, super::Mic::Model(held), true, Aim::default()) else { panic!("its silence was taken for his") };
     assert!(matches!(&why, Unheard::Model { why } if why.starts_with("Tiny did not run on this phone")), "{why:?}");
     assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why }), Some(sound.len())));
     assert_eq!(*mic.told.lock().unwrap(), 1);
@@ -311,7 +320,7 @@ fn a_model_on_the_phone_shows_his_words_as_he_speaks() {
     held.set_ready(true);
     let mic = Mic::of(&speech(3), Duration::from_millis(100));
     *mic.model.lock().unwrap() = Some(b"ship it".to_vec());
-    let Listened::Said { text, .. } = ears.hear_by(&mic, super::Mic::Model(held), false, Aim::default()) else { panic!("not heard") };
+    let Listened::Said { text, .. } = ears.hear_way(&mic, super::Mic::Model(held), false, Aim::default()) else { panic!("not heard") };
     assert_eq!(text, "ship it");
     assert!(!mic.shown.lock().unwrap().is_empty(), "nothing shown as he spoke");
 }

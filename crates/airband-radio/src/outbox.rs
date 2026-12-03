@@ -407,33 +407,21 @@ mod tests {
     /// A host that only keeps what it is told about the outbox.
     #[derive(Default)]
     struct Watching(Mutex<Vec<(Vec<Outgoing>, Option<String>)>>);
-    impl RadioHost for Watching {
+    impl Microphone for Watching {}
+    impl Speaker for Watching {}
+    impl Screen for Watching {
         fn told(&self, _: String) {}
         fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
             self.0.lock().unwrap().push((waiting, note));
         }
-        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
         fn unplaced(&self, message: Outgoing, _: Option<String>, ask: Vec<String>) {
             self.0.lock().unwrap().push((vec![message], Some(format!("unplaced: {}", ask.join(", ")))));
         }
-        fn speak(&self, _: String) {}
-        fn listen(&self) -> Option<String> {
-            None
-        }
         fn status(&self, _: RadioStatus) {}
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-        fn record_start(&self, _: u32) -> bool {
-            false
-        }
-        fn record_read(&self) -> Vec<u8> {
-            Vec::new()
-        }
-        fn record_stop(&self) {}
         fn hearing(&self, _: String) {}
-        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-            None
-        }
     }
+    impl Engine for Watching {}
+    impl Typed for Watching {}
 
     #[test]
     fn a_message_that_cannot_go_is_kept_with_its_reason_and_holds_up_nothing() {

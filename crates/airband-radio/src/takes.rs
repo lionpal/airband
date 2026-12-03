@@ -73,6 +73,8 @@ pub(crate) enum Unheard {
     NotReady { model: String },
     /// The app closed before it was heard.
     Interrupted,
+    /// Nothing could listen as things were when he closed the microphone, and why, in words for him.
+    Cannot { why: String },
 }
 
 impl Unheard {
@@ -80,7 +82,7 @@ impl Unheard {
     pub(crate) fn told(&self) -> String {
         match self {
             Unheard::Unreachable => "Couldn\u{2019}t reach the listening service.".into(),
-            Unheard::Service { why } | Unheard::Model { why } => why.clone(),
+            Unheard::Service { why } | Unheard::Model { why } | Unheard::Cannot { why } => why.clone(),
             Unheard::NotReady { model } => format!("Waiting for {model} to get ready. Your words will show up then."),
             Unheard::Dropped => "The line to the listening service dropped.".into(),
             Unheard::TimedOut => "The listening service took too long to answer.".into(),
@@ -180,6 +182,9 @@ pub(crate) struct Takes {
     /// The last few takes his computer took, by id, with what came of each: what a call waits on to tell him
     /// in the car that someone has his words, or to ask him who they are for ([`Takes::wait_settled`]).
     settled: (Mutex<std::collections::VecDeque<(String, Settled)>>, std::sync::Condvar),
+    /// Takes he let go of while they were being recorded, by id: when the microphone closes on one, nothing
+    /// comes of it and its sound is deleted ([`Takes::let_go_of_recording`]).
+    let_go: Mutex<std::collections::HashSet<String>>,
 }
 
 /// What came of words his computer took.
@@ -213,7 +218,7 @@ impl Takes {
             airband_io::files::private_folder(folder).ok();
             recover(&mut list, folder);
         }
-        let takes = Takes { folder, list: Mutex::new(List::default()), keeper, tell: Mutex::new(None), settled: Default::default() };
+        let takes = Takes { folder, list: Mutex::new(List::default()), keeper, tell: Mutex::new(None), settled: Default::default(), let_go: Mutex::default() };
         takes.change(|l| *l = list);
         (takes, damaged)
     }
@@ -294,10 +299,19 @@ impl Takes {
     }
 
     /// The microphone has closed on a take, and this is what the listening made of it.
+    #[cfg(test)]
     pub(crate) fn ended(&self, rec: Recorder, got: crate::ears::Got) -> Listened {
-        let Recorder { id, spoke, bytes, .. } = rec;
-        self.stage(&id, |t| (t.spoke, t.bytes) = (spoke, bytes));
-        self.settle(&id, got, spoke)
+        self.ended_as(&rec.id, rec.spoke, rec.bytes, got)
+    }
+    /// The same, for the take `id`, with whether he was heard speaking in it and how much sound it has.
+    fn ended_as(&self, id: &str, spoke: bool, bytes: u64, got: crate::ears::Got) -> Listened {
+        // he let it go while he was saying it: nothing he meant to send
+        if self.let_go.lock().unwrap_or_else(|e| e.into_inner()).remove(id) {
+            self.delete(id);
+            return Listened::Nothing;
+        }
+        self.stage(id, |t| (t.spoke, t.bytes) = (spoke, bytes));
+        self.settle(id, got, spoke)
     }
 
     /// Where a take that was heard, or not, goes: words, to be sent; no words with speech in it, unheard; no
@@ -395,6 +409,13 @@ impl Takes {
             seen = moved.wait_timeout(seen, end.saturating_duration_since(now).min(std::time::Duration::from_millis(250))).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
+    /// He let go of what he is saying now, whoever opened the microphone for it (he did, or a call did for his
+    /// reply): when it closes, nothing is sent and its sound is deleted. What was already said and is being
+    /// heard or sent is not his to take back here.
+    pub(crate) fn let_go_of_recording(&self) {
+        let recording: Vec<String> = self.all().into_iter().filter(|t| t.stage == Stage::Recording).map(|t| t.id).collect();
+        self.let_go.lock().unwrap_or_else(|e| e.into_inner()).extend(recording);
+    }
     /// He let it go.
     pub(crate) fn discard(&self, id: &str) {
         self.delete(id);
@@ -461,11 +482,6 @@ impl Takes {
         let mut wav = crate::hears::wav_header(crate::ears::RATE, Some(pcm.len() as u32));
         wav.extend_from_slice(&pcm);
         Some(wav)
-    }
-
-    /// The microphone, with each piece of it read written to this take as well.
-    pub(crate) fn tape<'a>(&'a self, host: &'a dyn RadioHost, aim: Aim) -> Tape<'a> {
-        Tape { host, rec: Mutex::new(self.begin(aim)), takes: self, stopped: AtomicBool::new(false) }
     }
 }
 
@@ -576,97 +592,139 @@ impl Recorder {
     }
 }
 
-/// The host's microphone, with everything read from it written to a take as well: whatever listens reads
-/// through this, so the recording is whole whether or not the listening goes well.
-pub(crate) struct Tape<'a> {
-    host: &'a dyn RadioHost,
-    rec: Mutex<Recorder>,
-    takes: &'a Takes,
-    /// The host's microphone was stopped: once, by whichever came first, his end or the listening's.
+/// What he says, from the microphone into a take: each piece is written to the take as it is read, by a reader
+/// of its own ([`Capture::record`]), and held for whatever listens until it takes it. What listens may come
+/// late, or not at all (the connection it was handed to was replaced first): the sound is on the phone all the
+/// same, from its first sample to its last.
+pub(crate) struct Capture {
+    /// The take it is written to.
+    pub(crate) id: String,
+    /// Where his words go, as he aimed them.
+    pub(crate) aim: Aim,
+    held: Mutex<Held>,
+    moved: std::sync::Condvar,
+    /// The host's microphone was stopped: once, by whichever came first, his end, the take's length or the
+    /// listening's.
     stopped: AtomicBool,
 }
 
-impl Tape<'_> {
-    /// The listening stopped before he did: read on to the end, so all he said is kept. To the end is until the
-    /// host stops the microphone when he opened it himself (`manual`), and otherwise until he stops talking.
-    pub(crate) fn rest(&self, manual: bool) {
-        loop {
-            {
-                let rec = self.rec.lock().unwrap_or_else(|e| e.into_inner());
-                if rec.ended || (!manual && rec.finished) {
-                    return;
-                }
-            }
-            self.record_read();
-        }
-    }
-    pub(crate) fn done(self) -> Recorder {
-        let mut rec = self.rec.into_inner().unwrap_or_else(|e| e.into_inner());
-        rec.flush();
-        rec
+/// What a capture holds between the microphone and whatever listens.
+struct Held {
+    /// Whether the host's microphone opened; nothing until it has been asked.
+    opened: Option<bool>,
+    /// Read from the microphone and written to the take, and not yet taken by what listens.
+    waiting: VecDeque<Vec<u8>>,
+    /// Something listening has begun to take it.
+    taken: bool,
+    /// The take's file. Its `ended` says the microphone gave its last and all of it is on the phone.
+    rec: Recorder,
+}
+
+impl Takes {
+    /// He has started talking: a new take, ready to be written from the microphone's first sample.
+    pub(crate) fn capture(&self, aim: Aim) -> Capture {
+        let rec = self.begin(aim.clone());
+        let id = rec.id.clone();
+        Capture { id, aim, held: Mutex::new(Held { opened: None, waiting: VecDeque::new(), taken: false, rec }), moved: std::sync::Condvar::new(), stopped: AtomicBool::new(false) }
     }
 }
 
-impl RadioHost for Tape<'_> {
-    fn record_read(&self) -> Vec<u8> {
-        // the microphone was closed, or the take is as long as one is: nothing more is read, and whatever
-        // listens takes that as the end
-        if self.stopped.load(Ordering::SeqCst) || self.rec.lock().unwrap_or_else(|e| e.into_inner()).bytes >= LONGEST {
-            self.rec.lock().unwrap_or_else(|e| e.into_inner()).ended = true;
-            return Vec::new();
-        }
-        let bytes = self.host.record_read();
-        let told = {
-            let mut rec = self.rec.lock().unwrap_or_else(|e| e.into_inner());
-            if bytes.is_empty() {
-                rec.ended = true;
-                None
-            } else {
-                rec.keep(&bytes)
-            }
-        };
-        if let Some(told) = told {
-            self.takes.say(told);
-        }
-        bytes
+impl Capture {
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
-    fn record_start(&self, rate: u32) -> bool {
-        self.host.record_start(rate)
+    /// Open the host's microphone `mic` and write everything read from it to the take, until it gives its
+    /// last or the take is as long as one is ([`LONGEST`]). Blocks until then: run it on a thread of its own.
+    pub(crate) fn record(&self, takes: &Takes, mic: &dyn Microphone) {
+        let opened = mic.record_start(crate::ears::RATE);
+        self.held().opened = Some(opened);
+        self.moved.notify_all();
+        while opened && self.held().rec.bytes < LONGEST {
+            let bytes = mic.record_read();
+            if bytes.is_empty() {
+                break;
+            }
+            let told = {
+                let mut held = self.held();
+                let told = held.rec.keep(&bytes);
+                held.waiting.push_back(bytes);
+                told
+            };
+            self.moved.notify_all();
+            if let Some(told) = told {
+                takes.say(told);
+            }
+        }
+        // all he said is off the microphone, and on the phone
+        self.stop(mic);
+        {
+            let mut held = self.held();
+            held.rec.flush();
+            held.rec.ended = true;
+        }
+        self.moved.notify_all();
+    }
+    /// Stop the host's microphone, once.
+    fn stop(&self, mic: &dyn Microphone) {
+        if !self.stopped.swap(true, Ordering::SeqCst) {
+            mic.record_stop();
+        }
+    }
+    /// Wait until `until` holds of what is held.
+    fn wait(&self, until: impl Fn(&Held) -> bool) -> std::sync::MutexGuard<'_, Held> {
+        let mut held = self.held();
+        while !until(&held) {
+            held = self.moved.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+        held
+    }
+    /// Has anything listening begun to take it?
+    pub(crate) fn taken(&self) -> bool {
+        self.held().taken
+    }
+    /// What listens reads it through this; `mic` is the host's microphone, stopped from here when the
+    /// listening ends first.
+    pub(crate) fn tape<'a>(&'a self, mic: &'a dyn Microphone) -> Tape<'a> {
+        Tape { capture: self, mic }
+    }
+    /// Once all of it is on the phone: what the listening made of it, kept with the take ([`Takes::ended`]).
+    pub(crate) fn ended(&self, takes: &Takes, got: crate::ears::Got) -> Listened {
+        let held = self.wait(|h| h.rec.ended);
+        let (id, spoke, bytes) = (held.rec.id.clone(), held.rec.spoke, held.rec.bytes);
+        drop(held);
+        takes.ended_as(&id, spoke, bytes, got)
+    }
+}
+
+/// The host's microphone as whatever listens reads it: what [`Capture::record`] wrote to the take, in the
+/// order it was read, so the recording is whole whether or not the listening goes well.
+pub(crate) struct Tape<'a> {
+    capture: &'a Capture,
+    mic: &'a dyn Microphone,
+}
+
+impl Tape<'_> {
+    /// The listening stopped before he did: wait for the rest, so all he said is kept. To the end is until the
+    /// host stops the microphone when he opened it himself (`manual`), and otherwise until he stops talking.
+    pub(crate) fn rest(&self, manual: bool) {
+        drop(self.capture.wait(|h| h.rec.ended || (!manual && h.rec.finished)));
+    }
+}
+
+impl Microphone for Tape<'_> {
+    /// Whether the host's microphone opened, once it has been asked.
+    fn record_start(&self, _: u32) -> bool {
+        let mut held = self.capture.wait(|h| h.opened.is_some());
+        held.taken = true;
+        held.opened == Some(true)
+    }
+    fn record_read(&self) -> Vec<u8> {
+        let mut held = self.capture.wait(|h| h.rec.ended || !h.waiting.is_empty());
+        held.taken = true;
+        held.waiting.pop_front().unwrap_or_default()
     }
     fn record_stop(&self) {
-        if !self.stopped.swap(true, Ordering::SeqCst) {
-            self.host.record_stop();
-        }
-    }
-    fn speak(&self, text: String) {
-        self.host.speak(text);
-    }
-    fn listen(&self) -> Option<String> {
-        self.host.listen()
-    }
-    fn status(&self, status: RadioStatus) {
-        self.host.status(status);
-    }
-    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
-        self.host.play(rate, pcm, last);
-    }
-    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
-        self.host.outbox(waiting, note);
-    }
-    fn hearing(&self, text: String) {
-        self.host.hearing(text);
-    }
-    fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>) {
-        self.host.words(text, starts, at_ms);
-    }
-    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
-        self.host.run_model(engine, folder, job, input)
-    }
-    fn told(&self, text: String) {
-        self.host.told(text);
-    }
-    fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
-        self.host.unplaced(message, elsewhere, ask);
+        self.capture.stop(self.mic);
     }
 }
 
@@ -686,7 +744,7 @@ impl<'a> Replay<'a> {
     }
 }
 
-impl RadioHost for Replay<'_> {
+impl Microphone for Replay<'_> {
     fn record_start(&self, _: u32) -> bool {
         true
     }
@@ -700,33 +758,37 @@ impl RadioHost for Replay<'_> {
         }
         self.left.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or_default()
     }
-    fn record_stop(&self) {}
-    // not the microphone and not a call: nothing for a call screen, and nothing to show as he speaks
-    fn status(&self, _: RadioStatus) {}
-    fn hearing(&self, _: String) {}
-    fn speak(&self, text: String) {
-        self.host.speak(text);
-    }
-    fn listen(&self) -> Option<String> {
-        None
-    }
+}
+impl Speaker for Replay<'_> {
     fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
         self.host.play(rate, pcm, last);
-    }
-    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
-        self.host.outbox(waiting, note);
     }
     fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>) {
         self.host.words(text, starts, at_ms);
     }
-    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
-        self.host.run_model(engine, folder, job, input)
+}
+impl Screen for Replay<'_> {
+    // not the microphone and not a call: nothing for a call screen, and nothing to show as he speaks
+    fn status(&self, _: RadioStatus) {}
+    fn hearing(&self, _: String) {}
+    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
+        self.host.outbox(waiting, note);
     }
     fn told(&self, text: String) {
         self.host.told(text);
     }
     fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
         self.host.unplaced(message, elsewhere, ask);
+    }
+}
+impl Engine for Replay<'_> {
+    fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
+        self.host.run_model(engine, folder, job, input)
+    }
+}
+impl Typed for Replay<'_> {
+    fn speak(&self, text: String) {
+        self.host.speak(text);
     }
 }
 

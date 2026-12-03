@@ -14,7 +14,13 @@ pub(crate) enum Job {
 /// He opened the microphone himself: listen until he closes it, and hand over what he said. Nothing is sent
 /// from here; where it goes is the caller's to work out, and is kept with the recording as aimed. Done in a
 /// lane of its own ([`dictation`]): however long hearing him takes, nothing else this radio does waits on it.
-pub(crate) struct Dictate(pub(crate) crate::takes::Aim, pub(crate) Box<dyn FnOnce(Listened) + Send>);
+/// What he says is written to its take already (`capture`, from the host's microphone `mic`), from its first
+/// sample: what is heard here is read from that.
+pub(crate) struct Dictate {
+    pub(crate) capture: Arc<crate::takes::Capture>,
+    pub(crate) mic: Arc<dyn Microphone>,
+    pub(crate) done: Box<dyn FnOnce(Listened) + Send>,
+}
 
 /// What is said to him in the car once his computer has what he said: someone has his words.
 pub(crate) const COPY: &str = "Copy.";
@@ -55,15 +61,15 @@ impl Turn {
 pub(crate) fn dictation(asked: Receiver<Dictate>, with: Dictating) {
     let Dictating { link, session, store, wake, host, stop, calling, senses, turn } = with;
     let ears = ears::Ears::new(senses.clone());
-    while let Ok(Dictate(aim, done)) = asked.recv() {
+    while let Ok(Dictate { capture, mic, done }) = asked.recv() {
         if stop.load(Ordering::SeqCst) {
             return;
         }
         let _turn = turn.begin();
         let _here = still_here(&link, &calling);
         host.status(RadioStatus::Listening);
-        let scope = aim.room.clone();
-        let heard = ears.hear(&*host, true, aim);
+        let scope = capture.aim.room.clone();
+        let heard = ears.hear_captured(&*host, &capture, &*mic);
         let take = match &heard {
             Listened::Said { take: Some(take), .. } => Some(take.clone()),
             _ => None,
@@ -392,29 +398,17 @@ mod tests {
         id
     }
     struct Quiet;
-    impl RadioHost for Quiet {
+    impl Microphone for Quiet {}
+    impl Speaker for Quiet {}
+    impl Screen for Quiet {
         fn told(&self, _: String) {}
-        fn speak(&self, _: String) {}
-        fn listen(&self) -> Option<String> {
-            None
-        }
         fn status(&self, _: RadioStatus) {}
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-        fn record_start(&self, _: u32) -> bool {
-            false
-        }
-        fn record_read(&self) -> Vec<u8> {
-            Vec::new()
-        }
-        fn record_stop(&self) {}
         fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
         fn hearing(&self, _: String) {}
-        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
         fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-            None
-        }
     }
+    impl Engine for Quiet {}
+    impl Typed for Quiet {}
 
     #[test]
     fn what_he_said_on_a_call_that_did_not_reach_his_computer_waits_in_the_outbox_under_its_takes_id() {
@@ -461,30 +455,23 @@ mod tests {
         said: Mutex<Vec<String>>,
         answers: Mutex<Vec<String>>,
     }
-    impl RadioHost for Car {
+    impl Microphone for Car {}
+    impl Speaker for Car {}
+    impl Screen for Car {
         fn told(&self, _: String) {}
+        fn status(&self, _: RadioStatus) {}
+        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+        fn hearing(&self, _: String) {}
+        fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
+    }
+    impl Engine for Car {}
+    impl Typed for Car {
         fn speak(&self, text: String) {
             self.said.lock().unwrap().push(text);
         }
         fn listen(&self) -> Option<String> {
             let mut answers = self.answers.lock().unwrap();
             (!answers.is_empty()).then(|| answers.remove(0))
-        }
-        fn status(&self, _: RadioStatus) {}
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-        fn record_start(&self, _: u32) -> bool {
-            false
-        }
-        fn record_read(&self) -> Vec<u8> {
-            Vec::new()
-        }
-        fn record_stop(&self) {}
-        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
-        fn hearing(&self, _: String) {}
-        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
-        fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
-        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-            None
         }
     }
 

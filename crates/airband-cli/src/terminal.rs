@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use airband_core::pairing::Pairing;
 use airband_core::routing::{self, Found, Listed};
-use airband_radio::{Outgoing, Radio, RadioHost, RadioStatus};
+use airband_radio::{Engine, Microphone, Outgoing, Radio, RadioStatus, Screen, Speaker, Typed};
 
 struct Terminal {
     lines: Mutex<Receiver<String>>,
@@ -18,30 +18,18 @@ struct Terminal {
     known: Known,
 }
 
-/// What a radio in a terminal does with sound: nothing. No sound is played or recorded, no model is run on
-/// this side, and no words are shown as they are heard. The same for every terminal host.
-macro_rules! no_sound {
-    () => {
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
-        fn record_start(&self, _: u32) -> bool {
-            false
-        }
-        fn record_read(&self) -> Vec<u8> {
-            Vec::new()
-        }
-        fn record_stop(&self) {}
-        fn hearing(&self, _: String) {}
-        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
-        fn run_model(&self, _: String, _: String, _: airband_radio::ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-            None
-        }
-    };
-}
+// What a radio in a terminal does with sound: nothing. No sound is played or recorded and no model is run on
+// this side: each part's methods say, as they are, that it has none.
+impl Microphone for Terminal {}
+impl Speaker for Terminal {}
+impl Engine for Terminal {}
+impl Microphone for Silent {}
+impl Speaker for Silent {}
+impl Engine for Silent {}
+impl Typed for Silent {}
 
-impl RadioHost for Terminal {
-    fn told(&self, text: String) {
-        println!("{text}");
-    }
+// a terminal prints what is said and takes a typed line as what he said
+impl Typed for Terminal {
     fn speak(&self, text: String) {
         println!("Said: {text}");
     }
@@ -51,9 +39,13 @@ impl RadioHost for Terminal {
         self.listening.store(false, Ordering::SeqCst);
         heard.filter(|l| !l.trim().is_empty())
     }
+}
+impl Screen for Terminal {
+    fn told(&self, text: String) {
+        println!("{text}");
+    }
+    fn hearing(&self, _: String) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
-    // a terminal prints what is said and takes a typed line as what he said
-    no_sound!();
     fn unplaced(&self, message: airband_radio::Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
         match elsewhere {
             Some(_) => println!("{}", for_elsewhere(&message.text)),
@@ -117,14 +109,10 @@ pub(crate) fn run(cfg: &Config, args: &[String]) -> Result<(), String> {
 struct Silent {
     known: Known,
 }
-impl RadioHost for Silent {
+impl Screen for Silent {
     fn told(&self, _: String) {}
-    fn speak(&self, _: String) {}
-    fn listen(&self) -> Option<String> {
-        None
-    }
     fn status(&self, _: RadioStatus) {}
-    no_sound!();
+    fn hearing(&self, _: String) {}
     fn outbox(&self, _: Vec<Outgoing>, note: Option<String>) {
         if let Some(n) = note.filter(|n| !n.is_empty()) {
             println!("{n}");

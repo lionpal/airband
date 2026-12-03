@@ -14,6 +14,8 @@ struct Phone {
     starts: Mutex<u32>,
     stops: Mutex<u32>,
     notes: Mutex<Vec<String>>,
+    /// Its listening model hears "ship it" in anything.
+    hears: bool,
 }
 impl Phone {
     /// His tap closes the microphone, as the host's capture does: the core reads what is left, then nothing.
@@ -65,8 +67,8 @@ impl DeskHost for Phone {
     fn device(&self) -> HostDevice {
         HostDevice::default()
     }
-    fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
-        None
+    fn run_model(&self, _: String, _: String, job: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+        (self.hears && job == ChoiceJob::Ears).then(|| b"ship it".to_vec())
     }
 }
 
@@ -76,10 +78,20 @@ fn listening_chosen(desk: &Desk) {
     desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
 }
 
+/// A listening model the host runs, chosen and ready: it hears what the phone's engine says.
+fn ready_listening_chosen(desk: &Desk) {
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() };
+    desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
+}
+
 /// A desk that keeps what he says in `dir`, its computers stand-ins that do not answer.
 fn keeping(phone: Arc<Phone>, dir: &str) -> Desk {
+    keeping_through(phone, dir, Arc::default())
+}
+/// The same, its computers all reached through `tower`.
+fn keeping_through(phone: Arc<Phone>, dir: &str, tower: Arc<FakeTower>) -> Desk {
     let (takes, _) = crate::takes::Takes::open(dir);
-    let dial: Dial = Arc::new(|_: &str| Arc::new(FakeTower::default()) as Arc<dyn crate::link::Transport>);
+    let dial: Dial = Arc::new(move |_: &str| tower.clone() as Arc<dyn crate::link::Transport>);
     let chooser = crate::choices::Chooser::open(dir, phone.device());
     Desk { shared: Arc::new(Shared { state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: phone, chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: Some(dial) }), data_dir: dir.into() }
 }
@@ -154,22 +166,92 @@ fn the_desk_opens_the_microphone_and_closes_it_on_his_second_tap_and_keeps_what_
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Until `done` says so, for up to ten seconds.
+fn within(done: impl Fn() -> bool) -> bool {
+    for _ in 0..1000 {
+        if done() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    done()
+}
+
 #[test]
-fn a_turn_that_never_reached_the_microphone_lets_the_hosts_capture_go_and_shuts() {
-    // the host opens its capture as the desk says Opened; if the connection it was handed to is replaced
-    // before it comes for the audio, the host's capture was held open for ever
-    let phone = Arc::new(Phone::default());
+fn a_connection_replaced_before_it_came_for_the_sound_loses_none_of_it_and_it_reaches_his_computer() {
+    // The host opens its capture as the desk says Opened. The connection the turn was handed to was stopped
+    // before it came for the sound, and replaced while he was still talking: the host's capture was let go,
+    // and what he had said by then was lost.
+    use airband_core::radio::wire::at;
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
     let tower = Arc::new(FakeTower::default());
-    let t = tower.clone();
-    let desk = Desk::through("", phone.clone(), move |_| t.clone());
-    listening_chosen(&desk);
+    tower.answers::<at::Utterance>(&airband_core::radio::Outcome::Taken);
+    let desk = keeping_through(phone.clone(), &dir.path(), tower.clone());
+    ready_listening_chosen(&desk);
     desk.set_links(vec![LINK.into()]);
-    // the computer's connection is stopped before it can listen: the turn is let go, and the host told
     desk.shared.state.lock().unwrap().computers[0].radio.stop();
     assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    // the microphone is opened at once, and what he says is on the phone from its first sample
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(300));
+    let take = desk.shared.senses.takes.all().into_iter().next().expect("what he is saying is not on the phone");
+    assert!(std::fs::metadata(std::path::Path::new(&crate::takes::takes_folder(dir.path())).join(format!("{}.pcm", take.id))).is_ok_and(|m| m.len() > 0), "nothing he said is on the phone yet");
+    // his computer's connection is replaced while he talks: the microphone stays open
+    desk.reconnect();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(desk.view().mic, MicState::Open);
+    assert_eq!(*phone.stops.lock().unwrap(), 0, "the host's capture was let go while he talked");
+    // his tap closes it: what he said is heard, and goes to his computer under the id of its take
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| tower.asked_on::<at::Utterance>() == 1), "what he said never reached his computer");
+    assert!(within(|| desk.shared.senses.takes.all().is_empty()), "his computer took it, and its recording was kept");
     assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
-    assert_eq!(*phone.starts.lock().unwrap(), 0);
-    assert_eq!(*phone.stops.lock().unwrap(), 1, "the host's capture was never let go");
+    assert_eq!(*phone.starts.lock().unwrap(), 1);
+}
+
+/// A desk host's microphone, as a radio host's.
+struct DeskMicOf<'a>(&'a Phone);
+impl crate::Microphone for DeskMicOf<'_> {
+    fn record_start(&self, rate: u32) -> bool {
+        self.0.record_start(rate)
+    }
+    fn record_read(&self) -> Vec<u8> {
+        self.0.record_read()
+    }
+    fn record_stop(&self) {
+        self.0.record_stop();
+    }
+}
+
+#[test]
+fn his_cancel_lets_go_of_what_he_was_saying_even_a_calls_reply() {
+    // On screen, cancel is the cross that closes the microphone and sends nothing, or a tap on his words that
+    // moves them to the box to finish by hand: either way he chose to let the recording go. A reply a call
+    // opened the microphone for, which is no turn of his own at the desk, once went on to his computer after
+    // he cancelled it.
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = keeping(phone.clone(), &dir.path());
+    let capture = desk.shared.senses.takes.capture(crate::takes::Aim::default());
+    thread::scope(|s| {
+        s.spawn(|| capture.record(&desk.shared.senses.takes, &DeskMicOf(&phone)));
+        phone.wait_open();
+        desk.cancel_talk();
+        phone.close();
+    });
+    assert!(matches!(capture.ended(&desk.shared.senses.takes, crate::ears::Got::Words(Some("ship it".into()))), Listened::Nothing), "what he let go of was sent");
+    assert!(desk.shared.senses.takes.all().is_empty(), "its recording was kept");
+    // what he said and did not let go of is his, and kept
+    let kept = desk.shared.senses.takes.capture(crate::takes::Aim::default());
+    thread::scope(|s| {
+        s.spawn(|| kept.record(&desk.shared.senses.takes, &DeskMicOf(&phone)));
+        phone.wait_open();
+        phone.close();
+    });
+    assert!(matches!(kept.ended(&desk.shared.senses.takes, crate::ears::Got::Words(Some("ship it".into()))), Listened::Said { .. }));
+    assert_eq!(desk.shared.senses.takes.all().len(), 1);
 }
 
 #[test]
