@@ -1,15 +1,13 @@
 //! What OpenCode's row says, as this code asks it, and its account read the way the row says to.
 use super::NAME;
 use crate::adapters::accounts::tests::{NOTHING, folder, looking};
-use crate::adapters::{identity_of, row_says, tool_row};
+use crate::adapters::{identity_of, tool_row};
 use airband_core::identity::AccountIdentity;
 use serde_json::json;
 
 #[test]
 fn every_row_fact_this_code_asks_for_is_there() {
-    for fact in ["home", "home_env", "service", "user", "state", "data_home", "data_env", "record"] {
-        assert!(!row_says(NAME, fact).is_empty(), "its row says nothing for {fact}");
-    }
+    crate::adapters::golden::row_has(NAME, &["home", "home_env", "service", "user", "state", "data_home", "data_env", "record"]);
     // where it keeps its files, by the same rule as every tool, from its own row
     assert_eq!(crate::adapters::home_given(NAME, None), crate::config::home().join(".local/state"));
 }

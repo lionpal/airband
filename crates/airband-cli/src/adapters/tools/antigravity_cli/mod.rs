@@ -18,7 +18,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_macros, reason = "fixtures in the tool's own shapes"))]
 mod commands;
 use crate::adapters::hooks::On;
-use airband_core::agent::{Agent, AgentEvent, Event};
+use airband_core::agent::{Agent, AgentEvent, Event, PermissionAsk};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -37,14 +37,19 @@ fn state() -> PathBuf {
 
 // ---- its hooks ----
 
-/// The events of its hooks that are read here, by the names it gives them (`hookEventName`).
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+/// The events of its hooks that are read here; their names, as it gives them (`hookEventName`), are in `HOOKS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HookEvent {
     SessionStart,
     PreInvocation,
     Stop,
-    #[serde(other)]
-    Other,
+}
+
+/// None of its events is of the common shape: it reads its own.
+impl crate::adapters::hooks::Kind for HookEvent {
+    fn common(self) -> Option<crate::adapters::hooks::Common> {
+        None
+    }
 }
 
 /// Why its loop stopped, as a `Stop` hook is told (`terminationReason`).
@@ -65,7 +70,7 @@ enum Stopped {
 #[serde(rename_all = "camelCase")]
 struct Hook {
     conversation_id: String,
-    hook_event_name: HookEvent,
+    hook_event_name: String,
     #[serde(default)]
     cwd: Option<String>,
     #[serde(default)]
@@ -87,7 +92,7 @@ fn agent(id: &str, cwd: Option<String>, model: Option<String>) -> Agent {
         meta.insert("model".into(), Value::String(model));
     }
     // no way into one of its open sessions: his words reach only an agent the tower holds
-    Agent { cwd: cwd.filter(|c| !c.is_empty()), name: crate::adapters::env("AIRBAND_NAME"), meta, ..crate::adapters::agent_with(id, NAME) }
+    Agent { cwd: cwd.filter(|c| !c.is_empty()), name: crate::adapters::env(crate::vars::NAME), meta, ..crate::adapters::agent_with(id, NAME) }
 }
 
 fn events(hook: &Value) -> Vec<AgentEvent> {
@@ -95,11 +100,11 @@ fn events(hook: &Value) -> Vec<AgentEvent> {
     if hook.conversation_id.trim().is_empty() {
         return Vec::new();
     }
-    let said = match hook.hook_event_name {
-        HookEvent::SessionStart => vec![Event::Checkin],
+    let said = match crate::adapters::hooks::which(HOOKS, Some(&hook.hook_event_name)) {
+        Some(HookEvent::SessionStart) => vec![Event::Checkin],
         // a turn begins with its first call to the model; the later ones are the same turn going on
-        HookEvent::PreInvocation if hook.invocation_num == Some(0) => vec![Event::Working],
-        HookEvent::Stop => vec![ended(&hook)],
+        Some(HookEvent::PreInvocation) if hook.invocation_num == Some(0) => vec![Event::Working],
+        Some(HookEvent::Stop) => vec![ended(&hook)],
         _ => Vec::new(),
     };
     crate::adapters::hooks::from_agent(Some(agent(&hook.conversation_id, hook.cwd.clone(), hook.model_name.clone())), said)
@@ -176,20 +181,9 @@ const TAIL: u64 = 8 << 20;
 /// lines that end in a newline are read: one still being written is left for the next look. A part that starts
 /// in the middle of a line leaves that line out, and a line that does not read as a step is passed over.
 fn steps_between(path: &Path, from: u64, to: u64) -> Option<(Vec<Step>, u64)> {
-    // from one byte before, so a part that starts right after a newline drops only that newline
-    let at = from.saturating_sub(1);
-    let bytes = airband_io::files::read_part(path, at, to.saturating_sub(at)).ok()?;
-    let skip = match from {
-        0 => 0,
-        _ => match bytes.iter().position(|b| *b == b'\n') {
-            Some(i) => i + 1,
-            None => return Some((Vec::new(), from)),
-        },
-    };
-    let body = &bytes[skip..];
-    let whole = body.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-    let steps = body[..whole].split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).collect();
-    Some((steps, at + (skip + whole) as u64))
+    let mut steps = Vec::new();
+    let at = crate::adapters::lines::whole_lines(path, from, to, crate::adapters::lines::From::Anywhere, |line| steps.extend(serde_json::from_slice::<Step>(line).ok()))?;
+    Some((steps, at))
 }
 
 /// The steps at the end of a transcript, newest first.
@@ -217,7 +211,7 @@ static READ: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Read>> = std::
 /// Its transcript says it is waiting for him: its last step is a finished answer that calls no tool. Only what
 /// was written since the last look is read; a transcript that is shorter than what was read is read again.
 fn waiting(path: &Path) -> bool {
-    let mut read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut read = crate::lock::held(&READ);
     let Ok(size) = airband_io::files::metadata(path).map(|m| m.len()) else {
         read.remove(path);
         return false;
@@ -234,7 +228,7 @@ fn waiting(path: &Path) -> bool {
 
 /// Forget what was read of transcripts whose conversations are no longer open.
 fn forget_all_but(open: &[PathBuf]) {
-    READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|path, _| open.contains(path));
+    crate::lock::held(&READ).retain(|path, _| open.contains(path));
 }
 
 // ---- what it says is open, and where it has worked ----
@@ -359,16 +353,12 @@ fn worked() -> Vec<crate::adapters::Worked> {
 /// it does not fill (a field missing) says nothing he could answer, so it is not asked. A tool the row has no
 /// words for is put as itself, by its name with exactly what it was given: never by Antigravity's title for the
 /// call, which does not say what will run.
-fn acp_leave(request: &Value, agent: &Agent) -> crate::adapters::AcpLeave {
+fn acp_leave(request: &Value, agent: &Agent) -> Option<Box<PermissionAsk>> {
     let call = &request["toolCall"];
     let input = &call["rawInput"];
-    let Some(tool) = call["name"].as_str().filter(|t| !t.is_empty()) else { return crate::adapters::AcpLeave::Own(None) };
-    let words = &crate::adapters::hooks::tool_use(NAME, tool)["asks"];
-    let what = match words {
-        Value::Null => Some(format!("{tool} {input}")),
-        words => crate::adapters::hooks::fill(words, input),
-    };
-    crate::adapters::AcpLeave::Own(what.and_then(|what| crate::adapters::hooks::leave(agent.clone(), tool, what, input, "", None)).map(Box::new))
+    let tool = call["name"].as_str().filter(|t| !t.is_empty())?;
+    let what = crate::adapters::leave::what(NAME, tool, input, Some(crate::adapters::leave::as_given(tool, input)))?;
+    crate::adapters::leave::ask(agent.clone(), tool, what, input, "", None).map(Box::new)
 }
 
 /// What it runs on, as its hooks say.
@@ -378,40 +368,27 @@ fn glance(agent: &Agent) -> crate::adapters::Glance {
 
 // ---- setting it up to report ----
 
-const HOOKS: &[On] = &[crate::adapters::hooks::on("SessionStart", 5), crate::adapters::hooks::on("PreInvocation", 5), crate::adapters::hooks::on("Stop", 5)];
+static HOOKS: &[(HookEvent, On)] = &[
+    (HookEvent::SessionStart, crate::adapters::hooks::on("SessionStart", 5)),
+    (HookEvent::PreInvocation, crate::adapters::hooks::on("PreInvocation", 5)),
+    (HookEvent::Stop, crate::adapters::hooks::on("Stop", 5)),
+];
 
-pub(crate) struct AntigravityCli;
+/// What Antigravity CLI can do: report through hooks, list its open conversations, and read a request for leave
+/// of one held through the Agent Client Protocol in its own way. Its hooks read what is printed as JSON, and
+/// take an empty object as nothing to say.
+pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None }),
+    sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
+    acp: Some(&crate::adapters::Acp { leave: Some(acp_leave), record: None }),
+    glance: Some(glance),
+    commands: Some(commands::commands),
+    ..crate::adapters::Harness::named(NAME)
+};
 
-impl crate::adapters::Harness for AntigravityCli {
-    fn name(&self) -> &'static str {
-        NAME
-    }
-    fn events(&self, hook: &Value) -> Vec<AgentEvent> {
-        events(hook)
-    }
-    /// Only once it has been run on this computer: its own folder is there.
-    fn hooks(&self) -> Option<crate::adapters::hooks::File> {
-        state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, "hooks_file")), events: HOOKS, shape: crate::adapters::hooks::Shape::Named(ENTRY), shell: crate::adapters::hooks::Shell::Own })
-    }
-    /// Its hooks read what is printed as JSON, and take an empty object as nothing to say.
-    fn quiet(&self) -> Option<&'static str> {
-        Some("{}")
-    }
-    fn acp_leave(&self, request: &Value, agent: &Agent) -> crate::adapters::AcpLeave {
-        acp_leave(request, agent)
-    }
-    fn glance(&self, agent: &Agent) -> crate::adapters::Glance {
-        glance(agent)
-    }
-    fn open(&self) -> Option<crate::adapters::Listing> {
-        open().map(crate::adapters::Listing::whole)
-    }
-    fn worked(&self) -> Vec<crate::adapters::Worked> {
-        worked()
-    }
-    fn commands(&self, agent: &Agent, listed: Option<&[airband_core::commands::Listed]>) -> Option<crate::adapters::commands::Found> {
-        commands::commands(agent, listed)
-    }
+/// Its hooks file, only once it has been run on this computer: its own folder is there.
+fn hooks_file() -> Option<crate::adapters::hooks::File> {
+    state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, "hooks_file")), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Named(ENTRY), shell: crate::adapters::hooks::Shell::Own })
 }
 
 #[cfg(test)]
@@ -503,23 +480,23 @@ mod tests {
         let me = Agent { deliver: Some(airband_core::agent::Deliver::Held), ..crate::adapters::agent_with("a1", NAME) };
         // as `agy acp` 1.5.15 asks it
         let request = json!({ "sessionId": "s", "toolCall": { "toolCallId": "call_1", "name": "run_command", "kind": "execute", "title": "echo airband-probe > made.txt", "rawInput": { "CommandLine": "echo airband-probe > made.txt", "WaitMsBeforeAsync": 5000, "toolSummary": "Write airband-probe to made.txt" } }, "options": [{ "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }] });
-        let crate::adapters::AcpLeave::Own(Some(ask)) = acp_leave(&request, &me) else { panic!("not read as a command") };
+        let Some(ask) = acp_leave(&request, &me) else { panic!("not read as a command") };
         assert_eq!(ask.what, "run `echo airband-probe > made.txt`");
         assert!(ask.detail.starts_with("run_command\n") && ask.detail.contains("Write airband-probe to made.txt"));
         let write = json!({ "toolCall": { "name": "write_file", "kind": "edit", "title": "File note.txt", "rawInput": { "Content": "hello", "Overwrite": true, "Path": "/x/shop/note.txt" } } });
-        let crate::adapters::AcpLeave::Own(Some(ask)) = acp_leave(&write, &me) else { panic!("not read as a file") };
+        let Some(ask) = acp_leave(&write, &me) else { panic!("not read as a file") };
         assert_eq!(ask.what, "write the file /x/shop/note.txt");
         // the row's words for it, with what they need missing: not asked, so not allowed
-        assert!(matches!(acp_leave(&json!({ "toolCall": { "name": "run_command", "rawInput": {} } }), &me), crate::adapters::AcpLeave::Own(None)));
+        assert!(acp_leave(&json!({ "toolCall": { "name": "run_command", "rawInput": {} } }), &me).is_none());
         // a file it edits, as `agy acp` 1.5.15 asks it on Gemini 4 Neon: one change or several in one call, the same tool
         let edit = json!({ "toolCall": { "name": "edit_file", "kind": "edit", "title": "File notes.txt", "rawInput": { "Path": "/x/shop/notes.txt", "Replacement": "ALPHA\nBETA", "Target": "alpha\nbeta" } } });
-        let crate::adapters::AcpLeave::Own(Some(ask)) = acp_leave(&edit, &me) else { panic!("not read as a file") };
+        let Some(ask) = acp_leave(&edit, &me) else { panic!("not read as a file") };
         assert_eq!(ask.what, "edit the file /x/shop/notes.txt");
         // a tool its row has no words for is put as itself, with exactly what it was given, never by its title
-        let crate::adapters::AcpLeave::Own(Some(ask)) = acp_leave(&json!({ "toolCall": { "name": "send_command_input", "title": "Input", "rawInput": { "Input": "y\n" } } }), &me) else { panic!("not put as itself") };
+        let Some(ask) = acp_leave(&json!({ "toolCall": { "name": "send_command_input", "title": "Input", "rawInput": { "Input": "y\n" } } }), &me) else { panic!("not put as itself") };
         assert_eq!(ask.what, r#"send_command_input {"Input":"y\n"}"#);
         // one that does not name its tool is not asked: no name is made up for it
-        assert!(matches!(acp_leave(&json!({ "toolCall": { "title": "File note.txt", "rawInput": {} } }), &me), crate::adapters::AcpLeave::Own(None)));
+        assert!(acp_leave(&json!({ "toolCall": { "title": "File note.txt", "rawInput": {} } }), &me).is_none());
     }
 }
 

@@ -36,6 +36,9 @@
       "exec_command": {
         "asks": "run `{command}`"
       },
+      "execute": {
+        "asks": "run `{command}`"
+      },
       "apply_patch": {
         "asks": [
           "{description}",

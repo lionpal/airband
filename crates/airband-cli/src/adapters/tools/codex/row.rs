@@ -1,15 +1,13 @@
 //! What Codex's row says, as this code asks it, and its account read the way the row says to.
 use super::NAME;
 use crate::adapters::accounts::tests::{NOTHING, folder, looking};
-use crate::adapters::{identity_of, row_says, tool_row};
+use crate::adapters::{identity_of, tool_row};
 use airband_core::identity::AccountIdentity;
 use serde_json::json;
 
 #[test]
 fn every_row_fact_this_code_asks_for_is_there_and_his_words_are_one_whole_word_of_its_command() {
-    for fact in ["home", "home_env", "program", "control_socket", "hooks_file", "sessions"] {
-        assert!(!row_says(NAME, fact).is_empty(), "its row says nothing for {fact}");
-    }
+    crate::adapters::golden::row_has(NAME, &["home", "home_env", "program", "control_socket", "hooks_file", "sessions"]);
     // it is handed words by the command its row gives, his words one whole word of it
     let run = tool_row(NAME).unwrap().command("deliver", &[("program", "prog"), ("session", "t1"), ("words", "--yes {session}")]);
     assert_eq!(run.first().map(String::as_str), Some("prog"));

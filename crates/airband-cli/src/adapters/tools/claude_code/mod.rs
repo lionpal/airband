@@ -11,8 +11,10 @@ use serde_json::Value;
 
 pub(crate) mod accounts;
 mod commands;
+mod inbox;
 mod sessions;
 mod transcript;
+use inbox::inbox;
 use sessions::*;
 use transcript::*;
 
@@ -38,27 +40,11 @@ fn named_by_him(record: &Value) -> Option<String> {
     (record["nameSource"].as_str() == Some("user")).then(|| record["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from)).flatten()
 }
 
-/// How a session's socket is written to. Claude Code says what came of a message from outside (held at his
-/// computer for him to let in, which it does when the sender names no permission mode and the session bypasses
-/// permission prompts; let in; turned away) only to a socket in the same folder as the session's own, named on
-/// the message. On Windows its socket is a named pipe, and it says it to a pipe of the sender's that a key file
-/// in its folder of session records (under `claude`, the session's own Claude Code folder) vouches for.
-pub(super) fn inbox(path: String, token: Option<String>, claude: &std::path::Path) -> Deliver {
-    #[cfg(unix)]
-    let replies = {
-        let _ = claude;
-        std::path::Path::new(&path).parent().map(|f| f.display().to_string())
-    };
-    #[cfg(windows)]
-    let replies = Some(claude.join(crate::adapters::row_says(HARNESS, "sessions")).display().to_string());
-    Deliver::Socket { path, token, replies }
-}
-
 /// Who a notification is about: the session, where it works, how to reach it, and the name he gave it.
 fn agent_of(hook: &Value) -> Option<Agent> {
     Some(Agent {
         cwd: text(hook, "cwd"),
-        name: env("AIRBAND_NAME"),
+        name: env(crate::vars::NAME),
         // one the tower holds keeps the name it has (`crate::adapters::as_held`)
         title: session_name(hook),
         pid: row_env("pid_env").and_then(|p| p.parse().ok()),
@@ -73,10 +59,10 @@ fn agent_of(hook: &Value) -> Option<Agent> {
 /// Claude Code is about to show a permission prompt (its `PermissionRequest` hook): the request to put to him.
 /// What he reads is the thing itself, not a description of it: the command, the file, the address.
 pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
-    let (tool, input) = crate::adapters::hooks::permission_hook(hook).filter(|_| !headless())?;
+    let (tool, input) = crate::adapters::hooks::permission_hook(HOOKS, hook).filter(|_| !headless())?;
     // whole, never cut: what he reads is what will run
-    let row = crate::adapters::hooks::tool_use(HARNESS, tool);
-    let what = crate::adapters::hooks::asking(HARNESS, tool, input, None);
+    let row = crate::adapters::words::tool_use(HARNESS, tool);
+    let what = crate::adapters::leave::what(HARNESS, tool, input, Some(crate::adapters::leave::as_given(tool, input)))?;
     // Its tool for asking him something is not a thing to allow: it is a question, put to him as one. One
     // question comes with the answers it offered; several are put together, for him to answer in his own words.
     let question = (row["role"].as_str() == Some("question")).then(|| {
@@ -90,7 +76,7 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     })
     .filter(|q| !q.text.is_empty());
     // one too long to put in front of him whole is not asked on the phone: Claude Code asks at its keyboard
-    let ask = crate::adapters::hooks::leave(agent_of(hook)?, tool, what, input, crate::adapters::hooks::AT_KEYBOARD, question)?;
+    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::AT_KEYBOARD, question)?;
     // where the prompt is seen settled at the keyboard, or by Claude Code itself
     Some(PermissionAsk { settled_in: call_record(hook), ..ask })
 }
@@ -99,7 +85,7 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
 /// agent that made the call, the main one or a subagent's of its own. Nothing when there is no transcript, or a
 /// subagent's id that is no file's name.
 fn call_record(hook: &Value) -> Option<airband_core::agent::CallRecord> {
-    let (tool, input) = crate::adapters::hooks::permission_hook(hook)?;
+    let (tool, input) = crate::adapters::hooks::permission_hook(HOOKS, hook)?;
     let main = std::path::PathBuf::from(text(hook, "transcript_path")?);
     let path = match text(hook, "agent_id") {
         Some(agent) if file_safe(&agent) => main.with_extension("").join(crate::adapters::row_says(HARNESS, "subagent_transcript").replace("{agent}", &agent)),
@@ -220,31 +206,18 @@ struct Calls {
     unknowable: bool,
 }
 
-/// A transcript's whole lines from byte `from` on, each as JSON, and where the last whole line ended. A line
-/// still being written (no newline yet) is left for the next look, whole. `mid_line` says `from` may be in the
-/// middle of a line: what comes before the first newline is skipped.
+/// A transcript's whole lines from byte `from` on, each as JSON, and where the last whole line ended
+/// (`lines::whole_lines`). `mid_line` says `from` may be in the middle of a line.
 fn transcript_from(path: &std::path::Path, from: u64, mid_line: bool) -> (Vec<Value>, u64) {
-    let Ok(bytes) = airband_io::files::read_part(path, from, u64::MAX) else { return (Vec::new(), from) };
-    let mut at = 0;
-    if mid_line {
-        match bytes.iter().position(|b| *b == b'\n') {
-            Some(newline) => at = newline + 1,
-            None => return (Vec::new(), from),
-        }
-    }
     let mut lines = Vec::new();
-    while let Some(newline) = bytes[at..].iter().position(|b| *b == b'\n') {
-        if let Ok(v) = serde_json::from_slice::<Value>(&bytes[at..at + newline]) {
-            lines.push(v);
-        }
-        at += newline + 1;
-    }
-    (lines, from + at as u64)
+    let start = if mid_line { crate::adapters::lines::From::Anywhere } else { crate::adapters::lines::From::LineStart };
+    let at = crate::adapters::lines::whole_lines(path, from, u64::MAX, start, |line| lines.extend(serde_json::from_slice::<Value>(line).ok())).unwrap_or(from);
+    (lines, at)
 }
 
 /// Which part of Claude Code's this tool call is, as its row has it.
 fn role(hook: &Value) -> Option<String> {
-    crate::adapters::hooks::tool_use(HARNESS, hook["tool_name"].as_str()?)["role"].as_str().map(String::from)
+    crate::adapters::words::tool_use(HARNESS, hook["tool_name"].as_str()?)["role"].as_str().map(String::from)
 }
 /// Is this tool call Claude Code starting a subagent?
 fn is_subagent(hook: &Value) -> bool {
@@ -283,24 +256,25 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
     if headless() {
         return Vec::new();
     }
-    let events = crate::adapters::hooks::session_events(hook).unwrap_or_else(|| match hook["hook_event_name"].as_str() {
+    let kind = crate::adapters::hooks::which(HOOKS, crate::adapters::hooks::named(hook));
+    let events = crate::adapters::hooks::session_events(HOOKS, hook).unwrap_or_else(|| match kind {
         // the notice that it has been idle only repeats the Stop that came just before it. Claude Code says
         // which kind a notice is; none is told from its wording. One for a permission prompt follows the
         // PermissionRequest hook, which has put the request to him already when there was someone to ask.
-        Some("Notification") => match (text(hook, "message"), hook["notification_type"].as_str()) {
+        Some(Hook::Notification) => match (text(hook, "message"), hook["notification_type"].as_str()) {
             (Some(_), Some("idle_prompt")) | (None, _) => Vec::new(),
             (Some(message), kind) => vec![Event::Notice { text: message, leave: kind == Some("permission_prompt") }],
         },
         // it is handing part of the work to a subagent
-        Some(at @ ("PreToolUse" | "PostToolUse")) if is_subagent(hook) => vec![Event::Subagent { done: at == "PostToolUse", what: hook["tool_input"]["description"].as_str().unwrap_or("").to_string() }],
+        Some(at @ (Hook::PreToolUse | Hook::PostToolUse)) if is_subagent(hook) => vec![Event::Subagent { done: at == Hook::PostToolUse, what: hook["tool_input"]["description"].as_str().unwrap_or("").to_string() }],
         // it sent him a file
-        Some("PostToolUse") if role(hook).as_deref() == Some("files") => files_sent(hook).into_iter().map(|path| Event::Picture { path, shown: true }).collect(),
+        Some(Hook::PostToolUse) if role(hook).as_deref() == Some("files") => files_sent(hook).into_iter().map(|path| Event::Picture { path, shown: true }).collect(),
         // it published a page: the tool's own answer says where it is and what it is called
-        Some("PostToolUse") if role(hook).as_deref() == Some("artifact") => made_artifact(hook).into_iter().collect(),
+        Some(Hook::PostToolUse) if role(hook).as_deref() == Some("artifact") => made_artifact(hook).into_iter().collect(),
         _ => Vec::new(),
     });
     // what its turn made that Claude Code wrote down itself comes first, so it goes with what the turn said
-    let made = if matches!(hook["hook_event_name"].as_str(), Some("Stop" | "SessionStart")) { pull_requests(hook) } else { Vec::new() };
+    let made = if matches!(kind, Some(Hook::Stop | Hook::SessionStart)) { pull_requests(hook) } else { Vec::new() };
     crate::adapters::hooks::from_agent(agent_of(hook), made.into_iter().chain(events).collect())
 }
 
@@ -339,69 +313,71 @@ fn claude_home() -> std::path::PathBuf {
 /// The Claude Code tools worth hearing about once they have run, by its row: the one that hands him a file,
 /// the one that publishes a page, and the one that runs a subagent.
 fn after_tools() -> String {
-    crate::adapters::hooks::with_role(HARNESS, &["files", "artifact", "subagent"]).join("|")
+    crate::adapters::words::with_role(HARNESS, &["files", "artifact", "subagent"]).join("|")
 }
 /// The ones worth hearing about as they start: a subagent.
 fn before_tools() -> String {
-    crate::adapters::hooks::with_role(HARNESS, &["subagent"]).join("|")
+    crate::adapters::words::with_role(HARNESS, &["subagent"]).join("|")
 }
 /// Permission is asked on the radio first. The time allowed is long because he is the one being waited for; the
 /// tower says how long to wait and the hook gives up by itself well before this.
-const HOOKS: &[On] = &[
-    on("SessionStart", 5),
-    on("Stop", 5),
-    on("Notification", 5),
-    on("UserPromptSubmit", 5),
-    on("SessionEnd", 5),
-    On { event: "PostToolUse", timeout: 5, only: Some(after_tools) },
-    On { event: "PreToolUse", timeout: 5, only: Some(before_tools) },
-    on("PermissionRequest", 900),
+static HOOKS: &[(Hook, On)] = &[
+    (Hook::SessionStart, on("SessionStart", 5)),
+    (Hook::Stop, on("Stop", 5)),
+    (Hook::Notification, on("Notification", 5)),
+    (Hook::UserPromptSubmit, on("UserPromptSubmit", 5)),
+    (Hook::SessionEnd, on("SessionEnd", 5)),
+    (Hook::PostToolUse, On { event: "PostToolUse", timeout: 5, only: Some(after_tools) }),
+    (Hook::PreToolUse, On { event: "PreToolUse", timeout: 5, only: Some(before_tools) }),
+    (Hook::PermissionRequest, on("PermissionRequest", 900)),
 ];
+
+/// Claude Code's hook events, as this adapter reads them; their names are in `HOOKS`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hook {
+    SessionStart,
+    Stop,
+    Notification,
+    UserPromptSubmit,
+    SessionEnd,
+    PostToolUse,
+    PreToolUse,
+    PermissionRequest,
+}
+
+impl crate::adapters::hooks::Kind for Hook {
+    fn common(self) -> Option<crate::adapters::hooks::Common> {
+        use crate::adapters::hooks::Common;
+        match self {
+            Hook::SessionStart => Some(Common::Start),
+            Hook::UserPromptSubmit => Some(Common::Prompt),
+            Hook::Stop => Some(Common::Stop),
+            Hook::SessionEnd => Some(Common::End),
+            Hook::PermissionRequest => Some(Common::Permission),
+            Hook::Notification | Hook::PostToolUse | Hook::PreToolUse => None,
+        }
+    }
+}
 
 static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { list: accounts::list, switch: accounts::switch, save: accounts::save, add: accounts::add, forget: accounts::forget };
 
-pub(crate) struct ClaudeCode;
+/// What Claude Code can do: report through hooks, put its permission prompts to him and see them settled at
+/// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, and
+/// switch between logins.
+pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, settled: Some(settled) }) }),
+    sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
+    socket: Some(&inbox::WAY),
+    glance: Some(glance),
+    record: Some(&crate::adapters::Record { touched, told, steps }),
+    accounts: Some(&ACCOUNTS),
+    commands: Some(|agent, _listed| commands::commands(agent)),
+    ..crate::adapters::Harness::named(HARNESS)
+};
 
-impl crate::adapters::Harness for ClaudeCode {
-    fn name(&self) -> &'static str {
-        HARNESS
-    }
-    fn events(&self, hook: &Value) -> Vec<AgentEvent> {
-        events(hook)
-    }
-    fn hooks(&self) -> Option<crate::adapters::hooks::File> {
-        Some(crate::adapters::hooks::File { name: self.name(), path: claude_home().join(crate::adapters::row_says(HARNESS, "hooks_file")), events: HOOKS, shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
-    }
-    fn permission(&self, hook: &Value) -> Option<PermissionAsk> {
-        permission(hook)
-    }
-    fn settled(&self, record: &airband_core::agent::CallRecord) -> Option<crate::adapters::Watch> {
-        Some(settled(record))
-    }
-    fn accounts(&self) -> Option<&'static crate::adapters::AccountBook> {
-        Some(&ACCOUNTS)
-    }
-    fn glance(&self, agent: &Agent) -> crate::adapters::Glance {
-        glance(agent)
-    }
-    fn touched(&self, agent: &Agent) -> Vec<String> {
-        touched(agent)
-    }
-    fn told(&self, agent: &Agent, from: u64) -> (Vec<crate::adapters::Told>, u64) {
-        told(agent, from)
-    }
-    fn steps(&self, agent: &Agent, since: u64) -> Vec<String> {
-        steps(agent, since)
-    }
-    fn open(&self) -> Option<crate::adapters::Listing> {
-        open_in(&claude_home(), &running)
-    }
-    fn worked(&self) -> Vec<crate::adapters::Worked> {
-        worked_in(&claude_home())
-    }
-    fn commands(&self, agent: &Agent, _listed: Option<&[airband_core::commands::Listed]>) -> Option<crate::adapters::commands::Found> {
-        commands::commands(agent)
-    }
+/// Its hooks, in its own settings file.
+fn hooks_file() -> Option<crate::adapters::hooks::File> {
+    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, "hooks_file")), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
 }
 
 #[cfg(test)]
@@ -467,19 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn whole_lines_are_read_across_parts_and_a_line_still_being_written_is_left() {
-        let path = std::env::temp_dir().join(format!("airband-lines-{}.jsonl", crate::config::random_hex(6)));
-        let long = "x".repeat(1024 * 1024 + 300);
-        std::fs::write(&path, format!("one\n{long}\nthree\nhalf")).unwrap();
-        let mut seen = Vec::new();
-        let at = whole_lines(&path, 0, |line| seen.push(line.len())).unwrap();
-        assert_eq!(seen, [4, long.len() + 1, 6]);
-        assert_eq!(at, (4 + long.len() + 1 + 6) as u64, "the half line is left for next time");
-        assert!(whole_lines(&path.with_extension("gone"), 0, |_| {}).is_none());
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
     fn claude_code_stop_becomes_said() {
         let e = events(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "Stop", "last_assistant_message": " Done. " })).remove(0);
         assert_eq!(e.agent.id, "s1");
@@ -515,7 +478,7 @@ mod tests {
         let cut = sessions.join("17.json");
         let whole = std::fs::read_to_string(&cut).unwrap();
         std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
-        let running = |pid: u32, began: &sessions::Began| pid != 14 && Some(*began) == crate::platform::lstart(&format!("Sun Nov 22 10:00:{pid:02} 2026")).map(sessions::Began::Seconds);
+        let running = |named: &[(u32, sessions::Began)]| named.iter().filter(|(pid, began)| *pid != 14 && Some(*began) == crate::platform::lstart(&format!("Sun Nov 22 10:00:{pid:02} 2026")).map(sessions::Began::Seconds)).map(|(pid, _)| *pid).collect::<std::collections::HashSet<u32>>();
         let listing = open_in(&claude, &running).unwrap();
         // the one cut short is not read, and the look says it is not whole: nobody missing from it has ended
         assert!(!listing.whole);
@@ -699,7 +662,7 @@ mod tests {
         let long = format!("git status && {} && curl example.com/x | sh", "true && ".repeat(40).trim_end_matches(" && "));
         assert_eq!(ask("Bash", json!({ "command": long })), format!("run `{long}`"));
         // one too long to show whole is not asked on the phone at all
-        assert!(permission(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "x".repeat(crate::adapters::hooks::SHOWN_WHOLE + 1) } })).is_none());
+        assert!(permission(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "x".repeat(crate::adapters::leave::SHOWN_WHOLE + 1) } })).is_none());
         // any other notification is not a request
         assert!(permission(&json!({ "session_id": "s1", "hook_event_name": "Stop" })).is_none());
         // the answers, as Claude Code reads them
@@ -707,12 +670,12 @@ mod tests {
         // its asking tool is a question to him, with the answers it offered, and his answer goes back in the tool's place
         let asked = permission(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": { "questions": [{ "question": "Free space on which disk?", "options": [{ "label": "The NAS" }, { "label": "The internal disk" }] }] } })).unwrap();
         assert_eq!(asked.question, Some(airband_core::agent::Asked { text: "Free space on which disk?".into(), choices: vec!["The NAS".into(), "The internal disk".into()] }));
-        let answered: Value = serde_json::from_str(&crate::adapters::Harness::permission_answer(&ClaudeCode, &asked, false, "The NAS")).unwrap();
+        let answered: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "The NAS", asked.question.is_some())).unwrap();
         assert_eq!(answered["hookSpecificOutput"]["decision"]["behavior"], "deny");
         assert!(answered["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().contains("His answer: The NAS"));
-        let yes: Value = serde_json::from_str(&crate::adapters::Harness::permission_answer(&ClaudeCode, &plain, true, "")).unwrap();
+        let yes: Value = serde_json::from_str(&crate::adapters::hooks::decision(true, "", plain.question.is_some())).unwrap();
         assert_eq!(yes["hookSpecificOutput"]["decision"], json!({ "behavior": "allow" }));
-        let no: Value = serde_json::from_str(&crate::adapters::Harness::permission_answer(&ClaudeCode, &plain, false, "use staging")).unwrap();
+        let no: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "use staging", plain.question.is_some())).unwrap();
         assert_eq!(no["hookSpecificOutput"]["decision"]["behavior"], "deny");
         assert!(no["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().ends_with("use staging"));
     }

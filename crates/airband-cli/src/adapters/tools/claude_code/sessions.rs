@@ -29,16 +29,17 @@ impl Began {
     }
 }
 
-/// Is the process a session's record names still that session? Its number alone could have been given to
-/// another program since; the moment it started could not.
-pub(super) fn running(pid: u32, began: &Began) -> bool {
+/// Which of the processes sessions' records name are still those sessions, asked once for all of them. A
+/// process's number alone could have been given to another program since; the moment it started could not.
+pub(super) fn running(named: &[(u32, Began)]) -> std::collections::HashSet<u32> {
     #[cfg(unix)]
     {
-        matches!(began, Began::Seconds(at) if crate::platform::started(pid) == Some(*at))
+        let started = crate::platform::started_all(&named.iter().map(|(pid, _)| *pid).collect::<Vec<_>>());
+        named.iter().filter(|(pid, began)| matches!(began, Began::Seconds(at) if started.get(pid) == Some(at))).map(|(pid, _)| *pid).collect()
     }
     #[cfg(windows)]
     {
-        crate::win::started(pid).is_some_and(|created| same_start(*began, created))
+        named.iter().filter(|(pid, began)| crate::win::started(*pid).is_some_and(|created| same_start(*began, created))).map(|(pid, _)| *pid).collect()
     }
 }
 
@@ -83,6 +84,13 @@ fn first_object(bytes: &[u8]) -> Option<Value> {
     serde_json::Deserializer::from_slice(bytes).into_iter::<Value>().next()?.ok().filter(Value::is_object)
 }
 
+/// The file Claude Code keeps beside a session's record with the token its socket asks for first.
+#[derive(serde::Deserialize)]
+struct KeyFile {
+    #[serde(rename = "peerToken")]
+    peer_token: String,
+}
+
 /// What a file in Claude Code's folder of session records holds, as JSON reads it.
 enum Held {
     /// A whole object: a record, or the token for a session's socket.
@@ -109,6 +117,9 @@ fn held(path: &std::path::Path) -> Held {
     }
 }
 
+/// Which of the sessions named, by process id and start, are running now.
+pub(super) type Running = dyn Fn(&[(u32, Began)]) -> std::collections::HashSet<u32>;
+
 /// The sessions he has open in a terminal, from the record Claude Code keeps of each while it runs
 /// (`sessions/<process>.json` in its folder: the session, its folder, the socket it takes messages on) and
 /// the token for that socket beside it. A one-off run (`claude -p`) and a session another program drives
@@ -116,7 +127,7 @@ fn held(path: &std::path::Path) -> Held {
 /// holds the start of a JSON value and no more (Claude Code was writing it just then), or that could not be
 /// read, makes the listing less than whole: no session is taken to have ended on that look. A file that is no
 /// JSON at all (the system's own, an editor's) is no record of Claude Code's, and is passed over.
-pub(super) fn open_in(claude: &std::path::Path, running: &dyn Fn(u32, &Began) -> bool) -> Option<crate::adapters::Listing> {
+pub(super) fn open_in(claude: &std::path::Path, running: &Running) -> Option<crate::adapters::Listing> {
     let dir = claude.join(said("sessions"));
     // no folder of records at all: Claude Code cannot say what is open
     if !dir.is_dir() {
@@ -127,23 +138,28 @@ pub(super) fn open_in(claude: &std::path::Path, running: &dyn Fn(u32, &Began) ->
     let read: Vec<(std::path::PathBuf, Held)> = airband_io::files::entries(&dir).ok()?.into_iter().map(|p| { let v = held(&p); (p, v) }).collect();
     let whole = !read.iter().any(|(_, v)| matches!(v, Held::Unfinished));
     let files: Vec<(std::path::PathBuf, Value)> = read.into_iter().filter_map(|(p, v)| match v { Held::Object(v) => Some((p, v)), _ => None }).collect();
+    let his = |v: &Value| v["kind"].as_str() == Some(said("session_kind").as_str()) && v["entrypoint"].as_str() == Some(said("session_entry").as_str());
+    // whether each named process still runs, asked once for all of them
+    let named: Vec<(u32, Began)> = files.iter().filter(|(_, v)| his(v)).filter_map(|(_, v)| Some((v["pid"].as_u64()? as u32, Began::of(v)?))).collect();
+    let runs = running(&named);
     let mut open = Vec::new();
     for (_, v) in &files {
         let field = |k: &str| text(v, k);
-        if v["kind"].as_str() != Some(said("session_kind").as_str()) || v["entrypoint"].as_str() != Some(said("session_entry").as_str()) {
+        if !his(v) {
             continue;
         }
         let (Some(pid), Some(id), Some(socket), Some(began)) = (v["pid"].as_u64().map(|p| p as u32), field("sessionId"), field("messagingSocketPath"), Began::of(v)) else { continue };
-        if !running(pid, &began) {
+        if !runs.contains(&pid) {
             continue;
         }
         // the token its socket asks for: in a file of that process's, written when the same process started
-        let key = files
+        let token = files
             .iter()
-            .filter(|(p, k)| k["peerToken"].is_string() && p.file_name().is_some_and(|n| n.to_string_lossy().split('.').next() == Some(pid.to_string().as_str())))
-            .find(|(_, k)| Began::of(k) == Some(began))
-            .map(|(_, k)| k);
-        let token = key.and_then(|k| k["peerToken"].as_str().filter(|t| !t.is_empty()).map(String::from));
+            .filter(|(p, _)| p.file_name().is_some_and(|n| n.to_string_lossy().split('.').next() == Some(pid.to_string().as_str())))
+            .filter(|(_, k)| Began::of(k) == Some(began))
+            .find_map(|(_, k)| KeyFile::deserialize(k).ok())
+            .map(|k| k.peer_token)
+            .filter(|t| !t.is_empty());
         let transcript = transcript_of(claude, &id);
         open.push(crate::adapters::Open {
             agent: Agent {
@@ -199,7 +215,7 @@ mod tests {
         let claude = std::env::temp_dir().join(format!("airband-claude-{}", crate::config::random_hex(6)));
         let sessions = claude.join(said("sessions"));
         std::fs::create_dir_all(&sessions).unwrap();
-        let never = |_: u32, _: &Began| false;
+        let never = |_: &[(u32, Began)]| std::collections::HashSet::new();
         // the system's own file, and an editor's: no record of Claude Code's
         std::fs::write(sessions.join(".DS_Store"), [0u8, 0, 0, 1, b'B', b'u', b'd', b'1']).unwrap();
         std::fs::write(sessions.join("notes.txt"), "not a record").unwrap();

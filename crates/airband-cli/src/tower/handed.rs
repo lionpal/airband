@@ -1,12 +1,13 @@
 //! His words handed to an agent's tool that says afterwards what came of them: it may hold them at his computer
-//! until he lets them in there, let them in, or turn them away (`airband_core::agent::SocketNews`). Until it
+//! until he lets them in there, let them in, or turn them away (`adapters::socket::News`). Until it
 //! says, the radio that sent them keeps them (`Reply::pending`), and his line shows as held while it is. What the
 //! tool says is applied here, by the id the message went under; hearing it is an edge (`edges::replies`).
 //!
 //! A tool that lets a message straight in says nothing: then the first word of it is the agent's own record
 //! taking it in (`Inner::took`).
 use super::*;
-use airband_core::agent::{Came, MessageStatus, TurnedAway};
+use airband_core::agent::{Came, TurnedAway};
+use crate::adapters::socket::News;
 use airband_core::radio::{Missed, NotReachable, Undelivered};
 
 /// How many answers that waited on a tool are kept once settled, besides those still waiting.
@@ -81,11 +82,10 @@ impl Inner {
 
     /// What a session said back. Only a message that went to the session it speaks for is changed. How many
     /// messages it was about.
-    pub(super) fn news(&mut self, status: &MessageStatus) -> usize {
-        let came = status.came();
-        let mine: Vec<String> = status.ids().into_iter().filter(|id| self.handed.get(id).is_some_and(|h| h.from == status.from)).collect();
+    pub(super) fn news(&mut self, news: &News) -> usize {
+        let mine: Vec<String> = news.ids.iter().filter(|id| self.handed.get(*id).is_some_and(|h| h.from == news.from)).cloned().collect();
         for id in &mine {
-            self.came(id, came);
+            self.came(id, news.came);
         }
         mine.len()
     }
@@ -218,13 +218,10 @@ fn missed(reply: &mut Reply, agent: &str, why: NotReachable) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airband_core::agent::Status;
-    #[cfg(unix)]
-    use airband_core::agent::{SocketControl, SocketNews};
 
-    /// What a session at `from` says of the message under `id`.
-    fn status(from: &str, id: &str, status: Status) -> MessageStatus {
-        MessageStatus { status, status_detail: None, from: from.into(), orig_msg_id: Some(id.into()), dropped_msg_ids: Vec::new() }
+    /// What a session at `from` says came of the message under `id`.
+    fn status(from: &str, id: &str, came: Came) -> News {
+        News { came, from: from.into(), ids: vec![id.into()] }
     }
 
     /// A tower with one agent, `a`, and a line of his that went to it under `r1`, from utterance `u1`.
@@ -234,7 +231,7 @@ mod tests {
         inner.check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") }).unwrap();
         let to = vec![inner.find("a").unwrap().clone()];
         inner.record(Entry::his("l1".into(), &to, "ship it".into()));
-        inner.hand("r1", "a", "uds:/s/1.sock".into(), &["l1".to_string()]);
+        inner.hand("r1", "a", "at:/s/1.sock".into(), &["l1".to_string()]);
         drop(inner);
         app
     }
@@ -257,12 +254,12 @@ mod tests {
         assert_eq!(app.change().stands("r1", "u1"), Stands::Pending { held: false });
         app.change().due("u1", "radio", &Reply { say: "Sent to shop one.".into(), done: true, pending: vec!["a".into()], ..Reply::default() });
         // news from another session is not about this message, whatever id it names
-        assert_eq!(app.change().news(&status("uds:/s/2.sock", "r1", Status::Held)), 0);
+        assert_eq!(app.change().news(&status("at:/s/2.sock", "r1", Came::Held)), 0);
         assert!(!line(&app).held_there);
-        assert_eq!(app.change().news(&status("uds:/s/1.sock", "r1", Status::Held)), 1);
+        assert_eq!(app.change().news(&status("at:/s/1.sock", "r1", Came::Held)), 1);
         assert!(line(&app).held_there);
         assert!(told(&app).is_empty(), "held is no outcome: the radio keeps it as handed over");
-        app.change().news(&status("uds:/s/1.sock", "r1", Status::Delivered));
+        app.change().news(&status("at:/s/1.sock", "r1", Came::Delivered));
         assert!(!line(&app).held_there && !line(&app).cancelled);
         let told = told(&app);
         assert_eq!(told.len(), 1);
@@ -273,12 +270,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_message_turned_away_is_not_delivered_and_goes_back_to_the_radio_with_why() {
-        for (how, said) in [(Status::Denied, None), (Status::Expired, None), (Status::Expired, Some(airband_core::agent::StatusDetail::Refused)), (Status::Refused, None), (Status::Dropped, None)] {
+        for how in [TurnedAway::Denied, TurnedAway::Expired, TurnedAway::Refused, TurnedAway::Dropped] {
             let app = handed_one("handed-turned-away");
             app.change().stands("r1", "u1");
             app.change().due("u1", "radio", &Reply { say: "Sent to shop one.".into(), done: true, pending: vec!["a".into()], ..Reply::default() });
-            app.change().news(&status("uds:/s/1.sock", "r1", Status::Held));
-            app.change().news(&MessageStatus { status_detail: said, ..status("uds:/s/1.sock", "r1", how) });
+            app.change().news(&status("at:/s/1.sock", "r1", Came::Held));
+            app.change().news(&status("at:/s/1.sock", "r1", Came::TurnedAway(how)));
             // the line did not go: the radio keeps his words as not delivered, and offers to send them again
             assert!(line(&app).cancelled && !line(&app).held_there, "{how:?}");
             let told = told(&app);
@@ -294,10 +291,10 @@ mod tests {
     #[tokio::test]
     async fn what_a_tool_says_before_his_answer_is_made_settles_it_there() {
         let app = handed_one("handed-early");
-        app.change().news(&status("uds:/s/1.sock", "r1", Status::Held));
+        app.change().news(&status("at:/s/1.sock", "r1", Came::Held));
         assert_eq!(app.change().stands("r1", "u1"), Stands::Pending { held: true });
         let app = handed_one("handed-early-refused");
-        app.change().news(&MessageStatus { status_detail: Some(airband_core::agent::StatusDetail::Refused), ..status("uds:/s/1.sock", "r1", Status::Expired) });
+        app.change().news(&status("at:/s/1.sock", "r1", Came::TurnedAway(TurnedAway::Refused)));
         assert_eq!(app.change().stands("r1", "u1"), Stands::TurnedAway);
         assert!(told(&app).is_empty(), "said in the answer itself");
     }
@@ -322,29 +319,29 @@ mod tests {
         assert_eq!(now.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::Untold }] }));
     }
 
-    /// A stand-in for a session that holds what it is sent: it takes one message on its socket, says back on
-    /// the socket the message names that it holds it, and once `go` says so, what `then` says. What the message
-    /// said is handed back.
+    /// A stand-in for a session of a made-up tool that holds what it is sent (`adapters::socket::fixture`): it
+    /// takes one message on its socket, says back on the socket the message names that it holds it, and once
+    /// `go` says so, what `then` says. What the message said is handed back.
     #[cfg(unix)]
-    fn holding_session(folder: &std::path::Path, then: Status, go: std::sync::mpsc::Receiver<()>) -> (String, std::thread::JoinHandle<serde_json::Value>) {
+    fn holding_session(folder: &std::path::Path, then: Came, go: std::sync::mpsc::Receiver<()>) -> (String, std::thread::JoinHandle<serde_json::Value>) {
+        use crate::adapters::socket::fixture;
         use std::io::{Read, Write};
         let path = folder.join("1.sock");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let session = path.display().to_string();
-        let from = airband_core::agent::SocketLine::address(&session);
+        let from = (fixture::WAY.address)(&session);
         let held = std::thread::spawn(move || {
             let (mut c, _) = listener.accept().unwrap();
             let mut text = String::new();
             c.read_to_string(&mut text).unwrap();
             let line: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
-            let back = line["from"].as_str().unwrap().strip_prefix("uds:").unwrap().to_string();
-            for status in [Status::Held, then] {
-                if status == then {
+            let back = line["answer_to"].as_str().unwrap().to_string();
+            for came in [Came::Held, then] {
+                if came == then {
                     go.recv().unwrap();
                 }
-                let news = SocketNews::Control(SocketControl::PeerMessageStatus(MessageStatus { status, status_detail: None, from: from.clone(), orig_msg_id: line["msg_id"].as_str().map(String::from), dropped_msg_ids: Vec::new() }));
                 let mut out = std::os::unix::net::UnixStream::connect(&back).unwrap();
-                out.write_all((serde_json::to_string(&news).unwrap() + "\n").as_bytes()).unwrap();
+                out.write_all(&fixture::said(&from, line["id"].as_str().unwrap(), came)).unwrap();
             }
             line
         });
@@ -369,9 +366,9 @@ mod tests {
         let folder = std::path::PathBuf::from(format!("/tmp/abh-{}", crate::config::random_hex(4)));
         std::fs::create_dir_all(&folder).unwrap();
         let (go, wait) = std::sync::mpsc::channel();
-        let (session, held) = holding_session(&folder, Status::Denied, wait);
+        let (session, held) = holding_session(&folder, Came::TurnedAway(TurnedAway::Denied), wait);
         let app = crate::tower::http::tests::app("handed-socket");
-        app.change().check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(Deliver::Socket { path: session, token: None, replies: Some(folder.display().to_string()) }), ..crate::adapters::agent_with("a", "test") }).unwrap();
+        app.change().check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(Deliver::Socket { path: session, token: None, replies: Some(folder.display().to_string()) }), ..crate::adapters::agent_with("a", crate::adapters::socket::fixture::ADAPTER.name) }).unwrap();
         let reply = route::on_utterance(&app, "radio", "ship it", &airband_core::radio::Utterance { text: "ship it".into(), id: "u1".into(), ..Default::default() }).await;
         // handed over: not yet known to be let in, so the radio keeps it
         assert_eq!(reply.pending, ["a"]);
@@ -382,10 +379,8 @@ mod tests {
         assert!(until(&app, held_there).await, "shown as held at his computer");
         go.send(()).unwrap();
         let line = held.join().unwrap();
-        // it named the tower's socket in the session's own folder, under the id it went under, and claimed no mode
-        assert_eq!(line["from"], format!("uds:{}", folder.join("airband.sock").display()));
-        assert_eq!(line["msg_id"], line["uuid"]);
-        assert!(line.get("from_mode").is_none());
+        // it named the tower's socket in the session's own folder, as the tool writes it
+        assert_eq!(line["answer_to"], folder.join("airband.sock").display().to_string());
         // turned away at his computer: the radio is told it was not delivered, and the line did not go
         assert!(until(&app, |app| told(app).iter().any(|r| r.undelivered.is_some())).await, "{:?}", told(&app));
         let inner = app.read();

@@ -1,6 +1,7 @@
 //! Reading a session's transcript: what it is doing, what it touched, what he typed, the name he gave it, the pull
 //! requests it made. Each reader reads only what was written since it last looked, or the end of the file.
 use super::*;
+use crate::adapters::lines::{whole_lines, From};
 
 /// The name last given to `/remote-control` in this session, read from the whole transcript once and then
 /// from what has been written since.
@@ -80,7 +81,7 @@ pub(super) fn new_lines(transcript: &str, session: &str, note: &str, first: Firs
         None if first == FirstLook::FromEnd => len,
         None => 0,
     };
-    let reached = whole_lines(std::path::Path::new(transcript), at, |line| each(line, &mut kept)).unwrap_or(at);
+    let reached = whole_lines(std::path::Path::new(transcript), at, u64::MAX, From::LineStart, |line| each(line, &mut kept)).unwrap_or(at);
     if kept["at"].as_u64() != Some(reached) || reached > at {
         kept["at"] = reached.into();
         keep(&kept);
@@ -101,35 +102,6 @@ pub(super) fn pull_request_line(line: &[u8]) -> Option<Event> {
     let address = entry["prUrl"].as_str().filter(|a| airband_core::links::secure(a))?;
     let title = entry["prRepository"].as_str().zip(entry["prNumber"].as_u64()).map(|(repository, number)| format!("{repository} #{number}"));
     Some(Event::Made { address: address.to_string(), title, kind: Some(PULL_KIND.to_string()) })
-}
-
-/// Read a transcript's lines from a place in it onward, handing each whole line to `each`, and say how far
-/// that got. A line still being written is left for next time, and so is whatever follows a part that could
-/// not be read. Nothing when the place could not be gone to.
-pub(super) fn whole_lines(path: &std::path::Path, from: u64, mut each: impl FnMut(&[u8])) -> Option<u64> {
-    // read a part at a time, so a long transcript costs the memory of one part and one line
-    const PART: u64 = 1024 * 1024;
-    let (mut at, mut read_to, mut line) = (from, from, Vec::new());
-    loop {
-        let part = match airband_io::files::read_part(path, read_to, PART) {
-            Ok(part) => part,
-            Err(_) if read_to == from => return None,
-            Err(_) => return Some(at),
-        };
-        if part.is_empty() {
-            return Some(at);
-        }
-        read_to += part.len() as u64;
-        let mut rest = part.as_slice();
-        while let Some(end) = rest.iter().position(|b| *b == b'\n') {
-            line.extend_from_slice(&rest[..=end]);
-            at += line.len() as u64;
-            each(&line);
-            line.clear();
-            rest = &rest[end + 1..];
-        }
-        line.extend_from_slice(rest);
-    }
 }
 
 /// The name in one transcript line, if that line is Claude Code's own record of him running
@@ -183,10 +155,9 @@ pub(crate) fn told(agent: &Agent, from: u64) -> (Vec<crate::adapters::Told>, u64
         let start = if fresh { size - 24 * 1024 * 1024 } else { from };
         let mut told = Vec::new();
         // started in the middle of the file: what is left of the line it landed in is not a line
-        let mut skip = fresh;
-        let at = whole_lines(path, start, |line| {
+        let at = whole_lines(path, start, u64::MAX, if fresh { From::Anywhere } else { From::LineStart }, |line| {
             let wanted = |mark: &[u8]| line.windows(mark.len()).any(|w| w == mark);
-            if !std::mem::take(&mut skip) && (wanted(b"\"human\"") || wanted(b"\"peer\"") || wanted(b"\"sdk\"")) {
+            if wanted(b"\"human\"") || wanted(b"\"peer\"") || wanted(b"\"sdk\"") {
                 told.extend(told_in(&String::from_utf8_lossy(line)));
             }
         })?;
@@ -279,7 +250,7 @@ pub(super) fn touched_in(tail: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for (_, name, input) in tool_uses(tail).iter().rev() {
         // what each of its tools touches is the row's to say: one it says nothing of touches nothing
-        let what = crate::adapters::hooks::fill(&crate::adapters::hooks::tool_use(HARNESS, name)["touches"], input).map(|t| airband_core::prose::clip(t.trim(), 160));
+        let what = crate::adapters::words::fill(&crate::adapters::words::tool_use(HARNESS, name)["touches"], input).map(|t| airband_core::prose::clip(t.trim(), 160));
         if let Some(what) = what.filter(|w| !w.is_empty() && !found.contains(w)) {
             found.push(what);
         }
@@ -342,14 +313,14 @@ pub(super) fn steps_in(tail: &str, since: u64) -> Vec<String> {
 pub(super) fn step(tool: &str, input: &Value) -> Option<String> {
     let text = |k: &str| input[k].as_str().map(str::trim).filter(|t| !t.is_empty());
     // what the row says of this tool of Claude Code's own
-    let row = crate::adapters::hooks::tool_use(HARNESS, tool);
+    let row = crate::adapters::words::tool_use(HARNESS, tool);
     let said = if row["bookkeeping"].as_bool() == Some(true) {
         // bookkeeping of its own, not a step in the work: keep looking further back
         return None;
     } else if let Some(said) = text("description") {
         said.to_string()
     } else if !row.is_null() {
-        crate::adapters::hooks::fill(&row["doing"], input)?
+        crate::adapters::words::fill(&row["doing"], input)?
     } else {
         // a tool from a server, named by Claude Code as server and tool with its row's mark between: the
         // tool's own name, as words ("take screenshot")

@@ -3,6 +3,7 @@
 use super::HARNESS;
 use crate::adapters::golden::*;
 use crate::adapters::{agent_with, harness, put_away};
+
 use serde_json::{Value, json};
 
 fn set_written(path: &std::path::Path, secs: u64) {
@@ -11,25 +12,25 @@ fn set_written(path: &std::path::Path, secs: u64) {
 
 #[test]
 fn what_claude_code_reports_is_what_it_reported_before() {
-    let s = Scratch::new("claude-code");
-    let steps = s.steps(include_str!("fixtures/hooks.json"));
-    let reported = reported(&s, HARNESS, &steps);
+    let (s, reported) = begin(HARNESS, include_str!("fixtures/hooks.json"));
     // his own hook is in the file already, and stays
     s.step(&json!({ "file": { "path": "home/.claude/settings.json", "json": { "model": "x", "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "afplay ding.aiff" }] }] } } } }));
     let installed = hooks_put(HARNESS);
     let adapter = harness(HARNESS).unwrap();
+    let record = adapter.record.unwrap();
+    let glance = adapter.glance.unwrap();
     let transcript = s.path("home/.claude/projects/-x-shop/s1.jsonl");
     let agent = airband_core::agent::Agent { meta: serde_json::Map::from_iter([("transcript".to_string(), Value::String(transcript.display().to_string()))]), ..agent_with("s1", HARNESS) };
-    let (told, at) = adapter.told(&agent, 0);
-    let (again, at_again) = adapter.told(&agent, at);
+    let (told, at) = (record.told)(&agent, 0);
+    let (again, at_again) = (record.told)(&agent, at);
     let told: Vec<Value> = told.iter().map(|t| json!({ "id": t.id, "at": t.at, "text": t.text, "images": t.images, "his": t.his })).collect();
     let looked = json!({
-        "glance": seen(&adapter.glance(&agent)),
-        "touched": adapter.touched(&agent),
-        "steps": adapter.steps(&agent, 0),
-        "steps_since": adapter.steps(&agent, 1_795_109_940_000),
+        "glance": seen(&glance(&agent)),
+        "touched": (record.touched)(&agent),
+        "steps": (record.steps)(&agent, 0),
+        "steps_since": (record.steps)(&agent, 1_795_109_940_000),
         "told": told, "at": at, "told_again": again.len(), "at_again": at_again,
-        "no_transcript": seen(&adapter.glance(&agent_with("s2", HARNESS))),
+        "no_transcript": seen(&glance(&agent_with("s2", HARNESS))),
     });
     // where it has worked: the newest transcript of each project that says where it was
     let line = |cwd: &str| json!({ "type": "user", "cwd": cwd }).to_string();
@@ -49,11 +50,36 @@ fn what_claude_code_reports_is_what_it_reported_before() {
         "reported": reported,
         "installed": installed,
         "looked": looked,
-        "worked": folders(adapter.worked()),
-        "accounts": adapter.accounts().is_some(),
-        "puts_away": adapter.puts_away(),
-        "deliver": adapter.deliver("s1", "hello"),
+        "worked": folders((adapter.sessions.unwrap().worked)()),
+        "accounts": adapter.accounts.is_some(),
+        "puts_away": crate::adapters::puts_away(HARNESS),
+        "deliver": crate::adapters::deliver(HARNESS, "s1", "hello"),
         "put_away": put_away(HARNESS, "s1"),
     });
+    #[cfg(windows)]
+    let made = replies_as_on_unix(made);
     s.hold(HARNESS, &made, include_str!("fixtures/golden.json"));
+}
+
+/// A session on Windows says what came of a message to its folder of records; on unix, to the folder beside its
+/// socket: held to the same golden file.
+#[cfg(windows)]
+fn replies_as_on_unix(mut v: Value) -> Value {
+    fn walk(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                if let (Some(Value::String(path)), Some(Value::String(_))) = (o.get("path"), o.get("replies"))
+                    && let Some((folder, _)) = path.rsplit_once('/')
+                {
+                    let folder = folder.to_string();
+                    o.insert("replies".into(), Value::String(folder));
+                }
+                o.values_mut().for_each(walk);
+            }
+            Value::Array(a) => a.iter_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut v);
+    v
 }

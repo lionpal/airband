@@ -51,6 +51,32 @@ impl Asking {
     }
 }
 
+/// The loop every watcher of a tool's server runs, for as long as the tower runs: a look every couple of
+/// seconds while the server is `there`, and every twenty while it is not. `look` is told whether it is the first
+/// look that reached the server (what it finds then was said before the tower started) and says whether it
+/// reached it. Blocks.
+pub(crate) fn watching(there: impl Fn() -> bool, mut look: impl FnMut(bool) -> bool) -> ! {
+    let mut first = true;
+    loop {
+        std::thread::sleep(Duration::from_secs(if there() { 2 } else { 20 }));
+        if look(first) {
+            first = false;
+        }
+    }
+}
+
+/// Put each of these owners' requests to him on a thread of its own, when it is due (`Asking::take`): `put`
+/// puts one and says what came of it to `asking` (`Asking::over`).
+pub(crate) fn put_each<T: Send + 'static>(asking: &std::sync::Arc<std::sync::Mutex<Asking>>, owners: impl IntoIterator<Item = (String, T)>, put: fn(T, std::sync::Arc<std::sync::Mutex<Asking>>)) {
+    for (owner, what) in owners {
+        if !crate::lock::held(asking).take(&owner) {
+            continue;
+        }
+        let asking = asking.clone();
+        std::thread::spawn(move || put(what, asking));
+    }
+}
+
 /// What came of putting a request to him.
 pub(crate) enum Answer {
     /// He answered: yes or no, and with a no the reason he gave, if any.
