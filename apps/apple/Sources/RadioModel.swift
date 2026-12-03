@@ -277,7 +277,7 @@ import UIKit
     /// What a computer is called to him, by its id.
     func computerName(_ id: String) -> String { view.stations.first { $0.id == id }?.name ?? "" }
     /// Who a message is from, and on which computer when he has several.
-    func fromAndComputer(_ m: ChatMessage) -> String { [m.from, m.computerName].filter { !$0.isEmpty }.joined(separator: " · ") }
+    func fromAndComputer(_ m: ChatMessage) -> String { [m.from, m.computerName ?? ""].filter { !$0.isEmpty }.joined(separator: " · ") }
     /// What he is told when a computer cannot be reached: which, when more than one could be meant.
     var cannotReach: String { view.cannotReach }
     /// A state as it is read out for someone who cannot see its dot.

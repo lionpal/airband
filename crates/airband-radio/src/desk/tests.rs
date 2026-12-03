@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: 0, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: String::new(), computer_name: String::new(), open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
 }
 fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -176,12 +176,12 @@ fn a_computer_is_never_picked_for_him() {
     assert_eq!((unsent(0), unsent(1)), (0, 1));
     assert!(host.0.lock().unwrap().is_empty());
     // the same for anything else asked of a computer he did not name
-    assert!(matches!(desk.station_radio(&StationId::new("")), Err(RadioError::Told { .. })));
+    assert!(matches!(desk.station_radio(None), Err(RadioError::Told { .. })));
     // a computer this phone does not have is gone, never out of reach; one it has that is not answering is
-    assert!(matches!(desk.station_radio(&StationId::new("laptop")), Err(RadioError::Told { reason }) if reason == UNPAIRED), "unknown");
+    assert!(matches!(desk.station_radio(Some(&StationId::new("laptop"))), Err(RadioError::Told { reason }) if reason == UNPAIRED), "unknown");
     let macbook = desk.shared.state.lock().unwrap().computers[1].id();
     desk.shared.state.lock().unwrap().computers[1].online = false;
-    assert!(matches!(desk.station_radio(&macbook), Err(RadioError::Offline)));
+    assert!(matches!(desk.station_radio(Some(&macbook)), Err(RadioError::Offline)));
 }
 
 #[test]
@@ -507,7 +507,7 @@ fn what_he_sends_is_one_line_with_one_id_from_on_its_way_to_read() {
     assert_eq!(view.feed.last().map(|m| (m.id.as_str(), m.sending)), Some((id.as_str(), false)));
     assert_eq!(view.latest, Some(DeskLatest { message: id.clone(), read_at: None, sending: false }));
     // read: still the one line, and only what is under it says so
-    desk.shared.state.lock().unwrap().changing().computers[0].messages.iter_mut().filter(|m| m.id == id).for_each(|m| m.seen = 77);
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.iter_mut().filter(|m| m.id == id).for_each(|m| m.seen = Some(77));
     assert_eq!(desk.view().latest, Some(DeskLatest { message: id, read_at: Some(77), sending: false }));
 }
 
@@ -519,7 +519,7 @@ fn waiting_is_what_is_open_and_not_just_answered() {
     assert!(!state.is_open("q1"));
     // labelled with its computer, by its id, because there are two
     let (mini, macbook) = (state.computers[0].id().to_string(), state.computers[1].id().to_string());
-    assert_eq!(state.merged().iter().map(|m| (m.id.clone(), m.station.clone())).collect::<Vec<_>>(), [("q1".into(), mini.clone()), ("d1".into(), mini), ("q2".into(), macbook)]);
+    assert_eq!(state.merged().iter().map(|m| (m.id.clone(), m.station.clone())).collect::<Vec<_>>(), [("q1".into(), Some(mini.clone())), ("d1".into(), Some(mini)), ("q2".into(), Some(macbook))]);
 }
 
 #[test]
@@ -1170,8 +1170,8 @@ fn a_message_names_its_computer_by_the_id_every_other_place_uses() {
     let desk = desk_of(state);
     let view = looked(&desk, None, None);
     let q2 = view.feed.iter().find(|m| m.id == "q2").unwrap();
-    assert_eq!(q2.station, ids[1]);
-    assert!(view.stations.iter().any(|c| c.id == q2.station));
+    assert_eq!(q2.station.as_ref(), Some(&ids[1]));
+    assert!(view.stations.iter().any(|c| Some(&c.id) == q2.station.as_ref()));
 }
 
 #[test]
@@ -1965,7 +1965,7 @@ fn the_line_under_his_latest_message_says_delivered_or_read_and_only_for_one_tha
     let desk = desk_of(state);
     assert_eq!(desk.view().latest, Some(DeskLatest { message: "m1".into(), read_at: None, sending: false }));
     // the agent took it in
-    desk.shared.state.lock().unwrap().changing().computers[0].messages.last_mut().unwrap().seen = 77;
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.last_mut().unwrap().seen = Some(77);
     assert_eq!(desk.view().latest, Some(DeskLatest { message: "m1".into(), read_at: Some(77), sending: false }));
     // waiting its turn, or held on his computer: no line
     desk.shared.state.lock().unwrap().changing().computers[0].messages.last_mut().unwrap().queued = true;

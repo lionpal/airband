@@ -69,8 +69,8 @@ pub struct DeskMember {
     pub effort: String,
     /// What tells it from the others of its team, for a place that already shows the team: "two", "removals".
     pub number: String,
-    /// The computer it is on, by its [`DeskComputer::id`], when he is paired with more than one; empty otherwise.
-    pub station: String,
+    /// The computer it is on, by its [`DeskComputer::id`], when he is paired with more than one; nothing otherwise.
+    pub station: Option<String>,
     /// The tower runs it itself, so his words reach it as his own. One that is not was started outside it
     /// and is only left messages from outside; the tower can take it over.
     pub held: bool,

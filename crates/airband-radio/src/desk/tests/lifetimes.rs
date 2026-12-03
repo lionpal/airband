@@ -205,7 +205,7 @@ fn a_computer_that_refuses_this_phone_is_not_asked_again_until_something_changes
     thread::sleep(Duration::from_millis(700));
     let once = refusing.asked_on::<at::Feed>();
     // what needs the computer says what it said, not that it is out of reach
-    let folders = desk.station_radio(&StationId::new(""));
+    let folders = desk.station_radio(None);
     desk.reconnect();
     let mut again = once;
     for _ in 0..300 {

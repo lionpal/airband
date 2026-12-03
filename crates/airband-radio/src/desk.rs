@@ -477,8 +477,8 @@ impl State {
                 s.messages.iter().map(move |m| {
                     ChatMessage {
                         answer_apart: apart(m),
-                        station: if several { s.id().to_string() } else { String::new() },
-                        computer_name: if several { self.computer_name(&s.id()) } else { String::new() },
+                        station: several.then(|| s.id().to_string()),
+                        computer_name: several.then(|| self.computer_name(&s.id())),
                         colour: self.colours.of(&m.room),
                         // who said it and who it went to, by what each is called now
                         from: m.agent.as_ref().and_then(called).unwrap_or_else(|| m.from.clone()),
@@ -820,19 +820,20 @@ impl Desk {
         state.computers.drain(..).for_each(|s| s.radio.stop());
         self.shared.moved.notify_all();
     }
-    /// The computer called this. With no name it is the one computer he has; with several he has to say
-    /// which, and none is picked for him. One that refuses this phone is refused with what it said; one that
-    /// is not answering is out of reach.
-    fn station_radio(&self, computer: &StationId) -> Result<Arc<Radio>, RadioError> {
+    /// The computer with this id. With none it is the one computer he has; with several he has to say which,
+    /// and none is picked for him. One that refuses this phone is refused with what it said; one that is not
+    /// answering is out of reach.
+    fn station_radio(&self, computer: Option<&StationId>) -> Result<Arc<Radio>, RadioError> {
         self.station_of(computer).map(|(radio, _)| radio)
     }
     /// The same, with what the computer is known by in the rooms of his screen.
-    fn station_of(&self, computer: &StationId) -> Result<(Arc<Radio>, StationId), RadioError> {
+    fn station_of(&self, computer: Option<&StationId>) -> Result<(Arc<Radio>, StationId), RadioError> {
         let state = self.shared.state.lock().unwrap();
-        let found = match (computer.is_empty(), state.computers.as_slice()) {
-            (true, [only]) => Some(only),
-            (true, [_, _, ..]) => return Err(crate::choices::told("Choose which computer first.")),
-            _ => state.computers.iter().find(|s| s.id() == *computer),
+        let found = match (computer, state.computers.as_slice()) {
+            (None, [only]) => Some(only),
+            (None, [_, _, ..]) => return Err(crate::choices::told("Choose which computer first.")),
+            (None, []) => None,
+            (Some(id), _) => state.computers.iter().find(|s| s.id() == *id),
         };
         // a computer this phone does not have is gone; one it has that is not answering is out of reach
         let found = found.ok_or_else(|| crate::choices::told(UNPAIRED))?;

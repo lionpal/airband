@@ -32,12 +32,12 @@ struct AgentMarks: View {
                 Image(systemName: "terminal").font(.system(size: 13, weight: .medium))
             }
             // the core names its computer only when he has several
-            if !agent.station.isEmpty {
-                Image(systemName: model.icon(of: agent.station)).font(.system(size: 14, weight: .medium))
+            if let station = agent.station {
+                Image(systemName: model.icon(of: station)).font(.system(size: 14, weight: .medium))
             }
         }
         .foregroundStyle(Palette.quiet)
-        .accessibilityElement().accessibilityLabel([agent.toolName, model.computerName(agent.station)].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityElement().accessibilityLabel([agent.toolName, agent.station.map(model.computerName) ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 /// How many things have been said somewhere he is not looking: a small count. Nothing when there are none.
