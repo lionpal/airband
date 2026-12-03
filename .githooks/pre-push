@@ -1,3 +1,13 @@
 #!/bin/sh
 # Before anything leaves this computer: the unit tests. `git push --no-verify` skips them.
+# A push that only changes the homepage (site/) has no code for them to test, so it goes straight out; CI on
+# GitHub still runs on it.
+zero=0000000000000000000000000000000000000000
+code=no
+while read -r _ local _ remote; do
+  [ "$local" = "$zero" ] && continue
+  if [ "$remote" = "$zero" ]; then code=yes; break; fi
+  if git diff --name-only "$remote" "$local" | grep -qv '^site/'; then code=yes; break; fi
+done
+[ "$code" = no ] && exit 0
 exec "$(git rev-parse --show-toplevel)/scripts/check.sh"
