@@ -80,6 +80,9 @@ async fn judge_one(app: &Arc<App>, model: &dyn Model, cfg: &Config, id: &str, it
     }
     // none after all: it stays as written, as he has it
     let Some(j) = summary.await else { return };
+    // He has it in the chat already: one the model calls not worth his attention stays where he saw it (the
+    // chat leaves such lines out, so it would go from under him), as a report in the summary's words.
+    let j = if j.kind == Kind::Fyi { Judged { kind: Kind::Report, ..j } } else { j };
     let mut inner = app.change();
     inner.fill(id, &j);
     push::replace(app, &inner, id);
@@ -262,6 +265,16 @@ mod tests {
         assert_eq!(sent(&app, &keys, 2).await.len(), 1, "nothing more sent");
         // the chat has the summary all the same
         assert_eq!(words(&app), "The importer is rebuilt and its tests pass.");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_summary_that_calls_it_routine_leaves_it_in_the_chat() {
+        let (app, _keys) = waking("deadline-slow-fyi");
+        let routine = r#"{"say":"Still building.","kind":"fyi","options":[],"recommended":null,"read":null,"background":true,"own_session":false,"as_written":false}"#;
+        let model = FakeModel::answers(Ok(routine)).taking(Duration::from_secs(60));
+        judge_one(&app, &model, &app.cfg(), "l1", &item(&app)).await;
+        assert_eq!(words(&app), "Still building.");
+        assert_eq!(app.read().log[0].kind, Some(Kind::Report), "shown as written first, it is never taken out of the chat");
     }
 
     #[tokio::test(start_paused = true)]
