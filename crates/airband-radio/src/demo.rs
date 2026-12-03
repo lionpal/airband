@@ -226,7 +226,7 @@ impl DemoTower {
                     (false, Some(_)) => AgentState::Working,
                     (false, None) => AgentState::Idle,
                 };
-                RosterEntry { id: a.id.to_string().into(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()) }
+                RosterEntry { id: a.id.to_string().into(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), gives_back: None }
             })
             .collect()
     }

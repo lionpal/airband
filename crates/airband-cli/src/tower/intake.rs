@@ -25,6 +25,7 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     // its turn is over, with or without words
     let ended = matches!(ev.event, Event::Said { .. } | Event::Stopped { .. }).then(|| ev.agent.id.clone());
     let id = ev.id.clone();
+    let ev_agent = ev.agent.id.clone();
     if let Err(why) = on_event(app, ev) {
         // refused, so not taken: the same report sent again is tried again, not passed over as done
         crate::lock::held(&app.events_taken).forget(&id);
@@ -41,9 +42,20 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         };
         judge_later(app, unread);
     }
+    // a held agent he took back: its held copy is ended once it is between turns, and what waited for that copy
+    // goes to his terminal once it can
+    let agent = ev_agent;
+    if app.read().held.iter().any(|k| k.back.is_some_and(|b| !b.busy && !b.ending)) {
+        let app2 = app.clone();
+        app.tasks.now("ending held copies of agents he took back", async move { held::end_copies(&app2).await });
+    }
+    if app.read().find(&agent).is_some_and(|s| !s.queue.is_empty() && s.agent.deliver.as_ref().is_some_and(|d| *d != Deliver::Held)) {
+        let (app2, agent) = (app.clone(), agent.clone());
+        app.tasks.now("words that waited for an agent he took back", async move { held::pass_on(&app2, &agent).await });
+    }
     if let Some(id) = &ended {
         // one the tower runs has stopped: what he said to it meanwhile goes to it now
-        if app.read().find(id).is_some_and(|s| !s.queue.is_empty()) {
+        if app.read().find(id).is_some_and(|s| !s.queue.is_empty() && s.agent.deliver == Some(Deliver::Held)) {
             let (app, id) = (app.clone(), id.clone());
             app.clone().tasks.now("words kept for a held agent", async move { held::flush(&app, &id).await });
         }
@@ -154,7 +166,7 @@ impl std::fmt::Display for Refused {
     }
 }
 
-pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
+pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
     // copies of pictures are made, what he typed at its keyboard is read, and its folder is made real on the
     // disk, before anything is locked
     let kept = pictures_of(&ev);
@@ -167,6 +179,14 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
     let id = ev.agent.id.clone();
     if let Some((told, with, upto)) = typed {
         inner.told(&id, told, with, upto);
+    }
+    // a held agent he carried on in a terminal of his own is his terminal's from now; what its held copy says
+    // until it has ended reaches nothing, and its ending ends nothing of the session
+    let back = held::sorted(&mut inner, &mut ev);
+    if back == held::Report::CopyGone {
+        log(format!("the copy airband held of {} has ended", short_id(&id)));
+        inner.tell();
+        return Ok(());
     }
     if ev.event == Event::Signoff {
         if let Some(s) = inner.find(&id) {
@@ -181,6 +201,10 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
     }
     // the log names an agent by its id, never by its callsign, which carries its team's name
     let logged = short_id(&id).to_string();
+    if back == held::Report::TookBack {
+        log(format!("{logged} was carried on in a terminal of his: his words go there from now"));
+        held::say_back(&mut inner, &id);
+    }
     match ev.event {
         Event::Working => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };

@@ -7,6 +7,11 @@ pub(super) async fn takeover(State(app): State<Arc<App>>, Sent(to): Sent<at::Tak
     done()
 }
 
+/// He asked for an agent airband runs back in a terminal of his own ([`held::give_back`]).
+pub(super) async fn giveback(State(app): State<Arc<App>>, Sent(to): Sent<at::GiveBack>) -> Answer<at::GiveBack> {
+    held::give_back(&app, &to.agent).await.map(Json).map_err(no)
+}
+
 /// The commands and skills an agent's tool takes, and whether each runs from here.
 pub(super) async fn agent_commands(State(app): State<Arc<App>>, Ask(q): Ask<at::Commands>) -> Answer<at::Commands> {
     commands::of(&app, &q.agent).await.map(Json).map_err(no)

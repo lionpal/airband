@@ -16,13 +16,27 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
         let reviving = app.reviving.one_at_a_time(&k.id);
         let _one = reviving.lock().await;
         // its holder outlived the last tower, or a delivery started it: it is running, and there is nothing to do
-        if status(&k.id).await.is_ok() {
+        let running = status(&k.id).await.is_ok();
+        // one he took back to his terminal is never carried on here: a copy still running is ended once it is
+        // between turns, and one gone is let go
+        if k.back.is_some() {
+            if running {
+                if let Some(back) = app.change().held.iter_mut().find(|h| h.id == k.id).and_then(|h| h.back.as_mut()) {
+                    back.ending = false;
+                }
+            } else {
+                app.change().held.retain(|h| h.id != k.id);
+            }
+            continue;
+        }
+        if running {
             continue;
         }
         if let Err(e) = revive(app, &k).await {
             log(format!("could not carry on held agent {}: {e}", short_id(&k.id)));
         }
     }
+    end_copies(app).await;
 }
 
 /// The held agents worth carrying on: the ones whose folder is still there. One whose folder has gone could
@@ -123,7 +137,7 @@ pub(in crate::tower) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), 
     if edges::procs::end_and_wait(&*app.procs, pid).await.is_err() {
         return Err("Its terminal session did not end. Close it there, then try again.".into());
     }
-    let mut kept = Kept { id: id.to_string(), cwd, launcher, model: None, effort, session: Some(id.to_string()), mode };
+    let mut kept = Kept { id: id.to_string(), cwd, launcher, model: None, effort, session: Some(id.to_string()), mode, back: None };
     // ending it signed it off; it reports in again from the new process, under the same id
     let started = spawn(app, &kept, false).await.map_err(|e| format!("Its terminal session ended, but airband could not carry it on: {e}"))?;
     kept.session = started.session.or(kept.session);

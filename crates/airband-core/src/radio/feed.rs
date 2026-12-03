@@ -354,6 +354,10 @@ pub struct RosterEntry {
     /// then it is not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops: Option<bool>,
+    /// Whether he can give it back to a terminal of his own (`POST giveback`): airband runs it, and its tool's
+    /// row says how it is carried on there with the settings it has. Not said by a tower from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gives_back: Option<bool>,
     /// How many times its tool has listed its commands and skills anew for its session: a radio that holds its
     /// list asks for it again when this changes (`GET commands`). Zero for a tool that lists them only when asked.
     #[serde(default, skip_serializing_if = "is_zero")]

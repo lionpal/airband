@@ -15,6 +15,7 @@
 use super::*;
 use edges::holder::{say, socket, status};
 
+mod back;
 mod carry;
 mod starting;
 #[cfg(test)]
@@ -22,10 +23,11 @@ use carry::*;
 use starting::*;
 pub(super) use carry::{can_take_over, carried_on, carry_on, take_over};
 pub(super) use starting::start;
+pub(super) use back::{Report, end_copies, give_back, gives_back, pass_on, say_back, sorted};
 pub(super) use crate::hold::NotStarted;
 
 /// One held agent, as remembered across restarts.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Kept {
     /// Its session's id, which is also its agent id.
     pub(super) id: String,
@@ -47,12 +49,16 @@ pub(crate) struct Kept {
     /// whatever its tool starts in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::tower) mode: Option<String>,
+    /// He has taken its session back to a terminal of his own: its held copy is only waited for to end, and
+    /// takes none of his words (`back`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::tower) back: Option<back::Back>,
 }
 
 /// Is this session, as its own tool calls it, an agent the tower holds? Asked by a watcher that sees every
 /// session of its tool, so that one the tower runs is reported by its driver and by nothing else.
 pub(super) fn holds(inner: &Inner, session: &str) -> bool {
-    inner.held.iter().any(|k| k.session.as_deref() == Some(session))
+    inner.held.iter().any(|k| k.session.as_deref() == Some(session) && k.back.is_none())
 }
 
 /// What a new agent of this launcher can be started on. A program started with arguments takes what its row
@@ -156,13 +162,15 @@ pub(super) async fn flush(app: &Arc<App>, id: &str) {
 pub(in crate::tower) struct Holding {
     pub(in crate::tower) carried: Vec<String>,
     pub(in crate::tower) stoppable: Vec<String>,
+    /// Every launcher here, by name: how each carries a session on in a terminal of his own.
+    pub(in crate::tower) launchers: BTreeMap<String, config::Launcher>,
 }
 
 impl Holding {
     pub(in crate::tower) fn of(cfg: &config::Config) -> Holding {
         // a program that reads lines can be stopped only if its launcher says what line stops it
         let stoppable = cfg.launchers.iter().filter(|(_, l)| !matches!(l.held.as_ref(), None | Some(config::Held::Lines { stop: None, .. }))).map(|(name, _)| name.clone()).collect();
-        Holding { carried: carried_on(cfg), stoppable }
+        Holding { carried: carried_on(cfg), stoppable, launchers: cfg.launchers.clone() }
     }
 }
 
@@ -229,9 +237,10 @@ pub(super) fn unsend(app: &App, line: &str) -> Result<(), String> {
 }
 
 impl Inner {
-    /// What is kept about an agent the tower runs, by its id.
+    /// What is kept about an agent the tower runs, by its id. Not one he has taken back to his terminal, whose
+    /// held copy is only waited for to end.
     pub(super) fn kept_held(&self, id: &str) -> Option<Kept> {
-        self.held.iter().find(|k| k.id == id).cloned()
+        self.held.iter().find(|k| k.id == id && k.back.is_none()).cloned()
     }
 }
 
@@ -287,7 +296,7 @@ mod tests {
     #[test]
     fn what_is_kept_of_a_held_agent_off_the_radio_is_let_go() {
         let mut inner = Inner::default();
-        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None };
+        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None };
         inner.held = vec![kept("on"), kept("off")];
         let on = airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("on", "test") };
         inner.check_in(&on).expect("taken in");
@@ -361,7 +370,7 @@ mod tests {
                 let deliver = launcher.map(|_| Deliver::Held);
                 inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver, ..crate::adapters::agent_with(id, "test") }).unwrap();
                 if let Some(launcher) = launcher {
-                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None, mode: None });
+                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None, mode: None, back: None });
                 }
             }
         }
@@ -379,7 +388,7 @@ mod tests {
     use edges::folders::FakeFolders;
 
     fn kept(id: &str, cwd: &str) -> Kept {
-        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None }
+        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None }
     }
 
     #[test]

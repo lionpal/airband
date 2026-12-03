@@ -155,7 +155,7 @@ pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, m
     if !a_team_can_hold(&app.read(), cwd) {
         return Err(NotStarted::Told("That folder has no name a team could have.".into()));
     }
-    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode: None };
+    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode: None, back: None };
     let started = spawn(app, &kept, true).await?;
     kept.session = started.session;
     let taken = {

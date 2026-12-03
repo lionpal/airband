@@ -12,6 +12,8 @@ pub(super) enum Say<'a> {
     NotRunning,
     /// airband no longer runs the agent it was running itself.
     NoLongerHeld,
+    /// He carried on in a terminal of his own a session airband ran: his words go there from now.
+    BackInTerminal,
     /// He is asked who his words are for, among these.
     WhoFor(&'a [String]),
     /// There is no line he last heard to say again, or more of.
@@ -77,6 +79,7 @@ impl Say<'_> {
             Say::NobodyRunning => "No agents are running.".into(),
             Say::NotRunning => "That agent is no longer running.".into(),
             Say::NoLongerHeld => "airband is no longer running this agent.".into(),
+            Say::BackInTerminal => "Back in your terminal.".into(),
             Say::WhoFor(names) => airband_core::radio::rules::who_for(names),
             Say::NothingToRepeat => "Nothing to repeat yet.".into(),
             Say::Unread(waiting) => match waiting {
