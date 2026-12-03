@@ -359,7 +359,7 @@ impl Link {
 
     /// The trail, oldest first, a line for each step.
     pub(crate) fn trail(&self) -> Vec<String> {
-        self.trail.lines.lock().unwrap().iter().map(Line::told).collect()
+        self.trail.lines.lock().unwrap().lines.iter().map(Line::told).collect()
     }
     /// How the last try each way went: for showing him whether this computer can be reached, and how.
     pub(crate) fn last_by(&self, way: Way) -> Option<Step> {

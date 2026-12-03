@@ -50,6 +50,27 @@ fn a_file_of_his_that_could_not_be_read_is_told_once_as_the_app_opens() {
 }
 
 #[test]
+fn a_file_of_his_a_newer_build_kept_is_told_and_left_exactly_as_it_is() {
+    let dir = temp_dir("newer");
+    let files = ["read.json", "colours.json", "choices.json", "intents.json", "demo.json"];
+    let newer = |file: &str| format!(r#"{{"schema":"airband.kept.{}/9","shape":"new"}}"#, file.trim_end_matches(".json"));
+    for file in files {
+        std::fs::write(dir.join(file), newer(file)).unwrap();
+    }
+    let host = Arc::new(Noted(Mutex::new(Vec::new())));
+    let desk = Desk::open(dir.display().to_string(), host.clone());
+    // a change to each is refused, never written over what the newer build kept
+    desk.open_demo();
+    let notes = host.0.lock().unwrap().clone();
+    let left: Vec<String> = files.iter().map(|f| std::fs::read_to_string(dir.join(f)).unwrap()).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(notes.iter().filter(|n| n.contains("newer Airband")).count(), files.len(), "{notes:?}");
+    for (file, left) in files.iter().zip(left) {
+        assert_eq!(left, newer(file), "{file}");
+    }
+}
+
+#[test]
 fn files_that_read_tell_him_nothing() {
     let dir = temp_dir("fine");
     let host = Arc::new(Noted(Mutex::new(Vec::new())));

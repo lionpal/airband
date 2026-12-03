@@ -4,11 +4,15 @@
 use super::*;
 use crate::demo::DemoTower;
 
-/// What `demo.json` holds.
+/// What `demo.json` holds (`airband.kept.demo/1`; version 0, from before versions, has the same shape).
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Trying {
     on: bool,
 }
+impl airband_core::schema::Versioned for Trying {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.demo", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for Trying {}
 
 impl crate::kept::Rejoin for Trying {
     fn rejoin(&mut self, since: Trying) {

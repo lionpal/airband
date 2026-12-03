@@ -1,6 +1,10 @@
-//! What the radio keeps on the device across restarts: his unsent messages, the recent chat, and its place in
-//! the feed, in one small JSON file in a folder the host app provides; and beside it the pictures it has fetched.
+//! What the radio keeps on the device across restarts: his unsent messages (`outbox.json`), and the recent chat
+//! and its place in the feed (`radio.json`), in a folder the host app provides ([`on_disk`]); and beside them the
+//! pictures it has fetched.
 use super::*;
+
+mod on_disk;
+use on_disk::{Chat, Outbox};
 
 /// A typed message that has not got through after this long is dropped and he is told. An instruction that
 /// arrives hours late, after things have moved on, is worse than one that never arrives.
@@ -11,31 +15,25 @@ pub(crate) const HISTORY_KEEP: usize = 300;
 /// A fetched picture is kept on the device this long.
 const PICTURES_KEEP: Duration = Duration::from_secs(14 * 24 * 3600);
 
-/// What survives the app being closed: unsent messages and the recent chat.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+/// What survives the app being closed: unsent messages and the recent chat. Kept in two files ([`on_disk`]).
+#[derive(Default)]
 pub(crate) struct Saved {
     pub(crate) outbox: Vec<Outgoing>,
     pub(crate) history: Vec<airband_core::radio::Message>,
     pub(crate) after: u64,
     /// The tower's change count as of the last feed: what to ask for changes since.
-    #[serde(default)]
     pub(crate) rev: u64,
     /// This radio's name for itself, made once.
-    #[serde(default)]
     pub(crate) radio: String,
     /// What the computer last said it is called: known at launch, before it is reached again.
-    #[serde(default)]
     pub(crate) computer: String,
     /// The identifier of the computer's model as it last said it: known at launch, before it is reached again.
-    #[serde(default)]
     pub(crate) model: String,
     /// The relay has passed on a request of this phone's for this computer at least once: it knew this phone
     /// then, so its not knowing it later means the pairing was taken away ([`crate::link::LinkError::Forgotten`]).
-    #[serde(default)]
     pub(crate) relay_knew: bool,
     /// Where the computer last said it can be reached without the relay: tried from the first request after a
     /// launch, alongside the relay, so a phone on its network is answered straight from the start.
-    #[serde(default)]
     pub(crate) direct: Vec<String>,
 }
 
@@ -82,21 +80,46 @@ pub(crate) struct Store {
     pub(crate) saved: Mutex<Saved>,
     /// Who is told when what he said could not be kept, once until it can be again.
     host: Option<Arc<dyn RadioHost>>,
-    keeper: airband_io::kept::Keeper,
+    /// `radio.json`: the chat.
+    chat: airband_io::kept::Keeper,
+    /// `outbox.json`: his unsent words.
+    outbox: airband_io::kept::Keeper,
 }
 
 impl Store {
     pub(crate) fn open(data_dir: &str, host: Option<Arc<dyn RadioHost>>) -> Store {
-        let (saved, keeper, damaged) = crate::kept::open(crate::kept::file(data_dir, "radio.json"), "This computer's unsent messages and chat");
-        if let (Some(told), Some(host)) = (damaged, &host) {
-            host.told(told);
+        let tell = |told: Option<String>| {
+            if let (Some(told), Some(host)) = (told, &host) {
+                host.told(told);
+            }
+        };
+        let (outbox, outbox_keeper, damaged) = crate::kept::open::<Outbox>(crate::kept::file(data_dir, "outbox.json"), "What you sent that has not gone yet");
+        tell(damaged);
+        let mut saved = Saved { outbox: outbox.into_outgoing(), ..Saved::default() };
+        // what a build from before kept of his words beside the chat comes over first, so the chat alone is at
+        // stake when a line of it cannot be read
+        let (before, done, damaged) = on_disk::before(data_dir);
+        tell(damaged);
+        if !before.is_empty() {
+            for o in before {
+                if !saved.outbox.iter().any(|kept| kept.id == o.id) {
+                    saved.outbox.push(o);
+                }
+            }
+            if outbox_keeper.save(&Outbox::of(&saved.outbox)) == airband_io::kept::Saved::Kept {
+                done.iter().for_each(|f| on_disk::let_go(f));
+            }
         }
-        Store { saved: Mutex::new(saved), host, keeper }
+        let (chat, chat_keeper, damaged) = crate::kept::open::<Chat>(crate::kept::file(data_dir, "radio.json"), "This computer's chat");
+        tell(damaged);
+        let outbox = std::mem::take(&mut saved.outbox);
+        saved = Saved { outbox, ..chat.into_saved() };
+        Store { saved: Mutex::new(saved), host, chat: chat_keeper, outbox: outbox_keeper }
     }
     /// Where fetched pictures are kept: beside the saved chat, or in the system's temporary folder when the
     /// host keeps nothing.
     pub(crate) fn pictures(&self) -> std::path::PathBuf {
-        self.keeper.path().and_then(|f| f.parent().map(|d| d.join("pictures"))).unwrap_or_else(|| std::env::temp_dir().join("airband-pictures"))
+        self.chat.path().and_then(|f| f.parent().map(|d| d.join("pictures"))).unwrap_or_else(|| std::env::temp_dir().join("airband-pictures"))
     }
     /// Drop pictures fetched long ago; one that is wanted again is fetched again.
     pub(crate) fn prune_pictures(&self) {
@@ -105,9 +128,23 @@ impl Store {
     pub(crate) fn change<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> T {
         let (out, told) = {
             let mut saved = self.saved.lock().unwrap();
-            crate::kept::again(&self.keeper, &mut *saved);
+            // a file that could not be read as the app opened is read again first: what it holds is joined to
+            // what is held
+            crate::kept::again_as::<Chat, Saved>(&self.chat, &mut saved, |found| found.unwrap_or_default().into_saved());
+            crate::kept::again_as::<Outbox, Saved>(&self.outbox, &mut saved, |found| Saved { outbox: found.unwrap_or_default().into_outgoing(), ..Saved::default() });
+            let before = Outbox::of(&saved.outbox);
             let out = f(&mut saved);
-            (out, crate::kept::told(self.keeper.save(&*saved), "What you send and the chat are lost if the app closes."))
+            let outbox = Outbox::of(&saved.outbox);
+            let outbox_saved = (outbox != before).then(|| self.outbox.save(&outbox));
+            let chat_saved = self.chat.save(&Chat::of(&saved));
+            // one word for him for each change, the first time in a row either could not be kept
+            let told = match (outbox_saved.as_ref().and_then(airband_io::kept::Saved::news), chat_saved.news()) {
+                (Some(why), Some(_)) => Some(format!("{} What you send and the chat are lost if the app closes.", crate::kept::not_kept(why))),
+                (Some(why), None) => Some(format!("{} What you send is lost if the app closes.", crate::kept::not_kept(why))),
+                (None, Some(why)) => Some(format!("{} The chat is lost if the app closes.", crate::kept::not_kept(why))),
+                (None, None) => None,
+            };
+            (out, told)
         };
         // told once the file is let go: whoever is told may well look at it again
         if let (Some(told), Some(host)) = (told, &self.host) {
@@ -137,5 +174,117 @@ mod tests {
         let mut found = Saved { after: 9, rev: 9, ..Saved::default() };
         found.rejoin(Saved::default());
         assert_eq!((found.after, found.rev), (9, 9));
+    }
+
+    /// A host that keeps what it is told.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<String>>);
+    impl RadioHost for Told {
+        fn told(&self, text: String) {
+            self.0.lock().unwrap().push(text);
+        }
+        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
+        fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
+        fn speak(&self, _: String) {}
+        fn listen(&self) -> Option<String> {
+            None
+        }
+        fn status(&self, _: RadioStatus) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn record_start(&self, _: u32) -> bool {
+            false
+        }
+        fn record_read(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn record_stop(&self) {}
+        fn hearing(&self, _: String) {}
+        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    fn folder() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("airband-store-{}", airband_core::encode::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    /// A line of chat as a newer computer says it, with a kind this build does not know.
+    const UNREADABLE_LINE: &str = r#"{"seq":2,"id":"m2","at":2,"from":"a","group":"g","text":"new","kind":"something-new"}"#;
+    const READABLE_LINE: &str = r#"{"seq":1,"id":"m1","at":1,"from":"a","group":"g","text":"old"}"#;
+    fn waiting(store: &Store) -> Vec<(String, String)> {
+        store.saved.lock().unwrap().outbox.iter().map(|o| (o.id.clone(), o.text.clone())).collect()
+    }
+    fn names(dir: &std::path::Path) -> Vec<String> {
+        let mut all: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn his_unsent_words_survive_a_line_of_chat_this_build_cannot_read() {
+        // as a build from before versions kept them: in radio.json, beside the chat
+        let dir = folder();
+        let said = serde_json::to_string(&Outgoing::of("pick up milk".into())).unwrap();
+        std::fs::write(dir.join("radio.json"), format!(r#"{{"outbox":[{said}],"history":[{READABLE_LINE},{UNREADABLE_LINE}],"after":2,"radio":"r1"}}"#)).unwrap();
+        let store = Store::open(dir.to_str().unwrap(), None);
+        assert_eq!(waiting(&store).iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["pick up milk"]);
+        // the chat went aside alone; his words are in their own file
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("outbox.json")).unwrap()).unwrap();
+        assert_eq!((kept["schema"].as_str(), kept["outbox"][0]["text"].as_str()), (Some("airband.kept.outbox/1"), Some("pick up milk")));
+        // and so in the files this build keeps: the chat in radio.json, his words in outbox.json
+        store.change(|s| s.history.clear());
+        std::fs::write(dir.join("radio.json"), format!(r#"{{"schema":"airband.kept.radio/1","history":[{UNREADABLE_LINE}],"after":2}}"#)).unwrap();
+        let again = Store::open(dir.to_str().unwrap(), None);
+        assert_eq!(waiting(&again).iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["pick up milk"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn words_of_his_in_a_copy_of_the_chat_set_aside_before_are_taken_back_and_the_copy_let_go() {
+        let dir = folder();
+        let said = serde_json::to_string(&Outgoing::of("call the plumber".into())).unwrap();
+        std::fs::write(dir.join("radio.json.unreadable-0a1b"), format!(r#"{{"outbox":[{said}],"history":[{UNREADABLE_LINE}],"after":2}}"#)).unwrap();
+        // one with nothing of his that reads is left as it was
+        std::fs::write(dir.join("radio.json.unreadable-2c3d"), b"{ half").unwrap();
+        let store = Store::open(dir.to_str().unwrap(), None);
+        assert_eq!(waiting(&store).iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["call the plumber"]);
+        let left = names(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, ["outbox.json", "radio.json.unreadable-2c3d"]);
+    }
+
+    #[test]
+    fn an_outbox_a_newer_build_kept_is_left_exactly_as_it_is() {
+        let dir = folder();
+        let newer = br#"{"schema":"airband.kept.outbox/2","outbox":{"a":"new shape"}}"#;
+        std::fs::write(dir.join("outbox.json"), newer).unwrap();
+        let host = Arc::new(Told::default());
+        let store = Store::open(dir.to_str().unwrap(), Some(host.clone()));
+        store.change(|s| s.outbox.push(Outgoing::of("new words".into())));
+        let left = std::fs::read(dir.join("outbox.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, newer);
+        let told = host.0.lock().unwrap().clone();
+        assert!(told.iter().any(|t| t.contains("newer Airband")), "{told:?}");
+    }
+
+    #[test]
+    fn the_outbox_is_kept_in_the_shape_outgoing_has_always_had() {
+        use airband_core::radio::{Act, Launch, Missed, NotReachable, Other, Undelivered};
+        let mut o = Outgoing::new("id1".into(), "words".into(), Some("re".into()), Some("team".into()), Some("label".into()), vec!["file".into()], vec![Other { id: "a".into(), callsign: "Ace".into(), group: "g".into(), team: airband_core::ids::TeamId::new("t"), badge: "AC".into(), said: "hi".into(), ago: 3 }]);
+        o.act = Some(Act::Launch(Launch { team: airband_core::ids::TeamId::new("t"), tool: Some("tool".into()), model: None, effort: Some("high".into()), task: "do it".into() }));
+        o.undelivered = Some(NotDelivered::Agents { why: Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::TurnedAway }] } });
+        o.to = vec!["a".into()];
+        o.taken_at = Some(9);
+        let kept = Outbox::of(std::slice::from_ref(&o));
+        assert_eq!(serde_json::to_value(&kept.outbox[0]).unwrap(), serde_json::to_value(&o).unwrap());
+        let back = kept.into_outgoing().remove(0);
+        assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&o).unwrap());
+        for act in [Act::Verdict { allow: true }, Act::Control { control: airband_core::routing::Control::Poke }, Act::Option { index: 2 }, Act::YourCall] {
+            o.act = Some(act);
+            assert_eq!(serde_json::to_value(&Outbox::of(std::slice::from_ref(&o)).outbox[0]).unwrap(), serde_json::to_value(&o).unwrap());
+        }
     }
 }

@@ -73,7 +73,7 @@ pub trait Keepable: Versioned + Serialize + DeserializeOwned {
 }
 
 /// `value` as its file holds it: its fields, with `schema` first.
-pub fn encode<T: Keepable + ?Sized>(value: &T) -> Result<Vec<u8>, String> {
+pub fn encode<T: Keepable>(value: &T) -> Result<Vec<u8>, String> {
     let fields = match serde_json::to_value(value).map_err(|e| e.to_string())? {
         Value::Object(fields) => fields,
         _ => return Err(format!("{} is not kept as an object", T::SPEAKS.name)),
@@ -106,6 +106,7 @@ pub fn decode<T: Keepable>(bytes: &[u8]) -> Decoded<T> {
     };
     let (version, body) = match kept {
         Value::Object(mut fields) => match fields.remove("schema") {
+            None if !T::SPEAKS.reads(0) => return Decoded::Not(format!("it says no version, and {} began with versions", T::SPEAKS.name)),
             None => (0, Value::Object(fields)),
             Some(Value::String(said)) => match T::SPEAKS.read(&said) {
                 Said::Speaks(version) => (version, Value::Object(fields)),
@@ -116,6 +117,7 @@ pub fn decode<T: Keepable>(bytes: &[u8]) -> Decoded<T> {
             Some(_) => return Decoded::Not("its schema is not a name".into()),
         },
         // a file from before versions that was not an object (a list): the type's version 0 reads it
+        _ if !T::SPEAKS.reads(0) => return Decoded::Not(format!("it says no version, and {} began with versions", T::SPEAKS.name)),
         bare => (0, bare),
     };
     let read = if version == T::SPEAKS.newest { serde_json::from_value(body) } else { T::older(version, body) };
@@ -186,7 +188,7 @@ impl Keeper {
         Keeper::default()
     }
     /// Save `value`, whole or not at all.
-    pub fn save<T: Keepable + ?Sized>(&self, value: &T) -> Saved {
+    pub fn save<T: Keepable>(&self, value: &T) -> Saved {
         let Some(path) = &self.path else { return Saved::Nowhere };
         // a file that could not be read and has since gone holds nothing to lose
         let mut read_only = self.read_only.lock().unwrap_or_else(|e| e.into_inner());
@@ -276,7 +278,7 @@ pub fn read<T: Keepable>(path: &Path) -> Result<Option<T>, String> {
 }
 
 /// Keep a value as JSON at `path`, whole or not at all, for a writer that read it with [`read`].
-pub fn save<T: Keepable + ?Sized>(path: &Path, value: &T) -> std::io::Result<()> {
+pub fn save<T: Keepable>(path: &Path, value: &T) -> std::io::Result<()> {
     write_atomic(path, encode(value).map_err(std::io::Error::other)?)
 }
 
