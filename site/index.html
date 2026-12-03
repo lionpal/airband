@@ -131,7 +131,10 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .ask .dot { background: var(--ask); animation: none; }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55); } 55% { box-shadow: 0 0 0 5px rgba(61, 220, 151, 0); } }
 /* one stream, as in a chat: reports, questions and what he said, in the order they happened */
-.feed { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding-bottom: 172px; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
+/* The newest line sits on a fixed line above the talk buttons and the older ones go up and out of sight. The list
+   is pinned by its foot rather than pushed down by the box, so every browser cuts it at the top. */
+.feed { flex: 1; min-height: 0; position: relative; overflow: hidden; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
+.feed .list { position: absolute; left: 0; right: 0; bottom: 172px; display: flex; flex-direction: column; }
 .it { flex: none; max-height: 340px; margin-top: 10px; overflow: hidden; transition: max-height 0.5s ease, margin 0.5s ease, opacity 0.35s, transform 0.35s; }
 .it.in { max-height: 0; margin-top: 0; opacity: 0; transform: translateY(10px); }
 .r { padding: 0 6px; }
@@ -314,7 +317,6 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .carsaid p { margin: 0; }
 .carsaid p b { color: var(--ink); font-weight: 600; }
 .carsaid.me svg { color: var(--signal); }
-.cpfeed { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26%); mask-image: linear-gradient(to bottom, transparent 0, #000 26%); }
 .cl { flex: none; display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.45s ease, opacity 0.45s ease; }
 .cl.in { grid-template-rows: 1fr; opacity: 1; }
 .cl > div { min-height: 0; overflow: hidden; }
@@ -474,7 +476,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
         </div>
       </div>
       <div class="chips" id="chips"></div>
-      <div class="feed" id="feed"></div>
+      <div class="feed"><div class="list" id="feed"></div></div>
       <div class="working none" id="foot" aria-hidden="true"></div>
       <div class="heard" id="heard"></div>
       <div class="bar">
