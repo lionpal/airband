@@ -178,8 +178,8 @@ impl Inner {
     }
     /// What came of something he said: told to the radio that said it, in its feed.
     pub(super) fn settle(&mut self, radio: &str, id: &str, outcome: airband_core::radio::Outcome) {
-        self.rev += 1;
-        self.settled.push_back((self.rev, radio.to_string(), airband_core::radio::Settled { id: id.to_string(), outcome }));
+        let rev = self.next_rev();
+        self.settled.push_back(SettledFor { rev, radio: radio.to_string(), settled: airband_core::radio::Settled { id: id.into(), outcome } });
         while self.settled.len() > SETTLED_KEEP {
             self.settled.pop_front();
         }
@@ -187,7 +187,7 @@ impl Inner {
     /// The outcomes a radio has not been told: those since the change count it asks from, or all that are
     /// kept for one starting from nothing.
     pub(super) fn settled_for(&self, radio: &str, since: Option<u64>) -> Vec<airband_core::radio::Settled> {
-        self.settled.iter().filter(|(rev, to, _)| to == radio && *rev > since.unwrap_or(0)).map(|(_, _, s)| s.clone()).collect()
+        self.settled.iter().filter(|s| s.radio == radio && s.rev > since.unwrap_or(0)).map(|s| s.settled.clone()).collect()
     }
     /// A radio says where it stands, as it does with every request. One that has just come on a call is free
     /// to be handed something, and what it had when it was last on one is still to be heard.
@@ -283,8 +283,8 @@ pub(super) fn not_heard(app: &App, radio: &str, u: airband_core::radio::Unheard)
 pub(super) fn read_out(app: &App, radio: &str, id: &str) {
     let mut inner = app.change();
     // remember when he was last told, so an unanswered question comes round again later and not at once
-    let times = inner.offered.get(id).map(|(n, _)| *n).unwrap_or(0);
-    inner.offered.insert(id.to_string(), (times + 1, Instant::now()));
+    let times = inner.offered.get(id).map(|o| o.times).unwrap_or(0);
+    inner.offered.insert(id.to_string(), Offering { times: times + 1, last: Instant::now() });
     let call = inner.call(radio);
     if call.handed.as_ref().is_some_and(|t| t.id == id) {
         call.handed = None;
@@ -299,6 +299,21 @@ pub(super) fn read_out(app: &App, radio: &str, id: &str) {
             s.last_heard = Some(id.to_string());
             inner.call(radio).focus = Some(agent_id);
         }
+    }
+}
+
+/// A radio has these lines on screen in front of him. Each of an agent's that is still to be read out, and that
+/// counts as read once he has it in front of him ([`airband_core::radio::rules::seen_is_read`]: not a question,
+/// which still waits on his answer), is not read out now, and its notification is taken down on his other
+/// phones. On a call what he sees is still read out to him: from a radio on one this does nothing.
+pub(super) fn on_screen(app: &App, radio: &str, ids: &[String]) {
+    let mut inner = app.change();
+    if inner.calls.get(radio).is_some_and(|c| c.presence.on_call()) {
+        return;
+    }
+    let read: Vec<String> = inner.log.iter().filter(|e| ids.contains(&e.id) && e.aloud.unheard() && airband_core::radio::rules::seen_is_read(e.kind)).map(|e| e.id.clone()).collect();
+    for id in read {
+        inner.set_aloud(&id, Aloud::Seen { radio: radio.to_string(), at: now_ms() });
     }
 }
 
@@ -371,5 +386,31 @@ mod tests {
         read_out(&app, "phone", "l2");
         assert!(matches!(&app.read().log[1].aloud, Aloud::Heard { radio, .. } if radio == "phone"));
         assert_eq!(ready_for_more(&app, "phone"), 1, "one still waits to be read out");
+    }
+
+    /// What is on screen in front of him is read, but a question, which still waits on his answer: it is not
+    /// read out later, and only his other phones are sent what takes its notification down. On a call it is
+    /// still read out.
+    #[test]
+    fn a_line_he_has_on_screen_is_not_read_out_unless_it_waits_on_him_or_he_is_on_a_call() {
+        let app = super::super::http::tests::app("on-screen");
+        {
+            let mut inner = app.change();
+            inner.log.push(Entry { id: "r1".into(), kind: Some(Kind::Report), ..Entry::default() });
+            inner.log.push(Entry { id: "q1".into(), kind: Some(Kind::NeedsYou), ..Entry::default() });
+            inner.log.push(Entry { id: "r2".into(), kind: Some(Kind::Report), ..Entry::default() });
+            for id in ["r1", "q1", "r2"] {
+                inner.set_aloud(id, Aloud::Waiting);
+            }
+            inner.radio_says("car", airband_core::radio::Presence { on_call: true, showing_chat: true });
+            inner.ended.clear();
+        }
+        on_screen(&app, "car", &["r2".into()]);
+        assert!(matches!(app.read().log[2].aloud, Aloud::Waiting), "on a call it is still read out");
+        on_screen(&app, "phone", &["r1".into(), "q1".into(), "gone".into()]);
+        let inner = app.read();
+        assert!(matches!(&inner.log[0].aloud, Aloud::Seen { radio, .. } if radio == "phone"));
+        assert!(matches!(inner.log[1].aloud, Aloud::Waiting), "a question still waits on him");
+        assert_eq!(inner.ended.iter().map(|e| (e.id.as_str(), e.why, e.by.as_deref())).collect::<Vec<_>>(), [("r1", airband_core::radio::Withdrawn::Read, Some("phone"))]);
     }
 }

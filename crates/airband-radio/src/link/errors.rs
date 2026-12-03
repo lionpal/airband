@@ -24,6 +24,9 @@ pub(crate) enum LinkError {
     Unreadable(Way),
     /// His computer answered, and the answer was no, as it said it ([`Refusal`]).
     Refused(Refusal),
+    /// His computer and this phone read no version of the radio protocol in common: which of the two is to be
+    /// updated, when that is known ([`Older::Asker`](airband_core::schema::Older::Asker) is this phone).
+    NoCommonVersion(Option<airband_core::schema::Older>),
     /// His computer answered with a status that carried neither its answer nor a refusal: trouble of its own
     /// (5xx), which may pass, or a no it gave no reason for.
     Trouble(u16),
@@ -36,8 +39,15 @@ pub(crate) enum LinkError {
     Forgotten,
 }
 
-/// What he is told when his computer speaks another version of the radio protocol. No capital, no full stop.
+/// What he is told when his computer speaks another version of the radio protocol, and which is older is not
+/// known. No capital, no full stop.
 pub(crate) const OTHER_VERSION: &str = "this computer runs another version of airband: update it and this app";
+/// The same, when this app is the older.
+pub(crate) const UPDATE_APP: &str = "this computer runs a newer airband than this app: update the app";
+/// The same, when his computer is the older.
+pub(crate) const UPDATE_COMPUTER: &str = "this computer runs an older airband than this app: update airband on it";
+
+use airband_core::schema::Older;
 
 /// What to do after a failure.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,7 +74,7 @@ impl LinkError {
             LinkError::Relay(_) | LinkError::HoldRefused(_) | LinkError::Unreadable(_) => Retry::Later,
             // the computer is in trouble of its own, which may pass; anything else it refuses, it refuses for good
             LinkError::Trouble(500..=599) | LinkError::Refused(Refusal::NotNow { .. }) => Retry::Later,
-            LinkError::Refused(_) | LinkError::Trouble(_) | LinkError::Rejected(_) | LinkError::Ended | LinkError::Forgotten => Retry::Never,
+            LinkError::Refused(_) | LinkError::NoCommonVersion(_) | LinkError::Trouble(_) | LinkError::Rejected(_) | LinkError::Ended | LinkError::Forgotten => Retry::Never,
         }
     }
     /// What the relay's answer says to a radio on one of its two routes, read in this one place: Ok when it
@@ -127,7 +137,9 @@ impl LinkError {
             LinkError::Unreadable(Way::Near | Way::Paired) => "your computer sent an answer that could not be read".into(),
             LinkError::Unreadable(_) => "an answer came through the relay that could not be read".into(),
             LinkError::Refused(Refusal::Told { reason } | Refusal::BadAsk { reason }) => format!("your computer refused it: {reason}"),
-            LinkError::Refused(Refusal::OtherVersion { .. }) => OTHER_VERSION.into(),
+            LinkError::Refused(Refusal::OtherVersion { .. }) | LinkError::NoCommonVersion(None) => OTHER_VERSION.into(),
+            LinkError::NoCommonVersion(Some(Older::Asker)) => UPDATE_APP.into(),
+            LinkError::NoCommonVersion(Some(Older::Answerer)) => UPDATE_COMPUTER.into(),
             LinkError::Refused(Refusal::NotNow { reason }) => format!("your computer could not do it just now: {reason}"),
             LinkError::Refused(Refusal::TooBig) => "it is more than your computer takes in one message".into(),
             LinkError::Refused(Refusal::Gone) => "your computer no longer has what it names".into(),

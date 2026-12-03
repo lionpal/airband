@@ -20,7 +20,7 @@
 //! The sound leaves the phone only for the listening service he chose. It is never written to a log, and is kept
 //! in a folder of the app's own ([`takes_folder`]) that the host protects and leaves out of backups.
 use super::*;
-use airband_core::audio::{Endpointer, Heard, samples};
+use airband_core::audio::{Endpointer, Speech, samples};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -149,11 +149,15 @@ pub(crate) struct Take {
     pub(crate) bytes: u64,
 }
 
-/// What `takes.json` holds.
+/// What `takes.json` holds (`airband.kept.takes/1`; version 0, from before versions, has the same shape).
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct List {
     takes: Vec<Take>,
 }
+impl airband_core::schema::Versioned for List {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.takes", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for List {}
 
 impl crate::kept::Rejoin for List {
     /// What changed while the file could not be read is newer than what it holds.
@@ -560,7 +564,7 @@ impl Recorder {
     /// Keep this piece: on the disk before the next is read. The words to tell him when it could not be.
     fn keep(&mut self, bytes: &[u8]) -> Option<String> {
         for frame in samples(bytes).chunks(320) {
-            if matches!(self.end.feed(frame), Heard::Finished | Heard::Silence) {
+            if matches!(self.end.feed(frame), Speech::Finished | Speech::Silence) {
                 self.finished = true;
             }
         }

@@ -10,10 +10,10 @@ use serde_json::json;
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
-pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "timed-stream", can: &[], told: &[crate::models::field::URL, crate::models::field::AUTH, crate::models::field::RATE] }, make };
+pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "timed-stream", can: &[], told: &[crate::models::field::URL.name(), crate::models::field::AUTH.name(), crate::models::field::RATE.name()] }, make };
 
 fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
-    Ok(Box::new(Timed { reach: Reach::of(voice, by, provider, Duration::from_secs(60))?, model: voice.get(Job::Voice, crate::models::field::MODEL) }))
+    Ok(Box::new(Timed { reach: Reach::of(voice, by, provider, Duration::from_secs(60))?, model: voice.get(Job::Voice, crate::models::field::MODEL.name()) }))
 }
 
 struct Timed {

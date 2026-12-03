@@ -54,8 +54,8 @@ pub fn check(c: &Catalog) -> Result<(), String> {
         }
     }
     // a job has one model to start with at most
-    for m in c.models.iter().filter(|m| m.with.get("usual").and_then(|u| u.as_bool()) == Some(true)) {
-        if c.models.iter().filter(|o| o.job == m.job && o.with.get("usual").and_then(|u| u.as_bool()) == Some(true)).count() != 1 {
+    for m in c.models.iter().filter(|m| m.usual()) {
+        if c.models.iter().filter(|o| o.job == m.job && o.usual()).count() != 1 {
             return Err(format!("{}: another model for its job is marked usual too", m.kind));
         }
     }
@@ -63,13 +63,13 @@ pub fn check(c: &Catalog) -> Result<(), String> {
     // out of it
     let part = |name: &str| !name.is_empty() && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'));
     for m in &c.models {
-        if m.job == crate::providers::Job::Voice && !m.voices.iter().any(|(name, _)| *name == m.usual_voice) {
+        if m.job == crate::providers::Job::Voice && !m.voices.iter().any(|v| v.name == m.usual_voice) {
             return Err(format!("{}: names no usual voice of its own", m.kind));
         }
         if !plain(&m.kind) || !(m.version.is_empty() || plain(&m.version)) || c.models.iter().filter(|o| o.kind == m.kind).count() != 1 {
             return Err(format!("\"{}\" cannot be a model's name, or is there twice", m.kind));
         }
-        if m.files.is_empty() || m.files.iter().any(|(path, size, sha)| path.split('/').any(|p| !part(p)) || *size == 0 || !crate::encode::is_hex(sha, 64..=64)) {
+        if m.files.is_empty() || m.files.iter().any(|ModelFile { path, size, sha256: sha }| path.split('/').any(|p| !part(p)) || *size == 0 || !crate::encode::is_hex(sha, 64..=64)) {
             return Err(format!("{}: a file outside its own folder, or one with no size or hash", m.kind));
         }
         if !crate::links::secure(&m.base) {

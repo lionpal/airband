@@ -79,7 +79,7 @@ fn lines(token: Option<&str>, uuid: &str, words: &str, answer_to: Option<&str>) 
 
 /// The address a socket at `path` goes by, on what is sent and said back: its row's scheme and the path.
 fn address(path: &str) -> String {
-    format!("{}{path}", crate::adapters::row_says(HARNESS, "inbox_scheme"))
+    format!("{}{path}", crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::InboxScheme))
 }
 
 /// Whether `line` shows `token`, as the first line on a pipe of the tower's own must.
@@ -197,7 +197,7 @@ pub(super) fn inbox(path: String, token: Option<String>, claude: &std::path::Pat
         std::path::Path::new(&path).parent().map(|f| f.display().to_string())
     };
     #[cfg(windows)]
-    let replies = Some(claude.join(crate::adapters::row_says(HARNESS, "sessions")).display().to_string());
+    let replies = Some(claude.join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::Sessions)).display().to_string());
     Deliver::Socket { path, token, replies }
 }
 

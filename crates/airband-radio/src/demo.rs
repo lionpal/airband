@@ -2,11 +2,28 @@
 //! inside the app, so someone with no computer paired can try the app, through the same desk, outbox and chat as
 //! a real one. Nothing he says is read: each thing he can do has its line in the script, and every line that
 //! answers him says that this is a demo. It reaches no network and keeps nothing.
+//!
+//! It is a stand-in for the tower, not a second one. The desk follows it, sends to it and shows it as it does a
+//! computer of his: the one thing that sets it apart there is [`crate::desk::Origin::his`], which says it is told
+//! nothing about this device. What it decides and says, it decides and says by the tower's own rules
+//! ([`airband_core::radio::rules`]): to whom his words went and how that is said, whom he is asked about, whom
+//! he can stop and why not, what having a line on screen does, what is read out first, a message that is gone,
+//! and a request no longer waiting. The contract in [`airband_core::radio::contract`] is run against it and
+//! against the tower, and both must answer it the same.
+//!
+//! What it does not do as the tower does, and why:
+//! - it reads none of his words with a model: whom they are for is only what he picked or tagged, and each
+//!   agent answers with the line the script has for it;
+//! - it delivers nothing to any agent and keeps nothing: no database, no receipts, nothing after he leaves;
+//! - it sends no notifications and has no pictures, attachments, accounts, readers to choose or commands;
+//! - its agents never change on their own, and a stop only ends what the script has an agent doing;
+//! - it answers on the phone's own threads, as soon as it is asked, with no network between.
 use crate::link::{Asked, LinkError, Transport, Way};
 use airband_core::clock::now_ms;
 use airband_core::ids::{AgentId, TeamId};
 use airband_core::radio::wire::{self, Done, Endpoint, Refusal, at};
 use airband_core::radio::{Act, AgentState, Feed, Form, Kind, Message, Missed, NotReachable, Outcome, Part, Reach, Reply, RosterEntry, Transmission, Undelivered, Utterance};
+use airband_core::radio::rules;
 use airband_core::routing::{Callsign, parse_utterance};
 use serde::Deserialize;
 use serde_json::Value;
@@ -30,8 +47,6 @@ struct Script {
     reply: String,
     /// What he is told when the question he answers was answered before.
     over: String,
-    /// What he is asked when nothing says who his words are for.
-    which: String,
     /// What he is told when he asks for something only a real computer does.
     cannot: String,
 }
@@ -87,6 +102,20 @@ fn script() -> Script {
     serde_json::from_str(include_str!("demo/script.json")).expect("the demo's script reads")
 }
 
+/// The demo's computer with the world of the radio contract in it, and words of the script's for the rest.
+#[cfg(test)]
+pub(crate) fn of_contract() -> Arc<DemoTower> {
+    let world = &airband_core::radio::contract::WORLD;
+    let plain = script();
+    let agents = world.agents.iter().map(|a| Agent { id: AgentId::new(a.id), team: TeamId::new(world.project), project: world.project.into(), number: a.number.into(), doing: a.working.then(|| "at work".into()) }).collect();
+    let lines = world
+        .lines
+        .iter()
+        .map(|l| Line { id: l.id.into(), agent: AgentId::new(l.agent), minutes_ago: 1, text: "words".into(), whole: None, is: l.asks.map_or(Is::Report, |asks| Is::Question { options: asks.iter().map(|a| Answer { label: a.to_string(), reply: plain.reply.clone() }).collect() }) })
+        .collect();
+    DemoTower::of(Script { agents, lines, ..plain })
+}
+
 pub(crate) struct DemoTower {
     script: Script,
     chat: Mutex<Chat>,
@@ -134,24 +163,33 @@ impl Chat {
         let seq = self.lines.len() as u64 + 1;
         self.lines.push(Message { seq, rev, ..line });
     }
+    /// These lines are on screen in front of him: what is read by being seen ([`rules::seen_is_read`]) is not
+    /// read out to him.
+    fn seen(&mut self, ids: &[String]) {
+        let read: Vec<&String> = ids.iter().filter(|id| self.lines.iter().any(|m| m.id == **id && rules::seen_is_read(m.kind))).collect();
+        self.to_read.retain(|t| !read.iter().any(|r| r.as_str() == t.id.as_str()));
+    }
     /// What his radio is to be handed, when it last got `have`: what it was handed and never got, or the next.
     fn to_hand(&self, have: Option<&str>) -> Option<&Transmission> {
         match &self.handed {
             Some(t) => Some(t).filter(|t| have != Some(t.id.as_str())),
-            None => self.to_read.front(),
+            // in the order the tower reads them out ([`rules::reading_order`]); each was said after the one before
+            None => self.to_read.iter().enumerate().min_by_key(|(at, t)| rules::reading_order(Some(t.kind), *at as u64)).map(|(_, t)| t),
         }
     }
 }
 
 /// A line with nothing in it but its words and whose it is.
 fn line(id: String, at: u64, text: String) -> Message {
-    Message { seq: 0, id, at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, queued: false, seen: None, cancelled: false, held_there: false, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
+    Message { seq: 0, id: id.into(), at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, delivery: airband_core::radio::Delivery::Free, seen: None, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
 }
 
 impl DemoTower {
     /// The demo from its beginning.
     pub(crate) fn open() -> Arc<DemoTower> {
-        let script = script();
+        DemoTower::of(script())
+    }
+    fn of(script: Script) -> Arc<DemoTower> {
         let mut chat = Chat::default();
         let now = now_ms();
         for l in &script.lines {
@@ -188,7 +226,7 @@ impl DemoTower {
                     (false, Some(_)) => AgentState::Working,
                     (false, None) => AgentState::Idle,
                 };
-                RosterEntry { id: a.id.to_string(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new() }
+                RosterEntry { id: a.id.to_string().into(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()) }
             })
             .collect()
     }
@@ -200,7 +238,7 @@ impl DemoTower {
         let (chat, _) = self.moved.wait_timeout_while(chat, ask.wait_for(), nothing_new).unwrap();
         let messages = chat.lines.iter().filter(|m| ask.since.map_or(m.seq > ask.after, |since| m.rev > since)).cloned().collect();
         Feed {
-            schema: airband_core::radio::SCHEMA.into(),
+            schema: airband_core::schema::Schema::newest(),
             rev: chat.rev,
             roster_rev: chat.rev,
             messages,
@@ -208,7 +246,9 @@ impl DemoTower {
             seq: chat.lines.len() as u64,
             quick: airband_core::radio::quick_defaults(),
             station: self.script.computer.clone(),
-            open: chat.lines.iter().filter(|m| m.open).map(|m| m.id.clone()).collect(),
+            open: chat.lines.iter().filter(|m| m.open).map(|m| m.id.to_string()).collect(),
+            // nothing reads its agents' lines: each is shown as the script wrote it
+            reading: Some(airband_core::radio::Reading::Nothing),
             ..Feed::default()
         }
     }
@@ -232,11 +272,11 @@ impl DemoTower {
     /// Something he said or tapped.
     fn utterance(&self, u: &Utterance) -> Outcome {
         let mut chat = self.chat.lock().unwrap();
-        if let Some(before) = chat.outcomes.get(&u.id) {
+        if let Some(before) = chat.outcomes.get(u.id.as_str()) {
             return before.clone();
         }
         let outcome = Outcome::Answered { reply: self.did(&mut chat, u) };
-        chat.outcomes.insert(u.id.clone(), outcome.clone());
+        chat.outcomes.insert(u.id.to_string(), outcome.clone());
         outcome
     }
 
@@ -246,8 +286,11 @@ impl DemoTower {
         let waiting = self.script.lines.iter().find(|l| Some(l.id.as_str()) == re && chat.open(&l.id));
         match &u.act {
             Some(Act::Verdict { allow }) => match waiting.map(|l| (l, &l.is)) {
-                Some((l, Is::Permission { allow: allowed, deny })) => self.answered(chat, l, u, if *allow { allowed } else { deny }),
-                _ => Reply { say: self.script.over.clone(), request_over: true, ..Reply::default() },
+                Some((l, Is::Permission { allow: allowed, deny })) => {
+                    self.answered(chat, l, u, if *allow { allowed } else { deny });
+                    Reply { say: rules::answered(*allow).into(), came: airband_core::radio::Came::Done, ..Reply::default() }
+                }
+                _ => Reply { say: rules::REQUEST_OVER.into(), came: airband_core::radio::Came::RequestOver, ..Reply::default() },
             },
             Some(Act::Option { index }) => match waiting.map(|l| (l, &l.is)) {
                 Some((l, Is::Question { options })) if (*index as usize) < options.len() => self.answered(chat, l, u, &options[*index as usize].reply),
@@ -291,14 +334,14 @@ impl DemoTower {
             let could: Vec<&Agent> = agents.iter().filter(|a| u.scope.as_ref().is_none_or(|team| a.team.as_str() == team)).collect();
             match could.as_slice() {
                 [_] => could,
-                _ => return Reply { say: self.script.which.clone(), listen: true, ask: could.iter().map(|a| a.id.to_string()).collect(), ..Reply::default() },
+                _ => return Reply { say: rules::who_for(&could.iter().map(|a| a.callsign().text()).collect::<Vec<_>>()), listen: true, ask: could.iter().map(|a| a.id.to_string().into()).collect(), ..Reply::default() },
             }
         };
         // his own words answer what he picked to answer, and any question of the agents they are for
         if let Some(l) = waiting {
             chat.close(&l.id);
         }
-        let asked: Vec<String> = chat.lines.iter().filter(|m| m.open && !m.permission && to.iter().any(|a| m.agent.as_deref() == Some(a.id.as_str()))).map(|m| m.id.clone()).collect();
+        let asked: Vec<String> = chat.lines.iter().filter(|m| m.open && !m.permission && to.iter().any(|a| m.agent.as_deref() == Some(a.id.as_str()))).map(|m| m.id.to_string()).collect();
         asked.iter().for_each(|id| chat.close(id));
         self.went(chat, u, &to, &self.script.reply)
     }
@@ -320,15 +363,15 @@ impl DemoTower {
             to: to.iter().map(|a| a.callsign().shown()).collect(),
             to_agents: to.iter().map(|a| a.id.to_string()).collect(),
             seen: Some(now),
-            ..line(u.id.clone(), now, u.label.clone().unwrap_or_else(|| u.text.clone()))
+            ..line(u.id.to_string(), now, u.label.clone().unwrap_or_else(|| u.text.clone()))
         });
         for a in to {
             let id = format!("demo-{}", chat.lines.len() + 1);
-            chat.to_read.push_back(Transmission { id: id.clone(), agent: a.id.to_string(), callsign: a.callsign().shown(), kind: Kind::Report, say: aloud(a, reply), waiting: 0 });
+            chat.to_read.push_back(Transmission { id: id.as_str().into(), agent: a.id.to_string().into(), callsign: a.callsign().shown(), kind: Kind::Report, say: aloud(a, reply), waiting: 0 });
             chat.add(said(a, id, now, reply.to_string()));
         }
         self.moved.notify_all();
-        Reply { say: format!("Sent to {}.", to.iter().map(|a| a.callsign().shown()).collect::<Vec<_>>().join(", ")), done: true, ..Reply::default() }
+        Reply { say: rules::sent_to(&to.iter().map(|a| a.callsign().shown()).collect::<Vec<_>>(), &[] as &[String]), came: airband_core::radio::Came::Done, ..Reply::default() }
     }
 
     /// A line whole, as it is shown or as it is read out.
@@ -345,6 +388,27 @@ impl DemoTower {
         Ok(wire::MessageText { text })
     }
 
+    /// He let a line go without answering it. One that is not there is gone, as the tower says.
+    fn dismiss(&self, id: &str) -> Result<Done, Refusal> {
+        if !self.chat.lock().unwrap().lines.iter().any(|m| m.id == id) {
+            return Err(Refusal::told(rules::GONE));
+        }
+        self.change(|c| c.close(id))
+    }
+
+    /// He stopped what an agent was doing, when the rule says he can; otherwise he is told why not.
+    fn stop(&self, agent: &str) -> Result<Done, Refusal> {
+        let state = {
+            let chat = self.chat.lock().unwrap();
+            self.roster(&chat).into_iter().find(|r| r.id == agent).map(|r| r.state).ok_or(Refusal::told(rules::CannotStop::NotRunHere.said()))?
+        };
+        stopping(state).map_err(|why| Refusal::told(why.said()))?;
+        self.change(|c| {
+            c.stopped.push(AgentId::new(agent));
+            c.changed();
+        })
+    }
+
     /// What is asked is done by `f`, under the lock, and whoever waits looks again.
     fn change(&self, f: impl FnOnce(&mut Chat)) -> Result<Done, Refusal> {
         f(&mut self.chat.lock().unwrap());
@@ -356,11 +420,16 @@ impl DemoTower {
 /// Something this agent said.
 fn said(agent: &Agent, id: String, at: u64, text: String) -> Message {
     let callsign = agent.callsign();
-    Message { from: callsign.shown(), badge: callsign.badge(), group: agent.project.clone(), team: Some(agent.team.clone()), kind: Some(Kind::Report), agent: Some(agent.id.to_string()), ..line(id, at, text) }
+    Message { from: callsign.shown(), badge: callsign.badge(), group: agent.project.clone(), team: Some(agent.team.clone()), kind: Some(Kind::Report), agent: Some(agent.id.to_string().into()), ..line(id, at, text) }
 }
-/// A line as it is read out: who said it, then its words.
+/// A line as it is read out, as the tower reads it ([`rules::aloud`]).
 fn aloud(agent: &Agent, text: &str) -> String {
-    format!("{}. {text}", agent.callsign().spoken())
+    rules::aloud(&agent.callsign().spoken(), text)
+}
+/// Whether what an agent in this state is doing can be stopped: every agent here is run by the demo's computer,
+/// and each can be stopped while it works ([`rules::stops`]).
+fn stopping(state: AgentState) -> Result<(), rules::CannotStop> {
+    rules::stops(true, true, state == AgentState::Working)
 }
 /// Words for him, and nothing done.
 fn told(say: &str) -> Reply {
@@ -385,6 +454,10 @@ fn refused(refusal: &Refusal) -> (u16, Value) {
 
 impl Transport for DemoTower {
     fn exchange(&self, asked: Asked) -> Result<(u16, Value), LinkError> {
+        // it is a computer of this build's, and reads what a tower of this build reads
+        if !airband_core::radio::SPEAKS.reads(asked.speaks) {
+            return Ok(refused(&Refusal::other_version(&airband_core::radio::SPEAKS.at(asked.speaks))));
+        }
         let id = asked.id.unwrap_or_default();
         let answer = on::<at::Feed>(&asked, |ask, _| Ok(self.feed(&ask)))
             .or_else(|| on::<at::Utterance>(&asked, |_, u| Ok(self.utterance(&u))))
@@ -397,14 +470,12 @@ impl Transport for DemoTower {
                 let mut chat = self.chat.lock().unwrap();
                 chat.handed = None;
                 self.moved.notify_all();
-                Ok(wire::ReadyAnswer { waiting: chat.to_read.len() })
+                Ok(wire::ReadyAnswer { waiting: u32::try_from(chat.to_read.len()).unwrap_or(u32::MAX) })
             }))
             .or_else(|| on::<at::Presence>(&asked, |_, _| Ok(Done {})))
-            .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.change(|c| c.close(&gone.message))))
-            .or_else(|| on::<at::Stop>(&asked, |_, stop| self.change(|c| {
-                c.stopped.push(AgentId::new(stop.agent));
-                c.changed();
-            })))
+            .or_else(|| on::<at::Seen>(&asked, |_, seen| self.change(|c| c.seen(&seen.ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()))))
+            .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.dismiss(&gone.message)))
+            .or_else(|| on::<at::Stop>(&asked, |_, stop| self.stop(&stop.agent)))
             .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))
             // everything else is something only a real computer does
             .unwrap_or_else(|| refused(&Refusal::told(self.script.cannot.as_str())));
@@ -413,5 +484,38 @@ impl Transport for DemoTower {
             return Err(LinkError::Unreachable(Way::Paired));
         }
         Ok(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The demo's computer answers the radio contract as the tower does (the tower runs the same script in
+    /// `airband-cli`).
+    #[test]
+    fn the_demo_answers_the_radio_contract_as_the_tower_does() {
+        struct Demo(Arc<DemoTower>);
+        impl airband_core::radio::contract::Answers for Demo {
+            fn answer(&mut self, method: wire::Method, path: &'static str, id: Option<&str>, query: Value, body: Value) -> (u16, Value) {
+                self.0.exchange(Asked { method, endpoint: path, id, query, body, speaks: airband_core::radio::SPEAKS.newest }).expect("the demo answers while he is in it")
+            }
+        }
+        airband_core::radio::contract::run(&mut Demo(of_contract()));
+    }
+
+    /// What is on screen in front of him is not read out to him, but a question, which a call still puts to him.
+    #[test]
+    fn a_line_on_screen_is_not_read_out_unless_it_asks_him() {
+        let mut chat = Chat::default();
+        let t = |id: &str, kind: Kind| Transmission { id: id.into(), agent: "a".into(), callsign: "shop one".into(), kind, say: String::new(), waiting: 0 };
+        for (id, kind) in [("r", Kind::Report), ("q", Kind::NeedsYou)] {
+            chat.add(Message { kind: Some(kind), ..line(id.into(), 0, String::new()) });
+            chat.to_read.push_back(t(id, kind));
+        }
+        // the question goes first, as the tower reads it out
+        assert_eq!(chat.to_hand(None).map(|t| t.id.as_str()), Some("q"));
+        chat.seen(&["r".into(), "q".into()]);
+        assert_eq!(chat.to_read.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["q"]);
     }
 }

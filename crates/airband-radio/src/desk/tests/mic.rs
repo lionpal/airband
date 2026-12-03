@@ -74,7 +74,7 @@ impl DeskHost for Phone {
 
 /// A listening model the host runs, chosen and not ready yet: what he says is recorded whole and kept.
 fn listening_chosen(desk: &Desk) {
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
 }
 
@@ -93,7 +93,7 @@ fn keeping_through(phone: Arc<Phone>, dir: &str, tower: Arc<FakeTower>) -> Desk 
     let (takes, _) = crate::takes::Takes::open(dir);
     let dial: Dial = Arc::new(move |_: &str| tower.clone() as Arc<dyn crate::link::Transport>);
     let chooser = crate::choices::Chooser::open(dir, phone.device());
-    Desk { shared: Arc::new(Shared { state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: phone, chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: Some(dial), given: Mutex::default() }), data_dir: dir.into() }
+    Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: phone, chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: Some(dial), given: Mutex::default() }), data_dir: dir.into() }
 }
 
 /// Until the desk's microphone is shown as this, for up to a few seconds.

@@ -117,14 +117,14 @@ impl Reach {
     /// A service reached as its row says, given `timeout` to answer each sentence.
     fn of(voice: &Use, by: &By, provider: &Provider, timeout: std::time::Duration) -> Result<Reach, String> {
         let url = airband_core::providers::fill(by.text(crate::models::field::URL), &|field| voice.get(Job::Voice, field))?;
-        let rate = rate_in(by.with.get(crate::models::field::RATE))?;
+        let rate = rate_in(by.said(crate::models::field::RATE))?;
         Reach::at(url, voice, by, provider, rate, timeout)
     }
     /// The same at `url`, at `rate`: the key in the header its row names and whatever else the row says to
     /// send, from the row alone.
     fn at(url: String, voice: &Use, by: &By, provider: &Provider, rate: u32, timeout: std::time::Duration) -> Result<Reach, String> {
         let auth = key_header(by, &voice.key)?;
-        let headers = by.with.get(crate::models::field::HEADERS).and_then(serde_json::Value::as_object).map(|h| h.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default();
+        let headers = by.said(crate::models::field::HEADERS).and_then(serde_json::Value::as_object).map(|h| h.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default();
         Ok(Reach { url, auth, headers, rate, service: Answering::of(provider), client: crate::net::Client::new(timeout) })
     }
 
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn a_service_reached_at_the_common_speech_endpoint_is_sent_what_its_row_says() {
         // the common speech endpoint was reached with no headers, whatever its row said to send
-        let by = By { interface: "speech".into(), with: serde_json::json!({ crate::models::field::HEADERS: { "x-tenant": "t1" } }).as_object().unwrap().clone() };
+        let by = By { interface: "speech".into(), with: serde_json::json!({ crate::models::field::HEADERS.name(): { "x-tenant": "t1" } }).as_object().unwrap().clone() };
         let provider = Provider { id: "p".into(), name: "P".into(), key: false, key_name: String::new(), keys_at: String::new(), check: None, offers: Vec::new(), offered: true };
         let reach = Reach::at("http://127.0.0.1:9/audio/speech".into(), &Use::of("p", "o"), &by, &provider, 24000, std::time::Duration::from_secs(1)).unwrap();
         assert_eq!(reach.headers, [("x-tenant".to_string(), "t1".to_string())]);

@@ -174,7 +174,7 @@ pub(crate) fn poll(with: Polling) {
                 online = true;
                 backoff.worked();
                 if let Some(t) = next {
-                    have = t.id.clone();
+                    have = t.id.to_string();
                     if jobs.send(Job::Transmission(t)).is_err() {
                         return;
                     }
@@ -226,7 +226,7 @@ pub(crate) fn work(with: Working) {
                 // he is speaking, or has yet to hear that what he said went: this waits
                 turn.wait(&|| stop.load(Ordering::SeqCst) || !calling.load(Ordering::SeqCst));
                 // speaking from its first sound, not while its voice is being made
-                let speaking = RadioStatus::Speaking { agent: Some(t.agent.clone()).filter(|a| !a.is_empty()), callsign: Some(t.callsign.clone()) };
+                let speaking = RadioStatus::Speaking { agent: Some(t.agent.to_string()).filter(|a| !a.is_empty()), callsign: Some(t.callsign.clone()) };
                 let heard = voice::say_until(&*host, &senses.mouth, &t.say, &|| !calling.load(Ordering::SeqCst), &|| host.status(speaking.clone()));
                 // "heard" is what takes it off the tower's list: if this is lost, he hears it once more, never zero
                 // times. What made no sound was not heard: the tower is told why and keeps it.
@@ -509,7 +509,7 @@ mod tests {
     #[test]
     fn in_the_car_words_his_computer_could_not_place_are_asked_about_aloud_and_his_answer_takes_them() {
         use airband_core::ids::QuestionId;
-        let tower = Arc::new(Answering { replies: Mutex::new(vec![Reply { say: "Sent to airband.".into(), done: true, settles: Some(QuestionId::new("q1")), ..Reply::default() }]), got: Mutex::default() });
+        let tower = Arc::new(Answering { replies: Mutex::new(vec![Reply { say: "Sent to airband.".into(), came: airband_core::radio::Came::Done, settles: Some(QuestionId::new("q1")), ..Reply::default() }]), got: Mutex::default() });
         let link = Link::through(tower.clone(), crate::link::Trail::open(None));
         let (session, store, wake) = (Session::default(), Store::open("", None), Wake::default());
         let line = CallLine { link: &link, session: &session, store: &store, wake: &wake };

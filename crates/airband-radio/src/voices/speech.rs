@@ -12,9 +12,9 @@ fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
     let set = |field: &str| voice.get(Job::Voice, field);
     // the interface does not say the rate in a way every service agrees on, so the row or his setting does
     // nothing given is said as that, never as an empty rate
-    let rate = super::rate_written(&set(crate::models::field::RATE), || super::UNSAID_RATE.into())?;
-    let reach = super::Reach::at(format!("{}/audio/speech", set(crate::models::field::URL).trim_end_matches('/')), voice, by, provider, rate, Duration::from_secs(30))?;
-    Ok(Box::new(SpeechServer { reach, model: set(crate::models::field::MODEL), voice: set(crate::models::field::VOICE) }))
+    let rate = super::rate_written(&set(crate::models::field::RATE.name()), || super::UNSAID_RATE.into())?;
+    let reach = super::Reach::at(format!("{}/audio/speech", set(crate::models::field::URL.name()).trim_end_matches('/')), voice, by, provider, rate, Duration::from_secs(30))?;
+    Ok(Box::new(SpeechServer { reach, model: set(crate::models::field::MODEL.name()), voice: set(crate::models::field::VOICE.name()) }))
 }
 
 /// Any service that speaks the common speech interface: `POST {url}/audio/speech`, asked for raw 16-bit mono PCM.

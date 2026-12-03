@@ -1,14 +1,15 @@
 //! What the coding tools report: their events, and the files they hand over.
 use super::*;
 
-/// An agent's event ([`intake::record`]). Its body is read as [`at::Events`]'s only once it is written down, so
+/// An agent's event ([`intake::record`]). Its body is read as [`agent::at::Events`]'s only once it is written down, so
 /// this one route takes its body as it came.
-pub(super) async fn events(State(app): State<Arc<App>>, body: String) -> Answer<at::Events> {
+pub(super) async fn events(State(app): State<Arc<App>>, body: String) -> Answer<agent::at::Events> {
     let raw = serde_json::from_str::<Value>(&body).map_err(|_| bad("not JSON"))?;
     match intake::record(&app, raw).await {
         Ok(()) => done(),
         // its tool keeps it and sends it again
         Err(intake::Unrecorded::NotWritten) => Err(No(Refusal::NotNow { reason: "This computer could not write that down just now. Send it again in a moment.".into() })),
+        Err(intake::Unrecorded::OtherVersion(older)) => Err(No(Refusal::OtherVersion { speaks: agent::SCHEMA.into(), reads: Some(agent::SPEAKS.range()), older })),
         Err(intake::Unrecorded::NotAnEvent(why)) => Err(bad(format!("not an airband.agent/1 event: {why}"))),
         Err(intake::Unrecorded::Refused(why)) => Err(bad(why)),
     }

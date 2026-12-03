@@ -12,7 +12,7 @@
 //! his kept here. His computer has no part in it. With nothing chosen, nothing listens and he is told where to
 //! choose. Nothing here or in the app names a service.
 use super::*;
-use airband_core::audio::{Endpointer, Heard, samples};
+use airband_core::audio::{Endpointer, Speech, samples};
 use airband_core::providers::{By, Interface, Job, Offer, Provider, Use};
 use std::collections::BTreeMap;
 use std::sync::mpsc::sync_channel;
@@ -486,16 +486,16 @@ fn record_with(host: &dyn RadioHost, manual: bool, so_far: &mut dyn FnMut(&[i16]
             break; // the host stopped the microphone
         }
         let heard = samples(&bytes);
-        let mut verdict = Heard::Waiting;
+        let mut verdict = Speech::Waiting;
         for frame in heard.chunks(320) {
             verdict = end.feed(frame);
-            if matches!(verdict, Heard::Finished | Heard::Silence) {
+            if matches!(verdict, Speech::Finished | Speech::Silence) {
                 break;
             }
         }
         // he opened the microphone himself: it is all kept, and only he ends it
         if manual {
-            verdict = Heard::Waiting;
+            verdict = Speech::Waiting;
         }
         if (end.speaking || manual) && !speaking {
             speaking = true;
@@ -511,8 +511,8 @@ fn record_with(host: &dyn RadioHost, manual: bool, so_far: &mut dyn FnMut(&[i16]
             }
         }
         match verdict {
-            Heard::Finished => break,
-            Heard::Silence => return None,
+            Speech::Finished => break,
+            Speech::Silence => return None,
             _ => {}
         }
     }

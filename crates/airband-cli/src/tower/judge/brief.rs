@@ -12,7 +12,7 @@ pub(super) fn brief_folder(by: &By) -> Result<std::path::PathBuf, String> {
     let mut files = vec![(folder.join("brief.md"), format!("{BRIEF}\n"))];
     // a tool that takes its brief as a file of its own kind, somewhere of its own inside the folder it runs
     // in: its row says where (`brief.path`) and what stands before the brief there (`brief.head`)
-    if let Some(own) = by.with.get("brief") {
+    if let Some(own) = by.said(super::models::Told::Brief) {
         let path = own["path"].as_str().map(std::path::Path::new).filter(|p| p.is_relative() && !p.components().any(|c| matches!(c, std::path::Component::ParentDir))).ok_or("the brief's place in this row is not inside the folder it runs in")?;
         files.push((folder.join(path), format!("{}{BRIEF}\n", own["head"].as_str().unwrap_or_default())));
     }

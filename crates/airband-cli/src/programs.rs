@@ -68,7 +68,7 @@ pub(crate) fn needed(cfg: &Config) -> Vec<Program> {
     let mut wanted: Vec<(String, Use)> = Vec::new();
     for tool in &tools {
         let by = Use::Tool { tool: tool.clone() };
-        if let Some(row) = crate::adapters::tool_row(tool).map(|row| row.told("program")).filter(|p| !p.is_empty()) {
+        if let Some(row) = crate::adapters::tool_row(tool).map(|row| row.told(airband_core::catalog::ToolKey::Program)).filter(|p| !p.is_empty()) {
             wanted.push((row.to_string(), by.clone()));
         }
         let its: Vec<(&String, &config::Launcher)> = cfg.launchers.iter().filter(|(_, l)| l.harness == *tool).collect();
@@ -94,7 +94,7 @@ pub(crate) fn needed(cfg: &Config) -> Vec<Program> {
 /// it: its home (moved or usual), and the folder in it its row names, when it names one.
 fn used_here(tool: &airband_core::catalog::Tool) -> bool {
     let home = crate::adapters::tool_home(&tool.id);
-    match tool.told("state") {
+    match tool.told(airband_core::catalog::ToolKey::State) {
         "" => home.is_dir(),
         state => home.join(state).is_dir(),
     }
@@ -386,8 +386,8 @@ mod tests {
         let home = home("refuse");
         config::tests_home::set(home.clone());
         // any tool whose row names its program
-        let tool = airband_core::catalog::built().tools.iter().find(|t| !t.told("program").is_empty()).expect("a row that names its program");
-        let program_of = tool.told("program");
+        let tool = airband_core::catalog::built().tools.iter().find(|t| !t.told(airband_core::catalog::ToolKey::Program).is_empty()).expect("a row that names its program");
+        let program_of = tool.told(airband_core::catalog::ToolKey::Program);
         airband_io::files::make_folder(&crate::adapters::tool_home(&tool.id)).unwrap();
         let mut cfg: Config = serde_json::from_str("{}").unwrap();
         cfg.launchers = built_launchers();
@@ -428,7 +428,7 @@ mod tests {
         let (name, held) = tool.launchers.iter().find(|l| l.held.is_some()).map(|l| (l.name.clone(), l.clone())).unwrap();
         cfg.launcher = Some(airband_core::ids::LauncherId::new(name.as_str()));
         let usual: Vec<String> = needed(&cfg).into_iter().map(|p| p.program).collect();
-        let others: Vec<&str> = tool.launchers.iter().filter(|l| l.name != name).filter_map(starts).filter(|p| Some(*p) != starts(&held) && *p != tool.told("program")).collect();
+        let others: Vec<&str> = tool.launchers.iter().filter(|l| l.name != name).filter_map(starts).filter(|p| Some(*p) != starts(&held) && *p != tool.told(airband_core::catalog::ToolKey::Program)).collect();
         for other in &others {
             assert!(all.iter().any(|p| p == other) && !usual.iter().any(|p| p == other), "{other}");
         }

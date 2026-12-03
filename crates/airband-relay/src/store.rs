@@ -666,6 +666,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn a_folder_kept_before_versions_reads_and_one_a_newer_relay_kept_is_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("airband-relay-store-{}", airband_core::encode::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = folder(dir.clone());
+        store.add("c1", "p", "r").await.unwrap();
+        // as a relay from before versions wrote it: the map alone
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("channels.json")).unwrap()).unwrap();
+        assert_eq!(kept["schema"], "airband.kept.channels/1");
+        std::fs::write(dir.join("channels.json"), serde_json::to_vec(&kept["channels"]).unwrap()).unwrap();
+        assert_eq!(store.load().await.map(|c| c.open.len()), Ok(1));
+        store.add("c2", "p", "r").await.unwrap();
+        assert_eq!(store.load().await.map(|c| c.open.len()), Ok(2));
+        // a newer relay's file: refused, and left exactly as it is
+        let newer = br#"{"schema":"airband.kept.channels/2","channels":[]}"#;
+        std::fs::write(dir.join("channels.json"), newer).unwrap();
+        assert!(store.load().await.is_err());
+        assert!(store.add("c3", "p", "r").await.is_err());
+        assert_eq!(std::fs::read(dir.join("channels.json")).unwrap(), newer);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Against real tables, which is the only place DynamoDB's own rules can be seen to hold:
     ///   AIRBAND_TEST_DYNAMO=<prefix> AWS_REGION=<region> cargo test -p airband-relay -- --ignored dynamo
     /// with AWS_ACCESS_KEY_ID and friends in the environment. It works on a channel of its own and leaves nothing.

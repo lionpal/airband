@@ -30,7 +30,7 @@ struct RecentStrip: View {
     let done: () -> Void
 
     var body: some View {
-        PhotosPicker(selection: $picked, maxSelectionCount: 1, selectionBehavior: .continuous, matching: .any(of: [.images, .videos])) {}
+        PhotosPicker(selection: $picked, maxSelectionCount: Int(Prepare.rules.recentAtOnce), selectionBehavior: .continuous, matching: Prepare.picks) {}
             .photosPickerStyle(.compact)
             .photosPickerAccessoryVisibility(.hidden, edges: .all)
             .photosPickerDisabledCapabilities([.search, .collectionNavigation, .stagingArea, .selectionActions])
@@ -54,7 +54,7 @@ struct AttachPicker<Label: View>: View {
     @ViewBuilder var label: () -> Label
 
     var body: some View {
-        PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .any(of: [.images, .videos]), label: label)
+        PhotosPicker(selection: $picked, maxSelectionCount: Int(Prepare.rules.mostAtOnce), matching: Prepare.picks, label: label)
             .buttonStyle(.plain)
             .onChange(of: picked) { _, items in
                 guard !items.isEmpty else { return }
@@ -83,5 +83,17 @@ struct PlusButtonLabel: View {
         Image(systemName: "plus").font(.system(size: 24, weight: .semibold))
             .foregroundStyle(open ? Palette.ground : Palette.ink).rotationEffect(.degrees(open ? 45 : 0))
             .frame(width: 56, height: 56).background { if open { Circle().fill(Palette.ink) } }.frosted(Circle(), shown: !open)
+    }
+}
+
+extension Prepare {
+    /// What the system's picker offers: the kinds the core says he can attach.
+    static var picks: PHPickerFilter {
+        .any(of: rules.kinds.map { kind in
+            switch kind {
+            case .photo: .images
+            case .video: .videos
+            }
+        })
     }
 }

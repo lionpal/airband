@@ -46,22 +46,22 @@ impl Drop for SendingReads<'_> {
     }
 }
 
-#[uniffi::export]
+/// What the screens read of his choices, through [`Desk::view`] ([`crate::DeskSettings`]).
 impl Desk {
     /// The jobs he chooses something for, in the order to ask about them.
-    pub fn choice_jobs(&self) -> Vec<ChoiceJob> {
+    pub(crate) fn choice_jobs(&self) -> Vec<ChoiceJob> {
         vec![ChoiceJob::Reads, ChoiceJob::Ears, ChoiceJob::Voice]
     }
 
     /// Everything he can choose for a job, in the order to show it, each with how it stands. Cheap: nothing
     /// is asked of a network.
-    pub fn choices(&self, job: ChoiceJob) -> Vec<Choice> {
-        let paired: Vec<StationId> = self.shared.state.lock().unwrap().computers.iter().filter(|c| !c.is_demo()).map(|c| c.id()).collect();
+    pub(crate) fn choices(&self, job: ChoiceJob) -> Vec<Choice> {
+        let paired: Vec<StationId> = self.shared.state.lock().unwrap().computers.iter().filter(|c| c.his()).map(|c| c.id()).collect();
         self.shared.chooser.choices(job, &*self.shared.host, &self.shared.senses, &paired)
     }
 
     /// What is chosen for a job, in a few words, for a row of a settings list.
-    pub fn chosen_label(&self, job: ChoiceJob) -> String {
+    pub(crate) fn chosen_label(&self, job: ChoiceJob) -> String {
         match self.choices(job).into_iter().find(|c| c.chosen) {
             Some(c) if c.state == ChoiceState::Waiting => "Waiting for your computer".into(),
             Some(c) => c.title,
@@ -71,6 +71,33 @@ impl Desk {
         }
     }
 
+    /// What a first run asks once before it downloads anything: the models chosen for this phone that are not
+    /// on it, with their size in all. Nothing when there are none.
+    pub(crate) fn downloads_wanted(&self) -> Option<DownloadAsk> {
+        let owed = self.shared.chooser.owed();
+        if owed.is_empty() {
+            return None;
+        }
+        let megabytes = crate::models::megabytes(owed.iter().map(|(_, m)| m.files.iter().map(|f| f.size).sum::<u64>()).sum());
+        let what: Vec<&str> = owed.iter().map(|(job, _)| if *job == ChoiceJob::Voice { "the voice" } else { "speech recognition" }).collect();
+        Some(DownloadAsk { megabytes, title: format!("Download {}?", what.join(" and ")), button: format!("Download ({megabytes}\u{a0}MB)") })
+    }
+
+    /// The coding tools he uses, by id.
+    pub(crate) fn tools(&self) -> Vec<String> {
+        self.shared.chooser.tools()
+    }
+
+    /// Whose sign-in writes his summaries, among his coding tools: the one chosen, the ones he can pick from,
+    /// and whether he is to be asked now (several can and none is chosen).
+    pub(crate) fn summary_tool(&self) -> SummaryTool {
+        let saved = self.shared.chooser.saved();
+        SummaryTool { chosen: saved.summary_tool.clone(), can: saved.summary_tools(), ask: saved.summary_tool_wanted() }
+    }
+}
+
+#[uniffi::export]
+impl Desk {
     /// Choose `id` (one of [`Desk::choices`]) for a job. `key` is a key he has just typed for it; nothing uses
     /// the one already kept. `settings` is what else it is told. A service is tried with one real call before
     /// it is taken, and a model is fetched and made ready; with `later`, a model is only noted, to be fetched
@@ -130,8 +157,8 @@ impl Desk {
             let phone_key = kept_key(host, &provider);
             let (online, everyone, main) = {
                 let state = self.shared.state.lock().unwrap();
-                let online = state.computers.iter().filter(|s| s.online && !s.is_demo()).map(|s| (s.id(), s.radio.clone())).collect::<Vec<_>>();
-                (online, state.computers.iter().filter(|s| !s.is_demo()).map(|s| s.id()).collect::<Vec<_>>(), state.main().map(|s| s.id()))
+                let online = state.computers.iter().filter(|s| s.online && s.his()).map(|s| (s.id(), s.radio.clone())).collect::<Vec<_>>();
+                (online, state.computers.iter().filter(|s| s.his()).map(|s| s.id()).collect::<Vec<_>>(), state.main().map(|s| s.id()))
             };
             if !online.is_empty() {
                 chooser.work(job, &id, "Asking your computer to switch", false);
@@ -245,7 +272,7 @@ impl Desk {
             }
             ChoicePlace::Service => {
                 let mut set: HashMap<String, String> = pick.set.into_iter().collect();
-                set.insert(crate::models::field::VOICE.into(), name);
+                set.insert(crate::models::field::VOICE.name().into(), name);
                 self.choose_for(ChoiceJob::Voice, service_id(&pick.id, &pick.offer), None, set, false)
             }
         }
@@ -289,41 +316,10 @@ impl Desk {
         crate::desk::hear_held_back(&self.shared);
     }
 
-    /// The listening model he chose is getting ready, and how far it has got: for the ring around the
-    /// microphone and a line beside it. Nothing when it is ready, or is not a model on this phone. Cheap: asked
-    /// a few times a second while there is something to show.
-    pub fn mic_readying(&self) -> Option<Readying> {
-        self.shared.chooser.mic_readying()
-    }
-
     /// Whether a model chosen for this phone is not ready on this build of the system: the host asks for
     /// time in the background to get it ready ([`Desk::prepare_models`]).
     pub fn models_unprepared(&self) -> bool {
         !self.shared.chooser.unprepared().is_empty()
-    }
-
-    /// What a first run asks once before it downloads anything: the models chosen for this phone that are not
-    /// on it, with their size in all. Nothing when there are none.
-    pub fn downloads_wanted(&self) -> Option<DownloadAsk> {
-        let owed = self.shared.chooser.owed();
-        if owed.is_empty() {
-            return None;
-        }
-        let megabytes = crate::models::megabytes(owed.iter().map(|(_, m)| m.files.iter().map(|f| f.1).sum::<u64>()).sum());
-        let what: Vec<&str> = owed.iter().map(|(job, _)| if *job == ChoiceJob::Voice { "the voice" } else { "speech recognition" }).collect();
-        Some(DownloadAsk { megabytes, title: format!("Download {}?", what.join(" and ")), button: format!("Download ({megabytes}\u{a0}MB)") })
-    }
-
-    /// The coding tools he uses, by id.
-    pub fn tools(&self) -> Vec<String> {
-        self.shared.chooser.tools()
-    }
-
-    /// Whose sign-in writes his summaries, among his coding tools: the one chosen, the ones he can pick from,
-    /// and whether he is to be asked now (several can and none is chosen).
-    pub fn summary_tool(&self) -> SummaryTool {
-        let saved = self.shared.chooser.saved();
-        SummaryTool { chosen: saved.summary_tool.clone(), can: saved.summary_tools(), ask: saved.summary_tool_wanted() }
     }
 
     /// He picked the coding tool whose sign-in writes his summaries. Nothing changes for one that is not his or

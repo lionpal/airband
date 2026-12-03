@@ -19,6 +19,11 @@ pub(crate) struct FakeTower {
     pub(crate) away: std::sync::atomic::AtomicBool,
     /// Answers given once each, in order, before what `answers` scripts: a tower whose answer changes.
     turns: Mutex<HashMap<(String, &'static str), std::collections::VecDeque<Scripted>>>,
+    /// The versions of the radio protocol it reads, when not every one this phone does: any other is refused
+    /// as a tower of its version refuses it.
+    pub(crate) reads: Mutex<Option<airband_core::schema::Range>>,
+    /// The version each request was asked in, in order.
+    pub(crate) spoken: Mutex<Vec<u32>>,
 }
 
 impl FakeTower {
@@ -63,6 +68,14 @@ impl Transport for FakeTower {
             return Err(LinkError::Unreachable(Way::Paired));
         }
         self.asked.lock().unwrap().push((method.to_string(), path.to_string()));
+        self.spoken.lock().unwrap().push(asked.speaks);
+        if let Some(reads) = *self.reads.lock().unwrap()
+            && !reads.reads(asked.speaks) {
+                let speaks = airband_core::radio::SPEAKS.at(reads.newest);
+                // one older than 9 says only the version it speaks
+                let reads = (reads.newest >= 9).then_some(reads);
+                return Ok((426, serde_json::to_value(Refusal::OtherVersion { speaks, reads, older: None }).unwrap()));
+            }
         if let Some(turn) = self.turns.lock().unwrap().iter_mut().find(|((m, p), _)| *m == method.to_string() && fits(p, path)).and_then(|(_, t)| t.pop_front()) {
             return Ok(turn);
         }
@@ -82,6 +95,6 @@ impl Desk {
     pub(crate) fn through(data_dir: &str, host: Arc<dyn DeskHost>, towers: impl Fn(&str) -> Arc<FakeTower> + Send + Sync + 'static) -> Desk {
         let chooser = crate::choices::Chooser::open(data_dir, host.device());
         let dial: Dial = Arc::new(move |link: &str| towers(link) as Arc<dyn Transport>);
-        Desk { shared: Arc::new(Shared { state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses: Arc::default(), key_test: crate::keys::pretend, dial: Some(dial), given: Mutex::default() }), data_dir: data_dir.into() }
+        Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses: Arc::default(), key_test: crate::keys::pretend, dial: Some(dial), given: Mutex::default() }), data_dir: data_dir.into() }
     }
 }

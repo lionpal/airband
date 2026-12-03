@@ -1,9 +1,10 @@
 //! The chat as a radio reads it: the feed, one message whole, its pictures, and the computer's status.
 use super::*;
 
-/// Chat mode: the log, each message cut to a line or two, as [`follow::page`] reads it for this radio.
-pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, Ask(q): Ask<at::Feed>) -> Answer<at::Feed> {
-    Ok(Json(follow::page(&app, &radio, q).await))
+/// Chat mode: the log, each message cut to a line or two, as [`follow::page`] reads it for this radio, in the
+/// version of the protocol it speaks.
+pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, Speaking(version): Speaking, Ask(q): Ask<at::Feed>) -> Answer<at::Feed> {
+    Ok(Json(follow::page(&app, &radio, q).await.in_version(version)))
 }
 
 /// One message: its whole words, as read aloud (`form=spoken`, or `part=asked` for its line as a call reads it),
@@ -30,7 +31,7 @@ pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>,
 /// The next part of a picture's kept copy.
 /// From where in its kept copy (`from`, from the beginning when it is not given).
 pub(super) async fn picture_part(Path(id): Path<String>, Ask(wire::PartQuery { from }): Ask<at::Picture>) -> Answer<at::Picture> {
-    match tokio::task::spawn_blocking(move || pictures::part(&id, from)).await {
+    match tokio::task::spawn_blocking(move || pictures::part(&id, from as usize)).await {
         Ok(part) => part.map(Json).map_err(No),
         Err(_) => Err(No(Refusal::NotNow { reason: Say::PictureUnread.said() })),
     }

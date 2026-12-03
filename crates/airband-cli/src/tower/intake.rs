@@ -93,6 +93,9 @@ impl Taken {
 pub(super) enum Unrecorded {
     /// It could not be written down, so it is not acted on: its tool keeps it and sends it again.
     NotWritten,
+    /// It is written down, and it is in a version of the agent protocol this build does not read: which side
+    /// is older.
+    OtherVersion(Option<airband_core::schema::Older>),
     /// It is written down, and it is not an `airband.agent/1` event this build can read: why, as the reader
     /// said.
     NotAnEvent(String),
@@ -109,6 +112,11 @@ pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded>
         app.db(move |store| store.event(&raw)).await
     };
     written.map_err(|_| Unrecorded::NotWritten)?;
+    // the version is read before the rest, so a tool of another version is told which side to update
+    let said = agent::SPEAKS.read(raw.get("schema").and_then(Value::as_str).unwrap_or_default());
+    if !matches!(said, airband_core::schema::Said::Speaks(_)) {
+        return Err(Unrecorded::OtherVersion(agent::SPEAKS.older(&said)));
+    }
     let ev: AgentEvent = serde_json::from_value(raw).map_err(|e| Unrecorded::NotAnEvent(e.to_string()))?;
     let from = ev.agent.id.clone();
     let by_hook = ev.via == Some(airband_core::agent::Via::Hook);
@@ -134,8 +142,6 @@ pub(super) fn record_and_take(app: &Arc<App>, ev: AgentEvent) -> Result<(), crat
 /// Why an agent's event is not taken in: said back to the tool that sent it, which keeps it no longer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Refused {
-    /// It is in another version of the agent protocol than this tower takes: the one it says it is in.
-    OtherSchema(String),
     /// No team can be found or made for its agent: it has no name it can give a team and no folder with one.
     Unplaced,
 }
@@ -143,16 +149,12 @@ pub(super) enum Refused {
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refused::OtherSchema(theirs) => write!(f, "this version of airband takes {}, not \"{theirs}\"", agent::SCHEMA),
             Refused::Unplaced => f.write_str("airband cannot place an agent that has no name it can give a team and no folder with a name. Start it in a project\u{2019}s folder, or report it with --name."),
         }
     }
 }
 
 pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
-    if ev.schema != agent::SCHEMA {
-        return Err(Refused::OtherSchema(ev.schema));
-    }
     // copies of pictures are made, what he typed at its keyboard is read, and its folder is made real on the
     // disk, before anything is locked
     let kept = pictures_of(&ev);
@@ -199,7 +201,7 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
             log(format!("{logged}: its tool lists {} commands and skills", list.len()));
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.tool_commands = Some(list);
-            s.tool_commands_rev += 1;
+            s.tool_commands_rev.next();
             // a radio holding its list sees the roster change and asks again
             inner.tell();
             return Ok(());
@@ -226,7 +228,7 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
             if !with.is_empty() {
                 log(format!("{logged}: {} with what it says next", if with.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", with.len()) }));
             }
-            enqueue(&mut inner, &id, false, text, kind, with, None);
+            enqueue(&mut inner, &id, false, text, kind.map(Into::into), with, None);
         }
         Event::Picture { shown, .. } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
@@ -341,10 +343,11 @@ mod taken_tests {
     #[tokio::test]
     async fn a_report_refused_is_not_taken_and_is_taken_when_sent_again() {
         let app = crate::tower::http::tests::app("refused-report");
-        let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
-        let mut ev: airband_core::agent::AgentEvent = serde_json::from_value(serde_json::json!({ "schema": "airband.agent/0", "id": "e1", "agent": agent, "event": { "type": "checkin" } })).unwrap();
-        assert!(super::take(&app, ev.clone()).is_err());
-        ev.schema = airband_core::agent::SCHEMA.into();
+        // an agent with no name and no folder cannot be placed in a team
+        let agent = airband_core::agent::Agent { cwd: None, ..crate::adapters::agent_with("a", "test") };
+        let mut ev: airband_core::agent::AgentEvent = serde_json::from_value(serde_json::json!({ "schema": airband_core::agent::SCHEMA, "id": "e1", "agent": agent, "event": { "type": "checkin" } })).unwrap();
+        assert_eq!(super::take(&app, ev.clone()).err(), Some(super::Refused::Unplaced));
+        ev.agent.cwd = Some("/x/shop".into());
         super::take(&app, ev).unwrap();
         assert!(app.read().find("a").is_some(), "the same report, sent again, is taken in");
     }
@@ -368,15 +371,15 @@ mod taken_tests {
         let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
         let ev = |id: &str, event: serde_json::Value| -> airband_core::agent::AgentEvent { serde_json::from_value(serde_json::json!({ "schema": airband_core::agent::SCHEMA, "id": id, "agent": agent, "event": event })).unwrap() };
         super::take(&app, ev("e1", serde_json::json!({ "type": "checkin" }))).unwrap();
-        let roster = || serde_json::to_value(app.read().roster_entries(&[])).unwrap();
+        let roster = || serde_json::to_value(app.read().roster_entries(&Default::default())).unwrap();
         assert!(roster()[0].get("tasks").is_none(), "no list: nothing in the roster");
-        let before = app.read().roster_rev(&[]);
+        let before = app.read().roster_rev(&Default::default());
         super::take(&app, ev("e2", serde_json::json!({ "type": "tasks", "change": { "op": "added", "task": { "id": "1", "title": "write a", "status": "todo" } } }))).unwrap();
         super::take(&app, ev("e3", serde_json::json!({ "type": "tasks", "change": { "op": "added", "task": { "id": "2", "title": "write b", "status": "todo" } } }))).unwrap();
         super::take(&app, ev("e4", serde_json::json!({ "type": "tasks", "change": { "op": "changed", "id": "1", "status": "done" } }))).unwrap();
         let task = |id: &str, title: &str, status| Task { id: id.into(), title: title.into(), status };
-        assert_eq!(app.read().roster_entries(&[])[0].tasks, [task("1", "write a", TaskStatus::Done), task("2", "write b", TaskStatus::Todo)]);
-        assert_ne!(app.read().roster_rev(&[]), before, "a radio that is looking sees the roster change");
+        assert_eq!(app.read().roster_entries(&Default::default())[0].tasks, [task("1", "write a", TaskStatus::Done), task("2", "write b", TaskStatus::Todo)]);
+        assert_ne!(app.read().roster_rev(&Default::default()), before, "a radio that is looking sees the roster change");
         // its titles are its words about his work: never in the log
         crate::tower::logged::take();
         super::take(&app, ev("e5", serde_json::json!({ "type": "tasks", "change": { "op": "added", "task": { "id": "3", "title": "rename the payroll export", "status": "active" } } }))).unwrap();

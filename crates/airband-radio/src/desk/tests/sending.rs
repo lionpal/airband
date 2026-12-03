@@ -25,7 +25,7 @@ fn sent_and_waited_for_the_radio_says_what_came_of_it() {
         Radio::start_with(link(1), host.clone(), Arc::default(), Kept::open("", host), Some(tower)).unwrap()
     };
     let done = Arc::new(FakeTower::default());
-    done.answers::<at::Utterance>(&Outcome::Answered { reply: Reply { say: "Sent to shop two.".into(), done: true, ..Reply::default() } });
+    done.answers::<at::Utterance>(&Outcome::Answered { reply: Reply { say: "Sent to shop two.".into(), came: airband_core::radio::Came::Done, ..Reply::default() } });
     let radio = radio_to(done);
     assert!(matches!(radio.deliver_and_wait("ship it".into(), None), Waited::Delivered));
     radio.stop();
@@ -81,7 +81,7 @@ fn a_notification_answer_goes_only_to_the_computer_it_came_from() {
 #[test]
 fn words_waiting_for_files_go_once_no_file_is_still_on_its_way() {
     let mut state = State::default();
-    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None }, station: StationId::new("s"), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into() };
+    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: StationId::new("s"), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into() };
     state.uploads.push(upload(UploadState::Sending));
     state.after_files = Some(AfterFiles { text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
     assert!(settled(&mut state).is_none(), "the words went before the file got there");
@@ -197,7 +197,7 @@ fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
     let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into() });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into() });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
     assert!(radio.unsent().is_empty(), "the words went ahead of the file");
     assert_eq!(desk.view().after_files.as_deref(), Some("look at this"));

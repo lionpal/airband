@@ -28,7 +28,7 @@ pub(super) fn token(here: &Here) -> Option<String> {
 /// The account record in Claude Code's account file.
 pub(super) fn oauth_account(file: &Path) -> Option<Value> {
     let d: Value = serde_json::from_str(&airband_io::files::read_text(file).ok()??).ok()?;
-    d.get(super::row("account_record")).cloned()
+    d.get(super::row(crate::adapters::tools::claude_code::Row::AccountRecord)).cloned()
 }
 /// Set `oauthAccount`, reading the file again just before writing so nothing else in it is lost.
 pub(super) fn set_oauth_account(file: &Path, acct: &Value) -> Res<()> {
@@ -39,7 +39,7 @@ pub(super) fn set_oauth_account(file: &Path, acct: &Value) -> Res<()> {
 pub(super) fn with_oauth_account(file: &Path, acct: &Value) -> Res<String> {
     let text = airband_io::files::read_text(file).map_err(|e| format!("{}: {e}", file.display()))?.ok_or_else(|| format!("{} is not there", file.display()))?;
     let mut d: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-    d.as_object_mut().ok_or_else(|| format!("{} is not in the form expected", file.display()))?.insert(super::row("account_record"), acct.clone());
+    d.as_object_mut().ok_or_else(|| format!("{} is not in the form expected", file.display()))?.insert(super::row(crate::adapters::tools::claude_code::Row::AccountRecord), acct.clone());
     serde_json::to_string_pretty(&d).map_err(|e| e.to_string().into())
 }
 /// His own file, which holds his login: whole or not at all, and as private as it was.

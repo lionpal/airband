@@ -146,13 +146,6 @@ pub(crate) fn looked(agent: &airband_core::agent::Agent) -> Value {
     serde_json::json!({ "glance": seen(&super::glance(agent)), "touched": super::touched(agent), "steps": super::steps(agent, 0), "told": super::told(agent, 0).1 })
 }
 
-/// Every fact a tool's code asks its row for is there: an empty answer would be a made-up value.
-pub(crate) fn row_has(tool: &str, facts: &[&str]) {
-    for fact in facts {
-        assert!(!super::row_says(tool, fact).is_empty(), "the row of {tool} says nothing for {fact}");
-    }
-}
-
 /// What a tool's adapter makes of each of its fixture steps: the events each notification reports, and for one
 /// that asks leave, the request put to him and the answers the tool is given for yes, for no with a reason and
 /// for a bare no.

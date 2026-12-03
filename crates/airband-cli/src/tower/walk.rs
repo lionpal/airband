@@ -94,11 +94,11 @@ pub(super) async fn new_team(app: &Arc<App>, new: NewProject) -> Result<ProjectM
     let at = folder.display().to_string();
     let (id, name) = project_team(app, &at, name)?;
     if !starts.is_ok_and(|(_, l)| l.held.is_some()) {
-        return Ok(ProjectMade { say: Say::ProjectReady(&name).said(), team: name, id: id.into(), effect: None });
+        return Ok(ProjectMade { say: Say::ProjectReady(&name).said(), team: name, id, effect: None });
     }
     let place = Place { name: name.clone(), folder: at };
     let reply = launch::launch(app, &place, &Idea { tool: new.tool.clone(), project: Some(place.clone()), model: None, effort: None, task: String::new() }).await.unwrap_or_else(|refused| refused);
-    Ok(ProjectMade { say: reply.say, team: name, id: id.into(), effect: reply.effect })
+    Ok(ProjectMade { say: reply.say, team: name, id, effect: reply.effect })
 }
 
 /// The folder a new team works in: one he made, called exactly as he wrote the name (one part of a path, not

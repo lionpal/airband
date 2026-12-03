@@ -88,6 +88,7 @@ mod status;
 mod tasks;
 mod walk;
 pub(crate) use probe::{progress, triage, try_model};
+pub(crate) use reached::unanswered;
 pub(crate) use serve::run;
 pub(crate) use status::{STATUS_PATH, Status};
 pub(crate) use relay_link::{RelaySaid, close_channel};
@@ -138,8 +139,6 @@ use airband_core::HOLD;
 /// [`state::Presence`]). Longer than a radio waits for an answer before it asks again (50 seconds), so one
 /// request lost on the way does not make it gone.
 const THERE: Duration = Duration::from_secs(60);
-/// How old something an agent said can be and still be read out when he turns reading aloud back on.
-const STILL_NEWS: Duration = Duration::from_secs(600);
 /// A radio that took a transmission and never said "ready" is assumed free again after this.
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long an agent that stopped to wait for background work of its own still counts as working. A product

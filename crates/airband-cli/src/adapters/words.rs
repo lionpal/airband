@@ -7,13 +7,13 @@ use serde_json::Value;
 /// what it is doing (`doing`), what it asks leave for (`asks`), whether it is bookkeeping, and its part
 /// (`role`: subagent, question, files, artifact). Null when the row does not list it.
 pub(crate) fn tool_use(harness: &str, tool: &str) -> Value {
-    super::tool_row(harness).map(|t| t.with["tools"][tool].clone()).unwrap_or(Value::Null)
+    super::tool_row(harness).and_then(|t| t.said(airband_core::catalog::ToolKey::Tools)).map_or(Value::Null, |all| all[tool].clone())
 }
 
 
 /// The tools a row gives one of these parts, by their own names.
 pub(crate) fn with_role(harness: &str, roles: &[&str]) -> Vec<String> {
-    let tools = super::tool_row(harness).and_then(|t| t.with["tools"].as_object().cloned()).unwrap_or_default();
+    let tools = super::tool_row(harness).and_then(|t| t.said(airband_core::catalog::ToolKey::Tools)).and_then(|all| all.as_object().cloned()).unwrap_or_default();
     tools.into_iter().filter(|(_, v)| v["role"].as_str().is_some_and(|r| roles.contains(&r))).map(|(k, _)| k).collect()
 }
 

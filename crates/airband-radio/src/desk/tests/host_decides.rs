@@ -1,0 +1,141 @@
+//! What the phone's screens once worked out for themselves and the desk now says: the message he picked and the
+//! words of the place he types, the first run's screens, what Settings show and when, pairing, and what the desk
+//! keeps in the folder shared with the app's extensions.
+use super::*;
+
+fn link(n: u8) -> String {
+    format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t{n}&name=computer%20{n}")
+}
+
+#[test]
+fn the_message_he_picked_names_where_his_words_go_until_they_are_sent_or_he_looks_elsewhere() {
+    let desk = desk_of(two());
+    let composer = || desk.view().composer;
+    // nothing picked, nobody looked at: his words go wherever they are for
+    assert_eq!((composer().picked, composer().placeholder.as_str(), composer().line), (None, "say anything", None));
+    // looking at an agent: its name
+    desk.look(None, Some("ff one".into()));
+    assert_eq!((composer().agent.as_deref(), composer().placeholder.as_str(), composer().shows_to), (Some("ff one"), "message ff one", false));
+    // a message picked: whoever wrote it, and a tap on the line lets go of it
+    desk.pick(Some("q1".into()));
+    let picked = composer();
+    assert_eq!((picked.picked.as_deref(), picked.agent.as_deref(), picked.to.as_deref()), (Some("q1"), Some("shop two"), Some("shop two")));
+    assert_eq!((picked.placeholder.as_str(), picked.line.as_deref(), picked.shows_to), ("reply to shop two", Some("to shop two \u{b7} tap here to undo"), true));
+    desk.pick(None);
+    assert_eq!(composer().picked, None);
+    // looking elsewhere lets go of it
+    desk.pick(Some("q1".into()));
+    desk.look(None, None);
+    assert_eq!(composer().picked, None);
+    // a message no longer in the chat is not picked
+    desk.pick(Some("gone".into()));
+    assert_eq!((composer().picked, composer().agent), (None, None));
+    // what he sends next answers it, and it is let go
+    desk.pick(Some("q1".into()));
+    let _ = desk.send("yes".into(), None, None, None);
+    assert_eq!(composer().picked, None);
+    assert_eq!(desk.shared.state.lock().unwrap().computers[0].radio.unsent().last().and_then(|u| u.re.clone()).as_deref(), Some("q1"));
+}
+
+#[test]
+fn what_settings_show_is_said_only_while_a_screen_of_them_is_open() {
+    let desk = desk_of(State::default());
+    assert!(desk.view().settings.is_none());
+    desk.settings_open(true);
+    let shown = desk.view().settings.expect("open: said");
+    assert!(!shown.jobs.is_empty() && shown.first_run.is_none());
+    desk.settings_open(false);
+    assert!(desk.view().settings.is_none());
+}
+
+#[test]
+fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_already_skips_that() {
+    let first_run = |desk: &Desk| desk.view().settings.and_then(|s| s.first_run).expect("a first run is open");
+    let desk = desk_of(State::default());
+    desk.first_run_open(0);
+    let start = first_run(&desk);
+    let jobs = desk.view().settings.unwrap().jobs.len() as u32;
+    // no coding agent picked: the first screen waits for one, none is picked for him
+    assert_eq!((start.page, start.steps, start.back, start.can_go), (FirstRunPage::Tools, jobs + 2, false, false));
+    assert_eq!(desk.first_run_go(), FirstRunNext::Nothing);
+    // past it: every job, then the computer's screen, whose button scans
+    desk.first_run_open(1);
+    for n in 1..=jobs {
+        assert!(matches!(first_run(&desk).page, FirstRunPage::Job { .. }), "screen {n}");
+        assert_eq!(desk.first_run_go(), FirstRunNext::Moved);
+    }
+    let computer = first_run(&desk);
+    assert_eq!((computer.page, computer.go, computer.paste, computer.done), (FirstRunPage::Computer, FirstRunGo::Scan, true, false));
+    assert_eq!(desk.first_run_go(), FirstRunNext::Scan);
+    desk.first_run_back();
+    assert!(matches!(first_run(&desk).page, FirstRunPage::Job { .. }));
+    desk.first_run_close();
+    assert!(desk.view().settings.is_none());
+    // paired already: the last job finishes it, and there is no computer's screen
+    let paired = desk_of(two());
+    paired.first_run_open(jobs);
+    assert_eq!(first_run(&paired).steps, jobs + 1);
+    assert_eq!(paired.first_run_go(), FirstRunNext::Finish);
+}
+
+#[test]
+fn pairing_writes_nothing_over_links_it_has_not_read_and_keeps_each_link_once() {
+    let desk = desk_of(State::default());
+    let told = |why: &str| LinksNow { keep: None, told: Some(why.into()), not_kept: super::super::pairing::NOT_KEPT.into() };
+    let unread = told(super::super::pairing::LINKS_UNREAD);
+    // what is not a link is said so, whatever else
+    assert_eq!(desk.pair("hello".into()), told(super::super::pairing::NOT_A_LINK));
+    // until the kept links are read, nothing is kept in their place
+    assert_eq!(desk.pair(link(1)), unread);
+    assert_eq!(desk.forget_all(), unread);
+    assert_eq!(desk.links_read(KeptLinks::Unread), unread);
+    assert_eq!(desk.links_read(KeptLinks::Found { links: vec![link(1)] }).keep, Some(vec![link(1)]));
+    // read once: not again, so a later unlock does not undo what he did since
+    assert_eq!(desk.links_read(KeptLinks::Nothing).keep, None);
+    // a link he has already is nothing new; another is added
+    assert_eq!(desk.pair(format!(" {} ", link(1))).keep, None);
+    assert_eq!(desk.pair(link(2)).keep, Some(vec![link(1), link(2)]));
+    assert_eq!(desk.forget_all().keep, Some(Vec::new()));
+    desk.stop();
+}
+
+#[test]
+fn the_desk_keeps_the_colours_and_the_tile_in_the_shared_folder_itself_when_they_change() {
+    let dir = temp_dir("kept-shared");
+    let mut state = two();
+    state.computers[0].agents[0].state = AgentState::Asking;
+    let desk = desk_of(state);
+    // with no folder, nothing is kept and nothing is to be drawn
+    assert_eq!(desk.view().tile, DeskTile::default());
+    let folder = crate::SharedFolder::new(dir.display().to_string());
+    desk.use_shared(folder.clone());
+    let view = desk.view();
+    assert_eq!((view.tile.written, view.tile.shown), (1, 1));
+    assert_eq!(folder.colours(), view.colours);
+    assert!(matches!(folder.tile().small, crate::TileShows::Waiting { .. }));
+    // nothing changed: nothing written again
+    assert_eq!(desk.view().tile, view.tile);
+    // what is waiting changes: written, and drawn again
+    desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Working;
+    let after = desk.view().tile;
+    assert_eq!((after.written, after.shown), (2, 2));
+    assert!(!matches!(folder.tile().small, crate::TileShows::Waiting { .. }));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_page_open_on_his_screen_reads_its_part_of_the_view_and_only_while_it_is_open() {
+    let desk = desk_of(two());
+    let ids = |m: Vec<ChatMessage>| m.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    assert!(desk.view().context.is_none() && desk.view().reach.is_none());
+    // the context of a question: what was said before it, the same as asked for it alone
+    desk.context_open(Some("q1".into()));
+    assert_eq!(desk.view().context.map(ids), Some(ids(desk.thread("q1".into()))));
+    desk.context_open(None);
+    assert!(desk.view().context.is_none());
+    // the connection page: each computer
+    desk.connection_open(true);
+    assert_eq!(desk.view().reach.map(|r| r.len()), Some(2));
+    desk.connection_open(false);
+    assert_eq!(desk.view().reach, None);
+}

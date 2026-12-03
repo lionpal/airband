@@ -1,6 +1,20 @@
 //! Asking the model that reads for the tower: by its service, a command, or a server on this computer. Which
 //! one is chosen, and what came of the last time, is `chosen`'s.
 #![expect(clippy::disallowed_macros, reason = "each reader service's own request bodies")]
+
+airband_core::row_keys! {
+    /// What a reader's `by` says, by name: the names the readers here read. A test holds airband's own rows
+    /// for reading to these (`a_reading_row_says_only_what_the_readers_read`).
+    pub(in crate::tower) enum Told {
+        Model = "model",
+        Server = "server",
+        Cold = "cold",
+        Shaped = "shaped",
+        Argv = "argv",
+        WithShape = "with_shape",
+        Brief = "brief",
+    }
+}
 use super::*;
 
 /// What a model is asked to see that it answers at all.
@@ -77,12 +91,12 @@ pub(crate) const READERS: &[Reader] = &[
     Reader { is: Interface { name: "chat", can: &[], told: &[] }, runs: false, ask: |_, m, by, prompt, shape| Box::pin(chat(m, by, prompt, shape)), program: |_, _| None },
     // A model the tower fetches and runs itself on this computer (`local.rs`), spoken to by the same chat
     // interface held to shape. `model` is named as the server takes it; `server` is the program that runs it.
-    Reader { is: Interface { name: ON_THIS_COMPUTER, can: &[], told: &["model", "server"] }, runs: true, ask: |s, _, by, prompt, shape| Box::pin(on_this_computer(s.local.clone(), by, prompt, shape)), program: |_, _| None },
+    Reader { is: Interface { name: ON_THIS_COMPUTER, can: &[], told: &[Told::Model.name(), Told::Server.name()] }, runs: true, ask: |s, _, by, prompt, shape| Box::pin(on_this_computer(s.local.clone(), by, prompt, shape)), program: |_, _| None },
     // A program on this computer: the prompt on standard input, the answer on standard output. `argv` is the
     // usual command; `argv` in his settings replaces it. It can hand the program a brief (`{brief}`, and a
     // folder to run in that holds one), the shape of the answer as a file (`{shape}`), and his settings
     // (`{model}` and the like).
-    Reader { is: Interface { name: "command", can: &["brief", "shape", "settings"], told: &["argv"] }, runs: true, ask: |s, m, by, prompt, shape| Box::pin(command(&*s.procs, m, by, prompt, shape)), program: |m, by| command_argv(m, by).into_iter().next() },
+    Reader { is: Interface { name: "command", can: &["brief", "shape", "settings"], told: &[Told::Argv.name()] }, runs: true, ask: |s, m, by, prompt, shape| Box::pin(command(&*s.procs, m, by, prompt, shape)), program: |m, by| command_argv(m, by).into_iter().next() },
 ];
 
 pub(super) const ON_THIS_COMPUTER: &str = "on-this-computer";
@@ -96,7 +110,7 @@ pub(crate) fn reads(offer: &Offer) -> bool {
 /// of those.
 pub(crate) fn local_model(model: &Summarizer) -> Option<(String, String)> {
     let (_, offer) = model.offer(Job::Summary)?;
-    READERS.iter().find(|r| r.is.name == ON_THIS_COMPUTER && r.is.fits(&offer)).map(|_| (offer.by.text("model").to_string(), offer.by.text("server").to_string()))
+    READERS.iter().find(|r| r.is.name == ON_THIS_COMPUTER && r.is.fits(&offer)).map(|_| (offer.by.text(Told::Model).to_string(), offer.by.text(Told::Server).to_string()))
 }
 
 /// Ask one model, through whichever interface its row names, with what `settings` runs it with.
@@ -117,10 +131,10 @@ pub(super) async fn ask(settings: &Settings, model: &Summarizer, prompt: String,
 
 pub(super) async fn chat(model: &Summarizer, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
     let mut body = json!({ "model": model.get(Job::Summary, "model"), "messages": [{ "role": "user", "content": prompt }] });
-    if by.flag("cold") {
+    if by.flag(Told::Cold) {
         body["temperature"] = json!(0);
     }
-    if let (true, Some(shape)) = (by.flag("shaped"), shape) {
+    if let (true, Some(shape)) = (by.flag(Told::Shaped), shape) {
         body["response_format"] = shaped(shape);
     }
     let url = format!("{}/chat/completions", model.get(Job::Summary, "url").trim_end_matches('/'));
@@ -132,7 +146,7 @@ pub(super) async fn chat(model: &Summarizer, by: &By, prompt: String, shape: Opt
 }
 
 pub(super) async fn on_this_computer(local: Arc<super::local::Local>, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
-    let (name, server) = (by.text("model").to_string(), by.text("server").to_string());
+    let (name, server) = (by.text(Told::Model).to_string(), by.text(Told::Server).to_string());
     let url = {
         let name = name.clone();
         tokio::task::spawn_blocking(move || local.ensure(&name, &server, super::local::Patience::Moment)).await.map_err(|e| Failed(Trouble::Program, e.to_string()))?.map_err(|e| Failed(Trouble::Program, e))?
@@ -153,7 +167,7 @@ fn shaped(shape: Value) -> Value {
 fn command_argv(model: &Summarizer, by: &By) -> Vec<String> {
     match model.set.get("argv").and_then(|a| a.as_array()) {
         Some(own) => own.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
-        None => by.list("argv"),
+        None => by.list(Told::Argv),
     }
 }
 
@@ -186,7 +200,7 @@ pub(super) async fn command(procs: &dyn crate::tower::edges::procs::Procs, model
     // of them.
     let mut argv = argv;
     if let Some(at) = argv.iter().position(|a| has_place(a, "with_shape")) {
-        argv.splice(at..=at, if shape.is_some() { by.list("with_shape") } else { Vec::new() });
+        argv.splice(at..=at, if shape.is_some() { by.list(Told::WithShape) } else { Vec::new() });
     }
     match &shape {
         Some(shape) if argv.iter().any(|a| has_place(a, "shape")) => {

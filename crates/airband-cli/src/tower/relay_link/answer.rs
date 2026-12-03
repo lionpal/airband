@@ -82,7 +82,7 @@ impl Serve {
             Some(Ok(call)) => Some(call),
             // opened with this pairing's key, in a version this tower cannot read: answered so, not dropped
             Some(Err(unread)) => {
-                let no = Refusal::OtherVersion { speaks: airband_core::radio::SCHEMA.into() };
+                let no = Refusal::other_version("");
                 let sealed = self.keys.seal_answer_for_relay(&Answer { id: unread.id, status: no.status(), body: serde_json::to_value(&no).unwrap_or_default() });
                 return self.send_back(&request_id, kept, Some(sealed)).await;
             }
@@ -122,7 +122,7 @@ impl Serve {
     async fn kept(&self, call: &Call, now: u64) -> (u16, Value) {
         let via = Via::RelayKept;
         // something he said, read as what it is: its id, as the tower takes it
-        let said: Option<String> = (call.method == airband_core::radio::wire::Method::Post && call.path == <airband_core::radio::wire::at::Utterance as airband_core::radio::wire::Endpoint>::PATH).then(|| serde_json::from_value::<airband_core::radio::Utterance>(call.body.clone()).ok()).flatten().map(|u| u.id).filter(|id| !id.is_empty());
+        let said: Option<String> = (call.method == airband_core::radio::wire::Method::Post && call.path == <airband_core::radio::wire::at::Utterance as airband_core::radio::wire::Endpoint>::PATH).then(|| serde_json::from_value::<airband_core::radio::Utterance>(call.body.clone()).ok()).flatten().map(|u| u.id.into_string()).filter(|id| !id.is_empty());
         if said.is_some() && now.saturating_sub(call.t) <= airband_core::relay::HELD_FOR_MS {
             log(format!("{} said this while the tower was away", self.tag));
             return self.dispatch(call, via, false).await;

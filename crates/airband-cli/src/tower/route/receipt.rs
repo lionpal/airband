@@ -21,7 +21,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
     // same utterance arriving twice (a retry, or two ways at once) is taken once. The record is then read
     // with that lock let go, so the database never holds up the rest of the tower; one that turns out to be
     // answered already, or cannot be read, lets the id go again.
-    if !app.change().answering.insert(u.id.clone()) {
+    if !app.change().answering.insert(u.id.to_string()) {
         log(format!("utterance {} from {} by {via}: asked after, still being answered", u.id, radio_tag(&radio)));
         return Ok(Outcome::Taken);
     }
@@ -35,7 +35,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
             // as it stands now: a tool it went to may have said since what came of it
             let reply = {
                 let mut inner = app.change();
-                inner.answering.remove(&u.id);
+                inner.answering.remove(u.id.as_str());
                 inner.answer_now(&u.id, kept)
             };
             log(format!("utterance {} from {} by {via}: already answered, the same answer given again", u.id, radio_tag(&radio)));
@@ -45,15 +45,15 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
         Receipt::Interrupted(handed) => {
             let reply = after_stopping(app, &handed);
             let mut inner = app.change();
-            inner.answering.remove(&u.id);
+            inner.answering.remove(u.id.as_str());
             // written to its receipt with the next lines: asked again before then, it is the same answer
-            inner.answered.push((u.id.clone(), reply.clone()));
+            inner.answered.push(Answered { id: u.id.to_string(), reply: reply.clone() });
             log(format!("utterance {} from {} by {via}: handed over part way before a restart; what came of it given, nothing handed over again", u.id, radio_tag(&radio)));
             return Ok(Outcome::Answered { reply });
         }
         // the radio keeps it and sends it again: answered now, it might be answered twice
         Receipt::Unknown(why) => {
-            app.change().answering.remove(&u.id);
+            app.change().answering.remove(u.id.as_str());
             log(format!("utterance {} from {} by {via}: whether it was answered could not be read ({why})", u.id, radio_tag(&radio)));
             return Err(Refusal::NotNow { reason: Say::RecordsUnchecked.said() });
         }
@@ -78,12 +78,12 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
         // one line for everything he says: its id (the same on the phone and at the relay), how it came, what
         // became of it and how long that took
         let took = began.elapsed();
-        app.trail.answered(status::Answered { id: u.id.clone(), radio: radio.clone(), via: came, took_ms: took.as_millis() as u64 });
+        app.trail.answered(status::Answered { id: u.id.to_string(), radio: radio.clone(), via: came, took_ms: took.as_millis() as u64 });
         log(format!("utterance {} from {} by {via}: answered in {:.1} s{}{}", u.id, radio_tag(&radio), took.as_secs_f32(), if reply.say.is_empty() { String::new() } else { format!(" ({} characters said back)", reply.say.chars().count()) }, if took > SLOW { ", which is slow" } else { "" }));
         // The answer is handed to the saver after the lines that came of it, and written with them in one go,
         // so it is never on record while they are not. The id stays among those being answered until it is
         // written: the same words sent again meanwhile are told they are taken, never answered a second time.
-        app.change().answered.push((u.id.clone(), reply.clone()));
+        app.change().answered.push(Answered { id: u.id.to_string(), reply: reply.clone() });
         let written = app.clone();
         let written = tokio::task::spawn_blocking(move || written.saver.flush()).await.unwrap_or(false);
         let mut inner = app.change();
@@ -91,7 +91,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
         // told they are taken, never answered a second time. Once the saver has written it, the state lets go of
         // the id itself (`Saver::written`), and a resend is given the answer on record
         if written {
-            inner.answering.remove(&u.id);
+            inner.answering.remove(u.id.as_str());
         } else {
             log(format!("utterance {}: its answer is not written down yet; it is kept as being answered", u.id));
         }
@@ -100,7 +100,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
     // a line whose worker has gone takes nothing: he is told to send it again, never told it was taken
     if queued.is_err() {
         // nothing will answer it, so the same words sent again are answered then
-        app.change().answering.remove(&id);
+        app.change().answering.remove(id.as_str());
         return Err(Refusal::NotNow { reason: "This computer could not take that just now. It is sent again in a moment.".into() });
     }
     Ok(Outcome::Taken)
@@ -121,11 +121,11 @@ pub(super) fn after_stopping(app: &App, handed: &store::Handed) -> Reply {
         .iter()
         .flatten()
         .filter(|(id, _)| !reached.contains(&id.as_str()))
-        .map(|(id, was)| (Missed { agent: id.clone(), why: if handed.failed.contains(id) { NotReachable::Failed } else { NotReachable::Untold } }, name(id, was)))
+        .map(|(id, was)| (Missed { agent: id.into(), why: if handed.failed.contains(id) { NotReachable::Failed } else { NotReachable::Untold } }, name(id, was)))
         .collect();
     let failed: Vec<String> = missed.iter().map(|(_, n)| n.clone()).collect();
     let undelivered = (!missed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: missed.into_iter().map(|(m, _)| m).collect() }));
-    Reply { done: undelivered.is_none(), undelivered, ..reply(Say::SentTo { sent: &sent, failed: &failed }.said(), false) }
+    Reply { came: if undelivered.is_none() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, ..reply(Say::SentTo { sent: &sent, failed: &failed }.said(), false) }
 }
 
 #[cfg(test)]

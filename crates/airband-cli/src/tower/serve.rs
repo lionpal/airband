@@ -181,7 +181,9 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let store = Arc::new(Store::open(&config::dir().join("airband.db"))?);
     let (saved, entries) = store.load(LOG_KEEP)?;
     let (seq, rev) = store.last_counts()?;
-    let mut inner = Inner { sessions: saved.sessions, teams: saved.teams, here: config::station(&cfg), held: saved.held, menus: saved.menus, tools: saved.tools, placed: saved.placed, seq, rev, log: entries, ..Inner::default() };
+    let mut inner = Inner::default();
+    (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries);
+    inner.counted_before(seq, rev);
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
     let looked = Looked::now(&inner);

@@ -76,7 +76,8 @@ pub struct DeskMember {
     pub terminal: bool,
     /// He can end it from here: the computer runs it, or its tool can put a session away.
     pub ends: bool,
-    /// He can stop what it is doing now: it is at work, and run by its computer.
+    /// He can stop what it is doing now, as its computer says ([`crate::ChatAgent::stops`]). False when its
+    /// computer does not say (its airband is older): no Stop is offered for it, and it can be stopped there.
     pub can_stop: bool,
     /// The teams it can be moved to, by their [`DeskRoom::id`], in the order they are shown: the others on its
     /// computer.
@@ -204,9 +205,57 @@ pub struct DeskView {
     pub tools: Vec<CodingTool>,
     /// What to say when a computer cannot be reached: which ones, when he has several.
     pub cannot_reach: String,
+    /// The computers that will not talk to this phone until one of the two is updated, and which one:
+    /// `cannot_reach` says the same in words.
+    pub update: Vec<DeskUpdate>,
     /// He is looking at an agent his words cannot reach: said where he types, before he does. What he sends it
     /// anyway is kept in the chat as not delivered.
     pub no_way_in: Option<DeskNoWayIn>,
+    /// Where his next words go, and what the place he types and talks says of it.
+    pub composer: DeskComposer,
+    /// The listening model he chose is getting ready, and how far it has got: the ring around the microphone
+    /// and the line above it. Nothing once it is ready, or when what listens is not a model on this phone.
+    pub mic_readying: Option<crate::choices::Readying>,
+    /// What Settings and the first run show, while one of them is open ([`Desk::settings_open`]).
+    pub settings: Option<DeskSettings>,
+    /// What became of the tile's file in the shared folder, which the desk keeps ([`Desk::use_shared`]).
+    pub tile: DeskTile,
+    /// What was said between him and an agent before the question whose context is open, oldest first. Nothing
+    /// while no context is open ([`Desk::context_open`]).
+    pub context: Option<Vec<ChatMessage>>,
+    /// How each computer was last reached, while the connection page is open ([`Desk::connection_open`]).
+    pub reach: Option<Vec<DeskReach>>,
+}
+/// A computer that reads no version of airband's radio protocol that this phone reads.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskUpdate {
+    /// The computer, by its [`DeskComputer::id`].
+    pub computer: String,
+    pub update: Update,
+}
+/// Which is to be updated so a computer and this phone can talk again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Update {
+    /// This app: the computer runs a newer airband.
+    App,
+    /// airband on the computer: it is older than this app.
+    Computer,
+}
+impl Update {
+    /// From which side of the conversation is older: this phone asks, the computer answers.
+    pub(crate) fn of(older: airband_core::schema::Older) -> Update {
+        match older {
+            airband_core::schema::Older::Asker => Update::App,
+            airband_core::schema::Older::Answerer => Update::Computer,
+        }
+    }
+    /// What he is told, with the computer's name.
+    pub(crate) fn said(self, computer: &str) -> String {
+        match self {
+            Update::App => format!("Update the app to reach {computer}."),
+            Update::Computer => format!("Update airband on {computer}."),
+        }
+    }
 }
 /// An agent his words cannot reach, as the place he types says so.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -278,6 +327,9 @@ pub struct DeskUpload {
     pub state: UploadState,
     /// Why it did not get there, in words for him, when it failed.
     pub why: Option<String>,
+    /// How much of it has reached his computer, from 0 to 1, for the ring over it. Nothing while its size is
+    /// not known.
+    pub part: Option<f64>,
 }
 /// How far a file he attached has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -296,7 +348,7 @@ pub enum UploadState {
 pub struct DeskReach {
     /// The computer, by its [`DeskComputer::id`], and what it is called to him.
     pub id: String,
-    pub computer: String,
+    pub computer_name: String,
     pub relay: Option<String>,
     pub near: Option<String>,
 }

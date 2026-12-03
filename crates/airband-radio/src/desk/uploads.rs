@@ -115,10 +115,12 @@ impl Desk {
         let total = airband_io::files::metadata(std::path::Path::new(&file_path)).map(|m| m.len()).unwrap_or(0);
         let radio = {
             let mut state = self.shared.state.lock().unwrap();
-            // everything attached to one message goes to one computer: the first file's
+            // everything attached to one message goes to one computer: the first file's, else where his next
+            // words go, which the message he picked says
+            let re = re.or_else(|| state.picked.clone());
             let station = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref())).ok_or_else(RadioError::no_computer)?;
             let radio = state.computer(&station).map(|s| s.radio.clone()).ok_or_else(RadioError::no_computer)?;
-            state.uploads.push(Upload { shown: DeskUpload { id: id.clone(), name: name.clone(), sent: 0, total, state: UploadState::Sending, why: None }, station, dropped: dropped.clone(), file_path: file_path.clone(), name: name.clone() });
+            state.uploads.push(Upload { shown: DeskUpload { id: id.clone(), name: name.clone(), sent: 0, total, state: UploadState::Sending, why: None, part: None }, station, dropped: dropped.clone(), file_path: file_path.clone(), name: name.clone() });
             radio
         };
         self.shared.host.changed();

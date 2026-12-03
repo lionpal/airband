@@ -1,4 +1,4 @@
-//! `airband.radio/8` ([`SCHEMA`]): what goes between the tower and a radio (the app on the phone, in the car, on a desk).
+//! `airband.radio/9` ([`SCHEMA`], read back to [`SPEAKS`]`.oldest`): what goes between the tower and a radio (the app on the phone, in the car, on a desk).
 //!
 //! The radio asks; the tower answers. All under `/v1/radio/`; every route, with the types it takes and gives,
 //! is one [`wire::Endpoint`] in [`wire::at`]. Sent straight to the tower with
@@ -25,11 +25,26 @@ use serde::{Deserialize, Serialize};
 
 mod asks;
 mod feed;
+pub mod contract;
+pub mod rules;
+mod versions;
 pub mod wire;
 pub use asks::*;
 pub use feed::*;
+pub use versions::InVersion;
 
-pub const SCHEMA: &str = "airband.radio/8";
+/// The versions of this protocol this build reads and answers in. A tower answers a radio in the version the
+/// radio said; a radio speaks the newest version its tower reads (docs/protocols.md, "Compatibility").
+pub const SPEAKS: crate::schema::Speaks = crate::schema::Speaks { name: "airband.radio", oldest: 8, newest: 9 };
+/// What this build writes: [`SPEAKS`] at its newest.
+pub const SCHEMA: &str = "airband.radio/9";
+
+/// The radio protocol, for a [`crate::schema::Schema`] field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Protocol;
+impl crate::schema::Versioned for Protocol {
+    const SPEAKS: crate::schema::Speaks = SPEAKS;
+}
 
 /// Where every request of a radio's goes on the tower. A radio's token opens these and nothing else.
 pub const PATH: &str = "/v1/radio/";
@@ -77,10 +92,10 @@ pub enum Kind {
 /// One thing an agent has to say.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Transmission {
-    pub id: String,
+    pub id: crate::ids::MessageId,
     /// The agent that said it, by id; empty for airband's own words.
     #[serde(default)]
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
     pub callsign: String,
     pub kind: Kind,
     /// The words to speak, callsign first.
@@ -90,16 +105,24 @@ pub struct Transmission {
     pub waiting: u32,
 }
 
+/// `POST heard`: that transmission was read out to him to the end.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Heard {
-    pub id: String,
+    pub id: crate::ids::MessageId,
+}
+
+/// `POST seen` (new in `airband.radio/9`): these lines of the chat are on screen in front of him. What that does
+/// is the tower's to say ([`rules::seen_is_read`]); a radio says only what is on screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    pub ids: Vec<crate::ids::MessageId>,
 }
 
 /// `POST unheard`: that transmission made no sound on this radio, and why, in words for the log. The tower keeps
 /// it queued and hands this radio nothing more for a minute.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Unheard {
-    pub id: String,
+    pub id: crate::ids::MessageId,
     pub why: String,
 }
 
@@ -108,15 +131,15 @@ pub struct Utterance {
     pub text: String,
     /// Random, the same on every retry of this utterance: the tower takes each id once, and tells what came
     /// of it under this id.
-    pub id: String,
+    pub id: crate::ids::UtteranceId,
     /// The message this answers, when the radio knows: the transmission just spoken, or the chat line he
     /// replied to. With it the tower need not work out who it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub re: Option<String>,
+    pub re: Option<crate::ids::MessageId>,
     /// The team whose room he was looking at when he said it, by the team's id. With it, and no tag or `re`, the
     /// tower chooses only among that team's agents. Left out, it chooses among all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
+    pub scope: Option<crate::ids::TeamId>,
     /// When this is a quick message: the two words on the button he tapped. `text` is then the whole
     /// instruction it stands for. The chat shows the label; the agent gets the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,7 +154,7 @@ pub struct Utterance {
     /// The agents he addressed by picking them on his screen, by id. With these the tower reads nothing to
     /// find who it is for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub to: Vec<String>,
+    pub to: Vec<crate::ids::AgentId>,
     /// What he did, when it was a button and not words. Words are never read as one of these: text is only
     /// ever what he said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,7 +258,7 @@ pub enum Rejected {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settled {
     /// The utterance's id.
-    pub id: String,
+    pub id: crate::ids::UtteranceId,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
@@ -274,17 +297,57 @@ pub fn quick_defaults() -> Vec<Quick> {
     .collect()
 }
 
+/// How an utterance came out, as far as what the tower says back goes. One of three, never two.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "CameOnTheWire", into = "CameOnTheWire")]
+pub enum Came {
+    /// Not as he asked, or not whole: `say` tells him what happened, and a radio with a screen shows it.
+    #[default]
+    Told,
+    /// What he asked was done, whole, and `say` only confirms it. A radio with a screen already shows it (his
+    /// words are in the chat), so it does not show `say`.
+    Done,
+    /// It answered a request for leave that had ended already: nothing was allowed or refused, and `say` says so.
+    RequestOver,
+}
+
+/// [`Came`] as the wire has always said it: two flags, at most one set.
+#[derive(Serialize, Deserialize)]
+struct CameOnTheWire {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    done: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    request_over: bool,
+}
+
+impl TryFrom<CameOnTheWire> for Came {
+    type Error = &'static str;
+    fn try_from(w: CameOnTheWire) -> Result<Came, &'static str> {
+        match (w.done, w.request_over) {
+            (false, false) => Ok(Came::Told),
+            (true, false) => Ok(Came::Done),
+            (false, true) => Ok(Came::RequestOver),
+            (true, true) => Err("an answer is not both done and over"),
+        }
+    }
+}
+
+impl From<Came> for CameOnTheWire {
+    fn from(c: Came) -> CameOnTheWire {
+        CameOnTheWire { done: c == Came::Done, request_over: c == Came::RequestOver }
+    }
+}
+
 /// The tower's answer to an utterance.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Reply {
     /// Words to speak back ("Sent to shop two."); empty for nothing.
     #[serde(default)]
     pub say: String,
-    /// What he asked was done, whole, and `say` only confirms it. A radio with a screen already shows it
-    /// (his words are in the chat), so it shows `say` only when this is false: then something did not go as
-    /// he asked and he has to see it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub done: bool,
+    /// How it came out, as far as `say` goes: done whole, a request for leave already over, or neither. On the
+    /// wire as `done` and `request_over`, never both.
+    #[serde(flatten)]
+    pub came: Came,
     /// Open the microphone again after speaking.
     #[serde(default)]
     pub listen: bool,
@@ -292,12 +355,12 @@ pub struct Reply {
     /// screen offers them to tap; `say` asks the same thing in words for one without.
     /// By agent id; each is one this tower has, or one of the utterance's `others`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ask: Vec<String>,
+    pub ask: Vec<crate::ids::AgentId>,
     /// His words are for this agent, which another of his computers has (one of the utterance's `others`).
     /// Nothing was delivered: the radio sends them there.
     /// By the agent's id, as `others` gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub elsewhere: Option<String>,
+    pub elsewhere: Option<crate::ids::AgentId>,
     /// The tower asked him something back ("Which project is that for?"): its id. The next thing he says to
     /// this computer carries it as `Utterance::answers`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,14 +371,11 @@ pub struct Reply {
     /// Boxed: most answers have none, and every answer is moved about whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undelivered: Option<Box<Undelivered>>,
-    /// It answered a request for leave that had ended already: nothing was allowed or refused, and `say` says so.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub request_over: bool,
     /// Agents whose tool took his words and has yet to say whether it lets them in: it may hold them at his
     /// computer for him to let in there, or turn them away. By id. The radio keeps the message until the tower
     /// answers the same utterance again with none of these left: then each is among `undelivered` or got it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending: Vec<String>,
+    pub pending: Vec<crate::ids::AgentId>,
     /// What he said answered this "Who is that for?" of the tower's (`question` of an earlier answer), and the
     /// words he was asked it about went with it: the radio lets go of them, kept as not delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -412,7 +472,7 @@ pub enum Undelivered {
 /// One agent words of his did not reach.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Missed {
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
     pub why: NotReachable,
 }
 
@@ -470,6 +530,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_this_build_writes_is_the_newest_version_it_reads() {
+        assert_eq!(SCHEMA, SPEAKS.schema());
+    }
+
+    /// Every build of the app that is out, and the versions of this protocol each speaks
+    /// (apps/apple/live-builds.json). A tower of this build talks to each, or it is not released: the release
+    /// workflow checks the same (scripts/release-speaks.py) before anything is published.
+    #[test]
+    fn this_build_reads_a_version_every_live_app_build_speaks() {
+        #[derive(serde::Deserialize)]
+        struct Live {
+            builds: Vec<Build>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Build {
+            app: String,
+            radio: crate::schema::Range,
+        }
+        let live: Live = serde_json::from_str(include_str!("../../../apps/apple/live-builds.json")).unwrap();
+        assert!(!live.builds.is_empty());
+        for b in live.builds {
+            assert!(SPEAKS.common(b.radio).is_some(), "the app {} speaks {:?}, and this build reads none of it ({SPEAKS})", b.app, b.radio);
+        }
+        // and a phone of this build talks to a tower that speaks only the oldest of them
+        assert!(SPEAKS.reads(SPEAKS.oldest));
+    }
+
+    #[test]
     fn a_kind_or_an_agent_the_tower_does_not_say_in_full_is_not_read() {
         let t: Result<Transmission, _> = serde_json::from_str(r#"{"id":"a","callsign":"shop one","kind":"celebration","say":"x"}"#);
         assert!(t.is_err());
@@ -481,6 +569,20 @@ mod tests {
         // whether his words reach it is always said: one that does not say is not read
         assert!(serde_json::from_str::<RosterEntry>(r#"{"id":"a","callsign":{"project":"shop","number":"one"},"team":"t1","harness":"h","waiting":false,"state":"idle"}"#).is_err());
         assert_eq!(roster.team, crate::ids::TeamId::new("t1"));
+    }
+    /// What is new in 9 is said to a radio of 9, and left out for one of 8, which has nothing for it; a tower
+    /// of 8 that does not say it is read as not saying, never as a guess.
+    #[test]
+    fn whom_he_can_stop_and_what_reads_are_said_from_version_9_and_left_out_for_8() {
+        let entry = r#"{"id":"a","callsign":{"project":"shop","number":"one"},"team":"t1","harness":"h","waiting":false,"state":"working","reach":{"kind":"reaches"}}"#;
+        let from_8: RosterEntry = serde_json::from_str(entry).unwrap();
+        assert_eq!(from_8.stops, None);
+        let feed = Feed { roster: vec![RosterEntry { stops: Some(true), ..from_8 }], reading: Some(Reading::Offer(OfferName { provider: "p".into(), offer: "o".into() })), ..Feed::default() };
+        let to_9 = serde_json::to_value(feed.clone().in_version(9)).unwrap();
+        assert_eq!((&to_9["roster"][0]["stops"], &to_9["reading"]), (&serde_json::json!(true), &serde_json::json!({ "kind": "offer", "provider": "p", "offer": "o" })));
+        let to_8 = serde_json::to_value(feed.in_version(8)).unwrap();
+        assert!(to_8["roster"][0].get("stops").is_none() && to_8.get("reading").is_none(), "{to_8}");
+        assert_eq!(serde_json::to_value(Reading::Nothing).unwrap(), serde_json::json!({ "kind": "nothing" }));
     }
     #[test]
     fn a_question_and_its_answer_are_one_typed_id_and_its_plain_string_on_the_wire() {

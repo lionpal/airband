@@ -257,10 +257,8 @@ impl Inner {
     }
     /// Add a line that was said at a time already past: it takes its place among the others by that time.
     pub(super) fn record_at(&mut self, mut e: Entry, at: u64) {
-        self.seq += 1;
-        self.rev += 1;
-        e.seq = self.seq;
-        e.rev = self.rev;
+        e.seq = self.next_seq();
+        e.rev = self.next_rev();
         e.at = at.min(now_ms());
         // a key or a token in what was said is not kept in the chat (the agent it went to has it as he said it)
         e.scrub();
@@ -274,8 +272,7 @@ impl Inner {
     }
     /// A logged line changed: every radio should see it again, and it should be written.
     pub(super) fn touch(&mut self, id: &str) {
-        self.rev += 1;
-        let rev = self.rev;
+        let rev = self.next_rev();
         if let Some(e) = self.log.iter_mut().find(|e| e.id == id) {
             e.rev = rev;
             self.unsaved.borrow_mut().insert(id.to_string());
@@ -332,7 +329,7 @@ impl Inner {
         Message {
             seq: e.seq,
             his: e.his,
-            id: e.id.clone(),
+            id: e.id.as_str().into(),
             at: e.at,
             from: sender.map(|s| self.called(s).shown).unwrap_or_else(|| e.from.clone()),
             badge,
@@ -349,15 +346,18 @@ impl Inner {
             read: e.read.clone(),
             own_session: e.own_session,
             seen: e.seen,
-            queued: e.held == Some(Held::Queued),
-            cancelled: matches!(e.held, Some(Held::Cancelled | Held::TurnedAway)),
-            held_there: e.held == Some(Held::There),
+            delivery: match e.held {
+                None | Some(Held::Dismissed) => airband_core::radio::Delivery::Free,
+                Some(Held::Queued) => airband_core::radio::Delivery::Queued,
+                Some(Held::There) => airband_core::radio::Delivery::HeldThere,
+                Some(Held::Cancelled | Held::TurnedAway) => airband_core::radio::Delivery::Cancelled,
+            },
             // a question put through the same door is an ordinary question to him: any answer will do
             // only while the harness is still waiting on it
             permission: e.leave.is_some() && e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.decided.is_none())),
             pictures: e.pictures.clone(),
             links: if e.his { Vec::new() } else { self.links.links(&airband_core::catalog::current().links, &e.id, &e.full) },
-            agent: e.agent.clone(),
+            agent: e.agent.as_deref().map(Into::into),
             rev: e.rev,
             open: false,
             not_read: e.aloud.not_read(),

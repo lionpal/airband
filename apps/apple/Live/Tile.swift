@@ -44,23 +44,46 @@ enum Board {
             }
         }
     }
-    /// One line of a larger tile.
-    enum Item: Decodable, Equatable {
-        case waiting(Line)
-        case news(Line)
-        case working(Work)
-        private enum Keys: String, CodingKey { case kind, line, work }
+    /// Where a tap takes him, as the core says: answer an agent, by its id, or talk.
+    enum Opens: Decodable, Equatable {
+        case answer(agent: String)
+        case talk
+        private enum Keys: String, CodingKey { case kind, agent }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
             switch try c.decode(String.self, forKey: .kind) {
-            case "waiting": self = .waiting(try c.decode(Line.self, forKey: .line))
+            case "answer": self = .answer(agent: try c.decode(String.self, forKey: .agent))
+            case "talk": self = .talk
+            case let other: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "no tap of kind \(other)")
+            }
+        }
+        /// The address the app is opened with for it.
+        var url: URL {
+            switch self {
+            case .answer(let agent): OpenWith.answer(agent)
+            case .talk: OpenWith.talk
+            }
+        }
+    }
+    /// One line of a larger tile. A waiting agent's says where a tap on it goes (nothing in a file kept before
+    /// lines said: then the line is no way in).
+    enum Item: Decodable, Equatable {
+        case waiting(Line, opens: Opens?)
+        case news(Line)
+        case working(Work)
+        private enum Keys: String, CodingKey { case kind, line, work, opens }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            switch try c.decode(String.self, forKey: .kind) {
+            case "waiting": self = .waiting(try c.decode(Line.self, forKey: .line), opens: try c.decodeIfPresent(Opens.self, forKey: .opens))
             case "news": self = .news(try c.decode(Line.self, forKey: .line))
             case "working": self = .working(try c.decode(Work.self, forKey: .work))
             case let other: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "no line of kind \(other)")
             }
         }
     }
-    /// What each size shows.
+    /// What each size shows, and where a tap on the small tile, and on any other, takes him. Nothing in a file
+    /// kept before the tile said: then a tap only opens the app.
     struct View: Decodable, Equatable {
         let small: Small
         let medium: [Item]
@@ -68,7 +91,9 @@ enum Board {
         let extraLarge: [Item]
         let top: Item?
         let waiting: Int
-        private enum CodingKeys: String, CodingKey { case small, medium, large, extraLarge = "extra_large", top, waiting }
+        let smallOpens: Opens?
+        let opens: Opens?
+        private enum CodingKeys: String, CodingKey { case small, medium, large, extraLarge = "extra_large", top, waiting, smallOpens = "small_opens", opens }
     }
     /// The file as kept: only what it shows is read.
     private struct Kept: Decodable { let shows: View }
@@ -109,15 +134,6 @@ private func team(_ colour: UInt8?) -> Color {
     return Color(red: c.0, green: c.1, blue: c.2)
 }
 
-/// Where a tap on a line goes: a waiting agent is answered; anything else opens the microphone for whoever.
-func tileOpens(_ item: Board.Item?) -> URL {
-    if case .waiting(let line)? = item { return OpenWith.answer(line.agent) }
-    return OpenWith.talk
-}
-func tileOpens(_ small: Board.Small) -> URL {
-    if case .waiting(let line, _) = small { return OpenWith.answer(line.agent) }
-    return OpenWith.talk
-}
 
 /// Who said it: badge and callsign, the badge amber while it waits on him.
 private struct Who: View {
@@ -200,8 +216,10 @@ private struct ItemRow: View {
     let lines: Int
     var body: some View {
         switch item {
-        case .waiting(let line):
-            Link(destination: OpenWith.answer(line.agent)) { said(line, colour: ask, emphasis: true) }
+        case .waiting(let line, let opens?):
+            Link(destination: opens.url) { said(line, colour: ask, emphasis: true) }
+        case .waiting(let line, nil):
+            said(line, colour: ask, emphasis: true)
         case .news(let line):
             said(line, colour: team(line.colour), emphasis: false)
         case .working(let work):
@@ -250,11 +268,11 @@ struct AccessoryFace: View {
         switch (top, inline) {
         case (nil, _):
             Label(Words.talk, systemImage: "mic.fill")
-        case (.waiting(let line)?, true), (.news(let line)?, true):
+        case (.waiting(let line, _)?, true), (.news(let line)?, true):
             Text("\(line.callsign): \(line.text)")
         case (.working(let work)?, true):
             Text(work.doing.map { "\(work.callsign): \($0)" } ?? work.callsign)
-        case (.waiting(let line)?, false), (.news(let line)?, false):
+        case (.waiting(let line, _)?, false), (.news(let line)?, false):
             VStack(alignment: .leading, spacing: 0) {
                 Text(line.callsign).font(.headline).widgetAccentable().lineLimit(1)
                 Text(line.text).font(.body).lineLimit(2)
@@ -284,11 +302,11 @@ struct TileFace: View {
         default: SmallFace(small: view?.small ?? .quiet)
         }
     }
-    /// Where a tap anywhere else on it goes.
-    var opens: URL {
+    /// Where a tap anywhere else on it goes, as the core says. Nothing when it has not said: the app opens.
+    var opens: URL? {
         switch family {
-        case .systemSmall: return tileOpens(view?.small ?? .quiet)
-        default: return tileOpens(view?.top)
+        case .systemSmall: return view?.smallOpens?.url
+        default: return view?.opens?.url
         }
     }
 }

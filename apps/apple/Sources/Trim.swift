@@ -57,8 +57,8 @@ struct TrimView: View {
                 Text(length > 0 ? clock(end - start) : "").font(.system(size: 16, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.soft)
                 Spacer()
                 Button {
-                    // all of it kept is the same as never trimmed
-                    done(start <= 0.05 && end >= length - 0.05 ? nil : start...end)
+                    // all of it kept is the same as never trimmed: the core says what a trim keeps
+                    done(trimKept(start: start, end: end, length: length).map { $0.start...$0.end })
                     dismiss()
                 } label: {
                     Text("Use").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ground)

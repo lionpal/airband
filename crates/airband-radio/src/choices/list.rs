@@ -26,7 +26,7 @@ pub(super) struct Facts<'a> {
 }
 
 pub(super) fn megabytes(m: &Model) -> u32 {
-    crate::models::megabytes(m.files.iter().map(|f| f.1).sum::<u64>())
+    crate::models::megabytes(m.files.iter().map(|f| f.size).sum::<u64>())
 }
 
 /// The line under a model's name: where it runs, its download while it is not here, and, before he picks one
@@ -190,7 +190,7 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
         });
         let action = action(&state).filter(|_| chosen);
         out.push(Choice {
-            voices: m.voices.iter().map(|(name, about)| VoiceChoice { name: name.clone(), label: name.clone(), about: about.clone(), preview: format!("{}/previews/{name}.m4a", m.base) }).collect(),
+            voices: m.voices.iter().map(|airband_core::catalog::ModelVoice { name, about }| VoiceChoice { name: name.clone(), label: name.clone(), about: about.clone(), preview: format!("{}/previews/{name}.m4a", m.base) }).collect(),
             // with none named, the voice the row names as its usual one
             voice: m.voice(pick.as_ref().filter(|_| chosen).map(|p| p.voice.as_str()).unwrap_or_default()).to_string(),
             readying: facts.readying.as_ref().filter(|(r, _)| r.kind == m.kind).map(|(_, r)| r.clone()),
@@ -210,7 +210,7 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
         let has_key = (facts.has_key)(&s.kind);
         let state = working(&service_id(&s.kind, &s.offer)).or(failed(chosen)).unwrap_or(if s.key && !has_key { ChoiceState::NeedsKey } else { ChoiceState::Ready });
         // with none named, the usual answer the row gives for its voice
-        let voice = pick.as_ref().filter(|_| chosen).and_then(|p| p.set.get(crate::models::field::VOICE).cloned()).filter(|v| !v.is_empty()).unwrap_or_else(|| s.usual_voice.clone());
+        let voice = pick.as_ref().filter(|_| chosen).and_then(|p| p.set.get(crate::models::field::VOICE.name()).cloned()).filter(|v| !v.is_empty()).unwrap_or_else(|| s.usual_voice.clone());
         out.push(of_service(s, chosen, has_key, voice, state));
     }
     out

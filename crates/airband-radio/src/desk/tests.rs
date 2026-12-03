@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: 0, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: String::new(), computer: String::new(), open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: 0, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: String::new(), computer_name: String::new(), open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false }
 }
 fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -42,9 +42,9 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
         connected: std::time::SystemTime::now(),
         fails: 0,
         failing_since: None,
-        reads: String::new(),
-        reads_failed: String::new(),
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
+        reading: None,
+        reads_failed: None,
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -156,7 +156,7 @@ fn a_computer_is_never_picked_for_him() {
     let host = Arc::new(Noted(Mutex::new(Vec::new())));
     // two computers that each have a team called shop
     let state = State { computers: vec![station("mini", 1, &[("shop two", "shop")], Vec::new()), station("macbook", 2, &[("shop one", "shop")], Vec::new())], ..State::default() };
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host: host.clone(), chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host: host.clone(), chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
     // a team of the same name on each is two rooms: a new agent goes to the computer of the room it was asked in
     let (on_mini, on_macbook) = { let s = desk.shared.state.lock().unwrap(); (s.computers[0].agents[0].room.clone(), s.computers[1].agents[0].room.clone()) };
     assert_ne!(on_mini, on_macbook);
@@ -190,7 +190,7 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
     let mut state = two();
     state.computers[0].messages[0].options = vec!["Rewrite".into(), "Leave".into()];
     state.computers[0].agents[0].state = AgentState::Stalled;
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
     let sent = |desk: &Desk| desk.shared.state.lock().unwrap().computers[0].radio.unsent().into_iter().map(|o| (o.text, o.re, o.act, o.to)).collect::<Vec<_>>();
     let act = Some;
     // a yes to a request, an answer he tapped, and one the message does not have (nothing goes)
@@ -221,7 +221,7 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
 #[test]
 fn words_that_only_start_with_an_at_sign_address_nobody() {
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(two()), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(two()), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
     // no agent is called home: the message he picked still says who it is for
     desk.send("@home is broken".into(), Some("q2".into()), None, None);
     let sent: Vec<(String, Option<String>)> = desk.shared.state.lock().unwrap().computers[1].radio.unsent().into_iter().map(|o| (o.text, o.re)).collect();
@@ -237,7 +237,7 @@ fn a_message_sent_again_goes_to_the_agent_picked_by_its_id() {
         a.id = format!("id-{}", a.id);
     }
     let picked = state.computers[0].agents[1].id.clone();
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
     desk.resend("q1".into(), picked.clone()).unwrap();
     let sent: Vec<Vec<String>> = desk.shared.state.lock().unwrap().computers[0].radio.unsent().into_iter().map(|o| o.to).collect();
     assert_eq!(sent, vec![vec![picked]]);
@@ -260,16 +260,16 @@ fn the_connection_record_he_can_copy_holds_nothing_said_and_nothing_secret() {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    radio.seen(vec!["m-private-id".into()]);
+    radio.seen(&[msg("m-private-id", 1, "shop two", "shop", false)]);
     let mut state = State { computers: vec![station("mini", 1, &[], vec![msg("an agent's own words", 1, "shop two", "shop", false)])], ..State::default() };
     state.computers[0].radio = radio.clone();
     state.computers[0].origin = Origin::Paired(link);
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: dir.display().to_string() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: dir.display().to_string() };
     let record = desk.diagnostics(None);
     // what is in it: which computer, each try, the way it went and how it ended, and what was told in passing and lost
     assert!(record.starts_with("airband ") && record.contains("\nmini\n"), "{record}");
     assert!(record.contains("POST /v1/radio/utterance by relay: there was no connection to the relay"), "{record}");
-    assert!(record.contains(&format!("told in passing and not delivered, since the app was opened: {} 1", <airband_core::radio::wire::at::Heard as airband_core::radio::wire::Endpoint>::PATH)), "{record}");
+    assert!(record.contains(&format!("told in passing and not delivered, since the app was opened: {} 1", <airband_core::radio::wire::at::Seen as airband_core::radio::wire::Endpoint>::PATH)), "{record}");
     // what is not: anything he or an agent said, an id of a message, the pairing's secret or anything made
     // from it, or an address
     let keys = Keys::derive(&secret).unwrap();
@@ -287,7 +287,7 @@ fn what_he_is_not_looking_at_stays_unread_and_is_counted() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut read = ReadMarks::load(&dir.display().to_string());
     read.marks.since = 0;
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(State { read, ..two() }), floor: Floor::default(), moved: Condvar::new(), host: host.clone(), chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: dir.display().to_string() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State { read, ..two() }), floor: Floor::default(), moved: Condvar::new(), host: host.clone(), chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: dir.display().to_string() };
     let counts = |v: &DeskView| (v.unread, v.rooms.iter().map(|r| (r.name.clone(), r.unread)).collect::<Vec<_>>());
     // looking at one team: what it said is read, and the other two teams' one thing each is not
     let (shop, ff) = { let s = desk.shared.state.lock().unwrap(); (room(&s, "shop"), room(&s, "ff")) };
@@ -322,7 +322,7 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let keys = Keys::derive(&laptop).unwrap();
     let seal_as = |p: &Pushed| airband_core::encode::base64(&keys.seal(Direction::Push, &serde_json::to_vec(p).unwrap()));
     let seal = |n: &Notice| seal_as(&Pushed::Show { notice: n.clone() });
-    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false };
+    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking) };
     let open = |links: Vec<String>, sealed: String, colours: HashMap<String, u8>| match open_notice(links, Some(sealed), colours) {
         NoticeOpening::Opened { notice } => Ok(notice),
         NoticeOpening::Plain { why } => Err(why),
@@ -335,6 +335,9 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     // a team the phone has given no colour yet is drawn with none, not the first colour
     assert_eq!(open(vec![link(&laptop)], seal(&question), Default::default()).unwrap().colour, None);
     assert_eq!(got.options, ["Rewrite", "Leave"]);
+    // what its agent is doing, as its computer says; from one that does not say, not known
+    assert_eq!(got.state, Some(AgentState::Asking));
+    assert_eq!(open(vec![link(&laptop)], seal(&Notice { state: None, ..question.clone() }), Default::default()).unwrap().state, None);
     // one computer: its name says nothing he does not know
     assert_eq!(open(vec![link(&laptop)], seal(&question), Default::default()).unwrap().subtitle, "");
     // a permission card offers its own two answers, not the tower's list
@@ -471,7 +474,7 @@ fn teams_on_two_computers_get_different_colours_that_last() {
 
 fn desk_of(state: State) -> Desk {
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
-    Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() }
+    Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() }
 }
 
 #[test]
@@ -546,7 +549,7 @@ fn a_summary_choice_made_offline_waits_for_every_computer() {
     let state = State { computers: vec![station("mini", tower_answering(r#"{"reads":"Fixture reader","offers":[{"provider":"fixture-reader","offer":"fixture-offer","label":"Fixture reader","key":true,"has_key":true}]}"#), &[], vec![]), station("laptop", 9, &[], vec![])], ..State::default() };
     let (mini, epoch) = (state.computers[0].id(), state.computers[0].epoch);
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
-    let shared = Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open(dir.to_str().unwrap(), HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() };
+    let shared = Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open(dir.to_str().unwrap(), HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() };
     crate::choices::tell_reads(&shared, &mini, epoch, true);
     // the first computer has it, and it still waits for the other
     let ids: Vec<String> = shared.state.lock().unwrap().computers.iter().map(|s| s.id().to_string()).collect();
@@ -572,7 +575,7 @@ fn desk_choosing(dir: &std::path::Path, computers: Vec<Computer>, reads: serde_j
     let offered = serde_json::json!({ "reads": reads, "offered": { "offers": [{ "provider": "fixture-reader", "offer": "fixture-offer", "label": "Fixture reader", "key": true, "has_key": true, "key_name": "API key", "preferred": true }] } });
     std::fs::write(dir.join("choices.json"), offered.to_string()).unwrap();
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
-    Desk { shared: Arc::new(Shared { state: Mutex::new(State { computers, ..State::default() }), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open(dir.to_str().unwrap(), HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() }
+    Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State { computers, ..State::default() }), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open(dir.to_str().unwrap(), HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() }
 }
 
 #[test]
@@ -621,7 +624,7 @@ fn a_summary_service_whose_key_his_computer_keeps_is_chosen_with_no_key_on_the_p
     std::fs::write(dir.join("choices.json"), offered.to_string()).unwrap();
     let state = State { computers: vec![station("mini", tower_answering(r#"{"reads":"Fixture reader","offers":[{"provider":"fixture-reader","offer":"fixture-offer","label":"Fixture reader","key":true,"has_key":true}]}"#), &[], vec![])], ..State::default() };
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open(dir.to_str().unwrap(), HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open(dir.to_str().unwrap(), HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
     let id = desk.choices(ChoiceJob::Reads).into_iter().find(|c| c.provider == "fixture-reader").map(|c| c.id).unwrap();
     let chose = desk.choose_for(ChoiceJob::Reads, id, None, HashMap::new(), false);
     assert!(chose.is_ok(), "{chose:?}");
@@ -835,7 +838,7 @@ fn files_on_a_computer_he_unpaired_are_not_sent_with_words_to_the_one_now_in_its
     let mini = state.computers[0].id();
     let macbook_link = state.computers[1].origin.link().unwrap().to_string();
     let desk = desk_of(state);
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None }, station: mini, dropped: Arc::default(), file_path: String::new(), name: "a.png".into() });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None }, station: mini, dropped: Arc::default(), file_path: String::new(), name: "a.png".into() });
     // he unpairs the first computer: the second is now the only one
     desk.set_links(vec![macbook_link]);
     desk.send("hi".into(), None, None, None);
@@ -891,7 +894,7 @@ fn a_question_he_opens_the_microphone_for_still_waits_until_his_words_go() {
 fn a_question_whose_answer_was_put_back_where_he_typed_it_still_waits_on_him() {
     let mut state = two();
     // a file still on its way, and words already waiting for it: what he types now goes back where he typed it
-    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None }, station: state.computers[0].id(), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into() });
+    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None }, station: state.computers[0].id(), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into() });
     state.after_files = Some(AfterFiles { text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
     let desk = desk_of(state);
     assert_eq!(desk.send("yes".into(), Some("q1".into()), None, None).as_deref(), Some("yes"));
@@ -958,9 +961,9 @@ fn a_refusal_without_words_and_one_for_another_version_are_each_told_as_what_the
     // a no with no reason is a no, said by its kind, never something that goes when it can
     let gone = radio_at(tower_saying(404, r#"{"refusal":"gone"}"#));
     assert_eq!(gone.recent().err(), Some(RadioError::from(crate::link::LinkError::Refused(airband_core::radio::wire::Refusal::Gone))));
-    // a computer that speaks another version: he is asked to update
-    let other = radio_at(tower_saying(426, r#"{"refusal":"other_version","speaks":"airband.radio/9"}"#));
-    assert_eq!(other.recent().err(), Some(RadioError::from(crate::link::LinkError::Refused(airband_core::radio::wire::Refusal::OtherVersion { speaks: "airband.radio/9".into() }))));
+    // a computer older than any version this phone reads: he is asked to update airband on it
+    let other = radio_at(tower_saying(426, r#"{"refusal":"other_version","speaks":"airband.radio/7"}"#));
+    assert_eq!(other.recent().err(), Some(RadioError::from(crate::link::LinkError::NoCommonVersion(Some(airband_core::schema::Older::Answerer)))));
     // a 4xx that carries no refusal is a no, not an answer and not trouble that passes
     let bare = radio_at(tower_saying(400, "{}"));
     assert_eq!(bare.recent().err(), Some(RadioError::from(crate::link::LinkError::Trouble(400))));
@@ -1111,8 +1114,8 @@ fn two_computers_with_one_name_are_two_lines_on_the_connection_page() {
 
 #[test]
 fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
-    let read = station("mini", tower_answering(r#"{"schema":"","accounts":[{"id":"1","harness":"h","label":"me@example.com","limits":[{"name":"week","used":0.5}]}]}"#), &[], vec![]);
-    let unread = station("laptop", tower_answering(r#"{"schema":"","accounts":[{"id":"7","harness":"h","label":"me@example.com","problem":"Could not read it."}]}"#), &[], vec![]);
+    let read = station("mini", tower_answering(r#"{"schema":"airband.radio/9","accounts":[{"id":"1","harness":"h","label":"me@example.com","limits":[{"name":"week","used":0.5}]}]}"#), &[], vec![]);
+    let unread = station("laptop", tower_answering(r#"{"schema":"airband.radio/9","accounts":[{"id":"7","harness":"h","label":"me@example.com","problem":"Could not read it."}]}"#), &[], vec![]);
     let desk = desk_of(State { computers: vec![read, unread], ..State::default() });
     let all = desk.accounts(false);
     let laptop = &all[1].accounts[0];
@@ -1122,6 +1125,7 @@ fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
 
 mod demo;
 mod fake;
+mod host_decides;
 mod intents;
 mod kept_files;
 mod lifetimes;
@@ -1132,7 +1136,7 @@ mod scenarios;
 mod sending;
 
 fn upload_on(computer: &StationId, id: &str, state: UploadState) -> Upload {
-    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None }, station: computer.clone(), dropped: Arc::default(), file_path: String::new(), name: "a.png".into() }
+    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), dropped: Arc::default(), file_path: String::new(), name: "a.png".into() }
 }
 
 #[test]
@@ -1198,8 +1202,12 @@ fn what_he_and_his_agents_said_is_never_in_a_printed_record() {
 #[test]
 fn the_core_says_whom_he_can_stop_where_an_agent_can_move_and_which_answers_would_not_count() {
     let mut state = two();
-    // "shop two" is held and working; the others work outside the tower
-    state.computers[0].agents[0].held = true;
+    // all are at work, and whom he can stop is what each computer says: of the two the mini runs, "shop two" can
+    // be and the other cannot be (its launcher has no way to); one whose computer says nothing (an older
+    // airband) is not known to be
+    state.computers[0].agents.iter_mut().for_each(|a| a.held = true);
+    state.computers[0].agents[0].stops = Some(true);
+    state.computers[0].agents[1].stops = Some(false);
     // q1 asks to be answered in its own session (its agent is held); q2 the same (its agent is not)
     state.computers[0].messages[0].own_session = true;
     state.computers[1].messages[0].own_session = true;
@@ -1207,7 +1215,7 @@ fn the_core_says_whom_he_can_stop_where_an_agent_can_move_and_which_answers_woul
     let desk = desk_of(state);
     let view = desk.view();
     let member = |id: &str| view.rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.id == id).unwrap().clone();
-    // only the held one at work can be stopped
+    // only the one its computer says can be stopped
     assert_eq!(view.stoppable.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["shop two"]);
     // each moves only to the other teams on its own computer
     assert_eq!(member("shop two").move_to, [backoffice]);
@@ -1230,7 +1238,7 @@ fn words_said_aloud_go_once_under_their_recordings_id_and_trying_again_never_sen
     let state = State { computers: vec![station("mini", 1, &[("shop two", "shop")], Vec::new())], ..State::default() };
     let radio = state.computers[0].radio.clone();
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
     let takes = &desk.shared.senses.takes;
     let stage = |id: &str| takes.all().into_iter().find(|t| t.id == id).map(|t| t.stage);
     // heard, and sent like anything he types: under the recording's id
@@ -1445,7 +1453,7 @@ fn hearing_him_however_long_it_takes_never_holds_up_the_radios_other_work() {
     let host = Arc::new(HeldOpen::default());
     let senses = Arc::new(Senses::default());
     // a listening model the host runs, not ready yet: the microphone is read to his end all the same
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
     let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses.clone(), Kept::open("", host.clone()), None).unwrap();
     let (heard, got) = std::sync::mpsc::channel();
@@ -1473,7 +1481,7 @@ fn on_a_call_nothing_is_read_to_him_while_he_is_talking_and_it_is_read_once_he_h
     let host = Arc::new(HeldOpen::default());
     let senses = Arc::new(Senses::default());
     senses.mouth.set(Some(crate::mouth::Own::Host));
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
     let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses.clone(), Kept::open("", host.clone()), None).unwrap();
     radio.calling.store(true, Ordering::SeqCst);
@@ -1537,8 +1545,10 @@ fn the_box_offers_the_commands_of_the_agent_it_is_for_that_run_from_here_narrowe
     assert_eq!(anyone.items[0].agent.as_ref().unwrap().callsign, "shop 1");
     desk.typing("/zz".into(), None);
     assert!(view().unwrap().items.is_empty() && view().unwrap().note.is_some());
-    assert_eq!(desk.commands_title(None), airband_core::commands::NEUTRAL);
-    assert_eq!(desk.commands_title(Some("shop 1".into())), tool.commands.term);
+    // the way into the list is named for the agent his words go to: the composer says it
+    assert_eq!(desk.view().composer.commands_title, airband_core::commands::NEUTRAL);
+    desk.look(None, Some("shop 1".into()));
+    assert_eq!(desk.view().composer.commands_title, tool.commands.term);
 }
 
 #[test]
@@ -1659,7 +1669,7 @@ fn while_listening_gets_ready_the_ring_follows_facts_and_what_he_says_is_heard_o
     let host: Arc<dyn DeskHost> = Arc::new(Readied);
     let chooser = crate::choices::Chooser::open(&at, host.device());
     let (takes, _) = Takes::open(&at);
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: host.clone(), chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: at.clone() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: host.clone(), chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: at.clone() };
     let chooser = &desk.shared.chooser;
     let m = crate::models::usual(&host.device(), airband_core::providers::Job::Ears).expect("a listening model this phone gets ready");
     let card = || desk.choices(ChoiceJob::Ears).into_iter().find(|c| c.id == m.kind).unwrap();
@@ -1667,19 +1677,19 @@ fn while_listening_gets_ready_the_ring_follows_facts_and_what_he_says_is_heard_o
     assert!(card().line.ends_with(". Takes up to 15 minutes to get ready the first time"), "{}", card().line);
     // chosen and not here, nothing on its way: no ring, and the microphone stays shut with why
     chooser.apply(&*host, &desk.shared.senses);
-    assert_eq!(desk.mic_readying(), None);
+    assert_eq!(desk.view().mic_readying, None);
     assert!(desk.cannot_listen().is_some());
     // on its way (a first run's download, waiting its turn): the ring says so, and the microphone opens
     chooser.work(ChoiceJob::Ears, &m.kind, "", true);
     chooser.apply(&*host, &desk.shared.senses);
-    assert_eq!(desk.mic_readying().map(|r| r.step), Some(ReadyStep::WaitingTurn));
+    assert_eq!(desk.view().mic_readying.map(|r| r.step), Some(ReadyStep::WaitingTurn));
     assert_eq!(desk.cannot_listen(), None);
     // what he says meanwhile is kept, unheard for that reason alone, and the chat says it will show up
     let (id, _) = crate::takes::tests::recorded(&desk.shared.senses.takes, &crate::takes::tests::speech(2), Got::Failed(Unheard::NotReady { model: m.name.clone() }));
     assert_eq!(desk.view().takes.iter().find(|t| t.id == id).map(|t| t.line.clone()), Some(format!("Waiting for {} to get ready. Your words will show up then.", m.name)));
     // its files are here (as the download leaves them), and its engine is getting it ready
     let folder = crate::models::version_folder(&at, &m);
-    for (to, size, _) in &m.files {
+    for airband_core::catalog::ModelFile { path: to, size, .. } in &m.files {
         let p = folder.join(to);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::File::create(&p).unwrap().set_len(*size).unwrap();
@@ -1688,11 +1698,11 @@ fn while_listening_gets_ready_the_ring_follows_facts_and_what_he_says_is_heard_o
     chooser.rest(ChoiceJob::Ears);
     chooser.work(ChoiceJob::Ears, &m.kind, "Getting it ready", false);
     // the engine has not said how many steps: its whole part is under way, nothing more is done
-    let r = desk.mic_readying().unwrap();
+    let r = desk.view().mic_readying.unwrap();
     assert_eq!((r.step, r.step_ends), (ReadyStep::Preparing { done: 0, of: 0 }, 1.0));
     // one of three encoders done, as the engine says: that much filled, the next under way
     crate::models::model_steps(folder.display().to_string(), 1, 3);
-    let r: Readying = desk.mic_readying().unwrap();
+    let r: Readying = desk.view().mic_readying.unwrap();
     assert_eq!(r.step, ReadyStep::Preparing { done: 1, of: 3 });
     assert!(r.done > 0.2 && r.step_ends > r.done && r.step_ends < 1.0, "{r:?}");
     assert!(matches!(card().state, ChoiceState::Working { fraction: Some(f), .. } if (f - 1.0 / 3.0).abs() < 1e-9));
@@ -1700,7 +1710,7 @@ fn while_listening_gets_ready_the_ring_follows_facts_and_what_he_says_is_heard_o
     // nothing more of how long it takes
     chooser.rest(ChoiceJob::Ears);
     desk.prepare_models();
-    assert_eq!(desk.mic_readying(), None);
+    assert_eq!(desk.view().mic_readying, None);
     assert_eq!(crate::models::steps_in(&folder), None);
     assert_eq!(desk.shared.senses.takes.all().into_iter().find(|t| t.id == id).map(|t| t.stage), Some(Stage::Unsent { text: "ship it".into() }));
     assert_eq!(card().line, "Runs on this phone");
@@ -1715,7 +1725,7 @@ fn the_tile_holds_who_waits_with_the_question_the_news_not_yet_read_and_who_is_w
     computer.agents[1].state = AgentState::Idle;
     computer.agents[2].doing = Some("Running the tests".into());
     let state = State { computers: vec![computer], ..State::default() };
-    let desk = Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host: host.clone(), chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
+    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host: host.clone(), chooser: crate::choices::Chooser::open("", HostDevice::default()), senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: String::new() };
     let tile = desk.tile();
     // the one waiting on him, with its question in the chat's words
     assert_eq!(tile.waiting.iter().map(|l| (l.agent.as_str(), l.message.as_str(), l.text.as_str())).collect::<Vec<_>>(), [("shop two", "q1", "q1")]);
@@ -1874,15 +1884,20 @@ fn the_host_is_given_only_the_parts_of_the_screens_that_changed() {
     // the app once read the chat, every choice and the tile again on each change, and compared them itself
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
     let first = desk.update();
-    assert!(first.view.is_some() && first.choices.is_some() && first.tile.is_some(), "the first update did not give everything");
+    assert!(first.view.is_some(), "the first update did not give everything");
     let again = desk.update();
-    assert!(again.view.is_none() && again.choices.is_none() && again.tile.is_none(), "nothing changed, and something was given: {again:?}");
+    assert!(again.view.is_none(), "nothing changed, and something was given: {again:?}");
     // something arrives: the chat is given again, with it in
     desk.shared.state.lock().unwrap().computers.push(station("studio", 1, &[("shop two", "shop")], vec![msg("q1", 1, "shop two", "shop", true)]));
     let arrived = desk.update();
     assert!(arrived.view.is_some_and(|v| v.feed.iter().any(|m| m.id == "q1")));
+    assert!(desk.update().view.is_none());
+    // a screen of choices opens: given again, with what it chooses among; then nothing until something changes
+    desk.settings_open(true);
+    let choosing = desk.update();
+    assert!(choosing.view.is_some_and(|v| v.settings.is_some_and(|s| !s.jobs.is_empty())), "the choices were not given as Settings opened");
     let after = desk.update();
-    assert!(after.view.is_none() && after.choices.is_none() && after.tile.is_none());
+    assert!(after.view.is_none(), "nothing changed, and something was given: {after:?}");
 }
 
 #[test]
@@ -1930,4 +1945,34 @@ fn a_host_that_looks_at_the_desk_while_asked_whether_he_is_watching_does_not_han
         done.send(()).unwrap();
     });
     assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok(), "the desk hung");
+}
+
+/// What is on screen in front of him goes to his computer as just that, all of it: what seeing a line does is
+/// the tower's to say. A computer of `airband.radio/8` had no such word, and is told it as 8 said it.
+#[test]
+fn what_is_on_screen_is_told_as_seen_and_a_tower_of_8_is_told_it_as_8_said_it() {
+    use airband_core::radio::{Feed, Message, wire::{Done, at}};
+    let line = |id: &str, kind: &str| -> Message { serde_json::from_value(serde_json::json!({ "seq": 1, "id": id, "at": 1, "from": "shop 1", "group": "shop", "kind": kind, "text": "words", "agent": "a1" })).unwrap() };
+    let tower = Arc::new(fake::FakeTower::default());
+    tower.answers::<at::Feed>(&Feed { station: "studio".into(), messages: vec![line("r1", "report"), line("q1", "needs-you")], ..Feed::default() });
+    tower.answers::<at::Seen>(&Done {}).answers::<at::Heard>(&Done {});
+    let real = tower.clone();
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), move |_| real.clone());
+    desk.set_links(vec!["airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t&name=studio".into()]);
+    for _ in 0..300 {
+        if tower.asked_on::<at::Seen>() > 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(tower.asked_on::<at::Seen>() > 0 && tower.asked_on::<at::Heard>() == 0, "{:?}", tower.asked.lock().unwrap());
+    desk.stop();
+    // the whole of what is on screen to a tower of 9; to one of 8, `heard` for each line not his and not waiting
+    // on him, and nothing on a call
+    let shown = [msg("r1", 1, "shop one", "shop", false), msg("q1", 2, "shop one", "shop", true), msg("h1", 3, "you", "shop", false)];
+    use crate::radio::OnScreen;
+    assert_eq!(OnScreen::of(9, false, &shown), OnScreen::Seen(vec!["r1".into(), "q1".into(), "h1".into()]));
+    assert_eq!(OnScreen::of(9, true, &shown), OnScreen::Seen(vec!["r1".into(), "q1".into(), "h1".into()]));
+    assert_eq!(OnScreen::of(8, false, &shown), OnScreen::Heard(vec!["r1".into()]));
+    assert_eq!(OnScreen::of(8, true, &shown), OnScreen::Heard(Vec::new()));
 }

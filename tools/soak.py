@@ -45,7 +45,7 @@ with Suite("soak") as s:
         return body
 
     def event(agent, project, kind, **more):
-        return asked(f"event {kind}", tower.http("POST", wire.path("Events"), {"schema": wire.AGENT_SCHEMA, "agent": {"id": agent, "harness": "claude-code", "cwd": projects[project], "meta": {"transcript": transcripts[agent]},
+        return asked(f"event {kind}", tower.http("POST", wire.agent_path("Events"), {"schema": wire.AGENT_SCHEMA, "agent": {"id": agent, "harness": "claude-code", "cwd": projects[project], "meta": {"transcript": transcripts[agent]},
                      "deliver": {"kind": "command", "argv": ["true"]}}, "event": {"type": kind, **more}}, token=tower.own))
 
     filler = "The supplier import ran and every row was checked against the catalog. " * 8

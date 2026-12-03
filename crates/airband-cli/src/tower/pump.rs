@@ -27,7 +27,7 @@ pub(super) async fn pump(app: &Arc<App>) {
     let ready: Vec<Entry> = inner.log.iter().filter(|e| e.aloud == Aloud::Waiting && e.short.is_some()).cloned().collect();
     // one transmission goes to one radio: whichever is on a call and free
     let Some(radio) = inner.free_radio() else { return };
-    let Some(next) = ready.iter().min_by_key(|e| (e.kind != Some(Kind::NeedsYou), e.at)) else {
+    let Some(next) = ready.iter().min_by_key(|e| airband_core::radio::rules::reading_order(e.kind, e.at)) else {
         // a reminder is a matter of the call, which is not kept
         return remind(app, &mut inner, &radio);
     };
@@ -43,12 +43,12 @@ pub(super) async fn pump(app: &Arc<App>) {
 /// notification says. Nothing else is added and nothing is said in their place. A line read again as a
 /// reminder, and a question read to him before he answers it, are read in these words too.
 pub(super) fn aloud_line(inner: &Inner, e: &Entry) -> String {
-    format!("{}. {}", airband_core::prose::capital(&inner.sender_name(e)), e.line())
+    airband_core::radio::rules::aloud(&inner.sender_name(e), &e.line())
 }
 
 /// A line as a radio is handed it to read out: in its [`aloud_line`] words, whether it is news or a reminder.
 pub(super) fn transmission(inner: &Inner, e: &Entry, kind: Kind, waiting: u32) -> Transmission {
-    Transmission { id: e.id.clone(), agent: said_by(e), callsign: inner.sender_name(e), kind, say: aloud_line(inner, e), waiting }
+    Transmission { id: e.id.as_str().into(), agent: said_by(e).into(), callsign: inner.sender_name(e), kind, say: aloud_line(inner, e), waiting }
 }
 
 /// Who said a line, as a transmission names it: the agent's id, or the empty id the radio protocol gives
@@ -117,5 +117,5 @@ pub(super) fn reminder(inner: &mut Inner, radio: &str) -> Option<Entry> {
     // only what was asked since he joined: turning listening on does not play back the afternoon. What was
     // asked before is in the chat, still marked as waiting on him.
     let began = inner.calls.get(radio)?.began;
-    inner.log.iter().find(|e| e.at >= began && open.contains(&e.id) && e.short.is_some() && inner.offered.get(&e.id).is_none_or(|(n, when)| when.elapsed() >= remind_after(*n))).cloned()
+    inner.log.iter().find(|e| e.at >= began && open.contains(&e.id) && e.short.is_some() && inner.offered.get(&e.id).is_none_or(|o| o.last.elapsed() >= remind_after(o.times))).cloned()
 }

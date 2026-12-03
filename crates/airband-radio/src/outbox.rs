@@ -230,7 +230,7 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
             });
             host.outbox(waiting, None);
             // the agents it might be for, by id
-            host.unplaced(Outgoing { undelivered: Some(why), ..was }, reply.elsewhere, reply.ask);
+            host.unplaced(Outgoing { undelivered: Some(why), ..was }, reply.elsewhere.map(|a| a.into_string()), reply.ask.into_iter().map(|a| a.into_string()).collect());
         }
         // Handed over, and a tool it went to may still hold it at his computer or turn it away: it stays, never
         // sent again and holding up nothing, until his computer answers again with what came of it.
@@ -239,10 +239,10 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
                 s.outbox.iter_mut().filter(|o| o.id == id).for_each(|o| o.stage = Stage::Handed);
                 s.outbox.clone()
             });
-            host.outbox(waiting, (!reply.say.is_empty() && !reply.done).then_some(reply.say));
+            host.outbox(waiting, (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done).then_some(reply.say));
         }
         // what was done as he asked shows as his own line in the chat; anything else he has to see
-        None => host.outbox(gone(), (!reply.say.is_empty() && !reply.done && was.stage != Stage::Handed).then_some(reply.say)),
+        None => host.outbox(gone(), (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done && was.stage != Stage::Handed).then_some(reply.say)),
     }
 }
 
@@ -251,8 +251,8 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
 fn kept_for(reply: &Reply) -> Option<NotDelivered> {
     match (&reply.undelivered, &reply.elsewhere) {
         (Some(why), _) => Some(NotDelivered::Agents { why: (**why).clone() }),
-        (None, Some(agent)) => Some(NotDelivered::Elsewhere { agent: agent.clone() }),
-        (None, None) if !reply.ask.is_empty() => Some(NotDelivered::WhoFor { guesses: reply.ask.clone(), question: reply.question.as_ref().map(|q| q.as_str().to_string()) }),
+        (None, Some(agent)) => Some(NotDelivered::Elsewhere { agent: agent.to_string() }),
+        (None, None) if !reply.ask.is_empty() => Some(NotDelivered::WhoFor { guesses: reply.ask.iter().map(|a| a.to_string()).collect(), question: reply.question.as_ref().map(|q| q.as_str().to_string()) }),
         (None, None) => None,
     }
 }
@@ -504,7 +504,7 @@ mod tests {
         assert_eq!(kept("e").and_then(|o| o.undelivered), Some(NotDelivered::Elsewhere { agent: "far".into() }));
         // delivered: it leaves the list
         put("f");
-        settle(&store, &host, &takes, "f", Outcome::Answered { reply: Reply { say: "Sent to shop one.".into(), done: true, ..Reply::default() } });
+        settle(&store, &host, &takes, "f", Outcome::Answered { reply: Reply { say: "Sent to shop one.".into(), came: airband_core::radio::Came::Done, ..Reply::default() } });
         assert!(kept("f").is_none());
     }
 
@@ -516,7 +516,7 @@ mod tests {
         let takes = crate::takes::Takes::default();
         let put = |id: &str| store.change(|s| s.outbox.push(Outgoing { stage: Stage::Taken, ..Outgoing::new(id.into(), format!("words of {id}"), None, None, None, Vec::new(), Vec::new()) }));
         let kept = |id: &str| store.saved.lock().unwrap().outbox.iter().find(|o| o.id == id).cloned();
-        let handed = Reply { say: "Sent to shop one.".into(), done: true, pending: vec!["x1".into()], ..Reply::default() };
+        let handed = Reply { say: "Sent to shop one.".into(), came: airband_core::radio::Came::Done, pending: vec!["x1".into()], ..Reply::default() };
         // handed over: kept, never sent again, and nothing to tell him yet
         put("a");
         settle(&store, &host, &takes, "a", Outcome::Answered { reply: handed.clone() });
@@ -534,7 +534,7 @@ mod tests {
         put("c");
         settle(&store, &host, &takes, "c", Outcome::Answered { reply: handed.clone() });
         let missed = vec![Missed { agent: "x1".into(), why: NotReachable::TurnedAway }];
-        settle(&store, &host, &takes, "c", Outcome::Answered { reply: Reply { say: "shop one did not get it.".into(), done: false, pending: Vec::new(), undelivered: Some(Box::new(Undelivered::Missed { missed: missed.clone() })), ..Reply::default() } });
+        settle(&store, &host, &takes, "c", Outcome::Answered { reply: Reply { say: "shop one did not get it.".into(), came: airband_core::radio::Came::Told, pending: Vec::new(), undelivered: Some(Box::new(Undelivered::Missed { missed: missed.clone() })), ..Reply::default() } });
         let c = kept("c").expect("kept as not delivered");
         assert_eq!(c.undelivered, Some(NotDelivered::Agents { why: Undelivered::Missed { missed } }));
         assert_eq!(host.0.lock().unwrap().last().unwrap().1.as_deref(), Some("Not delivered: “words of c”."));
@@ -556,7 +556,7 @@ mod tests {
         let takes = crate::takes::Takes::default();
         let out = Outgoing::of("said on a call".into());
         // delivered: nothing is kept
-        assert!(!keep_answered(&store, &host, &takes, out.clone(), &Reply { done: true, ..Reply::default() }));
+        assert!(!keep_answered(&store, &host, &takes, out.clone(), &Reply { came: airband_core::radio::Came::Done, ..Reply::default() }));
         assert!(store.saved.lock().unwrap().outbox.is_empty());
         // not delivered: kept, marked, and never tried again by itself
         let reply = Reply { undelivered: Some(Box::new(Undelivered::Missed { missed: vec![Missed { agent: "x1".into(), why: NotReachable::Failed }] })), ..Reply::default() };
@@ -583,13 +583,13 @@ mod tests {
         settle(&store, &host, &takes, "a", Outcome::Taken);
         assert_eq!(ids(), ["a", "b", "c", "d", "e"]);
         // done as he asked: it leaves the list, and there is nothing to tell him
-        settle(&store, &host, &takes, "a", Outcome::Answered { reply: Reply { say: "Sent to shop two.".into(), done: true, ..Reply::default() } });
+        settle(&store, &host, &takes, "a", Outcome::Answered { reply: Reply { say: "Sent to shop two.".into(), came: airband_core::radio::Came::Done, ..Reply::default() } });
         assert_eq!((ids(), last().1), (vec!["b".to_string(), "c".into(), "d".into(), "e".into()], None));
         // not done as he asked: it leaves the list and he is told what the tower said
         settle(&store, &host, &takes, "b", Outcome::Answered { reply: Reply { say: "Nobody has stopped.".into(), ..Reply::default() } });
         assert_eq!(last().1.as_deref(), Some("Nobody has stopped."));
         // one the relay kept, answered when his computer came back: the same
-        settle(&store, &host, &takes, "c", Outcome::Answered { reply: Reply { say: "Sent to shop two.".into(), done: true, ..Reply::default() } });
+        settle(&store, &host, &takes, "c", Outcome::Answered { reply: Reply { say: "Sent to shop two.".into(), came: airband_core::radio::Came::Done, ..Reply::default() } });
         assert_eq!(ids(), ["d", "e"]);
         // the tower cannot tell who it is for: the host asks him, and it stays as not delivered meanwhile
         settle(&store, &host, &takes, "d", Outcome::Answered { reply: Reply { ask: vec!["a2".into(), "a1".into()], ..Reply::default() } });
@@ -624,11 +624,11 @@ mod tests {
         // the car is told to ask him, in the tower's words
         assert_eq!(takes.wait_settled("first", std::time::Duration::from_millis(1), &|| true), Some(crate::takes::Settled::Asked { say: "Who is that for? Shop one or shop two.".into(), question: Some("q1".into()) }));
         // an answer that went, settling another question, or none: the words stay
-        assert!(!keep_answered(&store, &host, &takes, out("answer"), &Reply { done: true, ..Reply::default() }));
-        assert!(!keep_answered(&store, &host, &takes, out("answer"), &Reply { done: true, settles: Some(QuestionId::new("q0")), ..Reply::default() }));
+        assert!(!keep_answered(&store, &host, &takes, out("answer"), &Reply { came: airband_core::radio::Came::Done, ..Reply::default() }));
+        assert!(!keep_answered(&store, &host, &takes, out("answer"), &Reply { came: airband_core::radio::Came::Done, settles: Some(QuestionId::new("q0")), ..Reply::default() }));
         assert_eq!(store.saved.lock().unwrap().outbox.len(), 1);
         // an answer that took them with it: they go
-        assert!(!keep_answered(&store, &host, &takes, out("answer"), &Reply { done: true, settles: Some(QuestionId::new("q1")), ..Reply::default() }));
+        assert!(!keep_answered(&store, &host, &takes, out("answer"), &Reply { came: airband_core::radio::Came::Done, settles: Some(QuestionId::new("q1")), ..Reply::default() }));
         assert!(store.saved.lock().unwrap().outbox.is_empty());
         assert!(host.0.lock().unwrap().last().unwrap().0.is_empty());
     }

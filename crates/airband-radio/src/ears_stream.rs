@@ -5,7 +5,7 @@
 //! as he talks, carrying on after the service ends a turn. How one service is spoken to is a [`Wire`], and
 //! each has a file of its own under `ears/`.
 use super::*;
-use airband_core::audio::{Endpointer, Heard, samples};
+use airband_core::audio::{Endpointer, Speech, samples};
 use crate::ears::Pass;
 use crate::takes::Unheard;
 use std::collections::VecDeque;
@@ -128,11 +128,11 @@ fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: 
         if bytes.is_empty() {
             break; // the host stopped the microphone
         }
-        let mut verdict = Heard::Waiting;
+        let mut verdict = Speech::Waiting;
         if !manual {
             for frame in samples(&bytes).chunks(320) {
                 verdict = end.feed(frame);
-                if matches!(verdict, Heard::Finished | Heard::Silence) {
+                if matches!(verdict, Speech::Finished | Speech::Silence) {
                     break;
                 }
             }
@@ -155,8 +155,8 @@ fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: 
             }
         }
         match verdict {
-            Heard::Finished => break,
-            Heard::Silence => return Ok(None),
+            Speech::Finished => break,
+            Speech::Silence => return Ok(None),
             _ => {}
         }
     }

@@ -76,7 +76,7 @@ impl Inner {
     /// The answer to an utterance leaves agents pending: it is kept, to be changed and told again as each tool says.
     pub(super) fn due(&mut self, utterance: &str, radio: &str, reply: &Reply) {
         if !reply.pending.is_empty() {
-            self.due.insert(utterance.to_string(), (radio.to_string(), reply.clone()));
+            self.due.insert(utterance.to_string(), Due { radio: radio.to_string(), reply: reply.clone() });
         }
     }
 
@@ -125,7 +125,7 @@ impl Inner {
                 Err(_) => self.turned_away(line, &h.agent),
             }
         }
-        let Some((radio, mut reply)) = self.due.get(&said).cloned() else { return };
+        let Some(Due { radio, mut reply }) = self.due.get(&said).cloned() else { return };
         reply.pending.retain(|a| *a != h.agent);
         if outcome.is_err() {
             let name = self.find(&h.agent).map(|s| airband_core::prose::capital(&self.called(s).said)).unwrap_or_else(|| "That agent".into());
@@ -139,10 +139,10 @@ impl Inner {
     /// here too, so a radio that asks again meanwhile is told it as it now is, whether or not the database has
     /// it yet; the oldest settled ones make way, long since written.
     fn told_again(&mut self, utterance: &str, radio: &str, reply: Reply) {
-        self.answered.push((utterance.to_string(), reply.clone()));
-        self.due.insert(utterance.to_string(), (radio.to_string(), reply.clone()));
+        self.answered.push(Answered { id: utterance.to_string(), reply: reply.clone() });
+        self.due.insert(utterance.to_string(), Due { radio: radio.to_string(), reply: reply.clone() });
         if self.due.len() > DUE_KEEP {
-            let settled: Vec<String> = self.due.iter().filter(|(_, (_, r))| r.pending.is_empty()).map(|(u, _)| u.clone()).collect();
+            let settled: Vec<String> = self.due.iter().filter(|(_, d)| d.reply.pending.is_empty()).map(|(u, _)| u.clone()).collect();
             for u in settled.into_iter().take(self.due.len() - DUE_KEEP) {
                 self.due.remove(&u);
             }
@@ -154,8 +154,8 @@ impl Inner {
     /// tower no longer listens to (it has restarted since) can never hear: it is not known whether those agents
     /// have his words, and he is told so.
     pub(super) fn answer_now(&mut self, utterance: &str, kept: Reply) -> Reply {
-        if let Some((_, reply)) = self.due.get(utterance) {
-            return reply.clone();
+        if let Some(due) = self.due.get(utterance) {
+            return due.reply.clone();
         }
         if kept.pending.is_empty() {
             return kept;
@@ -165,7 +165,7 @@ impl Inner {
             missed(&mut reply, agent, NotReachable::Untold);
         }
         reply.say = "airband restarted before it was let in.".into();
-        self.answered.push((utterance.to_string(), reply.clone()));
+        self.answered.push(Answered { id: utterance.to_string(), reply: reply.clone() });
         reply
     }
 
@@ -207,12 +207,12 @@ impl Inner {
 
 /// `agent` did not get his words, for `why`: among what the answer says was not delivered.
 fn missed(reply: &mut Reply, agent: &str, why: NotReachable) {
-    let one = Missed { agent: agent.to_string(), why };
+    let one = Missed { agent: agent.into(), why };
     match reply.undelivered.as_deref_mut() {
         Some(Undelivered::Missed { missed }) => missed.push(one),
         _ => reply.undelivered = Some(Box::new(Undelivered::Missed { missed: vec![one] })),
     }
-    reply.done = false;
+    reply.came = airband_core::radio::Came::Told;
 }
 
 #[cfg(test)]
@@ -252,18 +252,18 @@ mod tests {
     async fn a_message_held_at_his_computer_shows_so_until_it_is_let_in_and_the_radio_is_told_once_it_is() {
         let app = handed_one("handed-let-in");
         assert_eq!(app.change().stands("r1", "u1"), Stands::Pending { held: false });
-        app.change().due("u1", "radio", &Reply { say: "Sent to shop one.".into(), done: true, pending: vec!["a".into()], ..Reply::default() });
+        app.change().due("u1", "radio", &Reply { say: "Sent to shop one.".into(), came: airband_core::radio::Came::Done, pending: vec!["a".into()], ..Reply::default() });
         // news from another session is not about this message, whatever id it names
         assert_eq!(app.change().news(&status("at:/s/2.sock", "r1", Came::Held)), 0);
-        assert!(!line(&app).held_there);
+        assert!(line(&app).delivery != airband_core::radio::Delivery::HeldThere);
         assert_eq!(app.change().news(&status("at:/s/1.sock", "r1", Came::Held)), 1);
-        assert!(line(&app).held_there);
+        assert_eq!(line(&app).delivery, airband_core::radio::Delivery::HeldThere);
         assert!(told(&app).is_empty(), "held is no outcome: the radio keeps it as handed over");
         app.change().news(&status("at:/s/1.sock", "r1", Came::Delivered));
-        assert!(!line(&app).held_there && !line(&app).cancelled);
+        assert_eq!(line(&app).delivery, airband_core::radio::Delivery::Free);
         let told = told(&app);
         assert_eq!(told.len(), 1);
-        assert!(told[0].pending.is_empty() && told[0].undelivered.is_none() && told[0].done, "{:?}", told[0]);
+        assert!(told[0].pending.is_empty() && told[0].undelivered.is_none() && told[0].came == airband_core::radio::Came::Done, "{:?}", told[0]);
         // asked again, it is answered as it now stands, before the database has it
         assert!(app.change().answer_now("u1", Reply { pending: vec!["a".into()], ..Reply::default() }).pending.is_empty());
     }
@@ -273,18 +273,18 @@ mod tests {
         for how in [TurnedAway::Denied, TurnedAway::Expired, TurnedAway::Refused, TurnedAway::Dropped] {
             let app = handed_one("handed-turned-away");
             app.change().stands("r1", "u1");
-            app.change().due("u1", "radio", &Reply { say: "Sent to shop one.".into(), done: true, pending: vec!["a".into()], ..Reply::default() });
+            app.change().due("u1", "radio", &Reply { say: "Sent to shop one.".into(), came: airband_core::radio::Came::Done, pending: vec!["a".into()], ..Reply::default() });
             app.change().news(&status("at:/s/1.sock", "r1", Came::Held));
             app.change().news(&status("at:/s/1.sock", "r1", Came::TurnedAway(how)));
             // the line did not go: the radio keeps his words as not delivered, and offers to send them again
-            assert!(line(&app).cancelled && !line(&app).held_there, "{how:?}");
+            assert_eq!(line(&app).delivery, airband_core::radio::Delivery::Cancelled, "{how:?}");
             let told = told(&app);
             assert_eq!(told.len(), 1, "{how:?}");
-            assert!(told[0].pending.is_empty() && !told[0].done, "{how:?}");
+            assert!(told[0].pending.is_empty() && told[0].came != airband_core::radio::Came::Done, "{how:?}");
             assert_eq!(told[0].undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::TurnedAway }] }), "{how:?}");
             // never read later as delivered
             app.change().took("r1", 5);
-            assert!(line(&app).seen.is_none() && line(&app).cancelled);
+            assert!(line(&app).seen.is_none() && line(&app).delivery == airband_core::radio::Delivery::Cancelled);
         }
     }
 
@@ -303,7 +303,7 @@ mod tests {
     async fn the_agents_own_record_taking_it_in_settles_one_its_tool_let_straight_in() {
         let app = handed_one("handed-took");
         app.change().stands("r1", "u1");
-        app.change().due("u1", "radio", &Reply { done: true, pending: vec!["a".into()], ..Reply::default() });
+        app.change().due("u1", "radio", &Reply { came: airband_core::radio::Came::Done, pending: vec!["a".into()], ..Reply::default() });
         app.change().receipts.insert("r1".into(), vec!["l1".into()]);
         app.change().took("r1", 7);
         assert_eq!(line(&app).seen, Some(7));
@@ -313,9 +313,9 @@ mod tests {
     #[tokio::test]
     async fn an_answer_that_waited_on_a_tool_a_restarted_tower_no_longer_hears_says_it_is_not_known() {
         let app = crate::tower::http::tests::app("handed-restarted");
-        let kept = Reply { say: "Sent to shop one.".into(), done: true, pending: vec!["a".into()], ..Reply::default() };
+        let kept = Reply { say: "Sent to shop one.".into(), came: airband_core::radio::Came::Done, pending: vec!["a".into()], ..Reply::default() };
         let now = app.change().answer_now("u1", kept);
-        assert!(now.pending.is_empty() && !now.done);
+        assert!(now.pending.is_empty() && now.came != airband_core::radio::Came::Done);
         assert_eq!(now.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::Untold }] }));
     }
 
@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(reply.pending, ["a"]);
         let held_there = |app: &App| {
             let inner = app.read();
-            inner.log.iter().any(|e| e.his && inner.message(e).held_there)
+            inner.log.iter().any(|e| e.his && inner.message(e).delivery == airband_core::radio::Delivery::HeldThere)
         };
         assert!(until(&app, held_there).await, "shown as held at his computer");
         go.send(()).unwrap();
@@ -385,7 +385,7 @@ mod tests {
         assert!(until(&app, |app| told(app).iter().any(|r| r.undelivered.is_some())).await, "{:?}", told(&app));
         let inner = app.read();
         let his = inner.log.iter().find(|e| e.his).unwrap();
-        assert!(inner.message(his).cancelled);
+        assert_eq!(inner.message(his).delivery, airband_core::radio::Delivery::Cancelled);
         drop(inner);
         std::fs::remove_dir_all(&folder).ok();
     }

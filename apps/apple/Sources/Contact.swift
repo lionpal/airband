@@ -8,16 +8,16 @@
 import SwiftUI
 import UIKit
 
-/// A row that opens a new text message to the person who makes airband.
+/// A row that opens a new text message to the person who makes airband: the one the core says for the list it
+/// ends, or nothing when this build names no one.
 struct ContactRow: View {
-    @EnvironmentObject var model: RadioModel
-    let from: ContactFrom
+    let note: ContactNote?
     /// Drawn as a row of a Settings list, not as a link under a list of cards.
     var plain = false
     @State private var writing: ContactNote?
 
     var body: some View {
-        if let note = model.desk.contact(from: from) {
+        if let note {
             Button(note.label) { open(note) }
                 .modifier(Look(plain: plain))
                 // ready before he taps: loading it takes a moment

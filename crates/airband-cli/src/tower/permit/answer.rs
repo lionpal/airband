@@ -49,7 +49,7 @@ pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, r
         None => (false, text.trim().to_string()),
     };
     let (agent_id, entry) = (inner.permits[&id].agent_id.clone(), inner.permits[&id].entry.clone());
-    inner.close_permit(&id, Ended::Answered(allow, reason.clone(), radio.to_string()));
+    inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), radio: radio.to_string() });
     let Some(session) = inner.find(&agent_id).cloned() else { return say("That agent has gone.") };
     log(format!("← radio: {} characters → {} is {} {}", text.chars().count(), short_id(&session.agent.id), if question { "answered" } else if allow { "allowed" } else { "refused" }, if reason.is_empty() || question { String::new() } else { "with his reason".into() }));
     let shown = if allow { ALLOW.to_string() } else if reason.is_empty() { DENY.into() } else { reason };
@@ -60,5 +60,5 @@ pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, r
     inner.touch(&entry);
     // his answer was taken as he gave it, and is in the chat as his own line: the words only confirm it
     let effect = if question { Effect::Answered } else { Effect::Leave { allow } };
-    say(&if question { Say::SentToIt } else { Say::Answered { allow } }.said()).map(|r| Reply { done: true, effect: Some(Box::new(effect)), ..r })
+    say(&if question { Say::SentToIt } else { Say::Answered { allow } }.said()).map(|r| Reply { came: airband_core::radio::Came::Done, effect: Some(Box::new(effect)), ..r })
 }

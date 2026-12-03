@@ -4,7 +4,7 @@
 //!
 //! Three versioned protocols meet at the tower (docs/protocols.md):
 //! - [`agent`], `airband.agent/1`: how any coding agent, on any harness or model, reports in and is spoken to.
-//! - [`radio`], `airband.radio/8`: how a phone, car or desktop app hears transmissions and sends replies.
+//! - [`radio`], `airband.radio/9`: how a phone, car or desktop app hears transmissions and sends replies.
 //! - [`relay`], `airband.relay/1`: how a radio reaches a tower that is behind a home router, through a relay
 //!   that can read none of it. [`pairing`] is the link that sets a radio up for each way
 //!   of reaching its tower: through a relay, straight and sealed on his own network, or unsealed on the same machine.
@@ -36,10 +36,12 @@ pub mod radio;
 pub mod redact;
 pub mod relay;
 pub mod routing;
+pub mod schema;
 pub mod summary;
 pub mod template;
 pub mod token;
 pub mod tools;
+pub mod wire;
 
 /// How long a request that waits for something new is held open before it is answered with nothing, wherever
 /// one is: a tower's pull at the relay, a radio's wait at its tower. One number, so a proxy's idle limit has one

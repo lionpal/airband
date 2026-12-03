@@ -65,6 +65,10 @@ pub(crate) const NOW_APART: Duration = secs(2);
 /// seconds.
 pub(crate) const FOLLOW_FIRST: Duration = Duration::from_millis(300);
 pub(crate) const FOLLOW_AGAIN: Duration = Duration::from_millis(2500);
+/// How long a version of the radio protocol older than this radio's newest is spoken to a tower before the
+/// newest is tried again: a tower updated meanwhile is found again by then (and at every launch, which starts at
+/// the newest).
+pub(crate) const SPEAK_NEWEST_AGAIN: Duration = secs(10 * 60);
 
 #[cfg(test)]
 mod tests {

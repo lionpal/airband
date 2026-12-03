@@ -247,7 +247,7 @@ with Suite("held") as s:
         Codex.turns["thread-open-before"] = {"id": "turn-1", "status": "completed", "items": [{"type": "agentMessage", "id": "i2", "text": "Looking."}, {"type": "commandExecution", "id": "i3", "command": "ls"}, {"type": "agentMessage", "id": "i4", "text": "TWO BOXES IN THE LOFT"}]}
         s.check("and what it says when its turn is over arrives: the last thing it wrote", until(lambda: codex_said("TWO BOXES IN THE LOFT"), 10) and one("codex")["state"] != "working", [m["text"] for m in feed()["messages"]])
         # the same turn told by its hook as well, as one whose hooks do report would: taken once
-        hooked = tower.http("POST", wire.path("Events"), {"schema": wire.AGENT_SCHEMA, "agent": {"id": "thread-open-before", "harness": "codex"}, "event": {"type": "said", "text": "TWO BOXES IN THE LOFT", "turn": "turn-1"}}, token=tower.own)
+        hooked = tower.http("POST", wire.agent_path("Events"), {"schema": wire.AGENT_SCHEMA, "agent": {"id": "thread-open-before", "harness": "codex"}, "event": {"type": "said", "text": "TWO BOXES IN THE LOFT", "turn": "turn-1"}}, token=tower.own)
         looked = Codex.turns_read
         until(lambda: Codex.turns_read >= looked + 2)
         s.check("the same turn said by its hook too is taken once", hooked[0] == 200 and len(codex_said("TWO BOXES IN THE LOFT")) == 1, [m["text"] for m in feed()["messages"]])

@@ -61,19 +61,47 @@ impl PushRequest {
 /// that is not one, 410 the address is no longer good, 429 too many, 503 this relay has no such push service, 502
 /// the service refused or failed. A 403 or 404 (not this channel's tower, no such channel) carries no
 /// `PushAnswer`: those are the relay's answers to any tower route.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct PushAnswer {
-    pub sent: bool,
-    /// Why not, as a fact a tower can act on; none when it was sent. The push service's own words stay in the
-    /// relay's log.
-    #[serde(default)]
-    pub why: Option<NotPushed>,
+///
+/// On the wire as `{ sent, why }`: sent with no `why`, or not sent with one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "PushAnswerOnTheWire", into = "PushAnswerOnTheWire")]
+pub enum PushAnswer {
+    /// Handed to the push service.
+    Sent,
+    /// Not sent, and why, as a fact a tower can act on. The push service's own words stay in the relay's log.
+    NotSent(NotPushed),
+    /// Not sent, and the answer says no more: one with neither, which no relay of now writes. Nothing more is
+    /// claimed about it.
+    #[default]
+    Unsaid,
 }
 
-impl PushAnswer {
-    /// Not sent, for this reason.
-    pub fn not_sent(why: NotPushed) -> PushAnswer {
-        PushAnswer { sent: false, why: Some(why) }
+#[derive(Serialize, Deserialize)]
+struct PushAnswerOnTheWire {
+    sent: bool,
+    #[serde(default)]
+    why: Option<NotPushed>,
+}
+
+impl TryFrom<PushAnswerOnTheWire> for PushAnswer {
+    type Error = &'static str;
+    fn try_from(w: PushAnswerOnTheWire) -> Result<PushAnswer, &'static str> {
+        match (w.sent, w.why) {
+            (true, None) => Ok(PushAnswer::Sent),
+            (false, Some(why)) => Ok(PushAnswer::NotSent(why)),
+            (false, None) => Ok(PushAnswer::Unsaid),
+            (true, Some(_)) => Err("a push is not both sent and not sent"),
+        }
+    }
+}
+
+impl From<PushAnswer> for PushAnswerOnTheWire {
+    fn from(a: PushAnswer) -> PushAnswerOnTheWire {
+        match a {
+            PushAnswer::Sent => PushAnswerOnTheWire { sent: true, why: None },
+            PushAnswer::NotSent(why) => PushAnswerOnTheWire { sent: false, why: Some(why) },
+            PushAnswer::Unsaid => PushAnswerOnTheWire { sent: false, why: None },
+        }
     }
 }
 

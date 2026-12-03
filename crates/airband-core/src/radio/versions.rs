@@ -1,0 +1,164 @@
+//! What a tower answers a radio, in the version of the radio protocol the radio spoke ([`super::SPEAKS`]). A tower
+//! answers each version from `oldest` up in that version's own shape, and never sends a radio of version N a
+//! field or a value N does not have: what is newer is left out of the answer, or said as the nearest thing N
+//! has.
+//!
+//! Every type here is taken apart field by field and every enum value by value, with nothing passed over: a field
+//! or a value added to the wire does not build until it is said here which versions have it. Version 9 added
+//! nothing to these yet (`stops` and `POST seen` are its own), so each version answers the same today.
+
+use super::*;
+
+/// An answer, as a radio speaking `version` reads it.
+pub trait InVersion {
+    fn in_version(self, version: u32) -> Self;
+}
+
+impl<T: InVersion> InVersion for Vec<T> {
+    fn in_version(self, version: u32) -> Self {
+        self.into_iter().map(|t| t.in_version(version)).collect()
+    }
+}
+
+impl<T: InVersion> InVersion for Option<T> {
+    fn in_version(self, version: u32) -> Self {
+        self.map(|t| t.in_version(version))
+    }
+}
+
+impl InVersion for Feed {
+    fn in_version(self, version: u32) -> Self {
+        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading } = self;
+        Feed {
+            // it says the version it is in
+            schema: crate::schema::Schema::at(version).unwrap_or_default(),
+            rev,
+            messages: messages.in_version(version),
+            roster: roster.in_version(version),
+            seq,
+            quick,
+            station,
+            model,
+            direct,
+            reads,
+            reads_failed,
+            open,
+            roster_rev,
+            answers: answers.in_version(version),
+            // what reads now, by ids: new in 9
+            reading: if version >= 9 { reading } else { None },
+        }
+    }
+}
+
+impl InVersion for Message {
+    fn in_version(self, version: u32) -> Self {
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, read, own_session, delivery, seen, permission, pictures, agent, rev, links, open, not_read, news, note } = self;
+        Message {
+            seq,
+            id,
+            at,
+            from,
+            badge,
+            his,
+            group,
+            team,
+            to,
+            to_agents,
+            kind: kind.in_version(version),
+            text,
+            long,
+            options,
+            recommended,
+            read,
+            own_session,
+            delivery,
+            seen,
+            permission,
+            pictures,
+            agent,
+            rev,
+            links,
+            open,
+            not_read: not_read.in_version(version),
+            news,
+            note: note.in_version(version),
+        }
+    }
+}
+
+impl InVersion for RosterEntry {
+    fn in_version(self, version: u32) -> Self {
+        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops } = self;
+        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None } }
+    }
+}
+
+impl InVersion for Settled {
+    fn in_version(self, version: u32) -> Self {
+        let Settled { id, outcome } = self;
+        Settled { id, outcome: outcome.in_version(version) }
+    }
+}
+
+impl InVersion for Outcome {
+    fn in_version(self, version: u32) -> Self {
+        match self {
+            Outcome::Taken => Outcome::Taken,
+            Outcome::Answered { reply } => Outcome::Answered { reply: reply.in_version(version) },
+            Outcome::Rejected { why } => Outcome::Rejected { why: why.in_version(version) },
+        }
+    }
+}
+
+impl InVersion for Reply {
+    fn in_version(self, version: u32) -> Self {
+        let Reply { say, came, listen, ask, elsewhere, question, undelivered, pending, settles, effect } = self;
+        // what came of it, as data, is new in 9
+        Reply { say, came, listen, ask, elsewhere, question, undelivered: undelivered.map(|u| Box::new(u.in_version(version))), pending, settles, effect: if version >= 9 { effect } else { None } }
+    }
+}
+
+impl InVersion for Undelivered {
+    fn in_version(self, version: u32) -> Self {
+        match self {
+            Undelivered::Missed { missed } => Undelivered::Missed { missed: missed.into_iter().map(|Missed { agent, why }| Missed { agent, why: why.in_version(version) }).collect() },
+            Undelivered::NobodyRunning => Undelivered::NobodyRunning,
+            Undelivered::Files => Undelivered::Files,
+            Undelivered::TeamGone => Undelivered::TeamGone,
+        }
+    }
+}
+
+impl InVersion for Transmission {
+    fn in_version(self, version: u32) -> Self {
+        let Transmission { id, agent, callsign, kind, say, waiting } = self;
+        Transmission { id, agent, callsign, kind: kind.in_version(version), say, waiting }
+    }
+}
+
+/// The enums a tower answers with: each value, and the versions that have it. Every one of them is in 8.
+macro_rules! every_value_since_8 {
+    ($($t:ty => [$($v:pat),+])*) => {$(
+        impl InVersion for $t {
+            fn in_version(self, _version: u32) -> Self {
+                match self {
+                    $($v)|+ => self,
+                }
+            }
+        }
+    )*};
+}
+
+every_value_since_8! {
+    Kind => [Kind::NeedsYou, Kind::Report, Kind::Fyi, Kind::Stalled, Kind::Unjudged]
+    NotRead => [NotRead::Routine, NotRead::Superseded, NotRead::Answered, NotRead::Dismissed, NotRead::AgentGone, NotRead::Stale, NotRead::PermissionEnded]
+    Note => [Note::AtKeyboard, Note::LeaveAtKeyboard, Note::TurnFailed, Note::Moved]
+    AgentState => [AgentState::Working, AgentState::Asking, AgentState::Stalled, AgentState::Idle]
+    Reach => [Reach::Reaches, Reach::NoWayIn { .. }]
+    NotReachable => [NotReachable::NoWayIn, NotReachable::Gone, NotReachable::Failed, NotReachable::TurnedAway, NotReachable::Untold]
+    Rejected => [Rejected::TooOld]
+}
+
+#[cfg(test)]
+mod tests;

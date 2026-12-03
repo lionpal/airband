@@ -57,11 +57,25 @@ import XCTest
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "the video to trim again was let go")
     }
 
+    func testWhatTheKeychainGaveGoesToTheCoreAsItWasAndAFailedReadIsNeverNothingKept() {
+        XCTAssertEqual(KeychainRead<[String]>.found(["a"]).kept, .found(links: ["a"]))
+        XCTAssertEqual(KeychainRead<[String]>.none.kept, .nothing)
+        XCTAssertEqual(KeychainRead<[String]>.failed(-25308).kept, .unread)
+    }
+
+    func testANotificationShownBeforeTheRecordHadAVersionIsStillAnswered() {
+        // what an older build kept with a notification, each under its own name
+        let info: [AnyHashable: Any] = ["aps": ["alert": "x"], "station": "ch1", "message": "m1", "rev": NSNumber(value: 7), "room": "r", "agent": "a1", "options": ["Ship it"], "from": "shop 1", "words": "Ship it?", "tag": "t1"]
+        guard case .answer(_, let message, _, _, let text, _, _) = noticeResponse(carry: Push.carry(info), action: noticeOptionId(index: 0), typed: nil) else { return XCTFail() }
+        XCTAssertEqual([message, text], ["m1", "Ship it"])
+    }
+
     func testAPastedLinkThatIsNotOneIsToldAsThat() {
         let board = UIPasteboard.withUniqueName()
         defer { UIPasteboard.remove(withName: board.name) }
         board.string = "  not a link\n"
-        XCTAssertEqual(RadioModel.shared.pairPasted(from: board), RadioModel.notALink)
+        // what he is told is the core's, the same as for any other words that are not a link
+        XCTAssertEqual(RadioModel.shared.pairPasted(from: board), RadioModel.shared.desk.pair(link: "not a link").told)
         board.string = nil
         XCTAssertNotNil(RadioModel.shared.pairPasted(from: board))
     }

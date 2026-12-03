@@ -23,14 +23,19 @@ extension RadioModel {
         ask("The agent did not start.", { try self.desk.newTeam(computer: computer, name: name, folder: folder, make: make, tool: tool) }, then: done)
     }
 
+    /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it, and lets
+    /// go of it once it is answered, sent to or no longer in view.
+    func pick(_ message: String?) {
+        desk.pick(message: message)
+        refresh()
+    }
+
     /// One tap on an answer button: it goes as what the button stood for.
     func tap(_ m: ChatMessage, _ tapped: Tapped) {
-        if replyingTo?.id == m.id { replyingTo = nil }
         tell("It was not sent.") { try self.desk.tap(messageId: m.id, tapped: tapped) }
     }
     /// Words sent as the answer to that message.
     func answer(_ m: ChatMessage, _ words: String) {
-        if replyingTo?.id == m.id { replyingTo = nil }
         tell("It was not sent.") { try self.desk.answer(messageId: m.id, text: words) }
     }
 
@@ -38,10 +43,9 @@ extension RadioModel {
     /// work out from his words and where he is looking.
     /// Returns his words when nothing could take them yet, to put back where he typed them.
     @discardableResult func send(_ text: String) -> String? {
-        let target = replyingTo
-        replyingTo = nil
-        // with nothing typed there is still something to send when files are attached: the core sends the files alone
-        return desk.send(text: text, re: target?.id, room: room, agent: only)
+        // with nothing typed there is still something to send when files are attached: the core sends the files
+        // alone, to the message he picked when he picked one
+        return desk.send(text: text, re: nil, room: room, agent: only)
     }
 
     /// Try the computers again, now.
@@ -75,7 +79,6 @@ extension RadioModel {
 
     /// Let a question go without answering it.
     func dismiss(_ m: ChatMessage) {
-        if replyingTo?.id == m.id { replyingTo = nil }
         tell("It was not let go.") { try self.desk.dismiss(messageId: m.id) }
     }
 
@@ -90,8 +93,6 @@ extension RadioModel {
     /// Let go of a message that was not sent. Its words come back, for a screen that puts them back where he
     /// types; Delete drops them.
     @discardableResult func discardUnsent(_ o: DeskOutgoing) -> String? { desk.discardUnsent(id: o.id) }
-    /// How each computer was last reached, as this phone saw it.
-    func reach() -> [DeskReach] { desk.reach() }
     /// The record of failed requests, for him to copy. Made here and sent nowhere.
     func diagnostics() -> String { desk.diagnostics(notices: Together.folder) }
 
@@ -137,7 +138,7 @@ extension RadioModel {
         }
         tray[i].thumb = made.2
         do {
-            tray[i].attachment = try desk.attach(filePath: made.0.path, name: made.1, re: replyingTo?.id, room: room, agent: only)
+            tray[i].attachment = try desk.attach(filePath: made.0.path, name: made.1, re: nil, room: room, agent: only)
         } catch {
             tray[i].why = Self.words(for: error, else: "It was not sent.")
         }
@@ -156,16 +157,11 @@ extension RadioModel {
     /// One tap on a quick message: the feed shows its label and the agent gets the whole instruction. It goes to
     /// the message he picked, or to whoever the tower works out.
     func quick(_ q: QuickMessage) {
-        let target = replyingTo
-        replyingTo = nil
-        desk.quick(label: q.label, text: q.text, re: target?.id, room: room, agent: only)
+        desk.quick(label: q.label, text: q.text, re: nil, room: room, agent: only)
     }
 
     /// Set going again everyone who has stopped without finishing: in the team he is looking at, or everywhere.
     func poke() { desk.poke(room: room) }
-
-    /// What was said between him and this agent just before a message.
-    func thread(before m: ChatMessage) -> [ChatMessage] { desk.thread(messageId: m.id) }
 
     /// Fetch what the agent actually wrote, once it arrives. Until then the opening is shown; a fetch that
     /// failed is tried again the next time it is on screen.
@@ -284,7 +280,8 @@ extension RadioModel {
     @MainActor func talk(re message: String?) async {
         if view.mic == .shut, !(await micAllowed()) { return }
         // `message`: he is looking at something of one agent's (a picture, say) and this is about that
-        follow(desk.talk(re: message ?? replyingTo?.id, room: room, agent: only))
+        // the message he picked, when he names none: the core's
+        follow(desk.talk(re: message, room: room, agent: only))
     }
 
     /// The phone's own leave to use the microphone, which only the system gives: asked for before the first
@@ -303,7 +300,6 @@ extension RadioModel {
             hearing = ""
             voice.openMic()
             stopReading()
-            replyingTo = nil
         case .closed:
             voice.closeMic()
         case .nothing:

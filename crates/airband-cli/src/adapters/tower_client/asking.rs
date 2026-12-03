@@ -103,12 +103,12 @@ pub(crate) enum Still {
 
 /// Why a question is taken back from him, from what the tool said last and whether its time ran out. Only a
 /// tool that said so has settled it: one that could no longer be heard is said to be that, and is asked again.
-fn withdrawn_for(heard: Still, ran_out: bool) -> wire::Withdrawn {
+fn withdrawn_for(heard: Still, ran_out: bool) -> airband_core::agent::LeaveWithdrawn {
     match heard {
-        Still::Settled => wire::Withdrawn::SettledThere,
-        Still::Waiting | Still::Lost if ran_out => wire::Withdrawn::RanOut,
-        Still::Waiting => wire::Withdrawn::Unanswered,
-        Still::Lost => wire::Withdrawn::ToolLost,
+        Still::Settled => airband_core::agent::LeaveWithdrawn::SettledThere,
+        Still::Waiting | Still::Lost if ran_out => airband_core::agent::LeaveWithdrawn::RanOut,
+        Still::Waiting => airband_core::agent::LeaveWithdrawn::Unanswered,
+        Still::Lost => airband_core::agent::LeaveWithdrawn::ToolLost,
     }
 }
 
@@ -161,7 +161,7 @@ pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> 
         heard = still();
     }
     let ran_out = request.until.is_some_and(|t| airband_core::clock::now_secs() >= t);
-    here.call::<at::PermissionWithdraw>(Some(&asked.id), &wire::WithdrawQuery { why: withdrawn_for(heard, ran_out) }, None).ok();
+    here.call::<at::PermissionWithdraw>(Some(&asked.id), &airband_core::agent::WithdrawQuery { why: withdrawn_for(heard, ran_out) }, None).ok();
     if heard == Still::Lost { Answer::Lost } else { Answer::Unanswered }
 }
 
@@ -171,10 +171,10 @@ mod tests {
 
     #[test]
     fn a_tool_that_could_no_longer_be_heard_is_asked_again_and_not_called_settled() {
-        assert_eq!(withdrawn_for(Still::Lost, false), wire::Withdrawn::ToolLost);
-        assert_eq!(withdrawn_for(Still::Lost, true), wire::Withdrawn::RanOut);
-        assert_eq!(withdrawn_for(Still::Settled, false), wire::Withdrawn::SettledThere);
-        assert_eq!(withdrawn_for(Still::Waiting, false), wire::Withdrawn::Unanswered);
+        assert_eq!(withdrawn_for(Still::Lost, false), airband_core::agent::LeaveWithdrawn::ToolLost);
+        assert_eq!(withdrawn_for(Still::Lost, true), airband_core::agent::LeaveWithdrawn::RanOut);
+        assert_eq!(withdrawn_for(Still::Settled, false), airband_core::agent::LeaveWithdrawn::SettledThere);
+        assert_eq!(withdrawn_for(Still::Waiting, false), airband_core::agent::LeaveWithdrawn::Unanswered);
         let mut asking = Asking::default();
         assert!(asking.take("thread"));
         asking.over("thread", "call_1", Some(&Answer::Lost));

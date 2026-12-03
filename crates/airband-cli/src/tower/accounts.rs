@@ -17,7 +17,7 @@ pub(super) struct Kept(tokio::sync::Mutex<Option<(Instant, Accounts)>>);
 /// The accounts as the tools have them now. `Err` with what to tell him when the reading itself ended without an
 /// answer (its thread failed): that is not an empty list, and is not kept as one.
 async fn read() -> Result<Accounts, Accounts> {
-    tokio::task::spawn_blocking(crate::adapters::accounts).await.map_err(|_| Accounts { schema: airband_core::radio::SCHEMA.into(), note: Some("The accounts could not be read just now. Try again in a moment.".into()), ..Accounts::default() })
+    tokio::task::spawn_blocking(crate::adapters::accounts).await.map_err(|_| Accounts { schema: airband_core::schema::Schema::newest(), note: Some("The accounts could not be read just now. Try again in a moment.".into()), ..Accounts::default() })
 }
 
 /// The accounts, from memory when that is recent enough. Held while it is read, so two radios asking at once

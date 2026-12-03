@@ -37,7 +37,7 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
                     let mut inner = app.change();
                     match inner.session(&t.agent.id).filter(|s| !s.waiting) {
                         Some(s) => {
-                            s.queue.push((message_id.to_string(), words.clone()));
+                            s.queue.push(Queued { line: message_id.to_string(), words: words.clone() });
                             true
                         }
                         None => false,
@@ -150,12 +150,12 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
     });
     let reply = say(Say::SentTo { sent: &sent_names, failed: &failed_names }.said());
     // the ones it did not reach, each with why: the radio keeps his words for them
-    let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.clone(), why: *why }).collect() }));
+    let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.as_str().into(), why: *why }).collect() }));
     // it reached everyone it was for: the words only confirm that
     // the words he was asked "Who is that for?" about reached everyone: the radio lets go of them
     let settles = (failed.is_empty() && !sent.is_empty()).then(|| to.settles.clone()).flatten();
     let effect = Some(Box::new(Effect::Sent { to: sent.iter().map(|s| s.agent.id.clone()).collect() }));
-    let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, settles, effect, ..reply };
+    let reply = Reply { came: if failed.is_empty() && !sent_names.is_empty() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, pending: pending.into_iter().map(Into::into).collect(), settles, effect, ..reply };
     inner.due(said, radio, &reply);
     reply
 }

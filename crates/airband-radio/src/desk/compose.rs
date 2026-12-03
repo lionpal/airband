@@ -1,0 +1,80 @@
+//! Where his next words go, as the place he types and talks says it: the message he picked to answer, or the
+//! agent he is looking at, and the words the box and the line above the buttons show for it. The desk keeps the
+//! message he picked ([`Desk::pick`]) and lets go of it when it is answered, sent to or no longer in view.
+use super::*;
+
+/// The place he types and talks, as it stands: who his words go to and what it says of that.
+#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
+pub struct DeskComposer {
+    /// The message he picked to answer, by id: what he sends or says next answers it. Nothing when he picked none.
+    pub picked: Option<String>,
+    /// The agent his words go to, by id, when that is settled: the one that wrote the message he picked, or the
+    /// one he is looking at. A message he picked says who even when that is nobody: then nothing.
+    pub agent: Option<String>,
+    /// What the one his words go to is called now, when that is settled.
+    pub to: Option<String>,
+    /// What the box he types in says while it is empty: "reply to shop two", "message shop", "say anything".
+    pub placeholder: String,
+    /// The quiet line above the buttons, while the microphone is open or a message is picked: where his words go
+    /// and what a tap does. Nothing otherwise; the line then shows what the radio is doing.
+    pub line: Option<String>,
+    /// Who his words go to is shown beside that line, with its badge.
+    pub shows_to: bool,
+    /// What the commands of the agent his words go to are called, for the way into their list: that agent's
+    /// tool's word for them, or a word for any tool's.
+    pub commands_title: String,
+}
+
+#[uniffi::export]
+impl Desk {
+    /// He picked a message to answer (its id), or let go of the one he had picked (nothing). What he sends or says
+    /// next answers it, unless he looks elsewhere first.
+    pub fn pick(&self, message: Option<String>) {
+        self.shared.state.lock().unwrap().picked = message.filter(|m| !m.is_empty());
+        self.shared.host.changed();
+    }
+}
+
+impl State {
+    /// The message he picked, taken: his words are on their way to it.
+    pub(super) fn take_picked(&mut self) -> Option<String> {
+        self.picked.take()
+    }
+    /// He answered this message another way, or let it go: it is no longer the one he picked.
+    pub(super) fn unpick(&mut self, message: &str) {
+        if self.picked.as_deref() == Some(message) {
+            self.picked = None;
+        }
+    }
+}
+
+/// The place he types and talks, from what he picked, what he is looking at and the microphone. `all` is every
+/// message, `rooms` every team.
+pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], agents: &[&ChatAgent]) -> DeskComposer {
+    // a message he picked that is no longer in the chat is not picked
+    let picked = state.picked.as_ref().and_then(|id| all.iter().find(|m| m.id == *id));
+    let looking = state.focus.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id));
+    let (agent, to) = match picked {
+        // who said it, by what it is called now
+        Some(m) => (m.agent.clone().filter(|a| !a.is_empty()), Some(m.from.clone())),
+        None => (looking.map(|a| a.id.clone()), looking.map(|a| a.callsign.clone())),
+    };
+    let placeholder = match (&to, picked) {
+        (Some(to), Some(_)) => format!("reply to {to}"),
+        (Some(to), None) => format!("message {to}"),
+        (None, _) => match state.focus.room.as_ref().and_then(|r| rooms.iter().find(|x| x.id == *r)) {
+            Some(room) => format!("message {}", room.name),
+            None => "say anything".into(),
+        },
+    };
+    let open = state.mic_shown() == MicState::Open;
+    let line = match (open, picked.is_some(), &to) {
+        (true, _, Some(to)) => Some(format!("to {to} \u{b7} tap to send")),
+        (true, _, None) => Some("listening \u{b7} tap to send".into()),
+        // a tap on the line lets go of the message he picked
+        (false, true, Some(to)) => Some(format!("to {to} \u{b7} tap here to undo")),
+        _ => None,
+    };
+    let commands_title = agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map_or_else(|| super::slash::title_for(None), |a| super::slash::title_for(Some(&a.harness)));
+    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title }
+}

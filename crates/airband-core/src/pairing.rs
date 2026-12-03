@@ -10,6 +10,18 @@
 //! Every link ends `&name=<the computer's name>`: a phone calls the computer that from the moment it is paired.
 //! A computer whose system gives its model's identifier adds it (`&model=Mac16,10`): the phone shows the
 //! computer's shape from it (`catalog::shape_of`). One whose system gives none adds nothing.
+//!
+//! A link starts with its version, `schema=airband.pair%2F1` ([`SPEAKS`]). One with none is from before versions
+//! and reads as version 0, which has the same shape; a phone that reads no versions skips the field. A link newer
+//! than this build reads is refused as such ([`NotALink::Newer`]): the app is to be updated. The secret is read
+//! as 64 hex characters here, where the link is read, so a link with a broken one is never kept.
+use crate::schema::{Said, Speaks};
+
+/// The versions of the pairing link this build reads, and the one it writes.
+pub const SPEAKS: Speaks = Speaks { name: "airband.pair", oldest: 0, newest: 1 };
+
+/// What every pairing link starts with.
+const START: &str = "airband://pair?";
 
 /// Its debug form says where it reaches and never the secret or the token.
 #[derive(Clone, PartialEq, Eq)]
@@ -41,6 +53,10 @@ pub enum NotALink {
     NoWay,
     /// It does not say what the computer is called.
     NoName,
+    /// Its secret is not 64 hex characters: it was cut short or changed.
+    Secret,
+    /// It is from a newer airband than this app reads: the app is to be updated.
+    Newer,
 }
 
 impl std::fmt::Display for NotALink {
@@ -49,6 +65,8 @@ impl std::fmt::Display for NotALink {
             NotALink::NotOne => "a pairing link starts with airband://pair?",
             NotALink::NoWay => "that is not a whole pairing link: copy it again from your computer, or scan its code",
             NotALink::NoName => "that pairing link does not say what its computer is called: pair again from your computer",
+            NotALink::Secret => "that pairing link is not whole: copy it again from your computer, or scan its code",
+            NotALink::Newer => "that pairing link is from a newer version of airband: update the app, then pair again",
         })
     }
 }
@@ -58,11 +76,26 @@ fn query(pairs: &[(&str, &str)]) -> String {
     url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish()
 }
 
+/// A link's field `name`, decoded: nothing when it is not there or empty.
+fn field(query: &str, name: &str) -> Option<String> {
+    url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == name).map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty())
+}
+
+/// Is this a pairing secret: 32 bytes, as 64 hex characters.
+fn is_secret(secret: &str) -> bool {
+    secret.len() == 64 && secret.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 impl Pairing {
     /// How a link reaches its computer. A link that does not also say what the computer is called is not one.
     pub fn parse(link: &str) -> Result<Pairing, NotALink> {
-        let query = link.trim().strip_prefix("airband://pair?").ok_or(NotALink::NotOne)?;
-        let get = |name: &str| url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == name).map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty());
+        let query = link.trim().strip_prefix(START).ok_or(NotALink::NotOne)?;
+        let get = |name: &str| field(query, name);
+        match get("schema").map(|said| SPEAKS.read(&said)) {
+            None | Some(Said::Speaks(_)) => {}
+            Some(Said::Newer(_)) => return Err(NotALink::Newer),
+            Some(Said::Older(_) | Said::Other) => return Err(NotALink::NotOne),
+        }
         let tidy = |u: String| u.trim_end_matches('/').to_string();
         let at = get("at").map(|at| at.split(',').map(|a| tidy(a.to_string())).filter(|a| !a.is_empty()).collect::<Vec<_>>()).filter(|at| !at.is_empty());
         let pairing = match (get("relay"), get("secret"), get("url"), get("token")) {
@@ -71,20 +104,25 @@ impl Pairing {
             (_, _, Some(url), Some(token)) => Pairing::Direct { url: tidy(url), token },
             _ => return Err(NotALink::NoWay),
         };
+        if let Pairing::Relay { secret, .. } | Pairing::Near { secret, .. } = &pairing
+            && !is_secret(secret)
+        {
+            return Err(NotALink::Secret);
+        }
         get("name").ok_or(NotALink::NoName)?;
         Ok(pairing)
     }
     /// What the computer a link pairs with is called: what a phone calls it from the moment it is paired.
     pub fn computer(link: &str) -> Result<String, NotALink> {
         Pairing::parse(link)?;
-        let query = link.trim().strip_prefix("airband://pair?").ok_or(NotALink::NotOne)?;
-        url::form_urlencoded::parse(query.as_bytes()).find(|(k, v)| k == "name" && !v.is_empty()).map(|(_, v)| v.into_owned()).ok_or(NotALink::NoName)
+        let query = link.trim().strip_prefix(START).ok_or(NotALink::NotOne)?;
+        field(query, "name").ok_or(NotALink::NoName)
     }
     /// The identifier of the model of the computer a link pairs with, as its system gave it. Empty when the link
     /// carries none.
     pub fn model(link: &str) -> String {
-        let query = link.trim().strip_prefix("airband://pair?").unwrap_or_default();
-        url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == "model").map(|(_, v)| v.into_owned()).unwrap_or_default()
+        let query = link.trim().strip_prefix(START).unwrap_or_default();
+        field(query, "model").unwrap_or_default()
     }
     /// The link to the computer called `computer`, whose model goes by the identifier `model` (empty when its
     /// system gives none). A computer with no name has no link: Err.
@@ -98,7 +136,7 @@ impl Pairing {
             Pairing::Direct { url, token } => query(&[("url", url), ("token", token)]),
         };
         let model = if model.is_empty() { String::new() } else { format!("&{}", query(&[("model", model)])) };
-        Ok(format!("airband://pair?{way}{model}&{}", query(&[("name", computer)])))
+        Ok(format!("{START}{}&{way}{model}&{}", query(&[("schema", &SPEAKS.schema())]), query(&[("name", computer)])))
     }
 }
 
@@ -133,6 +171,34 @@ mod tests {
         let direct = "airband://pair?url=http%3A%2F%2Fstudio.local%3A7373&token=t";
         assert_eq!(Pairing::computer(direct), Err(NotALink::NoName));
     }
+    #[test]
+    fn a_link_says_its_version_and_one_from_before_versions_still_pairs() {
+        let relay = Pairing::Relay { relay: "https://relay.example".into(), secret: "ab".repeat(32) };
+        let link = relay.link("Studio Mac", "").unwrap();
+        assert!(link.starts_with("airband://pair?schema=airband.pair%2F1&"), "{link}");
+        // as a tower from before versions wrote it
+        let before = format!("airband://pair?relay=https%3A%2F%2Frelay.example&secret={}&name=Studio+Mac", "ab".repeat(32));
+        assert_eq!(Pairing::parse(&before), Ok(relay.clone()));
+        // a phone from before versions reads a link by its fields alone: the version is one more it skips
+        let fields: Vec<(String, String)> = url::form_urlencoded::parse(link.strip_prefix(START).unwrap().as_bytes()).into_owned().collect();
+        assert!(fields.contains(&("secret".into(), "ab".repeat(32))) && fields.contains(&("name".into(), "Studio Mac".into())));
+        // one from a newer airband is said to be so, and one that names another thing is not a link
+        let newer = link.replace("airband.pair%2F1", "airband.pair%2F2");
+        assert_eq!(Pairing::parse(&newer), Err(NotALink::Newer));
+        assert_eq!(Pairing::parse(&link.replace("airband.pair%2F1", "airband.radio%2F1")), Err(NotALink::NotOne));
+    }
+
+    #[test]
+    fn a_secret_that_is_not_64_hex_is_refused_where_the_link_is_read() {
+        for secret in ["ab".repeat(31), "zz".repeat(32), "ab".repeat(33)] {
+            for link in [format!("airband://pair?relay=https%3A%2F%2Fr&secret={secret}&name=x"), format!("airband://pair?secret={secret}&at=http%3A%2F%2F10.0.0.2%3A7373&name=x")] {
+                assert_eq!(Pairing::parse(&link), Err(NotALink::Secret), "{link}");
+            }
+        }
+        // a token is the tower's own, of any shape
+        assert!(Pairing::parse("airband://pair?url=http%3A%2F%2Fx%3A1&token=t&name=x").is_ok());
+    }
+
     #[test]
     fn refuses_what_is_not_a_pairing() {
         assert_eq!(Pairing::parse("https://example.com/?relay=a&secret=b&name=x"), Err(NotALink::NotOne));

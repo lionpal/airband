@@ -66,7 +66,8 @@ pub struct Limit {
 /// `GET accounts`: every account the tower can switch between, for every harness that has them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Accounts {
-    pub schema: String,
+    /// The version of the radio protocol it is in.
+    pub schema: crate::schema::Schema<Protocol>,
     #[serde(default)]
     pub accounts: Vec<Account>,
     /// Something he should know about the list as a whole: why it is empty, or why it cannot be switched here.
@@ -90,7 +91,7 @@ pub struct UseAccount {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MoveAgent {
     /// The agent's id, as the roster gives it.
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
     pub to: TeamPick,
 }
 
@@ -199,7 +200,7 @@ pub struct ProjectMade {
     /// The team's name, as the tower writes it.
     pub team: String,
     /// The team's id on that computer.
-    pub id: String,
+    pub id: crate::ids::TeamId,
     /// What came of starting its first agent, as data; nothing when none was started (one is started once he
     /// says what it should do).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,21 +212,21 @@ pub struct ProjectMade {
 /// as his own. The answer is `Done`, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TakeOver {
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
 }
 
 /// `POST stop`: stop what an agent is doing, now. Only for one the tower runs itself (`held`). Whatever he said
 /// to it meanwhile, and has not taken back, it then reads together as its next turn. `Done`, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StopAgent {
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
 }
 
 /// `POST end`: end an agent the tower runs itself. Its input is closed and it finishes and signs off; what it
 /// has done stays done. `Done`, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EndAgent {
-    pub agent: String,
+    pub agent: crate::ids::AgentId,
 }
 
 /// The words on the two buttons that answer a request for leave, and what the chat shows for each. They are
@@ -256,13 +257,13 @@ pub struct Taken {
 /// in the chat, on its team or aloud. The agent is told nothing. `Done`, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Dismiss {
-    pub message: String,
+    pub message: crate::ids::MessageId,
 }
 
 /// `POST unsend`: take back something he said that is still `queued`. `Done`, or a [`wire::Refusal`] when it has gone.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Unsend {
-    pub message: String,
+    pub message: crate::ids::MessageId,
 }
 
 /// `POST reads`: choose what reads for this tower, from a radio. `kind` and `offer` name one of the tower's
@@ -292,6 +293,16 @@ impl std::fmt::Debug for SetReads {
 pub struct OfferName {
     pub provider: String,
     pub offer: String,
+}
+
+/// What reads the agents' messages on a tower, by ids: one offer of a provider's, or nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reading {
+    /// Nothing does: he gets each message as it was written.
+    Nothing,
+    /// This offer, by the ids `GET reads` gives it.
+    Offer(OfferName),
 }
 
 /// `GET reads`: what can read for this tower, from the tower's own catalogue and in the order to show it,

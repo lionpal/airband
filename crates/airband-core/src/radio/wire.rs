@@ -1,107 +1,54 @@
-//! Every request a radio or an agent's reporter makes of a tower, typed once here and used by both ends.
+//! Every request a radio makes of a tower, typed once here and used by both ends.
 //!
 //! Each route is one [`Endpoint`] in [`at`]: its method, its path, and the types of its query, body and answer.
-//! The rule on the wire: a 200 carries the endpoint's answer and nothing else; a refusal is a 4xx carrying a
-//! [`Refusal`]; a 200 never carries an error. "Nothing to say back" is [`Done`]. A tower and a radio that speak
-//! different versions of this ([`super::SCHEMA`]) say so with [`Refusal::OtherVersion`] and go no further.
+//! How routes, answers and refusals go on the wire is [`crate::wire`]'s, shared with the agent protocol's own
+//! routes ([`crate::agent::at`]). A tower and a radio that speak no version of this in common
+//! ([`super::SPEAKS`]) say so with [`Refusal::OtherVersion`] and go no further.
 
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// The methods the routes use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum Method {
-    Get,
-    Post,
-    Delete,
-}
-
-impl Method {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Method::Get => "GET",
-            Method::Post => "POST",
-            Method::Delete => "DELETE",
-        }
-    }
-}
-
-impl std::fmt::Display for Method {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// One route of a tower.
-pub trait Endpoint {
-    const METHOD: Method;
-    /// The whole path. `{id}` stands for the one part that names something (see [`path_of`]).
-    const PATH: &'static str;
-    /// What goes in the address after `?`; [`Nothing`] when nothing does.
-    type Query: Serialize + DeserializeOwned + Default;
-    /// What is sent; [`Nothing`] when nothing is.
-    type Body: Serialize + DeserializeOwned;
-    /// What a 200 carries.
-    type Answer: Serialize + DeserializeOwned;
-}
-
-/// Why a tower would not do what was asked: what a 4xx carries.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "refusal", rename_all = "snake_case")]
-pub enum Refusal {
-    /// It could not be done, and why, in words for him.
-    Told { reason: String },
-    /// The request itself was wrong: a query value that is not a number, a body that is not the endpoint's.
-    BadAsk { reason: String },
-    /// The radio speaks another version of the protocol: this one.
-    OtherVersion { speaks: String },
-    /// Not now, for the reason given, in words for him: it may work later and is not a no; the same request is sent again in a moment.
-    NotNow { reason: String },
-    /// Too big to pass through the relay.
-    TooBig,
-    /// What it names is not there (any more).
-    Gone,
-    /// Only a radio may ask this, or only the tower's own reporters.
-    NotAllowed,
-    /// The token opens nothing on this computer: the pairing is wrong or was undone, and the phone must be paired
-    /// again. Not the same as a route this phone may not use.
-    NotPaired,
-}
+pub use crate::wire::{Done, Endpoint, Method, Nothing, Refusal, address, path_of, query_of};
 
 impl Refusal {
-    pub fn told(reason: impl Into<String>) -> Self {
-        Refusal::Told { reason: reason.into() }
-    }
-    /// The status it is sent with. A reader goes by the body's tag, never by the status.
-    pub fn status(&self) -> u16 {
-        match self {
-            Refusal::Told { .. } => 409,
-            Refusal::BadAsk { .. } => 400,
-            Refusal::OtherVersion { .. } => 426,
-            Refusal::NotNow { .. } => 503,
-            Refusal::TooBig => 413,
-            Refusal::Gone => 404,
-            Refusal::NotAllowed => 403,
-            Refusal::NotPaired => 401,
-        }
-    }
-    /// What to tell him, when the tower gave words for it.
-    pub fn reason(&self) -> Option<&str> {
-        match self {
-            Refusal::Told { reason } | Refusal::BadAsk { reason } | Refusal::NotNow { reason } => Some(reason),
-            _ => None,
-        }
+    /// What this build answers a request that said `said` (`<name>/<number>`, or nothing) when it does not read
+    /// that version: the version it writes, every one it reads, and which side is older.
+    pub fn other_version(said: &str) -> Self {
+        let speaks = super::SPEAKS;
+        Refusal::OtherVersion { speaks: speaks.schema(), reads: Some(speaks.range()), older: speaks.older(&speaks.read(said)) }
     }
 }
 
-/// What a route that takes no query or no body is given: an empty object.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Nothing {}
+/// What a radio does with a tower's [`Refusal::OtherVersion`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtherVersion {
+    /// Speak this version to that tower from now on, and send the request again in it.
+    Speak(u32),
+    /// The two read no version in common: which side is to be updated, when that is known. A tower that says
+    /// nothing a radio can read, or says it reads the very version it refused, leaves it unknown.
+    Update(Option<crate::schema::Older>),
+}
 
-/// The answer of a route that has nothing to say back but that it was done.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Done {}
+impl OtherVersion {
+    /// What a radio that spoke `used` makes of a tower's refusal saying `speaks`, `reads` and `older`, from this
+    /// build's own versions ([`super::SPEAKS`]). A tower older than version 9 says only `speaks`: it reads that one
+    /// version. `older` here is from the radio's side: [`Older::Asker`](crate::schema::Older::Asker) is this radio.
+    pub fn agree(used: u32, speaks: &str, reads: Option<crate::schema::Range>, older: Option<crate::schema::Older>) -> Self {
+        use crate::schema::{Older, Range, Said};
+        let ours = super::SPEAKS;
+        let theirs = reads.or(match ours.read(speaks) {
+            Said::Speaks(n) | Said::Older(n) | Said::Newer(n) => Some(Range { oldest: n, newest: n }),
+            Said::Other => None,
+        });
+        let Some(theirs) = theirs else { return OtherVersion::Update(older) };
+        match ours.common(theirs) {
+            Some(v) if v != used => OtherVersion::Speak(v),
+            _ if theirs.newest < ours.oldest => OtherVersion::Update(Some(Older::Answerer)),
+            _ if theirs.oldest > ours.newest => OtherVersion::Update(Some(Older::Asker)),
+            // it refused a version it says it reads: nothing it said can be trusted to say which is older
+            _ => OtherVersion::Update(None),
+        }
+    }
+}
 
 /// `GET next`: what the radio says as it asks for the next transmission.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +79,7 @@ pub struct FeedQuery {
     pub after: u64,
     /// The most lines to send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<usize>,
+    pub limit: Option<u32>,
     /// The roster's change count this radio last saw: a change to the roster alone also ends the wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roster: Option<u64>,
@@ -169,7 +116,7 @@ pub struct MessageText {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartQuery {
     #[serde(default)]
-    pub from: usize,
+    pub from: u32,
 }
 
 /// `POST attachment`'s answer: how much of the file is whole from its start.
@@ -187,7 +134,7 @@ pub struct ReadsSet {
 /// `POST ready`'s answer: how many transmissions are still to be heard.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadyAnswer {
-    pub waiting: usize,
+    pub waiting: u32,
 }
 
 /// `GET accounts`: read them again now, not from what was kept.
@@ -197,69 +144,17 @@ pub struct AccountsQuery {
     pub fresh: bool,
 }
 
-/// `DELETE permission/{id}`: why the harness takes its request back.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WithdrawQuery {
-    #[serde(default)]
-    pub why: Withdrawn,
-}
-
-/// Why a request for leave is taken back before he answered it from the phone.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Withdrawn {
-    /// He did not answer in the time allowed: the tool asks at its own keyboard now.
-    #[default]
-    Unanswered,
-    /// The tool says the request is settled already: answered at its keyboard, or refused by the tool itself.
-    SettledThere,
-    /// The time the tool gave the request ran out (its [`crate::agent::PermissionAsk::until`]): the tool
-    /// settles it itself.
-    RanOut,
-    /// The tool settled it itself, by its own rules, with nobody's answer: refused it (Claude Code blocking a
-    /// request at the end of its countdown, rather than hold up a session it takes for unattended).
-    RefusedByTool,
-    /// The tool could no longer be heard (its connection ended) while the request was on his phone: whether it
-    /// still waits is not known, so it is put to him again once the tool can be heard.
-    ToolLost,
-}
-
-/// `GET permission/{id}`: how many seconds to wait for his answer.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WaitQuery {
-    #[serde(default)]
-    pub wait: u64,
-}
-
-macro_rules! endpoints {
-    ($($(#[$doc:meta])* $name:ident: $method:ident $path:literal, $q:ty, $b:ty => $a:ty;)*) => {
-        $(
-            $(#[$doc])*
-            #[derive(Debug, Clone, Copy)]
-            pub struct $name;
-            impl super::Endpoint for $name {
-                const METHOD: super::Method = super::Method::$method;
-                const PATH: &'static str = $path;
-                type Query = $q;
-                type Body = $b;
-                type Answer = $a;
-            }
-        )*
-        /// Every route: its name, method and path.
-        pub const ALL: &[(&str, super::Method, &str)] = &[$((stringify!($name), super::Method::$method, $path),)*];
-    };
-}
-
 /// The routes, one type each.
 pub mod at {
     use super::*;
-    use crate::agent::{AgentEvent, PermissionAsk, PermissionState};
     use crate::radio::*;
 
-    endpoints! {
+    crate::wire::endpoints! {
         /// Held open up to 25 seconds; `null` when nothing is waiting.
         Next: Get "/v1/radio/next", NextQuery, Nothing => Option<Transmission>;
         Heard: Post "/v1/radio/heard", Nothing, crate::radio::Heard => Done;
+        /// New in `airband.radio/9`: lines on screen in front of him.
+        Seen: Post "/v1/radio/seen", Nothing, crate::radio::Seen => Done;
         Unheard: Post "/v1/radio/unheard", Nothing, crate::radio::Unheard => Done;
         Presence: Post "/v1/radio/presence", Nothing, crate::radio::Presence => Done;
         Ready: Post "/v1/radio/ready", Nothing, Nothing => ReadyAnswer;
@@ -289,43 +184,7 @@ pub mod at {
         ForPhone: Post "/v1/radio/for-phone", Nothing, crate::radio::ForPhone => Done;
         /// The commands and skills an agent's tool takes, each with whether it can be run from here.
         Commands: Get "/v1/radio/commands", crate::commands::CommandsQuery, Nothing => crate::commands::Commands;
-        /// An agent's reporter: one event.
-        Events: Post "/v1/agent/events", Nothing, AgentEvent => Done;
-        Permission: Post "/v1/agent/permission", Nothing, PermissionAsk => PermissionState;
-        PermissionAnswer: Get "/v1/agent/permission/{id}", WaitQuery, Nothing => PermissionState;
-        PermissionWithdraw: Delete "/v1/agent/permission/{id}", WithdrawQuery, Nothing => Done;
     }
-}
-
-/// An endpoint's path with the thing it names put in place of `{id}`.
-pub fn path_of<E: Endpoint>(id: &str) -> String {
-    crate::template::filled(E::PATH, &[("id", &crate::encode::address_part(id))])
-}
-
-/// An endpoint's whole address: its path (with `id` in place of `{id}`) and its query.
-pub fn address<E: Endpoint>(id: Option<&str>, query: &E::Query) -> String {
-    let path = id.map_or_else(|| E::PATH.to_string(), path_of::<E>);
-    let q = query_of(query);
-    if q.is_empty() { path } else { format!("{path}?{q}") }
-}
-
-/// A query type written as the part of an address after `?`: each field that has a value, in order. A field
-/// with none is left out, so the reader takes its default.
-pub fn query_of<Q: Serialize>(query: &Q) -> String {
-    let serde_json::Value::Object(fields) = serde_json::to_value(query).unwrap_or_default() else { return String::new() };
-    fields
-        .into_iter()
-        .filter_map(|(k, v)| {
-            let v = match v {
-                serde_json::Value::Null => return None,
-                serde_json::Value::String(s) => s,
-                serde_json::Value::Bool(false) => return None,
-                other => other.to_string(),
-            };
-            Some(format!("{}={}", crate::encode::address_part(&k), crate::encode::address_part(&v)))
-        })
-        .collect::<Vec<_>>()
-        .join("&")
 }
 
 #[cfg(test)]

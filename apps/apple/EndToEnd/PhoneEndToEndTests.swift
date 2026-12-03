@@ -181,7 +181,7 @@ final class PhonePushTests: XCTestCase {
             // with no extension run, the simulator shows the few words Apple was handed, and no more
             XCTAssertEqual([plain.title, plain.body], [push.payload.aps.alert.title, push.payload.aps.alert.body], kind)
             // opened, it is the chat's line: by whom, under its id
-            let line = try phone.line(try XCTUnwrap(content.userInfo["message"] as? String, kind))
+            let line = try phone.line(try XCTUnwrap(carried(content.userInfo)?.message, kind))
             XCTAssertEqual(content.title, line.from, kind)
             return (push, plain, content, how, line)
         }
@@ -190,7 +190,7 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(report.content.body, try tower.words("report"), "what the agent said")
         XCTAssertEqual(report.line.text, report.content.body, "as the chat has it")
         XCTAssertEqual(report.content.categoryIdentifier, NoticeButtons.reply)
-        XCTAssertEqual(report.how, .opened(message: report.content.userInfo["message"] as? String ?? "", buttons: .reply, permission: false))
+        XCTAssertEqual(report.how, .opened(message: carried(report.content.userInfo)?.message ?? "", buttons: .reply, permission: false))
 
         let question = try ask("question")
         XCTAssertNotEqual(question.plain.body, report.plain.body, "a question is told apart from a report even unopened")
@@ -206,7 +206,7 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(card.content.categoryIdentifier, NoticeButtons.permit)
         XCTAssertEqual(card.content.interruptionLevel, .timeSensitive, "a request that holds an agent comes through a focus")
         guard case .opened(let message, .permit, true) = card.how else { return XCTFail("\(card.how)") }
-        XCTAssertEqual(card.content.userInfo["message"] as? String, message, "an answer from it goes to the request it shows")
+        XCTAssertEqual(carried(card.content.userInfo)?.message, message, "an answer from it goes to the request it shows")
         let categories = try categoriesNow(center)
         XCTAssertEqual(categories[NoticeButtons.permit], [noticeAllowId(), noticeDenyId(), NoticeButtons.typed])
 
@@ -221,7 +221,7 @@ final class PhonePushTests: XCTestCase {
         let brief = try ask("brief-permission")
         XCTAssertEqual(brief.content.interruptionLevel, .timeSensitive)
         guard case .opened(let briefLine, .permit, true) = brief.how else { return XCTFail("\(brief.how)") }
-        let briefTag = try XCTUnwrap(brief.content.userInfo["tag"] as? String)
+        let briefTag = try XCTUnwrap(carried(brief.content.userInfo)?.tag)
         XCTAssertEqual(brief.push.collapse, briefTag, "kept under its line's tag, for what follows to take its place")
         XCTAssertNotEqual(brief.push.collapse, briefLine, "never its line's id")
         let over = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(briefLine, _, _) = opening($0, pairing) { true } else { false } })
@@ -247,7 +247,7 @@ final class PhonePushTests: XCTestCase {
         // the report, which the question from its agent took the place of, and the brief request, once over
         let downs = pushes.compactMap { if case .withdrawn(let line, _, let why) = opening($0, pairing) { (line, why) } else { nil } }
         XCTAssertEqual(downs.map(\.1), [.notRead(reason: .superseded), .notRead(reason: .permissionEnded)])
-        XCTAssertEqual(downs.first?.0, report.content.userInfo["message"] as? String)
+        XCTAssertEqual(downs.first?.0, carried(report.content.userInfo)?.message)
         for push in pushes {
             XCTAssertEqual([push.to, push.pushType, push.priority, push.topic], [address, "alert", "10", "dev.airband.app"])
             XCTAssertTrue(push.delivered)
@@ -322,7 +322,7 @@ final class PhonePushTests: XCTestCase {
         try tower.ask("news-report")
         let report = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .opened = opening($0, pairing) { true } else { false } }, "the report woke the phone")
         let (reportShown, _) = try deliver(report)
-        let reportLine = try XCTUnwrap(reportShown.userInfo["message"] as? String)
+        let reportLine = try XCTUnwrap(carried(reportShown.userInfo)?.message)
         XCTAssertTrue(shown.until(20) { delivered().contains(report.collapse ?? "") }, "kept under its tag")
 
         try tower.ask("news-question")
@@ -338,9 +338,9 @@ final class PhonePushTests: XCTestCase {
         XCTAssertTrue(delivered().contains(question.collapse ?? ""))
 
         // he taps the question's notification: the chat is followed to it, then it is there, in its words
-        let info = asked.userInfo
-        let (station, message, rev) = (try XCTUnwrap(info["station"] as? String), try XCTUnwrap(info["message"] as? String), try XCTUnwrap((info["rev"] as? NSNumber)?.uint64Value))
-        phone.desk.openMessage(station: station, message: message, rev: rev, room: info["room"] as? String ?? "", agent: info["agent"] as? String ?? "", from: "", words: "")
+        let info = try XCTUnwrap(carried(asked.userInfo))
+        let message = info.message
+        phone.desk.openMessage(station: info.station, message: message, rev: info.rev, room: info.room, agent: info.agent, from: "", words: "")
         let view = try phone.until("the message opened from its notification is in the chat", seconds: 60) { $0.opening?.state == .here ? $0 : nil }
         XCTAssertEqual(view.opening?.message, message)
         let line = try XCTUnwrap(view.feed.first { $0.id == message }, "it is in the feed shown")
@@ -391,4 +391,10 @@ final class PhonePushTests: XCTestCase {
         wait(for: [read], timeout: 20)
         return have
     }
+}
+
+/// What a notification carries, as the core reads it, when it is one of an agent's messages.
+private func carried(_ info: [AnyHashable: Any]) -> (station: String, message: String, rev: UInt64, room: String, agent: String, tag: String)? {
+    guard case .message(let station, let message, let rev, let room, let agent, _, _, _, let tag) = noticeCarried(carry: info[noticeCarryKey()] as? String) else { return nil }
+    return (station, message, rev, room, agent, tag)
 }

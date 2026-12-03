@@ -16,6 +16,7 @@ pub enum Shape {
 
 /// One line of machines: the shape they share and the identifiers they go by.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Machines {
     pub id: String,
     pub shape: Shape,

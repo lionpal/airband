@@ -37,6 +37,8 @@ pub struct RadioRoute {
 #[derive(Debug, Serialize)]
 pub struct Agent {
     pub schema: &'static str,
+    /// Every route, by its name in [`crate::agent::at`].
+    pub routes: BTreeMap<&'static str, RadioRoute>,
 }
 
 #[derive(Debug, Serialize)]
@@ -88,7 +90,7 @@ pub fn table() -> Facts {
             headers: RadioHeaders { schema: crate::radio::SCHEMA_HEADER, radio: crate::radio::RADIO_HEADER, presence: crate::radio::PRESENCE_HEADER, via: crate::radio::VIA_HEADER },
             routes: crate::radio::wire::at::ALL.iter().map(|(name, method, path)| (*name, RadioRoute { method: method.as_str(), path })).collect(),
         },
-        agent: Agent { schema: crate::agent::SCHEMA },
+        agent: Agent { schema: crate::agent::SCHEMA, routes: crate::agent::at::ALL.iter().map(|(name, method, path)| (*name, RadioRoute { method: method.as_str(), path })).collect() },
         relay: Relay {
             schema: relay::SCHEMA,
             nonce: relay::NONCE,
@@ -109,6 +111,8 @@ mod tests {
         let t = table();
         assert_eq!(t.radio.routes["Utterance"].path, <crate::radio::wire::at::Utterance as crate::radio::wire::Endpoint>::PATH);
         assert_eq!(t.radio.routes.len(), crate::radio::wire::at::ALL.len());
+        assert_eq!(t.agent.routes["Events"].path, <crate::agent::at::Events as crate::wire::Endpoint>::PATH);
+        assert_eq!(t.agent.routes.len(), crate::agent::at::ALL.len());
         assert_eq!(t.relay.routes.len(), crate::relay::Route::PATTERNS.len());
         // the keys a pairing makes, derived from the labels in the table, are the ones the code makes
         let secret = crate::relay::new_secret();

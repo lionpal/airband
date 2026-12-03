@@ -6,7 +6,8 @@ mod spool;
 pub(crate) use asking::*;
 pub(crate) use spool::*;
 use super::*;
-use airband_core::radio::wire::{self, Nothing, WaitQuery, at};
+use airband_core::agent::{WaitQuery, at};
+use airband_core::radio::wire::{self, Nothing};
 use airband_io::http::Said;
 
 /// The tower on this computer, asked with its own token. Every status comes back as an answer, for the caller

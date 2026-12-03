@@ -12,18 +12,27 @@ pub(crate) use airband_core::ids::StationId;
 mod agents;
 mod car;
 pub(crate) mod colours;
+mod compose;
+pub use compose::DeskComposer;
 mod demo;
 mod fanout;
 mod follow;
 mod ids;
 mod intents;
+mod kept_shared;
+mod looking;
+pub use kept_shared::DeskTile;
 mod mention;
 mod notice;
 mod opening;
+mod pairing;
+pub use pairing::{KeptLinks, LinksNow};
 mod reading;
 mod records;
 mod rules;
 mod send;
+mod settings;
+pub use settings::{DeskJob, DeskSettings, FirstRun, FirstRunGo, FirstRunNext, FirstRunPage};
 mod slash;
 pub use mention::{MentionOffer, MentionsView};
 pub use slash::{AgentPick, CommandOffer, CommandsView};
@@ -122,9 +131,9 @@ pub(crate) struct Computer {
     /// paired, the one its pairing link carried. Empty when neither said one.
     model: String,
     pub(crate) online: bool,
-    /// It answered, and the answer was that it will not talk to this phone as things are (another version of
-    /// airband, or it no longer knows this phone): what he is to do, in words for him. Nothing while it talks.
-    refused: Option<String>,
+    /// It answered, and the answer was that it will not talk to this phone as things are (no version of airband's
+    /// in common, or it no longer knows this phone): why, as the link said it. Nothing while it talks.
+    refused: Option<crate::link::LinkError>,
     /// It has been asked at least once and has answered or failed.
     tried: bool,
     /// When it last answered, and how many times in a row it has not since.
@@ -136,10 +145,10 @@ pub(crate) struct Computer {
     connected: std::time::SystemTime,
     fails: u32,
     failing_since: Option<std::time::Instant>,
-    /// What reads the agents' messages there, by name.
-    reads: String,
-    /// Why it could not, the last time that computer asked it. Empty while it works.
-    reads_failed: String,
+    /// What reads the agents' messages there, by its ids. Nothing while that computer has not said.
+    reading: Option<airband_core::radio::Reading>,
+    /// Why it could not, the last time that computer asked it. Nothing while it works.
+    reads_failed: Option<airband_core::providers::Trouble>,
     agents: Vec<ChatAgent>,
     open: HashSet<String>,
     /// What its radio last said was waiting to go: only for telling what has since left. What is shown as
@@ -184,8 +193,8 @@ impl Computer {
             connected: std::time::SystemTime::now(),
             fails: 0,
             failing_since: None,
-            reads: String::new(),
-            reads_failed: String::new(),
+            reading: None,
+            reads_failed: None,
             agents: Vec::new(),
             open: HashSet::new(),
             landing: Vec::new(),
@@ -199,9 +208,13 @@ impl Computer {
     pub(crate) fn id(&self) -> StationId {
         self.origin.id()
     }
-    /// It is the demo's, and no computer of his.
+    /// It is the demo's, and no computer of his ([`Origin::his`]).
     pub(crate) fn is_demo(&self) -> bool {
-        matches!(self.origin, Origin::Demo(_))
+        !self.origin.his()
+    }
+    /// It is a computer of his ([`Origin::his`]).
+    pub(crate) fn his(&self) -> bool {
+        self.origin.his()
     }
     /// Each of its agents and messages is put in its room on his screen: this computer and its team, as one id.
     pub(crate) fn settle_rooms(&mut self) {
@@ -258,6 +271,20 @@ pub(crate) struct State {
     demo: KeptDemo,
     /// The box he types in, as far as the commands it can offer go.
     slash: slash::Slash,
+    /// The message he picked to answer, by id ([`Desk::pick`]).
+    picked: Option<String>,
+    /// A screen that chooses things is open ([`Desk::settings_open`]).
+    settings: bool,
+    /// When a newer catalogue was last asked for.
+    catalogue_asked: Option<std::time::Instant>,
+    /// Which screen of the first run he is on, while he is going through it.
+    first_run: Option<settings::FirstRunAt>,
+    /// The pairing links the host keeps have been read: until they are, nothing is written over them.
+    links_read: bool,
+    /// The question whose context is open on his screen, by its message id ([`Desk::context_open`]).
+    context: Option<String>,
+    /// The connection page is open ([`Desk::connection_open`]).
+    connection: bool,
 }
 /// What he is looking at: everyone, one team, or one agent; and a team he has just made, which stays open
 /// while it waits for its first agent.
@@ -381,7 +408,7 @@ impl State {
                     ChatMessage {
                         answer_apart: apart(m),
                         station: if several { s.id().to_string() } else { String::new() },
-                        computer: if several { self.computer_name(&s.id()) } else { String::new() },
+                        computer_name: if several { self.computer_name(&s.id()) } else { String::new() },
                         colour: self.colours.of(&m.room),
                         // who said it and who it went to, by what each is called now
                         from: m.agent.as_ref().and_then(called).unwrap_or_else(|| m.from.clone()),
@@ -438,16 +465,11 @@ pub(crate) struct Shared {
     /// What reaches a computer in place of the network, by its pairing link: a stand-in tower in tests.
     /// Nothing in the app, where every computer is reached the way its link says.
     pub(crate) dial: Option<Dial>,
-    /// What the host was last given of what the screens show ([`Desk::update`]).
-    pub(crate) given: Mutex<Given>,
-}
-/// What the host was last given of each part of what the screens show: the next update gives only what is
-/// different from it.
-#[derive(Default)]
-pub(crate) struct Given {
-    view: Option<DeskView>,
-    choices: Option<Vec<JobChoices>>,
-    tile: Option<TileFacts>,
+    /// The folder shared with the app's extensions, and what was last kept there ([`Desk::use_shared`]).
+    pub(crate) kept_shared: Mutex<kept_shared::KeptShared>,
+    /// What the host was last given of what the screens show ([`Desk::update`]): the next update gives it again
+    /// only when it is different.
+    pub(crate) given: Mutex<Option<DeskView>>,
 }
 /// A stand-in for the network to a computer, by its pairing link ([`Shared::dial`]).
 pub(crate) type Dial = Arc<dyn Fn(&str) -> Arc<dyn crate::link::Transport> + Send + Sync>;
@@ -461,7 +483,7 @@ impl Desk {
     /// A desk with no computers, keeping what it keeps in `data_dir`.
     pub(crate) fn alone(data_dir: &str, host: Arc<dyn DeskHost>) -> Desk {
         let chooser = crate::choices::Chooser::open(data_dir, host.device());
-        Desk { shared: Arc::new(Shared { state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: data_dir.into() }
+        Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: data_dir.into() }
     }
 }
 /// The pass for the live listening service he chose is fetched before he first needs it, and again when the
@@ -499,8 +521,9 @@ impl Desk {
         let senses: Arc<Senses> = Arc::new(Senses { takes, ..Senses::default() });
         // what he chose to listen and speak with is in use from the start
         chooser.apply(&*host, &senses);
-        let desk = Arc::new(Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses, key_test: crate::keys::check, dial: None, given: Mutex::default() }), data_dir });
+        let desk = Arc::new(Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses, key_test: crate::keys::check, dial: None, given: Mutex::default() }), data_dir });
         warm_passes(Arc::downgrade(&desk.shared));
+        settings::watch_work(Arc::downgrade(&desk.shared));
         // a model chosen here that came down while the app was away, or was not got ready before it closed, is
         // got ready now, behind everything else, so it is ready before he first uses it
         // A model chosen here that was got ready on this build of the system is loaded, quietly. One that was
@@ -719,7 +742,7 @@ impl Desk {
         let found = found.ok_or_else(|| crate::choices::told(UNPAIRED))?;
         // one that answered and will not talk to this phone says what he is to do, not that it is out of reach
         if let Some(why) = &found.refused {
-            return Err(crate::choices::told(why));
+            return Err(crate::choices::told(why.said()));
         }
         if !found.online {
             return Err(RadioError::Offline);

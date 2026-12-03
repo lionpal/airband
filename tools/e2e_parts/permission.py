@@ -37,7 +37,7 @@ def permission(e):
         s.check("his own words refuse it and are passed on as the reason", told.get("effect") == {"effect": "leave", "allow": False} and out == [(1, "run it on staging first")] and (e.tower.leave(card["id"]) or {}).get("ended") == "refused", (told, out))
         # a harness's own tool for asking him something comes through the same door, and is put to him as the question it is
         seen = e.cards()
-        _, asked = e.own("POST", wire.path("Permission"), {"schema": wire.AGENT_SCHEMA, "agent": {"id": "deploy", "harness": "claude-code", "cwd": e.folder("orders"), "title": "orders deploy"},
+        _, asked = e.own("POST", wire.agent_path("Permission"), {"schema": wire.AGENT_SCHEMA, "agent": {"id": "deploy", "harness": "claude-code", "cwd": e.folder("orders"), "title": "orders deploy"},
                                                          "what": "use AskUserQuestion", "detail": "AskUserQuestion\n{…}", "question": {"text": "Which disk should I clear to make room?", "choices": ["The NAS", "The internal disk"]}})
         card = e.card("deploy", after=seen, permission=False)
         s.check("a question an agent asks through its harness is shown as that question, with its own answers", card and card["text"] == "Which disk should I clear to make room?" and card["options"] == ["The NAS", "The internal disk"], card)
@@ -80,5 +80,5 @@ def names(e):
 def access(e):
     s = e.s
     with s.section("Access"):
-        s.check("a radio's token cannot report as an agent", e.http("POST", wire.path("Events"), {"schema": wire.AGENT_SCHEMA})[0] == 401)
+        s.check("a radio's token cannot report as an agent", e.http("POST", wire.agent_path("Events"), {"schema": wire.AGENT_SCHEMA})[0] == 401)
         s.check("and cannot read the status page", e.http("GET", wire.STATUS)[0] == 401)

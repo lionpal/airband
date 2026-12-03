@@ -16,6 +16,8 @@
 //! the command on, before it has run, and sends nothing of it after; so a held agent's turns are over when
 //! OpenCode's own record of the session says so (`record`).
 #![expect(clippy::disallowed_macros, reason = "the tool's own request bodies")]
+mod keys;
+pub(crate) use keys::Row;
 mod commands;
 mod record;
 use crate::adapters::Tower;
@@ -36,7 +38,7 @@ const PAGE: usize = 40;
 
 /// Where OpenCode's server is and the password for it, when it is running.
 fn service() -> Option<(String, String)> {
-    let v: Value = serde_json::from_slice(&airband_io::files::read_bytes(&crate::adapters::tool_home(NAME).join(crate::adapters::row_says(NAME, "state")).join(crate::adapters::row_says(NAME, "service"))).ok()??).ok()?;
+    let v: Value = serde_json::from_slice(&airband_io::files::read_bytes(&crate::adapters::tool_home(NAME).join(crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::State)).join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::Service))).ok()??).ok()?;
     Some((v["url"].as_str()?.trim_end_matches('/').to_string(), v["password"].as_str()?.to_string()))
 }
 
@@ -49,7 +51,7 @@ fn listed() -> Option<Value> {
     get(&format!("/api/session?limit={PAGE}"))
 }
 fn auth(password: &str) -> String {
-    format!("Basic {}", airband_core::encode::base64(format!("{}:{password}", crate::adapters::row_says(NAME, "user")).as_bytes()))
+    format!("Basic {}", airband_core::encode::base64(format!("{}:{password}", crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::User)).as_bytes()))
 }
 fn get(path: &str) -> Option<Value> {
     let (url, password) = service()?;
@@ -281,6 +283,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away) }),
     acp: Some(&crate::adapters::Acp { leave: None, record: Some(|session| Box::new(record::Record::of(session))) }),
     commands: Some(commands::commands),
+    row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };
 

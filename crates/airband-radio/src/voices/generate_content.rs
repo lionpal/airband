@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
-pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "generate-content", can: &[], told: &[crate::models::field::URL, crate::models::field::STYLE, crate::models::field::AUTH, crate::models::field::RATE] }, make };
+pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "generate-content", can: &[], told: &[crate::models::field::URL.name(), crate::models::field::STYLE.name(), crate::models::field::AUTH.name(), crate::models::field::RATE.name()] }, make };
 
 fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
-    Ok(Box::new(Generated { reach: Reach::of(voice, by, provider, Duration::from_secs(30))?, style: by.text(crate::models::field::STYLE).into(), voice: voice.get(Job::Voice, crate::models::field::VOICE) }))
+    Ok(Box::new(Generated { reach: Reach::of(voice, by, provider, Duration::from_secs(30))?, style: by.text(crate::models::field::STYLE).into(), voice: voice.get(Job::Voice, crate::models::field::VOICE.name()) }))
 }
 
 struct Generated {

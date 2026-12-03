@@ -170,7 +170,7 @@ impl Desk {
     /// of `room` or all of them. Open, this tap closes it and what he said goes. A host starts or stops its
     /// audio by what this returns, and nothing else.
     pub fn talk(&self, re: Option<String>, room: Option<String>, agent: Option<String>) -> MicTap {
-        let (radio, n) = {
+        let (radio, n, re) = {
             let mut state = self.shared.state.lock().unwrap();
             match state.mic {
                 Mic::Open(n) => {
@@ -197,7 +197,8 @@ impl Desk {
                 return MicTap::Nothing;
             }
             // the message he answers is answered when his words go (`deliver`), not when the microphone opens: he
-            // may say nothing, or take it back
+            // may say nothing, or take it back. The one he picked is what he answers now, and no longer picked
+            let re = re.or_else(|| state.take_picked());
             // any computer can do the listening, one that is there first; where the words go is worked out when
             // he sends them, and what he says is kept until then
             let pick = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref()));
@@ -207,7 +208,7 @@ impl Desk {
             state.turns += 1;
             let n = state.turns;
             state.mic = Mic::Open(n);
-            (radio, n)
+            (radio, n, re)
         };
         self.shared.host.changed();
         // what he says is on the phone from its first sample, whenever the listening comes for it

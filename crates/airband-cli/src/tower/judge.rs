@@ -498,6 +498,18 @@ mod tests {
     }
 
 
+    /// A reading row's `by` says only what the readers here read, by the names they know: one written wrong is
+    /// caught here, not left to be read as nothing.
+    #[test]
+    fn a_reading_row_says_only_what_the_readers_read() {
+        for p in &airband_core::catalog::built().providers {
+            for o in p.offers.iter().filter(|o| o.job == Job::Summary) {
+                let unknown = airband_core::catalog::unknown(o.by.with.keys(), &[<models::Told as airband_core::catalog::Key>::NAMES, <airband_core::catalog::ByKey as airband_core::catalog::Key>::NAMES]);
+                assert!(unknown.is_empty(), "{} {}: its row says what nothing reads: {unknown:?}", p.id, o.id);
+            }
+        }
+    }
+
     #[test]
     fn every_reader_in_the_catalogue_is_one_this_tower_has() {
         let mut named: Vec<&str> = READERS.iter().map(|r| r.is.name).collect();

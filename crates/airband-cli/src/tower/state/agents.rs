@@ -93,10 +93,10 @@ impl Inner {
     /// A number that changes when anything a radio shows about the agents does: who is there, what each is
     /// called, its state, what it is doing.
     /// `carried`: the coding tools a launcher here carries on ([`crate::tower::held::carried_on`]).
-    pub(in crate::tower) fn roster_rev(&self, carried: &[String]) -> u64 {
+    pub(in crate::tower) fn roster_rev(&self, holding: &crate::tower::held::Holding) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        serde_json::to_string(&self.roster_entries(carried)).unwrap_or_default().hash(&mut h);
+        serde_json::to_string(&self.roster_entries(holding)).unwrap_or_default().hash(&mut h);
         // never 0: that is what a radio sends before it has seen one
         h.finish() | 1
     }
@@ -107,13 +107,13 @@ impl Inner {
     }
     /// Every agent on the radio. `carried`: the coding tools a launcher here carries on, which says whether
     /// one with no way in can be taken over.
-    pub(in crate::tower) fn roster_entries(&self, carried: &[String]) -> Vec<RosterEntry> {
+    pub(in crate::tower) fn roster_entries(&self, holding: &crate::tower::held::Holding) -> Vec<RosterEntry> {
         let open = self.open_ids();
         let reach = |s: &Session| match s.agent.deliver {
             Some(_) => Reach::Reaches,
-            None => Reach::NoWayIn { take_over: crate::tower::held::can_take_over(self, s, carried) },
+            None => Reach::NoWayIn { take_over: crate::tower::held::can_take_over(self, s, &holding.carried) },
         };
-        self.sessions.iter().map(|s| RosterEntry { reach: reach(s), id: s.agent.id.clone(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state: self.state_of(s, &open), subagents: s.subagents, doing: s.doing.clone().filter(|_| !s.waiting), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev, tasks: s.tasks.clone() }).collect()
+        self.sessions.iter().map(|s| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state: self.state_of(s, &open), subagents: s.subagents, doing: s.doing.clone().filter(|_| !s.waiting), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()) }).collect()
     }
     pub(in crate::tower) fn roster(&self) -> String {
         if self.sessions.is_empty() {

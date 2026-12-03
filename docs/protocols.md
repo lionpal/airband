@@ -1,19 +1,90 @@
 # Protocols
 
-Three versioned protocols: `airband.agent/1` (agents → tower), `airband.radio/8` (phone ↔ tower) and
+Three versioned protocols: `airband.agent/1` (agents → tower), `airband.radio/9` (phone ↔ tower) and
 `airband.relay/1` (how the second one travels sealed). The first two are plain JSON over HTTP with
 `Authorization: Bearer <token>` when sent to the tower's own port. The types are in `crates/airband-core`
 and are the source of truth; this page explains them.
 
-Compatibility: none with older versions. Each side reads the other's documents as they are written: a `type`,
-`kind` or reason it does not have is refused, not skipped. A change to what is sent goes out in one release of
-the tower, the relay and the app together; one a peer of the release before would misread is a new version.
+Names on the wire are `snake_case`, with these exceptions, each kept as it has always been written: the agent
+protocol's `event.type`, `deliver.kind`, `kind` (`needs-you`) and withdrawal reasons (`settled-there`), a
+message's `kind` and `note`, and a command's `kind`, `source` and `runs` (`at-computer`) are `kebab-case`;
+`form` and `part` of `GET message` are `lowercase`; an HTTP method is `UPPERCASE`. Counts and sizes are
+whole numbers that fit in 32 bits (change counts and positions in 64). Ids are strings, each of one kind
+(`airband_core::ids`): an agent's, a message's, an utterance's, a team's, a question's.
 
 Two tokens open the tower's port, which listens on 127.0.0.1 and the computer's Tailscale addresses. Its own
 (`token` in `~/.airband/config.json`) opens everything. A radio's (`radio_token`), which is what a direct
 pairing link carries, opens `/v1/radio/` only.
 
+## Compatibility
+
+His phone and his computers are updated on different days (the App Store, TestFlight, Homebrew and the install
+script each move on their own), a holder outlives the tower that started it, and the notification extension
+can be one build while the app is another. So everything said between long-lived processes and everything kept
+on disk says its version, and an older peer keeps working.
+
+A version is written `<name>/<number>` (`airband.radio/9`, `airband.kept.choices/1`). A build reads a range
+of numbers for each (`airband_core::schema::Speaks`: the oldest it still reads and the newest, which it
+writes). What another build said is read once, into one of four answers (`Speaks::read`): a version this build
+reads, one older than it reads, one newer, or not this protocol at all. A `schema` field is a
+`schema::Schema<P>`, which refuses any other as it is read. Every reader decides from those, never from words.
+
+1. A reader passes over fields it does not know. A new field is optional, and its absence means "not said",
+   never a guessed value. Our own catalogue rows are the one place a field nobody reads is refused: under the
+   core's tests, so a misspelt field fails where it is written, while a build of before still reads a row
+   with fields added since.
+2. Anything an older reader would misread is a new version number: a new enum value, a field that becomes
+   required, a field whose meaning changes, a route the other side must have. A renamed or newly typed field
+   keeps its JSON exactly.
+3. A build goes on answering every version from its `oldest` up, each in that version's own shape: the tower
+   answers a radio in the version it asked in, and never sends version N something N lacks
+   (`radio::InVersion`). What 9 added, and what a radio of 8 gets instead:
+
+   | In `airband.radio/9` | A radio of 8 | A radio of 9 with a tower of 8 |
+   |---|---|---|
+   | `stops` on a roster entry | not sent | not said: no Stop is offered |
+   | `effect` on a reply | not sent | not said: `say` and `done` tell what came of it |
+   | `reading` in the feed | not sent | a change of what reads is seen by `reads_failed` alone |
+   | `POST seen` | it says "on screen" by `heard`, as 8 did, and is answered as before | it says it by `heard`, as 8 did (`OnScreen::of`) |
+   | `state` on a pushed `Notice` | ignored | not said: the tile keeps what it had |
+   | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
+
+4. A radio speaks to each tower the newest version both read (`Link::speaks`). It starts at its own newest;
+   a tower that answers `other_version` naming an older version the radio reads is spoken to in that one, and
+   the newest is tried again every ten minutes and on each new connection, so a tower that was updated is
+   found.
+5. With no version in common the answer is a refusal that says which side is older (`schema::Older`; for a
+   radio, `other_version` with `older`), and the phone shows "update the app" or "update airband on
+   <computer>" from that type (`DeskView.update`). The relay's pull says the same with `older: tower|relay`.
+6. A kept file is `{"schema": "airband.kept.<file>/<n>", …}` (`airband_io::kept`). One with no `schema` is the
+   shape from before versions, read as version 0, which is today's. One of a version newer than this build
+   reads is left exactly as it is and never written over (`Loaded::Newer`), and what this build does instead
+   is said where it is read: nothing is chosen, the tile says nothing, the relay refuses the channel's request.
+   The tower's database says its version in `pragma user_version`; a tower does not start on a newer one, and
+   says why. The hold protocol is `airband.hold/1`, and a line with no version is from before versions. The
+   pairing link (`schema=airband.pair/1`), the catalogue document (`airband.catalog/1`, apart from `rev`) and
+   the record a notification carries from the extension to the app (`airband.notice-carry/1`; one with no
+   version is read in the keys from before) say theirs too.
+7. A release is never made of a tower that cannot answer a live app. `apps/apple/live-builds.json` lists the
+   radio versions every app build in the App Store and TestFlight speaks; the core's tests fail when
+   `radio::SPEAKS` no longer reads one of them (`this_build_reads_a_version_every_live_app_build_speaks`), the
+   Release workflow refuses such a release (`scripts/release-speaks.py`) and writes what it speaks into
+   `latest.json` (`speaks: {radio, agent}`, as `airband version --json` prints it), and `airband install`
+   refuses a build that cannot read the version a paired phone last spoke. When an app that speaks a new
+   version ships, its line in `live-builds.json` changes with it; a version leaves a tower's `oldest` only when
+   no live build speaks it.
+
+What cannot be kept for a build that came before versions: an older app or extension finds an object where it
+kept a bare list or map (notices, arrived, team colours, the trail, model timings, colours) and starts that
+file over; an older tower binary still rewrites `config.json` and drops settings it does not know; an older
+relay refuses its own versioned files rather than write over them.
+
 ## `airband.agent/1`: agents → tower
+
+Every document an agent sends carries `schema`. One in a version the tower does not read, or with none, is
+refused `other_version` with the tower's `speaks`, `reads` and `older`, as on the radio. This version moves
+on its own: what a radio is told (`airband.radio/…`) never changes what an agent may say, and a value the radio
+protocol gains is not one an agent can say until this one has it too.
 
 `POST /v1/agent/events`, one document per event. Each carries a random `id`, made when the event is: a report sent again after a timeout is the same report, and the tower takes it once.
 
@@ -22,7 +93,7 @@ pairing link carries, opens `/v1/radio/` only.
   "schema": "airband.agent/1",
   "agent": {
     "id": "8f2c…",              // stable for the agent's session, unique on this machine
-    "harness": "claude-code",   // free text; the tower has no rules per harness
+    "harness": "claude-code",   // the id of the tool's row in catalog/tools/, when it has one; the tower has no rules per harness
     "meta": { "branch": "…" },  // anything else worth keeping about the agent; the tower stores and shows it
     "cwd": "/Users/c/shop",     // its last part names the callsign ("shop two")…
     "name": "shop",             // …unless a spoken name is given
@@ -30,16 +101,20 @@ pairing link carries, opens `/v1/radio/` only.
     "pid": 5302,                // when this process dies the agent is dropped
     "deliver": { "kind": "socket", "path": "/tmp/cc-socks/5302.sock", "token": "…" }
   },
-  "event": { "type": "said", "text": "…the agent's whole last message…" }
+  "event": { "type": "said", "text": "…the agent's whole last message…" },
+  "via": "hook"                 // how it came to be reported, when the reporter says
 }
 ```
+
+`via: "hook"` says the tool's own hook ran `airband hook`. A tool heard two ways (its hooks and its own server)
+is heard through its hooks once they have reported.
 
 | `event.type` | Meaning |
 |---|---|
 | `checkin` | The agent exists. Every other event also checks it in. |
 | `working` | It was given something to do; what it last said is stale and is dropped unheard. |
-| `said` | It finished a turn; `text` is what it wrote. Optional `kind`: `needs-you` (blocked until answered; `question` is read as it too) or `report`; left out, the tower works it out. |
-| `notice` | It needs him at the keyboard (a login, a prompt the radio cannot answer). |
+| `said` | It finished a turn; `text` is what it wrote. Optional `kind`: `needs-you` (blocked until answered) or `report`, of the agent protocol's own list (`agent::Attention`); a `kind` not on it is refused; left out, the tower works it out. `turn` is the tool's own id for the turn this ends, when it has one: a turn heard two ways is taken once. |
+| `notice` | It needs him at the keyboard (a login, a prompt the radio cannot answer). `leave: true` says the tool is asking leave there: a request already put to him on the radio is not told of again. |
 | `picture` | A picture file on the tower's machine (`path`: PNG, JPEG, GIF or WebP). The tower copies it only with `shown: true`, which means the agent sent it to him, and attaches the copy to the next `said`. A picture file named in the text of a `said` is attached too, when it is in the agent's `cwd` or a temporary folder. |
 | `made` | Its tool made something that lives at a web address (`address`, and optionally `title` and `kind`, the id of a row in `catalog/links/`): a pull request, a published page. Shown as a card with the next thing the agent says. |
 | `subagent` | It started a subagent (`done: false`) or one finished (`done: true`); `what` says what it is for. Only counted. |
@@ -77,7 +152,7 @@ the question to him on the radio.
 | `pending` | Ask again, for `wait_seconds` in all, then withdraw the request and ask in its own way. |
 | `allow` | Go ahead. |
 | `deny` | Refuse. `message` is his own words if he gave any; pass them to the agent. |
-| `nobody` | Ask in its own way now: no radio is following the chat or on a call (a radio unheard from for 60 seconds is gone), the agent is not on the radio, or `permission_wait` is 0. |
+| `nobody` | Ask in its own way now: it was not put to him, because putting requests to him is turned off (`permission_wait` is 0), no radio is there (one unheard from for 60 seconds is gone) and no phone can be woken, the agent could not be put on the radio, or the time its tool gave (`until`) was over before it came. |
 | `gone` | The same: the tower no longer knows the request. |
 
 The rules are the tower's and hold for every harness. Only he can turn `pending` into `allow`, and waiting
@@ -98,20 +173,26 @@ answers only.
 A hook that runs with `AIRBAND_HELD_ID` set belongs to an agent the tower runs: `airband hook` reports it under
 that id with `deliver.kind` `held`.
 
-## `airband.radio/8`: radio ↔ tower
+## `airband.radio/9`: radio ↔ tower
 
 The radio always asks; the tower never calls the phone. All under `/v1/radio/`. Every route, with the types of
 its query, body and answer, is one `Endpoint` in `airband_core::radio::wire::at`, and both ends use those
 types. A 200 carries the route's answer and nothing else; "nothing to say back" is `Done` (`{}`). A refusal is a
 4xx whose body is a `Refusal`: `{ refusal: "told", reason }` (words for him), `bad_ask` (the request itself
-was wrong, such as a query value that is not a number), `other_version` (`speaks` the version the tower takes),
+was wrong, such as a query value that is not a number), `other_version` (`speaks`, the version the tower
+writes; `reads`, `{ oldest, newest }`, every version it reads; `older`, `asker` or `answerer`, the side to be
+updated, left out when that is not known; a tower before `airband.radio/9` says only `speaks`),
 `too_big`, `gone`, `not_allowed` (403: only a radio may ask this, or only the tower's own reporters),
 `not_paired` (401: the token opens nothing on this computer, and the phone must be paired again), or `not_now` (with a `reason`: it could not be done just now, and the same
 request is sent again in a moment, with status 503). A reader goes by `refusal`, never by the status, and a 200
 never carries an error. Every request a radio makes says which version it speaks: straight to the tower in the
 `x-airband-schema` header, through the relay in the sealed request's `schema`. One that says another version, or
 none, or that this tower cannot read (a method it does not know), is answered `other_version` (426) and goes no
-further. A token that opens nothing is answered 401
+further. A radio speaks to each tower the newest version both read (`Link::speaks`): it starts at its own
+newest, and a tower that refuses it but reads an older one the radio reads is spoken to in that one, and asked
+in the newest again ten minutes later. The tower answers each request in the version it was asked in, leaving
+out what that version lacks. With no version in common the phone shows which to update, the app or airband on
+that computer, from `older` (`DeskUpdate`), never from words. A token that opens nothing is answered 401
 `not_paired`. A radio names itself in the
 `x-airband-radio` header so the tower can keep its place in a call apart from another radio's; for a sealed
 request the tower uses the pairing's channel (`Keys::channel`).
@@ -121,7 +202,8 @@ Call mode, one spoken transmission at a time:
 | Call | Body → answer | Meaning |
 |---|---|---|
 | `GET /v1/radio/next` | → `Transmission`, or `null` when nothing is waiting | Held open up to 25 s. Answered only for a radio that says it is on a call (see `POST presence`). A transmission is words: the radio says them with the voice he chose on it, and the tower makes no sound. `joined=true` on the first request after he turns reading aloud on: what was said more than ten minutes before is left for the chat. `have={id}` is the last transmission the radio got: if the tower handed it another since, in an answer that never arrived, it hands that one over again. |
-| `POST /v1/radio/heard` | `{ id }` → `Done` | That transmission was spoken to the end. Only now is it off the queue. |
+| `POST /v1/radio/heard` | `{ id }` → `Done` | That transmission was spoken to the end. Only now is it off the queue. It means only that: a radio of `airband.radio/9` says what is on its screen with `POST seen`. (A radio of 8 also sent `heard` for each line on screen that was not his and did not wait on him, while not on a call; a tower answers that as it always did.) |
+| `POST /v1/radio/seen` | `Seen` `{ ids }` → `Done` | New in `airband.radio/9`. These lines are on screen in front of him now: every one, whatever it is. The tower decides what that does: a line that is not a question (`rules::seen_is_read`) and still waits to be read out leaves the queue as `seen` on that radio, and its notification is withdrawn from his other devices (`why: read`); a question still waits on his answer. From a radio on a call it does nothing: the call reads it out. Unknown ids are passed over. It never moves what the call is on. |
 | `POST /v1/radio/unheard` | `{ id, why }` → `Done` | It was handed over and no sound came of it. It goes back in the queue, and that radio is handed nothing for a minute. |
 | `POST /v1/radio/presence` | `Presence` `{ on_call, showing_chat }` | Where the radio stands: reading aloud on or off, the chat in front of him or not. Sent when either changes, and every quarter of a minute while the radio has nothing else to ask (the microphone is open). Every other request says the same: in the sealed request's `presence`, or for a radio paired directly in the header `x-airband-presence`. The tower infers none of it from which requests a radio makes. A radio it has not heard from for 60 s is gone. |
 | `POST /v1/radio/utterance` | `Utterance` → `Outcome` | What he said. Chat mode sends through it too. Answered at once: `{ state: "taken" }`. See "What he says". |
@@ -131,8 +213,8 @@ Call mode, one spoken transmission at a time:
 { "id": "9a41…", "callsign": "shop two", "kind": "needs-you", "say": "Shop two. The checker passes…", "waiting": 2 }
 ```
 
-One transmission is out at a time; questions go before reports; each agent has at most one message waiting
-(its latest). A transmission that was taken but never `heard` is offered again.
+One transmission is out at a time; questions go before reports, then the oldest first
+(`rules::reading_order`); each agent has at most one message waiting (its latest). A transmission that was taken but never `heard` is offered again.
 
 An `Utterance` is `{ text, id, re, scope, label, attachments, others }`. `id` is random and the same on every
 retry: the tower takes each id once. `re` is the message he is answering, when he picked one. `scope` is the
@@ -141,7 +223,8 @@ ids of files sent with `POST attachment`. `others` are the agents on his screen 
 has, each `{ id, callsign, group, team, badge, said, ago }`. `to` is the agents he picked on his screen, by id;
 `act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are.
 
-A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over, pending }`. `done` says that what he asked was done whole and
+A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over, pending, settles, effect }`.
+`done` and `request_over` are one state (`Came`): at most one is set. `done` says that what he asked was done whole and
 `say` only confirms it: a radio with a screen already shows his words in the chat, so it shows `say` only when
 `done` is not set. `say` is spoken back and `listen` asks for the
 microphone again. `ask` lists the agents his words could be for when the tower could not tell. `elsewhere` is the id of one
@@ -157,13 +240,18 @@ sends them again (under a new id: an id the tower has answered is answered the s
 and `say` tells him so. `pending` lists, by id, agents whose tool took his words and has yet to say whether it lets
 them in (it may hold them at his computer until he lets them in there): the radio keeps the message, handed over
 and never sent again, until the tower answers the same utterance again (in `answers`, or asked again) with none
-left there.
+left there. `settles` is the id of a "Who is that for?" of the tower's (an earlier `question`) that these words
+answered: the words he was asked it about went with them, and the radio lets go of the copy it kept as not
+delivered. `effect`, new in `airband.radio/9`, is what came of it as data, for whatever reads the answer without
+reading `say` (`radio::Effect`): `{ "effect": "sent", to }` with the agents his words went to by id, `leave` with
+`allow`, `answered`, `needs_yes_or_no`, `nobody_stopped`, `launching`, or `not_launched` with `why`. Left out
+when nothing came of it that it names, and for a radio of 8.
 
 Chat mode and the rest:
 
 | Call | Body → answer | Meaning |
 |---|---|---|
-| `GET /v1/radio/feed?since=<rev>&wait=<s>` | `FeedQuery` → `Feed` | Every line new or changed after change count `since`, oldest change first; pass `rev` back next time. `since=0` gets the newest lines. `team=<id>` or `agent=<id>` narrows it to one team or one agent. `after=<seq>` with no `since`: the lines added after that position. Held open up to `wait` seconds, 25 at most. `roster=<roster_rev>`: also answer when the roster changes. `answers` holds what came of things this radio said (see "What he says"); one arriving ends the wait too. A query value that is not a number is refused (`bad_ask`). |
+| `GET /v1/radio/feed?since=<rev>&wait=<s>` | `FeedQuery` → `Feed` | Every line new or changed after change count `since`, oldest change first; pass `rev` back next time. `since=0` gets the newest lines. `team=<id>` or `agent=<id>` narrows it to one team or one agent. `after=<seq>` with no `since`: the lines added after that position. Held open up to `wait` seconds, 25 at most. `roster=<roster_rev>`: also answer when the roster changes. `answers` holds what came of things this radio said (see "What he says"); one arriving ends the wait too. `limit=<n>`: at most that many lines. A query value that is not a number is refused (`bad_ask`). |
 | `GET /v1/radio/message/{id}?form=detail\|full\|spoken` | `{ text }` | The fuller spoken version, exactly what the agent wrote, or (`spoken`) the whole message as it is read aloud, for the radio to say in the voice he chose on it. `part=asked`: its line as a call reads it, who said it in front of the chat's words and nothing after. |
 | `GET /v1/radio/picture/{id}?from=<byte>` | `{ data, next, done }` | One part (120 KB at most, base64) of a picture's kept copy. |
 | `POST /v1/radio/attachment` | `{ id, name, from, data, total }` → `{ next }`, or a refusal | One part of a file he is attaching, 120 KB at most. `total` is how long the whole file is; the parts may come in any order, several at once, and `next` says how much of the file is whole from its start. |
@@ -172,7 +260,7 @@ Chat mode and the rest:
 | `POST /v1/radio/taken` | `{ callsigns }` → `Done` | The names agents go by on his other computers, as his radio shows them ("shop 1"). The tower moves any of its own agents with one of those numbered names to the next free number. A radio tells only the later of two computers. |
 | `POST /v1/radio/team` | `{ agent, to }` → `{ callsign, team }`, or a refusal (`to` is `{ team: { id } }` or `{ new: { name } }`) | Put an agent in another team, one that exists or a new one. A name he gave the agent goes with it; a number is replaced by the next free one there. |
 | `POST /v1/radio/team/rename` | `{ team, to }` → `{ team }`, or a refusal | Rename one of his teams, by its id. `team` is the name as the tower writes it. |
-| `POST /v1/radio/folders` | `{ under }` → `{ path, shown, up, folders }`, or a refusal | The folders inside one on this computer, by name and without the hidden ones, for choosing where a new agent works. `under` empty is his home folder, where the walk starts; `up` is the folder above, and is left out at the top of the disk. Any folder can be walked to, on any disk. |
+| `POST /v1/radio/folders` | `{ under }` → `{ path, shown, up, folders, team, has_team }`, or a refusal | The folders inside one on this computer, by name and without the hidden ones, for choosing where a new agent works. `under` empty is his home folder, where the walk starts; `up` is the folder above, and is left out at the top of the disk. `team` is the team that works in this folder, or the name a team there would have; `has_team` says one works there already, and a new agent joins it. Any folder can be walked to, on any disk. |
 | `GET /v1/radio/recent` | → `{ folders: [{ folder, shown, name, team, tools, at }] }` | The folders the coding tools on this computer have had sessions in, newest first, read from each tool's own records, then his teams no tool has a record of. `name` is the team an agent started there is in, `team` the id of the team that works there, if one does, `tools` the tools by id, `at` when the last session was. Folders that are gone, and ones in the temporary folders, are left out. |
 | `POST /v1/radio/project` | `{ name, folder, make, tool }` → `{ say, team, id }`, or a refusal | Start an agent in a folder: in a new team of this name, or as another agent of the team that already works there. The name is written as a callsign is (letters and numbers, 24 at most); `make` makes the folder first; `team` is the name as the tower writes it, `id` the team's id. |
 | `POST /v1/radio/takeover` | `{ agent }` → `Done`, or a refusal | Have the tower take over an agent he started in a terminal: that session ends there and carries on under a held launcher of the agent's own harness. Refused while it is in the middle of something. |
@@ -190,7 +278,11 @@ Chat mode and the rest:
 
 ### The feed
 
-A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, station, direct, reads, reads_failed, answers }`.
+A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, station, model, direct, reads, reads_failed, reading?, answers }`.
+
+- `schema`: the version the feed is written in, which is the one the radio asked in (`airband.radio/8` or `/9`).
+- `model`: the identifier of the computer's model as its system gives it, for the radio to show its shape by;
+  left out when the system gives none.
 
 - `open`: the id of every message that needs him and is unanswered, whether or not it is in `messages`.
 - `quick`: the quick messages to offer, each `{ label, text }`: six standard ones, then his own
@@ -198,8 +290,11 @@ A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, stat
 - `station`: what this computer is called.
 - `direct`: addresses where a paired radio may reach this tower without the relay, `http://<address>:<port>`:
   its local network addresses when `airband lan` is on, and its Tailscale addresses (see The sealed route).
-- `reads`: what reads the agents' messages on this tower, in words; `reads_failed`: why the last reading did
-  not work, when it did not.
+- `reads`: what reads the agents' messages on this tower, in words, only to show; `reads_failed`: why the last
+  reading did not work, when it did not, as a typed `Trouble`.
+- `reading`: new in `airband.radio/9`: what reads, by its ids, `{ "kind": "offer", "provider", "offer" }` or
+  `{ "kind": "nothing" }`. A radio tells that it changed by this and `reads_failed`, never by `reads`. Left out
+  for a radio of 8; a radio that is not told it does not know it.
 - `answers`: what came of things this radio said (see "What he says").
 
 A message is `{ seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended,
@@ -224,7 +319,8 @@ read, own_session, queued, seen, cancelled, held_there, permission, pictures, ag
   passed on to it. The reading model decides this from the message. For an agent the tower does not run, what
   a radio sends is such a message, so a client says so and offers to take the agent over; after that his words
   reach it as his own. No `options` come with it.
-- `queued`: he said it to an agent the tower runs, which is busy; it waits until the agent stops. `seen` is
+- `queued`, `cancelled` and `held_there` are one state (`Delivery`): at most one is set.
+  `queued`: he said it to an agent the tower runs, which is busy; it waits until the agent stops. `seen` is
   when the agent took it in. `cancelled`: he took it back, or the tool of every agent it went to turned it away.
   `held_there`: the agent's tool holds it at his computer until he lets it in there.
 - `links`: the web addresses that go with the message, each `{ address, host, kind, name, symbol, title }`: the
@@ -239,15 +335,17 @@ read, own_session, queued, seen, cancelled, held_there, permission, pictures, ag
   permission request is open while its harness waits.
 
 A roster entry is `{ id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model,
-effort, reach, commands?, tasks? }`. `reach` is `{ "kind": "reaches" }`, or `{ "kind": "no_way_in", "take_over": bool }` for an agent
+effort, reach, commands?, tasks?, stops? }`. `model` is the model it runs on as a person would say it ("Opus
+4.7") and `effort` how hard it is set to think, each when its harness can tell. `reach` is `{ "kind": "reaches" }`, or `{ "kind": "no_way_in", "take_over": bool }` for an agent
 the tower has nowhere to send messages to, with whether this computer can take it over (`POST takeover`). `state` is `working`, `asking`, `stalled` or `idle`. `doing` is what a working agent is doing right
 now, asked of its adapter every two seconds while a radio is reading the feed. `held` marks an agent the tower
-runs; `terminal` one he started in a terminal; `ends` one the tower can end. `commands` counts the times its tool has listed its commands anew (left out while it is 0): a radio holding its list (`GET commands`) asks again when it changes. `tasks` is its task list in order (`{ id, title, status }`), left out when it keeps none; a radio that does not know it leaves it.
+runs; `terminal` one he started in a terminal; `ends` one the tower can end. `commands` counts the times its tool has listed its commands anew (left out while it is 0): a radio holding its list (`GET commands`) asks again when it changes. `tasks` is its task list in order (`{ id, title, status }`), left out when it keeps none; a radio that does not know it leaves it. `stops`, new in `airband.radio/9`, says whether he can stop what it is doing from a radio (`POST stop`), by the one rule `POST stop` keeps to (`rules::stops`): the tower runs it, the way it was started can stop it, and it is working. Left out for a radio of 8; a radio whose tower does not say it offers no Stop.
 
 ### The reading queue
 
 There is no separate list of what is unheard. Each line an agent says carries where it stands with being read
-out (`aloud` in the `messages` table): `waiting`, `handed` to a radio, `heard` on a radio, or `dropped` with a
+out (`aloud` in the `messages` table): `waiting`, `handed` to a radio, `heard` on a radio, `seen` on a radio's
+screen (`POST seen`), or `dropped` with a
 reason: `routine` (the judge found nothing for his ears), `superseded` (its agent said something newer),
 `answered` (it was waiting on him and he spoke to the agent, or it went back to work), `dismissed`,
 `agent_gone`, `stale` (said long before he turned reading aloud on), `permission_ended`. One function changes
@@ -336,10 +434,12 @@ HKDF-SHA256, the channel's name, the pull token that lets only the tower pull fr
 that lets only the radio send to it (`Keys::radio_token`), and one ChaCha20-Poly1305 key per direction (RFC
 8439, a random 96-bit nonce on each message). The relay stores the hash of each token.
 
-Inside each sealed request is `{ t, id, method, path, body, schema, presence }`: an `airband.radio/8` call with
+Inside each sealed request is `{ t, id, method, path, body, schema, presence }`: an `airband.radio/9` call with
 the time, a random id, and where the radio stands as it makes it (`presence`: on a call or not, showing the chat
 or not). The tower answers 409 to one more than two minutes off its clock, drops one it has answered
-before, answers 426 (`other_version`) to a `schema` it does not speak, and serves only `/v1/radio/`. The answer is
+before, answers 426 (`other_version`) to a `schema` it does not speak, and serves only `/v1/radio/`. The sealed
+request's `schema` stays a plain string, so one in a version the tower does not read is still opened and
+answered as such. The answer is
 `{ id, status, body }`, and the phone refuses one that is not to its own request.
 
 `airband.relay/1` is part of how the keys are derived, so a later version cannot read or be read by this one.
@@ -386,7 +486,9 @@ one that follows without showing it says so (`showing_chat: false` in its `Prese
 
 What is sealed is a `Pushed` (`feed.rs`): `{ "act": "show", "notice": Notice }` or `{ "act": "withdraw", id, why }`.
 The `Notice` is `{ id, from, agent, badge, group, team, station, text, kind, options, permission, cut, holding,
-rev, until }`. `text` is the line exactly as the chat shows it (cut only to fit), and `rev` the line's change
+rev, until, replacing }`. `replacing` marks a notice that takes the place of the one shown under the same tag
+(the line as a model read it, after the phone was first woken with it as written): quietly, with no sound, no
+banner and the screen left dark, and not at all once he has put that one away. `text` is the line exactly as the chat shows it (cut only to fit), and `rev` the line's change
 count, which the app follows the chat to before it shows the message (`Desk::open_message`). `holding` says an
 agent waits on his answer (a request for leave, or a question through its tool): the phone shows it as Time
 Sensitive. `until` is the tool's own time for the request, if it gave one. A notification lives as long as its
@@ -428,7 +530,7 @@ comes is answered 204 and takes nothing. The tower opens its channel again after
 connection, saying the same headers as a pull: a request handed before and not named as got is handed again,
 and a kept one goes as on a pull (kept in its hands while the opening names it as being answered, handed again
 when it does not). A pull, or an opening, the relay
-does not take is answered with a `PullRefused` that says why: 426 `{"refused":"other_version","older":"tower"|"relay"}`
+does not take is answered with a `PullRefused` that says why: 426 `{"refused":"other_version","older":"tower"|"relay"}` (the pull speaks only version 3)
 names the side to update. While another tower's pull is held open (its own id in `x-airband-tower`), the first
 time is 409 `{"refused":"ask_again"}`: that pull is let go, and this tower asks again a second later, telling him
 nothing. A tower still there pulls again first, and then it is 409 `{"refused":"another_tower"}` (its settings
@@ -442,17 +544,17 @@ these refusals of a radio's request carries a `CallRefused` (`airband_core::rela
 the radio reads, with its status agreed in that one type: 409 `{"refused":"behind"}` (earlier messages still on
 their way), 503 `away` (the tower is not connected), 504 `tower_silent` (the tower took it and did not answer in
 time) and 410 `ended` (the pairing was ended). A refusal about the request itself (its token 401, its size 413,
-too many 429) carries none. Files
+too many 429), and 507 to a `queue` when 200 already wait for that tower, carries none. Files
 he attaches wait on the phone.
 
 ### What is written down, and where it stays
 
 Nothing is uploaded: no log, no trail and no diagnostic leaves the device it was made on.
 
-- **The phone** keeps, in a file of the app's own beside the saved chat, the last 300 requests that failed and
+- **The phone** keeps, in a file of the app's own beside the saved chat (`trail.json`), the last 300 requests that failed and
   every try at sending something he said: the time, the kind of request (`POST /v1/radio/utterance`, with nothing after a `?`), the way it went
-  (relay, own network, kept at the relay), how it ended and how long it took. Each failure is one named cause
-  (`LinkError` in `radio/link.rs`): no connection, timed out, the relay says the computer is not connected
+  (relay, own network, kept at the relay, or straight to a computer paired with no relay), how it ended and how long it took. Each failure is one named cause
+  (`LinkError` in `crates/airband-radio/src/link/errors.rs`): no connection, timed out, the relay says the computer is not connected
   (503), earlier messages still on their way (409), the computer took it and has not answered (504), another
   relay status, the relay would not keep it, an answer that cannot be read, or the computer's own refusal with
   its explanation. What the tower is told in passing (he heard this, he saw that) and did not get is counted. A message that has not gone shows how its last try
@@ -473,9 +575,11 @@ Nothing is uploaded: no log, no trail and no diagnostic leaves the device it was
 Forward secrecy. Recorded traffic plus a later-stolen pairing secret can be read; `airband unpair` and pairing
 again makes a new secret. Details and tests: `crates/airband-core/src/relay.rs`.
 
-The pairing link (`crates/airband-core/src/pairing.rs`) is `airband://pair?relay=…&secret=…`; with no relay,
-`airband://pair?secret=…&at=…` (sealed the same way, straight to the tower at the addresses given); and for a
-tower on the same machine, `airband://pair?url=…&token=…` (not sealed).
+The pairing link (`crates/airband-core/src/pairing.rs`) is `airband://pair?schema=airband.pair%2F1&relay=…&secret=…`;
+with no relay, `…&secret=…&at=…` (sealed the same way, straight to the tower at the addresses given); and for a
+tower on the same machine, `…&url=…&token=…` (not sealed). A link with no `schema` is from before versions and
+pairs as version 1 does; a phone from before versions skips the field; a link of a newer version is refused as
+one ("update the app"). A secret that is not 64 hex characters is refused as the link is read.
 
 ## The model that reads everything
 
@@ -492,6 +596,9 @@ It is given no tools. `airband setup` or `airband model` chooses it; it is `summ
 
 `kind` is a provider's id and `offer` is which of its offers (a provider can do one job more than one way).
 The key is the provider's, kept in `keys` under its id and never written here: one key serves all its offers.
+The settings file says its version first (`"schema": "airband.kept.config/1"`; one with none is from before
+versions). A setting this build does not know is written back as it was, and a file of a newer version is
+neither read nor written.
 
 A provider's row says how its key is tested, under `key.check`: `{ method, url, auth: { header, prefix },
 headers, good, wrong_key, refused, paid }`. It is one request that costs nothing and that a wrong key fails

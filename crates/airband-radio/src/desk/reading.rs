@@ -57,7 +57,7 @@ impl Desk {
             .into_iter()
             .map(|(computer, radio)| {
                 let (relay, near) = radio.reach();
-                DeskReach { id: computer.id, computer: computer.name, relay, near }
+                DeskReach { id: computer.id, computer_name: computer.name, relay, near }
             })
             .collect()
     }

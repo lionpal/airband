@@ -16,7 +16,7 @@ The only things read by rule are a radio's own buttons (sent as typed acts, neve
 agent, and the shape of a credential.
 
 ```
- agents ──▶ adapters ──airband.agent/1──▶ ┌────────────┐ ◀──airband.radio/8──▶ radio core ──▶ hosts ──▶ you
+ agents ──▶ adapters ──airband.agent/1──▶ ┌────────────┐ ◀──airband.radio/9──▶ radio core ──▶ hosts ──▶ you
  (any harness, any model, any job)        │ the tower  │      (sealed: straight, or        (phone, terminal,
  agents ◀── delivery kinds ◀───────────── │ dispatcher │       through the relay)           car, desktop)
                                           └────────────┘
@@ -78,13 +78,14 @@ The compiler keeps some of them, so they cannot drift:
 | Something else a button can tell the tower (mute, today) | A `Control` in `airband-core/src/routing/tags.rs` and its arm in `tower/route.rs`. A radio's button sends it as `Act::Control`, never as words. | Two files |
 | Another client (Android, Windows, a watch, a car) | A host: implement `DeskHost` (fourteen calls: four for raw audio, `changed`, `status`, `note`, `hearing`, `words`, `watching`, `device`, `run_model`, `secret`, `keep_secret`) over the bindings `crates/uniffi-bindgen` generates, draw `Desk.view()`, and keep the links. The Swift one is `apps/apple/Sources/RadioModel.swift`. `terminal.rs` is a single-computer host on `RadioHost`. | A new folder under `apps/` |
 | Another transport to the tower (a local socket) | A variant of `Route` in `airband-radio/src/link.rs` | One file |
-| What happens in the demo (the pretend computer someone with none paired can try) | Its lines, in `airband-radio/src/demo/script.json`. What it answers to each request of the radio protocol is `demo.rs`; when it is in his list of computers is `desk/demo.rs`. | One file |
+| What happens in the demo (the pretend computer someone with none paired can try) | Its lines, in `airband-radio/src/demo/script.json`. What it answers to each request of the radio protocol is `demo.rs`, which decides and says what the tower does by the same rules (`airband-core/src/radio/rules.rs`); when it is in his list of computers is `desk/demo.rs`. The desk treats it as any computer but one capability, `Origin::his` (it is told nothing about this device). `airband-core/src/radio/contract.rs` is one script both the tower and the demo must answer the same; what the demo does not do as the tower does is listed at the top of `demo.rs`. | One file |
 | Another push service (Android's, a desktop's) | A variant of `PushService` in `airband-core/src/relay/push.rs`, a struct beside `Apns` in `airband-relay/src/push.rs` and an arm in `Push::send`. The client opens the notification with `open_notice` and reports its address with `Desk.set_push`. | Two files, and the client |
 | Something else a client can ask | An `Endpoint` in `airband-core/src/radio/wire.rs` (its path, method, query, body and answer), its handler in `tower/http/`, a method on `Radio` | Three files |
 | Another place to keep relay data | A type that implements `ChannelStore` in `airband-relay/src/store/` (beside `folder.rs`, `postgres.rs`, `dynamo_store.rs`), chosen in `airband-relay/src/store.rs`; `Store` is a `Box<dyn ChannelStore>` | Two files |
 
-If a change does not fit a row, it is probably a new protocol field. Add the field as optional, default it, and
-old peers keep working.
+If a change does not fit a row, it is probably a new protocol field. Add the field as optional, with its absence
+meaning "not said", and old peers keep working; one an old peer would misread is a new version
+(`docs/protocols.md`, "Compatibility").
 
 ## Settings and keys
 
@@ -207,7 +208,15 @@ A copy is taken only when all of these hold (`catalog::accept`):
   whole.
 
 Rows are read one at a time. One a build cannot read is left out and counted, the rest are kept, and the
-tower's log says what was left out. `catalog/rev` holds the number and what the rows hashed to when it was
+tower's log says what was left out. A field a row gains later is passed over by a build from before it, so a new
+field never costs an old build the row; the tests of the build that writes the rows refuse a field no row type
+has, so a field written wrong is caught where it is written. The settings a row gives a program (`with`) are
+read through one typed list of names per reader (`catalog::Key`: a tool's own `keys.rs`, the tower's
+`judge/models.rs`, the phone's `models/field.rs`), and a test fails when a row says a name no reader reads.
+What a coding tool's models are called (`model_names`, `not_models`) is at the top of its row, so a later copy
+can name a new model without a new build. A provider or tool that is no more is listed in `retired` by its kind,
+`{ "provider": "<id>" }` or `{ "tool": "<id>" }`; a build from before that split leaves such an entry out and
+keeps the row as compiled in. `catalog/rev` holds the number and what the rows hashed to when it was
 given: the tests fail when a row changed and the number did not (`scripts/catalog-stamp.sh` gives the next
 one), and a copy with the same number and other rows is logged.
 
@@ -364,6 +373,16 @@ receipt for every utterance the tower has taken, and every attempt to deliver hi
 receipt before it is routed, and an event is recorded before it is acted on, which makes a retry safe across a
 restart. Events, receipts and deliveries go after a month; the newest 5,000 messages stay.
 
+Everything the tower keeps says its version. The database says it as `pragma user_version` (1; a file with
+none is from before versions and is stamped); a newer build's database is not opened, and the tower does not
+start on it and says why. `config.json` says `"schema": "airband.kept.config/1"`, is written only by a change
+(reading it writes nothing, except to make it, to fix a token reading would make up, or to take a secret out
+of the clear), keeps every setting this build does not know, and a newer build's is not read or written. The
+kept keys, `accounts.json`, saved logins and a reader's notes on a transcript carry `schema` the same way
+(`airband.kept.keys/1`, `airband.kept.claude-code.accounts/1`, `airband.kept.claude-code.saved-login/1`,
+`airband.kept.claude-code.reader-note/1`). What the tower says to a holder, and what it answers, says
+`airband.hold/1`; a holder outlives the tower, and a line with no version is from before versions.
+
 Whether he has heard a message is kept on the message (`aloud`), not in a second list, and changes through one
 function that logs each change with its reason (`Inner::set_aloud`). Whether a radio is there is one record
 per radio, which is what the radio itself last said (on a call or not, showing the chat or not, with every
@@ -373,15 +392,26 @@ outcome arrives in the feed, so no request waits on a model. On the phone, every
 relay logs only its own failed calls, with no content and six characters of the channel. `docs/protocols.md`,
 "What is written down, and where it stays".
 
+Every JSON file of ours (the phone's, the shared folder's, the tower's and the relay's) is kept in one envelope,
+`{"schema": "airband.kept.<file>/<n>", …}` (`airband_io::kept`, on `airband_core::schema::Speaks`). A file with
+no `schema` is from before versions and reads as version 0, today's shape; one a newer build kept is left
+exactly as it is and never written over, and what the older build does instead is said where it is read. On the
+phone, his unsent words are in `outbox.json`, in types of the phone's own, apart from the chat in `radio.json`,
+so a line of chat the build cannot read never sets them aside. The catalogue document says its shape
+(`schema`, `catalog::SPEAKS`) apart from `rev`, which counts what is in it; the pairing link says its version too.
+
 ## Compatibility
 
-There is none with older versions: only the current release matters. The tower, its adapters (the same
-binary), the relay and the phone's core read what each other sends as it is written, and a `type`, `kind` or
-reason one does not have is refused, never skipped. Each protocol says its version (`radio::SCHEMA`,
-`relay::PULL_VERSION`); a request in another one is refused with which side to update. What the tower and the
-phone keep is read in the shape this build writes: nothing reads an older shape, an older name or an older
-file. The published catalogue is checked against the one compiled into the build being released
-(`scripts/publish-catalog.sh`).
+His phone, his computers, a holder and the notification extension are updated at different times, so each
+reads what an older one says and keeps, and refuses what a newer one says only with a typed reason that says
+which side to update. Everything said between long-lived processes and everything kept on disk says its
+version (`airband_core::schema`); a build reads a range of them and answers each in its own shape. A radio
+speaks to each tower the newest version both read; with none in common the phone shows "update the app" or
+"update airband on <computer>" from the type. A kept file with no version is from before versions and is
+read; one a newer build kept is never written over. A release of the tower must read every version a live
+app build speaks (`apps/apple/live-builds.json`, checked by the core's tests and the Release workflow). The
+rules, and what each version added: `docs/protocols.md`, "Compatibility". The published catalogue is checked
+against the one compiled into the build being released (`scripts/publish-catalog.sh`).
 
 ## Names
 

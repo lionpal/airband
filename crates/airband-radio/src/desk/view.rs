@@ -30,6 +30,12 @@ pub(super) struct Marks {
     pub(super) pictures: BTreeMap<String, ComputerPicture>,
 }
 
+/// `read.json` (`airband.kept.read/1`; version 0, from before versions, has the same shape).
+impl airband_core::schema::Versioned for Marks {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.read", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for Marks {}
+
 impl Marks {
     /// A device that has kept no count yet: it begins now.
     fn begun() -> Marks {
@@ -54,13 +60,14 @@ impl crate::kept::Rejoin for Marks {
 
 impl ReadMarks {
     pub(super) fn load(dir: &str) -> Self {
-        let (kept, keeper, opened) = crate::kept::open::<Option<Marks>>(crate::kept::file(dir, "read.json"), "What you have read, and your main computer,");
-        ReadMarks { marks: kept.unwrap_or_else(Marks::begun), keeper, opened }
+        // nothing read yet, or what was read not known: the count begins now
+        let (kept, keeper, loaded, opened) = crate::kept::opened::<Marks>(crate::kept::file(dir, "read.json"), "What you have read, and your main computer,");
+        ReadMarks { marks: if loaded == airband_io::kept::Loaded::Read { kept } else { Marks::begun() }, keeper, opened }
     }
     /// Keep them on the device. The words to tell him when they could not be kept.
     #[must_use]
     pub(super) fn keep(&mut self) -> Option<String> {
-        crate::kept::again_as::<Option<Marks>, Marks>(&self.keeper, &mut self.marks, |found| found.flatten().unwrap_or_else(Marks::begun));
+        crate::kept::again_as::<Marks, Marks>(&self.keeper, &mut self.marks, |found| found.unwrap_or_else(Marks::begun));
         crate::kept::told(self.keeper.save(&self.marks), "What you have read, your main computer and its picture are not kept if the app closes.")
     }
     pub(super) fn unread(&self, m: &ChatMessage) -> bool {
@@ -103,8 +110,10 @@ impl Desk {
             let mut state = self.shared.state.lock().unwrap();
             let made = state.focus.made.clone();
             state.focus = Focus { room: room.filter(|r| !r.is_empty()), agent: agent.filter(|a| !a.is_empty()), made };
-            // he looks somewhere else: a message opened from a notification is no longer what he is on
+            // he looks somewhere else: a message opened from a notification is no longer what he is on, and the
+            // message he picked may no longer be in view
             state.opening = None;
+            state.picked = None;
         }
         self.shared.host.changed();
     }
@@ -141,6 +150,19 @@ impl Desk {
     /// What to show, for what he is looking at ([`Desk::look`]): one team, one agent, or everything. Changes
     /// nothing: what it shows is marked read by [`Desk::shown`].
     pub fn view(&self) -> DeskView {
+        let mut view = self.view_now();
+        self.looking(&mut view);
+        // the colours and the tile, kept where the app's extensions read them, as this view has them
+        view.tile = self.keep_shared(&view.colours);
+        view
+    }
+}
+
+impl Desk {
+    fn view_now(&self) -> DeskView {
+        // before the state is held: the choices ask the host for its keys
+        let settings = self.settings_shown();
+        let mic_readying = self.shared.chooser.mic_readying();
         let state = self.shared.state.lock().unwrap();
         let (room, agent) = (state.focus.room.clone(), state.focus.agent.clone());
         let all = state.merged();
@@ -190,6 +212,7 @@ impl Desk {
         let away: Vec<String> = if state.computers.len() > 1 { state.computers.iter().filter(|s| s.tried && !s.online).map(|s| state.computer_name(&s.id())).collect() } else { Vec::new() };
         let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
         let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && !m.to.is_empty()).map(|m| DeskLatest { message: m.id.clone(), read_at: (m.seen > 0).then_some(m.seen) });
+        let composer = super::compose::composer(&state, &all, &rooms, &agents);
         DeskView {
             mic: state.mic_shown(),
             calling: state.calling,
@@ -203,6 +226,7 @@ impl Desk {
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
             tools: used,
             cannot_reach: cannot_reach(&state),
+            update: to_update(&state),
             colours: state.colours.all(),
             paired: !state.computers.is_empty(),
             online: state.computers.iter().any(|s| s.online),
@@ -228,13 +252,23 @@ impl Desk {
             main_computer: state.main().map(|s| s.id().to_string()),
             // asked only once every computer can be named to him: each is, from its pairing link on
             choose_main: state.computers.len() > 1 && state.main().is_none() && state.computers.iter().all(|s| !state.computer_name(&s.id()).trim().is_empty()),
-            uploads: state.uploads.iter().map(|u| u.shown.clone()).collect(),
+            uploads: state.uploads.iter().map(|u| DeskUpload { part: (u.shown.total > 0).then(|| (u.shown.sent as f64 / u.shown.total as f64).min(1.0)), ..u.shown.clone() }).collect(),
             intents: self.intents_view(&state),
             commands: super::slash::view(&state),
             mentions: super::mention::view(&state),
             asking: state.asking.as_ref().map(|asking| asked(&state, &agents, asking)),
+            composer,
+            mic_readying,
+            settings,
+            tile: DeskTile::default(),
+            context: None,
+            reach: None,
         }
     }
+}
+
+#[uniffi::export]
+impl Desk {
     /// What was said between him and an agent just before one of its messages, oldest first: the context for
     /// a question.
     pub fn thread(&self, message_id: String) -> Vec<ChatMessage> {
@@ -260,7 +294,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     // what an agent is waiting on him for: its newest question still open
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
-        let member = DeskMember { tasks: a.tasks.clone(), take_over: a.take_over, tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.held && a.state == AgentState::Working, move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()).unwrap_or_default() } else { String::new() } };
+        let member = DeskMember { tasks: a.tasks.clone(), take_over: a.take_over, tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()).unwrap_or_default() } else { String::new() } };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -313,7 +347,7 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
     let room_of = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.room.clone());
     let named = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.callsign.clone()).unwrap_or_else(|| "an agent that has gone".into());
     // the agents it is about: the ones it was for, and the ones it did not reach
-    let about = |o: &Outgoing| -> Vec<String> { o.to.iter().cloned().chain(o.sent_from.agent.clone()).chain(o.undelivered.iter().flat_map(|u| u.missed().into_iter().map(|m| m.agent.clone()))).collect() };
+    let about = |o: &Outgoing| -> Vec<String> { o.to.iter().cloned().chain(o.sent_from.agent.clone()).chain(o.undelivered.iter().flat_map(|u| u.missed().into_iter().map(|m| m.agent.to_string()))).collect() };
     let here = |o: &Outgoing| match (room, agent) {
         (None, None) => true,
         (_, Some(a)) => about(o).iter().any(|x| x == a),
@@ -341,7 +375,7 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
         .iter()
         .map(|(o, whys)| {
             // the agent it did not reach for want of a way in, when its computer can take it over
-            let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.clone()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
+            let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.to_string()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
             let not_delivered = o.undelivered.is_some().then(|| format!("Not delivered. {}", whys.join(" ")).trim_end().to_string());
             let pick = matches!(o.undelivered, Some(crate::NotDelivered::WhoFor { .. } | crate::NotDelivered::Elsewhere { .. }));
             DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, ..DeskOutgoing::from(o) }
@@ -378,7 +412,21 @@ fn takes_shown(state: &State, takes: &crate::takes::Takes) -> Vec<DeskTake> {
 /// and the ones that do not answer as out of reach.
 fn cannot_reach(state: &State) -> String {
     let several = state.computers.len() > 1;
-    let refusing: Vec<String> = state.computers.iter().filter(|c| c.tried && !c.online).filter_map(|c| c.refused.as_ref().map(|why| if several { format!("{}: {why}", state.computer_name(&c.id())) } else { why.clone() })).collect();
+    let refusing: Vec<String> = state
+        .computers
+        .iter()
+        .filter(|c| c.tried && !c.online)
+        .filter_map(|c| {
+            let why = c.refused.as_ref()?;
+            let name = state.computer_name(&c.id());
+            // which side to update is said from its type, with the computer's name
+            Some(match why {
+                crate::link::LinkError::NoCommonVersion(Some(older)) => Update::of(*older).said(&name),
+                _ if several => format!("{name}: {}", why.said()),
+                _ => why.said(),
+            })
+        })
+        .collect();
     let silent: Vec<String> = state.computers.iter().filter(|c| c.tried && !c.online && c.refused.is_none()).map(|c| state.computer_name(&c.id())).collect();
     let silent = match (several, silent.is_empty()) {
         (_, true) if !refusing.is_empty() => None,
@@ -386,6 +434,19 @@ fn cannot_reach(state: &State) -> String {
         _ => Some(crate::UNREACHED.to_string()),
     };
     refusing.into_iter().chain(silent).collect::<Vec<_>>().join(" ")
+}
+
+/// The computers that cannot talk to this phone until one of the two is updated, and which.
+fn to_update(state: &State) -> Vec<DeskUpdate> {
+    state
+        .computers
+        .iter()
+        .filter(|c| c.tried && !c.online)
+        .filter_map(|c| match c.refused {
+            Some(crate::link::LinkError::NoCommonVersion(Some(older))) => Some(DeskUpdate { computer: c.id().to_string(), update: Update::of(older) }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Who his words that reached no agent may be for: the tower's guesses first, in its order; then everyone
@@ -401,36 +462,25 @@ fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
     }
 }
 
-/// What the screens show that is different from what the host was last given ([`Desk::update`]): each part
-/// only when it changed, so the host draws that and nothing else.
+/// What the screens show, when it is different from what the host was last given ([`Desk::update`]), so the
+/// host draws it then and at no other time. Everything on them is in the view: the chat, and while a screen of
+/// choices is open what it chooses among ([`DeskView::settings`]), how far the listening is from ready, and
+/// the tile's counts.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DeskChange {
-    /// The chat and everything around it ([`Desk::view`]).
+    /// The screens ([`Desk::view`]), when anything on them changed.
     pub view: Option<DeskView>,
-    /// What he can choose for each job, in the order the first run asks about them ([`Desk::choices`]).
-    pub choices: Option<Vec<JobChoices>>,
-    /// What the tile holds ([`Desk::tile`]).
-    pub tile: Option<TileFacts>,
-}
-
-/// What he can choose for one job.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct JobChoices {
-    pub job: ChoiceJob,
-    pub choices: Vec<Choice>,
 }
 
 #[uniffi::export]
 impl Desk {
     /// What has changed on the screens since the host last asked: the host asks when it is told something
-    /// changed ([`DeskHost::changed`]), and draws only the parts given. The first time, every part is given.
-    /// Whatever the host draws, it draws from this, so the core alone says what changed.
+    /// changed ([`DeskHost::changed`]), and draws only when it is given something. The first time, it is given
+    /// everything. Whatever the host draws, it draws from this, so the core alone says what changed.
     pub fn update(&self) -> DeskChange {
         let view = self.view();
-        let choices: Vec<JobChoices> = self.choice_jobs().into_iter().map(|job| JobChoices { job, choices: self.choices(job) }).collect();
-        let tile = self.tile();
         let mut given = self.shared.given.lock().unwrap();
-        DeskChange { view: newer(&mut given.view, view), choices: newer(&mut given.choices, choices), tile: newer(&mut given.tile, tile) }
+        DeskChange { view: newer(&mut given, view) }
     }
 }
 

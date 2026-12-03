@@ -35,6 +35,8 @@ pub(crate) use timings::{Did, Timings};
 pub use contact::{ContactFrom, ContactNote};
 pub use readying::{Readying, ReadyStep, readying_shown};
 pub(crate) use desk::tell_reads;
+pub(crate) use desk::{DownloadAsk, SummaryTool};
+pub(crate) use contact::note as contact_note;
 use list::*;
 use saved::{Pick, Saved};
 pub(crate) use saved::ReadsWanted;
@@ -181,9 +183,38 @@ pub(crate) struct Chooser {
     pub(crate) timings: Timings,
     /// One model is got ready at a time.
     preparing: Mutex<()>,
+    /// Told each time something is set going for a job, for whoever watches how far it has got.
+    begun: Arc<WorkBegun>,
     /// Each model on this device as it is run, from the folder it is run from: one for getting it ready and for
     /// every use after, so what getting it ready did ([`crate::engines::Held::ready`]) is what is used.
     held: Mutex<Vec<Arc<crate::engines::Held>>>,
+}
+
+/// How far what is being done for one job has got: what is being done (its choice's id, its words, how far
+/// along) and the model being got ready.
+pub(crate) type Progress = (Option<(String, String, Option<f64>)>, Option<Readying>);
+
+/// Something set going for a job, as a count a watcher waits to see move ([`Chooser::work_begun`]).
+#[derive(Default)]
+pub(crate) struct WorkBegun {
+    count: Mutex<u64>,
+    moved: std::sync::Condvar,
+}
+
+impl WorkBegun {
+    fn tell(&self) {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.moved.notify_all();
+    }
+    /// How many times something has been set going.
+    pub(crate) fn seen(&self) -> u64 {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Wait until something more than `seen` has been set going, or `most` has passed.
+    pub(crate) fn wait_past(&self, seen: u64, most: Duration) {
+        let count = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.moved.wait_timeout_while(count, most, |n| *n == seen));
+    }
 }
 
 /// The key kept on this phone for a provider, when there is one.
@@ -196,11 +227,16 @@ pub(crate) fn told(reason: impl Into<String>) -> RadioError {
 }
 
 impl Chooser {
-    /// What was kept in `dir`, or a new install's choices. With no folder (a test), nothing is kept.
+    /// What was kept in `dir`, or a new install's choices. With no folder (a test), nothing is kept. What was kept
+    /// and cannot be read now (damaged, or kept by a newer build) is not known: nothing is taken as chosen in its
+    /// place, and he is told ([`Chooser::opened`]), so a new install's choices never stand in for his own.
     pub(crate) fn open(dir: &str, device: HostDevice) -> Chooser {
-        let (kept, keeper, opened) = crate::kept::open::<Option<Saved>>(crate::kept::file(dir, "choices.json"), "What you chose in Settings");
-        let saved = Mutex::new(kept.unwrap_or_else(|| Saved::fresh(&device)));
-        Chooser { dir: dir.into(), keeper, device, saved, fetching: Default::default(), working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Mutex::new(()), held: Mutex::new(Vec::new()) }
+        let (kept, keeper, loaded, opened) = crate::kept::opened::<Saved>(crate::kept::file(dir, "choices.json"), "What you chose in Settings");
+        let saved = Mutex::new(match loaded {
+            airband_io::kept::Loaded::Fresh => Saved::fresh(&device),
+            _ => kept,
+        });
+        Chooser { dir: dir.into(), keeper, device, saved, fetching: Default::default(), working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Mutex::new(()), held: Mutex::new(Vec::new()), begun: Arc::default() }
     }
 
     /// The model as it is run from the folder it is in now: the one already made when it is the same.
@@ -236,7 +272,7 @@ impl Chooser {
     /// Change what is kept, and keep it. Err when it could not be kept: it holds until the app closes.
     fn change(&self, with: impl FnOnce(&mut Saved)) -> Result<(), RadioError> {
         let mut saved = self.saved.lock().unwrap_or_else(|e| e.into_inner());
-        crate::kept::again_as::<Option<Saved>, Saved>(&self.keeper, &mut saved, |found| found.flatten().unwrap_or_else(|| Saved::fresh(&self.device)));
+        crate::kept::again_as::<Saved, Saved>(&self.keeper, &mut saved, Option::unwrap_or_default);
         let before = saved.clone();
         with(&mut saved);
         let mut touched = saved.touched;
@@ -310,6 +346,16 @@ impl Chooser {
 
     pub(crate) fn work(&self, job: ChoiceJob, id: &str, label: impl Into<String>, fetching: bool) {
         self.working.lock().unwrap_or_else(|e| e.into_inner()).insert(job, Work { id: id.into(), label: label.into(), fetching });
+        self.begun.tell();
+    }
+    /// What is told each time something is set going ([`Chooser::work`]).
+    pub(crate) fn work_begun(&self) -> Arc<WorkBegun> {
+        self.begun.clone()
+    }
+    /// How far what is being done for this job has got, as its card and the microphone's ring show it: what
+    /// is being done, in words, with how far along; and the model being got ready. Nothing while nothing is.
+    pub(crate) fn progress(&self, job: ChoiceJob) -> Progress {
+        (self.at_work(job), self.readying_for(job).map(|(_, r)| r))
     }
     /// That job's work is over.
     pub(crate) fn rest(&self, job: ChoiceJob) {
@@ -514,7 +560,7 @@ impl Chooser {
 /// model has it. A voice it does not have is never swapped for another of its voices.
 fn voice_of(m: &Model, picked: &str) -> Result<String, Cannot> {
     let wanted = m.voice(picked);
-    m.voices.iter().map(|v| &v.0).find(|name| name.as_str() == wanted).cloned().ok_or_else(|| match picked.is_empty() {
+    m.voices.iter().map(|v| &v.name).find(|name| name.as_str() == wanted).cloned().ok_or_else(|| match picked.is_empty() {
         true => Cannot::NoVoiceNamed { model: m.name.clone() },
         false => Cannot::VoiceGone { model: m.name.clone(), voice: picked.to_string() },
     })
@@ -589,7 +635,7 @@ mod tests {
             assert!(matches!(at(&|_| (true, false)).state, ChoiceState::Stale { .. }));
             assert!(at(HERE).state == ChoiceState::Ready && at(HERE).free && !at(HERE).line.is_empty());
             // with no voice named, its usual one is the one shown
-            assert_eq!(at(HERE).voice, m.voices[0].0);
+            assert_eq!(at(HERE).voice, m.voices[0].name);
         }
     }
 
@@ -710,7 +756,7 @@ mod tests {
     fn a_first_run_starts_with_his_tools_sign_in_and_the_two_models_on_the_phone() {
         // listening and speaking: the rows the catalogue marks usual for each, nothing he has to give
         let saved = Saved::fresh(&phone());
-        let marked = |job: Job| airband_core::catalog::current().models.iter().filter(|m| m.job == job && m.with.get(crate::models::field::USUAL).and_then(|u| u.as_bool()) == Some(true)).map(|m| m.kind.clone()).collect::<Vec<_>>();
+        let marked = |job: Job| airband_core::catalog::current().models.iter().filter(|m| m.job == job && m.said(crate::models::field::USUAL).and_then(|u| u.as_bool()) == Some(true)).map(|m| m.kind.clone()).collect::<Vec<_>>();
         assert_eq!(saved.ears.as_ref().map(|p| vec![p.id.clone()]), Some(marked(Job::Ears)));
         assert_eq!(saved.voice.as_ref().map(|p| vec![p.id.clone()]), Some(marked(Job::Voice)));
         assert!(saved.ears.iter().chain(saved.voice.iter()).all(|p| p.place == ChoicePlace::Phone));
@@ -726,7 +772,7 @@ mod tests {
         // a phone whose system is too old for the listening model: nothing is chosen for listening, and the
         // list says why, so he can pick something else
         let (m, _) = crate::models::usual_row(&phone(), Job::Ears).expect("a usual listening model");
-        let least = m.with.get(crate::models::field::MIN_OS).and_then(|n| n.get("ios")).and_then(|v| v.as_u64()).expect("the listening model names the system it needs") as u32;
+        let least = m.said(crate::models::field::MIN_OS).and_then(|n| n.get("ios")).and_then(|v| v.as_u64()).expect("the listening model names the system it needs") as u32;
         let old = HostDevice { os_version: least - 1, ..phone() };
         assert!(Saved::fresh(&old).ears.is_none() && Saved::fresh(&old).voice.is_some());
         let chooser = Chooser::open("", old);
@@ -750,6 +796,33 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(went, Err(RadioError::Told { .. })), "{went:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn choices_that_cannot_be_read_are_not_known_and_a_new_installs_are_not_put_in_their_place() {
+        // what a new install would choose here: something, so the test can tell it apart from nothing
+        assert!(Saved::fresh(&phone()).voice.is_some(), "a phone with every engine has a usual voice");
+        for (kept, newer) in [(&b"{ half written"[..], false), (&br#"{"schema":"airband.kept.choices/2","ears":"a new shape"}"#[..], true)] {
+            let dir = std::env::temp_dir().join(format!("airband-choices-unknown-{}", random_hex(4)));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("choices.json"), kept).unwrap();
+            let chooser = Chooser::open(&dir.display().to_string(), phone());
+            let (saved, told) = (chooser.saved(), chooser.opened.lock().unwrap().clone());
+            let left = std::fs::read(dir.join("choices.json")).ok();
+            let _ = std::fs::remove_dir_all(dir);
+            assert_eq!((saved.ears, saved.voice), (None, None), "a new install's choices stood in for his");
+            assert!(told.is_some(), "he is not told");
+            if newer {
+                assert_eq!(left.as_deref(), Some(kept), "a newer build's choices were moved or written over");
+            }
+        }
+        // and one from before versions reads as it is
+        let dir = std::env::temp_dir().join(format!("airband-choices-before-{}", random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("choices.json"), br#"{"tools":["some-tool"]}"#).unwrap();
+        let chooser = Chooser::open(&dir.display().to_string(), phone());
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!((chooser.saved().tools, chooser.opened.lock().unwrap().clone()), (vec!["some-tool".to_string()], None));
     }
 
     #[test]
@@ -859,8 +932,8 @@ mod tests {
             assert_eq!(chosen(&desk.choices(ChoiceJob::Voice)), vec![m.kind.as_str()]);
             assert!(matches!(state(ChoiceJob::Voice, &m.kind), (true, ChoiceState::NeedsDownload { .. })));
             // one of its voices, by name
-            desk.choose_voice(m.voices[1].0.clone()).unwrap();
-            assert_eq!(desk.choices(ChoiceJob::Voice).into_iter().find(|c| c.chosen).unwrap().voice, m.voices[1].0);
+            desk.choose_voice(m.voices[1].name.clone()).unwrap();
+            assert_eq!(desk.choices(ChoiceJob::Voice).into_iter().find(|c| c.chosen).unwrap().voice, m.voices[1].name);
             // It is chosen and is not on this device: it is still the one that is to speak. Asked to, it says
             // why it cannot; nothing else speaks in its place. Its card offers the download, with its size,
             // and sends him nowhere else.
@@ -917,7 +990,7 @@ mod ready_tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.bin"), "abc").unwrap();
         std::fs::write(folder.join(crate::models::WHOLE), "").unwrap();
-        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64))], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() }
+        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() }
     }
 
     #[test]
@@ -991,7 +1064,7 @@ mod voice_tests {
         let mut m = (*crate::models::models(&HostDevice::default()).chain(airband_core::catalog::current().models.clone()).find(|m| m.job == Job::Voice).unwrap()).clone();
         m.usual_voice = String::new();
         assert_eq!(voice_of(&m, "").unwrap_err(), Cannot::NoVoiceNamed { model: m.name.clone() });
-        let first = m.voices[0].0.clone();
+        let first = m.voices[0].name.clone();
         assert_eq!(voice_of(&m, &first).unwrap(), first);
     }
 }

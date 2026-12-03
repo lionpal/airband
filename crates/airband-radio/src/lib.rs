@@ -42,6 +42,8 @@ use airband_core::encode::random_hex;
 use airband_core::relay::{Call, Direction, Keys};
 
 mod call;
+mod attaching;
+pub use attaching::*;
 mod choices;
 mod demo;
 mod desk;
@@ -77,7 +79,7 @@ pub use mouth::VoiceSample;
 pub use services::{CodingTool, ServiceAsk, coding_tools};
 pub use shared::*;
 pub use takes::takes_folder;
-pub use tile::{TileFacts, TileItem, TileLine, TileShows, TileView, TileWork};
+pub use tile::{TileFacts, TileItem, TileLine, TileOpens, TileShows, TileView, TileWork};
 pub use engines::HostDevice;
 use link::*;
 use outbox::*;
@@ -472,7 +474,7 @@ impl Outgoing {
     /// answered it before ([`NotDelivered::answered`]), and then to the agents it did not reach when the tower
     /// named them. Everything else about it (what it answers, the files, where he sent it from) stays.
     pub(crate) fn again(self, id: String) -> Outgoing {
-        let missed: Vec<String> = self.undelivered.as_ref().map(|u| u.missed().into_iter().map(|m| m.agent.clone()).collect()).unwrap_or_default();
+        let missed: Vec<String> = self.undelivered.as_ref().map(|u| u.missed().into_iter().map(|m| m.agent.to_string()).collect()).unwrap_or_default();
         let to = if missed.is_empty() { self.to.clone() } else { missed };
         Outgoing { id, to, at: now_ms(), tries: 0, last_tried: 0, trail: Vec::new(), undelivered: None, stage: Stage::Trying, taken_at: None, ..self }
     }
@@ -491,7 +493,7 @@ impl Outgoing {
     }
     /// What the tower is sent for it: the one place an utterance is made from something he said.
     pub(crate) fn utterance(&self) -> Utterance {
-        Utterance { text: self.text.clone(), id: self.id.clone(), re: self.re.clone(), scope: self.scope.clone(), label: self.label.clone(), attachments: self.attachments.clone(), others: self.others.clone(), to: self.to.clone(), act: self.act.clone(), answers: self.answers.clone().map(airband_core::ids::QuestionId::new), spoken: self.spoken }
+        Utterance { text: self.text.clone(), id: self.id.as_str().into(), re: self.re.as_deref().map(Into::into), scope: self.scope.as_deref().map(Into::into), label: self.label.clone(), attachments: self.attachments.clone(), others: self.others.clone(), to: self.to.iter().map(Into::into).collect(), act: self.act.clone(), answers: self.answers.clone().map(airband_core::ids::QuestionId::new), spoken: self.spoken }
     }
 }
 

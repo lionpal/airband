@@ -11,7 +11,7 @@ struct SetupView: View {
     @State private var scanning = false
 
     /// The job whose page was asked for at launch, in development only.
-    private var devJob: ChoiceJob? { model.jobs.first { $0.title == devPage } }
+    private var devJob: ChoiceJob? { model.jobs.first { $0.job.title == devPage }?.job }
 
     private func choicePage(_ job: ChoiceJob) -> some View {
         ChoicePage(title: job.title, headline: job.headline) { ChoicePicker(job: job, mode: .settings) }.environmentObject(model)
@@ -22,11 +22,11 @@ struct SetupView: View {
             Form {
                 Section {
                     // one row for each job the core lists, opening the same picker the first run showed
-                    ForEach(model.jobs, id: \.self) { job in
+                    ForEach(model.jobs, id: \.job) { job in
                         NavigationLink {
-                            choicePage(job)
+                            choicePage(job.job)
                         } label: {
-                            row(job.title, model.chosenLabel(job))
+                            row(job.job.title, job.chosen)
                         }
                     }
                     NavigationLink("Summary instructions") { SummaryBriefPage().environmentObject(model) }
@@ -52,7 +52,7 @@ struct SetupView: View {
                 if !model.computers.isEmpty && !model.view.demo {
                     Section {
                         // kept on the phone and sent to every computer; new agent sessions there are told to write short
-                        Toggle("Agents write for your phone", isOn: Binding(get: { model.desk.forPhone() }, set: { model.desk.setForPhone(on: $0) }))
+                        Toggle("Agents write for your phone", isOn: Binding(get: { model.settings?.forPhone == true }, set: { model.desk.setForPhone(on: $0); model.refresh() }))
                     }
                 }
                 if !model.computers.isEmpty {
@@ -101,7 +101,7 @@ struct SetupView: View {
                     if let problem = model.problem { Text(problem).foregroundStyle(.red) }
                 }
                 Section {
-                    ContactRow(from: .settings, plain: true)
+                    ContactRow(note: model.settings?.contact, plain: true)
                 }
                 Section {
                     Link("Privacy policy", destination: URL(string: "https://airband.dev/privacy")!)
@@ -117,6 +117,9 @@ struct SetupView: View {
             }
             .navigationDestination(isPresented: $showAccounts) { AccountsView().environmentObject(model) }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            // while Settings is open the core says what its choices show
+            .onAppear { model.settingsShown(true) }
+            .onDisappear { model.settingsShown(false) }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }

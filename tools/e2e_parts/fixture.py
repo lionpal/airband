@@ -91,7 +91,7 @@ class E:
 
     def event(self, agent, event):
         """An agent's harness reports one event (`airband.agent/1`)."""
-        return self.own("POST", wire.path("Events"), {"schema": wire.AGENT_SCHEMA, "agent": agent, "event": event})
+        return self.own("POST", wire.agent_path("Events"), {"schema": wire.AGENT_SCHEMA, "agent": agent, "event": event})
 
     def said(self, text, radio="e2e", **more):
         """He says something; what came of it (the reply), once it is answered. The tower takes it at once; asking

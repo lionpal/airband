@@ -39,6 +39,8 @@ pub(crate) struct Asked<'a> {
     pub(crate) id: Option<&'a str>,
     pub(crate) query: Value,
     pub(crate) body: Value,
+    /// The version of the radio protocol it is asked in ([`Link::speaks`]).
+    pub(crate) speaks: u32,
 }
 
 /// What carries one request of the radio protocol to a tower and its answer back, in place of the network: the
@@ -120,12 +122,20 @@ struct Sealing {
     presence: airband_core::radio::Presence,
     /// Something he said, which keeps its place behind what the relay holds.
     ordered: bool,
+    /// The version of the radio protocol it is asked in.
+    speaks: u32,
 }
 
 impl Sealing {
     fn call(&self) -> Call {
-        Call { t: now_ms(), id: random_hex(12), method: self.method, path: self.path.clone(), body: self.body.clone(), schema: airband_core::radio::SCHEMA.into(), presence: self.presence }
+        Call { t: now_ms(), id: random_hex(12), method: self.method, path: self.path.clone(), body: self.body.clone(), schema: airband_core::radio::SPEAKS.at(self.speaks), presence: self.presence }
     }
+}
+
+/// The version of the radio protocol spoken with one tower, and since when.
+struct Agreed {
+    version: u32,
+    since: std::time::Instant,
 }
 
 /// Asking the tower straight, at its own addresses: what that takes, apart from the link, so it can be done on
@@ -245,6 +255,8 @@ pub(crate) struct Link {
     told: std::sync::Condvar,
     /// The relay has passed on a request of this phone's for this computer, in this launch or one before.
     relay_knew: Arc<AtomicBool>,
+    /// The version of the radio protocol spoken with this tower ([`Link::speaks`]).
+    agreed: Mutex<Agreed>,
 }
 
 /// What a failed send came to: nothing answered, or it took too long.
@@ -278,7 +290,7 @@ impl Link {
     }
 
     fn over(route: Route, at: Vec<String>, trail: Arc<Trail>) -> Self {
-        Link { route, agent: crate::net::Client::new(POLL_TIMEOUT), near: crate::net::Client::quick(POLL_TIMEOUT, Duration::from_millis(700)), direct: Arc::new(Mutex::new(Direct { addrs: at, ..Direct::default() })), trail, presence: Mutex::default(), kept_at_relay: Default::default(), lost: Mutex::default(), awaited: Mutex::default(), told: std::sync::Condvar::new(), relay_knew: Arc::default() }
+        Link { route, agent: crate::net::Client::new(POLL_TIMEOUT), near: crate::net::Client::quick(POLL_TIMEOUT, Duration::from_millis(700)), direct: Arc::new(Mutex::new(Direct { addrs: at, ..Direct::default() })), trail, presence: Mutex::default(), kept_at_relay: Default::default(), lost: Mutex::default(), awaited: Mutex::default(), told: std::sync::Condvar::new(), relay_knew: Arc::default(), agreed: Mutex::new(Agreed { version: airband_core::radio::SPEAKS.newest, since: std::time::Instant::now() }) }
     }
 
     /// A link that reaches its tower through `transport` and nothing else: there is no pairing, and no network.
@@ -307,6 +319,22 @@ impl Link {
     /// The tower's own addresses, as it last gave them.
     pub(crate) fn direct_addrs(&self) -> Vec<String> {
         self.direct.lock().unwrap().addrs.clone()
+    }
+
+    /// The version of the radio protocol spoken with this tower: the newest both read, as far as it has said.
+    /// Every link starts at this radio's newest; a tower that refuses it ([`Refusal::OtherVersion`]) and reads an
+    /// older one this radio also reads is spoken to in that one, and asked in the newest again a while later.
+    pub(crate) fn speaks(&self) -> u32 {
+        let mut agreed = self.agreed.lock().unwrap();
+        let newest = airband_core::radio::SPEAKS.newest;
+        if agreed.version != newest && agreed.since.elapsed() >= crate::retry::SPEAK_NEWEST_AGAIN {
+            *agreed = Agreed { version: newest, since: std::time::Instant::now() };
+        }
+        agreed.version
+    }
+    /// From now on, speak `version` to this tower.
+    fn agree(&self, version: u32) {
+        *self.agreed.lock().unwrap() = Agreed { version, since: std::time::Instant::now() };
     }
 
     /// The tower has given addresses that have not been tried yet (or not lately), and none is being tried now:
@@ -348,7 +376,7 @@ impl Link {
     /// A request as it is sealed for the tower: made now, under an id of its own, saying where this radio
     /// stands.
     fn sealed_call(&self, method: Method, path: &str, body: Value) -> Call {
-        Call { t: now_ms(), id: random_hex(12), method, path: path.into(), body, schema: airband_core::radio::SCHEMA.into(), presence: self.presence() }
+        Call { t: now_ms(), id: random_hex(12), method, path: path.into(), body, schema: airband_core::radio::SPEAKS.at(self.speaks()), presence: self.presence() }
     }
 
     /// Something worth a line in the trail that is not a step. Never anything he or an agent said.
@@ -358,7 +386,7 @@ impl Link {
 
     /// The trail, oldest first, a line for each step.
     pub(crate) fn trail(&self) -> Vec<String> {
-        self.trail.lines.lock().unwrap().iter().map(Line::told).collect()
+        self.trail.lines.lock().unwrap().lines.iter().map(Line::told).collect()
     }
     /// How the last try each way went: for showing him whether this computer can be reached, and how.
     pub(crate) fn last_by(&self, way: Way) -> Option<Step> {
@@ -497,32 +525,59 @@ impl Link {
     /// something he said, which must reach the tower after anything of his the relay is still holding for it.
     /// The relay turns it back (`Behind`) while there is, and it is left with the relay too. `steps` is given
     /// each way it was tried and how that went.
+    ///
+    /// It is asked in the version spoken with this tower ([`Link::speaks`]). A tower that refuses that version and
+    /// reads another this radio reads is spoken to in that one from now on, and asked again in it, once; one with
+    /// no version in common is [`LinkError::NoCommonVersion`], which says which side is to be updated.
     fn request_as<E: Endpoint>(&self, id: Option<&str>, query: &E::Query, body: &E::Body, ordered: bool, steps: &mut Vec<Step>) -> Result<E::Answer, LinkError> {
+        let used = self.speaks();
+        let other = |e: &LinkError| match e {
+            LinkError::Refused(Refusal::OtherVersion { speaks, reads, older }) => Some(wire::OtherVersion::agree(used, speaks, *reads, *older)),
+            _ => None,
+        };
+        let got = self.request_in::<E>(used, id, query, body, ordered, steps);
+        let again = match got.as_ref().err().and_then(other) {
+            None => return got,
+            Some(wire::OtherVersion::Update(older)) => return Err(LinkError::NoCommonVersion(older)),
+            Some(wire::OtherVersion::Speak(version)) => version,
+        };
+        self.agree(again);
+        self.remark(format!("this computer speaks version {again} of the radio protocol, and is asked in it"));
+        match self.request_in::<E>(again, id, query, body, ordered, steps) {
+            // it refused the version it said it reads: no third try
+            Err(LinkError::Refused(Refusal::OtherVersion { older, .. })) => Err(LinkError::NoCommonVersion(older)),
+            got => got,
+        }
+    }
+
+    /// The same, in one version of the radio protocol.
+    fn request_in<E: Endpoint>(&self, speaks: u32, id: Option<&str>, query: &E::Query, body: &E::Body, ordered: bool, steps: &mut Vec<Step>) -> Result<E::Answer, LinkError> {
         // a tower paired directly is asked the way every typed route of airband's is asked
         if let Route::Direct { url, auth, radio } = &self.route {
-            return self.direct::<E>(url, auth, radio, id, query, body, ordered, steps);
+            return self.direct::<E>(speaks, url, auth, radio, id, query, body, ordered, steps);
         }
         if let Route::Through(transport) = &self.route {
             let began = std::time::Instant::now();
             let json = |v: serde_json::Result<Value>| v.expect("a request type writes as JSON");
-            let got = transport.exchange(Asked { method: E::METHOD, endpoint: E::PATH, id, query: json(serde_json::to_value(query)), body: json(serde_json::to_value(body)) });
+            let got = transport.exchange(Asked { method: E::METHOD, endpoint: E::PATH, id, query: json(serde_json::to_value(query)), body: json(serde_json::to_value(body)), speaks });
             self.note(steps, ordered, began, &format!("{} {}", E::METHOD, E::PATH), Way::Paired, got.as_ref().map(|(status, _)| *status).map_err(Clone::clone));
             return self.answer(got?, steps);
         }
         let path = wire::address::<E>(id, query);
         let body = (E::METHOD == Method::Post).then(|| serde_json::to_value(body).expect("a request type writes as JSON"));
         // the trail names the endpoint, never the ids in its path: a message's or a picture's id is his
-        let got = self.sealed(E::METHOD, &path, &format!("{} {}", E::METHOD, E::PATH), body, ordered, steps)?;
+        let got = self.sealed(speaks, E::METHOD, &path, &format!("{} {}", E::METHOD, E::PATH), body, ordered, steps)?;
         self.answer(got, steps)
     }
 
     /// The same, to a tower paired directly, with no sealing: through [`airband_io::http::call`].
-    #[expect(clippy::too_many_arguments, reason = "one endpoint's request and the pairing's three parts, passed on")]
-    fn direct<E: Endpoint>(&self, url: &str, auth: &str, radio: &str, id: Option<&str>, query: &E::Query, body: &E::Body, ordered: bool, steps: &mut Vec<Step>) -> Result<E::Answer, LinkError> {
+    #[expect(clippy::too_many_arguments, reason = "one endpoint's request, its version and the pairing's three parts, passed on")]
+    fn direct<E: Endpoint>(&self, speaks: u32, url: &str, auth: &str, radio: &str, id: Option<&str>, query: &E::Query, body: &E::Body, ordered: bool, steps: &mut Vec<Step>) -> Result<E::Answer, LinkError> {
         use crate::net::Said;
         let began = std::time::Instant::now();
         let presence = serde_json::to_string(&self.presence()).unwrap();
-        let headers = [("authorization", auth), (airband_core::radio::RADIO_HEADER, radio), (airband_core::radio::PRESENCE_HEADER, &presence), (airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA)];
+        let schema = airband_core::radio::SPEAKS.at(speaks);
+        let headers = [("authorization", auth), (airband_core::radio::RADIO_HEADER, radio), (airband_core::radio::PRESENCE_HEADER, &presence), (airband_core::radio::SCHEMA_HEADER, &schema)];
         let (noted, got) = match crate::net::call::<E>(&self.agent, url, &headers, id, query, Some(body)) {
             Err(e) => (Err(unsent(&e, Way::Paired)), Err(unsent(&e, Way::Paired))),
             Ok(Said::Took(answer)) => (Ok(200), Ok(answer)),
@@ -538,8 +593,9 @@ impl Link {
     /// A request sealed for the tower: straight to it on this network, or through the relay. `path` is the
     /// whole path, as the tower serves it.
     /// `what` is what the trail calls it: the method and the endpoint's path, with nothing filled in.
-    fn sealed(&self, method: Method, path: &str, what: &str, body: Option<Value>, ordered: bool, steps: &mut Vec<Step>) -> Result<(u16, Value), LinkError> {
-        let asked = Sealing { method, path: path.into(), what: what.into(), body: body.unwrap_or(Value::Null), presence: self.presence(), ordered };
+    #[expect(clippy::too_many_arguments, reason = "one request's parts, its version and how it was tried, passed on")]
+    fn sealed(&self, speaks: u32, method: Method, path: &str, what: &str, body: Option<Value>, ordered: bool, steps: &mut Vec<Step>) -> Result<(u16, Value), LinkError> {
+        let asked = Sealing { method, path: path.into(), what: what.into(), body: body.unwrap_or(Value::Null), presence: self.presence(), ordered, speaks };
         match &self.route {
             // asked through `direct` and through its transport, never sealed
             Route::Direct { .. } | Route::Through(_) => Err(LinkError::Unreachable(Way::Paired)),
@@ -603,7 +659,7 @@ impl Link {
     /// Only through a relay; a tower reached directly is simply tried again.
     fn hold(&self, u: &Utterance, steps: &mut Vec<Step>) -> Result<(), LinkError> {
         let Route::Relay { relay, keys } = &self.route else { return Err(LinkError::Unreachable(Way::Paired)) };
-        let id = &u.id;
+        let id = u.id.as_str();
         let began = std::time::Instant::now();
         let path = at::Utterance::PATH;
         let sealed = keys.seal_call(&self.sealed_call(Method::Post, path, serde_json::to_value(u).unwrap()));
@@ -669,9 +725,9 @@ impl Link {
     /// person on a call would. `Taken`, when the tower has it and has not said what came of it in that time: it
     /// is in the chat when it does. `Left`, when the relay keeps it for his computer: it is not there yet.
     pub(crate) fn say_and_wait(&self, u: &Utterance) -> Result<Sent, LinkError> {
-        self.awaited.lock().unwrap().insert(u.id.clone(), None);
+        self.awaited.lock().unwrap().insert(u.id.to_string(), None);
         let got = self.keep_trying(u);
-        self.awaited.lock().unwrap().remove(&u.id);
+        self.awaited.lock().unwrap().remove(u.id.as_str());
         got
     }
     fn keep_trying(&self, u: &Utterance) -> Result<Sent, LinkError> {
@@ -712,7 +768,7 @@ mod tests {
         use LinkError::*;
         let soon = [Unreachable(Way::Relay), Unreachable(Way::Near), TimedOut(Way::Relay), Away, Behind, TowerSilent, Relay(502), HoldRefused(503), Relay(401), HoldRefused(403)];
         let later = [Relay(429), HoldRefused(507), HoldRefused(429), Unreadable(Way::Relay), Trouble(500)];
-        let never = [Relay(413), HoldRefused(400), Refused(Refusal::told("the clocks of your phone and your computer are more than two minutes apart")), Trouble(400), Refused(Refusal::OtherVersion { speaks: "airband.radio/9".into() }), Refused(Refusal::Gone)];
+        let never = [Relay(413), HoldRefused(400), Refused(Refusal::told("the clocks of your phone and your computer are more than two minutes apart")), Trouble(400), Refused(Refusal::other_version("airband.radio/99")), Refused(Refusal::Gone), NoCommonVersion(Some(airband_core::schema::Older::Asker)), NoCommonVersion(Some(airband_core::schema::Older::Answerer))];
         for (wanted, causes) in [(Retry::Soon, &soon[..]), (Retry::Later, &later[..]), (Retry::Never, &never[..])] {
             for cause in causes {
                 assert_eq!(cause.retry(), wanted, "{cause:?}");
@@ -722,6 +778,8 @@ mod tests {
         let all: Vec<&LinkError> = soon.iter().chain(&later).chain(&never).collect();
         let told: std::collections::HashSet<String> = all.iter().map(|c| c.told()).collect();
         assert!(told.len() >= all.len() - 3, "{told:?}");
+        // which side to update is told from its type
+        assert_eq!((never[6].told(), never[7].told()), (UPDATE_APP.to_string(), UPDATE_COMPUTER.to_string()));
         assert!(all.iter().all(|c| !c.told().is_empty() && !c.told().ends_with('.')));
         // the tower's own explanation reaches him
         assert!(never[2].told().contains("more than two minutes apart"));
@@ -862,6 +920,95 @@ mod tests {
             }
         });
         (addr, handed)
+    }
+
+    /// A tower on this machine, at its own address, that reads only the versions of the radio protocol in `reads`
+    /// and answers any other as a tower of its version does: one older than 9 says only the version it speaks.
+    /// With every version it was asked in, in order.
+    fn versioned_tower(keys: Keys, reads: airband_core::schema::Range) -> (String, Arc<Mutex<Vec<String>>>) {
+        let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", at.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let noted = asked.clone();
+        std::thread::spawn(move || {
+            for conn in at.incoming().flatten() {
+                let (keys, noted) = (keys.clone(), noted.clone());
+                std::thread::spawn(move || {
+                    use std::io::{Read, Write};
+                    let mut conn = conn;
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    let body = loop {
+                        let Ok(n @ 1..) = conn.read(&mut buf) else { return };
+                        got.extend_from_slice(&buf[..n]);
+                        let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                        let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                        let length: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                        if got.len() >= end + 4 + length {
+                            break got[end + 4..end + 4 + length].to_vec();
+                        }
+                    };
+                    let Some(call) = keys.open_call(&body) else { return };
+                    noted.lock().unwrap().push(call.schema.clone());
+                    let speaks = |v: u32| format!("airband.radio/{v}");
+                    let (status, answer) = match (reads.oldest..=reads.newest).find(|v| speaks(*v) == call.schema) {
+                        Some(v) => (200, serde_json::to_value(airband_core::radio::Feed { station: format!("speaking {v}"), ..Default::default() }).unwrap()),
+                        None if reads.newest < 9 => (426, serde_json::json!({ "refusal": "other_version", "speaks": speaks(reads.newest) })),
+                        None => (426, serde_json::json!({ "refusal": "other_version", "speaks": speaks(reads.newest), "reads": reads })),
+                    };
+                    let sealed = keys.seal_answer(&airband_core::relay::Answer { id: call.id, status, body: answer });
+                    let _ = conn.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", sealed.len()).as_bytes());
+                    let _ = conn.write_all(&sealed);
+                });
+            }
+        });
+        (addr, asked)
+    }
+
+    #[test]
+    fn a_tower_that_reads_only_an_older_version_is_spoken_to_in_it_and_asked_again() {
+        use airband_core::schema::Range;
+        let secret = "cd".repeat(32);
+        let (at, asked) = versioned_tower(Keys::derive(&secret).unwrap(), Range { oldest: 8, newest: 8 });
+        let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None)).unwrap();
+        assert_eq!(link.speaks(), airband_core::radio::SPEAKS.newest);
+        // the first request is refused in the newest and answered in 8, which this phone reads
+        assert_eq!(opening_feed(&link).0, Ok("speaking 8".into()));
+        assert_eq!(link.speaks(), 8);
+        // and from then on it is asked in 8 at once
+        assert_eq!(opening_feed(&link).0, Ok("speaking 8".into()));
+        assert_eq!(*asked.lock().unwrap(), ["airband.radio/9", "airband.radio/8", "airband.radio/8"]);
+        // a while later the newest is tried again, so a tower updated meanwhile is spoken to in it
+        link.agreed.lock().unwrap().since -= crate::retry::SPEAK_NEWEST_AGAIN;
+        assert_eq!(link.speaks(), airband_core::radio::SPEAKS.newest);
+    }
+
+    #[test]
+    fn a_tower_updated_since_is_spoken_to_in_the_newest_again() {
+        use airband_core::schema::Range;
+        let secret = "cd".repeat(32);
+        let (at, asked) = versioned_tower(Keys::derive(&secret).unwrap(), Range { oldest: 8, newest: 9 });
+        let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None)).unwrap();
+        // agreed down to 8 a while ago, with a tower that has been updated since
+        *link.agreed.lock().unwrap() = Agreed { version: 8, since: std::time::Instant::now() - crate::retry::SPEAK_NEWEST_AGAIN };
+        assert_eq!(opening_feed(&link).0, Ok("speaking 9".into()));
+        assert_eq!(*asked.lock().unwrap(), ["airband.radio/9"]);
+    }
+
+    #[test]
+    fn with_no_version_in_common_he_is_told_which_side_to_update() {
+        use airband_core::schema::{Older, Range};
+        for (reads, older) in [(Range { oldest: 7, newest: 7 }, Older::Answerer), (Range { oldest: 10, newest: 11 }, Older::Asker)] {
+            let secret = "cd".repeat(32);
+            let (at, asked) = versioned_tower(Keys::derive(&secret).unwrap(), reads);
+            let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None)).unwrap();
+            let (got, _) = opening_feed(&link);
+            assert_eq!(got, Err(LinkError::NoCommonVersion(Some(older))), "{reads:?}");
+            assert_eq!(got.unwrap_err().retry(), Retry::Never);
+            // asked once: nothing it reads was this phone's to try
+            assert_eq!(asked.lock().unwrap().len(), 1, "{reads:?}");
+            assert_eq!(link.speaks(), airband_core::radio::SPEAKS.newest);
+        }
     }
 
     /// The feed, asked as the phone asks for it on opening; who answered, and how long it took.

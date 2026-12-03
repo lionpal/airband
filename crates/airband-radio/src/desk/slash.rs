@@ -156,12 +156,13 @@ impl Desk {
             self.shared.host.changed();
         }
     }
-    /// What the commands of the agent his words would go to are called, for the way into the list beside the
-    /// box: that agent's tool's word for them, or a word for any tool's when they would not go to one agent.
-    pub fn commands_title(&self, agent: Option<String>) -> String {
-        let state = self.shared.state.lock().unwrap();
-        agent.and_then(|id| state.everyone().into_iter().find(|a| a.id == id).and_then(|a| terms(&a.harness))).map_or_else(|| NEUTRAL.to_string(), |t| t.term)
-    }
+}
+
+/// What the commands of an agent of this tool are called, for the way into the list beside the box
+/// ([`super::DeskComposer::commands_title`]): that tool's word for them, or a word for any tool's when his words
+/// would not go to one agent.
+pub(super) fn title_for(tool: Option<&str>) -> String {
+    tool.and_then(terms).map_or_else(|| NEUTRAL.to_string(), |t| t.term)
 }
 
 /// The box holds `text`, for `agent`: their list is asked for when one is due.
@@ -265,7 +266,7 @@ pub(super) fn view(state: &State) -> Option<CommandsView> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use airband_core::commands::{Kind, Source};
+    use airband_core::commands::{CommandKind, Source};
 
     /// Hand the list an agent's computer gave, as if it had arrived.
     pub(in crate::desk) fn arrived(state: &mut State, agent: &str, items: Vec<Command>) {
@@ -276,7 +277,7 @@ pub(super) mod tests {
     }
 
     pub(in crate::desk) fn command(name: &str, runs: bool) -> Command {
-        Command { name: name.into(), about: format!("about {name}"), hint: None, kind: Some(Kind::Skill), source: Some(Source::Project), runs: if runs { Runs::Here } else { Runs::AtComputer } }
+        Command { name: name.into(), about: format!("about {name}"), hint: None, kind: Some(CommandKind::Skill), source: Some(Source::Project), runs: if runs { Runs::Here } else { Runs::AtComputer } }
     }
 
     #[test]

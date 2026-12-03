@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// One kind of thing, as its row in the catalogue has it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct LinkKind {
     pub id: String,
     /// What it is called where he sees one: "Pull request".

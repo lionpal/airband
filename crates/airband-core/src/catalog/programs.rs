@@ -5,6 +5,7 @@ use super::*;
 /// A terminal a message can be typed into, as its row has it. In `type` and `enter`, `{pane}` is the pane and
 /// `{line}` the words; each is one argument, never read by a shell.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Terminal {
     pub id: String,
     pub program: String,
@@ -23,6 +24,7 @@ impl Terminal {
 
 /// A program that pulls a frame a second out of a video, so an agent has pictures it can look at.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Frames {
     pub id: String,
     /// What it is called, for telling an agent which program to use.
@@ -44,6 +46,7 @@ impl Frames {
 /// install it, and how to ask it for the folder its copy stays reachable at across its updates. Each is one
 /// argument, never read by a shell.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Installer {
     pub id: String,
     /// What it is called, to tell him which copy is used.
@@ -71,6 +74,7 @@ pub fn installers() -> Vec<Installer> {
 
 /// Who makes airband, to write to from the app: what to call him and the number a text message goes to.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Contact {
     pub id: String,
     pub name: String,
