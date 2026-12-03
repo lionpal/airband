@@ -20,12 +20,13 @@ def permission(e):
             return t, out, e.card("deploy", after=seen)
         t, out, card = asking("run `npm run deploy`")
         s.must("the request reaches him as a card", card)
-        # typed: waits for the card to carry the request's own words and how it ended apart from its text
-        s.check("the request is put to him word for word, as a yes or no", card["text"] == "Wants to run `npm run deploy`. Allow?" and card["options"] == ["Allow", "Deny"] and card.get("permission"), card)
+        leave = e.tower.leave(card["id"]) or {}
+        s.check("the request is put to him word for word, as a yes or no", leave.get("what") == "run `npm run deploy`" and leave.get("agent") == "deploy" and "ended" not in leave
+                and card["options"] == ["Allow", "Deny"] and card.get("permission"), (card, leave))
         s.check("handing the decision back is refused", effect(e.said("Do whatever you think is best.", re=card["id"])) == "needs_yes_or_no")
         told = e.said("Allow", re=card["id"], act={"kind": "verdict", "allow": True})
         t.join(30)
-        s.check("Allow goes back to the harness as yes", told.get("effect") == {"effect": "leave", "allow": True} and out == [(0, "")], (told, out))
+        s.check("Allow goes back to the harness as yes", told.get("effect") == {"effect": "leave", "allow": True} and out == [(0, "")] and (e.tower.leave(card["id"]) or {}).get("ended") == "allowed", (told, out))
         before = len(e.feed()["messages"])
         told = e.said("Allow", re=card["id"], act={"kind": "verdict", "allow": True})
         s.check("a second tap on a request that is over allows nothing and reaches nobody", told.get("request_over") is True and not told.get("effect") and len(e.feed()["messages"]) == before, told)
@@ -33,7 +34,7 @@ def permission(e):
         s.must("the second request reaches him as a card", card)
         told = e.said("run it on staging first", re=card["id"])
         t.join(30)
-        s.check("his own words refuse it and are passed on as the reason", told.get("effect") == {"effect": "leave", "allow": False} and out == [(1, "run it on staging first")], (told, out))
+        s.check("his own words refuse it and are passed on as the reason", told.get("effect") == {"effect": "leave", "allow": False} and out == [(1, "run it on staging first")] and (e.tower.leave(card["id"]) or {}).get("ended") == "refused", (told, out))
         # a harness's own tool for asking him something comes through the same door, and is put to him as the question it is
         seen = e.cards()
         _, asked = e.own("POST", wire.path("Permission"), {"schema": wire.AGENT_SCHEMA, "agent": {"id": "deploy", "harness": "claude-code", "cwd": e.folder("orders"), "title": "orders deploy"},
@@ -57,7 +58,7 @@ def permission(e):
         t.join(60)
         s.check("no answer is not a yes: the harness is told to ask some other way (exit 2)", out == [(2, "")], out)
         left = e.message(card["id"])
-        s.check("and the card stops offering an answer", left and not left.get("options") and not left.get("permission"), left)
+        s.check("and the card stops offering an answer, and says its time ran out", left and not left.get("options") and not left.get("permission") and (e.tower.leave(card["id"]) or {}).get("ended") == "ran-out", (left, e.tower.leave(card["id"])))
 
 
 def names(e):

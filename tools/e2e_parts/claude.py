@@ -52,7 +52,7 @@ class Session:
         # the variables a Claude Code that runs this test sets for its own children, which would make this session
         # think it is one of them
         clean = [a for k in os.environ if k.startswith("CLAUDE") or k == "CLAUDECODE" for a in ("-u", k)]
-        command = shlex.join(["env", *clean, f"CLAUDE_CONFIG_DIR={self.config}", "claude", "--model", "haiku", "--permission-mode", self.mode, prompt])
+        command = shlex.join(["env", *clean, f"CLAUDE_CONFIG_DIR={self.config}", "claude", "--no-chrome", "--model", "haiku", "--permission-mode", self.mode, prompt])
         if not self.started:
             self.tmux("new-session", "-d", "-s", "e2e", "-x", "200", "-y", "50", "-c", self.proj, check=True)
             self.e.s.on_end(lambda: self.tmux("kill-server"))
@@ -98,8 +98,7 @@ def headless(e):
         card = e.card(after=seen, seconds=120)
         s.check(HEADLESS[0], card is not None, done)
         if card:
-            # typed: waits for the card to carry the request's own words apart from its text
-            s.check(HEADLESS[1], "touch made-by-claude.txt" in card["text"], card["text"])
+            s.check(HEADLESS[1], (e.tower.leave(card["id"]) or {}).get("what") == "run `touch made-by-claude.txt`", e.tower.leave(card["id"]))
             e.said("Allow", re=card["id"], act={"kind": "verdict", "allow": True})
         t.join(180)
         s.check(HEADLESS[2], os.path.exists(os.path.join(proj, "made-by-claude.txt")), done)
@@ -121,8 +120,7 @@ def interactive(e):
             session.start(ask(name))
             return e.card(after=seen, seconds=120)
         card = turn("made-allow.txt")
-        # typed: waits for the card to carry the request's own words apart from its text
-        s.check(INTERACTIVE[0], card is not None and "touch made-allow.txt" in card["text"] and card["options"] == ["Allow", "Deny"], card or session.status())
+        s.check(INTERACTIVE[0], card is not None and (e.tower.leave(card["id"]) or {}).get("what") == "run `touch made-allow.txt`" and card["options"] == ["Allow", "Deny"], (card, card and e.tower.leave(card["id"])) if card else session.status())
         if card:
             # the tool shows its own prompt meanwhile and says so with a notification: that must not be a card too
             before = {m["id"] for m in e.feed()["messages"]}
@@ -154,8 +152,8 @@ def interactive(e):
             if not until(lambda: session.status() != "waiting", 5, 0.25):
                 session.keys("Enter")
             closed = until(lambda: (lambda m: m if m and not m.get("options") else None)(e.message(card["id"])), 10, 0.25)
-            # typed: waits for the card to say how its request ended apart from its text
-            s.check(INTERACTIVE[5], closed and closed["text"] == "Wants to run `touch made-there.txt`. Settled at the keyboard." and until(lambda: made("made-there.txt"), 30, 0.5), closed or session.status())
+            ended = until(lambda: (e.tower.leave(card["id"]) or {}).get("ended"), 10, 0.25)
+            s.check(INTERACTIVE[5], closed and ended == "settled-there" and until(lambda: made("made-there.txt"), 30, 0.5), (closed, e.tower.leave(card["id"])) if closed else session.status())
             late = e.said("Deny", re=card["id"], act={"kind": "verdict", "allow": False})
             s.check(INTERACTIVE[6], late.get("request_over") is True and not late.get("effect"), late)
         else:
@@ -197,7 +195,7 @@ def unattended(e):
                 pushes.append(pushed["notice"] if pushed["act"] == "show" else {**pushed, "quiet": body.get("quiet")})
                 self.reply(200, b'{"sent":true}')
         relay = s.serve(Relay)
-        tower = s.tower("unattended", env=e.stand_in_env, name=NAME, permission_wait=180, relay=f"http://127.0.0.1:{relay.server_address[1]}", pairings=[{"name": "phone", "secret": pairing.secret}])
+        tower = s.tower("unattended", env=e.stand_in_env, permission_wait=180, relay=f"http://127.0.0.1:{relay.server_address[1]}", pairings=[{"name": "phone", "secret": pairing.secret}])
         tower.env.pop("CLAUDE_CONFIG_DIR", None)
         tower.start()
         # the paired phone, in his pocket: sealed to the tower, and not showing the chat
@@ -216,15 +214,13 @@ def unattended(e):
         session.start(f"Use the Bash tool to run exactly this command and nothing else: {command}")
         card = until(lambda: next((m for m in messages() if m.get("permission") and m.get("open") and m["id"] not in seen), None), 120, 0.5)
         woke = card and until(lambda: next((n for n in pushes if n.get("id") == card["id"] and n.get("permission")), None), 10, 0.25)
-        asks = f"Wants to run `{command}`."
-        # typed: waits for the card to carry the request's own words and how it ended apart from its text
-        s.check(UNATTENDED[0], card and card["text"] == asks + " Allow?" and card["options"] == ["Allow", "Deny"] and woke and woke["text"] == card["text"], card or session.status())
+        s.check(UNATTENDED[0], card and (tower.leave(card["id"]) or {}).get("what") == f"run `{command}`" and card["options"] == ["Allow", "Deny"] and woke and woke["text"] == card["text"], (card, card and tower.leave(card["id"])) if card else session.status())
         s.must("its card is there for the rest", card)
         # what Claude Code's record says of the session while its countdown runs: it waits on him
         s.check(UNATTENDED[1], until(lambda: session.status() == "waiting", 30, 0.5), session.status())
         # left unanswered: Claude Code blocks it after its two minutes, and the card says so at once
         closed = until(lambda: next((m for m in messages() if m["id"] == card["id"] and not m.get("options")), None), 170, 1)
-        s.check(UNATTENDED[2], closed and closed["text"] == asks + " Its tool refused it.", closed or session.status())
+        s.check(UNATTENDED[2], closed and (tower.leave(card["id"]) or {}).get("ended") == "refused-by-tool", (closed, tower.leave(card["id"])) if closed else session.status())
         over = until(lambda: next((n for n in pushes if n.get("id") == card["id"] and n.get("act") == "withdraw"), None), 10, 0.25)
         s.check(UNATTENDED[3], over and over["why"] == {"why": "not_read", "reason": "permission_ended"} and over["quiet"] is True, over or pushes)
         body = {"text": "Allow", "id": os.urandom(6).hex(), "re": card["id"], "act": {"kind": "verdict", "allow": True}}

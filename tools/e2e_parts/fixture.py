@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler
 import harness, wire
 from harness import Stop, until
 
-# his name, as his settings give it: the line in front of his words to an agent says it
+# his name, as the harness's tower settings give it: the line in front of his words to an agent says it
 NAME = "Charles"
 # What a stand-in agent is handed is kept in got/<agent>, each handing ended by this byte, so one is told from the
 # next exactly.
@@ -63,7 +63,7 @@ class E:
         at = f"http://127.0.0.1:{s.serve(StandIn).server_address[1]}"
         self.stand_in_env = {"AIRBAND_STAND_IN_ACCOUNTS": at, "AIRBAND_STAND_IN_TOKENS": f"{at}/token",
                              "AIRBAND_STAND_IN_LIVE_ITEM": self.live_item, "AIRBAND_STAND_IN_VAULT_ITEM": self.vault_items, "AIRBAND_STAND_IN_KEYCHAIN": self.keychain}
-        self.tower = s.tower("tower", env=self.stand_in_env, name=NAME, permission_wait=25, summarizer=model(args),
+        self.tower = s.tower("tower", env=self.stand_in_env, permission_wait=25, summarizer=model(args),
                              launchers={"test": {"argv": ["sh", "-c", 'printf "%s\\n" "$@" > "{cwd}/launched.txt"', "sh", "{options}", "{task}"], "models": {"fable": "fable-id", "opus": "opus-id"},
                                                  "efforts": ["low", "medium", "high"], "with_model": ["--model", "{model}"], "with_effort": ["--effort", "{effort}"]}},
                              launcher="test", quick=[{"label": "Make no mistakes", "text": "Make no mistakes."}])
