@@ -160,18 +160,21 @@ fn a_computer_is_never_picked_for_him() {
     // a team of the same name on each is two rooms: a new agent goes to the computer of the room it was asked in
     let (on_mini, on_macbook) = { let s = desk.shared.state.lock().unwrap(); (s.computers[0].agents[0].room.clone(), s.computers[1].agents[0].room.clone()) };
     assert_ne!(on_mini, on_macbook);
-    desk.new_agent(on_macbook, None);
-    // a room no computer has, or a bare team name: nothing happens, and nothing is said
-    desk.new_agent("garden".into(), None);
-    desk.new_agent("shop".into(), None);
+    desk.new_agent(on_macbook, None).unwrap();
+    // a room no computer has, or a bare team name: nothing happens, and what he did is answered with why
+    assert_eq!(desk.new_agent("garden".into(), None), Err(RadioError::gone("team")));
+    assert_eq!(desk.new_agent("shop".into(), None), Err(RadioError::gone("team")));
     let unsent = |i: usize| desk.shared.state.lock().unwrap().computers[i].radio.unsent().len();
     assert_eq!((unsent(0), unsent(1)), (0, 1));
-    assert!(host.0.lock().unwrap().is_empty());
-    // a tap or an answer to a message no computer has now goes to none of them, and he is told why
-    desk.tap("gone".into(), Tapped::Allow);
-    desk.answer("gone".into(), "yes".into());
+    // a message no computer has now is told one way, whatever he does to it, and nothing goes anywhere
+    let gone = || RadioError::gone("message");
+    assert_eq!(desk.tap("gone".into(), Tapped::Allow), Err(gone()));
+    assert_eq!(desk.answer("gone".into(), "yes".into()), Err(gone()));
+    assert_eq!(desk.read_question("gone".into()), Err(gone()));
+    assert_eq!(desk.full("gone".into()), Err(gone()));
+    assert_eq!(desk.picture("gone".into(), "p".into()), Err(gone()));
     assert_eq!((unsent(0), unsent(1)), (0, 1));
-    assert_eq!(*host.0.lock().unwrap(), ["That computer is no longer paired.", "That computer is no longer paired."]);
+    assert!(host.0.lock().unwrap().is_empty());
     // the same for anything else asked of a computer he did not name
     assert!(matches!(desk.station_radio(&StationId::new("")), Err(RadioError::Told { .. })));
     // a computer this phone does not have is gone, never out of reach; one it has that is not answering is
@@ -191,15 +194,15 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
     let sent = |desk: &Desk| desk.shared.state.lock().unwrap().computers[0].radio.unsent().into_iter().map(|o| (o.text, o.re, o.act, o.to)).collect::<Vec<_>>();
     let act = Some;
     // a yes to a request, an answer he tapped, and one the message does not have (nothing goes)
-    desk.tap("q1".into(), Tapped::Allow);
-    desk.tap("q1".into(), Tapped::Option { index: 1 });
-    desk.tap("q1".into(), Tapped::Option { index: 7 });
+    desk.tap("q1".into(), Tapped::Allow).unwrap();
+    desk.tap("q1".into(), Tapped::Option { index: 1 }).unwrap();
+    desk.tap("q1".into(), Tapped::Option { index: 7 }).unwrap();
     // the question handed back to the agent: it decides
-    desk.tap("q1".into(), Tapped::YourCall);
+    desk.tap("q1".into(), Tapped::YourCall).unwrap();
     // a poke, and a new agent
     desk.poke(None);
     let shop = room(&desk.shared.state.lock().unwrap(), "shop");
-    desk.new_agent(shop.clone(), None);
+    desk.new_agent(shop.clone(), None).unwrap();
     // words to the agent he is looking at go to it by its id, with no tag written into them
     desk.send("ship it".into(), None, Some(shop), Some("shop two".into()));
     assert_eq!(
@@ -802,7 +805,7 @@ fn a_button_a_poke_or_words_sent_on_leave_his_files_and_his_question_for_his_own
     let desk = desk_of(state);
     radio.arm("f1".into());
     radio.session.asked(&Reply { question: Some(airband_core::ids::QuestionId::new("q9")), ..Reply::default() });
-    desk.tap("q1".into(), Tapped::Allow);
+    desk.tap("q1".into(), Tapped::Allow).unwrap();
     desk.resend("d1".into(), agent.clone()).unwrap();
     desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Stalled;
     desk.poke(None);
@@ -1088,7 +1091,7 @@ fn an_answer_takes_the_files_that_arrived_and_they_leave_the_tray() {
     let mini = state.computers[0].id();
     let desk = desk_of(state);
     desk.shared.state.lock().unwrap().uploads.extend([upload_on(&mini, "f1", UploadState::Ready), upload_on(&mini, "f2", UploadState::Sending)]);
-    desk.answer("q1".into(), "yes".into());
+    desk.answer("q1".into(), "yes".into()).unwrap();
     // the one that arrived went with the answer; the one on its way stays
     let left: Vec<String> = desk.shared.state.lock().unwrap().uploads.iter().map(|u| u.shown.id.clone()).collect();
     assert_eq!(left, ["f2"]);

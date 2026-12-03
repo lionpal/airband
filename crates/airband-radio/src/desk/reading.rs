@@ -31,13 +31,14 @@ impl Desk {
     }
     /// Exactly what the agent wrote. Blocks: call it off the main thread.
     pub fn full(&self, message_id: String) -> Result<String, RadioError> {
-        self.radio_of(&message_id).ok_or_else(|| RadioError::gone("message"))?.more(message_id, true)
+        self.owner(&message_id)?.more(message_id, true)
     }
     /// Read a message to him, a question before he answers it or the latest an agent said, as a call reads it:
     /// who said it, then its line in the chat's words, in the voice he chose on this device. Blocks until it has
-    /// been heard or [`Desk::stop_reading`] is called. False when it was not read.
-    pub fn read_question(&self, message_id: String) -> bool {
-        self.radio_of(&message_id).is_some_and(|radio| radio.read_question(&message_id))
+    /// been heard or [`Desk::stop_reading`] is called. Whether it was heard to its end; Err when no computer
+    /// has the message now.
+    pub fn read_question(&self, message_id: String) -> Result<bool, RadioError> {
+        Ok(self.owner(&message_id)?.read_question(&message_id))
     }
     /// Leave off reading aloud. The host stops what is already playing.
     pub fn stop_reading(&self) {
@@ -46,7 +47,7 @@ impl Desk {
     }
     /// One of a message's pictures, as a file on the device. Blocks: call it off the main thread.
     pub fn picture(&self, message_id: String, picture_id: String) -> Result<String, RadioError> {
-        self.radio_of(&message_id).ok_or_else(|| RadioError::gone("message"))?.picture(picture_id)
+        self.owner(&message_id)?.picture(picture_id)
     }
     /// For each computer: how it was last reached, or not, through the relay and at its own address on the
     /// network the phone is on. From what this phone has seen itself; nothing is asked of anyone to make it.

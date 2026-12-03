@@ -174,7 +174,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         case .read(let agent, let message):
             converse(agent: agent) { self.model.readAloud(message) }
         case .tap(let message, let tapped):
-            model.desk.tap(messageId: message, tapped: tapped)
+            model.tell("It was not sent.") { try self.model.desk.tap(messageId: message, tapped: tapped) }
         }
     }
 

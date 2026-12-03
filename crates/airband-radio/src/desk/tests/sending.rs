@@ -144,7 +144,7 @@ fn a_file_that_did_not_get_there_keeps_why() {
     desk.set_links(vec![link(1)]);
     let file = std::env::temp_dir().join(format!("airband-upload-{}.png", airband_core::encode::random_hex(6)));
     std::fs::write(&file, b"not much").unwrap();
-    desk.attach(file.display().to_string(), "a.png".into(), None, None, None);
+    desk.attach(file.display().to_string(), "a.png".into(), None, None, None).unwrap();
     let mut shown = None;
     for _ in 0..300 {
         shown = desk.shared.state.lock().unwrap().uploads.first().map(|u| u.shown.clone()).filter(|u| u.state == UploadState::Failed);
@@ -211,4 +211,12 @@ fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
     assert_eq!(words.text, "look at this");
     assert!(desk.view().after_files.is_none());
     desk.stop();
+}
+
+#[test]
+fn a_file_with_no_computer_to_go_to_is_answered_with_why_and_never_shown_as_on_its_way() {
+    // a file attached with no computer paired was given an id and went nowhere, with nothing said
+    let desk = desk_with(Vec::new());
+    assert_eq!(desk.attach("/nowhere/a.png".into(), "a.png".into(), None, None, None), Err(RadioError::no_computer()));
+    assert!(desk.view().uploads.is_empty());
 }

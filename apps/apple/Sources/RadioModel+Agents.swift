@@ -26,12 +26,12 @@ extension RadioModel {
     /// One tap on an answer button: it goes as what the button stood for.
     func tap(_ m: ChatMessage, _ tapped: Tapped) {
         if replyingTo?.id == m.id { replyingTo = nil }
-        desk.tap(messageId: m.id, tapped: tapped)
+        tell("It was not sent.") { try self.desk.tap(messageId: m.id, tapped: tapped) }
     }
     /// Words sent as the answer to that message.
     func answer(_ m: ChatMessage, _ words: String) {
         if replyingTo?.id == m.id { replyingTo = nil }
-        desk.answer(messageId: m.id, text: words)
+        tell("It was not sent.") { try self.desk.answer(messageId: m.id, text: words) }
     }
 
     /// Send what he typed: to the message he picked if he picked one, else to whoever the desk and the tower
@@ -62,7 +62,8 @@ extension RadioModel {
     /// Start a new agent in a team. It appears in the list at once, with nothing to do until he speaks to it.
     /// `tool` is one of the coding tools he uses; nothing is the one he uses when there is only one.
     func newAgent(in room: String, tool: CodingTool? = nil) {
-        desk.newAgent(room: room, tool: tool ?? onlyTool)
+        let tool = tool ?? onlyTool
+        tell("The agent did not start.") { try self.desk.newAgent(room: room, tool: tool) }
     }
 
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.
@@ -135,7 +136,11 @@ extension RadioModel {
             return
         }
         tray[i].thumb = made.2
-        tray[i].attachment = desk.attach(filePath: made.0.path, name: made.1, re: replyingTo?.id, room: room, agent: only)
+        do {
+            tray[i].attachment = try desk.attach(filePath: made.0.path, name: made.1, re: replyingTo?.id, room: room, agent: only)
+        } catch {
+            tray[i].why = Self.words(for: error, else: "It was not sent.")
+        }
     }
 
     /// Stop sending something that is on its way, without taking it out of the tray.
@@ -182,8 +187,11 @@ extension RadioModel {
         stopReading()
         reading = message
         DispatchQueue.global(qos: .userInitiated).async {
-            _ = self.desk.readQuestion(messageId: message)
-            DispatchQueue.main.async { if self.reading == message { self.reading = nil } }
+            let gone = Result { try self.desk.readQuestion(messageId: message) }
+            DispatchQueue.main.async {
+                if self.reading == message { self.reading = nil }
+                if case .failure(let error) = gone { self.problem = Self.words(for: error, else: "It was not read.") }
+            }
         }
     }
 

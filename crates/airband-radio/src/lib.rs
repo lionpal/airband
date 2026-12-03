@@ -539,6 +539,11 @@ impl RadioError {
     pub(crate) fn gone(what: &str) -> RadioError {
         crate::choices::told(format!("That {what} is no longer on any of your computers."))
     }
+    /// Nothing says which computer it goes to: none is paired, or several are and none is chosen as the main
+    /// one.
+    pub(crate) fn no_computer() -> RadioError {
+        crate::choices::told("None of your computers can take it yet.")
+    }
     /// Something on this phone itself failed (a file it could not read or keep): said as that, never as his
     /// computer refusing.
     pub(crate) fn here(what: &str) -> RadioError {

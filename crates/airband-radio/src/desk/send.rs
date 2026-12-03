@@ -42,9 +42,10 @@ impl Desk {
         self.shared.host.changed();
     }
     /// He tapped a button under a question: the answer goes as what the button stood for, never as words to
-    /// be read. Nothing is sent for an option the message does not have.
-    pub fn tap(&self, message_id: String, tapped: Tapped) {
-        let Some(radio) = self.owner_or_say(&message_id) else { return };
+    /// be read. Nothing is sent for an option the message does not have. Err when no computer has the message
+    /// now.
+    pub fn tap(&self, message_id: String, tapped: Tapped) -> Result<(), RadioError> {
+        let radio = self.owner(&message_id)?;
         let sent = {
             let mut state = self.shared.state.lock().unwrap();
             let text = match &tapped {
@@ -60,10 +61,11 @@ impl Desk {
             radio.queue_as(Outgoing { re: Some(message_id), ..Outgoing::of(text) }.with_act(Some(&tapped.act())), Carry::Nothing);
         }
         self.shared.host.changed();
+        Ok(())
     }
-    /// Words of his own sent as the answer to that message.
-    pub fn answer(&self, message_id: String, text: String) {
-        let Some(radio) = self.owner_or_say(&message_id) else { return };
+    /// Words of his own sent as the answer to that message. Err when no computer has the message now.
+    pub fn answer(&self, message_id: String, text: String) -> Result<(), RadioError> {
+        let radio = self.owner(&message_id)?;
         {
             let mut state = self.shared.state.lock().unwrap();
             state.answered.insert(message_id.clone());
@@ -74,6 +76,7 @@ impl Desk {
         }
         radio.queue(text, Some(message_id), None, None);
         self.shared.host.changed();
+        Ok(())
     }
     /// An answer given from a notification: send it now, as the answer to that message, and wait until the
     /// computer has it. `tapped` is the button, when it was one: `text` is then the button's words for an
@@ -421,12 +424,9 @@ pub(super) fn pick_station(state: &State, text: &str, re: Option<&str>, room: Op
 }
 
 impl Desk {
-    /// The radio of the computer that has a message; when none has it now, nothing, and he is told why.
-    fn owner_or_say(&self, message_id: &str) -> Option<Arc<Radio>> {
-        let radio = self.radio_of(message_id);
-        if radio.is_none() {
-            self.shared.host.note(UNPAIRED.into());
-        }
-        radio
+    /// The radio of the computer that has a message. Err when none has it now: the one way a message no
+    /// computer has is told, for everything he does to one.
+    pub(super) fn owner(&self, message_id: &str) -> Result<Arc<Radio>, RadioError> {
+        self.radio_of(message_id).ok_or_else(|| RadioError::gone("message"))
     }
 }

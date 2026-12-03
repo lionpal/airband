@@ -35,11 +35,11 @@ impl Desk {
         Ok(room)
     }
     /// Start a new agent in a team: `room` is the room on his screen, as [`DeskRoom::id`] gives it. It is
-    /// started with nothing to do yet and shows up at once, waiting for his first word. Nothing happens for a
-    /// room no computer has now.
+    /// started with nothing to do yet and shows up at once, waiting for his first word. Err for a room no
+    /// computer has now.
     /// `tool` is the coding tool it is, by id, with what to call that tool; nothing is the computer's usual one.
-    pub fn new_agent(&self, room: String, tool: Option<CodingTool>) {
-        let Some((radio, team, name)) = self.shared.state.lock().unwrap().room(&room) else { return };
+    pub fn new_agent(&self, room: String, tool: Option<CodingTool>) -> Result<(), RadioError> {
+        let (radio, team, name) = self.shared.state.lock().unwrap().room(&room).ok_or_else(|| RadioError::gone("team"))?;
         // sent as what it is; the words are only what the chat shows for it
         let shown = match &tool {
             Some(tool) => format!("New {} agent in {name}", tool.name),
@@ -47,6 +47,7 @@ impl Desk {
         };
         let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool: tool.map(|t| t.id), model: None, effort: None, task: String::new() };
         radio.queue_as(Outgoing::of(shown).with_act(Some(&Act::Launch(launch))), Carry::Nothing);
+        Ok(())
     }
     /// Every paired computer's accounts, in the order the computers were paired. A computer that cannot be
     /// reached, or whose airband is too old, comes back with a note and no accounts. Blocks: call it off the
