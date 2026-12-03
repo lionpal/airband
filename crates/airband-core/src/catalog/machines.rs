@@ -44,35 +44,59 @@ fn identifier(model: &str) -> bool {
 
 /// Are the rows well formed? Each row's id is plain and its own; each identifier reads as one and is listed
 /// once in the whole catalogue, so no identifier has two shapes.
-pub(super) fn check_machines(rows: &[Machines]) -> Result<(), String> {
+pub(super) fn check_machines(rows: &[Machines]) -> Result<(), NotMachines> {
     for row in rows {
         if !form::plain(&row.id) || rows.iter().filter(|r| r.id == row.id).count() != 1 {
-            return Err(format!("\"{}\" cannot be a machine row's id, or is there twice", row.id));
+            return Err(NotMachines::RowId(row.id.clone()));
         }
         if row.models.is_empty() {
-            return Err(format!("{}: lists no model", row.id));
+            return Err(NotMachines::NoModel(row.id.clone()));
         }
         for m in &row.models {
             if !identifier(m) {
-                return Err(format!("{}: \"{m}\" is not a model identifier", row.id));
+                return Err(NotMachines::NotAnIdentifier { row: row.id.clone(), model: m.clone() });
             }
             if rows.iter().flat_map(|r| r.models.iter()).filter(|o| *o == m).count() != 1 {
-                return Err(format!("{m} is listed twice"));
+                return Err(NotMachines::Twice(m.clone()));
             }
         }
     }
     Ok(())
 }
 
+/// Why the machine rows are not well formed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotMachines {
+    /// A row's id is not plain, or two rows have it.
+    RowId(String),
+    /// A row lists no model.
+    NoModel(String),
+    /// What a row lists is not a model identifier.
+    NotAnIdentifier { row: String, model: String },
+    /// An identifier is listed twice in the whole catalogue.
+    Twice(String),
+}
+
+impl std::fmt::Display for NotMachines {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotMachines::RowId(id) => write!(f, "\"{id}\" cannot be a machine row's id, or is there twice"),
+            NotMachines::NoModel(id) => write!(f, "{id}: lists no model"),
+            NotMachines::NotAnIdentifier { row, model } => write!(f, "{row}: \"{model}\" is not a model identifier"),
+            NotMachines::Twice(m) => write!(f, "{m} is listed twice"),
+        }
+    }
+}
+
 /// The rows a later copy is taken with: every row this build has, as it has it, and the identifiers the copy
 /// adds. An identifier this build knows keeps the shape it has here; the copy saying another is left out and
 /// said. New identifiers in a row this build has go into it when the shape is the same.
-pub(super) fn with_later(built: &[Machines], later: Vec<Machines>, left_out: &mut Vec<String>) -> Vec<Machines> {
+pub(super) fn with_later(built: &[Machines], later: Vec<Machines>, left_out: &mut Vec<LeftOut>) -> Vec<Machines> {
     let mut rows = built.to_vec();
     for mut row in later {
         row.models.retain(|m| match built.iter().find(|b| b.models.contains(m)) {
             Some(b) if b.shape != row.shape => {
-                left_out.push(format!("{}: {m} is a {:?} here", row.id, b.shape));
+                left_out.push(LeftOut { row: row.id.clone(), why: Unused::ShapeHere { model: m.clone(), shape: b.shape } });
                 false
             }
             Some(_) => false,
@@ -83,7 +107,7 @@ pub(super) fn with_later(built: &[Machines], later: Vec<Machines>, left_out: &mu
         }
         match rows.iter_mut().find(|b| b.id == row.id) {
             Some(b) if b.shape == row.shape => row.models.into_iter().for_each(|m| if !b.models.contains(&m) { b.models.push(m) }),
-            Some(_) => left_out.push(format!("{}: a row this build has with another shape", row.id)),
+            Some(_) => left_out.push(LeftOut { row: row.id.clone(), why: Unused::OtherShape }),
             None => rows.push(row),
         }
     }
@@ -114,15 +138,17 @@ mod tests {
     fn an_identifier_listed_twice_is_refused() {
         let row = |id: &str, shape, models: &[&str]| Machines { id: id.into(), shape, models: models.iter().map(|m| m.to_string()).collect() };
         assert!(check_machines(&[row("a", Shape::Laptop, &["Mac1,1"]), row("b", Shape::Mini, &["Mac2,1"])]).is_ok());
-        assert!(check_machines(&[row("a", Shape::Laptop, &["Mac1,1"]), row("b", Shape::Mini, &["Mac1,1"])]).unwrap_err().contains("twice"));
-        assert!(check_machines(&[row("a", Shape::Laptop, &["Mac1,1", "Mac1,1"])]).unwrap_err().contains("twice"));
-        assert!(check_machines(&[row("a", Shape::Laptop, &["Mac1"])]).is_err());
-        assert!(check_machines(&[row("a", Shape::Laptop, &["Mac1,1"]), row("a", Shape::Mini, &["Mac2,1"])]).is_err());
+        assert_eq!(check_machines(&[row("a", Shape::Laptop, &["Mac1,1"]), row("b", Shape::Mini, &["Mac1,1"])]), Err(NotMachines::Twice("Mac1,1".into())));
+        assert_eq!(check_machines(&[row("a", Shape::Laptop, &["Mac1,1", "Mac1,1"])]), Err(NotMachines::Twice("Mac1,1".into())));
+        assert_eq!(check_machines(&[row("a", Shape::Laptop, &["Mac1"])]), Err(NotMachines::NotAnIdentifier { row: "a".into(), model: "Mac1".into() }));
+        assert_eq!(check_machines(&[row("a", Shape::Laptop, &["Mac1,1"]), row("a", Shape::Mini, &["Mac2,1"])]), Err(NotMachines::RowId("a".into())));
         // the whole catalogue is held to it
         let mut c = read(BUILT_IN).unwrap();
         let first = c.machines[0].models[0].clone();
-        c.machines[1].models.push(first);
-        assert!(check(&c).unwrap_err().contains("twice"));
+        c.machines[1].models.push(first.clone());
+        assert_eq!(check_machines(&c.machines), Err(NotMachines::Twice(first)));
+        // (what `check` says of it is words until its errors are typed)
+        assert!(check(&c).is_err());
     }
 
     #[test]

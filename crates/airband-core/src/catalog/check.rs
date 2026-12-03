@@ -7,10 +7,25 @@ use super::*;
 pub struct Taken {
     /// It is now the one in use.
     pub newer: bool,
-    /// What it holds that this build cannot read, a few words each: for a line in a log.
-    pub left_out: Vec<String>,
+    /// What it holds that this build does not use, each with why: for a line in a log.
+    pub left_out: Vec<LeftOut>,
     /// Something worth a line in a log about a copy that was not taken.
-    pub note: Option<String>,
+    pub note: Option<Note>,
+}
+
+/// What is worth saying about a copy that was not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Note {
+    /// It has the rev of the one in hand and other rows: the one in hand is kept.
+    SameRevOtherRows { rev: u64 },
+}
+
+impl std::fmt::Display for Note {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Note::SameRevOtherRows { rev } => write!(f, "a catalog with the same rev ({rev}) has different rows; the one in hand is kept"),
+        }
+    }
 }
 
 /// A new offer of a provider this build knows, reached exactly as one of its offers is, and by nothing that
@@ -100,7 +115,7 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
         return Ok((None, Taken::default()));
     }
     if newer.rev == have.rev {
-        let note = (newer.hash != have.hash).then(|| format!("a catalog with the same rev ({}) has different rows; the one in hand is kept", have.rev));
+        let note = (newer.hash != have.hash).then_some(Note::SameRevOtherRows { rev: have.rev });
         return Ok((None, Taken { note, ..Taken::default() }));
     }
     // A provider this build has never heard of may not bring a program to run: such an offer is left out, so
@@ -109,7 +124,7 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
         let before = p.offers.len();
         Arc::make_mut(p).offers.retain(|o| !BUILT_IN_ONLY.contains(&o.by.interface.as_str()));
         if p.offers.len() < before {
-            newer.left_out.push(format!("{}: an offer that would run a program", p.id));
+            newer.left_out.push(LeftOut { row: p.id.clone(), why: Unused::RunsAProgram });
         }
     }
     // An offer new to a provider this build knows is kept only when it is reached exactly as one of that
@@ -122,7 +137,7 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
         let before = p.offers.len();
         Arc::make_mut(p).offers.retain(|o| known.offers.iter().any(|was| was.id == o.id) || known_way(known, o));
         if p.offers.len() < before {
-            newer.left_out.push(format!("{}: a new offer reached another way than this build knows it by", p.id));
+            newer.left_out.push(LeftOut { row: p.id.clone(), why: Unused::ReachedAnotherWay });
         }
     }
     newer.servers = built.servers.clone();
@@ -146,14 +161,14 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
     // stays. What he has chosen keeps working.
     for known in &built.providers {
         if !newer.providers.iter().any(|p| p.id == known.id) && !newer.retired.contains(&known.id) {
-            newer.left_out.push(format!("{}: not in this copy in a shape this build reads; kept as compiled in", known.id));
+            newer.left_out.push(LeftOut { row: known.id.clone(), why: Unused::KeptAsCompiled });
             newer.providers.push(known.clone());
         }
     }
     // the same for a coding tool this build knows: his agents of it are still heard
     for known in &built.tools {
         if !newer.tools.iter().any(|t| t.id == known.id) && !newer.retired.contains(&known.id) {
-            newer.left_out.push(format!("{}: not in this copy in a shape this build reads; kept as compiled in", known.id));
+            newer.left_out.push(LeftOut { row: known.id.clone(), why: Unused::KeptAsCompiled });
             newer.tools.push(known.clone());
         }
     }

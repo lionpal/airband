@@ -86,8 +86,60 @@ pub struct Catalog {
     /// Providers and coding tools that are no more, by id. One this build has compiled in and a later copy
     /// neither lists nor names here is kept as compiled in.
     pub retired: Vec<String>,
-    /// What was in the document and could not be read by this build, in a few words each.
-    pub left_out: Vec<String>,
+    /// What was in the document and is not used by this build, each with why.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// A row of a copy, or part of one, that this build leaves out.
+#[derive(Clone, PartialEq, Debug)]
+pub struct LeftOut {
+    /// The row: its id, or what it is when it has none.
+    pub row: String,
+    pub why: Unused,
+}
+
+/// Why a row, or part of one, is left out.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Unused {
+    /// It does not read in this build, with what the reader said of it.
+    Unread { part: Part, said: String },
+    /// An offer of a provider this build does not know that would run a program.
+    RunsAProgram,
+    /// A new offer of a known provider, reached another way than this build knows it by.
+    ReachedAnotherWay,
+    /// A provider or tool this build has compiled in that the copy lacks, in a shape it reads: kept as compiled in.
+    KeptAsCompiled,
+    /// A machine row this build has with another shape.
+    OtherShape,
+    /// A model identifier this build already has, with another shape here.
+    ShapeHere { model: String, shape: Shape },
+    /// A secret's shape with no prefix or no least length: it would mask nothing, or every word.
+    NoSecretShape,
+}
+
+/// Which part of a row did not read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    Row,
+    Offer,
+    Launcher,
+}
+
+impl std::fmt::Display for LeftOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let row = &self.row;
+        match &self.why {
+            Unused::Unread { part: Part::Row, said } => write!(f, "{row}: {said}"),
+            Unused::Unread { part: Part::Offer, said } => write!(f, "{row}: an offer ({said})"),
+            Unused::Unread { part: Part::Launcher, said } => write!(f, "{row}: a launcher ({said})"),
+            Unused::RunsAProgram => write!(f, "{row}: an offer that would run a program"),
+            Unused::ReachedAnotherWay => write!(f, "{row}: a new offer reached another way than this build knows it by"),
+            Unused::KeptAsCompiled => write!(f, "{row}: not in this copy in a shape this build reads; kept as compiled in"),
+            Unused::OtherShape => write!(f, "{row}: a row this build has with another shape"),
+            Unused::ShapeHere { model, shape } => write!(f, "{row}: {model} is a {shape:?} here"),
+            Unused::NoSecretShape => write!(f, "{row}: a secret's shape needs a prefix and a least length above nought"),
+        }
+    }
 }
 
 /// A coding tool: what its agents are known by (`Agent::harness`), and what to call it where he picks the
@@ -340,7 +392,11 @@ mod tests {
         assert_eq!(c.providers.iter().map(|p| (p.id.as_str(), p.offers.iter().map(|o| o.label.as_str()).collect::<Vec<_>>())).collect::<Vec<_>>(), [("x", vec!["New"]), ("z", vec!["Reads"])]);
         // three offers and one provider and one model did not read, and each is named
         assert_eq!(c.left_out.len(), 5, "{:?}", c.left_out);
-        assert!(c.left_out[0].starts_with("x: an offer") && c.left_out[3].starts_with("y:") && c.left_out[4].starts_with("m:"));
+        let unread = |l: &LeftOut| match &l.why {
+            Unused::Unread { part, .. } => Some((l.row.clone(), *part)),
+            _ => None,
+        };
+        assert_eq!(c.left_out.iter().map(unread).collect::<Vec<_>>(), ["x", "x", "x", "y", "m"].into_iter().zip([Part::Offer, Part::Offer, Part::Offer, Part::Row, Part::Row]).map(|(r, p)| Some((r.to_string(), p))).collect::<Vec<_>>());
     }
 
     #[test]
@@ -356,7 +412,7 @@ mod tests {
         let taken = taken.unwrap();
         assert_eq!(taken.tools.iter().find(|t| t.id == id), built().tools.iter().find(|t| t.id == id));
         assert!(!taken.tools.iter().any(|t| t.id == "newtool"));
-        assert!(said.left_out.iter().any(|l| l.starts_with(&format!("{id}:"))) && said.left_out.iter().any(|l| l.starts_with("newtool:")), "{:?}", said.left_out);
+        assert!(said.left_out.iter().any(|l| l.row == id) && said.left_out.iter().any(|l| l.row == "newtool"), "{:?}", said.left_out);
     }
 
     #[test]
@@ -372,7 +428,7 @@ mod tests {
         let tool = taken.tools.iter().find(|t| t.id == id).unwrap();
         let built_tool = built().tools.iter().find(|t| t.id == id).unwrap().clone();
         assert_eq!(tool.launchers, built_tool.launchers);
-        assert!(said.left_out.iter().any(|l| l.starts_with(&format!("{id}: a launcher"))), "{:?}", said.left_out);
+        assert!(said.left_out.iter().any(|l| l.row == id && matches!(l.why, Unused::Unread { part: Part::Launcher, .. })), "{:?}", said.left_out);
     }
 
     #[test]
@@ -417,8 +473,9 @@ mod tests {
             "secrets":[{"id":"k1","prefix":"sk-"},{"id":"k2","prefix":"","least":8},{"id":"k3","prefix":"ab-","least":0}]}"#,
         )
         .unwrap();
-        let named: Vec<&str> = c.left_out.iter().map(|l| l.split(':').next().unwrap_or("")).collect();
+        let named: Vec<&str> = c.left_out.iter().map(|l| l.row.as_str()).collect();
         assert_eq!(named, ["s1", "l1", "t1", "f1", "k1", "k2", "k3"], "{:?}", c.left_out);
+        assert_eq!(c.left_out[5].why, Unused::NoSecretShape);
         assert!(c.secrets.is_empty() && c.servers.is_empty() && c.terminals.is_empty());
     }
 
@@ -449,7 +506,7 @@ mod tests {
         for odd in [serde_json::json!({ "id": "runs", "job": "voice", "by": { "interface": "command", "with": { "argv": ["x"] } }, "label": "Runs" }), serde_json::json!({ "id": "moved", "job": "voice", "by": { "interface": "speech" }, "label": "Moved", "asks": [{ "field": "url", "question": "Address", "usual": "https://elsewhere.example/v1", "reach": true }] })] {
             let (taken, said) = offered(&|d| row(d, "openrouter")["offers"].as_array_mut().unwrap().push(odd.clone())).unwrap();
             assert_eq!(taken.unwrap().providers.iter().find(|p| p.id == "openrouter"), built().providers.iter().find(|p| p.id == "openrouter"));
-            assert!(said.left_out.iter().any(|l| l.starts_with("openrouter:")));
+            assert!(said.left_out.iter().any(|l| l.row == "openrouter"));
         }
         // a second offer that runs the very program a compiled-in one does is still not taken from a copy
         let (taken, said) = offered(&|d| {
@@ -477,7 +534,7 @@ mod tests {
         // a provider this build knows is never lost: gone from the copy, or in a shape this build cannot
         // read, it stays as compiled in; named as retired, it goes
         let (taken, said) = offered(&|d| d["providers"].as_array_mut().unwrap().retain(|p| p["id"] != "groq")).unwrap();
-        assert!(taken.unwrap().providers.iter().any(|p| p.id == "groq") && said.left_out.iter().any(|l| l.starts_with("groq:")));
+        assert!(taken.unwrap().providers.iter().any(|p| p.id == "groq") && said.left_out.iter().any(|l| l.row == "groq" && l.why == Unused::KeptAsCompiled));
         let (taken, _) = offered(&|d| row(d, "groq")["key"] = "a new shape of key".into()).unwrap();
         assert_eq!(taken.unwrap().providers.iter().find(|p| p.id == "groq"), built().providers.iter().find(|p| p.id == "groq"));
         let (taken, _) = offered(&|d| {
@@ -548,7 +605,7 @@ mod tests {
             d["hash"] = "another".into();
         })
         .unwrap();
-        assert!(taken.is_none() && said.note.is_some_and(|n| n.contains("same rev")));
+        assert!(taken.is_none() && said.note == Some(Note::SameRevOtherRows { rev: built().rev }));
         // run out, or never said when it does: refused, so a copy replaced long ago cannot be served again
         assert!(offered(&|d| d["expires"] = (crate::clock::now_secs() - 1).into()).is_err());
         assert!(offered(&|d| {
@@ -590,15 +647,16 @@ mod tests {
 
     #[test]
     fn what_a_copy_holds_that_this_build_cannot_use_is_said() {
-        let taken = Taken { newer: true, left_out: vec!["x: an offer (missing field `label`)".into()], note: None };
+        let unread = LeftOut { row: "x".into(), why: Unused::Unread { part: Part::Offer, said: "missing field `label`".into() } };
+        let taken = Taken { newer: true, left_out: vec![unread.clone()], note: None };
         // a build that speaks nothing: every offer in hand is for another build
         let lines = news(&taken, &|_| false);
-        assert!(lines.len() == 2 && lines[0].contains("left out 1 rows") && lines[1].contains("for a newer build"), "{lines:?}");
+        assert!(matches!(lines.as_slice(), [News::LeftOut { rows, .. }, News::ForANewerBuild { offers, .. }] if rows == std::slice::from_ref(&unread) && !offers.is_empty()), "{lines:?}");
         // one that speaks everything, and a copy with nothing odd in it: nothing to say
         assert!(news(&Taken { newer: true, ..Default::default() }, &|_| true).is_empty());
         // a copy that was not taken says only what is worth knowing about that
-        let same = Taken { note: Some("a catalog with the same rev (5) has different rows; the one in hand is kept".into()), ..Default::default() };
-        assert_eq!(news(&same, &|_| false).len(), 1);
+        let same = Taken { note: Some(Note::SameRevOtherRows { rev: 5 }), ..Default::default() };
+        assert_eq!(news(&same, &|_| false), [News::Note(Note::SameRevOtherRows { rev: 5 })]);
     }
 
 
@@ -613,6 +671,6 @@ mod tests {
         let read = read(&doc.to_string());
         let c = read.as_ref().expect("one unreadable tool row refused the whole catalog");
         assert_eq!(c.tools.len(), tools);
-        assert!(c.left_out.iter().any(|l| l.contains("from-a-later-build")), "{:?}", c.left_out);
+        assert!(c.left_out.iter().any(|l| l.row == "from-a-later-build"), "{:?}", c.left_out);
     }
 }

@@ -93,7 +93,7 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
         let head: ProviderHead = match serde_json::from_value(row) {
             Ok(head) => head,
             Err(e) => {
-                left_out.push(format!("{named}: {e}"));
+                left_out.push(LeftOut { row: named, why: Unused::Unread { part: Part::Row, said: e.to_string() } });
                 continue;
             }
         };
@@ -101,7 +101,7 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
         for o in head.offers {
             match serde_json::from_value::<Offer>(o) {
                 Ok(o) => offers.push(Arc::new(o)),
-                Err(e) => left_out.push(format!("{}: an offer ({e})", head.id)),
+                Err(e) => left_out.push(LeftOut { row: head.id.clone(), why: Unused::Unread { part: Part::Offer, said: e.to_string() } }),
             }
         }
         let (key, key_name, keys_at, check) = match head.key {
@@ -115,15 +115,15 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
         let named = row["kind"].as_str().unwrap_or("a model with no name").to_string();
         match serde_json::from_value::<PhoneModel>(row) {
             Ok(m) => models.push(Arc::new(m)),
-            Err(e) => left_out.push(format!("{named}: {e}")),
+            Err(e) => left_out.push(LeftOut { row: named, why: Unused::Unread { part: Part::Row, said: e.to_string() } }),
         }
     }
     // every kind of row the same way: one this build cannot read is left out and said, never dropped unseen
-    fn each<T: serde::de::DeserializeOwned>(rows: Vec<Value>, kind: &str, left_out: &mut Vec<String>) -> Vec<T> {
+    fn each<T: serde::de::DeserializeOwned>(rows: Vec<Value>, kind: &str, left_out: &mut Vec<LeftOut>) -> Vec<T> {
         rows.into_iter()
             .filter_map(|row| {
                 let named = row["id"].as_str().map_or_else(|| format!("a {kind} row with no id"), str::to_string);
-                serde_json::from_value(row).map_err(|e| left_out.push(format!("{named}: {e}"))).ok()
+                serde_json::from_value(row).map_err(|e| left_out.push(LeftOut { row: named, why: Unused::Unread { part: Part::Row, said: e.to_string() } })).ok()
             })
             .collect()
     }
@@ -140,7 +140,7 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
         .filter(|s| {
             let usable = !s.prefix.is_empty() && s.least > 0;
             if !usable {
-                left_out.push(format!("{}: a secret's shape needs a prefix and a least length above nought", s.id));
+                left_out.push(LeftOut { row: s.id.clone(), why: Unused::NoSecretShape });
             }
             usable
         })
@@ -152,7 +152,7 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
             let launchers = t
                 .launchers
                 .into_iter()
-                .filter_map(|l| serde_json::from_value::<crate::tools::Launcher>(l).map_err(|e| left_out.push(format!("{}: a launcher ({e})", t.id))).ok())
+                .filter_map(|l| serde_json::from_value::<crate::tools::Launcher>(l).map_err(|e| left_out.push(LeftOut { row: t.id.clone(), why: Unused::Unread { part: Part::Launcher, said: e.to_string() } })).ok())
                 .map(|l| crate::tools::Launcher { harness: t.id.clone(), ..l })
                 .collect();
             Tool { id: t.id, name: t.name, maker: t.maker, first: t.first, launchers, with: t.with, commands: t.commands }

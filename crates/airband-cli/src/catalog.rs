@@ -11,7 +11,7 @@ static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Use the newest copy this computer has kept, if it is newer than the one built in. Nothing is fetched.
 pub(crate) fn load() {
-    *SAID.lock().unwrap() = airband_io::catalog::load_kept(&config::dir(), &crate::providers::speaks);
+    *SAID.lock().unwrap() = airband_io::catalog::load_kept(&config::dir(), &crate::providers::speaks).iter().map(ToString::to_string).collect();
 }
 
 /// What loading the kept copy had to say, taken: for a command that fetches nothing.
@@ -25,7 +25,7 @@ pub(crate) fn said() -> Vec<String> {
 pub(crate) fn refresh() -> (bool, Vec<String>) {
     let mut lines = said();
     let (changed, more) = airband_io::catalog::refresh(&config::dir(), &crate::providers::speaks);
-    lines.extend(more);
+    lines.extend(more.iter().map(ToString::to_string));
     (changed, lines)
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
             };
             let unspoken: Vec<String> = c.providers.iter().flat_map(|p| p.offers.iter().filter(|o| !usable(o)).map(move |o| format!("{} by \"{}\"", p.id, o.by.interface))).collect();
             if !c.left_out.is_empty() || !unspoken.is_empty() {
-                return Err(format!("this build would leave rows of it out: {}", c.left_out.iter().chain(&unspoken).cloned().collect::<Vec<_>>().join("; ")));
+                return Err(format!("this build would leave rows of it out: {}", c.left_out.iter().map(ToString::to_string).chain(unspoken).collect::<Vec<_>>().join("; ")));
             }
             if let Some(before) = read.flag("against") {
                 let before = text_of(before)?;
