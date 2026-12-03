@@ -137,7 +137,7 @@ fn forget(state: &mut State, demo: &Computer) -> Vec<crate::kept::Save> {
     let id = demo.id();
     let ours = |agent: &str| demo.agents.iter().any(|a| a.id == agent);
     state.focus = Focus::default();
-    state.slash = slash::Slash::default();
+    let commands = state.slash.forget(&demo.agents.iter().map(|a| a.id.clone()).collect());
     state.answered.retain(|m| !demo.messages.iter().any(|d| d.id == *m));
     if state.asking.as_ref().is_some_and(|a| a.at == id) {
         state.asking = None;
@@ -155,5 +155,5 @@ fn forget(state: &mut State, demo: &Computer) -> Vec<crate::kept::Save> {
     let read = (marks.upto.len() + marks.pictures.len() < had).then(|| state.read.keep());
     let rooms: HashSet<String> = demo.agents.iter().map(|a| a.room.clone()).collect();
     state.changed();
-    read.into_iter().chain(state.colours.let_go(&rooms)).collect()
+    read.into_iter().chain(state.colours.let_go(&rooms)).chain(commands).collect()
 }

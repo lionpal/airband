@@ -5,14 +5,17 @@
 import SwiftUI
 
 /// The list above the box. A tap puts "/name " in the box, for him to add what it is given. It is as tall as five of
-/// its rows, or as the room above the box when that is less (`most`), and scrolls for the rest.
+/// its rows, or as the room above the box when that is less (`most`), and scrolls for the rest. When none of them
+/// runs from here, they are shown quieter under the line that says so, with Take over when the agent can be.
 struct CommandList: View {
+    @EnvironmentObject var model: RadioModel
     let list: CommandsView
     /// The most it may take, top to bottom: the room the chat has above the box.
     let most: CGFloat
     let pick: (CommandOffer) -> Void
     /// How tall each row it has drawn is, by its place in the list.
     @State private var rows: [Int: CGFloat] = [:]
+    @State private var taking: DeskMember?
 
     private static let shown = 5
     private static let heading: CGFloat = 34
@@ -24,8 +27,16 @@ struct CommandList: View {
             if list.asking && list.items.isEmpty {
                 ProgressView().tint(Palette.soft).frame(maxWidth: .infinity, minHeight: 44)
             } else if let note = list.note {
-                Text(note).font(.system(size: 15)).foregroundStyle(Palette.soft)
-                    .padding(.horizontal, 16).padding(.bottom, 14).frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    let agent = list.takeOver.flatMap { model.member($0)?.agent }
+                    // while it is being taken over, that is what it says, and then why not if it was not
+                    Text(agent?.takingOverLine ?? note).font(.system(size: 15)).foregroundStyle(Palette.soft)
+                        .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    if let agent, !agent.beingTakenOver {
+                        Button("Take over") { taking = agent }.font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.bottom, 14)
             }
             if !list.items.isEmpty {
                 ScrollView {
@@ -45,6 +56,7 @@ struct CommandList: View {
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 22))
         .padding(.horizontal, 8)
         .transition(.opacity)
+        .takeOverAlert($taking)
     }
 
     /// Five rows, or every row when there are fewer, within the room there is under the heading.
@@ -57,7 +69,7 @@ struct CommandList: View {
     private func row(_ c: CommandOffer) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
-                Text("/" + c.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                Text("/" + c.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(c.runs ? Palette.ink : Palette.soft).lineLimit(1)
                 if let hint = c.hint { Text(hint).font(.system(size: 14)).foregroundStyle(Palette.quiet).lineLimit(1) }
                 Spacer(minLength: 8)
                 if let a = c.agent {
