@@ -10,6 +10,11 @@ struct LivePanel: View {
     /// The newest line is on screen: a new one scrolls into view. Scrolled back, it waits under a pill instead.
     @State private var atEnd = true
     @State private var unseen = false
+    /// Whether the newest line is on screen this moment, and whether his finger (or a glide) is moving the list
+    /// now. Where he is, `atEnd`, is settled only when a scroll comes to rest: a line coming in never decides he
+    /// has left the end.
+    @State private var endShown = true
+    @State private var scrolling = false
     @Environment(\.accessibilityReduceMotion) private var still
     #if DEBUG
     /// Development only: lines made up here, ten a second, kept to the core's bound, for measuring the panel.
@@ -74,7 +79,7 @@ struct LivePanel: View {
                             model.look(agent: item.agent)
                             close()
                         }
-                        .transition(still ? .identity : .opacity.combined(with: .offset(y: 6)))
+                        .transition(.asymmetric(insertion: still ? .identity : .opacity.combined(with: .offset(y: 6)), removal: .identity))
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
@@ -82,11 +87,19 @@ struct LivePanel: View {
                 .animation(still ? nil : .easeOut(duration: 0.2), value: items.last?.id)
             }
             .defaultScrollAnchor(.bottom)
+            // at the end, a line coming in keeps the end in view; scrolled back, what he reads stays put
+            .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 24
             } action: { _, end in
-                atEnd = end
+                endShown = end
                 if end { unseen = false }
+                // at the end, and a line came in under it: back to it
+                if !end, atEnd, !scrolling { withAnimation(still ? nil : .snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+            }
+            .onScrollPhaseChange { _, phase in
+                scrolling = phase != .idle
+                if phase == .idle { atEnd = endShown }
             }
             .onChange(of: items.last?.id) { _, _ in
                 if atEnd {
@@ -99,6 +112,7 @@ struct LivePanel: View {
                 if unseen {
                     Button {
                         unseen = false
+                        atEnd = true
                         withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) }
                     } label: {
                         Label("New", systemImage: "arrow.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ground)
