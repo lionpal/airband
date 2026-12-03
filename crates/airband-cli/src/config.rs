@@ -72,7 +72,7 @@ pub(crate) struct Config {
     pub(crate) projects: BTreeMap<String, String>,
     /// How long, in seconds, a harness waits for him to allow or refuse something from the phone before it asks at
     /// the keyboard instead. 0: never ask the phone. Nothing is ever allowed by waiting: no answer is no answer.
-    #[serde(default = "default_permission_wait")]
+    #[serde(default = "default_permission_wait", deserialize_with = "permission_wait_kept", skip_serializing_if = "is_default_permission_wait")]
     pub(crate) permission_wait: u64,
     /// His own quick messages, offered after the standard ones: things he finds himself telling agents again and
     /// again. `airband quick add "Make no mistakes"`.
@@ -239,6 +239,16 @@ pub(crate) use airband_core::encode::random_hex;
 fn default_permission_wait() -> u64 {
     900
 }
+/// The default before it was fifteen minutes. Every settings file saved until then holds it, though nothing ever
+/// asked for it, so it is read as the default: the user gets today's, and a file saved now leaves it out.
+const OLD_DEFAULT_PERMISSION_WAIT: u64 = 180;
+fn permission_wait_kept<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    let kept = <u64 as serde::Deserialize>::deserialize(d)?;
+    Ok(if kept == OLD_DEFAULT_PERMISSION_WAIT { default_permission_wait() } else { kept })
+}
+fn is_default_permission_wait(wait: &u64) -> bool {
+    *wait == default_permission_wait()
+}
 /// A new token, kept as a secret.
 fn new_secret_token() -> Secret {
     new_token().into()
@@ -297,6 +307,17 @@ mod tests {
         assert!(reach().is_err());
         assert!(read_from(&file()).is_err(), "why it cannot be read is said, never taken as no file");
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_old_three_minute_default_is_read_as_todays_and_a_wait_of_the_users_own_is_kept() {
+        let wait = |v: serde_json::Value| serde_json::from_value::<Config>(serde_json::json!({ "token": "t", "permission_wait": v })).unwrap().permission_wait;
+        assert_eq!(wait(serde_json::json!(180)), 900, "the old default, saved into every file, moves on");
+        assert_eq!(wait(serde_json::json!(60)), 60);
+        assert_eq!(wait(serde_json::json!(0)), 0, "asking on the phone turned off stays off");
+        assert_eq!(serde_json::from_value::<Config>(serde_json::json!({ "token": "t" })).unwrap().permission_wait, 900);
+        // the file leaves the default out (the whole file is written only through the vault, so the rule is asked)
+        assert!(is_default_permission_wait(&900) && !is_default_permission_wait(&60));
     }
 
     #[test]

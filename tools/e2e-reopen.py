@@ -151,7 +151,14 @@ class Computer:
     def pair(self):
         made = subprocess.run([BIN, "pair", "sim"], env=self.env, capture_output=True, text=True, check=True)
         link = [w for w in made.stdout.split() if w.startswith("airband:")][-1]
-        if not until(lambda: wire.serving(link) in open(self.log).read(), 40):
+        channel = wire.keys_of(link)["channel"]
+
+        def serving():
+            # its own page says how it serves the pairing: through the relay, or here on its own network
+            code, body = harness.ask("GET", f"http://127.0.0.1:{self.port}{wire.STATUS}", headers={"authorization": "Bearer own"}, timeout=10)
+            paired = next((p for p in (body or {}).get("paired", []) if p.get("radio") == channel), None) if code == 200 and isinstance(body, dict) else None
+            return ((paired or {}).get("link") or {}).get("state") in ("relay", "here")
+        if not until(serving, 40):
             raise harness.Stop("the tower serves the new pairing")
         return link
 
