@@ -21,6 +21,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p airband-cli
+      # it reads `airband status --json`, which this commit's build has
       - run: tools/e2e-first-run.sh "$PWD/target/release/airband"
   published:
     name: The install line on ${{ matrix.os }}
@@ -31,11 +32,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      # what it prints holds a pairing link: kept out of the log
+      # what it prints holds a pairing link: kept out of the log. What is published may be older than this
+      # commit, so only what every published build shows is read, and none of its words: the install line ends
+      # well only once the tower it started answers, it shows a link, and once taken out the tower's port (from
+      # its settings) no longer answers.
       - name: Paste the line
         run: |
           curl -fsSL https://airband.dev/install.sh | sh -s -- --no-relay > "$RUNNER_TEMP/said" 2>&1 || { sed 's#airband://[^ ]*#<link>#g' "$RUNNER_TEMP/said" | tail -20; exit 1; }
-          grep -q 'airband is running, and starts again' "$RUNNER_TEMP/said"
-          grep -q '^airband://' "$RUNNER_TEMP/said"
-          "$HOME/.airband/bin/airband" status | head -1
+          grep -q '^airband://' "$RUNNER_TEMP/said" || { echo "the install line showed no link"; exit 1; }
+          port=$(python3 -c 'import json, os; print(json.load(open(os.path.expanduser("~/.airband/config.json")))["port"])') || { echo "its settings name no port"; exit 1; }
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/v1/status")" != 000 ] || { echo "the tower does not answer"; exit 1; }
           "$HOME/.airband/bin/airband" uninstall
+          for _ in $(seq 30); do [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/v1/status")" = 000 ] && exit 0; sleep 1; done
+          echo "the tower still answers after uninstall"; exit 1
