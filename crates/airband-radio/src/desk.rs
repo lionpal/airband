@@ -175,10 +175,12 @@ pub(crate) struct Computer {
 }
 /// What he is told when what he acted on is on a computer he is no longer paired with.
 pub(super) const UNPAIRED: &str = "That computer is no longer paired.";
-/// How long something sent stays on screen as on its way while the chat does not have it yet. A timer standing
-/// in for a fact: the tower does not tell the phone when it has dropped a message it took (say one its agent
-/// left before it was delivered). An answer to `airband.radio` saying so would replace it.
-pub(super) const LANDING: Duration = Duration::from_secs(15);
+/// How long something sent stays on screen as on its way while the chat does not have it yet: it leaves as soon
+/// as the chat has it. A timer standing in for a fact: the tower does not tell the phone when it has dropped a
+/// message it took (say one its agent left before it was delivered). An answer to `airband.radio` saying so
+/// would replace it. Long, because a chat that is slow to bring his line back (a computer re-sending many lines
+/// at once) must never leave him looking at no line at all; a dropped one showing a while longer costs little.
+pub(super) const LANDING: Duration = Duration::from_secs(10 * 60);
 /// An open request waits up to [`airband_core::HOLD`] for news, so a computer not heard from for longer than
 /// that and a margin has a dead line. A timer standing in for a fact: iOS does not say which of the app's
 /// requests it cut when it put the app away.
