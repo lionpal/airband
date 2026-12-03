@@ -97,7 +97,7 @@ impl Inner {
     }
     pub(in crate::tower) fn roster(&self) -> String {
         if self.sessions.is_empty() {
-            return "No agents are running.".into();
+            return Say::NobodyRunning.said();
         }
         let names = |waiting: bool| self.sessions.iter().filter(|s| s.waiting == waiting).map(|s| self.called(s).said).collect::<Vec<_>>().join(", ");
         let (waiting, working) = (names(true), names(false));

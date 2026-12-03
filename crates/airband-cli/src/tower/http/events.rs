@@ -6,7 +6,10 @@ use super::*;
 /// Its body is read as [`at::Events`]'s only after that, so this one route takes its body as it came.
 pub(super) async fn events(State(app): State<Arc<App>>, body: String) -> Answer<at::Events> {
     let raw = serde_json::from_str::<Value>(&body).map_err(|_| bad("not JSON"))?;
-    app.store.event(&raw);
+    // one that cannot be written down is not acted on: its tool keeps it and sends it again
+    if app.store.event(&raw).is_err() {
+        return Err(No(Refusal::NotNow { reason: "This computer could not write that down just now. Send it again in a moment.".into() }));
+    }
     let ev: <at::Events as Endpoint>::Body = serde_json::from_value(raw).map_err(|e| bad(format!("not an airband.agent/1 event: {e}")))?;
     let from = ev.agent.id.clone();
     let by_hook = ev.via == Some(airband_core::agent::Via::Hook);

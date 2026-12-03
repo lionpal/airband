@@ -1,6 +1,10 @@
 //! Who a typed `@tag` means, and the controls a radio sends as what they are.
 use super::*;
 
+/// What a poke tells each agent it sets going again, and what the chat shows for it: the same words on the
+/// phone and at the tower.
+pub const KEEP_GOING: &str = "Keep going.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Control {

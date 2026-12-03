@@ -1,0 +1,154 @@
+//! What the tower tells him in words, in one place: every sentence a radio shows or reads out that is said from
+//! more than one place, each made from what it is about. The words are short and plain, said to him ("you"),
+//! and name airband in lower case.
+use super::*;
+
+/// Something the tower tells him.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Say<'a> {
+    /// His words were for agents, and none is running on this computer.
+    NobodyRunning,
+    /// The agent he named or picked is not running.
+    NotRunning,
+    /// airband no longer runs the agent it was running itself.
+    NoLongerHeld,
+    /// He is asked who his words are for, among these.
+    WhoFor(&'a [String]),
+    /// There is no line he last heard to say again, or more of.
+    NothingToRepeat,
+    /// No model could read his answer just now, and what it answers still waits.
+    Unread(Waiting),
+    /// Whether what he said was answered could not be read from the records, so it is not answered now.
+    RecordsUnchecked,
+    /// This computer's settings cannot be read, and why.
+    SettingsUnread(&'a str),
+    /// A team of this name is already here or on another of his computers.
+    TeamNameTaken(&'a str),
+    /// The team is not on this computer any more.
+    TeamGone,
+    /// The team is not on this computer any more, or its folder is gone.
+    TeamOrFolderGone,
+    /// An agent airband was to run has no team it can go in, and what became of it.
+    NoTeam(Unteamed),
+    /// A folder he picked cannot be opened.
+    FolderUnopened,
+    /// A picture could not be read, and why.
+    PictureUnread(&'a str),
+    /// Who his words reached, and who they did not, by name.
+    SentTo { sent: &'a [String], failed: &'a [String] },
+    /// What to say to start an agent with work to do: in this project, or with none named.
+    HowToLaunch(Option<&'a str>),
+    /// A project he made is ready, and how to start an agent in it.
+    ProjectReady(&'a str),
+    /// A request for leave: what it asks, and how it ended (nothing while it waits).
+    Leave { what: &'a str, ended: Option<permit::RequestEnded> },
+    /// His answer to a request for leave, taken: allowed or refused.
+    Answered { allow: bool },
+    /// His answer to a question of an agent's, taken.
+    SentToIt,
+}
+
+/// What waits on his answer when no model could read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Waiting {
+    /// An idea, for which project it is for.
+    Project,
+    /// An idea, for which way of starting an agent starts it.
+    Launcher,
+    /// What he said first, for who it is for.
+    FirstWords,
+}
+
+/// What became of an agent airband was to run that has no team it can go in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unteamed {
+    /// It was not started.
+    NotStarted,
+    /// It was left running in its terminal.
+    LeftRunning,
+    /// It was stopped.
+    Stopped,
+}
+
+impl Say<'_> {
+    /// The words.
+    pub(super) fn said(&self) -> String {
+        match *self {
+            Say::NobodyRunning => "No agents are running.".into(),
+            Say::NotRunning => "That agent is no longer running.".into(),
+            Say::NoLongerHeld => "airband is no longer running this agent.".into(),
+            Say::WhoFor(names) => format!("Who is that for? {}.", either(names)),
+            Say::NothingToRepeat => "Nothing to repeat yet.".into(),
+            Say::Unread(waiting) => match waiting {
+                Waiting::Project => "That could not be read just now, so the idea is still waiting. Say the project again.".into(),
+                Waiting::Launcher => "That could not be read just now, so the idea is still waiting. Say which again.".into(),
+                Waiting::FirstWords => "That could not be read just now, so what you said first is still waiting. Say who it is for again.".into(),
+            },
+            Say::RecordsUnchecked => "This computer could not check its records just now. It is sent again in a moment.".into(),
+            Say::SettingsUnread(why) => format!("This computer's settings cannot be read right now: {why}"),
+            Say::TeamNameTaken(name) => format!("There is already a team called {name}, here or on another of your computers."),
+            Say::TeamGone => "That team is not on this computer any more.".into(),
+            Say::TeamOrFolderGone => "That team is not on this computer any more, or its folder is gone.".into(),
+            Say::NoTeam(what) => match what {
+                Unteamed::NotStarted => "It has no team airband can put it in.".into(),
+                Unteamed::LeftRunning => "It has no team airband can put it in, so it was left running in its terminal.".into(),
+                Unteamed::Stopped => "It has no team airband can put it in, so it was stopped.".into(),
+            },
+            Say::FolderUnopened => "That folder cannot be opened from here.".into(),
+            Say::PictureUnread(why) => format!("airband could not read that picture ({why})."),
+            Say::SentTo { sent, failed } => match (sent.len(), failed.len()) {
+                (0, _) => format!("Could not reach {}.", list(failed)),
+                (n, 0) if n > 3 => format!("Sent to all {n}."),
+                (_, 0) => format!("Sent to {}.", list(sent)),
+                _ => format!("Sent to {}. Could not reach {}.", list(sent), list(failed)),
+            },
+            Say::HowToLaunch(Some(project)) => format!("What should it do? Say launch {project}, then the task."),
+            Say::HowToLaunch(None) => "What should it do? Say launch, then the task.".into(),
+            Say::ProjectReady(name) => format!("{name} is ready. Say launch {name}, then what it should do."),
+            Say::Leave { what, ended } => format!("Wants to {what}.{}", leave_ending(ended)),
+            Say::Answered { allow: true } => "Allowed.".into(),
+            Say::Answered { allow: false } => "Refused.".into(),
+            Say::SentToIt => "Sent to it.".into(),
+        }
+    }
+}
+
+/// How the line of a request for leave ends: asking while it waits, and how it ended once it is over.
+fn leave_ending(ended: Option<permit::RequestEnded>) -> &'static str {
+    use permit::RequestEnded;
+    match ended {
+        None => " Allow?",
+        Some(RequestEnded::AtKeyboard) => " It's asking at the keyboard now.",
+        Some(RequestEnded::SettledThere) => " Settled at the keyboard.",
+        Some(RequestEnded::RanOut) => " Its time ran out.",
+        Some(RequestEnded::RefusedByTool) => " Its tool refused it.",
+        Some(RequestEnded::ToolLost) => " Lost touch with its tool.",
+        Some(RequestEnded::Replaced) => " It asked something newer.",
+        Some(RequestEnded::Gone) => " It stopped waiting for your answer.",
+        Some(RequestEnded::TowerRestarted) => " airband restarted before you answered.",
+        Some(RequestEnded::Allowed) => " Allowed.",
+        Some(RequestEnded::Refused) => " Refused.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_his_words_reached_is_said_by_how_many_and_who() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (one, four, two) = (names(&["shop one"]), names(&["a", "b", "c", "d"]), names(&["a", "b"]));
+        assert_eq!(Say::SentTo { sent: &one, failed: &[] }.said(), "Sent to shop one.");
+        assert_eq!(Say::SentTo { sent: &four, failed: &[] }.said(), "Sent to all 4.");
+        assert_eq!(Say::SentTo { sent: &[], failed: &two }.said(), "Could not reach a and b.");
+        assert_eq!(Say::SentTo { sent: &one, failed: &two }.said(), "Sent to shop one. Could not reach a and b.");
+    }
+
+    #[test]
+    fn a_request_for_leave_says_how_it_ended_and_its_answer_the_same_word() {
+        assert_eq!(Say::Leave { what: "run `make`", ended: None }.said(), "Wants to run `make`. Allow?");
+        assert_eq!(Say::Leave { what: "run `make`", ended: Some(permit::RequestEnded::Allowed) }.said(), format!("Wants to run `make`. {}", Say::Answered { allow: true }.said()));
+        assert_eq!(Say::Leave { what: "run `make`", ended: Some(permit::RequestEnded::Refused) }.said(), format!("Wants to run `make`. {}", Say::Answered { allow: false }.said()));
+    }
+}

@@ -89,9 +89,24 @@ mod tests {
         assert_eq!(spool(&dir, &event("refused")), Posted::Kept);
         assert_eq!(spool(&dir, &event("taken")), Posted::Kept);
         let took = std::sync::Mutex::new(Vec::new());
-        drain(&dir, |ev| if ev.agent.id == "refused" { Err("no team".into()) } else { took.lock().unwrap().push(ev.agent.id); Ok(()) });
+        drain(&dir, |ev| if ev.agent.id == "refused" { Err(Untaken::Refused("no team".into())) } else { took.lock().unwrap().push(ev.agent.id); Ok(()) });
         assert_eq!(*took.lock().unwrap(), ["taken"]);
         assert_eq!(airband_io::files::entries(&dir).unwrap().len(), 0);
+        airband_io::files::remove_folder(&dir).ok();
+    }
+
+    #[test]
+    fn a_kept_report_the_tower_cannot_take_now_is_kept_with_the_ones_after_it() {
+        let dir = std::env::temp_dir().join(format!("airband-spool-{}", config::random_hex(4)));
+        let event = |id: &str| AgentEvent::new(crate::adapters::agent_with(id, "test"), airband_core::agent::Event::Checkin);
+        assert_eq!(spool(&dir, &event("first")), Posted::Kept);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert_eq!(spool(&dir, &event("second")), Posted::Kept);
+        drain(&dir, |_| Err(Untaken::NotNow));
+        assert_eq!(airband_io::files::entries(&dir).unwrap().iter().filter(|p| spooled(p)).count(), 2);
+        let took = std::sync::Mutex::new(Vec::new());
+        drain(&dir, |ev| { took.lock().unwrap().push(ev.agent.id); Ok(()) });
+        assert_eq!(*took.lock().unwrap(), ["first", "second"], "in order, at the next look");
         airband_io::files::remove_folder(&dir).ok();
     }
 

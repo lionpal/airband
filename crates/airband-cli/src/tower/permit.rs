@@ -247,6 +247,7 @@ pub(super) fn withdraw(app: &App, id: &str, why: airband_core::radio::wire::With
             Withdrawn::SettledThere => "it was settled at the keyboard",
             Withdrawn::RanOut => "the time its tool gave it ran out",
             Withdrawn::RefusedByTool => "its tool refused it itself",
+            Withdrawn::ToolLost => "its tool could no longer be heard; it is put to him again once it can be",
         }));
     }
     inner.close_permit(id, match why {
@@ -254,6 +255,7 @@ pub(super) fn withdraw(app: &App, id: &str, why: airband_core::radio::wire::With
         Withdrawn::SettledThere => Ended::SettledThere,
         Withdrawn::RanOut => Ended::RanOut,
         Withdrawn::RefusedByTool => Ended::RefusedByTool,
+        Withdrawn::ToolLost => Ended::ToolLost,
     });
     inner.tell();
 }
@@ -270,20 +272,37 @@ pub(super) enum Ended {
     RanOut,
     /// The tool refused it itself, by its own rules, with nobody's answer.
     RefusedByTool,
+    /// The tool could no longer be heard while it was on his phone: it is put to him again once it can be.
+    ToolLost,
     /// The same agent asked something newer.
     Replaced,
     /// Nobody asks after it any more: it was answered at the keyboard, or the agent has gone.
     Gone,
 }
 
+impl Ended {
+    /// How its line says it ended, when it was not by his answer from here.
+    fn unanswered(&self) -> Option<RequestEnded> {
+        match self {
+            Ended::Answered(..) => None,
+            Ended::AtKeyboard => Some(RequestEnded::AtKeyboard),
+            Ended::SettledThere => Some(RequestEnded::SettledThere),
+            Ended::RanOut => Some(RequestEnded::RanOut),
+            Ended::RefusedByTool => Some(RequestEnded::RefusedByTool),
+            Ended::ToolLost => Some(RequestEnded::ToolLost),
+            Ended::Replaced => Some(RequestEnded::Replaced),
+            Ended::Gone => Some(RequestEnded::Gone),
+        }
+    }
+    /// Whether the agent is waiting on him once it ended this way: it asks at its own keyboard now, or may (its
+    /// tool could not be heard), or it asked something newer.
+    fn still_waits(&self) -> bool {
+        matches!(self, Ended::AtKeyboard | Ended::ToolLost | Ended::Replaced)
+    }
+}
+
 /// What the Allow and Deny buttons send: the two answers that need no reading.
 pub(super) use airband_core::radio::{ALLOW, DENY};
-/// How the line of a request for leave ends while it waits, and what takes its place once it is over.
-const ASKS: &str = " Allow?";
-const MOVED: &str = " It's asking at the keyboard now.";
-const SETTLED: &str = " Settled at the keyboard.";
-const RAN_OUT: &str = " Its time ran out.";
-const TOOL_REFUSED: &str = " Its tool refused it.";
 
 /// A line that is, or was, a request for leave: what it asked to do, and how it ended once it is over. The
 /// line's words are made from this, so its ending is never read back out of its text.
@@ -308,6 +327,14 @@ pub(super) enum RequestEnded {
     RanOut,
     /// The tool refused it itself, by its own rules, with nobody's answer.
     RefusedByTool,
+    /// The tool could no longer be heard while it was on his phone; it is put to him again once it can be.
+    ToolLost,
+    /// The same agent asked something newer.
+    Replaced,
+    /// Nobody asked after it any more: it was answered at the keyboard, or the agent has gone.
+    Gone,
+    /// The tower started again while it waited, and no harness waits on anything asked before that.
+    TowerRestarted,
     /// He allowed it, from a radio.
     Allowed,
     /// He refused it, from a radio.
@@ -321,16 +348,7 @@ impl Request {
     }
     /// The line he sees for it, when what it asked is known.
     pub(super) fn line(&self) -> Option<String> {
-        let ending = match self.ended {
-            None => ASKS,
-            Some(RequestEnded::AtKeyboard) => MOVED,
-            Some(RequestEnded::SettledThere) => SETTLED,
-            Some(RequestEnded::RanOut) => RAN_OUT,
-            Some(RequestEnded::RefusedByTool) => TOOL_REFUSED,
-            Some(RequestEnded::Allowed) => " Allowed.",
-            Some(RequestEnded::Refused) => " Refused.",
-        };
-        self.what.as_ref().map(|what| format!("Wants to {what}.{ending}"))
+        self.what.as_deref().map(|what| Say::Leave { what, ended: self.ended }.said())
     }
 }
 
@@ -392,7 +410,7 @@ pub(super) fn answer(app: &App, radio: &str, text: &str, said: &str, re: Option<
     inner.record(Entry::his(line, std::slice::from_ref(&session), shown));
     inner.touch(&entry);
     // his answer was taken as he gave it, and is in the chat as his own line: the words only confirm it
-    say(if question { "Sent to it." } else if allow { "Allowed." } else { "Refused." }).map(|r| Reply { done: true, ..r })
+    say(&if question { Say::SentToIt } else { Say::Answered { allow } }.said()).map(|r| Reply { done: true, ..r })
 }
 
 impl Inner {
@@ -425,10 +443,11 @@ impl Inner {
                     }
                 }
             }),
-            permit::Ended::SettledThere => self.close_line(&entry, permit::RequestEnded::SettledThere),
-            permit::Ended::RanOut => self.close_line(&entry, permit::RequestEnded::RanOut),
-            permit::Ended::RefusedByTool => self.close_line(&entry, permit::RequestEnded::RefusedByTool),
-            _ => self.close_line(&entry, permit::RequestEnded::AtKeyboard),
+            _ => {
+                if let Some(how) = ended.unanswered() {
+                    self.close_line(&entry, how);
+                }
+            }
         }
         // answered from a radio: that radio has it done with already, and only the others have its
         // notification taken down
@@ -436,7 +455,7 @@ impl Inner {
             super::push::done_on(self, ended_before, radio);
         }
         if let Some(s) = self.session(&agent_id) {
-            s.waiting = matches!(ended, permit::Ended::AtKeyboard | permit::Ended::Replaced);
+            s.waiting = ended.still_waits();
         }
     }
     /// At start: no harness is waiting on anything asked before the tower stopped, so every request for leave
@@ -444,7 +463,7 @@ impl Inner {
     pub(super) fn close_requests_from_before(&mut self) {
         let open: Vec<String> = self.log.iter().filter(|e| e.leave.is_some() && !e.options.is_empty()).map(|e| e.id.clone()).collect();
         for id in open {
-            self.close_line(&id, permit::RequestEnded::AtKeyboard);
+            self.close_line(&id, permit::RequestEnded::TowerRestarted);
         }
     }
     /// The line of a request that is over.
@@ -643,6 +662,26 @@ mod tests {
         std::fs::write(&second, used("t2") + &blocked("t2")).unwrap();
         assert!(becomes(&line, "Wants to run `rm -rf build`. Its tool refused it."), "{}", short(&line));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A tool whose connection dropped while its request was on his phone is not said to be asking at the
+    /// keyboard: the card says the tool was lost, the agent may still be waiting, and an answer now does nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_whose_tool_could_no_longer_be_heard_says_so() {
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let channel = push::channel_of(&phone).unwrap();
+        let app = super::super::http::tests::app_with("permit-lost", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone], "permission_wait": 180 }));
+        push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+        let asked = super::ask(&app, PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None });
+        let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
+        super::super::logged::take();
+        super::withdraw(&app, &asked.id, airband_core::radio::wire::Withdrawn::ToolLost);
+        let line = app.read().log.iter().find(|e| e.id == card).cloned().unwrap();
+        assert_eq!((line.short.as_deref(), line.options.is_empty()), (Some("Wants to run `make`. Lost touch with its tool."), true));
+        assert_eq!(line.leave.as_ref().and_then(|r| r.ended), Some(RequestEnded::ToolLost));
+        assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request for leave is taken back: its tool could no longer be heard; it is put to him again once it can be")));
+        assert!(app.change().session("a1").unwrap().waiting, "its tool may still be waiting at its keyboard");
+        assert!(matches!(super::asked_leave(&app, Some(&card)), Leave::Over));
     }
 
     /// The tool's nudge and its request come by two hooks in no set order: either way he gets one card. A

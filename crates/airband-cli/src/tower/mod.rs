@@ -70,6 +70,7 @@ mod route;
 mod sessions;
 mod state;
 mod saver;
+mod say;
 mod store;
 mod teams;
 mod access;
@@ -98,6 +99,7 @@ use sessions::*;
 use teams::*;
 use state::*;
 use store::*;
+use say::{Say, Unteamed, Waiting};
 
 use crate::config::{self, Config, Summarizer};
 use axum::extract::{Path, Query, Request, State};
@@ -137,8 +139,6 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 /// rule: no tool says whether that work is still running.
 const STILL_ITS_OWN_WORK_MS: u64 = 20 * 60 * 1000;
 
-/// What he is told when the agent his words or his tap were for has gone.
-const NOT_RUNNING: &str = "That agent is no longer running.";
 /// The variable an agent airband itself runs (a model on this computer) carries: whatever starts an agent for
 /// him takes it out, so the new agent reports to the tower.
 const INTERNAL_ENV: &str = "AIRBAND_INTERNAL";

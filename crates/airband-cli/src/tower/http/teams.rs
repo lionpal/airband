@@ -37,7 +37,7 @@ pub(super) async fn folders(State(app): State<Arc<App>>, Sent(ask): Sent<at::Fol
         folder_at(&ask.under).and_then(|at| {
             let entries = airband_io::files::entries(&at).map_err(|e| match e.kind() {
                 std::io::ErrorKind::PermissionDenied => FOLDER_REFUSED.to_string(),
-                _ => "That folder cannot be opened from here.".to_string(),
+                _ => Say::FolderUnopened.said(),
             })?;
             let mut inside: Vec<airband_core::radio::Folder> = entries.into_iter().filter(|e| e.is_dir())
                 .filter_map(|e| Some(airband_core::radio::Folder { name: e.file_name()?.to_str()?.to_string(), path: e.display().to_string() }))
@@ -54,7 +54,7 @@ pub(super) async fn folders(State(app): State<Arc<App>>, Sent(ask): Sent<at::Fol
             Ok(Json(f))
         }
         Ok(Ok(Err(why))) => Err(no(why)),
-        Ok(Err(_)) => Err(no("That folder cannot be opened from here.")),
+        Ok(Err(_)) => Err(no(Say::FolderUnopened.said())),
         Err(_) => Err(no(FOLDER_SLOW)),
     }
 }
@@ -81,7 +81,7 @@ pub(super) async fn project(State(app): State<Arc<App>>, Sent(new): Sent<at::Pro
     // its first agent, with nothing to do yet, when the tower runs agents itself: the team is then there to see.
     // Which starts one, when that is not settled, is asked when he says what it should do.
     if !starts.is_ok_and(|(_, l)| l.held.is_some()) {
-        return Ok(Json(airband_core::radio::ProjectMade { say: format!("{name} is ready. Say launch {name}, then what it should do."), team: name, id: id.into() }));
+        return Ok(Json(airband_core::radio::ProjectMade { say: Say::ProjectReady(&name).said(), team: name, id: id.into() }));
     }
     let place = Place { name: name.clone(), folder: at };
     let reply = launch::launch(&app, &place, &Idea { tool: new.tool.clone(), project: Some(place.clone()), model: None, effort: None, task: String::new() }).await.unwrap_or_else(|refused| refused);

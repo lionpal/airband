@@ -237,7 +237,7 @@ fn a_request_for_leave_offers_an_answer_only_while_the_harness_waits() {
     inner.reap();
     let over = card(&inner, &line);
     assert!(!over.permission && over.options.is_empty() && inner.permits.is_empty());
-    assert_eq!(over.text, permit::Request { ended: Some(permit::RequestEnded::AtKeyboard), ..permit::Request::waiting("run `make`") }.line().unwrap());
+    assert_eq!(over.text, "Wants to run `make`. It stopped waiting for your answer.");
     // it is still known as a request for leave, so a late answer is not taken for words to the agent
     assert!(inner.log.iter().any(|e| e.id == line && e.leave.is_some()));
 }
@@ -268,10 +268,12 @@ fn every_way_a_request_ends_closes_its_line_and_says_whether_the_agent_waits() {
     let line = open(&mut inner, "p3");
     inner.close_permit("p3", permit::Ended::Replaced);
     assert!(card(&inner, &line).options.is_empty() && !inner.permits.contains_key("p3") && inner.unheard().next().is_none());
+    assert_eq!(card(&inner, &line).text, "Wants to run `make`. It asked something newer.", "never that it asks at the keyboard");
     // nobody asks after it any more: it was answered at the keyboard, or the agent has gone
     let line = open(&mut inner, "p4");
     inner.close_permit("p4", permit::Ended::Gone);
     assert!(card(&inner, &line).options.is_empty() && !inner.permits.contains_key("p4") && inner.unheard().next().is_none() && !waits(&mut inner));
+    assert_eq!(card(&inner, &line).text, "Wants to run `make`. It stopped waiting for your answer.", "never that it asks at the keyboard");
     // a request that is already over is not ended twice
     inner.close_permit("p4", permit::Ended::Answered(true, String::new(), "phone".into()));
     assert!(!inner.permits.contains_key("p4"));
@@ -288,6 +290,7 @@ fn a_request_from_before_the_tower_started_is_over() {
     inner.close_requests_from_before();
     let c = card(&inner, &line);
     assert!(!c.permission && c.options.is_empty(), "{c:?}");
+    assert_eq!(c.text, "Wants to run `make`. airband restarted before you answered.", "never that it asks at the keyboard");
     assert!(inner.log.iter().any(|e| e.id == line && e.leave.is_some()));
 }
 

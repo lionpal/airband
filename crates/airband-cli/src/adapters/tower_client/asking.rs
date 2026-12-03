@@ -76,12 +76,13 @@ pub(crate) enum Still {
 }
 
 /// Why a question is taken back from him, from what the tool said last and whether its time ran out. Only a
-/// tool that said so has settled it: one that could no longer be heard still asks at its keyboard.
+/// tool that said so has settled it: one that could no longer be heard is said to be that, and is asked again.
 fn withdrawn_for(heard: Still, ran_out: bool) -> wire::Withdrawn {
     match heard {
         Still::Settled => wire::Withdrawn::SettledThere,
         Still::Waiting | Still::Lost if ran_out => wire::Withdrawn::RanOut,
-        Still::Waiting | Still::Lost => wire::Withdrawn::Unanswered,
+        Still::Waiting => wire::Withdrawn::Unanswered,
+        Still::Lost => wire::Withdrawn::ToolLost,
     }
 }
 
@@ -144,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_tool_that_could_no_longer_be_heard_is_asked_again_and_not_called_settled() {
-        assert_eq!(withdrawn_for(Still::Lost, false), wire::Withdrawn::Unanswered);
+        assert_eq!(withdrawn_for(Still::Lost, false), wire::Withdrawn::ToolLost);
         assert_eq!(withdrawn_for(Still::Lost, true), wire::Withdrawn::RanOut);
         assert_eq!(withdrawn_for(Still::Settled, false), wire::Withdrawn::SettledThere);
         assert_eq!(withdrawn_for(Still::Waiting, false), wire::Withdrawn::Unanswered);

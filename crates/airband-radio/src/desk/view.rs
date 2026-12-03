@@ -54,7 +54,7 @@ impl crate::kept::Rejoin for Marks {
 
 impl ReadMarks {
     pub(super) fn load(dir: &str) -> Self {
-        let (kept, keeper, opened) = crate::kept::open::<Option<Marks>>(crate::kept::file(dir, "read.json"), "What you have read, and your default computer,");
+        let (kept, keeper, opened) = crate::kept::open::<Option<Marks>>(crate::kept::file(dir, "read.json"), "What you have read, and your main computer,");
         ReadMarks { marks: kept.unwrap_or_else(Marks::begun), keeper, opened }
     }
     /// Keep them on the device. The words to tell him when they could not be kept.

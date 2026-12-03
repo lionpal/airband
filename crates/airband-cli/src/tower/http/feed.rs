@@ -138,7 +138,7 @@ pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>,
 pub(super) async fn picture_part(Path(id): Path<String>, Ask(wire::PartQuery { from }): Ask<at::Picture>) -> Answer<at::Picture> {
     match tokio::task::spawn_blocking(move || pictures::part(&id, from)).await {
         Ok(part) => part.map(Json).map_err(No),
-        Err(e) => Err(No(Refusal::NotNow { reason: format!("airband could not read that picture ({e}).") })),
+        Err(e) => Err(No(Refusal::NotNow { reason: Say::PictureUnread(&e.to_string()).said() })),
     }
 }
 

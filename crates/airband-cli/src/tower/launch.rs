@@ -312,10 +312,7 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
 
 /// The one way he is asked what a new agent should do: with the project when it is known.
 pub(super) fn what_to_do(project: Option<&str>) -> String {
-    match project {
-        Some(project) => format!("What should it do? Say launch {project}, then the task."),
-        None => "What should it do? Say launch, then the task.".to_string(),
-    }
+    Say::HowToLaunch(project).said()
 }
 
 /// Who his words are shown as going to when they start a new agent, before it has a name of its own.

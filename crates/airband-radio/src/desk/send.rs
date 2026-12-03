@@ -133,7 +133,7 @@ impl Desk {
         };
         for (radio, team) in radios {
             // what the chat shows for it is what the stopped agents are told
-            radio.queue_as(Outgoing { scope: team, ..Outgoing::of("Keep going.".into()) }.with_act(Some(&Act::Control { control: airband_core::routing::Control::Poke })), Carry::Nothing);
+            radio.queue_as(Outgoing { scope: team, ..Outgoing::of(airband_core::routing::KEEP_GOING.into()) }.with_act(Some(&Act::Control { control: airband_core::routing::Control::Poke })), Carry::Nothing);
         }
         self.shared.host.changed();
     }

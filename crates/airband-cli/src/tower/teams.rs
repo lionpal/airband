@@ -69,7 +69,7 @@ impl Inner {
     /// check every chosen name goes through; `Err` says why it cannot be.
     pub(super) fn chosen_team(&self, name: &str, except: Option<&TeamId>) -> Result<TeamName, String> {
         let name = TeamName::new(name)?;
-        if self.name_free(name.as_str(), except) { Ok(name) } else { Err(format!("There is already a team called {name}, here or on another of your computers.")) }
+        if self.name_free(name.as_str(), except) { Ok(name) } else { Err(Say::TeamNameTaken(name.as_str()).said()) }
     }
     /// A new team in a folder, called `name`, with `named` when he chose that name. Its id: the folder as it
     /// really is. The one way a folder's team is made.
@@ -140,12 +140,12 @@ impl Inner {
     /// with it. Returns the name it now has.
     pub(super) fn rename_team(&mut self, team: &TeamId, to: &str) -> Result<TeamName, String> {
         if !self.teams.contains_key(team) {
-            return Err("That team is not on this computer any more.".into());
+            return Err(Say::TeamGone.said());
         }
         // whether another team has the name is asked once, as it is given
         let to = TeamName::new(to)?;
         if !self.set_team_name(team, &to) {
-            return Err(format!("There is already a team called {to}, here or on another of your computers."));
+            return Err(Say::TeamNameTaken(to.as_str()).said());
         }
         if let Some(t) = self.teams.get_mut(team) {
             t.named = true;

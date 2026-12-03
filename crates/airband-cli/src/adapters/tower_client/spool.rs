@@ -60,12 +60,22 @@ pub(super) fn send(event: &AgentEvent) -> Sent {
     }
 }
 
+/// Why the tower did not take a kept event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Untaken {
+    /// It read it and said no, saying why: kept, it would only be refused again.
+    Refused(String),
+    /// It could not take it just now (it could not write it down): it is kept, with those after it, for the next
+    /// look.
+    NotNow,
+}
+
 /// The tower takes what was kept for it, oldest first, by `take`: it is the tower that calls this, and it
 /// takes each as it takes any event. One it refuses is let go, as one posted to it then would have been, so
-/// it never holds up the rest. Something kept for more than ten minutes, or that does not read, is thrown
-/// away: the tower was away for longer than an update takes, and what an agent said then is no longer news
-/// to act on.
-pub(crate) fn drain_spool(take: impl Fn(AgentEvent) -> Result<(), String>) {
+/// it never holds up the rest; one it cannot take just now is kept, and so is the rest, in order, for the next
+/// look. Something kept for more than ten minutes, or that does not read, is thrown away: the tower was away
+/// for longer than an update takes, and what an agent said then is no longer news to act on.
+pub(crate) fn drain_spool(take: impl Fn(AgentEvent) -> Result<(), Untaken>) {
     drain(&config::dir().join("spool"), take)
 }
 /// An event kept whole, by the name `spool` gives it. A file still being written is hidden beside it under
@@ -74,15 +84,18 @@ pub(super) fn spooled(path: &std::path::Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.') && n.ends_with(".json"))
 }
 
-pub(super) fn drain(dir: &std::path::Path, take: impl Fn(AgentEvent) -> Result<(), String>) {
+pub(super) fn drain(dir: &std::path::Path, take: impl Fn(AgentEvent) -> Result<(), Untaken>) {
     let Ok(mut kept) = airband_io::files::entries(dir).map(|d| d.into_iter().filter(|p| spooled(p)).collect::<Vec<_>>()) else { return };
     kept.sort();
     for path in kept {
         let old = airband_io::files::age(&path).is_some_and(|age| age > Duration::from_secs(600));
-        if let Some(event) = airband_io::files::read_bytes(&path).ok().flatten().and_then(|b| serde_json::from_slice::<AgentEvent>(&b).ok()).filter(|_| !old)
-            && let Err(why) = take(event) {
-                eprintln!("airband: a kept report was refused: {why}");
+        if let Some(event) = airband_io::files::read_bytes(&path).ok().flatten().and_then(|b| serde_json::from_slice::<AgentEvent>(&b).ok()).filter(|_| !old) {
+            match take(event) {
+                Ok(()) => {}
+                Err(Untaken::Refused(why)) => eprintln!("airband: a kept report was refused: {why}"),
+                Err(Untaken::NotNow) => return,
             }
+        }
         airband_io::files::remove(&path).ok();
     }
 }

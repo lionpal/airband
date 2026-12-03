@@ -88,10 +88,12 @@ impl Taken {
     }
 }
 
-/// The same for an event a watcher inside the tower saw: written down first, as one that came over HTTP is.
-pub(super) fn record_and_take(app: &Arc<App>, ev: AgentEvent) -> Result<(), String> {
-    app.store.event(&serde_json::to_value(&ev).unwrap_or_default());
-    take(app, ev)
+/// The same for an event a watcher inside the tower saw: written down first, as one that came over HTTP is, and
+/// not acted on when it cannot be.
+pub(super) fn record_and_take(app: &Arc<App>, ev: AgentEvent) -> Result<(), crate::adapters::Untaken> {
+    use crate::adapters::Untaken;
+    app.store.event(&serde_json::to_value(&ev).unwrap_or_default()).map_err(|_| Untaken::NotNow)?;
+    take(app, ev).map_err(Untaken::Refused)
 }
 
 pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), String> {

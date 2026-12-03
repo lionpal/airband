@@ -95,7 +95,7 @@ impl Settings {
         // read again now it is held: the settings as the file has them this moment
         let mut cfg = (*self.current()).clone();
         if let Some(why) = self.unread() {
-            return Err(format!("This computer's settings cannot be read right now: {why}"));
+            return Err(Say::SettingsUnread(&why).said());
         }
         let made = f(&mut cfg);
         if let Some((held, file)) = &held {

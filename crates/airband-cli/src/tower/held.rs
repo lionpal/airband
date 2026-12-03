@@ -263,7 +263,7 @@ pub(super) async fn tell(app: &Arc<App>, id: &str, text: &str, lines: &[String])
     Ok(())
 }
 async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Result<(), String> {
-    let kept = app.read().kept_held(id).ok_or("airband is no longer running this agent")?;
+    let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
     let words = || crate::hold::Tell::Say(text.to_string(), receipt.to_string());
     if tell_holder(&kept, words()).await.is_ok() {
         return Ok(());
@@ -333,11 +333,11 @@ pub(super) async fn flush(app: &Arc<App>, id: &str) {
 pub(super) async fn stop(app: &Arc<App>, id: &str) -> Result<(), String> {
     let (session, kept) = {
         let inner = app.read();
-        let s = inner.find(id).cloned().ok_or(NOT_RUNNING)?;
+        let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
         if s.agent.deliver != Some(Deliver::Held) {
             return Err("Only an agent airband runs can be stopped from here. Take it over first.".into());
         }
-        let kept = inner.kept_held(id).ok_or("airband is no longer running this agent.")?;
+        let kept = inner.kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
         // a program that reads lines can be stopped only if its launcher says what line stops it
         if matches!(app.cfg().launchers.get(&kept.launcher).and_then(|l| l.held.as_ref()), None | Some(config::Held::Lines { stop: None, .. })) {
             return Err("Its launcher has no way to stop it.".into());
@@ -423,7 +423,7 @@ pub(super) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, model: Opti
     };
     if taken == Some(None) {
         end(app, &kept.id).await;
-        return Err(NotStarted::Told("It has no team airband can put it in.".into()));
+        return Err(NotStarted::Told(Say::NoTeam(Unteamed::NotStarted).said()));
     }
     if task.is_empty() {
         app.kick.notify_one();
@@ -532,7 +532,7 @@ pub(super) fn can_take_over(inner: &Inner, s: &Session, carried: &[String]) -> b
 pub(super) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), String> {
     let (session, launcher) = {
         let inner = app.read();
-        let s = inner.find(id).cloned().ok_or(NOT_RUNNING)?;
+        let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
         // carried on by a launcher that runs this agent's own harness: never one tool's session under another
         let launcher = holder_for(&app.cfg(), &s.agent.harness);
         (s, launcher)
@@ -557,7 +557,7 @@ pub(super) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), String> {
     // nothing is ended that the tower could not then hold: a team must be there for it before its terminal
     // session goes
     if !a_team_can_hold(&app.read(), &cwd) {
-        return Err("It has no team airband can put it in, so it was left running in its terminal.".into());
+        return Err(Say::NoTeam(Unteamed::LeftRunning).said());
     }
     // ending it signs it off: written down first is the team it goes back to, by whoever put it there
     app.change().put(id, &session.team, session.moved.unwrap_or(Mover::Tower));
@@ -596,7 +596,7 @@ pub(super) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), String> {
     if !taken {
         // the session goes on in the holder just started: let it go, so nothing runs that nobody can speak to
         end(app, id).await;
-        return Err("It has no team airband can put it in, so it was stopped.".into());
+        return Err(Say::NoTeam(Unteamed::Stopped).said());
     }
     log(format!("took over {}", short_id(id)));
     Ok(())
