@@ -37,7 +37,7 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
                     let mut inner = app.change();
                     match inner.session(&t.agent.id).filter(|s| !s.waiting) {
                         Some(s) => {
-                            s.queue.push((message_id.to_string(), words.clone()));
+                            s.queue.push(Queued { line: message_id.to_string(), words: words.clone() });
                             true
                         }
                         None => false,

@@ -98,7 +98,7 @@ fn a_long_request_for_leave_is_still_one_with_no_allow_from_the_lock_screen() {
     assert!(n.holding && n.until.is_none(), "{n:?}");
     inner.permits.get_mut("p").unwrap().until = Some(4_000_000_000);
     assert_eq!(notice(&inner, inner.log.last().unwrap(), "mini").until, Some(4_000_000_000));
-    inner.permits.get_mut("p").unwrap().decided = Some((true, String::new()));
+    inner.permits.get_mut("p").unwrap().decided = Some(permit::Decided { allow: true, reason: String::new() });
     let n = notice(&inner, inner.log.last().unwrap(), "mini");
     assert!(!n.holding && n.until.is_none(), "{n:?}");
 }
@@ -251,7 +251,7 @@ fn a_question_its_answers_and_its_reminder_say_the_chats_words() {
     // heard on a call, and not answered: the reminder is the same transmission, word for word
     crate::adapters::test_env::set("AIRBAND_REMIND_SECONDS", "0");
     inner.call("car");
-    inner.offered.insert(q.id.clone(), (1, Instant::now()));
+    inner.offered.insert(q.id.clone(), crate::tower::state::Offering { times: 1, last: Instant::now() });
     let again = reminder(&mut inner, "car").expect("a reminder is owed");
     assert_eq!(again.id, q.id);
     assert_eq!(transmission(&inner, &again, Kind::NeedsYou, 0).say, read.say);
@@ -342,10 +342,24 @@ async fn a_notification_is_taken_down_on_every_phone_but_the_one_done_with_it() 
     inner.ended.clear();
     shown(&app, "e", vec![p.clone()], 5, 5);
     sent(&app, "e");
-    inner.call(&p).has = inner.rev;
+    inner.call(&p).has = inner.rev();
     read_on(&app, &mut inner, &p);
     assert!(inner.ended.iter().all(|e| e.id != "e") && !crate::lock::held(&app.push.shown).contains_key("e"));
     // what is shown is kept across a restart
     app.flush();
     assert!(app.store.notified().unwrap().contains_key("d"));
+}
+
+/// A notification says what its agent is doing as it is sent, as the roster says it, so the phone's tile goes by
+/// that and not by having been woken; a line no agent on the roster said says nothing of it.
+#[test]
+fn a_notice_says_what_its_agent_is_doing_as_the_roster_does() {
+    let mut inner = tower();
+    let r = line(&mut inner, "r", Some(Kind::Report), Some("Shipped."));
+    assert_eq!(notice(&inner, &r, "mini").state, Some(airband_core::radio::AgentState::Working));
+    inner.session("a").unwrap().waiting = true;
+    let q = line(&mut inner, "q", Some(Kind::NeedsYou), Some("Ship it?"));
+    assert_eq!(notice(&inner, &q, "mini").state, Some(airband_core::radio::AgentState::Asking));
+    let stray = Entry { id: "x".into(), agent: Some("gone".into()), ..Entry::default() };
+    assert_eq!(notice(&inner, &stray, "mini").state, None);
 }

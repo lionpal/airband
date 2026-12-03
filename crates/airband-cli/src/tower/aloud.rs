@@ -16,6 +16,10 @@ pub(crate) enum Aloud {
     /// Given to a radio to read out. It has not yet said whether he heard it.
     Handed { radio: String, at: u64 },
     Heard { radio: String, at: u64 },
+    /// He had it on screen in front of him on this radio, which counts as having read it
+    /// ([`airband_core::radio::rules::seen_is_read`]): it is not read out. A tower from before this was kept
+    /// reads it as not for reading, which it also is.
+    Seen { radio: String, at: u64 },
     /// It will not be read out, and why. `missed`: it was still to be read to a radio on a call when that was
     /// decided, so he was listening and did not hear it. [`Inner::set_aloud`] works that out; nobody else sets it.
     Dropped {
@@ -52,6 +56,7 @@ impl Aloud {
     pub(super) fn ends_news(&self) -> Option<airband_core::radio::Withdrawn> {
         match self {
             Aloud::Heard { .. } => Some(airband_core::radio::Withdrawn::Heard),
+            Aloud::Seen { .. } => Some(airband_core::radio::Withdrawn::Read),
             Aloud::Dropped { why, .. } => Some(airband_core::radio::Withdrawn::NotRead { reason: *why }),
             Aloud::No | Aloud::Waiting | Aloud::Handed { .. } => None,
         }
@@ -63,6 +68,7 @@ impl Aloud {
             Aloud::Waiting => "waiting".into(),
             Aloud::Handed { radio, .. } => format!("handed to {}", super::radio_tag(radio)),
             Aloud::Heard { radio, .. } => format!("heard on {}", super::radio_tag(radio)),
+            Aloud::Seen { radio, .. } => format!("seen on {}", super::radio_tag(radio)),
             Aloud::Dropped { why, .. } => format!("dropped ({})", super::store::word(why).map(|w| w.replace('_', " ")).unwrap_or_default()),
         }
     }
@@ -86,15 +92,17 @@ impl Inner {
         let ended = if e.aloud.unheard() { to.ends_news() } else { None };
         let was_news = e.aloud.unheard();
         e.aloud = to;
+        // seen on a radio: that radio has it done with, and only his other phones have its notification taken down
         if let Some(why) = ended {
-            self.ended.push(super::push::Ending { id: id.to_string(), why, by: None });
+            let by = match &e.aloud {
+                Aloud::Seen { radio, .. } => Some(radio.clone()),
+                _ => None,
+            };
+            self.ended.push(super::push::Ending { id: id.to_string(), why, by });
         }
         self.unsaved.borrow_mut().insert(id.to_string());
         // a radio is sent the line again, to mark it, and when it stopped or started being news, to follow that
-        if e.aloud.not_read().is_some() || e.aloud.unheard() != was_news {
-            self.rev += 1;
-            e.rev = self.rev;
-        }
+        let sent_again = e.aloud.not_read().is_some() || e.aloud.unheard() != was_news;
         // not to be read by the radio that had it (it is heard, or is not to be read after all, or goes back in
         // the queue): that radio is not waited on for it any more
         if !matches!(e.aloud, Aloud::Handed { .. }) {
@@ -107,6 +115,9 @@ impl Inner {
                     call.handed = None;
                 }
             }
+        }
+        if sent_again {
+            self.touch(id);
         }
         log(&line);
         self.aloud_trail.push_back(format!("{} {line}", clock()));
@@ -152,8 +163,8 @@ impl Inner {
     /// He has just turned reading aloud on: what was said long before is in the chat for him to read, and is
     /// not read out now, hours late.
     pub(super) fn leave_old_news(&mut self) {
-        let recent = now_ms().saturating_sub(STILL_NEWS.as_millis() as u64);
-        let old: Vec<String> = self.unheard().filter(|e| e.at < recent).map(|e| e.id.clone()).collect();
+        let now = now_ms();
+        let old: Vec<String> = self.unheard().filter(|e| !airband_core::radio::rules::still_news(e.at, now)).map(|e| e.id.clone()).collect();
         for id in old {
             self.set_aloud(&id, Aloud::dropped(Dropped::Stale));
         }
@@ -162,14 +173,22 @@ impl Inner {
     /// it reported in the last while is still his news.
     pub(super) fn settle_reading(&mut self) {
         let live: HashSet<String> = self.sessions.iter().map(|s| s.agent.id.clone()).collect();
-        let recent = now_ms().saturating_sub(STILL_NEWS.as_millis() as u64);
-        let unheard: Vec<(String, bool, bool, bool)> = self.unheard().map(|e| (e.id.clone(), e.agent.as_ref().is_some_and(|a| live.contains(a)), matches!(e.kind, Some(Kind::Report | Kind::Unjudged)), e.at >= recent)).collect();
-        for (id, live, report, recent) in unheard {
-            self.set_aloud(&id, match (live, report, recent) {
-                (true, _, _) | (false, true, true) => Aloud::Waiting,
-                (false, true, false) => Aloud::dropped(Dropped::Stale),
-                (false, false, _) => Aloud::dropped(Dropped::AgentGone),
-            });
+        let now = now_ms();
+        let settled: Vec<(String, Aloud)> = self
+            .unheard()
+            .map(|e| {
+                let live = e.agent.as_ref().is_some_and(|a| live.contains(a));
+                let report = matches!(e.kind, Some(Kind::Report | Kind::Unjudged));
+                let to = match (live, report, airband_core::radio::rules::still_news(e.at, now)) {
+                    (true, _, _) | (false, true, true) => Aloud::Waiting,
+                    (false, true, false) => Aloud::dropped(Dropped::Stale),
+                    (false, false, _) => Aloud::dropped(Dropped::AgentGone),
+                };
+                (e.id.clone(), to)
+            })
+            .collect();
+        for (id, to) in settled {
+            self.set_aloud(&id, to);
         }
     }
 }

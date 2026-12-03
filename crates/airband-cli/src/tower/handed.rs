@@ -76,7 +76,7 @@ impl Inner {
     /// The answer to an utterance leaves agents pending: it is kept, to be changed and told again as each tool says.
     pub(super) fn due(&mut self, utterance: &str, radio: &str, reply: &Reply) {
         if !reply.pending.is_empty() {
-            self.due.insert(utterance.to_string(), (radio.to_string(), reply.clone()));
+            self.due.insert(utterance.to_string(), Due { radio: radio.to_string(), reply: reply.clone() });
         }
     }
 
@@ -125,7 +125,7 @@ impl Inner {
                 Err(_) => self.turned_away(line, &h.agent),
             }
         }
-        let Some((radio, mut reply)) = self.due.get(&said).cloned() else { return };
+        let Some(Due { radio, mut reply }) = self.due.get(&said).cloned() else { return };
         reply.pending.retain(|a| *a != h.agent);
         if outcome.is_err() {
             let name = self.find(&h.agent).map(|s| airband_core::prose::capital(&self.called(s).said)).unwrap_or_else(|| "That agent".into());
@@ -139,10 +139,10 @@ impl Inner {
     /// here too, so a radio that asks again meanwhile is told it as it now is, whether or not the database has
     /// it yet; the oldest settled ones make way, long since written.
     fn told_again(&mut self, utterance: &str, radio: &str, reply: Reply) {
-        self.answered.push((utterance.to_string(), reply.clone()));
-        self.due.insert(utterance.to_string(), (radio.to_string(), reply.clone()));
+        self.answered.push(Answered { id: utterance.to_string(), reply: reply.clone() });
+        self.due.insert(utterance.to_string(), Due { radio: radio.to_string(), reply: reply.clone() });
         if self.due.len() > DUE_KEEP {
-            let settled: Vec<String> = self.due.iter().filter(|(_, (_, r))| r.pending.is_empty()).map(|(u, _)| u.clone()).collect();
+            let settled: Vec<String> = self.due.iter().filter(|(_, d)| d.reply.pending.is_empty()).map(|(u, _)| u.clone()).collect();
             for u in settled.into_iter().take(self.due.len() - DUE_KEEP) {
                 self.due.remove(&u);
             }
@@ -154,8 +154,8 @@ impl Inner {
     /// tower no longer listens to (it has restarted since) can never hear: it is not known whether those agents
     /// have his words, and he is told so.
     pub(super) fn answer_now(&mut self, utterance: &str, kept: Reply) -> Reply {
-        if let Some((_, reply)) = self.due.get(utterance) {
-            return reply.clone();
+        if let Some(due) = self.due.get(utterance) {
+            return due.reply.clone();
         }
         if kept.pending.is_empty() {
             return kept;
@@ -165,7 +165,7 @@ impl Inner {
             missed(&mut reply, agent, NotReachable::Untold);
         }
         reply.say = "airband restarted before it was let in.".into();
-        self.answered.push((utterance.to_string(), reply.clone()));
+        self.answered.push(Answered { id: utterance.to_string(), reply: reply.clone() });
         reply
     }
 

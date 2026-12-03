@@ -15,7 +15,7 @@ fn real(folder: &str) -> String {
 }
 fn says(inner: &mut Inner, agent_id: &str, kind: Kind, text: &str) -> String {
     let s = inner.find(agent_id).unwrap().clone();
-    let id = format!("m{}", inner.seq + 1);
+    let id = format!("m{}", inner.seq() + 1);
     inner.record(Entry::said(id.clone(), &s, Some(kind), text.into()));
     id
 }
@@ -120,10 +120,10 @@ fn an_agent_taken_over_keeps_its_name_and_the_radios_are_told() {
     inner.record(Entry::said("m1".into(), &s, None, "done".into()));
     // back from a new process under another number, as checking in again can give it
     inner.session("a").unwrap().callsign.number = "two".into();
-    let rev = inner.rev;
+    let rev = inner.rev();
     assert!(inner.keep_name("a", first.clone()));
     assert_eq!(inner.find("a").unwrap().callsign, first);
-    assert!(inner.rev > rev && inner.log.iter().find(|e| e.id == "m1").unwrap().rev > rev);
+    assert!(inner.rev() > rev && inner.log.iter().find(|e| e.id == "m1").unwrap().rev > rev);
     // a name someone else has taken meanwhile is not taken from them
     joins(&mut inner, &agent("b", "/x/shop", None));
     let b = inner.find("b").unwrap().callsign.clone();
@@ -169,7 +169,7 @@ fn a_renamed_team_keeps_its_lines_its_folder_and_its_id() {
     assert!(inner.taken_elsewhere(&[theirs]));
     let b = inner.find("b").unwrap();
     assert_eq!((b.team.as_str(), b.callsign.project.as_str()), (garden.as_str(), "laptop garden"));
-    assert_eq!(inner.roster_entries(&[])[0].team, garden);
+    assert_eq!(inner.roster_entries(&Default::default())[0].team, garden);
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn one_found_by_its_tools_list_goes_to_the_team_it_was_started_under_when_it_say
 /// A request for leave from `agent_id`, as `permit::ask` records it.
 fn asks_leave(inner: &mut Inner, agent_id: &str, permit: &str, what: &str) -> String {
     let s = inner.find(agent_id).unwrap().clone();
-    let id = format!("m{}", inner.seq + 1);
+    let id = format!("m{}", inner.seq() + 1);
     let request = permit::Request::waiting(what);
     let line = request.line().unwrap();
     inner.record(Entry { short: Some(line.clone()), options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit.into()), leave: Some(request), ..Entry::said(id.clone(), &s, Some(Kind::NeedsYou), line) });
@@ -257,8 +257,8 @@ fn every_way_a_request_ends_closes_its_line_and_says_whether_the_agent_waits() {
     };
     // he answered: his answer waits to be collected, the line offers nothing more, and the agent goes on
     let line = open(&mut inner, "p1");
-    inner.close_permit("p1", permit::Ended::Answered(true, String::new(), "phone".into()));
-    assert_eq!(inner.permits["p1"].decided, Some((true, String::new())));
+    inner.close_permit("p1", permit::Ended::Answered { allow: true, reason: String::new(), radio: "phone".into() });
+    assert_eq!(inner.permits["p1"].decided, Some(permit::Decided { allow: true, reason: String::new() }));
     assert!(card(&inner, &line).options.is_empty() && !card(&inner, &line).permission && inner.unheard().next().is_none() && !waits(&mut inner));
     assert_eq!(card(&inner, &line).text, "Wants to run `make`. Allowed.", "and says how he answered");
     // the harness gave up waiting and asks at its keyboard: the line says so, and the agent still waits
@@ -277,7 +277,7 @@ fn every_way_a_request_ends_closes_its_line_and_says_whether_the_agent_waits() {
     assert!(card(&inner, &line).options.is_empty() && !inner.permits.contains_key("p4") && inner.unheard().next().is_none() && !waits(&mut inner));
     assert_eq!(card(&inner, &line).text, "Wants to run `make`. It stopped waiting for your answer.", "never that it asks at the keyboard");
     // a request that is already over is not ended twice
-    inner.close_permit("p4", permit::Ended::Answered(true, String::new(), "phone".into()));
+    inner.close_permit("p4", permit::Ended::Answered { allow: true, reason: String::new(), radio: "phone".into() });
     assert!(!inner.permits.contains_key("p4"));
 }
 
@@ -319,7 +319,7 @@ fn a_question_stays_open_through_a_rename_and_follows_the_agent() {
     let mut inner = Inner::default();
     joins(&mut inner, &agent("a", "/x/backoffice", None));
     let q = says(&mut inner, "a", Kind::NeedsYou, "Ship it?");
-    let before = inner.rev;
+    let before = inner.rev();
     joins(&mut inner, &agent("a", "/x/backoffice", Some("backoffice login fix")));
     assert!(inner.open_ids().contains(&q));
     let m = inner.message(&inner.log[0]);
@@ -410,7 +410,7 @@ fn each_radio_has_its_own_call() {
 /// Something an agent said that is in the reading queue, as `intake::enqueue` leaves it once judged.
 fn queued(inner: &mut Inner, agent_id: &str, kind: Kind, text: &str) -> String {
     let s = inner.find(agent_id).unwrap().clone();
-    let id = format!("m{}", inner.seq + 1);
+    let id = format!("m{}", inner.seq() + 1);
     inner.record(Entry { aloud: Aloud::Waiting, short: Some(text.into()), ..Entry::said(id.clone(), &s, Some(kind), text.into()) });
     id
 }
@@ -477,7 +477,7 @@ fn a_line_dropped_while_he_was_listening_is_marked_as_missed_with_its_reason() {
     // a radio on a call: the same thing is something he was listening for and did not hear
     inner.radio_says("car", ON_CALL);
     let report = queued(&mut inner, "a", Kind::Report, "Shipped.");
-    let before = inner.rev;
+    let before = inner.rev();
     inner.set_aloud(&report, Aloud::dropped(Dropped::Superseded));
     let line = inner.log.iter().find(|e| e.id == report).unwrap();
     assert_eq!(inner.message(line).not_read, Some(Dropped::Superseded));
@@ -522,14 +522,14 @@ fn a_radio_is_where_it_says_it_is() {
 fn what_came_of_what_he_said_is_told_to_the_radio_that_said_it() {
     use airband_core::radio::Outcome;
     let mut inner = Inner::default();
-    let before = inner.rev;
+    let before = inner.rev();
     inner.settle("phone", "u1", Outcome::Answered { reply: Reply { say: "Sent to shop one.".into(), ..Reply::default() } });
     inner.settle("desk", "u2", Outcome::Rejected { why: airband_core::radio::Rejected::TooOld });
     // each radio is told its own, once it asks from before the outcome
     assert_eq!(inner.settled_for("phone", Some(before)).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["u1"]);
     assert_eq!(inner.settled_for("desk", None).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["u2"]);
     // and not again once it has asked from after it
-    assert!(inner.settled_for("phone", Some(inner.rev)).is_empty());
+    assert!(inner.settled_for("phone", Some(inner.rev())).is_empty());
     // only so many are kept; the database has the rest for a radio that asks again by id
     (0..SETTLED_KEEP + 5).for_each(|n| inner.settle("phone", &format!("n{n}"), Outcome::Taken));
     assert_eq!(inner.settled.len(), SETTLED_KEEP);

@@ -55,10 +55,16 @@ pub(in crate::tower) async fn set_reader(settings: &Settings, wanted: airband_co
 
 /// What can read on this tower, for a radio that offers the choice: the tower's own list for its own job, so
 /// a phone with another copy of the catalogue offers nothing this tower would refuse.
+/// What reads now, by its ids: what a radio tells by that it has changed.
+pub(in crate::tower) fn reads_now(settings: &Settings) -> airband_core::radio::Reading {
+    let cfg = settings.current();
+    let now = &cfg.summarizer;
+    if now.is_none() { airband_core::radio::Reading::Nothing } else { airband_core::radio::Reading::Offer(airband_core::radio::OfferName { provider: now.kind.clone(), offer: now.offer.clone() }) }
+}
+
 pub(in crate::tower) fn offered(settings: &Settings) -> airband_core::radio::ReadsOffered {
     use airband_core::radio::{ReadsAsk, ReadsOffer, ReadsOffered};
     let cfg = settings.current();
-    let now = &cfg.summarizer;
     let kept: BTreeSet<&str> = cfg.keys.values().map(|k| k.provider.as_str()).collect();
     let offers = crate::providers::in_order(Job::Summary)
         .into_iter()
@@ -78,7 +84,11 @@ pub(in crate::tower) fn offered(settings: &Settings) -> airband_core::radio::Rea
             asks: o.asks.iter().map(|a| ReadsAsk { field: a.field.clone(), question: a.question.clone(), usual: a.usual.clone() }).collect(),
         })
         .collect();
-    ReadsOffered { now: (!now.is_none()).then(|| airband_core::radio::OfferName { provider: now.kind.clone(), offer: now.offer.clone() }), failed: settings.failed(), offers }
+    let now = match reads_now(settings) {
+        airband_core::radio::Reading::Offer(name) => Some(name),
+        airband_core::radio::Reading::Nothing => None,
+    };
+    ReadsOffered { now, failed: settings.failed(), offers }
 }
 
 #[cfg(test)]
