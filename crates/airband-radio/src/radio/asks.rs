@@ -103,6 +103,11 @@ impl Radio {
         self.done::<at::Brief>(&airband_core::radio::SummaryBrief { text })
     }
 
+    /// Tell the tower whether each new agent session there is to be told that he reads it on his phone.
+    pub(crate) fn for_phone(&self, on: bool) -> Result<(), RadioError> {
+        self.done::<at::ForPhone>(&airband_core::radio::ForPhone { on })
+    }
+
     /// Tell the tower where this radio can be woken with a notification (its address at a push service), or
     /// with an empty token that it no longer can.
     pub(crate) fn push_target(&self, provider: desk::PushService, token: &str) -> Result<(), RadioError> {

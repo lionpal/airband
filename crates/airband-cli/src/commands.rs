@@ -138,6 +138,29 @@ pub(crate) fn lan(cfg: Config, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `airband for-phone [on | off]`: whether each new agent session is told, as it starts, that he reads it on his
+/// phone and how to write for that. Also set on the phone.
+pub(crate) fn for_phone(cfg: Config, args: &[String]) -> Result<(), String> {
+    let read = crate::words("for-phone", args, &[], &[])?;
+    let on = match read.rest.as_slice() {
+        [] => None,
+        [one] if one == "on" => Some(true),
+        [one] if one == "off" => Some(false),
+        _ => return Err("airband for-phone takes on or off".into()),
+    };
+    let Some(on) = on else {
+        println!("{}", if cfg.for_phone { "On: each new agent session is told you read it on your phone, and to write short." } else { "Off: agents write as they usually do." });
+        println!("Change it:  airband for-phone on  |  airband for-phone off");
+        return Ok(());
+    };
+    config::change(|now| {
+        now.for_phone = on;
+        Ok(())
+    })?;
+    println!("{}", if on { "Saved. New agent sessions write for your phone." } else { "Saved. New agent sessions write as they usually do." });
+    Ok(())
+}
+
 pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
     // a slip like `airband pair --help` must not make a pairing called "--help"
     if name.starts_with('-') {

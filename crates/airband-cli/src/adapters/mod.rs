@@ -99,6 +99,10 @@ pub(crate) struct Hooked {
     pub(crate) quiet: Option<&'static str>,
     /// For a tool that lets something else answer its permission prompts.
     pub(crate) permission: Option<&'static Permission>,
+    /// For a tool whose hook can give its agent words to read as a session starts: what the hook prints to do
+    /// that, for this notification and these words, or nothing when the notification is not a session's start
+    /// (or one that is no session of his, such as a script's). A tool with no such way has nothing here.
+    pub(crate) context: Option<fn(&Value, &str) -> Option<String>>,
 }
 
 /// How a tool's permission prompt is put to him through its hook.
@@ -588,8 +592,36 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
         as_held(&mut event.agent);
         post(&event);
     }
+    if let Some(said) = at_start(adapter, &notification) {
+        println!("{said}");
+        return Ok(());
+    }
     quiet();
     Ok(())
+}
+
+/// What a tool's hook prints for its agent to read as a session starts: how to write for his phone, when he has
+/// asked for that and the tool has a way to give it (`Hooked::context`). Nothing otherwise.
+fn at_start(adapter: &Hooked, notification: &Value) -> Option<String> {
+    let context = adapter.context?;
+    context(notification, &for_phone(&config::for_phone()?))
+}
+
+/// What an agent is told as its session starts when he has asked for agents to write for his phone
+/// (`Config::for_phone`): how to write for someone who reads on a phone, away from his desk. Read by the agent
+/// at the start of every session, so it is kept short.
+pub(crate) fn for_phone(name: &str) -> String {
+    let who = if name.trim().is_empty() { "The person you work for" } else { name.trim() };
+    format!(
+        "{who} reads and answers your messages on his phone, often away from his desk. Write each message for that:\n\
+         - Lead with what you need from him, or with what happened.\n\
+         - Ask one question at a time, with its choices.\n\
+         - Say concretely what now works.\n\
+         - Give an error as its cause and its fix.\n\
+         - No preamble and no closing lines.\n\
+         - At most five items in a list.\n\
+         If he reads only your first and last lines, he knows what happened and what to do next."
+    )
 }
 
 use crate::vars::{HELD, HELD_ID};
@@ -631,6 +663,58 @@ mod held_tests {
         assert_eq!((agent.id.as_str(), agent.title.as_deref()), ("given", None));
         assert!(matches!(agent.deliver, Some(airband_core::agent::Deliver::Held)));
         test_env::clear();
+    }
+}
+
+#[cfg(test)]
+mod for_phone_tests {
+    use super::*;
+
+    /// Each tool's own start notification, as it sends it, with what its hook prints for it with the setting
+    /// off and on. A tool with no way to give its agent words (Antigravity CLI) prints nothing either way.
+    #[test]
+    fn a_new_session_is_told_to_write_for_his_phone_only_once_he_turned_it_on_and_only_by_a_tool_that_can() {
+        test_env::clear();
+        let home = std::env::temp_dir().join(format!("airband-for-phone-{}", crate::config::random_hex(4)));
+        std::fs::create_dir_all(home.join(".airband")).unwrap();
+        crate::config::tests_home::set(home.clone());
+        let started = |tool: &str| match tool {
+            "antigravity-cli" => serde_json::json!({ "conversationId": "c1", "cwd": "/x/shop", "hookEventName": "SessionStart" }),
+            _ => serde_json::json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "SessionStart", "source": "startup" }),
+        };
+        let printed = |tool: &str, notification: &Value| at_start(harness(tool).unwrap().hooks.unwrap(), notification);
+        let tools = ["claude-code", "codex", "antigravity-cli"];
+        // no settings, and settings with it off: nothing for any tool
+        assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
+        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","name":"Sam"}"#).unwrap();
+        assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
+        // on
+        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","name":"Sam","for_phone":true}"#).unwrap();
+        for tool in ["claude-code", "codex"] {
+            let said: Value = serde_json::from_str(&printed(tool, &started(tool)).unwrap_or_else(|| panic!("{tool} printed nothing"))).unwrap();
+            assert_eq!(said["hookSpecificOutput"]["hookEventName"], "SessionStart", "{tool}");
+            assert_eq!(said["hookSpecificOutput"]["additionalContext"], for_phone("Sam"), "{tool}");
+            // only as a session starts
+            let stopped = serde_json::json!({ "session_id": "s1", "hook_event_name": "Stop", "last_assistant_message": "done" });
+            assert!(printed(tool, &stopped).is_none(), "{tool}");
+        }
+        assert!(printed("antigravity-cli", &started("antigravity-cli")).is_none());
+        // a script's `claude -p` is no session of his
+        test_env::set(&row_says("claude-code", "entry_env"), &row_says("claude-code", "headless_entry"));
+        assert!(printed("claude-code", &started("claude-code")).is_none());
+        test_env::clear();
+        // turned off again: the next session is told nothing
+        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","name":"Sam","for_phone":false}"#).unwrap();
+        assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn what_a_session_is_told_is_short_and_names_him_when_his_name_is_known() {
+        assert!(for_phone("Sam").starts_with("Sam reads"));
+        assert!(for_phone(" ").starts_with("The person you work for reads"));
+        // read by the agent as every session starts: kept short
+        assert!(for_phone("Sam").split_whitespace().count() < 100);
     }
 }
 

@@ -30,6 +30,32 @@ impl Desk {
         self.want_brief(None);
     }
 
+    /// Whether each new agent session on his computers is told that he reads it on his phone, and how to write
+    /// for that. Off until he turns it on.
+    pub fn for_phone(&self) -> bool {
+        self.shared.state.lock().unwrap().intents.now.for_phone.as_ref().is_some_and(|i| i.wanted)
+    }
+
+    /// Turn it on or off: every computer is told, now and whenever one is reached. Sessions already running
+    /// keep what they were told as they started.
+    pub fn set_for_phone(&self, on: bool) {
+        let (changed, lost) = self.shared.state.lock().unwrap().intents.change(|i| i.want_for_phone(on));
+        if let Some(lost) = lost {
+            self.shared.host.note(lost);
+        }
+        self.shared.host.changed();
+        if !changed {
+            return;
+        }
+        let shared = self.shared.clone();
+        thread::spawn(move || {
+            let connections: Vec<(StationId, u64, Arc<Radio>)> = shared.state.lock().unwrap().computers.iter().map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
+            for (station, epoch, radio) in &connections {
+                tell_for_phone(&shared, radio, station, *epoch);
+            }
+        });
+    }
+
     /// Where this device can be woken with a notification: the push service and the device's address there, as
     /// the system gave it. Every paired computer is told, now and whenever one is paired later. Call it each
     /// time the system gives the address; the same one again does nothing.
@@ -79,6 +105,7 @@ impl Desk {
             (IntentKind::Push, state.intents.now.push.as_ref().map(|i| lines(i, state))),
             (IntentKind::Tools, state.intents.now.tools.as_ref().map(|i| lines(i, state))),
             (IntentKind::Brief, state.intents.now.brief.as_ref().map(|i| lines(i, state))),
+            (IntentKind::ForPhone, state.intents.now.for_phone.as_ref().map(|i| lines(i, state))),
         ];
         kinds.into_iter().filter_map(|(kind, computers)| computers.filter(|c| !c.is_empty()).map(|computers| DeskIntent { kind, computers })).collect()
     }
@@ -90,6 +117,7 @@ pub(super) fn tell_owed(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Stat
     tell_push(shared, radio, station, epoch);
     tell_tools(shared, radio, station, epoch);
     tell_brief(shared, radio, station, epoch);
+    tell_for_phone(shared, radio, station, epoch);
 }
 
 /// What `slot` wants, when that computer is still owed it on this connection and is not being sent it now: its
@@ -151,4 +179,11 @@ pub(super) fn tell_brief(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
     let Some((rev, brief)) = owed(shared, IntentKind::Brief, station, epoch, |i| &i.brief) else { return };
     let reach = Reach::of(radio.summary_brief(brief.0));
     settle(shared, IntentKind::Brief, station, rev, |i| &mut i.brief, &reach);
+}
+
+/// Tell one computer whether new agent sessions are to write for his phone, if it has not taken it yet.
+pub(super) fn tell_for_phone(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &StationId, epoch: u64) {
+    let Some((rev, on)) = owed(shared, IntentKind::ForPhone, station, epoch, |i| &i.for_phone) else { return };
+    let reach = Reach::of(radio.for_phone(on));
+    settle(shared, IntentKind::ForPhone, station, rev, |i| &mut i.for_phone, &reach);
 }

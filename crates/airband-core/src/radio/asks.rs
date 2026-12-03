@@ -370,6 +370,14 @@ impl std::fmt::Debug for SummaryBrief {
     }
 }
 
+/// `POST for-phone`: whether each new agent session on this computer is told, as it starts, that he reads it on
+/// his phone and how to write for that. Off until he turns it on; turned off, sessions started after that are
+/// told nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForPhone {
+    pub on: bool,
+}
+
 /// `POST push`: where this radio can be woken when it is not listening: its address at a push service. The tower
 /// keeps it with the pairing it came through and uses it only for what deserves a notification. An empty
 /// `token` takes the address away.

@@ -191,6 +191,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Push, _, _>(r, push_target);
     let r = serve::<at::Tools, _, _>(r, uses_tools);
     let r = serve::<at::Brief, _, _>(r, summary_brief);
+    let r = serve::<at::ForPhone, _, _>(r, for_phone);
     let r = serve::<at::Commands, _, _>(r, agent_commands);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
@@ -274,6 +275,20 @@ pub(super) mod tests {
         assert_eq!(app.cfg().summary_brief.as_deref(), Some(airband_core::summary::USUAL));
         assert_eq!(router(app.clone()).oneshot(post(r#"{"text":null}"#.into())).await.unwrap().status(), 200);
         assert_eq!(app.cfg().summary_brief, None);
+    }
+
+    #[tokio::test]
+    async fn writing_for_his_phone_is_off_until_a_radio_turns_it_on_and_off_again() {
+        let app = app("for-phone");
+        assert!(!app.cfg().for_phone);
+        let post = |body: &str| Request::builder().method("POST").uri("/v1/radio/for-phone").header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).header("content-type", "application/json").extension(RadioId("kitchen".into())).body(axum::body::Body::from(body.to_string())).unwrap();
+        assert_eq!(router(app.clone()).oneshot(post(r#"{"on":true}"#)).await.unwrap().status(), 200);
+        assert!(app.cfg().for_phone);
+        assert_eq!(router(app.clone()).oneshot(post(r#"{"on":false}"#)).await.unwrap().status(), 200);
+        assert!(!app.cfg().for_phone);
+        // a body that does not say is refused, and changes nothing
+        assert!(router(app.clone()).oneshot(post("{}")).await.unwrap().status().is_client_error());
+        assert!(!app.cfg().for_phone);
     }
 
     #[tokio::test]

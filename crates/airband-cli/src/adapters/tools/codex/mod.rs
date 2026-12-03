@@ -438,10 +438,11 @@ fn home() -> PathBuf {
     crate::adapters::tool_home(NAME)
 }
 
-/// What Codex can do: report through hooks and put its permission prompts to him, be watched through its own
+/// What Codex can do: report through hooks, give its agent words to read as a session starts (its SessionStart
+/// hook's `additionalContext`) and put its permission prompts to him, be watched through its own
 /// server, list its open threads and take his words into them.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, settled: None }) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, settled: None }), context: Some(|hook, words| crate::adapters::hooks::start_context(HOOKS, hook, words)) }),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),

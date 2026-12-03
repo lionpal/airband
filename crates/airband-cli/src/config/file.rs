@@ -26,6 +26,22 @@ pub(crate) fn reach() -> Result<Option<Reach>, String> {
     Ok((!plain.token.is_empty()).then_some(Reach { port: plain.port, token: plain.token }))
 }
 
+/// His name, when he has asked for agents to write for his phone (`Config::for_phone`); nothing when he has
+/// not, or there are no settings to say. Read from the file alone, as [`reach`] is: a hook asks it as every
+/// session starts.
+pub(crate) fn for_phone() -> Option<String> {
+    #[derive(Deserialize)]
+    struct Plain {
+        #[serde(default)]
+        for_phone: bool,
+        #[serde(default)]
+        name: String,
+    }
+    let text = airband_io::files::read_text(&file()).ok()??;
+    let plain: Plain = serde_json::from_str(&text).ok()?;
+    plain.for_phone.then_some(plain.name)
+}
+
 /// Where the settings are kept.
 pub(crate) fn file() -> PathBuf {
     dir().join("config.json")

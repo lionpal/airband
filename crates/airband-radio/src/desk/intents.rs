@@ -101,6 +101,10 @@ pub(crate) struct Intents {
     /// Nothing at all until he first changes it.
     #[serde(default)]
     pub(crate) brief: Option<Intent<Brief>>,
+    /// Whether each new agent session is told that he reads it on his phone, and how to write for that. Nothing
+    /// at all until he first turns it on: off.
+    #[serde(default)]
+    pub(crate) for_phone: Option<Intent<bool>>,
 }
 
 impl Intents {
@@ -122,6 +126,9 @@ impl Intents {
     pub(crate) fn want_brief(&mut self, brief: Option<String>) -> bool {
         Self::want(&mut self.brief, Brief(brief))
     }
+    pub(crate) fn want_for_phone(&mut self, on: bool) -> bool {
+        Self::want(&mut self.for_phone, on)
+    }
 }
 
 impl crate::kept::Rejoin for Intents {
@@ -141,6 +148,7 @@ impl crate::kept::Rejoin for Intents {
         slot(&mut self.push, since.push);
         slot(&mut self.tools, since.tools);
         slot(&mut self.brief, since.brief);
+        slot(&mut self.for_phone, since.for_phone);
     }
 }
 
@@ -196,8 +204,8 @@ mod tests {
     #[test]
     fn what_was_wanted_while_the_file_could_not_be_read_is_what_is_wanted() {
         let target = |t: &str| PushTarget { provider: airband_core::relay::PushService::Apns, token: t.into() };
-        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None };
-        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None };
+        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, for_phone: None };
+        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, for_phone: None };
         found.rejoin(since);
         let push = found.push.unwrap();
         assert_eq!((push.wanted.token.as_str(), push.rev), ("new", 6), "an answer to the file's older one would count for the new one");

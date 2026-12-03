@@ -286,6 +286,7 @@ pub mod at {
         Push: Post "/v1/radio/push", Nothing, PushTarget => Done;
         Tools: Post "/v1/radio/tools", Nothing, UsesTools => Done;
         Brief: Post "/v1/radio/brief", Nothing, SummaryBrief => Done;
+        ForPhone: Post "/v1/radio/for-phone", Nothing, crate::radio::ForPhone => Done;
         /// The commands and skills an agent's tool takes, each with whether it can be run from here.
         Commands: Get "/v1/radio/commands", crate::commands::CommandsQuery, Nothing => crate::commands::Commands;
         /// An agent's reporter: one event.

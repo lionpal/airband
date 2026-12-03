@@ -199,6 +199,8 @@ pub enum IntentKind {
     Tools,
     /// How his summaries are to be written, in his words.
     Brief,
+    /// Whether new agent sessions are told to write for his phone.
+    ForPhone,
 }
 /// One thing his computers are to be told, and the computers that do not have it yet.
 #[derive(Debug, Clone, uniffi::Record)]

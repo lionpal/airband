@@ -49,6 +49,12 @@ struct SetupView: View {
                 } footer: {
                     Text("Messages read aloud stay short.")
                 }
+                if !model.computers.isEmpty && !model.view.demo {
+                    Section {
+                        // kept on the phone and sent to every computer; new agent sessions there are told to write short
+                        Toggle("Agents write for your phone", isOn: Binding(get: { model.desk.forPhone() }, set: { model.desk.setForPhone(on: $0) }))
+                    }
+                }
                 if !model.computers.isEmpty {
                     Section {
                         if model.view.severalComputers {

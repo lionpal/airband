@@ -1250,6 +1250,27 @@ fn his_summary_brief_starts_as_the_usual_text_is_kept_and_reset() {
 }
 
 #[test]
+fn writing_for_his_phone_is_off_until_he_turns_it_on_and_every_computer_is_owed_each_change() {
+    let dir = std::env::temp_dir().join(format!("airband-for-phone-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.display().to_string();
+    let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
+    desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
+    assert!(!desk.for_phone(), "off until he turns it on");
+    assert!(desk.shared.state.lock().unwrap().intents.now.for_phone.is_none(), "no computer is told anything until then");
+    desk.set_for_phone(true);
+    assert!(desk.for_phone());
+    let kept = crate::desk::intents::KeptIntents::open(&at).now.for_phone.unwrap();
+    assert!(kept.wanted && kept.owed(&StationId::new("mini")), "kept, and owed to a computer not told yet");
+    // turned off: a new one, owed again to every computer
+    desk.set_for_phone(false);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now.for_phone.unwrap();
+    assert!(!kept.wanted && kept.rev == 2);
+    assert!(!desk.for_phone());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn words_an_agent_did_not_get_stay_where_he_sent_them_with_why_and_the_take_over_when_there_is_one() {
     use airband_core::radio::{Missed, NotReachable, Undelivered};
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());

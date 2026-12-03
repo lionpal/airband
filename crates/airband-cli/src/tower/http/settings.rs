@@ -30,6 +30,13 @@ pub(super) async fn uses_tools(State(app): State<Arc<App>>, Sent(said): Sent<at:
     done()
 }
 
+/// A radio says whether each new agent session here is to be told, as it starts, that he reads it on his phone.
+/// Kept in this computer's settings, where every hook reads it (`config::for_phone`).
+pub(super) async fn for_phone(State(app): State<Arc<App>>, Sent(said): Sent<at::ForPhone>) -> Answer<at::ForPhone> {
+    app.settings.change(|cfg| cfg.for_phone = said.on).map_err(no)?;
+    done()
+}
+
 /// A radio says how the model that writes his summaries is to write them, or that it is to use the usual text.
 /// Kept in this computer's settings, and used from the next message on. His words are never logged.
 pub(super) async fn summary_brief(State(app): State<Arc<App>>, Sent(said): Sent<at::Brief>) -> Answer<at::Brief> {

@@ -365,7 +365,7 @@ static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { l
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, and
 /// switch between logins.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, settled: Some(settled) }) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, settled: Some(settled) }), context: Some(context) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
@@ -374,6 +374,15 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     commands: Some(|agent, _listed| commands::commands(agent)),
     ..crate::adapters::Harness::named(HARNESS)
 };
+
+/// Words for the agent as a session starts: its SessionStart hook's `additionalContext`. Never for a script's
+/// `claude -p`, which reports nothing either.
+fn context(hook: &Value, words: &str) -> Option<String> {
+    if headless() {
+        return None;
+    }
+    crate::adapters::hooks::start_context(HOOKS, hook, words)
+}
 
 /// Its hooks, in its own settings file.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
