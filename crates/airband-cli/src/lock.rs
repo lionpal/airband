@@ -1,7 +1,17 @@
-//! One thing at a time across every airband process on this computer, by a lock file. A lock that cannot be
-//! taken is an error: the work is never done without it.
+//! One thing at a time: across every airband process on this computer, by a lock file (`take`), and across the
+//! threads of one process, by a mutex (`held`). A lock file that cannot be taken is an error: the work is never
+//! done without it.
 
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// What a mutex holds, held. The one policy for every mutex of this program's: a thread that panicked while it
+/// held one has left what it holds as it was at that moment, every change to it made whole or not begun (each
+/// is one assignment, or a change to one collection), so the next holder takes it as it is and goes on. A
+/// panic is never passed on to every thread that comes after it.
+pub(crate) fn held<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Held while the work runs; let go when dropped.
 pub(crate) type Held = airband_io::files::Lock;
@@ -14,6 +24,21 @@ pub(crate) fn take(path: &Path) -> Result<Held, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mutex_a_panicking_thread_held_is_held_again_as_it_was_left() {
+        let m = std::sync::Arc::new(Mutex::new(vec![1]));
+        let m2 = m.clone();
+        std::thread::spawn(move || {
+            let mut v = m2.lock().unwrap();
+            v.push(2);
+            panic!("while holding it");
+        })
+        .join()
+        .unwrap_err();
+        assert!(m.is_poisoned());
+        assert_eq!(*held(&m), [1, 2]);
+    }
 
     #[test]
     fn a_lock_is_held_until_it_is_let_go_and_one_that_cannot_be_opened_is_an_error() {

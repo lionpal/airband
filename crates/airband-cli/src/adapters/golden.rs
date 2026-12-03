@@ -81,7 +81,7 @@ impl Scratch {
     pub(crate) fn hold(&self, name: &str, made: &Value, golden: &str) {
         let mut made = made.clone();
         strings(&mut made, &|s| self.written_down(s));
-        // a hook Claude Code runs in PowerShell on Windows is written there as PowerShell calls a program
+        // a hook a tool runs in PowerShell on Windows is written there as PowerShell calls a program
         // (`hooks::Shell`): held to the same golden file as the one a Mac's shell runs
         #[cfg(windows)]
         as_on_unix(&mut made);
@@ -131,17 +131,41 @@ pub(crate) fn file_at(path: &Path) -> Value {
     std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
 }
 
+/// A tool's own scratch folder with its fixture's steps taken in it, and what its adapter made of them
+/// (`reported`): how every tool's golden test begins.
+pub(crate) fn begin(tool: &str, fixture: &str) -> (Scratch, Value) {
+    let s = Scratch::new(tool);
+    let steps = s.steps(fixture);
+    let reported = reported(&s, tool, &steps);
+    (s, reported)
+}
+
+/// The tower's look at an agent, the same for every tool: the glance, the files it touched, its steps and what
+/// it told him, each from the start.
+pub(crate) fn looked(agent: &airband_core::agent::Agent) -> Value {
+    serde_json::json!({ "glance": seen(&super::glance(agent)), "touched": super::touched(agent), "steps": super::steps(agent, 0), "told": super::told(agent, 0).1 })
+}
+
+/// Every fact a tool's code asks its row for is there: an empty answer would be a made-up value.
+pub(crate) fn row_has(tool: &str, facts: &[&str]) {
+    for fact in facts {
+        assert!(!super::row_says(tool, fact).is_empty(), "the row of {tool} says nothing for {fact}");
+    }
+}
+
 /// What a tool's adapter makes of each of its fixture steps: the events each notification reports, and for one
 /// that asks leave, the request put to him and the answers the tool is given for yes, for no with a reason and
 /// for a bare no.
 pub(crate) fn reported(scratch: &Scratch, tool: &str, fixture: &[Value]) -> Value {
-    let adapter = super::harness(tool).expect("the tool has an adapter");
+    // a tool with no hooks makes nothing of a hook's notification
+    let adapter = super::harness(tool).expect("the tool has an adapter").hooks;
     let mut made = Vec::new();
     for step in fixture {
         let Some(hook) = scratch.step(step) else { continue };
-        let events: Vec<Value> = adapter.events(hook).iter().map(event).collect();
-        let ask = adapter.permission(hook);
-        let answers = ask.as_ref().map(|ask| serde_json::json!({ "allow": adapter.permission_answer(ask, true, ""), "deny": adapter.permission_answer(ask, false, "use staging"), "deny_bare": adapter.permission_answer(ask, false, "") }));
+        let events: Vec<Value> = adapter.map(|a| (a.events)(hook)).unwrap_or_default().iter().map(event).collect();
+        let ask = adapter.and_then(|a| a.permission).and_then(|p| (p.ask)(hook));
+        let answer = |allow, reason| super::hooks::decision(allow, reason, ask.as_ref().is_some_and(|ask| ask.question.is_some()));
+        let answers = ask.as_ref().map(|_| serde_json::json!({ "allow": answer(true, ""), "deny": answer(false, "use staging"), "deny_bare": answer(false, "") }));
         made.push(serde_json::json!({ "events": events, "ask": ask, "answers": answers }));
     }
     Value::Array(made)
@@ -149,14 +173,14 @@ pub(crate) fn reported(scratch: &Scratch, tool: &str, fixture: &[Value]) -> Valu
 
 /// Its hooks put in place, twice, and taken out again: the file each time, and what he is told.
 pub(crate) fn hooks_put(tool: &str) -> Value {
-    let adapter = super::harness(tool).expect("the tool has an adapter");
-    let Some(file) = adapter.hooks() else { return Value::Null };
+    let Some(adapter) = super::harness(tool).and_then(|h| h.hooks) else { return Value::Null };
+    let Some(file) = (adapter.file)() else { return Value::Null };
     let exe = Path::new("/x/airband");
     let first = file.install(exe).unwrap();
     let after_first = file_at(&file.path);
     let second = file.install(exe).unwrap();
-    let told = (adapter.installed(&file, first), adapter.installed(&file, second));
-    file.uninstall(exe).unwrap();
+    let told = (super::installed(tool, adapter, &file, first), super::installed(tool, adapter, &file, second));
+    file.uninstall().unwrap();
     serde_json::json!({ "path": file.path, "changed": [first, second], "file": after_first, "told": [told.0, told.1], "after_uninstall": file_at(&file.path) })
 }
 
@@ -183,14 +207,6 @@ fn as_on_unix(v: &mut Value) {
                 {
                     *c = format!("\"{}\" {rest}", program.replace("''", "'"));
                 }
-            }
-            // a Claude Code session there says what came of a message to its folder of records; on unix, beside its socket
-            if cfg!(windows)
-                && let (Some(Value::String(path)), Some(Value::String(_))) = (o.get("path"), o.get("replies"))
-                && let Some((folder, _)) = path.rsplit_once('/')
-            {
-                let folder = folder.to_string();
-                o.insert("replies".into(), Value::String(folder));
             }
             o.values_mut().for_each(as_on_unix);
         }

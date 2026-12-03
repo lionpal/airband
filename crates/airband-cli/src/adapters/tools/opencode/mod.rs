@@ -31,10 +31,8 @@ const NAME: &str = "opencode";
 fn tool() -> String {
     crate::adapters::called(NAME).0
 }
-/// A session that has not changed for this long is not on the radio. OpenCode's server keeps every session
-/// there has been and does not say which have a window open (it runs a session's turns itself, window or no
-/// window), so there is no fact to go by but this and whether one was put away.
-const QUIET: u64 = 2 * 3600 * 1000;
+/// How many sessions are asked for at a time, newest first. OpenCode's server keeps every session there has been.
+const PAGE: usize = 40;
 
 /// Where OpenCode's server is and the password for it, when it is running.
 fn service() -> Option<(String, String)> {
@@ -46,9 +44,9 @@ fn client() -> airband_io::http::Client {
     airband_io::http::Client::new(Duration::from_secs(4))
 }
 
-/// The sessions the server lists that may be on the radio: the newest few.
+/// The newest sessions the server lists (`PAGE` of them).
 fn listed() -> Option<Value> {
-    get("/api/session?limit=40")
+    get(&format!("/api/session?limit={PAGE}"))
 }
 fn auth(password: &str) -> String {
     format!("Basic {}", airband_core::encode::base64(format!("{}:{password}", crate::adapters::row_says(NAME, "user")).as_bytes()))
@@ -97,21 +95,25 @@ fn words(answer: &Value) -> Vec<&str> {
 fn leave(request: &Value, cwd: Option<&str>) -> Option<PermissionAsk> {
     let (session, action) = (request["sessionID"].as_str()?, request["action"].as_str()?);
     let on: Vec<&str> = request["resources"].as_array()?.iter().filter_map(Value::as_str).collect();
-    let what = match (action, on.as_slice()) {
-        ("shell", [command]) => crate::adapters::hooks::to_run(NAME, command),
-        // nothing named: its own word for what it wants to do, and nothing made up around it
-        (_, []) => action.to_string(),
+    // in its row's words for the action, filled from what it names (`resources`, all of them); else its own word
+    // for what it wants to do with what it names, and nothing made up around it
+    let own = match on.as_slice() {
+        [] => action.to_string(),
         _ => format!("{action}: {}", on.join(", ")),
     };
+    let what = crate::adapters::leave::what(NAME, action, request, Some(own))?;
     // one too long to put in front of him whole is not asked on the phone: it stays on OpenCode's own screen
-    crate::adapters::hooks::leave(agent(session, cwd), action, what, request, &format!(" The rest is on the screen of {} itself.", tool()), None)
+    crate::adapters::leave::ask(agent(session, cwd), action, what, request, &format!(" The rest is on the screen of {} itself.", tool()), None)
 }
+
+/// A request waiting for him: its session, the request, and the session's folder.
+type Due = (String, Value, Option<String>);
 
 /// Put one of a session's requests to him and send his answer back. Runs for as long as he takes.
 fn put_to_him(session: String, request: Value, cwd: Option<String>, asked: Arc<Mutex<crate::adapters::Asking>>) {
     let Some(id) = request["id"].as_str().map(String::from) else { return };
     let Some(ask) = leave(&request, cwd.as_deref()) else {
-        asked.lock().unwrap().over(&id, &id, Some(&crate::adapters::Answer::Unanswered));
+        crate::lock::held(&asked).over(&id, &id, Some(&crate::adapters::Answer::Unanswered));
         return;
     };
     // it can be answered on OpenCode's own screen meanwhile: then it is no longer in the list, and the question
@@ -124,7 +126,7 @@ fn put_to_him(session: String, request: Value, cwd: Option<String>, asked: Arc<M
     // his answer counts once OpenCode has taken it; one it did not take is put to him again
     let given = match &answer {
         crate::adapters::Answer::Said(allow, reason) => {
-            let message = if *allow { Value::Null } else { crate::adapters::hooks::said_no(reason).into() };
+            let message = if *allow { Value::Null } else { crate::adapters::leave::said_no(reason).into() };
             post(&format!("/api/session/{session}/permission/{id}/reply"), json!({ "decision": if *allow { "once" } else { "reject" }, "message": message })).is_some_and(|status| (200..300).contains(&status))
         }
         _ => true,
@@ -132,26 +134,43 @@ fn put_to_him(session: String, request: Value, cwd: Option<String>, asked: Arc<M
     if !given {
         eprintln!("airband: {} did not take his answer to a request for leave; it is asked again", tool());
     }
-    asked.lock().unwrap().over(&id, &id, given.then_some(&answer));
+    crate::lock::held(&asked).over(&id, &id, given.then_some(&answer));
 }
 
-/// The sessions on the radio, of those the server lists: not the ones put away (a one-off run, a summary
-/// being made), nor the ones quiet for hours, nor one that does not say when it was last worked in (no time is
-/// made up for it).
-fn current(sessions: &[Value], now: u64) -> Vec<&Value> {
-    let put_away = |s: &Value| s["time"]["archived"].as_u64().is_some_and(|at| at > 0) || s["time"]["archived"] == true;
-    sessions.iter().filter(|s| s["id"].is_string() && !put_away(s) && s["time"]["updated"].as_u64().is_some_and(|updated| now.saturating_sub(updated) <= QUIET)).collect()
+/// Whether OpenCode has put a session away (a one-off run, a summary being made, or one he put away).
+fn put_away_already(s: &Value) -> bool {
+    s["time"]["archived"].as_u64().is_some_and(|at| at > 0) || s["time"]["archived"] == true
 }
+/// The sessions the server lists that are not put away.
+fn current(sessions: &[Value]) -> Vec<&Value> {
+    sessions.iter().filter(|s| s["id"].is_string() && !put_away_already(s)).collect()
+}
+
+/// The sessions on the radio. OpenCode's server does not say which sessions have a window open (it runs a
+/// session's turns itself, window or no window), so what is known is what goes: one is on the radio once it has
+/// been worked in while airband watched (its own clock says it changed at or after `since`, when airband first
+/// looked) or is on the radio already, and until it is put away or the server no longer lists it. One worked in
+/// only before airband looked, and not on the radio, stays off it.
+fn on_radio<'a>(sessions: &'a [Value], already: &[String], since: u64) -> Vec<&'a Value> {
+    current(sessions).into_iter().filter(|s| s["id"].as_str().is_some_and(|id| already.iter().any(|a| a == id)) || s["time"]["updated"].as_u64().is_some_and(|at| at >= since)).collect()
+}
+/// When airband first looked at OpenCode's sessions, in milliseconds since 1970.
+static SINCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
 /// When a session was last busy and last idle, by OpenCode's own clock: nothing for one it does not say, which
 /// counts as earlier than any time it does say (`None < Some(_)`), never as a time made up for it.
 type Clocks = (Option<u64>, Option<u64>);
 
-/// The sessions open now, as the server lists them. Nothing when OpenCode is not running.
-fn open() -> Option<Vec<crate::adapters::Open>> {
+/// The sessions on the radio now (`on_radio`), of `already` those it is on now. Nothing when OpenCode is not
+/// running. The listing is whole only when the server listed fewer than it was asked for: with a full page,
+/// one on the radio that is not on it may be further back, and is not taken to have gone.
+fn open(already: &[String]) -> Option<crate::adapters::Listing> {
+    let since = *SINCE.get_or_init(airband_core::clock::now_ms);
     let list = listed()?;
-    Some(current(list["data"].as_array()?, airband_core::clock::now_ms()).into_iter().filter_map(|s| Some(crate::adapters::Open { agent: agent(s["id"].as_str()?, s["location"]["directory"].as_str()), // idle only when its own clocks say so: one with no idle time is not taken to be idle
-        idle: s["time"]["idle"].as_u64().is_some_and(|idle| s["time"]["busy"].as_u64().is_none_or(|busy| idle >= busy)) })).collect())
+    let sessions = list["data"].as_array()?;
+    let open = on_radio(sessions, already, since).into_iter().filter_map(|s| Some(crate::adapters::Open { agent: agent(s["id"].as_str()?, s["location"]["directory"].as_str()), // idle only when its own clocks say so: one with no idle time is not taken to be idle
+        idle: s["time"]["idle"].as_u64().is_some_and(|idle| s["time"]["busy"].as_u64().is_none_or(|busy| idle >= busy)) })).collect();
+    Some(crate::adapters::Listing { open, whole: sessions.len() < PAGE })
 }
 
 /// The folders OpenCode has had sessions in, as its server lists them. Nothing when it is not running.
@@ -184,16 +203,14 @@ fn watch(tower: Tower) {
     // been told. Something the tower did not take is not marked, and is told again on the next look.
     let mut seen: HashMap<String, Clocks> = HashMap::new();
     let asked: Arc<Mutex<crate::adapters::Asking>> = Default::default();
-    let mut first = true;
-    loop {
-        std::thread::sleep(Duration::from_secs(if service().is_some() { 2 } else { 20 }));
-        let Some(list) = listed() else { continue };
-        let Some(sessions) = list["data"].as_array() else { continue };
+    crate::adapters::watching(|| service().is_some(), |first| {
+        let Some(list) = listed() else { return false };
+        let Some(sessions) = list["data"].as_array() else { return false };
         let send = |id: &str, cwd: Option<&str>, event: Event| (tower.event)(AgentEvent::new(agent(id, cwd), event));
         // not the ones the tower runs itself: their driver reports for them
         // the requests for leave still waiting on this look, each its own owner
         let mut waiting: std::collections::HashSet<String> = Default::default();
-        let here: Vec<&Value> = current(sessions, airband_core::clock::now_ms()).into_iter().filter(|s| s["id"].as_str().is_some_and(|id| !(tower.holds)(id))).collect();
+        let here: Vec<&Value> = current(sessions).into_iter().filter(|s| s["id"].as_str().is_some_and(|id| !(tower.holds)(id))).collect();
         for s in &here {
             let (Some(id), time) = (s["id"].as_str(), &s["time"]) else { continue };
             let (busy, idle): Clocks = (time["busy"].as_u64(), time["idle"].as_u64());
@@ -222,25 +239,18 @@ fn watch(tower: Tower) {
             }
             // while it is busy it may be waiting for leave
             if busy > idle {
-                for request in get(&format!("/api/session/{id}/permission")).and_then(|l| l["data"].as_array().cloned()).unwrap_or_default() {
-                    let Some(request_id) = request["id"].as_str() else { continue };
-                    waiting.insert(request_id.to_string());
-                    let mut asked_now = asked.lock().unwrap();
-                    if asked_now.done(request_id) || !asked_now.take(request_id) {
-                        continue;
-                    }
-                    drop(asked_now);
-                    let (session, cwd, asked) = (id.to_string(), cwd.map(String::from), asked.clone());
-                    std::thread::spawn(move || put_to_him(session, request, cwd, asked));
-                }
+                let requests: Vec<(String, Value)> = get(&format!("/api/session/{id}/permission")).and_then(|l| l["data"].as_array().cloned()).unwrap_or_default().into_iter().filter_map(|r| Some((r["id"].as_str()?.to_string(), r))).collect();
+                waiting.extend(requests.iter().map(|(request_id, _)| request_id.clone()));
+                let due: Vec<(String, Due)> = requests.into_iter().filter(|(request_id, _)| !crate::lock::held(&asked).done(request_id)).map(|(request_id, r)| (request_id, (id.to_string(), r, cwd.map(String::from)))).collect();
+                crate::adapters::put_each(&asked, due, |(session, request, cwd), asked| put_to_him(session, request, cwd, asked));
             }
         }
         // one that is no longer listed is forgotten here; that it has left is said by the look every tool has
         seen.retain(|id, _| here.iter().any(|s| s["id"].as_str() == Some(id.as_str())));
         // requests no longer waiting are forgotten: an answered one is kept only while it is still listed
-        asked.lock().unwrap().keep_only(|owner| waiting.contains(owner));
-        first = false;
-    }
+        crate::lock::held(&asked).keep_only(|owner| waiting.contains(owner));
+        true
+    })
 }
 
 /// His words into that session as a turn of his own.
@@ -263,37 +273,16 @@ fn put_away(session: &str) -> Result<(), String> {
     }
 }
 
-pub(crate) struct OpenCode;
-
-impl crate::adapters::Harness for OpenCode {
-    fn name(&self) -> &'static str {
-        NAME
-    }
-    fn watch(&self, tower: Tower) {
-        watch(tower)
-    }
-    fn commands(&self, agent: &Agent, listed: Option<&[airband_core::commands::Listed]>) -> Option<crate::adapters::commands::Found> {
-        commands::commands(agent, listed)
-    }
-    fn acp_record(&self, session: &str) -> Option<Box<dyn crate::adapters::AcpRecord>> {
-        Some(Box::new(record::Record::of(session)))
-    }
-    fn deliver(&self, session: &str, words: &str) -> Result<(), String> {
-        deliver(session, words)
-    }
-    fn open(&self) -> Option<crate::adapters::Listing> {
-        open().map(crate::adapters::Listing::whole)
-    }
-    fn put_away(&self, session: &str) -> Option<Result<(), String>> {
-        Some(put_away(session))
-    }
-    fn puts_away(&self) -> bool {
-        true
-    }
-    fn worked(&self) -> Vec<crate::adapters::Worked> {
-        worked()
-    }
-}
+/// What OpenCode can do: be watched through its own server, list its open sessions, take his words into one and
+/// put one away, and say in its own record when a turn of one held through the Agent Client Protocol is over.
+pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
+    watch: Some(watch),
+    sessions: Some(&crate::adapters::Sessions { open, worked }),
+    reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away) }),
+    acp: Some(&crate::adapters::Acp { leave: None, record: Some(|session| Box::new(record::Record::of(session))) }),
+    commands: Some(commands::commands),
+    ..crate::adapters::Harness::named(NAME)
+};
 
 #[cfg(test)]
 mod tests {
@@ -310,9 +299,9 @@ mod tests {
         assert_eq!(first_seen(false, true, Some(9), Some(5)), (Some(9), Some(5)));
         // one that has never worked (its clock does not say) is not said to have answered
         assert_eq!(first_seen(false, false, None, Some(3)), (None, Some(3)));
-        // a session that does not say when it was last worked in is not current
+        // a session that does not say when it was last worked in is not taken to have been worked in lately
         let listed = [json!({"id":"a","time":{}}), json!({"id":"b","time":{"updated":10}})];
-        assert_eq!(current(&listed, 10).iter().map(|s| s["id"].as_str()).collect::<Vec<_>>(), [Some("b")]);
+        assert_eq!(on_radio(&listed, &[], 10).iter().map(|s| s["id"].as_str()).collect::<Vec<_>>(), [Some("b")]);
     }
 
     #[test]
@@ -337,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sessions_on_the_radio_are_the_recent_ones_not_put_away_and_each_folder_is_listed_once() {
+    fn the_sessions_on_the_radio_are_the_ones_worked_in_while_airband_watched_or_on_it_already_and_not_put_away_and_each_folder_is_listed_once() {
         let hour = 3600 * 1000;
         let sessions = json!({ "data": [
             { "id": "ses_new", "time": { "updated": 10 * hour }, "location": { "directory": "/x/shop" } },
@@ -345,8 +334,12 @@ mod tests {
             { "id": "ses_quiet", "time": { "updated": 7 * hour }, "location": { "directory": "/x/garden" } },
             { "id": "ses_away", "time": { "updated": 10 * hour, "archived": 10 * hour }, "location": { "directory": "/x/once" } },
         ] });
-        let ids: Vec<&str> = current(sessions["data"].as_array().unwrap(), 10 * hour + 60_000).iter().filter_map(|s| s["id"].as_str()).collect();
-        assert_eq!(ids, ["ses_new", "ses_older"]);
+        // airband first looked at 9 o'clock: what changed since is on the radio, and what was there already stays
+        // however long ago it was worked in; one put away is not, whatever else is said of it
+        let ids: Vec<&str> = on_radio(sessions["data"].as_array().unwrap(), &["ses_quiet".into(), "ses_away".into()], 9 * hour).iter().filter_map(|s| s["id"].as_str()).collect();
+        assert_eq!(ids, ["ses_new", "ses_older", "ses_quiet"]);
+        let ids: Vec<&str> = on_radio(sessions["data"].as_array().unwrap(), &[], 10 * hour + 1).iter().filter_map(|s| s["id"].as_str()).collect();
+        assert!(ids.is_empty(), "nothing worked in before airband looked is put on the radio: {ids:?}");
         // where it has worked: every folder, by its latest session, whether or not that one is still on the radio
         let mut worked = worked_of(&sessions);
         worked.sort_by(|a, b| a.folder.cmp(&b.folder));

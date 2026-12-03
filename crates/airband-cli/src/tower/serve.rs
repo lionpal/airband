@@ -9,9 +9,9 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
     // when it is started, never only on the one the tower was started with
     #[cfg(windows)]
     airband_io::child::fresh_path();
-    // key files in Claude Code's folder that a tower stopped outright could not take away
+    // what a tower stopped outright left vouching for a pipe of its own, which it could not take away
     #[cfg(windows)]
-    edges::replies::clear_old_keys();
+    crate::adapters::socket::clear_old_vouches();
     settle_keys();
     stop_whole_on_failure();
     keep_catalogue_fresh();

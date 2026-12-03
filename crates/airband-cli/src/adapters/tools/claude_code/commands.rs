@@ -88,7 +88,7 @@ fn ask(cwd: &Path) -> Option<Vec<Said>> {
         .args(&args)
         .current_dir(cwd)
         // airband's own hooks say nothing for a program the tower runs for itself
-        .env("AIRBAND_INTERNAL", "1")
+        .env(crate::vars::INTERNAL, "1")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

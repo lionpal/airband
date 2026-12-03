@@ -2,7 +2,8 @@
 //!
 //! `config.json` holds every setting. The secret ones (the tower's tokens, each pairing's secret, the relay's
 //! admission key, the API keys for summaries) are taken out of it and kept together,
-//! encrypted, in one of two places. The file keeps a mark in each place a secret was.
+//! encrypted, in one of two places. Each is a `config::Secret`, and the file has `{"kept": "<name>"}` in its
+//! place: the name it is kept under.
 //!
 //! - The Mac's login keychain, which the system encrypts with his login password. The keychain lets an item
 //!   be read without asking only by the program that made it, and it knows a program by its signature. A
@@ -21,78 +22,64 @@
 //! will not start without them.
 use serde_json::{Map, Value};
 
-/// What a secret's place in the file holds while the secret is in the keychain.
-pub(crate) const MARK: &str = "in-keychain";
 #[cfg(target_os = "macos")]
 const SERVICE: &str = crate::platform::MAC_NAME;
 #[cfg(target_os = "macos")]
 const ACCOUNT: &str = "keys";
 
-/// Every place in the settings that holds a secret, with a name for it that does not change.
-fn each(doc: &mut Value, f: &mut dyn FnMut(String, &mut Value)) {
+/// Settings as airband wrote them before each secret was its own type (`config::Secret`), made the way they are
+/// written now. Read, never written: the next save writes them the new way. Then each place that held a secret
+/// was listed by hand, a secret kept in the vault left the word `in-keychain` in its place and was kept under a
+/// name made from that place, and the summarizer's key was written as `key:` and the name of a kept key.
+pub(crate) fn from_before(doc: &mut Value) {
+    const MARK: &str = "in-keychain";
+    let kept = |name: String| serde_json::to_value(Kept { kept: name }).unwrap_or_default();
     for name in ["radio_token", "relay_admission"] {
-        if let Some(v) = doc.get_mut(name).filter(|v| v.is_string()) {
-            f(name.to_string(), v);
-        }
-    }
-    for part in crate::config::USERS {
-        // a key written by its name is not a secret: the key it names is kept below
-        if let Some(v) = doc.get_mut(part).and_then(|p| p.get_mut("key")).filter(|v| v.as_str().is_some_and(|k| !k.starts_with(crate::config::BY_NAME))) {
-            f(format!("{part}.key"), v);
+        if let Some(v) = doc.get_mut(name).filter(|v| v.as_str() == Some(MARK)) {
+            *v = kept(name.to_string());
         }
     }
     if let Some(keys) = doc.get_mut("keys").and_then(Value::as_object_mut) {
         for (name, k) in keys {
-            if let Some(v) = k.get_mut("secret").filter(|v| v.is_string()) {
-                f(format!("{}{name}", crate::config::BY_NAME), v);
+            if let Some(v) = k.get_mut("secret").filter(|v| v.as_str() == Some(MARK)) {
+                *v = kept(format!("key:{name}"));
             }
         }
     }
     if let Some(pairings) = doc.get_mut("pairings").and_then(Value::as_array_mut) {
         for p in pairings {
             let name = format!("pairing:{}", p["name"].as_str().unwrap_or(""));
-            if let Some(v) = p.get_mut("secret").filter(|v| v.is_string()) {
-                f(name, v);
+            if let Some(v) = p.get_mut("secret").filter(|v| v.as_str() == Some(MARK)) {
+                *v = kept(name);
             }
         }
     }
-}
-
-/// Take the secrets out of the settings, leaving the mark. A place that already holds the mark is filled from
-/// `kept` (what the keychain has), so nothing is lost by sealing twice.
-pub(crate) fn seal(doc: &mut Value, kept: &Map<String, Value>) -> Map<String, Value> {
-    let mut out = Map::new();
-    each(doc, &mut |name, v| {
-        let secret = if v.as_str() == Some(MARK) { kept.get(&name).cloned() } else { Some(v.clone()) };
-        if let Some(secret) = secret.filter(|s| s.as_str().is_some_and(|s| !s.is_empty())) {
-            out.insert(name, secret);
-            *v = Value::String(MARK.into());
-        }
-    });
-    out
-}
-
-/// Put the secrets back where the marks are. Err names the first one the keychain does not have.
-pub(crate) fn open(doc: &mut Value, kept: &Map<String, Value>) -> Result<(), String> {
-    let mut missing = None;
-    each(doc, &mut |name, v| {
-        if v.as_str() == Some(MARK) {
-            match kept.get(&name) {
-                Some(secret) => *v = secret.clone(),
-                None => missing = missing.take().or(Some(name)),
+    // the summarizer's key is its provider's kept key now, and is not written with it
+    let kind = doc["summarizer"]["kind"].as_str().unwrap_or_default().to_string();
+    let Some(key) = doc.get_mut("summarizer").and_then(Value::as_object_mut).and_then(|s| s.remove("key")) else { return };
+    match key.as_str() {
+        // a kept key, by its name: the provider's kept key, which it is read as
+        Some(named) if named.starts_with("key:") => {}
+        // kept in the vault under the summarizer's own name: kept as its provider's, unless the provider has one
+        Some(MARK) if !kind.is_empty() && doc["keys"].get(&kind).is_none() => {
+            /// A kept key, as the settings write one.
+            #[derive(serde::Serialize)]
+            struct Key {
+                provider: String,
+                secret: Value,
             }
+            doc["keys"][&kind] = serde_json::to_value(Key { provider: kind.clone(), secret: kept("summarizer.key".into()) }).unwrap_or_default();
         }
-    });
-    missing.map_or(Ok(()), |name| Err(format!("the keychain has no \"{name}\"")))
+        Some(MARK) => {}
+        // the key itself, written before keys were kept: kept from the next save
+        _ => doc["summarizer"]["key"] = key,
+    }
 }
 
-/// Do these settings have secrets kept elsewhere: is one of the places that holds a secret marked as kept in the
-/// keychain? Read as settings, never by looking for the mark in the text. Text that is not settings has none.
-pub(crate) fn sealed(text: &str) -> bool {
-    let Ok(mut doc) = serde_json::from_str::<Value>(text) else { return false };
-    let mut marked = false;
-    each(&mut doc, &mut |_, v| marked |= v.as_str() == Some(MARK));
-    marked
+/// How a kept secret was written in the settings (`config::Secret`).
+#[derive(serde::Serialize)]
+struct Kept {
+    kept: String,
 }
 
 #[cfg(target_os = "macos")]
@@ -513,30 +500,20 @@ mod tests {
     }
 
     #[test]
-    fn secrets_leave_the_file_and_come_back_whole() {
-        let whole = json!({"port": 7373, "token": "local", "radio_token": "t2", "name": "C", "summarizer": {"kind": "fixture-provider", "key": "vk", "model": "v"}, "pairings": [{"name": "phone", "secret": "s1"}, {"name": "pad", "secret": "s2"}]});
-        let mut doc = whole.clone();
-        let kept = seal(&mut doc, &Map::new());
-        let text = doc.to_string();
-        assert!(sealed(&text));
-        // the mark where no secret is kept (his name), or text that is not settings, is not sealed
-        assert!(!sealed(&json!({"name": MARK}).to_string()) && !sealed(&format!("\"{MARK}\"")));
-        assert_eq!(doc["token"], "local");
-        for secret in ["t2", "vk", "s1", "s2"] {
-            assert!(!text.contains(&format!("\"{secret}\"")), "{secret} is still in the file");
-        }
-        assert_eq!(kept.len(), 4);
-        assert_eq!(doc["summarizer"]["model"], "v");
-        // sealing what is already sealed loses nothing
-        let again = seal(&mut doc.clone(), &kept);
-        assert_eq!(again, kept);
-        open(&mut doc, &kept).unwrap();
-        assert_eq!(doc, whole);
-        // a pairing the keychain has no secret for is said, by name
-        let mut short = kept.clone();
-        short.remove("pairing:pad");
-        let mut doc = whole.clone();
-        seal(&mut doc, &Map::new());
-        assert!(open(&mut doc, &short).unwrap_err().contains("pairing:pad"));
+    fn settings_as_airband_wrote_them_before_are_read_the_way_they_are_written_now() {
+        let mut doc = json!({ "token": "local", "radio_token": "in-keychain", "name": "C", "summarizer": { "kind": "maker", "key": "in-keychain", "model": "v" }, "keys": { "other": { "provider": "other", "secret": "in-keychain" } }, "pairings": [{ "name": "phone", "secret": "in-keychain" }, { "name": "pad", "secret": "s2" }] });
+        from_before(&mut doc);
+        assert_eq!(doc, json!({ "token": "local", "radio_token": { "kept": "radio_token" }, "name": "C", "summarizer": { "kind": "maker", "model": "v" }, "keys": { "other": { "provider": "other", "secret": { "kept": "key:other" } }, "maker": { "provider": "maker", "secret": { "kept": "summarizer.key" } } }, "pairings": [{ "name": "phone", "secret": { "kept": "pairing:phone" } }, { "name": "pad", "secret": "s2" }] }));
+        // the summarizer's key by a kept key's name is that key; the key itself is read as it was
+        let mut named = json!({ "summarizer": { "kind": "other", "key": "key:other" }, "keys": { "other": { "provider": "other", "secret": "in-keychain" } } });
+        from_before(&mut named);
+        assert_eq!(named["summarizer"], json!({ "kind": "other" }));
+        let mut plain = json!({ "summarizer": { "kind": "other", "key": "sk-1" } });
+        from_before(&mut plain);
+        assert_eq!(plain["summarizer"]["key"], "sk-1");
+        // his name, the same word as the mark, is his name
+        let mut his = json!({ "name": "in-keychain" });
+        from_before(&mut his);
+        assert_eq!(his["name"], "in-keychain");
     }
 }

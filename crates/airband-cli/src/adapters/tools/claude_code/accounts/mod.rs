@@ -26,15 +26,65 @@ use crate::config;
 use airband_core::radio::Account;
 use live::Live;
 use serde_json::Value;
-use service::Unchecked;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::time::Duration;
 
-type Res<T> = Result<T, String>;
+type Res<T> = Result<T, Trouble>;
 
 use super::HARNESS;
-const ADD_AGAIN: &str = "Sign in to it again on the computer: airband accounts add";
+
+/// What went wrong with an account, by its kind. What he reads is made of it only where it leaves this module
+/// (`said`); nothing is decided here by what a sentence says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Trouble {
+    /// The saved login has gone or was refused for good: he signs in to it again.
+    SignInAgain,
+    /// The service refused the login it was asked with: it has run out.
+    Expired,
+    /// Not refreshed: which account is in use is not known, and it may be this one, whose refresh would sign
+    /// the live login out.
+    MayBeInUse,
+    /// A switch that changed nothing, and why.
+    NotSwitched(Box<Trouble>),
+    /// Anything else, in words for him.
+    Said(String),
+}
+
+impl Trouble {
+    /// What he reads.
+    pub(super) fn said(&self) -> String {
+        match self {
+            Trouble::SignInAgain => "Sign in to it again on the computer: airband accounts add".into(),
+            Trouble::Expired => "Its login has run out.".into(),
+            Trouble::MayBeInUse => format!("Not checked: {} did not say which account is in use, so this login was not refreshed in case it is that one.", maker()),
+            Trouble::NotSwitched(why) => format!("Did not switch: {}", why.said()),
+            Trouble::Said(said) => said.clone(),
+        }
+    }
+    /// A switch that changed nothing, for this reason.
+    fn not_switched(self) -> Trouble {
+        match self {
+            already @ Trouble::NotSwitched(_) => already,
+            why => Trouble::NotSwitched(Box::new(why)),
+        }
+    }
+}
+impl From<String> for Trouble {
+    fn from(said: String) -> Self {
+        Trouble::Said(said)
+    }
+}
+impl From<&str> for Trouble {
+    fn from(said: &str) -> Self {
+        Trouble::Said(said.into())
+    }
+}
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said())
+    }
+}
 
 /// What Claude Code's row says about it.
 fn row(what: &str) -> String {
@@ -68,8 +118,8 @@ struct Here {
     dir: PathBuf,
     /// Claude Code's account file, which holds `oauthAccount`.
     account_file: PathBuf,
-    live_service: String,
-    vault_service: String,
+    /// Where Claude Code keeps the login in use.
+    live: vault::Item,
     /// The account the keychain items are kept under: this computer's login name.
     user: Res<String>,
 }
@@ -81,15 +131,15 @@ fn sha8(s: &str) -> String {
 /// Where Claude Code keeps its login for a home folder. On a Mac, the keychain item, named after the folder when it
 /// was moved from the usual one. Elsewhere, the folder its login file is in: the one its row's `credentials_env`
 /// names when that is set, else the home folder itself.
-fn login_item(moved: Option<&std::path::Path>) -> String {
+fn login_item(moved: Option<&std::path::Path>) -> vault::Item {
     if !cfg!(target_os = "macos") {
         let named = crate::adapters::env(&row("credentials_env")).filter(|d| !d.is_empty()).map(PathBuf::from);
-        return named.or_else(|| moved.map(PathBuf::from)).unwrap_or_else(|| config::home().join(row("home"))).display().to_string();
+        return vault::Item::LoginIn(named.or_else(|| moved.map(PathBuf::from)).unwrap_or_else(|| config::home().join(row("home"))));
     }
-    match moved {
+    vault::Item::Keychain(match moved {
         Some(d) => format!("{}-{}", row("keychain_service"), sha8(&d.to_string_lossy())),
         None => row("keychain_service"),
-    }
+    })
 }
 
 use crate::adapters::stand_in;
@@ -101,18 +151,16 @@ impl Here {
     fn this_computer() -> Here {
         let place = |key: &str, default: String| stand_in(key).unwrap_or(default);
         let moved = crate::adapters::moved_home(HARNESS);
-        let live_service = stand_in("AIRBAND_STAND_IN_LIVE_ITEM").unwrap_or_else(|| login_item(moved.as_deref()));
-        let vault_service = place("AIRBAND_STAND_IN_VAULT_ITEM", "airband".into());
-        let vault: Box<dyn vault::Vault> = if cfg!(target_os = "macos") { Box::new(vault::Keychain) } else { Box::new(vault::Files { saved: vault_service.clone(), sealed: dir().join("logins.sealed") }) };
+        let live = stand_in("AIRBAND_STAND_IN_LIVE_ITEM").map(vault::Item::Keychain).unwrap_or_else(|| login_item(moved.as_deref()));
+        let vault: Box<dyn vault::Vault> = if cfg!(target_os = "macos") { Box::new(vault::Keychain { saved: place("AIRBAND_STAND_IN_VAULT_ITEM", "airband".into()) }) } else { Box::new(vault::Files { sealed: dir().join("logins.sealed") }) };
         Here {
             vault,
             api: place("AIRBAND_STAND_IN_ACCOUNTS", row("accounts_api")),
             token_url: place("AIRBAND_STAND_IN_TOKENS", row("accounts_token")),
             dir: dir(),
             account_file: moved.unwrap_or_else(config::home).join(row("account_file")),
-            live_service,
-            vault_service,
-            user: config::account().map(|a| a.login).filter(|l| !l.is_empty()).ok_or_else(|| "This computer's account has no login name.".to_string()),
+            live,
+            user: config::account().map(|a| a.login).filter(|l| !l.is_empty()).ok_or_else(|| "This computer's account has no login name.".into()),
         }
     }
     fn user(&self) -> Res<&str> {
@@ -146,7 +194,7 @@ fn keep_outgoing(here: &Here, email: &str, blob: &serde_json::Map<String, Value>
 
 /// A login's access token. A login with none is said, never sent as an empty one.
 fn access_token(oauth: &Value) -> Res<&str> {
-    oauth.get("accessToken").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).ok_or_else(|| format!("{} is signed in without an access token. Sign in to it again.", tool()))
+    oauth.get("accessToken").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).ok_or_else(|| format!("{} is signed in without an access token. Sign in to it again.", tool()).into())
 }
 
 fn save_live(here: &Here) -> Res<String> {
@@ -162,7 +210,7 @@ fn save_live(here: &Here) -> Res<String> {
 /// once, but only when `may_refresh`: never while the login in use may be this one.
 fn saved_token(here: &Here, email: &str, may_refresh: bool) -> Res<String> {
     let entry = saved::entry(here, email)?;
-    let o = entry.get(login_key()).ok_or(ADD_AGAIN)?;
+    let o = entry.get(login_key()).ok_or(Trouble::SignInAgain)?;
     let token = o.get("accessToken").and_then(|x| x.as_str()).unwrap_or("");
     let now = airband_core::clock::now_ms() as i64;
     // also while the refresh token has under a week left, so a login unused for weeks never lapses
@@ -171,12 +219,12 @@ fn saved_token(here: &Here, email: &str, may_refresh: bool) -> Res<String> {
         return Ok(token.to_string());
     }
     if !may_refresh {
-        return Err(format!("Not checked: {} did not say which account is in use, so this login was not refreshed in case it is that one.", maker()));
+        return Err(Trouble::MayBeInUse);
     }
     let n = service::refresh(here, o)?;
-    let new_token = n["accessToken"].as_str().filter(|t| !t.is_empty()).ok_or(ADD_AGAIN)?.to_string();
+    let new_token = n["accessToken"].as_str().filter(|t| !t.is_empty()).ok_or(Trouble::SignInAgain)?.to_string();
     // the account record it was saved with, or the real one fetched now with its own token
-    let acct = entry.get("oauthAccount").filter(|a| a["accountUuid"].is_string()).cloned().or_else(|| service::profile(here, &new_token).map(|(_, a)| a)).ok_or(ADD_AGAIN)?;
+    let acct = entry.get("oauthAccount").filter(|a| a["accountUuid"].is_string()).cloned().or_else(|| service::profile(here, &new_token).map(|(_, a)| a)).ok_or(Trouble::SignInAgain)?;
     saved::keep(here, email, &n, &acct)?;
     Ok(new_token)
 }
@@ -193,13 +241,12 @@ fn identity(here: &Here, email: &str, live: bool) -> airband_core::identity::Acc
     saved::saved(here, email).ok().flatten().map(|d| crate::adapters::identity_in_copy(HARNESS, &row("account_file"), &d)).unwrap_or_default()
 }
 
-fn account(email: String, identity: airband_core::identity::AccountIdentity, live: bool, checked: Result<Vec<airband_core::radio::Limit>, Unchecked>) -> Account {
+fn account(email: String, identity: airband_core::identity::AccountIdentity, live: bool, checked: Res<Vec<airband_core::radio::Limit>>) -> Account {
     let (limits, problem) = match checked {
         Ok(l) => (l, None),
         // the login in use is refreshed by the sessions that use it, so a refusal means none has lately
-        Err(Unchecked::Expired) if live => (Vec::new(), Some("Not checked: no session has used it lately.".to_string())),
-        Err(Unchecked::Expired) => (Vec::new(), Some("Its login has run out.".to_string())),
-        Err(Unchecked::Said(e)) => (Vec::new(), Some(e)),
+        Err(Trouble::Expired) if live => (Vec::new(), Some("Not checked: no session has used it lately.".to_string())),
+        Err(other) => (Vec::new(), Some(other.said())),
     };
     Account { id: email.clone(), harness: HARNESS.into(), label: email, identity, live, limits, problem }
 }
@@ -208,11 +255,11 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
     let listed = locked(here, || {
         let mut notes: Vec<String> = Vec::new();
         let mut emails = saved::index(here).unwrap_or_else(|e| {
-            notes.push(e);
+            notes.push(e.said());
             Vec::new()
         });
         let live = live::who(here, &emails).unwrap_or_else(|e| {
-            notes.push(e);
+            notes.push(e.said());
             Live::Unknown
         });
         if let Live::Known(l) = &live
@@ -228,8 +275,8 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
                 .map(|e| {
                     let is_live = live == Live::Known(e.clone());
                     s.spawn(move || {
-                        let token = if is_live { live::token(here).ok_or_else(|| format!("{} is not signed in.", tool())) } else { saved_token(here, &e, may_refresh) };
-                        account(e.clone(), identity(here, &e, is_live), is_live, token.map_err(Unchecked::from).and_then(|t| service::usage(here, &t)))
+                        let token = if is_live { live::token(here).ok_or_else(|| Trouble::Said(format!("{} is not signed in.", tool()))) } else { saved_token(here, &e, may_refresh) };
+                        account(e.clone(), identity(here, &e, is_live), is_live, token.and_then(|t| service::usage(here, &t)))
                     })
                 })
                 .collect();
@@ -244,7 +291,7 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
         }
         (accounts, (!notes.is_empty()).then(|| notes.join(" ")))
     });
-    listed.unwrap_or_else(|why| (Vec::new(), Some(why)))
+    listed.unwrap_or_else(|why| (Vec::new(), Some(why.said())))
 }
 
 static SWITCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -254,34 +301,34 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         let target = saved::resolve(here, id)?;
         // which account is in use comes first: a saved copy of it must not be refreshed, and asking blind could be
         // refreshing that very login
-        let outgoing = match live::who(here, &saved::index(here)?).map_err(|e| format!("Did not switch: {e}"))? {
+        let outgoing = match live::who(here, &saved::index(here)?).map_err(Trouble::not_switched)? {
             Live::Known(e) if e == target => return Ok(std::thread::spawn(|| {})),
-            Live::Unknown => return Err(format!("Did not switch: {} did not say which account {} is using just now, and switching without knowing could sign it out. Try again in a moment.", maker(), tool())),
+            Live::Unknown => return Err(Trouble::Said(format!("{} did not say which account {} is using just now, and switching without knowing could sign it out. Try again in a moment.", maker(), tool())).not_switched()),
             Live::Known(e) => Some(e),
             // Off the Mac, an account named in the account file with no login file beside it is one whose login
             // is kept where airband does not reach (Windows' credential store): writing a login file there would
             // leave the account file naming one account and the login another
             Live::Out if !cfg!(target_os = "macos") && live::oauth_account(&here.account_file).is_some_and(|a| !a.is_null()) => {
-                return Err(format!("Did not switch: {} keeps its login somewhere airband cannot reach on this computer.", tool()));
+                return Err(Trouble::Said(format!("{} keeps its login somewhere airband cannot reach on this computer.", tool())).not_switched());
             }
             Live::Out => None,
         };
         // the account record Claude Code is given is the real one, asked for with that account's own token;
         // without it there is no switch, rather than a record made up from the email
         let token = saved_token(here, &target, true)?;
-        let acct = service::profile(here, &token).map(|(_, a)| a).ok_or_else(|| format!("Did not switch: {} would not say whose login that is just now. Try again in a moment.", maker()))?;
-        let incoming = saved::entry(here, &target)?.get(login_key()).cloned().ok_or(ADD_AGAIN)?;
+        let acct = service::profile(here, &token).map(|(_, a)| a).ok_or_else(|| Trouble::Said(format!("{} would not say whose login that is just now. Try again in a moment.", maker())).not_switched())?;
+        let incoming = saved::entry(here, &target)?.get(login_key()).cloned().ok_or(Trouble::SignInAgain)?;
         // the account file must take the new record, or the login is not swapped at all
-        let record = live::with_oauth_account(&here.account_file, &acct).map_err(|e| format!("Did not switch: {e}"))?;
+        let record = live::with_oauth_account(&here.account_file, &acct).map_err(Trouble::not_switched)?;
         // Keep the outgoing account's newest login (its refresh token has changed since it was saved), then read
         // the live item once more: the running tool may have refreshed it meanwhile, and the copy kept must be
         // the one it uses. What it holds when it is written over is what was kept.
-        let mut blob = live::blob(here).map_err(|e| format!("Did not switch: {e}"))?;
+        let mut blob = live::blob(here).map_err(Trouble::not_switched)?;
         loop {
             if let (Some(email), Some(blob)) = (&outgoing, &blob) {
-                keep_outgoing(here, email, blob).map_err(|e| format!("Did not switch: the current login could not be saved first. {e}"))?;
+                keep_outgoing(here, email, blob).map_err(|e| Trouble::Said(format!("the current login could not be saved first. {e}")).not_switched())?;
             }
-            let again = live::blob(here).map_err(|e| format!("Did not switch: {e}"))?;
+            let again = live::blob(here).map_err(Trouble::not_switched)?;
             if again == blob {
                 break;
             }
@@ -293,24 +340,24 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         blob.insert(login_key(), incoming);
         let user = here.user()?;
         let swapped = Value::Object(blob).to_string();
-        if let Err(e) = here.vault.write(&here.live_service, user, &swapped) {
+        if let Err(e) = here.vault.write(&here.live, user, &swapped) {
             // what the item holds now says what became of it: as before, nothing changed; anything else was
             // written by something besides this switch, and he is told so, with nothing written over it
-            return Err(match here.vault.read(&here.live_service, user) {
-                Ok(now) if now == before => format!("Did not switch: {e}"),
-                Ok(now) if now.as_deref() == Some(swapped.as_str()) => format!("The switch went half way: the login was swapped and could not be checked ({e}). Switch again, or sign in to {} again.", tool()),
-                _ => format!("Did not switch, and {}'s login changed while switching ({e}). Sign in to {} again if it is signed out.", tool(), tool()),
+            return Err(match here.vault.read(&here.live, user) {
+                Ok(now) if now == before => Trouble::Said(e).not_switched(),
+                Ok(now) if now.as_deref() == Some(swapped.as_str()) => Trouble::Said(format!("The switch went half way: the login was swapped and could not be checked ({e}). Switch again, or sign in to {} again.", tool())),
+                _ => Trouble::Said(format!("Did not switch, and {}'s login changed while switching ({e}). Sign in to {} again if it is signed out.", tool(), tool())),
             });
         }
         if let Err(e) = live::write_account_file(&here.account_file, record) {
             // the login goes back as it was, so the two never disagree
             let undone = match &before {
-                Some(before) => here.vault.write(&here.live_service, user, before),
-                None => here.vault.delete(&here.live_service, user),
+                Some(before) => here.vault.write(&here.live, user, before),
+                None => here.vault.delete(&here.live, user),
             };
             return Err(match undone {
-                Ok(()) => format!("Did not switch: {e}"),
-                Err(u) => format!("The switch went half way: the login was swapped, the account file could not be written ({e}), and the login could not be put back ({u}). Sign in to {} again.", tool()),
+                Ok(()) => e.not_switched(),
+                Err(u) => Trouble::Said(format!("The switch went half way: the login was swapped, the account file could not be written ({e}), and the login could not be put back ({u}). Sign in to {} again.", tool())),
             });
         }
         // a later switch ends this one's hold, or the two would fight over the name
@@ -348,20 +395,22 @@ pub(crate) fn list() -> (Vec<Account>, Option<String>) {
 /// Make a saved account the one every running session uses. The login is swapped at once; the returned thread
 /// then holds the account's name in place for a few seconds, because a session still on the old login may
 /// write its own back.
-pub(crate) fn switch(id: &str) -> Res<std::thread::JoinHandle<()>> {
-    switch_in(&Here::this_computer(), id)
+pub(crate) fn switch(id: &str) -> Result<std::thread::JoinHandle<()>, String> {
+    switch_in(&Here::this_computer(), id).map_err(|t| t.said())
 }
 
 /// `airband accounts save`: keep the login Claude Code is using now.
-pub(crate) fn save() -> Res<String> {
+pub(crate) fn save() -> Result<String, String> {
     let here = Here::this_computer();
-    locked(&here, || save_live(&here))?
+    locked(&here, || save_live(&here)).and_then(|saved| saved).map_err(|t| t.said())
 }
 
 /// `airband accounts add`: sign in to another account in a private folder, so the login in use and every
 /// running session are untouched, then keep that login.
-pub(crate) fn add() -> Res<String> {
-    let here = Here::this_computer();
+pub(crate) fn add() -> Result<String, String> {
+    add_in(&Here::this_computer()).map_err(|t| t.said())
+}
+fn add_in(here: &Here) -> Res<String> {
     airband_io::files::make_folder(&here.dir).map_err(|e| e.to_string())?;
     let tmp = here.dir.join(format!("login-{}", airband_core::clock::now_ms()));
     airband_io::files::make_folder(&tmp).map_err(|e| e.to_string())?;
@@ -370,7 +419,7 @@ pub(crate) fn add() -> Res<String> {
     airband_io::files::write_atomic(&tmp.join(row("account_file")), row("account_seed")).map_err(|e| e.to_string())?;
     println!("A browser opens: sign in to the account to add. The login in use now is not touched.");
     let program = row("program");
-    let status = airband_io::child::command(&program).args(sign_in_args().ok_or_else(|| format!("airband does not know how {} is signed in to.", tool()))?).env(row("home_env"), &tmp).env_remove(row("credentials_env")).status().map_err(|e| format!("could not run {program}: {e}"));
+    let status = airband_io::child::command(&program).args(sign_in_args().ok_or_else(|| Trouble::Said(format!("airband does not know how {} is signed in to.", tool())))?).env(row("home_env"), &tmp).env_remove(row("credentials_env")).status().map_err(|e| Trouble::Said(format!("could not run {program}: {e}")));
     let result = (|| -> Res<String> {
         if !status?.success() {
             return Err("The sign-in did not finish.".into());
@@ -379,14 +428,14 @@ pub(crate) fn add() -> Res<String> {
         let oauth = blob.get(login_key()).cloned().ok_or("The sign-in saved no login for an account.")?;
         let acct = live::oauth_account(&tmp.join(row("account_file"))).ok_or("The sign-in saved no account record.")?;
         let email = acct.get(row("account_email")).and_then(|e| e.as_str()).map(String::from).ok_or("The account record has no email.")?;
-        locked(&here, || saved::keep(&here, &email, &oauth, &acct))??;
+        locked(here, || saved::keep(here, &email, &oauth, &acct))??;
         Ok(email)
     })();
     // the sign-in's own copy, in an item of its own: one left behind is said, never passed over
     if let Ok(user) = here.user()
         && let Err(e) = here.vault.delete(&service, user)
     {
-        eprintln!("The sign-in's copy of the login could not be taken out of the keychain ({e}). It is the item {service}.");
+        eprintln!("The sign-in's copy of the login could not be taken out of the keychain ({e}). It is the item {service:?}.");
     }
     if let Err(e) = airband_io::files::remove_folder(&tmp) {
         eprintln!("The sign-in's folder could not be removed ({e}). It is {}.", tmp.display());
@@ -395,13 +444,15 @@ pub(crate) fn add() -> Res<String> {
 }
 
 /// `airband accounts forget <account>`: delete a saved login.
-pub(crate) fn forget(id: &str) -> Res<String> {
+pub(crate) fn forget(id: &str) -> Result<String, String> {
     let here = Here::this_computer();
     locked(&here, || {
         let email = saved::resolve(&here, id)?;
         saved::forget(&here, &email)?;
         Ok(email)
-    })?
+    })
+    .and_then(|forgot| forgot)
+    .map_err(|t| t.said())
 }
 
 #[cfg(test)]

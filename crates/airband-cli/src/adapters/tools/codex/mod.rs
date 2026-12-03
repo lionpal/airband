@@ -40,15 +40,15 @@ fn agent_of(hook: &Value) -> Option<Agent> {
         // it as a turn of his. One the tower holds is reached through its holder (`crate::adapters::as_held`).
         deliver: Some(Deliver::Harness { name: NAME.into(), session: id.clone() }),
         cwd: text(hook, "cwd"),
-        name: env("AIRBAND_NAME"),
+        name: env(crate::vars::NAME),
         meta,
         ..crate::adapters::agent_with(id, NAME)
     })
 }
 
 pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
-    let events = crate::adapters::hooks::session_events(hook).unwrap_or_else(|| match hook["hook_event_name"].as_str() {
-        Some(at @ ("SubagentStart" | "SubagentStop")) => vec![Event::Subagent { done: at == "SubagentStop", what: text(hook, "agent_type").unwrap_or_default() }],
+    let events = crate::adapters::hooks::session_events(HOOKS, hook).unwrap_or_else(|| match crate::adapters::hooks::which(HOOKS, crate::adapters::hooks::named(hook)) {
+        Some(at @ (Hook::SubagentStart | Hook::SubagentStop)) => vec![Event::Subagent { done: at == Hook::SubagentStop, what: text(hook, "agent_type").unwrap_or_default() }],
         _ => Vec::new(),
     });
     crate::adapters::hooks::from_agent(agent_of(hook), events)
@@ -61,11 +61,11 @@ pub(crate) fn glance(agent: &Agent) -> crate::adapters::Glance {
 
 /// A request for leave, as he is asked it: whole, never cut, because what he reads is what will run.
 pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
-    let (tool, input) = crate::adapters::hooks::permission_hook(hook)?;
+    let (tool, input) = crate::adapters::hooks::permission_hook(HOOKS, hook)?;
     // the row's words for one of Codex's own tools; any other says what it is doing itself
-    let what = crate::adapters::hooks::asking(NAME, tool, input, text(input, "description"));
+    let what = crate::adapters::leave::what(NAME, tool, input, Some(text(input, "description").unwrap_or_else(|| crate::adapters::leave::as_given(tool, input))))?;
     // one too long to put in front of him whole is not asked on the phone: Codex asks at its keyboard
-    crate::adapters::hooks::leave(agent_of(hook)?, tool, what, input, crate::adapters::hooks::AT_KEYBOARD, None)
+    crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::AT_KEYBOARD, None)
 }
 
 /// His words into that session as a turn of his own, by Codex's own queue.
@@ -142,10 +142,14 @@ fn threads(server: &mut Server) -> Option<Vec<Value>> {
     Some(threads)
 }
 
-/// The sessions open now: the threads Codex's server has loaded, each read for where it is.
+/// The sessions open now: the threads Codex's server had loaded at the watcher's last look (`watch`), each
+/// read for where it is. The server is asked by the watcher alone. Nothing when that look could not say.
 fn open() -> Option<Vec<crate::adapters::Open>> {
-    Some(threads(&mut Server::connect()?)?.iter().filter_map(open_of).collect())
+    crate::lock::held(&LAST_LOOK).clone()
 }
+/// What the watcher's last look at Codex's server found open: nothing when it could not say (the server was not
+/// running, or a thread could not be read just then).
+static LAST_LOOK: std::sync::Mutex<Option<Vec<crate::adapters::Open>>> = std::sync::Mutex::new(None);
 
 /// One of Codex's threads, as it describes it, as a session on the radio. A subagent's thread is its
 /// parent's business, and one that keeps no record is a one-off run: neither is his to talk to. The name
@@ -190,6 +194,9 @@ fn waits_for_leave(thread: &Value) -> bool {
     thread["status"]["activeFlags"].as_array().is_some_and(|flags| flags.iter().any(|f| f == "waitingOnApproval"))
 }
 
+/// What Codex calls its tool that runs a command, as its row has it.
+const SHELL: &str = "shell";
+
 /// The requests for approval Codex's server sends, by their method: to run a command (the one that can be put
 /// to him from here), and to change files.
 const APPROVALS: [&str; 2] = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"];
@@ -210,7 +217,10 @@ fn leave_of(agent: Agent, request: &Value) -> Option<PermissionAsk> {
             input.insert(key.into(), said.into());
         }
     }
-    crate::adapters::hooks::leave(agent, "shell", crate::adapters::hooks::to_run(NAME, command), &Value::Object(input), crate::adapters::hooks::AT_KEYBOARD, None)
+    // in its row's words for a command its shell runs
+    let input = Value::Object(input);
+    let what = crate::adapters::leave::what(NAME, SHELL, &input, None)?;
+    crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::AT_KEYBOARD, None)
 }
 
 /// Put a session's pending request for leave to him and give Codex his answer. The server sends a request to
@@ -233,7 +243,7 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
                 return None;
             }
             // one of this thread's requests that was not answered or left already
-            if said["params"]["threadId"] == thread.as_str() && !said["id"].is_null() && said["method"].as_str().is_some_and(|m| APPROVALS.contains(&m)) && !asking.lock().unwrap().done(&request_key(&said, &thread)) {
+            if said["params"]["threadId"] == thread.as_str() && !said["id"].is_null() && said["method"].as_str().is_some_and(|m| APPROVALS.contains(&m)) && !crate::lock::held(&asking).done(&request_key(&said, &thread)) {
                 request = Some(said);
                 break;
             }
@@ -265,7 +275,7 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
     // nobody there to ask, the server could not be followed or was lost meanwhile, or his answer could not be
     // given: tried again in a while; answered, here or at the keyboard, or left: that request is not asked again, and the next one the
     // session waits on is put to him at once
-    asking.lock().unwrap().over(&thread, &key, outcome.as_ref());
+    crate::lock::held(&asking).over(&thread, &key, outcome.as_ref());
 }
 
 /// What Codex's server has said about a request since the last look, read until nothing more is there to read:
@@ -302,29 +312,18 @@ fn watch(tower: crate::adapters::Tower) {
     // Something the tower did not take is not marked, and is told again on the next look.
     let mut heard: std::collections::HashMap<String, Option<(String, bool)>> = Default::default();
     let asking: std::sync::Arc<std::sync::Mutex<crate::adapters::Asking>> = Default::default();
-    let asking_for_threads = asking.clone();
     // the first look that reached the server: what it finds was said before the tower started
-    let mut first = true;
-    loop {
-        std::thread::sleep(std::time::Duration::from_secs(if control_socket().exists() { 2 } else { 20 }));
-        let Some(mut server) = Server::connect() else { continue };
-        let Some(threads) = threads(&mut server) else { continue };
+    crate::adapters::watching(|| control_socket().exists(), |first| {
+        let looked = Server::connect().and_then(|mut server| threads(&mut server).map(|threads| (server, threads)));
+        *crate::lock::held(&LAST_LOOK) = looked.as_ref().map(|(_, threads)| threads.iter().filter_map(open_of).collect());
+        let Some((mut server, threads)) = looked else { return false };
         // not the ones the tower runs itself: their driver reports for them
         let found: Vec<(Agent, bool)> = threads.iter().filter_map(|t| Some((open_of(t)?.agent, waits_for_leave(t)))).filter(|(a, _)| !(tower.holds)(&a.id)).collect();
         // A request for leave of a session whose hooks do not report (they were not trusted, or it was open
         // before they were written) is put to him from here. One whose hooks report asks by its hook, and is
         // not asked a second time this way.
-        {
-            let mut asking = asking.lock().unwrap();
-            asking.keep_only(|id| found.iter().any(|(a, waits)| a.id == id && *waits));
-            for (agent, _) in found.iter().filter(|(a, waits)| *waits && !(tower.hooked)(&a.id)) {
-                if !asking.take(&agent.id) {
-                    continue;
-                }
-                let (agent, asking) = (agent.clone(), asking_for_threads.clone());
-                std::thread::spawn(move || put_to_him(agent, asking));
-            }
-        }
+        crate::lock::held(&asking).keep_only(|id| found.iter().any(|(a, waits)| a.id == id && *waits));
+        crate::adapters::put_each(&asking, found.iter().filter(|(a, waits)| *waits && !(tower.hooked)(&a.id)).map(|(a, _)| (a.id.clone(), a.clone())), put_to_him);
         let here: Vec<Agent> = found.into_iter().map(|(a, _)| a).collect();
         for agent in &here {
             let Some(page) = server.ask("thread/turns/list", serde_json::json!({ "threadId": agent.id, "limit": 1, "itemsView": "full" })) else { continue };
@@ -352,8 +351,8 @@ fn watch(tower: crate::adapters::Tower) {
             }
         }
         heard.retain(|id, _| here.iter().any(|a| a.id == *id));
-        first = false;
-    }
+        true
+    })
 }
 
 /// What is said of a thread the first time it is seen, from its newest turn: whether it is over.
@@ -395,7 +394,41 @@ fn worked_in(codex: &std::path::Path) -> Vec<crate::adapters::Worked> {
 
 // ---- setting Codex up to report: its hooks, in its own hooks file ----
 
-const HOOKS: &[On] = &[on("SessionStart", 5), on("UserPromptSubmit", 5), on("Stop", 5), on("SubagentStart", 5), on("SubagentStop", 5), on("SessionEnd", 2), on("PermissionRequest", 900)];
+static HOOKS: &[(Hook, On)] = &[
+    (Hook::SessionStart, on("SessionStart", 5)),
+    (Hook::UserPromptSubmit, on("UserPromptSubmit", 5)),
+    (Hook::Stop, on("Stop", 5)),
+    (Hook::SubagentStart, on("SubagentStart", 5)),
+    (Hook::SubagentStop, on("SubagentStop", 5)),
+    (Hook::SessionEnd, on("SessionEnd", 2)),
+    (Hook::PermissionRequest, on("PermissionRequest", 900)),
+];
+
+/// Codex's hook events, as this adapter reads them; their names are in `HOOKS`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hook {
+    SessionStart,
+    UserPromptSubmit,
+    Stop,
+    SubagentStart,
+    SubagentStop,
+    SessionEnd,
+    PermissionRequest,
+}
+
+impl crate::adapters::hooks::Kind for Hook {
+    fn common(self) -> Option<crate::adapters::hooks::Common> {
+        use crate::adapters::hooks::Common;
+        match self {
+            Hook::SessionStart => Some(Common::Start),
+            Hook::UserPromptSubmit => Some(Common::Prompt),
+            Hook::Stop => Some(Common::Stop),
+            Hook::SessionEnd => Some(Common::End),
+            Hook::PermissionRequest => Some(Common::Permission),
+            Hook::SubagentStart | Hook::SubagentStop => None,
+        }
+    }
+}
 
 /// The socket Codex's app server listens on, under its home, as its row has it.
 fn control_socket() -> PathBuf {
@@ -405,45 +438,22 @@ fn home() -> PathBuf {
     crate::adapters::tool_home(NAME)
 }
 
-pub(crate) struct Codex;
+/// What Codex can do: report through hooks and put its permission prompts to him, be watched through its own
+/// server, list its open threads and take his words into them.
+pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, settled: None }) }),
+    watch: Some(watch),
+    sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
+    reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
+    glance: Some(glance),
+    commands: Some(commands::commands),
+    ..crate::adapters::Harness::named(NAME)
+};
 
-impl crate::adapters::Harness for Codex {
-    fn name(&self) -> &'static str {
-        NAME
-    }
-    fn events(&self, hook: &Value) -> Vec<AgentEvent> {
-        events(hook)
-    }
-    /// Only when Codex is on this computer.
-    fn hooks(&self) -> Option<crate::adapters::hooks::File> {
-        home().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, "hooks_file")), events: HOOKS, shape: crate::adapters::hooks::Shape::Common, shell: crate::adapters::hooks::Shell::Own })
-    }
-    /// Codex runs a hook only once he has trusted it, and asks again whenever the file changes.
-    fn installed(&self, file: &crate::adapters::hooks::File, changed: bool) -> String {
-        let name = crate::adapters::called(NAME).0;
-        if changed { format!("{name} reports to airband once you allow it: open a new {name} session and trust airband\u{2019}s hooks when it asks. (Set in {}.)", file.path.display()) } else { format!("{name} reports to airband (set in {}).", file.path.display()) }
-    }
-    fn permission(&self, hook: &Value) -> Option<PermissionAsk> {
-        permission(hook)
-    }
-    fn glance(&self, agent: &Agent) -> crate::adapters::Glance {
-        glance(agent)
-    }
-    fn deliver(&self, session: &str, words: &str) -> Result<(), String> {
-        deliver(session, words)
-    }
-    fn open(&self) -> Option<crate::adapters::Listing> {
-        open().map(crate::adapters::Listing::whole)
-    }
-    fn watch(&self, tower: crate::adapters::Tower) {
-        watch(tower)
-    }
-    fn worked(&self) -> Vec<crate::adapters::Worked> {
-        worked_in(&home())
-    }
-    fn commands(&self, agent: &Agent, listed: Option<&[airband_core::commands::Listed]>) -> Option<crate::adapters::commands::Found> {
-        commands::commands(agent, listed)
-    }
+/// Its hooks file, only when Codex is on this computer. Codex runs a hook only once he has trusted it, and asks
+/// again whenever the file changes.
+fn hooks_file() -> Option<crate::adapters::hooks::File> {
+    home().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, "hooks_file")), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Common, shell: crate::adapters::hooks::Shell::Own })
 }
 
 #[cfg(test)]
@@ -575,8 +585,8 @@ mod tests {
     fn a_codex_permission_request_is_put_to_him_whole() {
         let ask = permission(&json!({ "session_id": "t1", "cwd": "/x", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "npm run deploy" } })).unwrap();
         assert_eq!(ask.what, "run `npm run deploy`");
-        assert!(crate::adapters::Harness::permission_answer(&Codex, &ask, true, "").contains("\"behavior\":\"allow\""));
-        assert!(crate::adapters::Harness::permission_answer(&Codex, &ask, false, "not now").contains("not now"));
+        assert!(crate::adapters::hooks::decision(true, "", ask.question.is_some()).contains("\"behavior\":\"allow\""));
+        assert!(crate::adapters::hooks::decision(false, "not now", ask.question.is_some()).contains("not now"));
         assert!(permission(&json!({ "session_id": "t1", "hook_event_name": "Stop" })).is_none());
     }
 

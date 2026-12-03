@@ -45,40 +45,39 @@ pub(crate) struct Held {
 
 impl Held {
     pub(crate) fn write(&self, line: &str) {
-        if let Some(to) = self.to_program.lock().unwrap().as_mut() {
+        if let Some(to) = crate::lock::held(&self.to_program).as_mut() {
             writeln!(to, "{line}").and_then(|()| to.flush()).ok();
         }
     }
     pub(crate) fn close_input(&self) {
-        *self.to_program.lock().unwrap() = None;
+        *crate::lock::held(&self.to_program) = None;
     }
     pub(crate) fn ready(&self, session: Option<String>, offers: airband_core::tools::Offers) {
-        *self.state.lock().unwrap() = State::Ready { session, offers };
+        *crate::lock::held(&self.state) = State::Ready { session, offers };
     }
     /// Why it failed, with what the program itself had to say.
     pub(crate) fn why(&self, what: &str) -> String {
-        let said = self.errors.lock().unwrap().trim().to_string();
+        let said = crate::lock::held(&self.errors).trim().to_string();
         if said.is_empty() { what.to_string() } else { format!("{what}: {said}") }
     }
 }
 
-/// The driver for a program that reads one message a line and reports by itself.
+/// The driver for a program that reads one message a line and reports by itself. Such a program gives no sign
+/// of its own that it is ready (one that speaks the Agent Client Protocol does, and is waited for: `acp`), so it
+/// is said to be there as soon as it runs with its input open, which is all that is known: what is written to
+/// it waits in its input until it reads it. One that ends before it was given anything did not start, and why
+/// is said in its own words.
 fn lines(held: &Held, line: &str, stop: Option<&str>) -> Result<(), String> {
-    // A program that cannot run ends at once. One still there after a moment is taken to be reading its
-    // input: a rule, not a fact, since a program driven this way gives no sign of its own that it is ready
-    // (one that speaks the Agent Client Protocol does, and is waited for: `acp`).
-    match held.rx.recv_timeout(Duration::from_millis(400)) {
-        Ok(Msg::Gone) => return Err(held.why("it ended as soon as it started")),
-        Ok(Msg::Tell(first)) => {
-            held.ready(None, Default::default());
-            told(held, first, line, stop);
-        }
-        _ => held.ready(None, Default::default()),
-    }
+    held.ready(None, Default::default());
+    let mut given = false;
     loop {
         match held.rx.recv() {
-            Ok(Msg::Tell(tell)) => told(held, tell, line, stop),
+            Ok(Msg::Tell(tell)) => {
+                given = true;
+                told(held, tell, line, stop);
+            }
             Ok(Msg::Out(_) | Msg::Changed) => {}
+            Ok(Msg::Gone) | Err(_) if !given => return Err(held.why("it ended before it was given anything")),
             Ok(Msg::Gone) | Err(_) => return Ok(()),
         }
     }
@@ -110,14 +109,15 @@ impl By {
 /// Run a coding tool's program held for the tower (`airband hold --sock … --by … -- program args`), driving it
 /// as `--by` says until it ends.
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    let crate::Words { flags: named, rest: stray, after: argv, .. } = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort"], &[])?;
-    if let Some(word) = stray.first() {
+    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort"], &[])?;
+    let (named, argv) = (|flag: &str| read.flag(flag).map(String::from), &read.after);
+    if let Some(word) = read.rest.first() {
         return Err(format!("airband hold does not take \"{word}\""));
     }
-    let sock = named.get("sock").cloned().ok_or("airband hold needs --sock")?;
+    let sock = named("sock").ok_or("airband hold needs --sock")?;
     let (program, rest) = argv.split_first().ok_or("airband hold needs a program after --")?;
     // which of the two drivers: the tower always says, and nothing is assumed when it does not
-    let by = named.get("by").map(String::as_str).ok_or("airband hold needs --by")?;
+    let by = read.flag("by").ok_or("airband hold needs --by")?;
     let by = By::read(by).ok_or_else(|| format!("this version of airband does not drive a program by \"{by}\""))?;
     // a terminal closing, or the tower that started this going away, must not take the agent with it
     #[cfg(unix)]
@@ -126,11 +126,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
     // where it works, and who it is: the tower always says, and nothing is made up when it does not
-    let cwd = named.get("cwd").cloned().ok_or("airband hold needs --cwd")?;
-    let (id, harness) = (named.get("id").cloned().ok_or("airband hold needs --id")?, named.get("harness").cloned().ok_or("airband hold needs --harness")?);
+    let cwd = named("cwd").ok_or("airband hold needs --cwd")?;
+    let (id, harness) = (named("id").ok_or("airband hold needs --id")?, named("harness").ok_or("airband hold needs --harness")?);
     // all it needs is known before the program starts: one started and then given up on would be left running
     let line = match by {
-        By::Lines => Some(named.get("line").cloned().ok_or("airband hold --by lines needs --line")?),
+        By::Lines => Some(named("line").ok_or("airband hold --by lines needs --line")?),
         By::Acp => None,
     };
     // the socket is opened only once every argument has been read: one opened for a holder that then gives up
@@ -147,7 +147,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     // A program whose holder reports for it stays quiet itself, hooks and all: two reports of the same thing
     // would be read to him twice.
     if by == By::Acp {
-        command.env("AIRBAND_INTERNAL", "1");
+        command.env(crate::vars::INTERNAL, "1");
     }
     let errors = Arc::new(Mutex::new(String::new()));
     let outcome = match command.spawn() {
@@ -158,8 +158,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             let held = Held { id, harness, cwd, rx, tx, to_program: Arc::new(Mutex::new(child.stdin.take())), state: state.clone(), errors };
             // a line to write is what a program driven by lines has, and only that
             let done = match &line {
-                Some(line) => lines(&held, line, named.get("stop").map(String::as_str)).map_err(NotStarted::Failed),
-                None => crate::acp::run(&held, named.get("session").cloned(), named.get("mode").map(String::as_str), crate::acp::Asked { model: named.get("model").cloned(), effort: named.get("effort").cloned() }),
+                Some(line) => lines(&held, line, read.flag("stop")).map_err(NotStarted::Failed),
+                None => crate::acp::run(&held, named("session"), read.flag("mode"), crate::acp::Asked { model: named("model"), effort: named("effort") }),
             };
             held.close_input();
             end(&mut child);
@@ -168,7 +168,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     };
     if let Err(why) = &outcome {
         // it never became an agent: say why to whoever asks, for long enough that the tower has asked
-        *state.lock().unwrap() = match why {
+        *crate::lock::held(&state) = match why {
             NotStarted::NoSuch(no) => State::NoSuch(no.clone()),
             other => State::Failed { why: other.to_string() },
         };
@@ -209,7 +209,7 @@ fn answer(conn: impl Read + Write, state: &Mutex<State>, tx: &mpsc::Sender<Msg>)
         return;
     }
     let tell = match serde_json::from_str::<ToHolder>(line.trim_end()) {
-        Ok(ToHolder::Status) => return said(conn.get_mut(), &serde_json::to_string(&*state.lock().unwrap()).unwrap()),
+        Ok(ToHolder::Status) => return said(conn.get_mut(), &serde_json::to_string(&*crate::lock::held(state)).expect("a holder's state writes as JSON")),
         Ok(ToHolder::Say { text, receipt }) => Tell::Say(text, receipt),
         Ok(ToHolder::Stop) => Tell::Stop,
         Ok(ToHolder::End) => Tell::End,
@@ -278,7 +278,7 @@ fn keep_errors(child: &mut std::process::Child, errors: Arc<Mutex<String>>) {
     if let Some(err) = child.stderr.take() {
         std::thread::spawn(move || {
             for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
-                let mut kept = errors.lock().unwrap();
+                let mut kept = crate::lock::held(&errors);
                 kept.push_str(&line);
                 kept.push('\n');
                 // the last of it is what says why
@@ -341,6 +341,30 @@ mod by_tests {
         assert!(e.to_string().contains("umbrella"), "the parser's own words quote the line");
         let why = unreadable(&e);
         assert!(!why.contains("umbrella") && why.contains("could not read"), "{why}");
+    }
+}
+
+#[cfg(test)]
+mod lines_tests {
+    use super::*;
+
+    fn held() -> (Held, mpsc::Sender<Msg>) {
+        let (tx, rx) = mpsc::channel();
+        let held = Held { id: "a".into(), harness: "some-tool".into(), cwd: "/x".into(), rx, tx: tx.clone(), to_program: Arc::new(Mutex::new(None)), state: Arc::new(Mutex::new(State::Starting)), errors: Arc::new(Mutex::new("not signed in\n".into())) };
+        (held, tx)
+    }
+
+    #[test]
+    fn a_program_driven_by_lines_is_there_once_it_runs_and_one_that_ends_before_it_was_given_anything_did_not_start() {
+        let (h, tx) = held();
+        tx.send(Msg::Gone).unwrap();
+        // said to be there with no wait on a clock: what is known is that it runs and its input is open
+        assert_eq!(lines(&h, "{text}", None).unwrap_err(), "it ended before it was given anything: not signed in");
+        assert!(matches!(*crate::lock::held(&h.state), State::Ready { .. }));
+        let (h, tx) = held();
+        tx.send(Msg::Tell(Tell::Say("hi".into(), "r1".into()))).unwrap();
+        tx.send(Msg::Gone).unwrap();
+        assert!(lines(&h, "{text}", None).is_ok(), "one that took his words and then ended ended as an agent does");
     }
 }
 

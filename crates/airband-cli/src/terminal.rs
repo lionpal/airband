@@ -45,7 +45,7 @@ impl RadioHost for Terminal {
     }
     fn listen(&self) -> Option<String> {
         self.listening.store(true, Ordering::SeqCst);
-        let heard = self.lines.lock().unwrap().recv_timeout(self.window).ok();
+        let heard = crate::lock::held(&self.lines).recv_timeout(self.window).ok();
         self.listening.store(false, Ordering::SeqCst);
         heard.filter(|l| !l.trim().is_empty())
     }
@@ -145,7 +145,7 @@ fn link_from(cfg: &Config, link: Option<&str>) -> Result<String, String> {
         eprintln!("airband: {why}");
         std::process::exit(2);
     }
-    Pairing::Direct { url: format!("http://127.0.0.1:{}", cfg.port), token: cfg.radio_token.clone() }.link(&crate::config::station(cfg), &crate::config::model()).map_err(|_| NO_NAME.to_string())
+    Pairing::Direct { url: format!("http://127.0.0.1:{}", cfg.port), token: cfg.radio_token.to_string() }.link(&crate::config::station(cfg), &crate::config::model()).map_err(|_| NO_NAME.to_string())
 }
 
 /// Why this computer gives no pairing link: the system gives it no name a phone could call it by.
@@ -228,14 +228,15 @@ pub(crate) fn feed(cfg: &Config, args: &[String]) -> Result<(), String> {
 /// `airband launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]`: start a new agent in one of
 /// his teams. The flags are this command's own; the task is everything else, in his words.
 pub(crate) fn launch(cfg: &Config, args: &[String]) -> Result<(), String> {
-    let crate::Words { mut flags, rest, .. } = crate::words("launch", args, &["--tool", "--model", "--effort", "--link"], &[])?;
+    let read = crate::words("launch", args, &["--tool", "--model", "--effort", "--link"], &[])?;
+    let (rest, given) = (&read.rest, |flag: &str| read.flag(flag).map(String::from));
     let Some((project, task)) = rest.split_first() else {
         return Err("say which team: airband launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task]".into());
     };
-    let radio = Radio::start(link_from(cfg, flags.get("link").map(String::as_str))?, String::new(), Arc::new(Silent)).map_err(|e| e.to_string())?;
+    let radio = Radio::start(link_from(cfg, read.flag("link"))?, String::new(), Arc::new(Silent)).map_err(|e| e.to_string())?;
     // the tower starts it in a team by the team's id: the name he typed only finds it
     let team = team_named(&roster(&radio)?, project)?;
-    println!("{}", radio.launch(team, flags.remove("tool"), flags.remove("model"), flags.remove("effort"), task.join(" ")).map_err(|e| e.to_string())?);
+    println!("{}", radio.launch(team, given("tool"), given("model"), given("effort"), task.join(" ")).map_err(|e| e.to_string())?);
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 //! The ways his words get to an agent, by whichever way that agent said it can be reached (`Deliver` in
 //! airband-core). A new way to reach an agent is a new variant there and a new arm here. Each arm writes what
-//! its variant is defined to take: `Socket` its typed lines (`SocketLine`), `Command` the words on standard
-//! input, and so on. A tool that takes his words in a way of its own that is none of these goes through its
+//! its variant is defined to take: `Socket` the lines its agent's tool writes (`adapters::socket`), `Command`
+//! the words on standard input, and so on. A tool that takes his words in a way of its own that is none of these goes through its
 //! adapter (`Deliver::Harness`). A socket whose session says what came of each message is given one of the
 //! tower's own to say it on (`replies`).
 use super::super::*;
@@ -51,19 +51,22 @@ async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, line
     match how {
         Deliver::Held => Err("an agent the tower holds is told through its holder".into()),
         Deliver::Socket { path, token, replies } => {
+            // what is written to it is its tool's own
+            let harness = app.read().find(agent).map(|s| s.agent.harness.clone()).ok_or("it is no longer on the radio")?;
+            let way = crate::adapters::socket::way(&harness).ok_or_else(|| format!("{harness} sessions take nothing on a socket"))?;
             // the session writes this id on its own record of the turn, which is how it is known read
             let receipt = receipt();
             // A session that says what came of each message is given a socket of the tower's own to say it on,
             // and is listened to before anything is written: it can say at once that it holds the message.
             // One that cannot be opened costs only that news: the message still goes.
             let answer_to = match replies {
-                Some(folder) => app.replies.open(app, folder).await.inspect_err(|e| log(format!("the message goes without a way to hear what came of it: {e}"))).ok(),
+                Some(folder) => app.replies.open(app, way, folder).await.inspect_err(|e| log(format!("the message goes without a way to hear what came of it: {e}"))).ok(),
                 None => None,
             };
             if answer_to.is_some() {
-                app.change().hand(&receipt, agent, airband_core::agent::SocketLine::address(path), lines);
+                app.change().hand(&receipt, agent, (way.address)(path), lines);
             }
-            if let Err(e) = inbox_write(path, airband_core::agent::SocketLine::lines(token.as_deref(), &receipt, words, answer_to.as_deref()).as_bytes()).await {
+            if let Err(e) = inbox_write(path, &(way.lines)(token.as_deref(), &receipt, words, answer_to.as_deref())).await {
                 app.change().unhand(&receipt);
                 return Err(e);
             }
@@ -74,7 +77,7 @@ async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, line
             let (program, args) = argv.split_first().ok_or("its delivery command is empty")?;
             let mut child = tokio::process::Command::from(airband_io::child::command(program))
                 .args(args)
-                .env("AIRBAND_AGENT_ID", agent)
+                .env(crate::vars::AGENT_ID, agent)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -132,7 +135,7 @@ pub(in crate::tower) async fn inbox_write(socket: &str, bytes: &[u8]) -> Result<
 #[cfg(windows)]
 pub(in crate::tower) async fn inbox_write(socket: &str, bytes: &[u8]) -> Result<(), String> {
     use std::os::windows::io::AsRawHandle;
-    // a session's inbox there is a named pipe (`\\.\pipe\LOCAL\cc-msg-…`), which asks for its token first
+    // a session's inbox there is a named pipe, which asks for its token first
     let mut s = tokio::net::windows::named_pipe::ClientOptions::new().open(socket).map_err(|e| format!("cannot open its inbox: {e}"))?;
     // his words go only to a pipe of his own account's
     if !crate::win::owned_by_me(s.as_raw_handle()) {

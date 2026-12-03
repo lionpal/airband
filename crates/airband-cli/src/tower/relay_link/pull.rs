@@ -171,7 +171,7 @@ impl Serve {
         let mut req = Ask::put(self.keys.to(relay, Route::Channel)).header("authorization", self.keys.as_tower()).header(RADIO_HASH_HEADER, airband_core::relay::token_hash(&self.keys.radio_token)).headers(said);
         // the admission key as the settings hold it now: a new one is used without a restart
         if let Some(a) = &self.app.cfg().relay_admission {
-            req = req.header(ADMISSION_HEADER, a);
+            req = req.header(ADMISSION_HEADER, &**a);
         }
         // an opening refused as a pull is (another tower pulling, or ask again) says why in the same body
         let answered = self.pulls.send(req).map(|mut r| {

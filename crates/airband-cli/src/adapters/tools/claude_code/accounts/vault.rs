@@ -2,23 +2,47 @@
 //! Claude Code's own access to its item never changes (an item written another way would make Claude Code ask
 //! him for permission). Elsewhere, files (`Files`). The tests keep them in memory instead, so no real login is
 //! ever touched.
-use super::Res;
+/// What the keychain or the sealed file said went wrong, in words for him.
+pub(super) type Res<T> = Result<T, String>;
 use crate::config;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// A place that keeps one secret per service and account.
-pub(super) trait Vault: Send + Sync {
-    /// The secret, or nothing when there is no such item.
-    fn read(&self, service: &str, account: &str) -> Res<Option<String>>;
-    /// Keep it, and read it back to be sure it was kept.
-    fn write(&self, service: &str, account: &str, data: &str) -> Res<()>;
-    /// Take an item out. One that is not there is already out.
-    fn delete(&self, service: &str, account: &str) -> Res<()>;
+/// Where one login is kept, by what kind of place it is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum Item {
+    /// A keychain item, by its service name (a Mac).
+    Keychain(String),
+    /// Claude Code's own login file in this folder (where it keeps no keychain item).
+    LoginIn(std::path::PathBuf),
+    /// airband's own saved logins, one for each account.
+    Saved,
 }
 
-/// The login keychain.
-pub(super) struct Keychain;
+/// A place that keeps one secret per item and account.
+pub(super) trait Vault: Send + Sync {
+    /// The secret, or nothing when there is no such item.
+    fn read(&self, item: &Item, account: &str) -> Res<Option<String>>;
+    /// Keep it, and read it back to be sure it was kept.
+    fn write(&self, item: &Item, account: &str, data: &str) -> Res<()>;
+    /// Take an item out. One that is not there is already out.
+    fn delete(&self, item: &Item, account: &str) -> Res<()>;
+}
+
+/// The login keychain, with airband's saved logins kept in it under `saved`.
+pub(super) struct Keychain {
+    pub(super) saved: String,
+}
+impl Keychain {
+    /// The keychain's service name for an item. A login file is no keychain item.
+    fn service<'a>(&'a self, item: &'a Item) -> Res<&'a str> {
+        match item {
+            Item::Keychain(service) => Ok(service),
+            Item::Saved => Ok(&self.saved),
+            Item::LoginIn(folder) => Err(format!("a login file ({}) is not kept in the keychain", folder.display())),
+        }
+    }
+}
 
 /// What `security` ends with when the item asked for is not there (`errSecItemNotFound`).
 const ITEM_NOT_FOUND: i32 = 44;
@@ -66,7 +90,8 @@ fn security() -> Command {
 }
 
 impl Vault for Keychain {
-    fn read(&self, service: &str, account: &str) -> Res<Option<String>> {
+    fn read(&self, item: &Item, account: &str) -> Res<Option<String>> {
+        let service = self.service(item)?;
         let out = security().args(["find-generic-password", "-a", account, "-s", service, "-w"]).args(keychain_file()).stderr(Stdio::piped()).output().map_err(|e| e.to_string())?;
         if !out.status.success() {
             // `security` exits with ITEM_NOT_FOUND when there is no such item (errSecItemNotFound)
@@ -81,7 +106,8 @@ impl Vault for Keychain {
         }
         Ok(Some(s))
     }
-    fn write(&self, service: &str, account: &str, data: &str) -> Res<()> {
+    fn write(&self, item: &Item, account: &str, data: &str) -> Res<()> {
+        let service = self.service(item)?;
         let line = add_line(service, account, data, keychain_file().as_deref())?;
         // On standard input, so the login is never in the process list. `security -i` takes a line of about 4 KB
         // at most (the login goes as quoted text, half the size of hex). An item already past that is one Claude
@@ -92,7 +118,7 @@ impl Vault for Keychain {
             let mut child = security().arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?;
             child.stdin.take().expect("piped").write_all(line.as_bytes()).map_err(|e| e.to_string())?;
             child.wait().map_err(|e| e.to_string())?
-        } else if self.read(service, account)?.is_some_and(|now| add_line(service, account, &now, keychain_file().as_deref()).is_ok_and(|l| l.len() > LONGEST_LINE)) {
+        } else if self.read(item, account)?.is_some_and(|now| add_line(service, account, &now, keychain_file().as_deref()).is_ok_and(|l| l.len() > LONGEST_LINE)) {
             let hex = airband_core::encode::hex(data.as_bytes());
             security().args(["add-generic-password", "-U", "-a", account, "-s", service, "-X", &hex]).args(keychain_file()).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| e.to_string())?
         } else {
@@ -101,12 +127,13 @@ impl Vault for Keychain {
         if !status.success() {
             return Err(format!("the keychain would not keep {service} ({status})"));
         }
-        match self.read(service, account)? {
+        match self.read(item, account)? {
             Some(back) if back == data => Ok(()),
             _ => Err(format!("the keychain did not keep {service}")),
         }
     }
-    fn delete(&self, service: &str, account: &str) -> Res<()> {
+    fn delete(&self, item: &Item, account: &str) -> Res<()> {
+        let service = self.service(item)?;
         let status = security().args(["delete-generic-password", "-a", account, "-s", service]).args(keychain_file()).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("could not ask the keychain: {e}"))?;
         // `security` ends with 44 for an item that is not there
         match status.code() {
@@ -117,13 +144,10 @@ impl Vault for Keychain {
 }
 
 /// Where logins are kept on a computer with no keychain Claude Code uses (Linux, Windows): Claude Code keeps its
-/// own in a file, `.credentials.json`, in a folder; a service here is that folder. Saved logins, the one service
-/// that is airband's own (`saved`), are sealed in one file in airband's folder (`crate::vault::seal_apart`), never
-/// kept in the clear.
+/// own in a file, `.credentials.json`, in a folder (`Item::LoginIn`). Saved logins, airband's own, are sealed in
+/// one file in airband's folder (`crate::vault::seal_apart`), never kept in the clear.
 pub(super) struct Files {
-    /// The service saved logins are kept under.
-    pub(super) saved: String,
-    /// The sealed file that holds them.
+    /// The sealed file that holds the saved logins.
     pub(super) sealed: std::path::PathBuf,
 }
 
@@ -131,9 +155,12 @@ pub(super) struct Files {
 const SEALED_AS: &[u8] = b"airband.claude-logins/1";
 
 impl Files {
-    /// Claude Code's own login file in the folder `service` names.
-    fn login_file(&self, service: &str) -> std::path::PathBuf {
-        std::path::Path::new(service).join(super::row("credentials_file"))
+    /// Claude Code's own login file for an item: in the folder it names. A keychain item is not kept here.
+    fn login_file(&self, item: &Item) -> Res<std::path::PathBuf> {
+        match item {
+            Item::LoginIn(folder) => Ok(folder.join(super::row("credentials_file"))),
+            other => Err(format!("{other:?} is not kept in a file")),
+        }
     }
     fn logins(&self) -> Res<std::collections::BTreeMap<String, String>> {
         let Some(sealed) = airband_io::files::read_bytes(&self.sealed).map_err(|e| format!("cannot read the saved logins: {e}"))? else { return Ok(Default::default()) };
@@ -147,38 +174,38 @@ impl Files {
 }
 
 impl Vault for Files {
-    fn read(&self, service: &str, account: &str) -> Res<Option<String>> {
-        if service == self.saved {
+    fn read(&self, item: &Item, account: &str) -> Res<Option<String>> {
+        if *item == Item::Saved {
             return Ok(self.logins()?.remove(account));
         }
-        let file = self.login_file(service);
+        let file = self.login_file(item)?;
         airband_io::files::read_text(&file).map_err(|e| format!("{}: {e}", file.display()))
     }
-    fn write(&self, service: &str, account: &str, data: &str) -> Res<()> {
-        if service == self.saved {
+    fn write(&self, item: &Item, account: &str, data: &str) -> Res<()> {
+        if *item == Item::Saved {
             let mut logins = self.logins()?;
             logins.insert(account.to_string(), data.to_string());
             self.put_logins(&logins)?;
         } else {
-            let file = self.login_file(service);
+            let file = self.login_file(item)?;
             // whole or not at all, and as private as it was; a new one private to him
             let written = if file.exists() { airband_io::files::write_keeping(&file, data) } else { config::write_private(&file, data) };
             written.map_err(|e| format!("{}: {e}", file.display()))?;
         }
-        match self.read(service, account)? {
+        match self.read(item, account)? {
             Some(back) if back == data => Ok(()),
             _ => Err("the login was written and did not read back the same".into()),
         }
     }
-    fn delete(&self, service: &str, account: &str) -> Res<()> {
-        if service == self.saved {
+    fn delete(&self, item: &Item, account: &str) -> Res<()> {
+        if *item == Item::Saved {
             let mut logins = self.logins()?;
             if logins.remove(account).is_some() {
                 self.put_logins(&logins)?;
             }
             return Ok(());
         }
-        let file = self.login_file(service);
+        let file = self.login_file(item)?;
         airband_io::files::remove(&file).map_err(|e| format!("{}: {e}", file.display()))
     }
 }
@@ -186,19 +213,19 @@ impl Vault for Files {
 /// Logins kept in memory, for the tests.
 #[cfg(test)]
 #[derive(Default)]
-pub(super) struct Memory(pub(super) std::sync::Mutex<std::collections::HashMap<(String, String), String>>);
+pub(super) struct Memory(pub(super) std::sync::Mutex<std::collections::HashMap<(Item, String), String>>);
 
 #[cfg(test)]
 impl Vault for Memory {
-    fn read(&self, service: &str, account: &str) -> Res<Option<String>> {
-        Ok(self.0.lock().unwrap().get(&(service.to_string(), account.to_string())).cloned())
+    fn read(&self, item: &Item, account: &str) -> Res<Option<String>> {
+        Ok(crate::lock::held(&self.0).get(&(item.clone(), account.to_string())).cloned())
     }
-    fn write(&self, service: &str, account: &str, data: &str) -> Res<()> {
-        self.0.lock().unwrap().insert((service.to_string(), account.to_string()), data.to_string());
+    fn write(&self, item: &Item, account: &str, data: &str) -> Res<()> {
+        crate::lock::held(&self.0).insert((item.clone(), account.to_string()), data.to_string());
         Ok(())
     }
-    fn delete(&self, service: &str, account: &str) -> Res<()> {
-        self.0.lock().unwrap().remove(&(service.to_string(), account.to_string()));
+    fn delete(&self, item: &Item, account: &str) -> Res<()> {
+        crate::lock::held(&self.0).remove(&(item.clone(), account.to_string()));
         Ok(())
     }
 }
@@ -257,7 +284,7 @@ mod guard_tests {
     #[test]
     #[should_panic(expected = "a keychain file of its own")]
     fn a_test_that_names_no_keychain_of_its_own_never_reaches_his() {
-        let _ = Keychain.read("airband", "him");
+        let _ = Keychain { saved: "airband".into() }.read(&Item::Saved, "him");
     }
 
     #[test]

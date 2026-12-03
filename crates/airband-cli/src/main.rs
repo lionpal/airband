@@ -1,34 +1,5 @@
-//! airband: one channel for every coding agent on this machine.
-//!
-//!   airband run                  the tower itself, in the foreground
-//!   airband setup [--no-start]   choose the coding tools and what reads, then install
-//!   airband start                install, and show the code a phone scans when none is paired
-//!   airband install              add the hooks of the coding tools he uses and start the tower at login
-//!   airband uninstall            remove both
-//!   airband status               agents, and what is waiting to be heard
-//!   airband relay <url>          reach radios through this relay (`airband relay off` to stop)
-//!   airband lan [on | off]       whether a phone on the same network may reach this computer straight
-//!   airband model [<provider>]   what reads your agents' messages (listening and voice are chosen on the phone)
-//!   airband pair [name]          print the link that sets up a radio (default name: phone)
-//!   airband unpair <name>        cut a paired radio off
-//!   airband quick [add | remove] the quick messages a phone offers
-//!   airband accounts             the logins of a coding tool, and which one its agents run under
-//!   airband radio [--link <pairing link>]
-//!                              a radio in this terminal: transmissions are printed, typed lines are replies
-//!                              (it makes no sound: voice is the phone's)
-//!   airband feed [--team <team> | --agent "<callsign>"] [--once]
-//!                              the chat in this terminal: every message, cut to a line or two
-//!   airband send "@shop2 ..."    say something; @group and @all work too
-//!   airband launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]
-//!                              start a new agent in one of his teams that has an agent here (`airband status` lists them)
-//!   airband keys [add <provider> | remove <name>]
-//!                              the keys he gave, one per provider
-//!   airband hook <tool>          run by a coding tool's own hooks, as its row names them
-//!   airband report ...           put any other agent on the radio from a script (see `airband report` with no arguments)
-//!   airband hold ...             run by the tower: drive a coding tool's program it holds
-//!   airband catalog ...          the catalogue built into this program: export, sign, check, stamp
-//!   airband triage | progress    try what reads messages by hand, on standard input
-//!   airband --version            which version this is (`airband version --json`: and what it was built with)
+//! airband: one channel for every coding agent on this machine. Its commands, with how each is written and
+//! what it does, are one list: [`COMMANDS`].
 #![warn(clippy::let_underscore_must_use)]
 // test code may touch files and build JSON by hand to stand in for the outside
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros, clippy::let_underscore_must_use))]
@@ -45,6 +16,7 @@ mod programs;
 mod providers;
 mod terminal;
 mod tower;
+mod vars;
 mod vault;
 #[cfg(windows)]
 mod win;
@@ -57,8 +29,8 @@ pub(crate) fn unshown(text: &str) -> String {
 
 /// A command's words, read by [`words`].
 pub(crate) struct Words {
-    /// Each flag it was given, without its dashes, with the value after it.
-    pub(crate) flags: std::collections::BTreeMap<String, String>,
+    /// Each flag it was given, without its dashes, with the value after it each time it was given.
+    pub(crate) flags: std::collections::BTreeMap<String, Vec<String>>,
     /// Each switch it was given (a flag with no value), without its dashes.
     pub(crate) on: std::collections::BTreeSet<String>,
     /// Every other word, in order.
@@ -68,9 +40,13 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    /// The value given after a flag, without its dashes.
+    /// The value given after a flag, without its dashes: the last, when it was given more than once.
     pub(crate) fn flag(&self, name: &str) -> Option<&str> {
-        self.flags.get(name).map(String::as_str)
+        self.flags.get(name).and_then(|v| v.last()).map(String::as_str)
+    }
+    /// Every value given after a flag that may be given more than once, in order.
+    pub(crate) fn all(&self, name: &str) -> &[String] {
+        self.flags.get(name).map(Vec::as_slice).unwrap_or_default()
     }
     /// Whether a switch was given, without its dashes.
     pub(crate) fn is_on(&self, name: &str) -> bool {
@@ -89,7 +65,8 @@ pub(crate) fn words(command: &str, args: &[String], takes: &[&str], switches: &[
         match word.as_str() {
             "--" => read.after = it.by_ref().cloned().collect(),
             flag if takes.contains(&flag) => {
-                read.flags.insert(flag[2..].to_string(), it.next().cloned().ok_or_else(|| format!("airband {command}: {flag} needs a value"))?);
+                let value = it.next().cloned().ok_or_else(|| format!("airband {command}: {flag} needs a value"))?;
+                read.flags.entry(flag[2..].to_string()).or_default().push(value);
             }
             switch if switches.contains(&switch) => {
                 read.on.insert(switch[2..].to_string());
@@ -133,60 +110,166 @@ fn version(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// A command of this program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Run,
+    Setup,
+    Start,
+    Install,
+    Uninstall,
+    Status,
+    Relay,
+    Lan,
+    Model,
+    Pair,
+    Unpair,
+    Quick,
+    Accounts,
+    Radio,
+    Feed,
+    Send,
+    Launch,
+    Keys,
+    Hook,
+    Report,
+    Hold,
+    Catalog,
+    Triage,
+    Progress,
+    Version,
+}
+
+/// Which copy of the catalogue a command reads, and what is said of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Catalogue {
+    /// None but the one built in: a command a harness runs many times a minute, or one about the built-in copy.
+    BuiltIn,
+    /// The newest signed copy this computer has kept, and what it had to say said first.
+    Kept,
+    /// A newer one fetched first, for he is about to choose from it, and what it had to say said first.
+    Fresh,
+    /// The newest kept, with what it had to say left to the tower's log.
+    Logged,
+}
+
+/// One command: what it is, the words that call it (the first is its name), how it is written, and what it does.
+struct Listed {
+    command: Command,
+    names: &'static [&'static str],
+    usage: &'static str,
+    does: &'static str,
+    catalogue: Catalogue,
+}
+
+/// Every command, in the order they are listed to him. The one list of them.
+const COMMANDS: &[Listed] = &[
+    Listed { command: Command::Run, names: &["run"], usage: "run", does: "the tower itself, in the foreground (also with no command)", catalogue: Catalogue::Logged },
+    Listed { command: Command::Setup, names: &["setup"], usage: "setup [--no-start]", does: "choose the coding tools and what reads, then install", catalogue: Catalogue::Fresh },
+    Listed { command: Command::Start, names: &["start"], usage: "start", does: "install, and show the code a phone scans when none is paired", catalogue: Catalogue::Kept },
+    Listed { command: Command::Install, names: &["install"], usage: "install", does: "add the hooks of the coding tools he uses and start the tower at login", catalogue: Catalogue::Kept },
+    Listed { command: Command::Uninstall, names: &["uninstall"], usage: "uninstall", does: "remove both", catalogue: Catalogue::Kept },
+    Listed { command: Command::Status, names: &["status"], usage: "status", does: "agents, and what is waiting to be heard", catalogue: Catalogue::Kept },
+    Listed { command: Command::Keys, names: &["keys"], usage: "keys [add <provider> | remove <name>]", does: "the keys he gave, one per provider", catalogue: Catalogue::Kept },
+    Listed { command: Command::Relay, names: &["relay"], usage: "relay <url> | off", does: "reach radios through this relay, or through none", catalogue: Catalogue::Kept },
+    Listed { command: Command::Lan, names: &["lan"], usage: "lan [on | off]", does: "whether a phone on the same network may reach this computer straight", catalogue: Catalogue::Kept },
+    Listed { command: Command::Model, names: &["model"], usage: "model [<provider>]", does: "what reads your agents' messages (listening and voice are chosen on the phone)", catalogue: Catalogue::Fresh },
+    Listed { command: Command::Pair, names: &["pair"], usage: "pair [name]", does: "print the link that sets up a radio (its name: phone, unless given)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Unpair, names: &["unpair"], usage: "unpair <name>", does: "cut a paired radio off", catalogue: Catalogue::Kept },
+    Listed { command: Command::Quick, names: &["quick"], usage: "quick [add | remove]", does: "the quick messages a phone offers", catalogue: Catalogue::Kept },
+    Listed { command: Command::Accounts, names: &["accounts"], usage: "accounts", does: "the logins of a coding tool, and which one its agents run under", catalogue: Catalogue::Kept },
+    Listed { command: Command::Catalog, names: &["catalog"], usage: "catalog ...", does: "the catalogue built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Radio, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies (it makes no sound: voice is the phone's)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once]", does: "the chat in this terminal: every message, cut to a line or two", catalogue: Catalogue::Kept },
+    Listed { command: Command::Send, names: &["send"], usage: "send \"@shop2 ...\"", does: "say something; @group and @all work too", catalogue: Catalogue::Kept },
+    Listed { command: Command::Launch, names: &["launch"], usage: "launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]", does: "start a new agent in one of his teams that has an agent here (`airband status` lists them)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Triage, names: &["triage"], usage: "triage", does: "try what reads messages by hand, on standard input", catalogue: Catalogue::Kept },
+    Listed { command: Command::Progress, names: &["progress"], usage: "progress", does: "try what reads progress notes by hand, on standard input", catalogue: Catalogue::Kept },
+    Listed { command: Command::Hook, names: &["hook"], usage: "hook <tool>", does: "run by a coding tool's own hooks, as its row names them", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Report, names: &["report"], usage: "report ...", does: "put any other agent on the radio from a script (see `airband report` with no arguments)", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Hold, names: &["hold"], usage: "hold ...", does: "run by the tower: drive a coding tool's program it holds", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Version, names: &["version", "--version", "-V"], usage: "--version", does: "which version this is (`airband version --json`: and what it was built with)", catalogue: Catalogue::BuiltIn },
+];
+
+/// The command these words call, if any; no words at all run the tower.
+fn command(first: Option<&str>) -> Result<&'static Listed, String> {
+    let name = first.unwrap_or("run");
+    COMMANDS.iter().find(|c| c.names.contains(&name)).ok_or_else(|| {
+        let list: Vec<String> = COMMANDS.iter().map(|c| format!("  airband {:<34} {}", c.usage, c.does)).collect();
+        format!("unknown command \"{name}\". These are its commands:\n{}", list.join("\n"))
+    })
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let listed = match command(args.first().map(String::as_str)) {
+        Ok(listed) => listed,
+        Err(e) => {
+            eprintln!("airband: {e}");
+            std::process::exit(1);
+        }
+    };
+    let rest = args.get(1..).unwrap_or_default();
     // The catalogue: the newest signed copy this computer has kept, for everything but the small commands a
     // harness runs many times a minute. Where he is about to choose from it, a newer one is fetched first.
-    match args.first().map(String::as_str) {
-        Some("hook" | "report" | "hold" | "catalog" | "--version" | "-V" | "version") => {}
-        Some("setup" | "model") => {
+    match listed.catalogue {
+        Catalogue::BuiltIn => {}
+        Catalogue::Fresh => {
             catalog::load();
             // what the copy had to say (one refused, rows this build cannot use) is said before he chooses
             catalog::refresh().1.iter().for_each(|line| eprintln!("{line}"));
         }
         // the tower says it in its log, with what fetching a newer copy had to say
-        Some("run") => catalog::load(),
-        _ => {
+        Catalogue::Logged => catalog::load(),
+        Catalogue::Kept => {
             catalog::load();
             catalog::said().iter().for_each(|line| eprintln!("{line}"));
         }
     }
-    let result = match args.first().map(String::as_str) {
-        Some("--version" | "-V" | "version") => version(&args[1..]),
-        Some("hook") => adapters::hook(args.get(1).map(String::as_str)),
-        Some("report") => adapters::report::run(&args[1..]),
-        Some("hold") => hold::run(&args[1..]),
-        None | Some("run") => tower::run(config::load()),
-        Some("install") => install::install(),
+    // the settings, read by a command that needs them: settings that cannot be read are said like any failure
+    let cfg = config::load;
+    let result = match listed.command {
+        Command::Version => version(rest),
+        Command::Hook => adapters::hook(rest.first().map(String::as_str)),
+        // a script reads what came of it from the exit status alone (`report::Answer::code`)
+        Command::Report => std::process::exit(adapters::report::exit_code(rest)),
+        Command::Hold => hold::run(rest),
+        Command::Run => cfg().and_then(tower::run),
+        Command::Install => install::install(),
         // what a new computer runs: start the tower, keep it running, and show the code a phone scans. What
         // reads, speaks and listens is chosen on the phone.
-        Some("start") => install::install().and_then(|()| commands::first_phone()),
-        Some("uninstall") => install::uninstall(),
-        Some("status") => {
-            commands::status(&config::load());
-            Ok(())
-        },
-        Some("pair") => commands::pair(config::load(), args.get(1).map(String::as_str).unwrap_or("phone")),
-        Some("unpair") => commands::unpair(config::load(), args.get(1).map(String::as_str)),
-        Some("quick") => commands::quick(config::load(), &args[1..]),
-        Some("accounts") => adapters::accounts_command(&config::load(), &args[1..]),
-        Some("relay") => commands::relay(config::load(), &args[1..]),
-        Some("lan") => commands::lan(config::load(), &args[1..]),
-        Some("keys") => setup::keys(&args[1..]),
-        Some("catalog") => catalog::command(&args[1..]),
-        Some("setup") => words("setup", &args[1..], &[], &["--no-start"]).and_then(|w| setup::setup(config::load(), !w.is_on("no-start"))),
-        Some("model") => commands::model(config::load(), &args[1..]),
-        Some("radio") => terminal::run(&config::load(), &args[1..]),
-        Some("launch") => terminal::launch(&config::load(), &args[1..]),
-        Some("triage") => tower::triage(config::load()),
-        Some("progress") => tower::progress(config::load()),
-        Some("feed") => terminal::feed(&config::load(), &args[1..]),
-        Some("send") => terminal::send(&config::load(), &args[1..]),
-        Some(other) => Err(format!("unknown command \"{other}\": start, setup, install, uninstall, status, keys, relay, lan, model, pair, unpair, quick, accounts, catalog, radio, feed, send, launch, triage, progress, hook, report, run")),
+        Command::Start => install::install().and_then(|()| commands::first_phone()),
+        Command::Uninstall => install::uninstall(),
+        Command::Status => cfg().map(|cfg| commands::status(&cfg)),
+        Command::Pair => words("pair", rest, &[], &[]).and_then(|w| one_at_most("pair", &w)).and_then(|name| cfg().and_then(|cfg| commands::pair(cfg, name.as_deref().unwrap_or("phone")))),
+        Command::Unpair => words("unpair", rest, &[], &[]).and_then(|w| one_at_most("unpair", &w)).and_then(|name| cfg().and_then(|cfg| commands::unpair(cfg, name.as_deref()))),
+        Command::Quick => cfg().and_then(|cfg| commands::quick(cfg, rest)),
+        Command::Accounts => cfg().and_then(|cfg| adapters::accounts_command(&cfg, rest)),
+        Command::Relay => cfg().and_then(|cfg| commands::relay(cfg, rest)),
+        Command::Lan => cfg().and_then(|cfg| commands::lan(cfg, rest)),
+        Command::Keys => setup::keys(rest),
+        Command::Catalog => catalog::command(rest),
+        Command::Setup => words("setup", rest, &[], &["--no-start"]).and_then(|w| cfg().and_then(|cfg| setup::setup(cfg, !w.is_on("no-start")))),
+        Command::Model => cfg().and_then(|cfg| commands::model(cfg, rest)),
+        Command::Radio => cfg().and_then(|cfg| terminal::run(&cfg, rest)),
+        Command::Launch => cfg().and_then(|cfg| terminal::launch(&cfg, rest)),
+        Command::Triage => cfg().and_then(tower::triage),
+        Command::Progress => cfg().and_then(tower::progress),
+        Command::Feed => cfg().and_then(|cfg| terminal::feed(&cfg, rest)),
+        Command::Send => cfg().and_then(|cfg| terminal::send(&cfg, rest)),
     };
     if let Err(e) = result {
         eprintln!("airband: {e}");
         std::process::exit(1);
+    }
+}
+
+/// The one word a command takes, if it was given: a second is refused, never passed over.
+fn one_at_most(command: &str, w: &Words) -> Result<Option<String>, String> {
+    match (w.rest.as_slice(), w.after.is_empty()) {
+        ([], true) => Ok(None),
+        ([one], true) => Ok(Some(one.clone())),
+        _ => Err(format!("airband {command} takes one name at most")),
     }
 }
 
@@ -204,6 +287,21 @@ mod words_tests {
         assert_eq!((read.flag("team"), read.is_on("once"), read.rest.as_slice()), (Some("shop"), true, ["rest".to_string()].as_slice()));
         assert!(super::words("model", &args(&["maker", "--key-evn", "V"]), &["--key-env"], &[]).map(|_| ()).unwrap_err().contains("--key-evn"));
         assert!(super::words("radio", &args(&["--window"]), &["--window"], &[]).map(|_| ()).unwrap_err().contains("needs a value"));
+    }
+
+    #[test]
+    fn every_command_is_called_by_its_own_words_and_no_word_calls_two() {
+        let mut seen = std::collections::BTreeSet::new();
+        for listed in super::COMMANDS {
+            for name in listed.names {
+                assert!(seen.insert(*name), "{name} calls two commands");
+                assert_eq!(super::command(Some(name)).unwrap().command, listed.command);
+            }
+        }
+        assert_eq!(super::command(None).unwrap().command, super::Command::Run);
+        // an unknown one lists every command, from the same list
+        let unknown = super::command(Some("strat")).map(|_| ()).unwrap_err();
+        assert!(super::COMMANDS.iter().all(|c| unknown.contains(c.usage)), "{unknown}");
     }
 
     #[test]

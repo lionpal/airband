@@ -7,16 +7,21 @@
 //! - or give it a row and a folder. Its row, one file in `catalog/tools/`, says what it is called, how the tower
 //!   starts one (a tool the tower holds through the Agent Client Protocol needs nothing more for that), and the
 //!   facts its code asks of it (`with`: its folder, its program, its files). Its folder, `tools/<tool>/`, holds
-//!   everything of that tool's: a `mod.rs` that implements [`Harness`], its account code, its tests and their
-//!   fixtures; a line in each of the two lists in `tools/mod.rs` registers it. Nothing outside the tool's
+//!   everything of that tool's: a `mod.rs` that says what it can do (its [`Harness`]), its account code, its tests and their
+//!   fixtures; a line in the list in `tools/mod.rs` registers it. Nothing outside the tool's
 //!   folder and its row names it. A tool says only what it has: one that reports through hooks says which
 //!   (`hooks.rs` puts them in its file and reads the parts every such tool shares), one that is a server to
-//!   watch says how (`watch`), and either says how his words get into a session of its own (`deliver`), which of
-//!   its sessions are open now (`open`) and which folders it has worked in (`worked`). Each folder's
+//!   watch says how (`watch`), and either says how his words get into a session of its own (`reach`, or
+//!   `socket` for a session that takes them on a socket of its own), which of its sessions are open now and
+//!   which folders it has worked in (`sessions`). Each folder's
 //!   `golden.rs` holds its adapter to what it made of real-shaped fixtures (`golden.rs` here).
 pub(crate) mod commands;
 pub(crate) mod hooks;
+pub(crate) mod leave;
+pub(crate) mod lines;
 pub(crate) mod report;
+pub(crate) mod socket;
+pub(crate) mod words;
 mod tools;
 #[cfg(test)]
 mod golden;
@@ -33,121 +38,127 @@ use serde_json::Value;
 use std::io::Read;
 use std::time::Duration;
 
-/// One coding tool the tower can hear from, by the id its row in the catalogue has. Everything but the name
-/// has a default that means "this tool does not have that".
-pub(crate) trait Harness: Sync {
+/// Finds the command a line of his calls, with the commands the agent listed when it has listed them.
+pub(crate) type Commands = fn(&Agent, Option<&[airband_core::commands::Listed]>) -> Option<commands::Found>;
+/// Puts away a session by its id.
+pub(crate) type PutAway = fn(&str) -> Result<(), String>;
+/// A request for leave from an agent held through the Agent Client Protocol, as he is asked it.
+pub(crate) type AcpAsk = fn(&Value, &Agent) -> Option<Box<PermissionAsk>>;
+/// The record of what an agent held through the Agent Client Protocol has done, for its session.
+pub(crate) type AcpRecordOf = fn(&str) -> Box<dyn AcpRecord>;
+
+/// One coding tool the tower can hear from, by the id its row in the catalogue has, and what it can do: each
+/// ability is a set of functions of its own, there or not, so a tool says only what it has.
+pub(crate) struct Harness {
     /// What `airband hook <name>` is called with, and what `Agent::harness` says.
-    fn name(&self) -> &'static str;
-    /// A notification of the harness's, as JSON, to the events it means (none, when it means nothing to the tower).
-    fn events(&self, _notification: &Value) -> Vec<AgentEvent> {
-        Vec::new()
-    }
-    /// For a tool that reports through hooks: its hooks file and the events wanted in it. Nothing when the tool
-    /// is not on this computer, or is wired up some other way.
-    fn hooks(&self) -> Option<hooks::File> {
-        None
-    }
-    /// What to tell him once its hooks are in place; `changed` when the file was written.
-    fn installed(&self, file: &hooks::File, _changed: bool) -> String {
-        format!("{} now reports to airband (set in {}).", called(self.name()).0, file.path.display())
-    }
-    /// For a harness that can let something else answer its permission prompts: its notification as the request
-    /// to put to him, or nothing when the notification is not one.
-    fn permission(&self, _notification: &Value) -> Option<PermissionAsk> {
-        None
-    }
-    /// For a harness that also shows its prompt itself while the hook waits, and writes down how each call came
-    /// out (`PermissionAsk::settled_in`): a watch on that record, asked every few seconds by the tower, which
-    /// says once the prompt has been settled at the tool, and how. Nothing where the tool writes nothing of it;
-    /// then the request stands until he answers or the time runs out.
-    fn settled(&self, _record: &airband_core::agent::CallRecord) -> Option<Watch> {
-        None
-    }
-    /// For a tool held through the Agent Client Protocol whose requests for leave say what will be done in a
-    /// way of its own (its own tool names, its own fields): the request as he is asked it. The protocol's own
-    /// reading (`acp.rs`) is used for any other.
-    fn acp_leave(&self, _request: &Value, _agent: &Agent) -> AcpLeave {
-        AcpLeave::Protocol
-    }
-    /// For a tool held through the Agent Client Protocol whose protocol server can end a turn before what it
-    /// was given is over (one that hands a command on and ends the turn as it does), and that writes down in a
-    /// record of its own when each turn is over and what it said: that record, for one of its sessions. A turn
-    /// of such a tool is over when its record says so. Nothing for a tool whose turn is over when the protocol
-    /// says it is.
-    fn acp_record(&self, _session: &str) -> Option<Box<dyn AcpRecord>> {
-        None
-    }
-    /// What the tool wants printed by a hook that has nothing to tell it; nothing for a tool that wants nothing.
-    fn quiet(&self) -> Option<&'static str> {
-        None
-    }
-    /// His answer to that request, as the harness wants it printed on standard output.
-    fn permission_answer(&self, ask: &PermissionAsk, allow: bool, reason: &str) -> String {
-        hooks::decision(allow, reason, ask.question.is_some())
-    }
-    /// For a harness whose sessions can be moved between logins while they run.
-    fn accounts(&self) -> Option<&'static AccountBook> {
-        None
-    }
-    /// A look at one of its agents, when the harness keeps this somewhere the tower can read cheaply. Asked
-    /// every couple of seconds while a radio is looking, so it must be quick.
-    fn glance(&self, _agent: &Agent) -> Glance {
-        Glance::default()
-    }
-    /// The files and commands of an agent's latest steps, newest first, as the harness wrote them. For working
-    /// out which project it is working on; asked now and then, not on every look.
-    fn touched(&self, _agent: &Agent) -> Vec<String> {
-        Vec::new()
-    }
-    /// What he has said to an agent at its own keyboard since `from`, a place in the harness's record that an
-    /// earlier call returned (0 the first time). Returns his words, oldest first, and the place to ask from next
-    /// time. What he typed himself comes back with `his` set; what the tower passed on comes back without, when
-    /// the agent has taken it in.
-    fn told(&self, _agent: &Agent, from: u64) -> (Vec<Told>, u64) {
-        (Vec::new(), from)
-    }
-    /// The steps an agent has taken since a moment (milliseconds since 1970), oldest first, each as the few
-    /// words the harness has for it: what it set out to do, not how it went.
-    fn steps(&self, _agent: &Agent, _since: u64) -> Vec<String> {
-        Vec::new()
-    }
-    /// For a tool with no hooks that the tower watches instead: watch it for as long as the tower runs,
-    /// telling the tower what is seen. Run on a thread of its own; returns at once for a tool that is not
-    /// watched.
-    fn watch(&self, _tower: Tower) {}
-    /// Put his words into a session of this tool's that is already open, as a turn of his own
-    /// (`Deliver::Harness`).
-    fn deliver(&self, _session: &str, _words: &str) -> Result<(), String> {
-        Err(format!("{} sessions cannot be reached this way.", self.name()))
-    }
-    /// Put one of this tool's sessions away, where the tool has such a thing: it is then no longer one of the
-    /// open ones (`open`), and what it did is kept. Nothing for a tool that has no way to.
-    fn put_away(&self, _session: &str) -> Option<Result<(), String>> {
-        None
-    }
-    /// Whether this tool has a way to put a session away.
-    fn puts_away(&self) -> bool {
-        false
-    }
-    /// The sessions of this tool's that are open on this computer right now, by the tool's own record of
-    /// them, each as an agent the tower can put on the radio and reach. Nothing when the tool cannot say
-    /// (it is not on this computer, it is not running, it keeps no such record): then the tower learns of
-    /// its sessions only as they report. Asked every few seconds, so it must be quick.
-    fn open(&self) -> Option<Listing> {
-        None
-    }
-    /// The folders this tool has had sessions in, by its own record, each with when the last one was.
-    fn worked(&self) -> Vec<Worked> {
-        Vec::new()
-    }
+    pub(crate) name: &'static str,
+    /// For a tool that reports through hooks.
+    pub(crate) hooks: Option<&'static Hooked>,
+    /// For a tool with no hooks that the tower watches instead: watch it for as long as the tower runs, telling
+    /// the tower what is seen. Run on a thread of its own.
+    pub(crate) watch: Option<fn(Tower)>,
+    /// For a tool that keeps a record of its sessions: which are open now, and where it has worked.
+    pub(crate) sessions: Option<&'static Sessions>,
+    /// For a tool that takes his words into one of its open sessions in a way of its own (`Deliver::Harness`).
+    pub(crate) reach: Option<&'static Reach>,
+    /// For a tool whose sessions take his words on a socket of their own (`Deliver::Socket`).
+    pub(crate) socket: Option<&'static socket::SocketWay>,
+    /// A look at one of its agents, when the tool keeps this somewhere the tower can read cheaply. Asked every
+    /// couple of seconds while a radio is looking, so it must be quick.
+    pub(crate) glance: Option<fn(&Agent) -> Glance>,
+    /// For a tool whose record of a session the tower reads as it goes.
+    pub(crate) record: Option<&'static Record>,
+    /// For a tool held through the Agent Client Protocol that reads some of it in a way of its own.
+    pub(crate) acp: Option<&'static Acp>,
+    /// For a tool whose sessions can be moved between logins while they run.
+    pub(crate) accounts: Option<&'static AccountBook>,
     /// The commands and skills an agent of this tool takes as a turn of his that starts with `/` and a name, for
     /// the folder it works in and on this computer, each with whether its way in runs it, and the files whose
     /// change means the list must be read again. `listed` is what the tool itself listed for the agent's
     /// session, for a tool that lists them that way (held through the Agent Client Protocol). Nothing when the
     /// tool cannot say. Blocks: it may start the tool for a moment to ask it.
-    fn commands(&self, _agent: &Agent, _listed: Option<&[airband_core::commands::Listed]>) -> Option<commands::Found> {
-        None
+    pub(crate) commands: Option<Commands>,
+}
+
+impl Harness {
+    /// A tool known by its id and nothing else: every ability is added to what this returns.
+    pub(crate) const fn named(name: &'static str) -> Harness {
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, accounts: None, commands: None }
     }
+}
+
+/// How a tool that reports through hooks is set up and heard.
+pub(crate) struct Hooked {
+    /// Its hooks file and the events wanted in it. Nothing when the tool is not on this computer.
+    pub(crate) file: fn() -> Option<hooks::File>,
+    /// A notification of the tool's, as JSON, to the events it means (none, when it means nothing to the tower).
+    pub(crate) events: fn(&Value) -> Vec<AgentEvent>,
+    /// The tool runs a hook only once he has trusted it, and asks again whenever its file changes.
+    pub(crate) trusted: bool,
+    /// What the tool wants printed by a hook that has nothing to tell it; nothing for a tool that wants nothing.
+    pub(crate) quiet: Option<&'static str>,
+    /// For a tool that lets something else answer its permission prompts.
+    pub(crate) permission: Option<&'static Permission>,
+}
+
+/// How a tool's permission prompt is put to him through its hook.
+pub(crate) struct Permission {
+    /// Its notification as the request to put to him, or nothing when the notification is not one.
+    pub(crate) ask: fn(&Value) -> Option<PermissionAsk>,
+    /// For a tool that also shows its prompt itself while the hook waits, and writes down how each call came
+    /// out (`PermissionAsk::settled_in`): a watch on that record, asked every few seconds by the tower, which
+    /// says once the prompt has been settled at the tool, and how. Nothing where the tool writes nothing of it;
+    /// then the request stands until he answers or the time runs out.
+    pub(crate) settled: Option<fn(&airband_core::agent::CallRecord) -> Watch>,
+}
+
+/// What a tool's own record says of its sessions.
+pub(crate) struct Sessions {
+    /// The sessions of this tool's that are open on this computer right now, by the tool's own record of them,
+    /// each as an agent the tower can put on the radio and reach. Nothing when the tool cannot say (it is not on
+    /// this computer, it is not running): then the tower learns of its sessions only as they report. Asked
+    /// every few seconds, so it must be quick. Given the ids of the tool's sessions on the radio now, for a tool
+    /// whose record does not say which are open (what is on the radio already is what is known of it).
+    pub(crate) open: fn(on_radio: &[String]) -> Option<Listing>,
+    /// The folders this tool has had sessions in, by its own record, each with when the last one was.
+    pub(crate) worked: fn() -> Vec<Worked>,
+}
+
+/// How his words get into a session of a tool's own that is already open.
+pub(crate) struct Reach {
+    /// Put his words into the session, as a turn of his own (`Deliver::Harness`).
+    pub(crate) deliver: fn(&str, &str) -> Result<(), String>,
+    /// Put the session away, for a tool that has such a thing: it is then no longer one of the open ones, and
+    /// what it did is kept.
+    pub(crate) put_away: Option<PutAway>,
+}
+
+/// What a tool's record of a session says as it goes.
+pub(crate) struct Record {
+    /// The files and commands of an agent's latest steps, newest first, as the tool wrote them. For working
+    /// out which project it is working on; asked now and then, not on every look.
+    pub(crate) touched: fn(&Agent) -> Vec<String>,
+    /// What he has said to an agent at its own keyboard since `from`, a place in the tool's record that an
+    /// earlier call returned (0 the first time). Returns his words, oldest first, and the place to ask from next
+    /// time. What he typed himself comes back with `his` set; what the tower passed on comes back without, when
+    /// the agent has taken it in.
+    pub(crate) told: fn(&Agent, u64) -> (Vec<Told>, u64),
+    /// The steps an agent has taken since a moment (milliseconds since 1970), oldest first, each as the few
+    /// words the tool has for it: what it set out to do, not how it went.
+    pub(crate) steps: fn(&Agent, u64) -> Vec<String>,
+}
+
+/// What a tool held through the Agent Client Protocol reads in a way of its own.
+pub(crate) struct Acp {
+    /// For a tool whose requests for leave say what will be done in a way of its own (its own tool names, its
+    /// own fields): the request as he is asked it, or nothing when it says nothing he could answer (it is then
+    /// not asked, and so not allowed). The protocol's own reading (`acp.rs`) is used for any other.
+    pub(crate) leave: Option<AcpAsk>,
+    /// For a tool whose protocol server can end a turn before what it was given is over (one that hands a
+    /// command on and ends the turn as it does), and that writes down in a record of its own when each turn is
+    /// over and what it said: that record, for one of its sessions. A turn of such a tool is over when its
+    /// record says so.
+    pub(crate) record: Option<AcpRecordOf>,
 }
 
 /// How a request for leave of an agent held through the Agent Client Protocol is put to him.
@@ -159,7 +170,7 @@ pub(crate) enum AcpLeave {
     Own(Option<Box<PermissionAsk>>),
 }
 
-/// A held agent's tool's own record of its session's turns (`Harness::acp_record`).
+/// A held agent's tool's own record of its session's turns (`Acp::record`).
 pub(crate) trait AcpRecord: Send {
     /// The files that change as the record is written: each is watched, and the record read again when one
     /// changes.
@@ -175,12 +186,15 @@ pub(crate) trait AcpRecord: Send {
 /// The record a held agent's tool keeps of one of its sessions' turns, for a tool that keeps one its turns are
 /// read by.
 pub(crate) fn acp_record(harness_name: &str, session: &str) -> Option<Box<dyn AcpRecord>> {
-    harness(harness_name)?.acp_record(session)
+    harness(harness_name)?.acp?.record.map(|record| record(session))
 }
 
 /// A request for leave of a held agent, as its tool reads it.
 pub(crate) fn acp_leave(request: &Value, agent: &Agent) -> AcpLeave {
-    harness(&agent.harness).map(|h| h.acp_leave(request, agent)).unwrap_or(AcpLeave::Protocol)
+    match harness(&agent.harness).and_then(|h| h.acp).and_then(|acp| acp.leave) {
+        Some(leave) => AcpLeave::Own(leave(request, agent)),
+        None => AcpLeave::Protocol,
+    }
 }
 
 /// A session its tool says is open: who it is, where, and how his words reach it.
@@ -309,48 +323,62 @@ pub(crate) type Watch = Box<dyn FnMut() -> Option<Settled> + Send>;
 
 /// The watch on where this call's outcome is written down, by the harness the request came from.
 pub(crate) fn settled(harness_name: &str, record: &airband_core::agent::CallRecord) -> Option<Watch> {
-    harness(harness_name)?.settled(record)
+    Some(harness(harness_name)?.hooks?.permission?.settled?(record))
 }
 
-fn harness(name: &str) -> Option<&'static dyn Harness> {
-    HARNESSES.iter().copied().find(|h| h.name() == name)
+fn harness(name: &str) -> Option<&'static Harness> {
+    // shared tests also reach made-up tools, which no list of the real ones has
+    #[cfg(test)]
+    if name == socket::fixture::ADAPTER.name {
+        return Some(&socket::fixture::ADAPTER);
+    }
+    HARNESSES.iter().copied().find(|h| h.name == name)
+}
+
+/// What to tell him once a tool's hooks are in place; `changed` when the file was written.
+pub(crate) fn installed(name: &str, hooked: &Hooked, file: &hooks::File, changed: bool) -> String {
+    let called = called(name).0;
+    match (hooked.trusted, changed) {
+        (true, true) => format!("{called} reports to airband once you allow it: open a new {called} session and trust airband\u{2019}s hooks when it asks. (Set in {}.)", file.path.display()),
+        (true, false) => format!("{called} reports to airband (set in {}).", file.path.display()),
+        (false, _) => format!("{called} now reports to airband (set in {}).", file.path.display()),
+    }
 }
 
 /// `airband install`: set up every harness that can be. One line to say for each.
 pub(crate) fn install(exe: &std::path::Path) -> Result<Vec<String>, String> {
-    HARNESSES.iter().filter_map(|h| h.hooks().map(|file| (h, file))).map(|(h, file)| file.install(exe).map(|changed| h.installed(&file, changed))).collect()
+    HARNESSES.iter().filter_map(|h| h.hooks.and_then(|hooked| Some((h.name, hooked, (hooked.file)()?)))).map(|(name, hooked, file)| file.install(exe).map(|changed| installed(name, hooked, &file, changed))).collect()
 }
 pub(crate) fn uninstall() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    HARNESSES.iter().filter_map(|h| h.hooks()).try_for_each(|file| file.uninstall(&exe))
+    HARNESSES.iter().filter_map(|h| (h.hooks?.file)()).try_for_each(|file| file.uninstall())
 }
 
 /// What this agent is doing right now and what it runs on, as far as its harness's adapter can tell.
 pub(crate) fn glance(agent: &Agent) -> Glance {
-    harness(&agent.harness).map(|h| h.glance(agent)).unwrap_or_default()
+    harness(&agent.harness).and_then(|h| h.glance).map(|glance| glance(agent)).unwrap_or_default()
 }
 
 /// The files and commands of this agent's latest steps, if its harness's adapter can tell.
 pub(crate) fn touched(agent: &Agent) -> Vec<String> {
-    harness(&agent.harness).map(|h| h.touched(agent)).unwrap_or_default()
+    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.touched)(agent)).unwrap_or_default()
 }
 
 /// The steps this agent has taken since `since`, if its harness's adapter can tell.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {
-    harness(&agent.harness).map(|h| h.steps(agent, since)).unwrap_or_default()
+    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.steps)(agent, since)).unwrap_or_default()
 }
 
 /// What he has typed to this agent at its keyboard since `from`, if its harness's adapter can tell.
 pub(crate) fn told(agent: &Agent, from: u64) -> (Vec<Told>, u64) {
-    harness(&agent.harness).map(|h| h.told(agent, from)).unwrap_or((Vec::new(), from))
+    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.told)(agent, from)).unwrap_or((Vec::new(), from))
 }
 
 /// Start watching every tool that is watched and not hooked, each on a thread of its own. `tower` makes
 /// what each is given.
 pub(crate) fn watch_all(tower: impl Fn() -> Tower) {
-    for h in HARNESSES {
+    for watch in HARNESSES.iter().filter_map(|h| h.watch) {
         let tower = tower();
-        std::thread::spawn(move || h.watch(tower));
+        std::thread::spawn(move || watch(tower));
     }
 }
 
@@ -363,18 +391,20 @@ pub(crate) fn find_all(tower: Tower) {
     let mut told: std::collections::HashMap<String, Value> = Default::default();
     loop {
         for h in HARNESSES.iter().copied() {
-            look(h, &tower, &mut told);
+            if let Some(sessions) = h.sessions {
+                look(h.name, (sessions.open)(&(tower.listed)(h.name)), &tower, &mut told);
+            }
         }
         std::thread::sleep(Duration::from_secs(3));
     }
 }
 
-/// One look at one tool's open sessions.
-fn look(h: &dyn Harness, tower: &Tower, told: &mut std::collections::HashMap<String, Value>) {
-    let Some(Listing { open, whole }) = h.open() else { return };
+/// One look at what one tool lists as open: nothing when it cannot say just now.
+fn look(name: &str, listing: Option<Listing>, tower: &Tower, told: &mut std::collections::HashMap<String, Value>) {
+    let Some(Listing { open, whole }) = listing else { return };
     // the ones the tower runs itself are reported by their own driver
     let open: Vec<Open> = open.into_iter().filter(|o| !(tower.holds)(&o.agent.id)).collect();
-    let listed = (tower.listed)(h.name());
+    let listed = (tower.listed)(name);
     for o in &open {
         let now = serde_json::to_value(&o.agent).unwrap_or_default();
         if (!listed.contains(&o.agent.id) || told.get(&o.agent.id) != Some(&now)) && (tower.found)(o.agent.clone(), o.idle) {
@@ -386,7 +416,7 @@ fn look(h: &dyn Harness, tower: &Tower, told: &mut std::collections::HashMap<Str
         return;
     }
     for id in listed.iter().filter(|id| !open.iter().any(|o| o.agent.id == **id)) {
-        let gone = crate::adapters::agent_with(id.clone(), h.name());
+        let gone = crate::adapters::agent_with(id.clone(), name);
         if (tower.event)(AgentEvent::new(gone, airband_core::agent::Event::Signoff)) {
             told.remove(id);
         }
@@ -397,16 +427,16 @@ fn look(h: &dyn Harness, tower: &Tower, told: &mut std::collections::HashMap<Str
 /// was, newest first. Folders that are gone are left out. Reads each tool's records: not for a hot path.
 pub(crate) fn worked_all() -> Vec<(String, Vec<String>, u64)> {
     let mut all: Vec<(String, Vec<String>, u64)> = Vec::new();
-    for h in HARNESSES {
-        for w in h.worked() {
+    for h in HARNESSES.iter().filter(|h| h.sessions.is_some()) {
+        for w in h.sessions.map(|s| (s.worked)()).unwrap_or_default() {
             match all.iter_mut().find(|(folder, _, _)| *folder == w.folder) {
                 Some((_, tools, at)) => {
-                    if !tools.iter().any(|t| t == h.name()) {
-                        tools.push(h.name().to_string());
+                    if !tools.iter().any(|t| t == h.name) {
+                        tools.push(h.name.to_string());
                     }
                     *at = (*at).max(w.at);
                 }
-                None => all.push((w.folder, vec![h.name().to_string()], w.at)),
+                None => all.push((w.folder, vec![h.name.to_string()], w.at)),
             }
         }
     }
@@ -436,25 +466,32 @@ pub(crate) fn written(path: &std::path::Path) -> Option<u64> {
 
 /// The commands and skills this agent's tool takes, if its adapter can tell. Blocks.
 pub(crate) fn commands(agent: &Agent, listed: Option<&[airband_core::commands::Listed]>) -> Option<commands::Found> {
-    harness(&agent.harness)?.commands(agent, listed)
+    harness(&agent.harness)?.commands?(agent, listed)
 }
 
 /// His words into a session of a tool's own, by that tool's way in. Blocks.
 pub(crate) fn deliver(name: &str, session: &str, words: &str) -> Result<(), String> {
-    harness(name).ok_or_else(|| format!("there is no adapter for \"{name}\""))?.deliver(session, words)
+    let h = harness(name).ok_or_else(|| format!("there is no adapter for \"{name}\""))?;
+    (h.reach.ok_or_else(|| format!("{name} sessions cannot be reached this way."))?.deliver)(session, words)
 }
 
 /// Put a session of a tool's own away, by that tool's way. Blocks.
 pub(crate) fn put_away(name: &str, session: &str) -> Result<(), String> {
-    harness(name).and_then(|h| h.put_away(session)).unwrap_or_else(|| Err("Only an agent airband runs can be ended from here.".into()))
+    match put_away_of(name) {
+        Some(put_away) => put_away(session),
+        None => Err("Only an agent airband runs can be ended from here.".into()),
+    }
 }
 /// Whether a tool's sessions can be put away from here.
 pub(crate) fn puts_away(name: &str) -> bool {
-    harness(name).is_some_and(|h| h.puts_away())
+    put_away_of(name).is_some()
+}
+fn put_away_of(name: &str) -> Option<PutAway> {
+    harness(name)?.reach?.put_away
 }
 
 pub(crate) fn names() -> Vec<&'static str> {
-    HARNESSES.iter().map(|h| h.name()).collect()
+    HARNESSES.iter().map(|h| h.name).collect()
 }
 
 /// An agent known by its id and its tool alone: no folder, name, process, way in or notes yet. The one
@@ -522,15 +559,15 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
     // said aloud, because this is a mistake in someone's setup, not a failure to hide from a running agent
     let unknown = || format!("there is an adapter for: {}. Any other harness can use `airband report`.", names().join(", "));
     let name = name.ok_or_else(|| format!("usage: airband hook <harness>; {}", unknown()))?;
-    let adapter = harness(name).ok_or_else(|| format!("no adapter for \"{name}\"; {}", unknown()))?;
+    let adapter = harness(name).ok_or_else(|| format!("no adapter for \"{name}\"; {}", unknown()))?.hooks.ok_or_else(|| format!("{name} does not report through hooks; {}", unknown()))?;
     // what the tool wants to read from a hook that has nothing to say to it
     let quiet = || {
-        if let Some(said) = adapter.quiet() {
+        if let Some(said) = adapter.quiet {
             println!("{said}");
         }
     };
     // the tower's own model calls, and an agent whose holder reports for it, must not report to the tower
-    if env("AIRBAND_INTERNAL").is_some() {
+    if env(crate::vars::INTERNAL).is_some() {
         quiet();
         return Ok(());
     }
@@ -538,16 +575,16 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
     std::io::stdin().read_to_string(&mut input).ok();
     let notification: Value = serde_json::from_str(&input).unwrap_or_default();
     // the harness is about to ask for permission at the keyboard: ask him on the radio first
-    if let Some(mut request) = adapter.permission(&notification) {
+    if let Some(mut request) = adapter.permission.and_then(|p| (p.ask)(&notification)) {
         as_held(&mut request.agent);
         // a prompt settled at the tool meanwhile is seen by the tower, which takes the question back
         if let Some((allow, reason)) = ask_him(&request) {
-            println!("{}", adapter.permission_answer(&request, allow, &reason));
+            println!("{}", hooks::decision(allow, &reason, request.question.is_some()));
         }
         // no answer in time, or nobody there: print nothing, and the harness asks in its own way
         return Ok(());
     }
-    for mut event in adapter.events(&notification) {
+    for mut event in (adapter.events)(&notification) {
         as_held(&mut event.agent);
         post(&event);
     }
@@ -555,10 +592,7 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// Set by a holder on the program it runs (`tower/held.rs`): this agent is one the tower holds.
-const HELD: &str = "AIRBAND_HELD";
-/// Set by a holder whose program was not started under the id the tower gave it: that id.
-const HELD_ID: &str = "AIRBAND_HELD_ID";
+use crate::vars::{HELD, HELD_ID};
 
 /// Whether this hook runs inside an agent the tower holds. Decided here, once, for every harness.
 pub(crate) fn held() -> bool {
@@ -607,10 +641,7 @@ mod finding {
 
     /// A tool that lists whatever the test says is open.
     struct Lists(Mutex<Option<Vec<&'static str>>>, Mutex<bool>);
-    impl Harness for Lists {
-        fn name(&self) -> &'static str {
-            "lists"
-        }
+    impl Lists {
         fn open(&self) -> Option<Listing> {
             let open = self.0.lock().unwrap().clone()?;
             Some(Listing { open: open.into_iter().map(|id| Open { agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with(id, "lists") }, idle: true }).collect(), whole: *self.1.lock().unwrap() })
@@ -643,17 +674,17 @@ mod finding {
         };
         let tool = Lists(Mutex::new(Some(vec!["a", "b", "held"])), Mutex::new(true));
         let mut told = Default::default();
-        look(&tool, &tower, &mut told);
+        look("lists", tool.open(), &tower, &mut told);
         // the two that are his, not the one the tower runs itself
         assert_eq!(*found.lock().unwrap(), ["a", "b"]);
         // nothing new: nothing is handed over again
-        look(&tool, &tower, &mut told);
+        look("lists", tool.open(), &tower, &mut told);
         assert_eq!(found.lock().unwrap().len(), 2);
         assert!(events.lock().unwrap().is_empty());
         // one the tower has from before it last stopped, which the tool no longer lists, and one that closed
         listed.lock().unwrap().push("from-before".into());
         *tool.0.lock().unwrap() = Some(vec!["a"]);
-        look(&tool, &tower, &mut told);
+        look("lists", tool.open(), &tower, &mut told);
         let mut gone = events.lock().unwrap().clone();
         gone.sort();
         assert_eq!(gone, ["signoff b", "signoff from-before"]);
@@ -661,12 +692,12 @@ mod finding {
         events.lock().unwrap().clear();
         *tool.1.lock().unwrap() = false;
         *tool.0.lock().unwrap() = Some(vec![]);
-        look(&tool, &tower, &mut told);
+        look("lists", tool.open(), &tower, &mut told);
         assert!(events.lock().unwrap().is_empty());
         *tool.1.lock().unwrap() = true;
         // a tool that cannot say what is open just now has nothing signed off on its silence
         *tool.0.lock().unwrap() = None;
-        look(&tool, &tower, &mut told);
+        look("lists", tool.open(), &tower, &mut told);
         assert!(events.lock().unwrap().is_empty());
     }
 
@@ -685,7 +716,7 @@ mod rows {
     #[test]
     fn every_coding_tool_in_the_catalogue_has_its_adapter_and_every_adapter_its_row() {
         let rows: Vec<&str> = airband_core::catalog::built().tools.iter().map(|t| t.id.as_str()).collect();
-        let mut adapters: Vec<&str> = HARNESSES.iter().map(|h| h.name()).collect();
+        let mut adapters: Vec<&str> = HARNESSES.iter().map(|h| h.name).collect();
         adapters.sort();
         let mut sorted = rows.clone();
         sorted.sort();

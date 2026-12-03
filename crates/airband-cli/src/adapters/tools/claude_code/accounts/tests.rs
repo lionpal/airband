@@ -1,6 +1,12 @@
 //! Every test here keeps logins in memory and talks to a stand-in account service on this computer: no
 //! keychain item, file of his or real service is ever touched.
 use super::*;
+use vault::Item;
+
+/// Where the bench keeps the login in use.
+fn live() -> Item {
+    Item::Keychain("live".into())
+}
 use serde_json::json;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write as _};
@@ -92,8 +98,7 @@ fn bench(service: Service) -> Bench {
         token_url: format!("http://127.0.0.1:{port}/token"),
         dir: dir.join("airband"),
         account_file: dir.join("account-file.json"),
-        live_service: "live".into(),
-        vault_service: "saved".into(),
+        live: Item::Keychain("live".into()),
         user: Ok("me".into()),
     };
     Bench { here, service, _dir: Folder(dir) }
@@ -105,7 +110,7 @@ fn login(access: &str, refresh: &str, fresh: bool) -> Value {
     json!({ "accessToken": access, "refreshToken": refresh, "expiresAt": at })
 }
 fn put_live(b: &Bench, oauth: Value) {
-    b.here.vault.write("live", "me", &json!({ "claudeAiOauth": oauth, "mcpOAuth": { "kept": "beside it" } }).to_string()).unwrap();
+    b.here.vault.write(&live(), "me", &json!({ "claudeAiOauth": oauth, "mcpOAuth": { "kept": "beside it" } }).to_string()).unwrap();
 }
 fn put_saved(b: &Bench, email: &str, oauth: Value) {
     saved::keep(&b.here, email, &oauth, &json!({ "accountUuid": format!("u-{email}"), "emailAddress": email })).unwrap();
@@ -155,9 +160,9 @@ fn limits_come_from_the_usage_answer() {
 fn a_usage_answer_that_cannot_be_read_is_said_to_be_so_not_shown_as_no_limits() {
     let b = bench(Service { tokens: HashMap::from([("t".into(), "a@x".into())]), usage: Some((200, "not json".into())), ..Default::default() });
     match service::usage(&b.here, "t") {
-        Err(Unchecked::Said(why)) => assert!(why.contains("could not be read"), "{why}"),
+        Err(Trouble::Said(_)) => {}
         Ok(l) => panic!("an unreadable answer was taken for {} limits", l.len()),
-        Err(Unchecked::Expired) => panic!("taken for a refusal"),
+        Err(other) => panic!("taken for {other:?}"),
     }
 }
 
@@ -166,11 +171,11 @@ fn a_refresh_the_service_could_not_do_just_now_is_not_told_as_sign_in_again() {
     for (status, body) in [(500, ""), (503, "{}"), (429, "{}"), (200, "not json")] {
         let b = bench(Service { refresh: Some((status, body.into())), ..Default::default() });
         let why = service::refresh(&b.here, &login("old", "r1", false)).unwrap_err();
-        assert_ne!(why, ADD_AGAIN, "{status} {body:?} was told as a login that has gone");
+        assert!(matches!(why, Trouble::Said(_)), "{status} {body:?} was told as {why:?}");
     }
     // a refusal of the refresh token itself is
     let b = bench(Service { refresh: Some((400, json!({ "error": "invalid_grant" }).to_string())), ..Default::default() });
-    assert_eq!(service::refresh(&b.here, &login("old", "r1", false)).unwrap_err(), ADD_AGAIN);
+    assert_eq!(service::refresh(&b.here, &login("old", "r1", false)).unwrap_err(), Trouble::SignInAgain);
 }
 
 #[test]
@@ -205,17 +210,17 @@ fn listing_when_nothing_says_which_account_is_in_use_refreshes_nothing_and_says_
     assert!(note.unwrap_or_default().contains("Could not tell which account"));
     assert!(accounts.iter().all(|a| !a.live));
     // and a switch refuses rather than risk it
-    assert!(switch_in(&b.here, "b@x").unwrap_err().starts_with("Did not switch"));
+    assert!(matches!(switch_in(&b.here, "b@x").map(|_| ()).unwrap_err(), Trouble::NotSwitched(_)));
     assert_eq!(refreshes(&b), 0);
 }
 
 #[test]
 fn a_live_login_that_cannot_be_read_is_never_replaced() {
     let b = bench(Service { tokens: HashMap::from([("b-access".into(), "b@x".into())]), ..Default::default() });
-    b.here.vault.write("live", "me", "not json, and the MCP logins are in here").unwrap();
+    b.here.vault.write(&live(), "me", "not json, and the MCP logins are in here").unwrap();
     put_saved(&b, "b@x", login("b-access", "r-b", true));
     assert!(switch_in(&b.here, "b@x").is_err());
-    assert_eq!(b.here.vault.read("live", "me").unwrap().as_deref(), Some("not json, and the MCP logins are in here"));
+    assert_eq!(b.here.vault.read(&live(), "me").unwrap().as_deref(), Some("not json, and the MCP logins are in here"));
 }
 
 #[test]
@@ -236,7 +241,7 @@ fn a_switch_saves_the_outgoing_login_and_keeps_what_is_beside_it() {
     put_live(&b, login("a-access", "r-a2", true));
     put_saved(&b, "b@x", login("b-access", "r-b", true));
     switch_in(&b.here, "b@x").unwrap();
-    let live: Value = serde_json::from_str(&b.here.vault.read("live", "me").unwrap().unwrap()).unwrap();
+    let live: Value = serde_json::from_str(&b.here.vault.read(&live(), "me").unwrap().unwrap()).unwrap();
     assert_eq!(live["claudeAiOauth"]["accessToken"], "b-access");
     assert_eq!(live["mcpOAuth"]["kept"], "beside it");
     assert_eq!(saved::refresh_token_of(&b.here, "a@x").as_deref(), Some("r-a2"));
@@ -250,8 +255,8 @@ fn a_switch_the_account_file_cannot_take_changes_nothing() {
     put_saved(&b, "b@x", login("b-access", "r-b", true));
     std::fs::remove_file(&b.here.account_file).unwrap();
     let said = switch_in(&b.here, "b@x").map(|_| ()).unwrap_err();
-    assert!(said.starts_with("Did not switch"), "{said}");
-    let live: Value = serde_json::from_str(&b.here.vault.read("live", "me").unwrap().unwrap()).unwrap();
+    assert!(matches!(said, Trouble::NotSwitched(_)), "{said:?}");
+    let live: Value = serde_json::from_str(&b.here.vault.read(&live(), "me").unwrap().unwrap()).unwrap();
     assert_eq!(live["claudeAiOauth"]["accessToken"], "a-access");
 }
 
@@ -264,10 +269,10 @@ fn a_switch_away_from_an_account_known_only_by_its_refresh_token_goes_ahead() {
     put_live(&b, login("a-new", "r-a", true));
     put_saved(&b, "b@x", login("b-access", "r-b", true));
     switch_in(&b.here, "b@x").unwrap();
-    let live: Value = serde_json::from_str(&b.here.vault.read("live", "me").unwrap().unwrap()).unwrap();
+    let live: Value = serde_json::from_str(&b.here.vault.read(&live(), "me").unwrap().unwrap()).unwrap();
     assert_eq!(live["claudeAiOauth"]["accessToken"], "b-access");
     // the outgoing login is kept as it was last, under its own account
-    let kept: Value = serde_json::from_str(&b.here.vault.read("saved", "a@x").unwrap().unwrap()).unwrap();
+    let kept: Value = serde_json::from_str(&b.here.vault.read(&Item::Saved, "a@x").unwrap().unwrap()).unwrap();
     assert_eq!(kept["claudeAiOauth"]["accessToken"], "a-new");
 }
 
@@ -285,8 +290,8 @@ fn n39_a_switch_whose_account_record_cannot_be_written_leaves_the_login_as_it_wa
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
     let switched = switch_in(&b.here, "b@x");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let live: Value = serde_json::from_str(&b.here.vault.read("live", "me").unwrap().unwrap()).unwrap();
-    assert!(matches!(&switched, Err(e) if e.starts_with("Did not switch")), "{:?}", switched.as_ref().err());
+    let live: Value = serde_json::from_str(&b.here.vault.read(&live(), "me").unwrap().unwrap()).unwrap();
+    assert!(matches!(&switched, Err(Trouble::NotSwitched(_))), "{:?}", switched.as_ref().err());
     assert_eq!(live["claudeAiOauth"]["accessToken"], "a-access", "the login was swapped and the record was not");
 }
 
@@ -304,13 +309,13 @@ use vault::Vault as _;
 /// A keychain that keeps logins and will not let one go.
 struct Clinging(vault::Memory);
 impl vault::Vault for Clinging {
-    fn read(&self, service: &str, account: &str) -> Res<Option<String>> {
-        self.0.read(service, account)
+    fn read(&self, item: &Item, account: &str) -> vault::Res<Option<String>> {
+        self.0.read(item, account)
     }
-    fn write(&self, service: &str, account: &str, data: &str) -> Res<()> {
-        self.0.write(service, account, data)
+    fn write(&self, item: &Item, account: &str, data: &str) -> vault::Res<()> {
+        self.0.write(item, account, data)
     }
-    fn delete(&self, _: &str, _: &str) -> Res<()> {
+    fn delete(&self, _: &Item, _: &str) -> vault::Res<()> {
         Err("the keychain is locked".into())
     }
 }
@@ -321,7 +326,7 @@ fn a_saved_login_the_keychain_will_not_delete_stays_listed() {
     put_saved(&b, "a@x", login("a", "r-a", true));
     let kept = std::mem::replace(&mut b.here.vault, Box::new(vault::Memory::default()));
     let memory = vault::Memory::default();
-    memory.write("saved", "a@x", &kept.read("saved", "a@x").unwrap().unwrap()).unwrap();
+    memory.write(&Item::Saved, "a@x", &kept.read(&Item::Saved, "a@x").unwrap().unwrap()).unwrap();
     b.here.vault = Box::new(Clinging(memory));
     assert!(saved::forget(&b.here, "a@x").is_err());
     assert_eq!(saved::resolve(&b.here, "a@x").unwrap(), "a@x", "still listed, as the keychain still has it");
@@ -330,18 +335,18 @@ fn a_saved_login_the_keychain_will_not_delete_stays_listed() {
 /// A keychain in which the running tool refreshes its login once, just as the outgoing one is being kept.
 struct RefreshedMeanwhile(vault::Memory, std::sync::atomic::AtomicBool);
 impl vault::Vault for RefreshedMeanwhile {
-    fn read(&self, service: &str, account: &str) -> Res<Option<String>> {
-        self.0.read(service, account)
+    fn read(&self, item: &Item, account: &str) -> vault::Res<Option<String>> {
+        self.0.read(item, account)
     }
-    fn write(&self, service: &str, account: &str, data: &str) -> Res<()> {
-        self.0.write(service, account, data)?;
-        if service == "saved" && account == "a@x" && !self.1.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            self.0.write("live", "me", &json!({ "claudeAiOauth": login("a-access3", "r-a3", true), "mcpOAuth": { "kept": "beside it" } }).to_string())?;
+    fn write(&self, item: &Item, account: &str, data: &str) -> vault::Res<()> {
+        self.0.write(item, account, data)?;
+        if *item == Item::Saved && account == "a@x" && !self.1.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.0.write(&live(), "me", &json!({ "claudeAiOauth": login("a-access3", "r-a3", true), "mcpOAuth": { "kept": "beside it" } }).to_string())?;
         }
         Ok(())
     }
-    fn delete(&self, service: &str, account: &str) -> Res<()> {
-        self.0.delete(service, account)
+    fn delete(&self, item: &Item, account: &str) -> vault::Res<()> {
+        self.0.delete(item, account)
     }
 }
 
@@ -354,7 +359,7 @@ fn a_login_the_tool_refreshes_while_switching_is_the_one_kept() {
     switch_in(&b.here, "b@x").unwrap();
     // the refresh token the tool moved on to is the one kept for that account, never the one it threw away
     assert_eq!(saved::refresh_token_of(&b.here, "a@x").as_deref(), Some("r-a3"));
-    let live: Value = serde_json::from_str(&b.here.vault.read("live", "me").unwrap().unwrap()).unwrap();
+    let live: Value = serde_json::from_str(&b.here.vault.read(&live(), "me").unwrap().unwrap()).unwrap();
     assert_eq!(live["claudeAiOauth"]["accessToken"], "b-access");
 }
 
@@ -372,21 +377,23 @@ fn off_the_mac_the_live_login_is_claude_codes_own_file_and_saved_ones_are_sealed
     std::fs::create_dir_all(&claude).unwrap();
     std::fs::create_dir_all(&keys).unwrap();
     crate::vault::tests_folder::set(keys);
-    let files = vault::Files { saved: "saved".into(), sealed: dir.join("logins.sealed") };
-    let live = claude.display().to_string();
+    let files = vault::Files { sealed: dir.join("logins.sealed") };
+    let live = Item::LoginIn(claude.clone());
     // the live login is the file Claude Code reads, as it is
     assert_eq!(files.read(&live, "me").unwrap(), None);
     files.write(&live, "me", r#"{"claudeAiOauth":{"accessToken":"at"}}"#).unwrap();
     assert_eq!(std::fs::read_to_string(claude.join(".credentials.json")).unwrap(), r#"{"claudeAiOauth":{"accessToken":"at"}}"#);
     // a saved one is never in the clear, and goes when it is forgotten
-    files.write("saved", "a@x", "SECRET-LOGIN").unwrap();
-    files.write("saved", "b@x", "SECRET-OTHER").unwrap();
+    files.write(&Item::Saved, "a@x", "SECRET-LOGIN").unwrap();
+    files.write(&Item::Saved, "b@x", "SECRET-OTHER").unwrap();
     assert!(!String::from_utf8_lossy(&std::fs::read(dir.join("logins.sealed")).unwrap()).contains("SECRET"));
-    assert_eq!(files.read("saved", "a@x").unwrap().as_deref(), Some("SECRET-LOGIN"));
-    files.delete("saved", "a@x").unwrap();
-    assert_eq!(files.read("saved", "a@x").unwrap(), None);
-    assert_eq!(files.read("saved", "b@x").unwrap().as_deref(), Some("SECRET-OTHER"));
+    assert_eq!(files.read(&Item::Saved, "a@x").unwrap().as_deref(), Some("SECRET-LOGIN"));
+    files.delete(&Item::Saved, "a@x").unwrap();
+    assert_eq!(files.read(&Item::Saved, "a@x").unwrap(), None);
+    assert_eq!(files.read(&Item::Saved, "b@x").unwrap().as_deref(), Some("SECRET-OTHER"));
     files.delete(&live, "me").unwrap();
     assert!(!claude.join(".credentials.json").exists());
+    // a keychain item is no file, and is refused here, never taken for a folder's name
+    assert!(files.read(&Item::Keychain("Claude Code-credentials".into()), "me").is_err());
     let _ = std::fs::remove_dir_all(dir);
 }

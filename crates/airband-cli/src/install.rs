@@ -30,12 +30,12 @@ fn in_lasting(installer: &airband_core::catalog::Installer, lasting: &Path, real
 }
 
 pub(crate) fn install() -> Result<(), String> {
-    let cfg = config::load();
+    let cfg = config::load()?;
     // the PATH the tower is started with, and what of the programs it is set up to run is
     // not found on it. Each fails when it is needed, which is said here and in `airband status`; it does not stop the
     // rest (the folder of a tool he no longer has may still be here)
     #[cfg(unix)]
-    let path = {
+    let path = Some({
         let shell = crate::programs::login_shell()?;
         let path = crate::programs::login_path(&shell, &config::home())?;
         let unfound = crate::programs::unfound(&cfg, &path);
@@ -43,9 +43,13 @@ pub(crate) fn install() -> Result<(), String> {
             println!("{}", crate::programs::missing(&shell, &unfound));
         }
         path.into_string().map_err(|_| "Your PATH has a folder whose name is not text, which airband cannot write down.".to_string())?
-    };
+    });
+    // on Windows the tower takes the PATH the registry has whenever it starts a program
     #[cfg(not(unix))]
-    let _ = &cfg;
+    let path = {
+        let _ = &cfg;
+        None
+    };
     // where nothing can keep it running, that is said before anything is put in place
     #[cfg(target_os = "linux")]
     service_manager()?;
@@ -82,10 +86,21 @@ pub(crate) fn install() -> Result<(), String> {
     for line in crate::adapters::install(&exe)? {
         println!("{line}");
     }
+    start_at_login(&Start { exe, path })
+}
+
+/// What the tower is started with at login: this program, and on unix the PATH it is given.
+struct Start {
+    exe: PathBuf,
+    #[cfg_attr(windows, allow(dead_code, reason = "the tower takes Windows' own PATH when it starts a program"))]
+    path: Option<String>,
+}
+impl Start {
+    /// The PATH it is given, where it is given one.
     #[cfg(unix)]
-    return start_at_login(&exe, &path);
-    #[cfg(not(unix))]
-    start_at_login(&exe)
+    fn path(&self) -> Result<&str, String> {
+        self.path.as_deref().ok_or_else(|| "airband has no PATH to start with".to_string())
+    }
 }
 
 /// The new copy takes the place of the one there. On Windows a program that is running (the tower, a hook) cannot
@@ -118,7 +133,8 @@ fn xml_text(text: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn start_at_login(exe: &std::path::Path, path: &str) -> Result<(), String> {
+fn start_at_login(start: &Start) -> Result<(), String> {
+    let (exe, path) = (start.exe.as_path(), start.path()?);
     let log = config::dir().join("airband.log");
     // the tower finds the coding tools where his terminal does: by his login shell's PATH (`programs::login_path`),
     // never the PATH of whatever ran this, which over ssh leaves out the folders his shell adds
@@ -198,7 +214,8 @@ fn unit(exe: &Path, path: &str, log: &Path) -> String {
     format!("[Unit]\nDescription=airband\n\n[Service]\nExecStart=\"{exe}\" run\nEnvironment=\"PATH={}\"\nRestart=always\nRestartSec=2\nStandardOutput=append:{log}\nStandardError=append:{log}\n\n[Install]\nWantedBy=default.target\n", unit_text(path))
 }
 #[cfg(target_os = "linux")]
-fn start_at_login(exe: &Path, path: &str) -> Result<(), String> {
+fn start_at_login(start: &Start) -> Result<(), String> {
+    let (exe, path) = (start.exe.as_path(), start.path()?);
     let log = config::dir().join("airband.log");
     airband_io::files::make_folder(unit_path().parent().unwrap()).map_err(|e| e.to_string())?;
     airband_io::files::write_atomic(&unit_path(), unit(exe, path, &log)).map_err(|e| e.to_string())?;
@@ -267,7 +284,8 @@ fn schtasks(args: &[&str]) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn start_at_login(exe: &std::path::Path) -> Result<(), String> {
+fn start_at_login(start: &Start) -> Result<(), String> {
+    let exe = start.exe.as_path();
     let log = config::dir().join("airband.log");
     let launcher = exe.with_file_name(LAUNCHER);
     if !launcher.is_file() {
@@ -293,27 +311,38 @@ fn start_at_login(exe: &std::path::Path) -> Result<(), String> {
 
 pub(crate) fn uninstall() -> Result<(), String> {
     crate::adapters::uninstall()?;
-    #[cfg(target_os = "macos")]
+    stop_at_login()?;
+    println!("airband is stopped and will not start at login. Your coding tools no longer report to it.");
+    Ok(())
+}
+
+/// Stop the tower and take away what starts it at login: one function of the same form on every system.
+#[cfg(target_os = "macos")]
+fn stop_at_login() -> Result<(), String> {
     {
         let uid = unsafe { libc::getuid() };
         let service = format!("gui/{uid}/{LABEL}");
         // one not running cannot be stopped, and that is no error: whether it is still loaded after is the fact
         airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootout", &service]).output().map_err(|e| format!("could not run launchctl: {e}"))?;
         let loaded = airband_io::child::command(crate::platform::LAUNCHCTL).args(["print", &service]).output().is_ok_and(|o| o.status.success());
-        stopped(loaded, airband_io::files::remove(&plist_path()))?;
+        stopped(loaded, airband_io::files::remove(&plist_path()))
     }
-    #[cfg(target_os = "linux")]
+}
+#[cfg(target_os = "linux")]
+fn stop_at_login() -> Result<(), String> {
     if unit_path().exists() {
         systemctl(&["disable", "--now", UNIT]).map_err(|why| format!("airband could not be stopped: {why}"))?;
         airband_io::files::remove(&unit_path()).map_err(|e| format!("airband is stopped, but its start-at-login file could not be removed ({e}): {}", unit_path().display()))?;
         systemctl(&["daemon-reload"])?;
     }
-    #[cfg(windows)]
+    Ok(())
+}
+#[cfg(windows)]
+fn stop_at_login() -> Result<(), String> {
     if schtasks(&["/Query", "/TN", TASK]).is_ok() {
         schtasks(&["/End", "/TN", TASK]).ok();
         schtasks(&["/Delete", "/TN", TASK, "/F"]).map_err(|why| format!("airband could not be taken out of what starts when you sign in: {why}"))?;
     }
-    println!("airband is stopped and will not start at login. Your coding tools no longer report to it.");
     Ok(())
 }
 

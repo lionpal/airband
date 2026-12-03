@@ -7,16 +7,15 @@ use serde_json::json;
 
 #[test]
 fn what_codex_reports_is_what_it_reported_before() {
-    let s = Scratch::new("codex");
-    let steps = s.steps(include_str!("fixtures/hooks.json"));
-    let reported = reported(&s, NAME, &steps);
+    let (s, reported) = begin(NAME, include_str!("fixtures/hooks.json"));
     let adapter = harness(NAME).unwrap();
     // its hooks are put in place only once Codex is on this computer
     let before = hooks_put(NAME);
     std::fs::create_dir_all(s.path("home/.codex")).unwrap();
     let installed = hooks_put(NAME);
     let agent = airband_core::agent::Agent { meta: serde_json::Map::from_iter([("model".to_string(), json!("gpt-6-luna"))]), ..agent_with("t1", NAME) };
-    let looked = json!({ "glance": seen(&adapter.glance(&agent)), "bare": seen(&adapter.glance(&agent_with("t2", NAME))), "touched": adapter.touched(&agent), "steps": adapter.steps(&agent, 0), "told": adapter.told(&agent, 0).1 });
+    let mut looked = looked(&agent);
+    looked["bare"] = seen(&crate::adapters::glance(&agent_with("t2", NAME)));
     let meta = |cwd: &str| format!("{}\n{}\n", json!({ "type": "session_meta", "payload": { "id": "t", "cwd": cwd } }), json!({ "type": "event", "payload": { "cwd": "/not/this" } }));
     let day = "home/.codex/sessions/2026/11/21";
     for (file, text, at) in [
@@ -36,11 +35,11 @@ fn what_codex_reports_is_what_it_reported_before() {
         "installed_before_it_is_here": before,
         "installed": installed,
         "looked": looked,
-        "worked": folders(adapter.worked()),
-        "accounts": adapter.accounts().is_some(),
-        "puts_away": adapter.puts_away(),
+        "worked": folders((adapter.sessions.unwrap().worked)()),
+        "accounts": adapter.accounts.is_some(),
+        "puts_away": crate::adapters::puts_away(NAME),
         "put_away": put_away(NAME, "t1"),
-        "open": adapter.open().map(|o| o.open.len()),
+        "open": (adapter.sessions.unwrap().open)(&[]).map(|o| o.open.len()),
     });
     s.hold(NAME, &made, include_str!("fixtures/golden.json"));
 }

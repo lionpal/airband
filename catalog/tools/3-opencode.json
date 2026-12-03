@@ -27,6 +27,9 @@
     "user": "opencode",
     "tools": {
       "shell": {
+        "asks": "run `{resources}`"
+      },
+      "execute": {
         "asks": "run `{command}`"
       }
     },

@@ -549,7 +549,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("airband-push-channel-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let store = Store::open(&path).unwrap();
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = channel_of(&phone).unwrap();
         let target = PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) };
         store.save_push_targets(&BTreeMap::from([(channel.clone(), vec![target.clone()])]));
@@ -822,9 +822,9 @@ mod tests {
     /// is sent; and a line on screen on one device is taken down on the others.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_notification_is_taken_down_on_every_phone_but_the_one_done_with_it() {
-        let (phone, pad) = (config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() }, config::PairedRadio { name: "pad".into(), secret: airband_core::relay::new_secret() });
+        let (phone, pad) = (config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() }, config::PairedRadio { name: "pad".into(), secret: airband_core::relay::new_secret().into() });
         let (p, d) = (channel_of(&phone).unwrap(), channel_of(&pad).unwrap());
-        let app = super::super::http::tests::app_with("push-down", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone, pad] }));
+        let app = super::super::http::tests::app_with("push-down", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear(), pad.in_the_clear()] }));
         for radio in [&p, &d] {
             register(&app, radio, PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
         }

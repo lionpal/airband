@@ -1,6 +1,6 @@
 [package]
 name = "airband-cli"
-description = "The tower daemon, the Claude Code hook, the installer and a terminal radio, in one command"
+description = "The tower daemon, the coding tools' hooks, the installer and a terminal radio, in one command"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -32,14 +32,14 @@ qrcode = { version = "0.14", default-features = false }
 # a held agent's own record of its turns is read again when its files change, not on a timer: on macOS by
 # kqueue, which says of every write to a file (FSEvents was seen to fall silent on a database written to often)
 notify = { version = "9", default-features = false, features = ["macos_kqueue"] }
-# Codex's own server on this computer is spoken to over a socket file, as a websocket
+# a coding tool's own server on this computer, spoken to over a socket file as a websocket
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-# the socket file Codex's server listens on, which Windows has but Rust's standard library does not reach
+# a socket file a coding tool's server listens on, which Windows has but Rust's standard library does not reach
 uds_windows = "1.1"
 # processes, this account's security id, the pipes a holder listens on and the jobs that end a holder's programs
 # with it (win.rs)

@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn nothing_that_holds_a_secret_or_his_words_writes_them_in_its_debug_form() {
-        use crate::agent::{Deliver, SocketLine, SocketRole, SocketTurn};
+        use crate::agent::Deliver;
         let shown = [
             format!("{:?}", crate::providers::Use { kind: "fixture-provider".into(), key: "sk-live-1".into(), set: [("url".to_string(), serde_json::Value::String("sk-live-2".into()))].into(), ..Default::default() }),
             format!("{:?}", crate::radio::SetReads { kind: "fixture-provider".into(), offer: "o".into(), key: "sk-live-1".into(), set: [("x".to_string(), "sk-live-2".to_string())].into() }),
@@ -137,8 +137,6 @@ mod tests {
             format!("{:?}", crate::pairing::Pairing::Direct { url: "http://h".into(), token: "sk-live-1".into() }),
             format!("{:?}", crate::pairing::Pairing::Near { at: vec!["http://h".into()], secret: "sk-live-1".into() }),
             format!("{:?}", Deliver::Socket { path: "/s".into(), token: Some("sk-live-1".into()), replies: None }),
-            format!("{:?}", SocketLine::Auth { token: "sk-live-1".into() }),
-            format!("{:?}", SocketLine::User { uuid: "u".into(), message: SocketTurn { role: SocketRole::User, content: "sk-live-2 ship it".into() }, back: None }),
         ];
         for line in &shown {
             assert!(!line.contains("sk-live"), "{line}");

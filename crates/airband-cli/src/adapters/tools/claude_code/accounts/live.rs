@@ -7,10 +7,10 @@ use std::path::Path;
 /// The live item, or nothing when Claude Code is not signed in. One that is there and cannot be read is an
 /// error: replacing it would lose the logins kept beside the maker's own one.
 pub(super) fn blob(here: &Here) -> Res<Option<Map<String, Value>>> {
-    let Some(s) = here.vault.read(&here.live_service, here.user.as_ref().map_err(|e| e.clone())?)? else { return Ok(None) };
+    let Some(s) = here.vault.read(&here.live, here.user.as_ref().map_err(|e| e.clone())?)? else { return Ok(None) };
     match serde_json::from_str::<Value>(&s).map_err(|e| format!("{}'s login cannot be read ({e}), so nothing was changed.", tool()))? {
         Value::Object(m) => Ok(Some(m)),
-        _ => Err(format!("{}'s login is not in the form expected, so nothing was changed.", tool())),
+        _ => Err(format!("{}'s login is not in the form expected, so nothing was changed.", tool()).into()),
     }
 }
 /// The maker's own login in the live item, when there is one.
@@ -28,7 +28,7 @@ pub(super) fn token(here: &Here) -> Option<String> {
 /// The account record in Claude Code's account file.
 pub(super) fn oauth_account(file: &Path) -> Option<Value> {
     let d: Value = serde_json::from_str(&airband_io::files::read_text(file).ok()??).ok()?;
-    d.get("oauthAccount").cloned()
+    d.get(super::row("account_record")).cloned()
 }
 /// Set `oauthAccount`, reading the file again just before writing so nothing else in it is lost.
 pub(super) fn set_oauth_account(file: &Path, acct: &Value) -> Res<()> {
@@ -39,12 +39,12 @@ pub(super) fn set_oauth_account(file: &Path, acct: &Value) -> Res<()> {
 pub(super) fn with_oauth_account(file: &Path, acct: &Value) -> Res<String> {
     let text = airband_io::files::read_text(file).map_err(|e| format!("{}: {e}", file.display()))?.ok_or_else(|| format!("{} is not there", file.display()))?;
     let mut d: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-    d.as_object_mut().ok_or_else(|| format!("{} is not in the form expected", file.display()))?.insert("oauthAccount".into(), acct.clone());
-    serde_json::to_string_pretty(&d).map_err(|e| e.to_string())
+    d.as_object_mut().ok_or_else(|| format!("{} is not in the form expected", file.display()))?.insert(super::row("account_record"), acct.clone());
+    serde_json::to_string_pretty(&d).map_err(|e| e.to_string().into())
 }
 /// His own file, which holds his login: whole or not at all, and as private as it was.
 pub(super) fn write_account_file(file: &Path, text: String) -> Res<()> {
-    airband_io::files::write_keeping(file, text).map_err(|e| format!("{}: {e}", file.display()))
+    airband_io::files::write_keeping(file, text).map_err(|e| format!("{}: {e}", file.display()).into())
 }
 
 /// Which account the live login is.
