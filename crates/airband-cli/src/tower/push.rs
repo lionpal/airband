@@ -59,7 +59,7 @@ pub(super) struct Ending {
 /// was woken for that are still news.
 #[derive(Default)]
 pub(super) struct Wake {
-    targets: Mutex<BTreeMap<String, Vec<PushTarget>>>,
+    pub(super) targets: Mutex<BTreeMap<String, Vec<PushTarget>>>,
     /// The radios woken for each line still news, by the line's id. Kept across a restart, so a line that stops
     /// being news after one still has its notification taken down.
     shown: Mutex<BTreeMap<String, Woken>>,
@@ -453,19 +453,28 @@ fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushed) {
         Pushed::Withdraw { id, .. } => format!("line {id} (no longer news)"),
         Pushed::Show { notice: n } => format!("line {} ({}{})", n.id, if n.permission { "permission" } else if n.kind == Some(Kind::NeedsYou) { "question" } else { "report" }, if n.replacing { ", in newer words, quietly in place of the one shown" } else { "" }),
     };
-    let Some(asks) = requests(&keys, pushed, targets) else { return log(format!("push: {what} is too long to send to {}", radio_tag(radio))) };
+    let (line, withdraw) = match &pushed {
+        Pushed::Withdraw { id, .. } => (id.clone(), true),
+        Pushed::Show { notice: n } => (n.id.clone(), false),
+    };
+    let record = |came: super::status::Pushed| app.trail.pushed(super::status::PushAsked { radio: radio.to_string(), line: line.clone(), withdraw, came });
+    let Some(asks) = requests(&keys, pushed, targets) else {
+        record(super::status::Pushed::TooLong);
+        return log(format!("push: {what} is too long to send to {}", radio_tag(radio)));
+    };
     #[cfg(test)]
     app.push.asked.lock().unwrap().extend(asks.iter().map(|a| (radio.to_string(), a.clone())));
     let client = airband_io::http::Client::new(Duration::from_secs(20));
     for (target, ask) in targets.iter().zip(asks) {
         let res = client.send(airband_io::http::Ask::post(keys.to(&relay, Route::Push)).header("authorization", keys.as_tower()).json(&ask));
-        let outcome = match res {
-            Err(e) => format!("the relay could not be reached ({e})"),
+        use super::status::Pushed as Came;
+        let (came, outcome) = match res {
+            Err(e) => (Came::Unreached, format!("the relay could not be reached ({e})")),
             Ok(mut res) => {
                 let status = res.status().as_u16();
                 // what the relay says, typed
                 match res.body_mut().read_json::<PushAnswer>() {
-                    Ok(answer) if answer.sent => "sent".into(),
+                    Ok(answer) if answer.sent => (Came::Sent, "sent".into()),
                     Ok(PushAnswer { why: Some(NotPushed::Gone), .. }) => {
                         let mut all = app.push.targets.lock().unwrap();
                         if let Some(mine) = all.get_mut(radio) {
@@ -475,15 +484,16 @@ fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushed) {
                             }
                         }
                         app.store.save_push_targets(&all);
-                        format!("{}; forgotten", NotPushed::Gone)
+                        (Came::Gone, format!("{}; forgotten", NotPushed::Gone))
                     }
-                    Ok(PushAnswer { why: Some(why), .. }) => format!("not sent: {why}"),
+                    Ok(PushAnswer { why: Some(why), .. }) => (Came::NotSent { why }, format!("not sent: {why}")),
                     // no answer of the push route's shape: what the status says, and nothing more is claimed
-                    Ok(_) => format!("the relay answered {status} with no word on whether it was sent"),
-                    Err(_) => format!("the relay answered {:?} with no push answer", crate::tower::RelaySaid::of(status)),
+                    Ok(_) => (Came::Unsaid, format!("the relay answered {status} with no word on whether it was sent")),
+                    Err(_) => (Came::Unsaid, format!("the relay answered {:?} with no push answer", crate::tower::RelaySaid::of(status))),
                 }
             }
         };
+        record(came);
         log(format!("push: asked the relay to wake {} for {what}: {outcome}", radio_tag(radio)));
     }
 }

@@ -200,6 +200,10 @@ pub struct ProjectMade {
     pub team: String,
     /// The team's id on that computer.
     pub id: String,
+    /// What came of starting its first agent, as data; nothing when none was started (one is started once he
+    /// says what it should do).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Box<super::Effect>>,
 }
 
 /// `POST takeover`: have the tower take over an agent he started in a terminal of his own. That terminal's

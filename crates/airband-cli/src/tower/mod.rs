@@ -117,7 +117,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 use airband_core::agent::{self, Agent, AgentEvent, Deliver, Event};
 use airband_core::radio::{PRESENCE_HEADER, RADIO_HEADER, VIA_HEADER};
-use airband_core::radio::{Act, AgentState, Feed, Kind, Message, Missed, NotReachable, Reach, Reply, RosterEntry, Transmission, Undelivered};
+use airband_core::radio::{Act, AgentState, Feed, Kind, Message, Effect, Missed, NotReachable, Reach, Reply, RosterEntry, Transmission, Undelivered};
 use airband_core::routing::{Callsign, Control, TeamName, parse_utterance};
 use airband_core::ids::{AgentId, LauncherId, TeamId};
 use airband_core::prose::{opening, plain as spoken};
@@ -192,6 +192,8 @@ pub(crate) struct App {
     reached: reached::Reached,
     /// Every pairing being served, by its channel.
     served: relay_link::Served,
+    /// What happened lately, as data, for `/v1/status`.
+    trail: status::Trail,
     /// Held when a held agent's holder is started again, so two deliveries to one whose holder has gone never
     /// start two holders on one session.
     reviving: tokio::sync::Mutex<()>,

@@ -5,7 +5,7 @@
 //!   airband start                install, and show the code a phone scans when none is paired
 //!   airband install              add the hooks of the coding tools he uses and start the tower at login
 //!   airband uninstall            remove both
-//!   airband status               agents, and what is waiting to be heard
+//!   airband status [--json]      agents, and what is waiting to be heard (`--json`: as the tower's own page has it)
 //!   airband relay <url>          reach radios through this relay (`airband relay off` to stop)
 //!   airband lan [on | off]       whether a phone on the same network may reach this computer straight
 //!   airband model [<provider>]   what reads your agents' messages (listening and voice are chosen on the phone)
@@ -16,9 +16,10 @@
 //!   airband radio [--link <pairing link>]
 //!                              a radio in this terminal: transmissions are printed, typed lines are replies
 //!                              (it makes no sound: voice is the phone's)
-//!   airband feed [--team <team> | --agent "<callsign>"] [--once]
-//!                              the chat in this terminal: every message, cut to a line or two
-//!   airband send "@shop2 ..."    say something; @group and @all work too
+//!   airband feed [--team <team> | --agent "<callsign>"] [--once] [--json]
+//!                              the chat in this terminal: every message, cut to a line or two (`--json`: one
+//!                              message a line, as data)
+//!   airband send "@shop2 ..."    say something; @group and @all work too (`--keep-trying --json`: what came of it, as data)
 //!   airband launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]
 //!                              start a new agent in one of his teams that has an agent here (`airband status` lists them)
 //!   airband keys [add <provider> | remove <name>]
@@ -29,6 +30,7 @@
 //!   airband catalog ...          the catalogue built into this program: export, sign, check, stamp
 //!   airband triage | progress    try what reads messages by hand, on standard input
 //!   airband --version            which version this is (`airband version --json`: and what it was built with)
+//!   airband wire                 the protocols' schemas, headers, routes and key labels, as JSON (for the test suites)
 #![warn(clippy::let_underscore_must_use)]
 // test code may touch files and build JSON by hand to stand in for the outside
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros, clippy::let_underscore_must_use))]
@@ -101,6 +103,21 @@ pub(crate) fn words(command: &str, args: &[String], takes: &[&str], switches: &[
     Ok(read)
 }
 
+/// What `airband wire` prints: the protocols' fixed facts ([`airband_core::facts`]), and the tower's own page.
+fn wire() -> String {
+    #[derive(serde::Serialize)]
+    struct Wire {
+        #[serde(flatten)]
+        facts: airband_core::facts::Facts,
+        tower: Tower,
+    }
+    #[derive(serde::Serialize)]
+    struct Tower {
+        status: &'static str,
+    }
+    serde_json::to_string(&Wire { facts: airband_core::facts::table(), tower: Tower { status: tower::STATUS_PATH } }).expect("the facts write as JSON")
+}
+
 /// What `airband version --json` prints: this build's version, and the features it was compiled with, so a
 /// harness can tell a build that reads the end-to-end suites' stand-ins from one that ignores them.
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
@@ -162,10 +179,7 @@ fn main() {
         // reads, speaks and listens is chosen on the phone.
         Some("start") => install::install().and_then(|()| commands::first_phone()),
         Some("uninstall") => install::uninstall(),
-        Some("status") => {
-            commands::status(&config::load());
-            Ok(())
-        },
+        Some("status") => words("status", &args[1..], &[], &["--json"]).map(|w| commands::status(&config::load(), w.is_on("json"))),
         Some("pair") => commands::pair(config::load(), args.get(1).map(String::as_str).unwrap_or("phone")),
         Some("unpair") => commands::unpair(config::load(), args.get(1).map(String::as_str)),
         Some("quick") => commands::quick(config::load(), &args[1..]),
@@ -182,6 +196,10 @@ fn main() {
         Some("progress") => tower::progress(config::load()),
         Some("feed") => terminal::feed(&config::load(), &args[1..]),
         Some("send") => terminal::send(&config::load(), &args[1..]),
+        Some("wire") => {
+            println!("{}", wire());
+            Ok(())
+        }
         Some(other) => Err(format!("unknown command \"{other}\": start, setup, install, uninstall, status, keys, relay, lan, model, pair, unpair, quick, accounts, catalog, radio, feed, send, launch, triage, progress, hook, report, run")),
     };
     if let Err(e) = result {

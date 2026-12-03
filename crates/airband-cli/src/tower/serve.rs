@@ -119,10 +119,17 @@ fn keep_catalogue_fresh() {
 fn start_local_model(cfg: &Config) {
     local::listen_after(cfg.port);
     if let Some((model, server)) = judge::local_model(&cfg.summarizer) {
+        status::local_model(status::LocalModel::Starting);
         std::thread::spawn(move || {
             match local::ensure(&model, &server, local::Patience::Long) {
-                Ok(_) => log("local model: ready"),
-                Err(why) => log(format!("local model: {why}")),
+                Ok(_) => {
+                    status::local_model(status::LocalModel::Ready);
+                    log("local model: ready")
+                }
+                Err(why) => {
+                    status::local_model(status::LocalModel::Failed);
+                    log(format!("local model: {why}"))
+                }
             }
         });
     }
@@ -152,7 +159,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let reached = reached::Reached::load(&store)?;
     let saver = saver::Saver::start(store.clone());
     SAVER.set(saver.flusher()).ok();
-    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), procs: Arc::new(edges::procs::SystemProcs), deliverer: None, listening: Default::default(), replies: Default::default() });
+    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), procs: Arc::new(edges::procs::SystemProcs), deliverer: None, listening: Default::default(), replies: Default::default() });
     // what was changed while starting (a credential masked in a kept message) is written now, not at the next
     // thing an agent says
     drop(app.change());

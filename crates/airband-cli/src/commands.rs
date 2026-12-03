@@ -279,8 +279,21 @@ fn word<T: Serialize>(t: &T) -> String {
     serde_json::to_value(t).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
 }
 
-pub(crate) fn status(cfg: &Config) {
-    let Some(status) = crate::adapters::TowerHere::here(cfg, std::time::Duration::from_secs(5)).status() else {
+/// What `airband status --json` prints: whether the tower answers with its page, and the page when it does.
+#[derive(Serialize)]
+struct Standing<'a> {
+    answers: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<&'a crate::tower::Status>,
+}
+
+pub(crate) fn status(cfg: &Config, json: bool) {
+    let status = crate::adapters::TowerHere::here(cfg, std::time::Duration::from_secs(5)).status();
+    if json {
+        println!("{}", serde_json::to_string(&Standing { answers: status.is_some(), status: status.as_ref() }).expect("the tower's page writes as JSON"));
+        return;
+    }
+    let Some(status) = status else {
         println!("airband is not running, or is a version that says how it stands another way.");
         return;
     };
@@ -314,8 +327,8 @@ pub(crate) fn status(cfg: &Config) {
     // the last changes to what is read out, each with what it was and what it became: why something was not read
     if !status.aloud.is_empty() {
         println!("  read aloud, lately:");
-        for line in &status.aloud {
-            println!("    {line}");
+        for change in &status.aloud {
+            println!("    {}", change.words());
         }
     }
 }

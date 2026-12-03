@@ -46,6 +46,7 @@ impl Links {
                 stop.store(true, Ordering::SeqCst);
                 app.served.forget(&key.1);
                 if let Some(channel) = super::super::push::channel_of(&key.1) {
+                    app.trail.link(&channel, None);
                     log(format!("{} is no longer served", super::super::radio_tag(&channel)));
                 }
             }

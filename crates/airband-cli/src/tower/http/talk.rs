@@ -117,7 +117,9 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
     use airband_core::radio::Outcome;
     // how it came: through the relay, straight over his own network, kept by the relay while the tower was
     // away, or from this computer
-    let via = headers.get(VIA_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("this computer").to_string();
+    // as the tower's own link says it; one that says something else is said to be unknown
+    let came = super::super::status::Via::of(headers.get(VIA_HEADER).map(|v| v.to_str().unwrap_or_default()));
+    let via = came.map_or("a way it did not say", super::super::status::Via::words);
     if u.id.is_empty() {
         return Err(bad("what he said has to come with an id"));
     }
@@ -175,6 +177,7 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
         // one line for everything he says: its id (the same on the phone and at the relay), how it came, what
         // became of it and how long that took
         let took = began.elapsed();
+        app.trail.answered(super::super::status::Answered { id: u.id.clone(), radio: radio.clone(), via: came, took_ms: took.as_millis() as u64 });
         log(format!("utterance {} from {} by {via}: answered in {:.1} s{}{}", u.id, radio_tag(&radio), took.as_secs_f32(), if reply.say.is_empty() { String::new() } else { format!(" ({} characters said back)", reply.say.chars().count()) }, if took > SLOW { ", which is slow" } else { "" }));
         // The answer is handed to the saver after the lines that came of it, and written with them in one go,
         // so it is never on record while they are not. The id stays among those being answered until it is

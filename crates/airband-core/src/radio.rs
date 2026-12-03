@@ -38,8 +38,8 @@ pub const PATH: &str = "/v1/radio/";
 /// sends nothing here. Only one that comes straight to the tower with the tower's token names itself here, and
 /// a request of that kind that names no radio is refused.
 pub const RADIO_HEADER: &str = "x-airband-radio";
-/// The header the tower's own link puts on a radio's request to say how it came: `the relay`, `his own
-/// network`, or `the relay, kept while the tower was away`. Only for the log.
+/// The header the tower's own link puts on a radio's request to say how it came, by a word of the tower's own
+/// (`relay`, `relay_kept`, `own_network`). Only the tower reads it.
 pub const VIA_HEADER: &str = "x-airband-via";
 /// The header a radio says where it stands in, as JSON ([`Presence`]). A radio that comes through the relay
 /// says it inside the sealed request, and the relay link puts it here.
@@ -317,6 +317,79 @@ pub struct Reply {
     /// words he was asked it about went with it: the radio lets go of them, kept as not delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settles: Option<crate::ids::QuestionId>,
+    /// What came of it, as data: what `say` tells him in words. Nothing for an answer that only asks him
+    /// something back (`ask`, `question`), hands his words to another computer (`elsewhere`) or is a control's.
+    /// Boxed, as `undelivered` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Box<Effect>>,
+}
+
+/// What came of something he said, as data, for whatever reads the answer without reading `say`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "effect", rename_all = "snake_case")]
+pub enum Effect {
+    /// His words went to these agents, by id. Any he meant them for that they did not reach are in
+    /// `Reply::undelivered`.
+    Sent { to: Vec<String> },
+    /// He answered a request for leave from here: it is allowed, or refused.
+    Leave { allow: bool },
+    /// He answered a question an agent's tool put to him: his answer went back to the tool.
+    Answered,
+    /// What he said to a request for leave neither allows nor refuses it: nothing was decided.
+    NeedsYesOrNo,
+    /// He asked the agents that had stopped to go on, and none had.
+    NobodyStopped,
+    /// A new agent is starting.
+    Launching(Launching),
+    /// No agent was started, and why.
+    NotLaunched { why: NotLaunched },
+}
+
+/// A new agent that is starting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Launching {
+    /// The team it starts in, by the name it is called.
+    pub team: String,
+    /// The model and the effort it was asked to run on, each by its tool's own id; nothing for the tool's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// It was given something to do. Without, it is there with nothing to do yet, waiting for his first word.
+    pub task: bool,
+}
+
+/// Why no agent was started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotLaunched {
+    /// The folder the team works in is gone.
+    FolderGone,
+    /// Nothing on this computer starts an agent of the tool he named, or on the model or effort he named.
+    NothingStarts,
+    /// The way he chose of starting one cannot start this one.
+    NotThatOne,
+    /// What he named is offered under the same name more than once: which, he is asked.
+    WhichOne,
+    /// The way of starting it is no longer set up.
+    NoLauncher,
+    /// An agent started this way needs something to do from the start.
+    NeedsTask,
+    /// A model or an effort he named is not one this way of starting it offers: what he asked for, and what it
+    /// can be (nothing when it offers none).
+    NotOffered { setting: Setting, asked: String, can_be: Vec<String> },
+    /// airband would not start it, for a reason of its own (no team to put it in).
+    Refused,
+    /// Its program did not start, or stopped with an error. The computer's log says why.
+    DidNotStart,
+}
+
+/// A setting an agent is started on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Setting {
+    Model,
+    Effort,
 }
 
 /// Why words of his for agents were not delivered.

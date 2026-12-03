@@ -191,7 +191,8 @@ fn agent_named(roster: &[Named], named: &str) -> Result<String, String> {
 /// `airband feed [--team <team> | --agent "<callsign>"] [--once]`: the chat, in a terminal. Each message is the
 /// short version.
 pub(crate) fn feed(cfg: &Config, args: &[String]) -> Result<(), String> {
-    let read = crate::words("feed", args, &["--team", "--agent", "--link"], &["--once"])?;
+    let read = crate::words("feed", args, &["--team", "--agent", "--link"], &["--once", "--json"])?;
+    let json = read.is_on("json");
     let radio = Radio::start(link_from(cfg, read.flag("link"))?, String::new(), Arc::new(Silent)).map_err(|e| e.to_string())?;
     let once = read.is_on("once");
     // the team and the agent he named, by their ids: the feed goes by ids, and a name is only shown
@@ -206,23 +207,41 @@ pub(crate) fn feed(cfg: &Config, args: &[String]) -> Result<(), String> {
     loop {
         let f = radio.feed(team.clone(), agent.clone(), after, if once { 0 } else { airband_core::radio::wire::FeedQuery::WAIT_MOST }).map_err(|e| e.to_string())?;
         // who is on the radio is said with the first answer only, never again with each long wait that follows
-        if std::mem::take(&mut first) {
+        if std::mem::take(&mut first) && !json {
             let who: Vec<String> = f.agents.iter().map(|a| format!("{}{}", a.callsign, if a.waiting { " (waiting)" } else { "" })).collect();
             println!("Your agents: {}", if who.is_empty() { "nobody".into() } else { who.join(", ") });
         }
         for m in &f.messages {
+            after = after.max(m.seq);
+            // as data, one message a line: for what reads it rather than him
+            if json {
+                let line = FeedLine { seq: m.seq, from: &m.from, to: &m.to, text: &m.text, needs_you: m.needs_you, long: m.long, pictures: m.pictures.len() };
+                println!("{}", serde_json::to_string(&line).expect("a message writes as JSON"));
+                continue;
+            }
             let to = if m.to.is_empty() { String::new() } else { format!(" to {}", m.to.join(", ")) };
             let mark = if m.needs_you { "Needs you. " } else { "" };
             println!("[{}{to}] {mark}{}{}", m.from, m.text, if m.long { " (more to read)" } else { "" });
             if !m.pictures.is_empty() {
                 println!("    {} picture{}", m.pictures.len(), if m.pictures.len() == 1 { "" } else { "s" });
             }
-            after = after.max(m.seq);
         }
         if once {
             return Ok(());
         }
     }
+}
+
+/// One message, as `airband feed --json` prints it.
+#[derive(serde::Serialize)]
+struct FeedLine<'a> {
+    seq: u64,
+    from: &'a str,
+    to: &'a [String],
+    text: &'a str,
+    needs_you: bool,
+    long: bool,
+    pictures: usize,
 }
 
 /// `airband launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]`: start a new agent in one of
@@ -239,14 +258,35 @@ pub(crate) fn launch(cfg: &Config, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// What came of something sent with `--keep-trying`, as `--json` prints it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "sent", rename_all = "snake_case")]
+enum Sent {
+    /// His computer has dealt with it: the phone holds it no longer.
+    Delivered,
+    /// His computer is away: the relay keeps it for when it is back.
+    Left,
+    /// It did not reach everyone it was for.
+    NotDelivered,
+}
+
 /// `airband send "@shop2 leave them"`: say something from the terminal.
 pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
     // his words, and after a lone `--` words of his that start with dashes
-    let read = crate::words("send", args, &["--link"], &["--keep-trying"])?;
+    let read = crate::words("send", args, &["--link"], &["--keep-trying", "--json"])?;
     let words: Vec<&str> = read.rest.iter().chain(&read.after).map(String::as_str).collect();
     if words.is_empty() {
         return Err("say what to send: airband send \"@shop2 leave them\"  (@group and @all work too)".into());
     }
+    let json = read.is_on("json");
+    if json && !read.is_on("keep-trying") {
+        return Err("--json says what came of it as the phone keeps it: with --keep-trying".into());
+    }
+    let said = |came: Sent| {
+        if json {
+            println!("{}", serde_json::to_string(&came).expect("what came of it writes as JSON"));
+        }
+    };
     if read.is_on("keep-trying") {
         // what the phone app does: hand it over and let the radio get it through whenever it can
         let dir = crate::config::dir().join("radio");
@@ -266,11 +306,20 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
         loop {
             match radio.unsent().into_iter().find(|o| o.id == id) {
                 None => {
-                    println!("Delivered.");
+                    if !json {
+                        println!("Delivered.");
+                    }
+                    said(Sent::Delivered);
                     return Ok(());
                 }
-                Some(o) if o.undelivered.is_some() => return Err(format!("Not delivered. {}", o.why_not_delivered().unwrap_or_default())),
-                Some(o) if o.stage == airband_radio::Stage::Left => return Ok(()),
+                Some(o) if o.undelivered.is_some() => {
+                    said(Sent::NotDelivered);
+                    return Err(format!("Not delivered. {}", o.why_not_delivered().unwrap_or_default()));
+                }
+                Some(o) if o.stage == airband_radio::Stage::Left => {
+                    said(Sent::Left);
+                    return Ok(());
+                }
                 Some(_) => std::thread::sleep(Duration::from_millis(200)),
             }
         }
@@ -283,6 +332,14 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_came_of_something_sent_is_printed_as_a_tag() {
+        let said = |sent: Sent| serde_json::to_value(sent).unwrap();
+        assert_eq!(said(Sent::Delivered), serde_json::json!({ "sent": "delivered" }));
+        assert_eq!(said(Sent::Left), serde_json::json!({ "sent": "left" }));
+        assert_eq!(said(Sent::NotDelivered), serde_json::json!({ "sent": "not_delivered" }));
+    }
 
     fn named(id: &str, team: &str, project: &str, number: &str) -> Named {
         let parts = airband_core::routing::Callsign { project: project.into(), number: number.into(), named: false };

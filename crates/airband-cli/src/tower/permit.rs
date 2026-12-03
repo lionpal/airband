@@ -288,7 +288,7 @@ const TOOL_REFUSED: &str = " Its tool refused it.";
 /// A line that is, or was, a request for leave: what it asked to do, and how it ended once it is over. The
 /// line's words are made from this, so its ending is never read back out of its text.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub(super) struct Request {
+pub(crate) struct Request {
     /// What it asked leave to do. Nothing for a line kept before this was written down.
     pub(super) what: Option<String>,
     /// How the request ended without his answer; nothing while it waits, or once he answered.
@@ -299,7 +299,7 @@ pub(super) struct Request {
 /// How a request for leave ended, when it was not by his answer from here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(super) enum RequestEnded {
+pub(crate) enum RequestEnded {
     /// The agent asks at its own keyboard now.
     AtKeyboard,
     /// It was settled at the tool's own keyboard.
@@ -392,7 +392,8 @@ pub(super) fn answer(app: &App, radio: &str, text: &str, said: &str, re: Option<
     inner.record(Entry::his(line, std::slice::from_ref(&session), shown));
     inner.touch(&entry);
     // his answer was taken as he gave it, and is in the chat as his own line: the words only confirm it
-    say(if question { "Sent to it." } else if allow { "Allowed." } else { "Refused." }).map(|r| Reply { done: true, ..r })
+    let effect = if question { Effect::Answered } else { Effect::Leave { allow } };
+    say(if question { "Sent to it." } else if allow { "Allowed." } else { "Refused." }).map(|r| Reply { done: true, effect: Some(Box::new(effect)), ..r })
 }
 
 impl Inner {
@@ -537,10 +538,16 @@ mod tests {
         let card = card_of(&super::ask(&app, ask()).id);
         let reply = super::answer(&app, "radio", ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true)).expect("it answers the request");
         assert!(reply.done);
+        assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: true }), "what came of it, as data");
+        // and the tower's page has it as data: what it asked to do, and that he allowed it
+        let asked = super::super::status::Status::of(&app).leave;
+        assert_eq!((asked.len(), asked[0].line.as_str(), asked[0].agent.as_deref()), (1, card.as_str(), Some("a1")));
+        assert_eq!((asked[0].request.what.as_deref(), asked[0].request.ended), (Some("run `ls`"), Some(RequestEnded::Allowed)));
         assert_eq!(his(), [("d0af0c1603f65c0760ed2abc".to_string(), ALLOW.to_string())]);
         // an id already in the chat is never taken twice: the line gets one of its own
         let card = card_of(&super::ask(&app, ask()).id);
-        super::answer(&app, "radio", DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false)).expect("it answers the request");
+        let reply = super::answer(&app, "radio", DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false)).expect("it answers the request");
+        assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: false }));
         let lines = his();
         assert_eq!(lines.len(), 2);
         assert_ne!(lines[1].0, lines[0].0);

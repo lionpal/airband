@@ -73,7 +73,7 @@ pub(super) async fn project(State(app): State<Arc<App>>, Sent(new): Sent<at::Pro
     let folder = project_folder(&new).map_err(no)?;
     // a tool he named that this computer cannot start is refused before anything is made
     let starts = launch::starter(&app, &Idea { tool: new.tool.clone(), ..Idea::default() }, None);
-    if new.tool.is_some() && matches!(starts, Err(launch::Unsettled::Say(_))) {
+    if new.tool.is_some() && matches!(starts, Err(launch::Unsettled::Say(..))) {
         return Err(no("This computer cannot start that tool."));
     }
     let at = folder.display().to_string();
@@ -81,11 +81,11 @@ pub(super) async fn project(State(app): State<Arc<App>>, Sent(new): Sent<at::Pro
     // its first agent, with nothing to do yet, when the tower runs agents itself: the team is then there to see.
     // Which starts one, when that is not settled, is asked when he says what it should do.
     if !starts.is_ok_and(|(_, l)| l.held.is_some()) {
-        return Ok(Json(airband_core::radio::ProjectMade { say: format!("{name} is ready. Say launch {name}, then what it should do."), team: name, id: id.into() }));
+        return Ok(Json(airband_core::radio::ProjectMade { say: format!("{name} is ready. Say launch {name}, then what it should do."), team: name, id: id.into(), effect: None }));
     }
     let place = Place { name: name.clone(), folder: at };
     let reply = launch::launch(&app, &place, &Idea { tool: new.tool.clone(), project: Some(place.clone()), model: None, effort: None, task: String::new() }).await.unwrap_or_else(|refused| refused);
-    Ok(Json(airband_core::radio::ProjectMade { say: reply.say, team: name, id: id.into() }))
+    Ok(Json(airband_core::radio::ProjectMade { say: reply.say, team: name, id: id.into(), effect: reply.effect }))
 }
 
 /// The folder a new team works in: one he made, called exactly as he wrote the name (one part of a path, not

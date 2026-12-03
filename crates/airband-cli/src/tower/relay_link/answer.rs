@@ -1,5 +1,6 @@
 //! A radio's sealed request, opened, checked and run through the same routes the local port serves, and its
 //! answer sealed: one pulled from the relay and one that came straight are answered by the same code.
+use super::super::status::Via;
 use super::super::{PRESENCE_HEADER, VIA_HEADER, log, now_ms};
 use super::Serve;
 use super::pull::Answering;
@@ -33,7 +34,7 @@ impl Serve {
     /// Is this the first time a request of this id has come? Each is answered once: a copy of one, sent again by
     /// someone who saw it go by, is not, after a restart too. Ids are remembered for as long as a request counts
     /// as fresh. An error is said in the log and to the radio, and the request is not run.
-    fn seen(&self, call: &Call, now: u64, via: &str) -> Result<Seen, (u16, Value)> {
+    fn seen(&self, call: &Call, now: u64, via: Via) -> Result<Seen, (u16, Value)> {
         match self.app.store.first_time(&call.id, now, FRESH_MS * 2) {
             Ok(true) => Ok(Seen::First),
             Ok(false) => Ok(Seen::Again),
@@ -49,7 +50,7 @@ impl Serve {
     pub(super) async fn answer_here(&self, sealed: &[u8]) -> Option<Vec<u8>> {
         let call = self.keys.open_call(sealed)?;
         let now = now_ms();
-        let via = "his own network";
+        let via = Via::OwnNetwork;
         let (status, body) = if !fresh(call.t, now) {
             self.refused(&call, via, Refusal::told(wrong_clock()))
         } else {
@@ -100,10 +101,10 @@ impl Serve {
             self.kept(&call, now).await
         } else if !fresh(call.t, now) {
             // answered, not dropped, so a phone with a wrong clock is told why nothing works
-            self.refused(&call, "the relay", Refusal::told(wrong_clock()))
+            self.refused(&call, Via::Relay, Refusal::told(wrong_clock()))
         } else {
-            match self.seen(&call, now, "the relay") {
-                Ok(Seen::First) => self.dispatch(&call, "the relay", true).await,
+            match self.seen(&call, now, Via::Relay) {
+                Ok(Seen::First) => self.dispatch(&call, Via::Relay, true).await,
                 // its first copy is being answered; an answer to this one would reach the radio in its place
                 Ok(Seen::Again) => {
                     log(format!("dropped a replayed request on {}'s channel", self.tag));
@@ -118,7 +119,7 @@ impl Serve {
 
     /// A request the relay kept while the tower was away.
     async fn kept(&self, call: &Call, now: u64) -> (u16, Value) {
-        let via = "the relay, kept while the tower was away";
+        let via = Via::RelayKept;
         // something he said, read as what it is: its id, as the tower takes it
         let said: Option<String> = (call.method == airband_core::radio::wire::Method::Post && call.path == <airband_core::radio::wire::at::Utterance as airband_core::radio::wire::Endpoint>::PATH).then(|| serde_json::from_value::<airband_core::radio::Utterance>(call.body.clone()).ok()).flatten().map(|u| u.id).filter(|id| !id.is_empty());
         if said.is_some() && now.saturating_sub(call.t) <= airband_core::relay::HELD_FOR_MS {
@@ -182,8 +183,8 @@ impl Serve {
     }
 
     /// A request the tower will not run, and the line that says so: which pairing, how it came, and why.
-    fn refused(&self, call: &Call, via: &str, no: Refusal) -> (u16, Value) {
-        log(format!("refused a request from {} by {via} ({} {}, {}): {}", self.tag, call.method, call.path.split('?').next().unwrap_or_default(), no.status(), no.reason().unwrap_or("no reason given")));
+    fn refused(&self, call: &Call, via: Via, no: Refusal) -> (u16, Value) {
+        log(format!("refused a request from {} by {} ({} {}, {}): {}", self.tag, via.words(), call.method, call.path.split('?').next().unwrap_or_default(), no.status(), no.reason().unwrap_or("no reason given")));
         (no.status(), serde_json::to_value(&no).unwrap_or_default())
     }
 
@@ -191,12 +192,12 @@ impl Serve {
     /// phone cannot post agent events or read the status page.
     /// `now`: the request was made just now, so where its radio said it stands is where it stands. One the relay
     /// kept says where the radio stood when he said it, which is not news.
-    async fn dispatch(&self, call: &Call, via: &str, now: bool) -> (u16, Value) {
+    async fn dispatch(&self, call: &Call, via: Via, now: bool) -> (u16, Value) {
         if !call.path.starts_with(airband_core::radio::PATH) || !matches!(call.method, airband_core::radio::wire::Method::Get | airband_core::radio::wire::Method::Post) {
             return self.refused(call, via, Refusal::NotAllowed);
         }
         let body = if call.body.is_null() { Body::empty() } else { Body::from(serde_json::to_vec(&call.body).unwrap_or_default()) };
-        let mut req = Request::builder().method(call.method.as_str()).uri(&call.path).header("authorization", airband_core::token::as_bearer(&self.app.cfg().radio_token)).header(VIA_HEADER, via).header(airband_core::radio::SCHEMA_HEADER, &call.schema).extension(super::super::http::RadioId(self.keys.channel.clone())).header("content-type", "application/json");
+        let mut req = Request::builder().method(call.method.as_str()).uri(&call.path).header("authorization", airband_core::token::as_bearer(&self.app.cfg().radio_token)).header(VIA_HEADER, via.header()).header(airband_core::radio::SCHEMA_HEADER, &call.schema).extension(super::super::http::RadioId(self.keys.channel.clone())).header("content-type", "application/json");
         if now {
             req = req.header(PRESENCE_HEADER, serde_json::to_string(&call.presence).unwrap_or_default());
         }

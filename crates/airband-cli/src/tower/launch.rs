@@ -4,6 +4,7 @@
 //!
 //! A launcher is a command template, so another agent tool is another entry in `launchers`, not code here.
 use super::*;
+use airband_core::radio::{Launching, NotLaunched, Setting};
 
 /// A new agent he asked for: where, on what, and to do what. The place is nothing until it is known; the model
 /// and effort are as he named them (`chosen`), or nothing for the tool's own defaults.
@@ -113,10 +114,10 @@ pub(super) fn which_launcher(usual: Option<&LauncherId>, offering: &[LauncherId]
     }
 }
 
-/// Why no launcher was settled on: words for him, or a question of which of several.
+/// Why no launcher was settled on: why, with words for him, or a question of which of several.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Unsettled {
-    Say(String),
+    Say(NotLaunched, String),
     /// Several can start it and none is his usual: the model or effort he named, if he named one, and each
     /// launcher with the name he can say it by.
     Which { what: Option<String>, among: Vec<(LauncherId, String)> },
@@ -126,7 +127,7 @@ impl Unsettled {
     /// As it is put to him.
     pub(super) fn words(&self) -> String {
         match self {
-            Unsettled::Say(said) => said.clone(),
+            Unsettled::Say(_, said) => said.clone(),
             Unsettled::Which { what, among } => {
                 let names = either(&among.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>());
                 match what {
@@ -166,7 +167,6 @@ pub(super) fn sayable(cfg: &config::Config, among: &[LauncherId]) -> Vec<(Launch
 /// only one, (d) else he is asked which, and his answer becomes his usual one (`route::named_launcher`). The
 /// one he chose when asked (`chosen`) starts it when it can. None that can is said to him in words.
 pub(super) fn starter(app: &App, idea: &Idea, chosen: Option<&LauncherId>) -> Result<(String, config::Launcher), Unsettled> {
-    let say = Unsettled::Say;
     let wanted: Vec<&Heard> = [idea.model.as_ref(), idea.effort.as_ref()].into_iter().filter_map(heard).collect();
     let what = (!wanted.is_empty()).then(|| wanted.iter().map(|h| h.said()).collect::<Vec<_>>().join(" at "));
     let his_tools = app.read().tools.clone();
@@ -184,7 +184,7 @@ pub(super) fn starter(app: &App, idea: &Idea, chosen: Option<&LauncherId>) -> Re
     // the one he chose when asked, which must still be able to: the rule is not asked again
     let usual = match chosen {
         Some(chosen) if offering.contains(chosen) => Some(chosen),
-        Some(_) => return Err(say(match &what {
+        Some(_) => return Err(Unsettled::Say(NotLaunched::NotThatOne, match &what {
             Some(what) => format!("That one does not start an agent on {what}."),
             None => "That one cannot start it here.".to_string(),
         })),
@@ -193,7 +193,7 @@ pub(super) fn starter(app: &App, idea: &Idea, chosen: Option<&LauncherId>) -> Re
     let picked = match which_launcher(usual, &offering) {
         Starts::This(picked) => picked,
         Starts::Nobody => {
-            return Err(say(match (&idea.tool, &what) {
+            return Err(Unsettled::Say(NotLaunched::NothingStarts, match (&idea.tool, &what) {
                 (Some(tool), None) => format!("This computer is not set up to start {tool} agents."),
                 (Some(tool), Some(what)) => format!("{tool} agents cannot be started on {what}."),
                 (None, None) => "This computer is not set up to start a coding agent.".to_string(),
@@ -204,9 +204,9 @@ pub(super) fn starter(app: &App, idea: &Idea, chosen: Option<&LauncherId>) -> Re
     };
     // two of what was heard offered by this one launcher: he is asked which he meant
     if let Some(h) = wanted.iter().find(|h| h.of(&picked).nth(1).is_some()) {
-        return Err(say(format!("Which one: {}?", either(&h.of(&picked).map(|o| o.choice.name.as_str()).collect::<Vec<_>>()))));
+        return Err(Unsettled::Say(NotLaunched::WhichOne, format!("Which one: {}?", either(&h.of(&picked).map(|o| o.choice.name.as_str()).collect::<Vec<_>>()))));
     }
-    let Some(launcher) = cfg.launchers.get(picked.as_str()) else { return Err(say("The way of starting that agent is no longer set up here.".into())) };
+    let Some(launcher) = cfg.launchers.get(picked.as_str()) else { return Err(Unsettled::Say(NotLaunched::NoLauncher, "The way of starting that agent is no longer set up here.".into())) };
     Ok((picked.to_string(), launcher.clone()))
 }
 
@@ -223,14 +223,17 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     let say = |s: String| reply(s, false);
     let (project, cwd) = (place.name.as_str(), place.folder.clone());
     if !std::path::Path::new(&cwd).is_dir() {
-        return Err(say(format!("The folder for {project} is gone.")));
+        return Err(not_launched(NotLaunched::FolderGone, format!("The folder for {project} is gone.")));
     }
-    let (named, launcher) = starter(app, idea, by).map_err(|e| say(e.words()))?;
+    let (named, launcher) = starter(app, idea, by).map_err(|e| match e {
+        Unsettled::Say(why, said) => not_launched(why, said),
+        which @ Unsettled::Which { .. } => say(which.words()),
+    })?;
     let launcher = &launcher;
     // An agent the tower runs can be started with nothing to do yet: it is there at once, waiting for his first
     // word. One that is handed off needs its task to start with.
     if task.is_empty() && launcher.held.is_none() {
-        return Err(Reply { say: what_to_do(Some(project)), listen: true, ..Reply::default() });
+        return Err(Reply { listen: true, ..not_launched(NotLaunched::NeedsTask, what_to_do(Some(project))) });
     }
     // The model and effort he asked for. One this launcher does not offer is not left out and the agent
     // started without it: he is told, and nothing is started.
@@ -246,16 +249,23 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     };
     let launcher_id = LauncherId::new(named.as_str());
     let chosen = |asked: Option<&Pick>, choices: &[airband_core::tools::Choice]| chosen(asked, &launcher_id, choices, agent_says);
+    let not_offered = |setting: Setting, asked: String, choices: &[airband_core::tools::Choice], said: String| {
+        not_launched(NotLaunched::NotOffered { setting, asked, can_be: choices.iter().map(|c| c.id.clone()).collect() }, said)
+    };
     let model = match chosen(idea.model.as_ref(), &menu.models) {
         Ok(model) => model,
-        Err(m) => return Err(say(format!("I cannot start one on {m}. {}", offers("a model", &menu.models)))),
+        Err(m) => return Err(not_offered(Setting::Model, m.clone(), &menu.models, format!("I cannot start one on {m}. {}", offers("a model", &menu.models)))),
     };
     let effort = match chosen(idea.effort.as_ref(), &menu.efforts) {
         Ok(effort) => effort,
-        Err(e) => return Err(say(format!("I cannot start one at {e} effort. {}", offers("an effort", &menu.efforts)))),
+        Err(e) => return Err(not_offered(Setting::Effort, e.clone(), &menu.efforts, format!("I cannot start one at {e} effort. {}", offers("an effort", &menu.efforts)))),
     };
     // as its tool takes them
     let (model_id, effort_id) = (model.as_ref().map(|c| c.id.clone()), effort.as_ref().map(|c| c.id.clone()));
+    let launching = |said: String| Reply {
+        effect: Some(Box::new(Effect::Launching(Launching { team: project.to_string(), model: model_id.clone(), effort: effort_id.clone(), task: !task.is_empty() }))),
+        ..say(said)
+    };
     let (model, effort) = (model.map(|c| c.name), effort.map(|c| c.name));
     let with = match (&model, &effort) {
         (Some(m), Some(e)) => format!(" with {m}, {e}"),
@@ -266,19 +276,19 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     // the chat line the task is written as, named before the agent is told it, so its taking it in marks that line
     let line = config::random_hex(8);
     if launcher.held.is_some() {
-        return match held::start(app, &named, &cwd, model_id, effort_id, task, &line).await {
+        return match held::start(app, &named, &cwd, model_id.clone(), effort_id.clone(), task, &line).await {
             Ok(id) if task.is_empty() => {
                 log(format!("started {} by {named}{with}, held by the tower, with nothing to do yet", short_id(&id)));
-                Ok(say(format!("A new agent is ready in {project}{with}.")))
+                Ok(launching(format!("A new agent is ready in {project}{with}.")))
             }
             Ok(id) => {
                 // the task is his words: the log has its length only
                 log(format!("started {} by {named}{with}, held by the tower, with a task of {} characters", short_id(&id), task.chars().count()));
-                Ok(say(launched(app, place, &with, task, Some(id), line)))
+                Ok(launching(launched(app, place, &with, task, Some(id), line)))
             }
             Err(why) => {
                 log(format!("a launch by {named} did not start: {why}"));
-                Err(say(not_started(project, &why)))
+                Err(not_launched(not_started_why(&why), not_started(project, &why)))
             }
         };
     }
@@ -287,7 +297,7 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     // one pass: a task with "{project}" in it stays as he said it
     let fill = |a: &String| airband_core::template::filled(a, &[("cwd", &cwd), ("task", task), ("project", project), ("session", &session)]);
     let argv = launcher.command(model_id.as_deref(), effort_id.as_deref(), fill);
-    let Some((program, args)) = argv.split_first() else { return Err(say("The launcher command is empty.".into())) };
+    let Some((program, args)) = argv.split_first() else { return Err(not_launched(NotLaunched::NoLauncher, "The launcher command is empty.".into())) };
     // AIRBAND_INTERNAL must not leak in: the new agent has to report to the tower
     // A launcher hands the agent off and ends: its ending is what says how it went, waited for as long as it
     // takes. Never cut short on a clock while it goes on, which could start a second agent when he asks again.
@@ -296,17 +306,38 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
         Ok(out) if out.status.success() => {
             log(format!("launched by {named}{with}, with a task of {} characters", task.chars().count()));
             // handed off to a program of its own: nothing says which agent it becomes when it reports in
-            Ok(say(launched(app, place, &with, task, None, line)))
+            Ok(launching(launched(app, place, &with, task, None, line)))
         }
         Ok(out) => {
             // what it wrote can hold its command line, and so his task: neither the log nor he is given it
             log(format!("a launch by {named} failed: {program} ended with {} after writing {} bytes of errors", out.status, out.stderr.len()));
-            Err(say(format!("Could not launch in {project}: {program} stopped with an error.")))
+            Err(not_launched(NotLaunched::DidNotStart, format!("Could not launch in {project}: {program} stopped with an error.")))
         }
         Err(e) => {
             log(format!("a launch by {named} failed: cannot run {program}: {e}"));
-            Err(say(format!("Could not launch in {project}: {program} did not start.")))
+            Err(not_launched(NotLaunched::DidNotStart, format!("Could not launch in {project}: {program} did not start.")))
         }
+    }
+}
+
+/// No agent was started: why, and the words he is told it in.
+pub(super) fn not_launched(why: NotLaunched, said: String) -> Reply {
+    Reply { effect: Some(Box::new(Effect::NotLaunched { why })), ..reply(said, false) }
+}
+
+/// Why a held agent did not start, as data.
+fn not_started_why(why: &held::NotStarted) -> NotLaunched {
+    match why {
+        held::NotStarted::NoSuch(no) => NotLaunched::NotOffered {
+            setting: match no.setting {
+                crate::hold::SettingKind::Model => Setting::Model,
+                crate::hold::SettingKind::Effort => Setting::Effort,
+            },
+            asked: no.asked.clone(),
+            can_be: no.can_be.clone(),
+        },
+        held::NotStarted::Told(_) => NotLaunched::Refused,
+        held::NotStarted::Failed(_) => NotLaunched::DidNotStart,
     }
 }
 
@@ -356,10 +387,12 @@ mod tests {
     fn a_setting_the_agent_does_not_have_is_told_him_and_a_programs_own_words_are_not() {
         use crate::hold::{NoSuch, SettingKind};
         let no = held::NotStarted::NoSuch(NoSuch { setting: SettingKind::Effort, asked: "max".into(), can_be: vec!["low".into(), "mid".into()] });
-        assert_eq!(not_started("shop", &no), "Could not launch in shop: it has no effort called max. It can be low, mid");
-        assert_eq!(not_started("shop", &held::NotStarted::Told("It has no team airband can put it in.".into())), "Could not launch in shop: It has no team airband can put it in.");
-        let failed = not_started("shop", &held::NotStarted::Failed("you are not signed in".into()));
-        assert!(failed.contains("did not start") && !failed.contains("signed in"), "{failed}");
+        assert_eq!(not_started_why(&no), NotLaunched::NotOffered { setting: Setting::Effort, asked: "max".into(), can_be: vec!["low".into(), "mid".into()] });
+        assert_eq!(not_started_why(&held::NotStarted::Told("It has no team airband can put it in.".into())), NotLaunched::Refused);
+        let failed = held::NotStarted::Failed("you are not signed in".into());
+        assert_eq!(not_started_why(&failed), NotLaunched::DidNotStart);
+        // what the program said is never passed on to him
+        assert!(!not_started("shop", &failed).contains("signed in"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -540,6 +573,6 @@ mod tests {
         let idea = Idea { project: Some(place.clone()), task: "fix it".into(), ..Idea::default() };
         // the idea waiting for "which project" is kept on this, so he can answer again
         let refused = launch(&app, &place, &idea).await.expect_err("nothing started in a folder that is gone");
-        assert_eq!(refused.say, "The folder for gone is gone.");
+        assert_eq!(refused.effect.as_deref(), Some(&Effect::NotLaunched { why: NotLaunched::FolderGone }));
     }
 }
