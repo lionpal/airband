@@ -72,24 +72,53 @@ fn keep_as(id: String, decode: impl FnOnce() -> Option<image::DynamicImage>) -> 
 }
 
 /// The picture files an agent put in what it wrote as pictures: Markdown images (`![chart](out/chart.png)`),
-/// as the Markdown parser finds them, in order. A path that is only mentioned is words, and stays words: an
-/// agent that means him to see a picture sends it (its tool's own way) or writes it as an image.
+/// as the Markdown parser finds them, in order, each by its real path. A path that is only mentioned is words,
+/// and stays words: an agent that means him to see a picture sends it (its tool's own way) or writes it as an
+/// image. What an agent writes is not trusted to name any file on his computer: one outside its own folder and
+/// the system's temporary folders is not opened, and the log says so.
 pub(super) fn in_markdown(text: &str, cwd: Option<&str>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for named in airband_core::prose::images(text) {
-        // only a file that is here is one: a picture on the web is not looked for
-        // a path from its own folder needs that folder: with none known, only a whole path is one
-        let path = PathBuf::from(&named);
-        let path = match cwd {
-            _ if path.is_absolute() => path,
-            Some(cwd) => Path::new(cwd).join(path),
-            None => continue,
-        };
-        if path.is_file() && !out.contains(&path) {
-            out.push(path);
+        match named_file(Path::new(&named), cwd.map(Path::new)) {
+            Ok(path) if !out.contains(&path) => out.push(path),
+            Ok(_) | Err(NotOpened::NoFile) => {}
+            Err(NotOpened::Outside) => log(format!("pictures: an agent wrote {named} as a picture; it is outside its folder and the temporary folders, and is not opened")),
         }
     }
     out
+}
+
+/// Why a picture an agent named in what it wrote is not opened.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NotOpened {
+    /// No file is there: a picture on the web, one that is not there, or one from the agent's folder when its
+    /// folder is not known.
+    NoFile,
+    /// The file is outside the agent's own folder and the system's temporary folders.
+    Outside,
+}
+
+/// The file a picture an agent named is, by its real path (links and `..` followed): a path from its own
+/// folder needs that folder, and only a file inside that folder or a temporary folder is one.
+fn named_file(named: &Path, cwd: Option<&Path>) -> Result<PathBuf, NotOpened> {
+    let path = match cwd {
+        _ if named.is_absolute() => named.to_path_buf(),
+        Some(cwd) => cwd.join(named),
+        None => return Err(NotOpened::NoFile),
+    };
+    let real = airband_io::files::real_path(&path).ok().filter(|p| p.is_file()).ok_or(NotOpened::NoFile)?;
+    let inside = cwd.into_iter().map(Path::to_path_buf).chain(temporary_folders()).filter_map(|folder| airband_io::files::real_path(&folder).ok()).any(|folder| real.starts_with(folder));
+    if inside { Ok(real) } else { Err(NotOpened::Outside) }
+}
+
+/// The system's temporary folders, where an agent writes what it makes for the moment: this user's own, and on
+/// Unix the shared one.
+fn temporary_folders() -> Vec<PathBuf> {
+    let mut folders = vec![std::env::temp_dir()];
+    if cfg!(unix) {
+        folders.push(PathBuf::from("/tmp"));
+    }
+    folders
 }
 
 /// The pictures that go with what an agent just said: the ones it meant him to see, then the ones it named,
@@ -153,13 +182,33 @@ mod tests {
         std::fs::write(dir.join("chart.png"), b"x").unwrap();
         let abs = dir.join("chart.png").display().to_string();
         let cwd = dir.display().to_string();
-        assert_eq!(in_markdown("Here it is: ![the chart](chart.png)", Some(&cwd)), vec![dir.join("chart.png")]);
-        assert_eq!(in_markdown(&format!("![]({abs}) and again ![]({abs})"), Some(&cwd)), vec![dir.join("chart.png")]);
+        let real = airband_io::files::real_path(&dir.join("chart.png")).unwrap();
+        assert_eq!(in_markdown("Here it is: ![the chart](chart.png)", Some(&cwd)), vec![real.clone()]);
+        assert_eq!(in_markdown(&format!("![]({abs}) and again ![]({abs})"), Some(&cwd)), vec![real.clone()]);
         // words that name a file, a file that is not there, and a picture on the web
         assert!(in_markdown(&format!("See `chart.png`, also ({abs}). ![gone](missing.png) ![web](https://example.com/a.png)"), Some(&cwd)).is_empty());
         // with no folder known for the agent, a path from its folder is not looked for anywhere else; a whole one is
         assert!(in_markdown("![the chart](chart.png)", None).is_empty());
-        assert_eq!(in_markdown(&format!("![]({abs})"), None), vec![dir.join("chart.png")]);
+        assert_eq!(in_markdown(&format!("![]({abs})"), None), vec![real]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn a_picture_an_agent_names_outside_its_folder_and_the_temporary_folders_is_not_opened() {
+        // the crate's own folder stands for an agent's, outside the temporary folders
+        let cwd = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(named_file(Path::new("Cargo.toml"), Some(cwd)), Ok(airband_io::files::real_path(&cwd.join("Cargo.toml")).unwrap()));
+        assert_eq!(named_file(Path::new("../../Cargo.toml"), Some(cwd)), Err(NotOpened::Outside), "out of its folder by ..");
+        let elsewhere = cwd.join("Cargo.toml");
+        let dir = std::env::temp_dir().join(format!("airband-pictures-out-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(named_file(&elsewhere, Some(&dir)), Err(NotOpened::Outside), "a whole path to another folder");
+        assert_eq!(named_file(&elsewhere, None), Err(NotOpened::Outside));
+        assert_eq!(named_file(Path::new("missing.png"), Some(&dir)), Err(NotOpened::NoFile));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&elsewhere, dir.join("link.png")).unwrap();
+            assert_eq!(named_file(Path::new("link.png"), Some(&dir)), Err(NotOpened::Outside), "a link out of a temporary folder");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
