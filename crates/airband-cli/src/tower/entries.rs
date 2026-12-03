@@ -180,6 +180,29 @@ fn typed_line_id(agent: &str, harness_id: &str) -> Option<String> {
 /// How many log lines the tower keeps in memory. The database keeps them all.
 pub(super) const LOG_KEEP: usize = 1000;
 impl Inner {
+    /// The chat line with this id, while the chat has it.
+    pub(super) fn entry(&self, id: &str) -> Option<&Entry> {
+        self.log.iter().find(|e| e.id == id)
+    }
+
+    /// The coding tools he uses, as a radio says: kept as they are, and changed only when they are other ones.
+    pub(super) fn uses_tools(&mut self, tools: Vec<String>) {
+        if self.tools != tools {
+            self.tools = tools;
+        }
+    }
+
+    /// He let the question `message` go without answering it: it is not read out either. False when it is gone.
+    pub(super) fn dismiss(&mut self, message: &str) -> bool {
+        let Some(e) = self.log.iter_mut().find(|e| e.id == message) else { return false };
+        e.held = Some(Held::Dismissed);
+        if e.aloud.unheard() {
+            self.set_aloud(message, Aloud::dropped(Dropped::Dismissed));
+        }
+        self.touch(message);
+        true
+    }
+
     /// What the judge reads of a line.
     pub(super) fn item(&self, e: &Entry) -> Item {
         Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone() }

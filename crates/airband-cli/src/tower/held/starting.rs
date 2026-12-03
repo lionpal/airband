@@ -1,0 +1,170 @@
+//! Starting an agent the tower runs: its holder started apart from the tower, waited for until the agent is
+//! there, and started again when it has gone.
+use super::*;
+
+/// An agent that is there: what its tool calls its session, and what it said a session can be set to.
+pub(super) struct Started {
+    pub(super) session: Option<String>,
+    pub(super) offers: airband_core::tools::Offers,
+}
+
+/// Remember what a launcher's agent said it can be set to, when it is the agent that says.
+pub(super) fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airband_core::tools::Offers) {
+    if app.cfg().launchers.get(launcher).is_some_and(config::Launcher::says_its_settings) {
+        inner.menus.insert(launcher.to_string(), offers);
+    }
+}
+
+/// How long a new agent is given to be there. One that speaks the Agent Client Protocol through a program
+/// fetched on first use takes a while the first time.
+pub(super) const STARTS_WITHIN: Duration = Duration::from_secs(150);
+
+/// Start the program for `kept`, new or carried on, in a holder of its own (`airband hold`): a process apart
+/// from the tower, so the agent goes on when the tower is restarted. Returns once the agent is there (the
+/// holder says so), with what its tool calls its session; or with why it is not.
+pub(super) async fn spawn(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<Started, NotStarted> {
+    spawn_with(app, &*app.procs, kept, fresh).await
+}
+
+/// What starts a held agent's holder: this program's `hold`, told the socket, the folder, the program and how
+/// its turns are given. Nothing is started here.
+pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &std::path::Path, kept: &Kept, fresh: bool) -> Result<(edges::procs::Run, Vec<String>), String> {
+    let launcher = cfg.launchers.get(&kept.launcher).ok_or_else(|| format!("no launcher called {} is configured", kept.launcher))?;
+    let held = launcher.held.as_ref().ok_or_else(|| format!("the launcher {} does not hold its agents", kept.launcher))?;
+    let mut holder = edges::procs::Run { program: me, ..Default::default() };
+    holder.arg("hold").arg("--sock").arg(sock).arg("--cwd").arg(&kept.cwd).arg("--id").arg(&kept.id).arg("--harness").arg(&launcher.harness);
+    // whether the program was started under the id the tower chose: one that was reports under it by itself
+    let mut given_id = false;
+    holder.arg("--by").arg(crate::hold::By::of(held).word());
+    let program: Vec<String> = match held {
+        config::Held::Lines { fresh: new, resume, line, stop } => {
+            holder.arg("--line").arg(line);
+            if let Some(stop) = stop {
+                holder.arg("--stop").arg(stop);
+            }
+            let mut fill = |a: &String| {
+                given_id |= a.contains("{id}");
+                airband_core::template::filled(a, &[("cwd", &kept.cwd), ("id", &kept.id)])
+            };
+            let argv = launcher.command(kept.model.as_deref(), kept.effort.as_deref(), &mut fill);
+            let session: Vec<String> = if fresh { new } else { resume }.iter().map(&mut fill).collect();
+            argv.into_iter().chain(session).collect()
+        }
+        config::Held::Acp { program, mode } => {
+            if let Some(mode) = mode {
+                holder.arg("--mode").arg(mode);
+            }
+            // set by its holder from what the agent itself lists, or it does not start
+            if let Some(m) = &kept.model {
+                holder.arg("--model").arg(m);
+            }
+            if let Some(e) = &kept.effort {
+                holder.arg("--effort").arg(e);
+            }
+            if !fresh {
+                // carried on by what the agent's own tool calls its session, or not at all
+                holder.arg("--session").arg(kept.session.as_ref().ok_or("the tower does not know what its session was called")?);
+            }
+            program.clone()
+        }
+    };
+    holder.arg("--");
+    for a in &program {
+        holder.arg(a);
+    }
+    // AIRBAND_INTERNAL must not leak in: the agent has to report to the tower. AIRBAND_HELD tells its adapter
+    // that this tower holds it, so it says so when it reports in.
+    holder.unset = vec![crate::vars::INTERNAL.into(), crate::vars::HELD_ID.into()];
+    holder.set.push((crate::vars::HELD.into(), "1".into()));
+    // a program that does not know the id reports under whatever its tool calls the session: its adapter is
+    // told the id to report under
+    if !given_id && matches!(held, config::Held::Lines { .. }) {
+        holder.set.push((crate::vars::HELD_ID.into(), kept.id.clone()));
+    }
+    Ok((holder, program))
+}
+
+pub(super) async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, kept: &Kept, fresh: bool) -> Result<Started, NotStarted> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let sock = socket(&kept.id);
+    let (holder, program) = holder_run(&app.cfg(), me, &sock, kept, fresh)?;
+    #[cfg(unix)]
+    {
+        if let Some(dir) = sock.parent() {
+            airband_io::files::private_folder(dir).map_err(|e| format!("cannot make {} private: {e}", dir.display()))?;
+        }
+        airband_io::files::remove(&sock).ok();
+    }
+    procs.start_apart(holder).map_err(|e| format!("its holder did not start: {e}"))?;
+    let called = program.first().cloned().unwrap_or_default();
+    let until = Instant::now() + STARTS_WITHIN;
+    let mut listening = false;
+    while Instant::now() < until {
+        match status(&kept.id).await {
+            Ok(crate::hold::State::Ready { session, offers }) => return Ok(Started { session, offers }),
+            Ok(crate::hold::State::Failed { why }) => return Err(NotStarted::Failed(why)),
+            Ok(crate::hold::State::NoSuch(no)) => return Err(NotStarted::NoSuch(no)),
+            Ok(_) => listening = true,
+            // its holder has gone again without a word: the program could not be started at all
+            Err(_) if listening => return Err(format!("{called} did not start").into()),
+            Err(_) => {}
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    // not there in time: it is not left to turn up later as an agent nobody was told about
+    // a holder that turns up late and cannot be told to end is said: it may run on with nobody told of it
+    if let Err(e) = say(&kept.id, format!("{}\n", crate::hold::Tell::End.line()).as_bytes()).await {
+        log(format!("{called} was late and could not be told to end ({e}); it may still start"));
+    }
+    Err(format!("{called} had not started after {} seconds", STARTS_WITHIN.as_secs()).into())
+}
+
+/// Carry on a held agent whose holder has gone, and remember what its session is called now.
+pub(super) async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
+    let started = spawn(app, kept, false).await.map_err(|e| e.to_string())?;
+    let mut inner = app.change();
+    if let Some(k) = inner.held.iter_mut().find(|k| k.id == kept.id) {
+        k.session = started.session.or(k.session.take());
+    }
+    learn(app, &mut inner, &kept.launcher, started.offers);
+    Ok(())
+}
+
+/// Start a new held agent in `cwd` and give it its task. It returns once the agent is there, and not before:
+/// one that could not be started is an error that says why, and nothing is left on the radio. With no task it
+/// is left waiting for his first word, on the radio at once so he can see it and speak to it.
+/// `model` and `effort` are what he asked for it to be set to, as its tool takes them.
+/// `line` is the chat line the task is written as, so the agent taking it in marks that line seen.
+/// Why it did not start is [`NotStarted`]: what he is told, and what only the log is.
+pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, model: Option<String>, effort: Option<String>, task: &str, line: &str) -> Result<String, NotStarted> {
+    let harness = app.cfg().launchers.get(launcher).map(|l| l.harness.clone()).ok_or_else(|| format!("no launcher called {launcher} is configured"))?;
+    // nothing is started that no team could hold: it would run with nobody able to speak to it
+    if !a_team_can_hold(&app.read(), cwd) {
+        return Err(NotStarted::Told("That folder has no name a team could have.".into()));
+    }
+    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None };
+    let started = spawn(app, &kept, true).await?;
+    kept.session = started.session;
+    let taken = {
+        let mut inner = app.change();
+        learn(app, &mut inner, launcher, started.offers);
+        inner.held.push(kept.clone());
+        let taken = task.is_empty().then(|| inner.check_in(&Agent { id: kept.id.clone(), harness, cwd: Some(cwd.to_string()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() }));
+        if let Some(s) = inner.session(&kept.id) {
+            s.waiting = true;
+        }
+        taken
+    };
+    if taken == Some(None) {
+        end(app, &kept.id).await;
+        return Err(NotStarted::Told(Say::NoTeam(Unteamed::NotStarted).said()));
+    }
+    if task.is_empty() {
+        app.kick.notify_one();
+    } else if let Err(why) = tell(app, &kept.id, task, &[line.to_string()]).await {
+        // started for this task and it could not be given: it is not left running without it
+        end(app, &kept.id).await;
+        return Err(NotStarted::Failed(why));
+    }
+    Ok(kept.id)
+}

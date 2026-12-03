@@ -7,18 +7,7 @@ use axum::Router;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 use tokio::runtime::Handle;
-
-pub(crate) fn start(app: Arc<App>, router: Router, handle: Handle) {
-    std::thread::spawn(move || {
-        let mut links = Links::default();
-        loop {
-            links.watch(&app, &router, &handle);
-            std::thread::sleep(Duration::from_secs(10));
-        }
-    });
-}
 
 /// A link: its relay and its pairing.
 pub(super) type Link = (Option<String>, PairedRadio);
@@ -26,14 +15,14 @@ pub(super) type Link = (Option<String>, PairedRadio);
 /// The links the watcher keeps: each that is up, with the way to stop it, and those that ended for good, never
 /// opened again while that pairing stands.
 #[derive(Default)]
-pub(super) struct Links {
+pub(in crate::tower) struct Links {
     pub(super) running: HashMap<Link, (Arc<AtomicBool>, std::thread::JoinHandle<Ended>)>,
     finished: HashSet<Link>,
 }
 
 impl Links {
     /// One look at the settings: start what is wanted, stop what is not.
-    pub(super) fn watch(&mut self, app: &Arc<App>, router: &Router, handle: &Handle) {
+    pub(in crate::tower) fn watch(&mut self, app: &Arc<App>, router: &Router, handle: &Handle) {
         // the settings now, with their keys: ones read without them never take the place of these
         let cfg = app.cfg();
         // every pairing is served straight, at the tower's own addresses; through the relay too when there is one

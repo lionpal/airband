@@ -9,7 +9,7 @@ use airband_core::radio::{Accounts, UseAccount};
 const GOOD_FOR: Duration = Duration::from_secs(300);
 const FRESH_AFTER: Duration = Duration::from_secs(20);
 /// Saved logins are looked at this often even when nobody asks, so one left unused for weeks never lapses.
-const LOOK_EVERY: Duration = Duration::from_secs(3 * 3600);
+pub(super) const LOOK_EVERY: Duration = Duration::from_secs(3 * 3600);
 
 #[derive(Default)]
 pub(super) struct Kept(tokio::sync::Mutex<Option<(Instant, Accounts)>>);
@@ -58,9 +58,3 @@ pub(super) async fn switch(app: &Arc<App>, to: UseAccount) -> Result<Accounts, S
     })
 }
 
-pub(super) async fn keep_alive(app: Arc<App>) {
-    loop {
-        tokio::time::sleep(LOOK_EVERY).await;
-        list(&app, true).await;
-    }
-}

@@ -187,6 +187,46 @@ fn figure(number: &str) -> Option<u32> {
     WORDS.iter().position(|w| *w == number).map(|n| n as u32).or_else(|| number.parse().ok())
 }
 
+/// What a name he typed finds among the agents on the radio: the one it names, nobody, or several that answer to
+/// it alike, which are never told apart by which comes first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found<T> {
+    One(T),
+    Nobody,
+    Several,
+}
+
+/// An agent on the radio, as a name finds it: its id, its team's id, its callsign as shown, and its callsign.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    pub id: String,
+    pub team: String,
+    pub shown: String,
+    pub callsign: Callsign,
+}
+
+/// The id of the one team whose agents are called by exactly `named`. Two teams whose agents' callsigns begin
+/// with the same word (folders that end alike) are several.
+pub fn team_called(agents: &[Listed], named: &str) -> Found<String> {
+    let mut teams: Vec<&str> = agents.iter().filter(|a| a.callsign.project == named).map(|a| a.team.as_str()).collect();
+    teams.sort_unstable();
+    teams.dedup();
+    match teams.as_slice() {
+        [] => Found::Nobody,
+        [one] => Found::One((*one).to_string()),
+        _ => Found::Several,
+    }
+}
+
+/// The id of the one agent called exactly `named`, as shown or as its callsign reads.
+pub fn agent_called(agents: &[Listed], named: &str) -> Found<String> {
+    match agents.iter().filter(|a| a.shown == named || a.callsign.text() == named).collect::<Vec<_>>().as_slice() {
+        [] => Found::Nobody,
+        [one] => Found::One(one.id.clone()),
+        _ => Found::Several,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -332,5 +372,21 @@ mod tests {
         assert_eq!(c("orders", "", false).badge(), "O");
         // a name he gave that reads like a number is still a name
         assert_eq!((c("shop", "one", true).shown(), c("shop", "one", true).badge()), ("shop one".to_string(), "SO".to_string()));
+    }
+
+    #[test]
+    fn a_name_finds_one_team_or_agent_by_its_id_and_never_picks_between_two_called_alike() {
+        let listed = |id: &str, team: &str, project: &str, number: &str| {
+            let callsign = Callsign { project: project.into(), number: number.into(), named: false };
+            Listed { id: id.into(), team: team.into(), shown: callsign.shown(), callsign }
+        };
+        let agents = [listed("a", "/w/shop", "shop", "one"), listed("b", "/w/garden", "garden", "one"), listed("c", "/w/garden", "garden", "two")];
+        assert_eq!(team_called(&agents, "garden"), Found::One("/w/garden".into()));
+        assert_eq!(team_called(&agents, "orchard"), Found::Nobody);
+        assert_eq!(agent_called(&agents, "garden two"), Found::One("c".into()));
+        assert_eq!(agent_called(&agents, "garden three"), Found::Nobody);
+        let twins = [listed("a", "/w/shop", "shop", "one"), listed("b", "/v/shop", "shop", "one")];
+        assert_eq!(agent_called(&twins, "shop one"), Found::Several);
+        assert_eq!(team_called(&twins, "shop"), Found::Several);
     }
 }

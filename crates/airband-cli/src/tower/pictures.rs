@@ -140,7 +140,11 @@ pub(super) fn for_message(seen: Vec<Seen>, named: Vec<Picture>) -> Vec<Picture> 
 /// is there and cannot be read is trouble on this computer, said as such: the phone may ask again.
 pub(super) fn part(id: &str, from: usize) -> Result<PicturePart, Refusal> {
     let path = file(id).ok_or(Refusal::Gone)?;
-    let trouble = |e: std::io::Error| Refusal::NotNow { reason: Say::PictureUnread(&e.to_string()).said() };
+    // what the system said is for this computer's log; he is told the picture could not be read
+    let trouble = |e: std::io::Error| {
+        log(format!("a kept picture could not be read ({:?})", e.kind()));
+        Refusal::NotNow { reason: Say::PictureUnread.said() }
+    };
     let gone_or = |e: std::io::Error| if e.kind() == std::io::ErrorKind::NotFound { Refusal::Gone } else { trouble(e) };
     let len = airband_io::files::metadata(&path).map_err(gone_or)?.len() as usize;
     if from > len {
@@ -159,6 +163,17 @@ pub(super) fn prune() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_that_cannot_be_read_is_said_without_the_systems_words() {
+        let home = std::env::temp_dir().join(format!("airband-picture-unread-{}", crate::config::random_hex(4)));
+        crate::config::tests_home::set(home.clone());
+        let id = "ab".repeat(12);
+        // something is there under its name, and it cannot be read as a file
+        std::fs::create_dir_all(file(&id).unwrap()).unwrap();
+        assert_eq!(part(&id, 0).unwrap_err(), Refusal::NotNow { reason: "airband could not read that picture.".into() });
+        let _ = std::fs::remove_dir_all(home);
+    }
 
     #[test]
     fn a_copy_that_is_not_there_is_gone_and_an_id_not_ours_names_no_file() {

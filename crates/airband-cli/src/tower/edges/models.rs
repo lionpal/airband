@@ -35,7 +35,7 @@ impl FakeModel {
 impl Model for FakeModel {
     fn ask<'a>(&'a self, prompt: String, _shape: Option<Value>) -> Boxed<'a, Result<String, String>> {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.heard.lock().unwrap().push(prompt);
+        crate::lock::held(&self.heard).push(prompt);
         let (answer, takes) = (self.answer.clone(), self.takes);
         Box::pin(async move {
             if !takes.is_zero() {

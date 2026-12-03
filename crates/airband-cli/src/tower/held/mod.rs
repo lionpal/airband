@@ -1,0 +1,361 @@
+//! Agents the tower runs itself. An agent he starts in a terminal belongs to that terminal: the tower can only
+//! leave it a message from outside, which the agent treats as such. One started here is a process whose input
+//! the tower holds, so what he says is written there as his own turn, with nothing around it, and waits its
+//! turn in the agent's own queue.
+//!
+//! Nothing here knows which agent tool it is. The launcher (a tool's row, or one of his own in the settings)
+//! says what program to run and which of the two kinds of driver its holder uses (`held.by`): a program that
+//! reads a message a line and reports by itself, or one that speaks the Agent Client Protocol. The tower says
+//! the same few things to either holder (`hold::Tell`).
+//!
+//! Each runs in a holder of its own (`airband hold`), a process apart from the tower that keeps the program
+//! and its input open and listens on a socket. The tower writes there. So an agent goes on working while the
+//! tower is restarted or updated; the tower that starts finds the socket again. Every one is also remembered,
+//! so one whose holder has gone (the computer was restarted) is carried on from where its session was.
+use super::*;
+use edges::holder::{say, socket, status};
+
+mod carry;
+mod starting;
+#[cfg(test)]
+use carry::*;
+use starting::*;
+pub(super) use carry::{can_take_over, carried_on, carry_on, take_over};
+pub(super) use starting::start;
+pub(super) use crate::hold::NotStarted;
+
+/// One held agent, as remembered across restarts.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Kept {
+    /// Its session's id, which is also its agent id.
+    pub(super) id: String,
+    pub(super) cwd: String,
+    /// The launcher that started it, by name.
+    pub(super) launcher: String,
+    /// The model and effort he asked for when he started it, if he did: what it is set to again each time
+    /// it is carried on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) effort: Option<String>,
+    /// What the agent's own tool calls its session, when that is not `id`: what carries it on, and how the
+    /// tower knows a session it sees elsewhere (a tool's own server) is this agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) session: Option<String>,
+}
+
+/// Is this session, as its own tool calls it, an agent the tower holds? Asked by a watcher that sees every
+/// session of its tool, so that one the tower runs is reported by its driver and by nothing else.
+pub(super) fn holds(inner: &Inner, session: &str) -> bool {
+    inner.held.iter().any(|k| k.session.as_deref() == Some(session))
+}
+
+/// What a new agent of this launcher can be started on. A program started with arguments takes what its row
+/// lists. One that speaks the Agent Client Protocol says for itself each time a session of its opens, and what
+/// it last said is what is offered; until the first of its agents has said, nothing is (what he names goes to
+/// the agent as he said it, and one it does not have is refused when it starts).
+pub(super) fn offers(inner: &Inner, name: &str, launcher: &config::Launcher) -> airband_core::tools::Offers {
+    if launcher.says_its_settings() { inner.menus.get(name).cloned().unwrap_or_default() } else { launcher.offers() }
+}
+
+/// Tell a held agent's holder something.
+async fn tell_holder(kept: &Kept, tell: crate::hold::Tell) -> Result<(), String> {
+    edges::holder::tell(&kept.id, tell).await
+}
+
+/// A session id of the usual shape, made here so the agent is known by it before it has said a word.
+pub(super) fn new_id() -> String {
+    airband_core::encode::uuid_v4()
+}
+
+/// Give a held agent one message of his as its next turn. One whose process has gone (the computer restarted,
+/// or it crashed) is carried on first.
+pub(super) async fn tell(app: &Arc<App>, id: &str, text: &str, lines: &[String]) -> Result<(), String> {
+    let receipt = deliver::receipt();
+    told_under(app, id, text, &receipt).await?;
+    app.change().receipts.insert(receipt, lines.to_vec());
+    Ok(())
+}
+async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Result<(), String> {
+    let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
+    let words = || crate::hold::Tell::Say(text.to_string(), receipt.to_string());
+    if tell_holder(&kept, words()).await.is_ok() {
+        return Ok(());
+    }
+    // its holder has gone: carry the session on, then say it. One at a time: another delivery may have
+    // started it again while this one waited, and then it is only told
+    let reviving = app.reviving.one_at_a_time(id);
+    let _one = reviving.lock().await;
+    if tell_holder(&kept, words()).await.is_ok() {
+        return Ok(());
+    }
+    revive(app, &kept).await?;
+    tell_holder(&kept, words()).await
+}
+
+/// How many of what waits go to the agent as its next turn: a command alone, or the words before the next one.
+fn next_turn(queue: &[(String, String)]) -> usize {
+    let command = |(_, text): &(String, String)| text.starts_with('/');
+    match queue.first() {
+        Some(first) if command(first) => 1,
+        _ => queue.iter().position(command).unwrap_or(queue.len()),
+    }
+}
+
+/// A held agent has stopped (it finished its turn, or he stopped it): everything he said to it meanwhile, and
+/// did not take back, goes to it now as one turn, in the order he said it. One of its tool's commands (a turn
+/// that starts with "/", as the tool reads it) goes as a turn of its own: joined to other words it would be read
+/// as words. What comes after it waits for the stop after that turn.
+pub(super) async fn flush(app: &Arc<App>, id: &str) {
+    let waiting: Vec<(String, String)> = {
+        let mut inner = app.change();
+        let Some(s) = inner.session(id).filter(|s| s.waiting && !s.queue.is_empty()) else { return };
+        s.waiting = false;
+        let take = next_turn(&s.queue);
+        let waiting: Vec<(String, String)> = s.queue.drain(..take).collect();
+        inner.no_longer_waiting(id);
+        waiting
+    };
+    let words = waiting.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n\n");
+    let told = tell(app, id, &words, &waiting.iter().map(|(line, _)| line.clone()).collect::<Vec<_>>()).await;
+    let mut inner = app.change();
+    match told {
+        Ok(()) => {
+            for (line, _) in &waiting {
+                // a line said to several waits until the last of them has it
+                if inner.sessions.iter().any(|s| s.queue.iter().any(|(l, _)| l == line)) {
+                    continue;
+                }
+                if let Some(e) = inner.log.iter_mut().find(|e| e.id == *line && e.held == Some(Held::Queued)) {
+                    e.held = None;
+                }
+                inner.touch(line);
+            }
+        }
+        Err(e) => {
+            // not lost: they wait for its next stop
+            log(format!("could not pass on what was waiting for a held agent: {e}"));
+            if let Some(s) = inner.session(id) {
+                s.waiting = true;
+                s.queue.splice(0..0, waiting);
+            }
+        }
+    }
+    inner.tell();
+}
+
+/// Stop what a held agent is doing, now. What he said to it meanwhile is then read together as its next turn.
+pub(super) async fn stop(app: &Arc<App>, id: &str) -> Result<(), String> {
+    let (session, kept) = {
+        let inner = app.read();
+        let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
+        if s.agent.deliver != Some(Deliver::Held) {
+            return Err("Only an agent airband runs can be stopped from here. Take it over first.".into());
+        }
+        let kept = inner.kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
+        // a program that reads lines can be stopped only if its launcher says what line stops it
+        if matches!(app.cfg().launchers.get(&kept.launcher).and_then(|l| l.held.as_ref()), None | Some(config::Held::Lines { stop: None, .. })) {
+            return Err("Its launcher has no way to stop it.".into());
+        }
+        (s, kept)
+    };
+    if session.waiting {
+        return Err("It is not doing anything.".into());
+    }
+    tell_holder(&kept, crate::hold::Tell::Stop).await.map_err(|_| "Its process has gone.".to_string())?;
+    log(format!("stopped {}", short_id(&session.agent.id)));
+    // a harness may or may not report a stopped turn as finished: either way it is waiting from now
+    {
+        let mut inner = app.change();
+        if let Some(s) = inner.session(id) {
+            s.waiting = true;
+            s.doing = None;
+            s.subagents = 0;
+        }
+    }
+    app.kick.notify_one();
+    // its holder has written the stop to it (it said `taken`), and writes what comes next behind it: the program
+    // reads the stop first, so what he said meanwhile can go at once
+    flush(app, id).await;
+    Ok(())
+}
+
+/// He took back something he said that had not been delivered yet.
+pub(super) fn unsend(app: &App, line: &str) -> Result<(), String> {
+    let mut inner = app.change();
+    let mut held_by: Vec<String> = Vec::new();
+    for s in inner.sessions.iter_mut() {
+        let before = s.queue.len();
+        s.queue.retain(|(id, _)| id != line);
+        if s.queue.len() != before {
+            held_by.push(s.agent.id.clone());
+        }
+    }
+    if held_by.is_empty() {
+        return Err("It has already been delivered.".into());
+    }
+    // taken back from the ones still waiting for it; one said to others too stands as said to them
+    if let Some(e) = inner.log.iter_mut().find(|e| e.id == line) {
+        let reached_others = e.to_agents.iter().any(|a| !held_by.contains(a));
+        e.held = if reached_others { None } else { Some(Held::Cancelled) };
+    }
+    inner.touch(line);
+    inner.tell();
+    Ok(())
+}
+
+impl Inner {
+    /// What is kept about an agent the tower runs, by its id.
+    pub(super) fn kept_held(&self, id: &str) -> Option<Kept> {
+        self.held.iter().find(|k| k.id == id).cloned()
+    }
+}
+
+impl Inner {
+    /// Let go of what is kept of held agents that are no longer on the radio.
+    pub(super) fn drop_held_off_the_radio(&mut self) {
+        let on: HashSet<String> = self.sessions.iter().map(|s| s.agent.id.clone()).collect();
+        self.held.retain(|k| on.contains(&k.id));
+    }
+}
+
+/// Whether a team could hold an agent working in this folder: the one there, or one the folder could name.
+pub(super) fn a_team_can_hold(inner: &Inner, cwd: &str) -> bool {
+    inner.team_at(cwd).is_some() || inner.name_for_folder(cwd).is_some()
+}
+
+/// Let a held agent go: its input is closed, and it ends by itself and signs off.
+pub(super) async fn end(app: &Arc<App>, id: &str) -> bool {
+    let kept = app.read().kept_held(id);
+    let was = match &kept {
+        Some(kept) => tell_holder(kept, crate::hold::Tell::End).await.is_ok(),
+        None => false,
+    };
+    let mut inner = app.change();
+    let before = inner.held.len();
+    inner.held.retain(|k| k.id != id);
+    was || inner.held.len() != before
+}
+
+/// He ended an agent: one the tower runs is ended by its holder; a session of a tool's own is put away by that
+/// tool, and the tower then sees it is no longer open. Err is what he is told.
+pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
+    let reached = app.read().find(id).map(|s| s.agent.deliver.clone());
+    match reached {
+        None => Err(Say::NotRunning.said()),
+        Some(Some(Deliver::Held)) if end(app, id).await => Ok(()),
+        Some(Some(Deliver::Held)) => Err("It had already ended.".into()),
+        Some(Some(Deliver::Harness { name, session })) => match tokio::task::spawn_blocking(move || crate::adapters::put_away(&name, &session)).await {
+            Ok(result) => result,
+            Err(_) => Err("That could not be done.".into()),
+        },
+        Some(_) => Err("Only an agent airband runs can be ended from here.".into()),
+    }
+}
+
+/// An agent has signed off: if the tower held it, it holds it no more.
+pub(super) fn forget(inner: &mut Inner, id: &str) {
+    inner.held.retain(|k| k.id != id);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn what_is_kept_of_a_held_agent_off_the_radio_is_let_go() {
+        let mut inner = Inner::default();
+        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None };
+        inner.held = vec![kept("on"), kept("off")];
+        let on = airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("on", "test") };
+        inner.check_in(&on).expect("taken in");
+        inner.drop_held_off_the_radio();
+        assert_eq!(inner.held.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["on"]);
+    }
+    use super::*;
+
+    #[test]
+    fn a_command_that_waited_goes_as_a_turn_of_its_own() {
+        let q = |texts: &[&str]| texts.iter().enumerate().map(|(i, t)| (format!("l{i}"), t.to_string())).collect::<Vec<_>>();
+        assert_eq!(next_turn(&q(&["words", "more"])), 2, "words go together");
+        assert_eq!(next_turn(&q(&["words", "/review main", "more"])), 1, "the words before the command");
+        assert_eq!(next_turn(&q(&["/review main", "more"])), 1, "the command alone");
+        assert_eq!(next_turn(&q(&["/compact", "/review"])), 1);
+    }
+
+    #[test]
+    fn a_take_over_is_carried_on_by_a_launcher_that_holds_its_agents_though_the_usual_one_does_not() {
+        let held = serde_json::json!({ "by": "lines", "fresh": [], "resume": [], "line": "{text}", "stop": "{id}" });
+        let cfg = |usual: &str, launchers: serde_json::Value| crate::tower::http::tests::app_with("holder", serde_json::json!({ "launcher": usual, "launchers": launchers })).cfg();
+        // his usual hands its agents off: the one that holds them carries it on
+        let one = cfg("mine", serde_json::json!({ "mine": { "harness": "tool-one", "argv": ["true"] }, "held-one": { "harness": "tool-one", "argv": ["true"], "held": held } }));
+        assert_eq!(holder_for(&one, "tool-one"), launch::Starts::This(LauncherId::new("held-one")));
+        // his usual holds them: that one, whichever others do
+        let usual = cfg("b", serde_json::json!({ "a": { "harness": "tool-one", "argv": ["true"], "held": held }, "b": { "harness": "tool-one", "argv": ["true"], "held": held } }));
+        assert_eq!(holder_for(&usual, "tool-one"), launch::Starts::This(LauncherId::new("b")));
+        // several hold them and none is usual: he is asked
+        let several = cfg("other", serde_json::json!({ "other": { "harness": "tool-two", "argv": ["true"] }, "a": { "harness": "tool-one", "argv": ["true"], "held": held }, "b": { "harness": "tool-one", "argv": ["true"], "held": held } }));
+        assert_eq!(holder_for(&several, "tool-one"), launch::Starts::Which(vec![LauncherId::new("a"), LauncherId::new("b")]));
+        // none of another tool's launchers, however they are held
+        assert_eq!(holder_for(&several, "tool-three"), launch::Starts::Nobody);
+    }
+
+    #[test]
+    fn a_line_taken_back_from_one_agent_still_stands_for_another_it_reached() {
+        let app = crate::tower::http::tests::app("unsend-some");
+        {
+            let mut inner = app.change();
+            for id in ["a", "b"] {
+                inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with(id, "test") }).unwrap();
+            }
+            inner.session("a").unwrap().queue = vec![("l1".into(), "words".into()), ("l2".into(), "more".into())];
+            inner.log.push(Entry { id: "l1".into(), his: true, to_agents: vec!["a".into(), "b".into()], held: Some(Held::Queued), ..Entry::default() });
+            inner.log.push(Entry { id: "l2".into(), his: true, to_agents: vec!["a".into()], held: Some(Held::Queued), ..Entry::default() });
+        }
+        unsend(&app, "l1").unwrap();
+        unsend(&app, "l2").unwrap();
+        let inner = app.read();
+        let held = |id: &str| inner.log.iter().find(|e| e.id == id).unwrap().held;
+        assert_eq!(held("l1"), None, "b has it: it stands as said to b");
+        assert_eq!(held("l2"), Some(Held::Cancelled));
+        assert!(inner.find("a").unwrap().queue.is_empty());
+    }
+
+    use edges::folders::FakeFolders;
+
+    fn kept(id: &str, cwd: &str) -> Kept {
+        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None }
+    }
+
+    #[test]
+    fn only_held_agents_whose_folder_is_still_there_are_carried_on() {
+        let disk = FakeFolders(vec!["/work/shop".into()]);
+        let carried = to_carry_on(vec![kept("a", "/work/shop"), kept("b", "/work/gone")], &disk);
+        assert_eq!(carried.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[test]
+    fn a_holder_is_told_its_socket_folder_and_program_and_the_agent_its_id_when_the_program_does_not_know_it() {
+        let held = airband_core::tools::Held::Lines { fresh: vec!["--new".into()], resume: vec!["--again".into()], line: "{text}".into(), stop: None };
+        let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), argv: vec!["tool".into(), "--in".into(), "{cwd}".into()], held: Some(held), ..Default::default() };
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        cfg.launchers = [("l".to_string(), launcher)].into();
+        let (run, program) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept("a", "/work/shop"), true).unwrap();
+        assert_eq!(program, ["tool", "--in", "/work/shop", "--new"]);
+        let words = run.words();
+        assert_eq!(&words[..9], ["hold", "--sock", "/s/a.sock", "--cwd", "/work/shop", "--id", "a", "--harness", "tool"]);
+        assert_eq!(words[words.len() - 5..], ["--", "tool", "--in", "/work/shop", "--new"]);
+        assert!(run.set.contains(&("AIRBAND_HELD_ID".into(), "a".into())), "the program was not given the id");
+        assert!(run.unset.contains(&INTERNAL_ENV.into()));
+        let procs = edges::procs::FakeProcs::ending_after(None);
+        edges::procs::Procs::start_apart(&procs, run.clone()).unwrap();
+        assert_eq!(crate::lock::held(&procs.started).as_slice(), [run]);
+        // carried on, a program with no launcher of that name is never started
+        let unknown = Kept { launcher: "gone".into(), ..kept("b", "/work/shop") };
+        assert!(holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/b.sock"), &unknown, false).is_err());
+    }
+
+    #[test]
+    fn a_folder_no_team_could_hold_is_never_one_an_agent_is_started_or_taken_over_in() {
+        let inner = Inner::default();
+        assert!(!a_team_can_hold(&inner, "/"));
+    }
+}

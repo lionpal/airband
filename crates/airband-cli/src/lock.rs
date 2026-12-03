@@ -3,7 +3,7 @@
 //! done without it.
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// What a mutex holds, held. The one policy for every mutex of this program's: a thread that panicked while it
 /// held one has left what it holds as it was at that moment, every change to it made whole or not begun (each
@@ -11,6 +11,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 /// panic is never passed on to every thread that comes after it.
 pub(crate) fn held<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a read-write lock holds, held to look at, by the same policy as [`held`].
+pub(crate) fn read<T: ?Sized>(m: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    m.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a read-write lock holds, held to change, by the same policy as [`held`].
+pub(crate) fn write<T: ?Sized>(m: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    m.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Held while the work runs; let go when dropped.

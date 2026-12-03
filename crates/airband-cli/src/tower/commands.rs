@@ -6,9 +6,10 @@
 use super::*;
 use airband_core::commands::{Command, Commands, Listed};
 
-/// What was last found for each agent, by its id.
+/// What was last found for each agent, by its id: each agent's held on its own while it is asked, so one tool
+/// slow to list its commands never holds up another's.
 #[derive(Default)]
-pub(super) struct Kept(tokio::sync::Mutex<HashMap<String, Found>>);
+pub(super) struct Kept(super::tasks::PerAgent<Option<Found>>);
 
 /// What one answer was read from: the agent as it was, what its tool had listed, and every file and folder read,
 /// each with its time on the disk then.
@@ -35,8 +36,9 @@ fn stamped(files: impl IntoIterator<Item = std::path::PathBuf>) -> Vec<(std::pat
 /// What this agent's tool takes now. Held while it is asked, so two asks at once start the tool once.
 pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<Commands, String> {
     let (me, listed) = app.read().find(agent).map(|s| (s.agent.clone(), s.tool_commands.clone())).ok_or_else(|| Say::NotRunning.said())?;
-    let mut kept = app.commands.0.lock().await;
-    if let Some(found) = kept.get(agent) {
+    let lock = app.commands.0.of(agent);
+    let mut kept = lock.lock().await;
+    if let Some(found) = kept.as_ref() {
         let now = Read { cwd: me.cwd.clone(), deliver: me.deliver.clone(), listed: listed.clone(), files: stamped(found.from.files.iter().map(|(f, _)| f.clone())) };
         if now == found.from {
             return Ok(Commands { items: found.items.clone() });
@@ -46,12 +48,12 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<Commands, String> 
     let told = listed.clone();
     let found = tokio::task::spawn_blocking(move || crate::adapters::commands(&asked, told.as_deref())).await.map_err(|_| "Its list could not be read just now.".to_string())?;
     let Some(found) = found else {
-        kept.remove(agent);
+        *kept = None;
         return Ok(Commands::default());
     };
     // the times are taken after the reading: a file changed while it was read is read again next time
     let from = Read { cwd: me.cwd, deliver: me.deliver, listed, files: stamped(found.watch) };
     log(format!("{}: {} commands and skills listed", short_id(agent), found.items.len()));
-    kept.insert(agent.to_string(), Found { from, items: found.items.clone() });
+    *kept = Some(Found { from, items: found.items.clone() });
     Ok(Commands { items: found.items })
 }

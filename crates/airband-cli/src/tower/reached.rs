@@ -4,23 +4,23 @@ use super::*;
 use std::collections::BTreeSet;
 
 pub(crate) struct Reached {
-    store: Arc<Store>,
+    keeper: super::saver::Keeper,
     /// The radios, by their channel ([`push::channel_of`]).
     radios: Mutex<BTreeSet<String>>,
 }
 
 impl Reached {
-    pub(super) fn load(store: &Arc<Store>) -> Result<Reached, String> {
-        Ok(Reached { store: store.clone(), radios: Mutex::new(store.reached()?) })
+    pub(super) fn load(store: &Store, keeper: super::saver::Keeper) -> Result<Reached, String> {
+        Ok(Reached { keeper, radios: Mutex::new(store.reached()?) })
     }
     /// A request of this radio's was let in.
     pub(super) fn by(&self, radio: &str) {
-        let mut radios = self.radios.lock().unwrap();
+        let mut radios = crate::lock::held(&self.radios);
         if radios.insert(radio.to_string()) {
-            self.store.save_reached(&radios);
+            self.keeper.keep("reached", &*radios);
         }
     }
     pub(super) fn has(&self, pairing: &config::PairedRadio) -> bool {
-        push::channel_of(pairing).is_some_and(|c| self.radios.lock().unwrap().contains(&c))
+        push::channel_of(pairing).is_some_and(|c| crate::lock::held(&self.radios).contains(&c))
     }
 }

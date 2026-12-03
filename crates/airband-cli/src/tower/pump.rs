@@ -68,7 +68,7 @@ fn transmit(app: &Arc<App>, inner: &mut Inner, radio: &str, t: Transmission) {
     call.ready = false;
     call.epoch += 1;
     let (epoch, app, radio) = (call.epoch, app.clone(), radio.to_string());
-    tokio::spawn(async move {
+    app.clone().tasks.now("a call not answered in time", async move {
         tokio::time::sleep(READY_TIMEOUT).await;
         let mut inner = app.change();
         // a radio whose call has been let go meanwhile is not called back: what it had goes back in the queue

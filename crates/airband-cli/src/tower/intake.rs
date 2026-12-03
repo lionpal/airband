@@ -5,9 +5,9 @@ use airband_core::radio::Note;
 
 /// Take in one event of an agent's, and set going what follows from it. The one way in, for an event that
 /// came over HTTP and for one a watcher inside the tower saw. Call it where a runtime can be reached.
-pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), String> {
+pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     // a report its reporter sent again (it did not hear the tower take it in time) is the same report
-    if !app.change().events_taken.first_time(&ev.id) {
+    if !crate::lock::held(&app.events_taken).first_time(&ev.id) {
         return Ok(());
     }
     // what a turn said is taken once, whichever of its tool's ways of saying it came first
@@ -27,7 +27,7 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), String> {
     let id = ev.id.clone();
     if let Err(why) = on_event(app, ev) {
         // refused, so not taken: the same report sent again is tried again, not passed over as done
-        app.change().events_taken.forget(&id);
+        crate::lock::held(&app.events_taken).forget(&id);
         return Err(why);
     }
     // With a phone that can be woken and nobody reading the chat, what it said is read now: whether it
@@ -37,7 +37,7 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), String> {
         let unread: Vec<Entry> = {
             let inner = app.read();
             // the last thing this agent said, which is what was just recorded, if nobody has read it yet
-            inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).filter(|e| inner.readers == 0 && e.short.is_none()).cloned().into_iter().collect()
+            inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).filter(|e| app.readers.load(std::sync::atomic::Ordering::SeqCst) == 0 && e.short.is_none()).cloned().into_iter().collect()
         };
         judge_later(app, unread);
     }
@@ -45,11 +45,11 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), String> {
         // one the tower runs has stopped: what he said to it meanwhile goes to it now
         if app.read().find(id).is_some_and(|s| !s.queue.is_empty()) {
             let (app, id) = (app.clone(), id.clone());
-            tokio::spawn(async move { held::flush(&app, &id).await });
+            app.clone().tasks.now("words kept for a held agent", async move { held::flush(&app, &id).await });
         }
     }
     if let Some(id) = reported.filter(|id| app.read().find(id).is_some_and(|s| place::due(s.reports))) {
-        tokio::spawn(place::look(app.clone(), id));
+        app.tasks.now("where an agent works", place::look(app.clone(), id));
     }
     Ok(())
 }
@@ -88,21 +88,79 @@ impl Taken {
     }
 }
 
+/// Why an event a tool sent was not taken.
+#[derive(Debug)]
+pub(super) enum Unrecorded {
+    /// It could not be written down, so it is not acted on: its tool keeps it and sends it again.
+    NotWritten,
+    /// It is written down, and it is not an `airband.agent/1` event this build can read: why, as the reader
+    /// said.
+    NotAnEvent(String),
+    /// It is written down and read, and could not be taken.
+    Refused(Refused),
+}
+
+/// An agent's event, as its tool sent it. It is written down exactly as it arrived before anything is made of
+/// it, so an event this build cannot read is still on record for one that can; then it is read and taken. An
+/// event its tool's own hook reported says this session's hooks report.
+pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded> {
+    let written = {
+        let raw = raw.clone();
+        app.db(move |store| store.event(&raw)).await
+    };
+    written.map_err(|_| Unrecorded::NotWritten)?;
+    let ev: AgentEvent = serde_json::from_value(raw).map_err(|e| Unrecorded::NotAnEvent(e.to_string()))?;
+    let from = ev.agent.id.clone();
+    let by_hook = ev.via == Some(airband_core::agent::Via::Hook);
+    // an event with a picture is slow to take in (the picture is shrunk); the other requests must not wait behind it
+    tokio::task::block_in_place(|| take(app, ev)).map_err(Unrecorded::Refused)?;
+    if by_hook
+        && app.read().find(&from).is_some_and(|s| !s.hooked)
+        && let Some(s) = app.change().session(&from)
+    {
+        s.hooked = true;
+    }
+    Ok(())
+}
+
 /// The same for an event a watcher inside the tower saw: written down first, as one that came over HTTP is, and
 /// not acted on when it cannot be.
 pub(super) fn record_and_take(app: &Arc<App>, ev: AgentEvent) -> Result<(), crate::adapters::Untaken> {
     use crate::adapters::Untaken;
     app.store.event(&serde_json::to_value(&ev).unwrap_or_default()).map_err(|_| Untaken::NotNow)?;
-    take(app, ev).map_err(Untaken::Refused)
+    take(app, ev).map_err(|why| Untaken::Refused(why.to_string()))
 }
 
-pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), String> {
-    if ev.schema != agent::SCHEMA {
-        return Err(format!("this version of airband takes {}, not \"{}\"", agent::SCHEMA, ev.schema));
+/// Why an agent's event is not taken in: said back to the tool that sent it, which keeps it no longer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Refused {
+    /// It is in another version of the agent protocol than this tower takes: the one it says it is in.
+    OtherSchema(String),
+    /// No team can be found or made for its agent: it has no name it can give a team and no folder with one.
+    Unplaced,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::OtherSchema(theirs) => write!(f, "this version of airband takes {}, not \"{theirs}\"", agent::SCHEMA),
+            Refused::Unplaced => f.write_str("airband cannot place an agent that has no name it can give a team and no folder with a name. Start it in a project\u{2019}s folder, or report it with --name."),
+        }
     }
-    // copies of pictures are made, and what he typed at its keyboard is read, before anything is locked
+}
+
+pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), Refused> {
+    if ev.schema != agent::SCHEMA {
+        return Err(Refused::OtherSchema(ev.schema));
+    }
+    // copies of pictures are made, what he typed at its keyboard is read, and its folder is made real on the
+    // disk, before anything is locked
     let kept = pictures_of(&ev);
     let typed = typed_at_keyboard(app, &ev);
+    if let Some(cwd) = &ev.agent.cwd {
+        let disk = app.read().disk.clone();
+        disk.real(cwd);
+    }
     let mut inner = app.change();
     let id = ev.agent.id.clone();
     if let Some((told, with, upto)) = typed {
@@ -117,20 +175,20 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), String> {
         return Ok(());
     }
     if inner.check_in(&ev.agent).is_none() {
-        return Err("airband cannot place an agent that has no name it can give a team and no folder with a name. Start it in a project\u{2019}s folder, or report it with --name.".into());
+        return Err(Refused::Unplaced);
     }
     // the log names an agent by its id, never by its callsign, which carries its team's name
     let logged = short_id(&id).to_string();
     match ev.event {
         Event::Working => {
-            let s = inner.session(&id).unwrap();
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.waiting = false;
             s.doing = None;
             inner.no_longer_waiting(&id);
         }
         Event::Activity { text } => {
             let text: String = airband_core::prose::clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), 80);
-            let s = inner.session(&id).unwrap();
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             // it is doing something, so it is working, whatever it last said
             s.waiting = false;
             s.doing = (!text.is_empty()).then_some(text);
@@ -139,7 +197,7 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), String> {
         }
         Event::Commands { list } => {
             log(format!("{logged}: its tool lists {} commands and skills", list.len()));
-            let s = inner.session(&id).unwrap();
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.tool_commands = Some(list);
             s.tool_commands_rev += 1;
             // a radio holding its list sees the roster change and asks again
@@ -150,12 +208,12 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), String> {
         Event::Tasks { change } => change.apply(&mut inner.session(&id).unwrap().tasks),
         Event::Model { name, effort } => {
             let short = |t: String| -> Option<String> { Some(airband_core::prose::clip(&t.split_whitespace().collect::<Vec<_>>().join(" "), 32)).filter(|t| !t.is_empty()) };
-            let s = inner.session(&id).unwrap();
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             (s.model, s.effort) = (short(name), effort.and_then(short));
             return Ok(());
         }
         Event::Said { text, kind, turn } => {
-            let s = inner.session(&id).unwrap();
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             if turn.is_some() {
                 s.turn = turn;
             }
@@ -171,7 +229,7 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), String> {
             enqueue(&mut inner, &id, false, text, kind, with, None);
         }
         Event::Picture { shown, .. } => {
-            let s = inner.session(&id).unwrap();
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             for picture in kept {
                 s.pictures.retain(|p| p.picture.id != picture.id);
                 s.pictures.push(pictures::Seen { picture, shown });
@@ -185,7 +243,7 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), String> {
             inner.links.made(&id, &address, title, kind);
         }
         Event::Subagent { done, .. } => {
-            let s = inner.session(&id).unwrap();
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.subagents = if done { s.subagents.saturating_sub(1) } else { s.subagents + 1 };
         }
         // the tool asks leave at its keyboard for what is on his phone already: he is not told twice. An agent
@@ -200,7 +258,7 @@ pub(super) fn on_event(app: &App, ev: AgentEvent) -> Result<(), String> {
         // its turn is over with nothing said: it is waiting, like after anything it says. A turn that failed
         // is something he must know, in the tool's own words.
         Event::Stopped { why } => {
-            let s = inner.session(&id).unwrap();
+            let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.waiting = true;
             s.doing = None;
             s.subagents = 0;

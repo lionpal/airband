@@ -31,8 +31,28 @@ impl Inner {
         }
         names.clone()
     }
-    pub(in crate::tower) fn reap(&mut self) -> bool {
-        let dead: Vec<String> = self.sessions.iter().filter(|s| s.agent.deliver != Some(Deliver::Held) && s.agent.pid.is_some_and(|p| !alive(p))).map(|s| s.agent.id.clone()).collect();
+    /// What reaping asks of the computer, to be asked with the state let go: the processes of the agents it does
+    /// not run itself, and the folders of his teams.
+    pub(in crate::tower) fn to_look_at(&self) -> (Vec<u32>, Vec<String>) {
+        let pids = self.sessions.iter().filter(|s| s.agent.deliver != Some(Deliver::Held)).filter_map(|s| s.agent.pid).collect();
+        let folders = self.teams.values().filter_map(|t| t.folder.clone()).collect();
+        (pids, folders)
+    }
+    /// Is there anything to let go, by what was `looked` at: asked first, so a look that finds nothing changes
+    /// nothing.
+    pub(in crate::tower) fn anything_to_reap(&self, looked: &super::Looked) -> bool {
+        self.sessions.iter().any(|s| s.agent.deliver != Some(Deliver::Held) && s.agent.pid.is_some_and(|p| looked.ended.contains(&p)))
+            || self.permits.values().any(|p| !p.live())
+            || self.calls.values().any(|c| !c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(86_400)))
+            || self.missing != looked.missing
+            || self.unused_teams(&looked.missing).next().is_some()
+    }
+    /// Let go of what has gone, by what was `looked` at with the state let go: agents whose process ended, the
+    /// requests for leave nobody waits on, radios not heard from in a day, and teams nothing uses. Whether any
+    /// was let go.
+    pub(in crate::tower) fn reap(&mut self, looked: &super::Looked) -> bool {
+        self.missing = looked.missing.clone();
+        let dead: Vec<String> = self.sessions.iter().filter(|s| s.agent.deliver != Some(Deliver::Held) && s.agent.pid.is_some_and(|p| looked.ended.contains(&p))).map(|s| s.agent.id.clone()).collect();
         for id in &dead {
             // by its id: its callsign carries its team's name
             log(format!("agent {} is gone", super::super::short_id(id)));
@@ -46,7 +66,7 @@ impl Inner {
         }
         // a radio not heard from in a day has nothing worth keeping
         self.calls.retain(|_, c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(86_400)));
-        let teams = self.drop_unused_teams();
+        let teams = self.drop_unused_teams(&looked.missing);
         !dead.is_empty() || closed || teams
     }
     /// What an agent is doing.

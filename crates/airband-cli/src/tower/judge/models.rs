@@ -38,7 +38,7 @@ pub(in crate::tower) async fn ask_model(settings: &Settings, prompt: String) -> 
 /// answer always parses; the others are asked in words, as before.
 pub(super) async fn ask_shaped(settings: &Settings, prompt: String, shape: Option<Value>) -> Result<String, String> {
     let model = settings.reader();
-    let asked = ask(&model, prompt, shape).await;
+    let asked = ask(settings, &model, prompt, shape).await;
     // with nothing chosen there is nothing that failed
     if !model.is_none() {
         settings.asked(asked.as_ref().err().map(|failed| failed.0));
@@ -64,7 +64,7 @@ pub(crate) struct Reader {
     /// It starts a program on this computer. Such an offer is honoured only as it is compiled in
     /// (`airband_core::catalog::BUILT_IN_ONLY`).
     pub(crate) runs: bool,
-    ask: for<'a> fn(&'a Summarizer, &'a By, String, Option<Value>) -> Asked<'a>,
+    ask: for<'a> fn(&'a Settings, &'a Summarizer, &'a By, String, Option<Value>) -> Asked<'a>,
     /// The program it starts by name, found on the PATH, for this setting; nothing for one that starts none so.
     program: fn(&Summarizer, &By) -> Option<String>,
 }
@@ -74,15 +74,15 @@ pub(crate) const READERS: &[Reader] = &[
     // The common chat-completions interface, which nearly every model service and every local model server accepts.
     // `cold` sends `temperature: 0`, which most services take and some refuse. `shaped`: the service can be
     // held to a JSON schema, so what comes back always parses.
-    Reader { is: Interface { name: "chat", can: &[], told: &[] }, runs: false, ask: |m, by, prompt, shape| Box::pin(chat(m, by, prompt, shape)), program: |_, _| None },
+    Reader { is: Interface { name: "chat", can: &[], told: &[] }, runs: false, ask: |_, m, by, prompt, shape| Box::pin(chat(m, by, prompt, shape)), program: |_, _| None },
     // A model the tower fetches and runs itself on this computer (`local.rs`), spoken to by the same chat
     // interface held to shape. `model` is named as the server takes it; `server` is the program that runs it.
-    Reader { is: Interface { name: ON_THIS_COMPUTER, can: &[], told: &["model", "server"] }, runs: true, ask: |m, by, prompt, shape| Box::pin(on_this_computer(m, by, prompt, shape)), program: |_, _| None },
+    Reader { is: Interface { name: ON_THIS_COMPUTER, can: &[], told: &["model", "server"] }, runs: true, ask: |s, _, by, prompt, shape| Box::pin(on_this_computer(s.local.clone(), by, prompt, shape)), program: |_, _| None },
     // A program on this computer: the prompt on standard input, the answer on standard output. `argv` is the
     // usual command; `argv` in his settings replaces it. It can hand the program a brief (`{brief}`, and a
     // folder to run in that holds one), the shape of the answer as a file (`{shape}`), and his settings
     // (`{model}` and the like).
-    Reader { is: Interface { name: "command", can: &["brief", "shape", "settings"], told: &["argv"] }, runs: true, ask: |m, by, prompt, shape| Box::pin(command(m, by, prompt, shape)), program: |m, by| command_argv(m, by).into_iter().next() },
+    Reader { is: Interface { name: "command", can: &["brief", "shape", "settings"], told: &["argv"] }, runs: true, ask: |s, m, by, prompt, shape| Box::pin(command(&*s.procs, m, by, prompt, shape)), program: |m, by| command_argv(m, by).into_iter().next() },
 ];
 
 pub(super) const ON_THIS_COMPUTER: &str = "on-this-computer";
@@ -99,8 +99,8 @@ pub(crate) fn local_model(model: &Summarizer) -> Option<(String, String)> {
     READERS.iter().find(|r| r.is.name == ON_THIS_COMPUTER && r.is.fits(&offer)).map(|_| (offer.by.text("model").to_string(), offer.by.text("server").to_string()))
 }
 
-/// Ask one model, through whichever interface its row names.
-pub(super) async fn ask(model: &Summarizer, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
+/// Ask one model, through whichever interface its row names, with what `settings` runs it with.
+pub(super) async fn ask(settings: &Settings, model: &Summarizer, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
     if model.is_none() {
         return Err(Trouble::NotSet.into());
     }
@@ -112,7 +112,7 @@ pub(super) async fn ask(model: &Summarizer, prompt: String, shape: Option<Value>
     if reader.runs && !airband_core::catalog::built().providers.iter().any(|p| p.id == model.kind && p.offers.iter().any(|o| o.id == offer.id && o.job == Job::Summary && o.by == offer.by)) {
         return Err(Failed(Trouble::NotSet, format!("\"{}\" would run a program this version of airband does not come with", model.kind)));
     }
-    (reader.ask)(model, &offer.by, prompt, shape).await
+    (reader.ask)(settings, model, &offer.by, prompt, shape).await
 }
 
 pub(super) async fn chat(model: &Summarizer, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
@@ -131,11 +131,11 @@ pub(super) async fn chat(model: &Summarizer, by: &By, prompt: String, shape: Opt
     Ok(ask_api(url, auth, body, check).await?)
 }
 
-pub(super) async fn on_this_computer(_model: &Summarizer, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
+pub(super) async fn on_this_computer(local: Arc<super::local::Local>, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
     let (name, server) = (by.text("model").to_string(), by.text("server").to_string());
     let url = {
         let name = name.clone();
-        tokio::task::spawn_blocking(move || super::local::ensure(&name, &server, super::local::Patience::Moment)).await.map_err(|e| Failed(Trouble::Program, e.to_string()))?.map_err(|e| Failed(Trouble::Program, e))?
+        tokio::task::spawn_blocking(move || local.ensure(&name, &server, super::local::Patience::Moment)).await.map_err(|e| Failed(Trouble::Program, e.to_string()))?.map_err(|e| Failed(Trouble::Program, e))?
     };
     let mut body = json!({ "model": name, "messages": [{ "role": "user", "content": prompt }], "temperature": 0, "max_tokens": 400 });
     if let Some(shape) = shape {
@@ -168,7 +168,7 @@ pub(crate) fn summary_program(model: &Summarizer) -> Option<String> {
     (reader.program)(model, &offer.by)
 }
 
-pub(super) async fn command(model: &Summarizer, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
+pub(super) async fn command(procs: &dyn crate::tower::edges::procs::Procs, model: &Summarizer, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
     let program_failed = |more: String| Failed(Trouble::Program, more);
     let argv = command_argv(model, by);
     let mut shape_file: Option<std::path::PathBuf> = None;
@@ -201,35 +201,16 @@ pub(super) async fn command(model: &Summarizer, by: &By, prompt: String, shape: 
     let argv: Vec<String> = argv.iter().map(|a| airband_core::template::filled(a, &values)).collect();
     let (program, args) = argv.split_first().ok_or_else(|| Failed(Trouble::NotSet, "the command that reads is empty".into()))?;
     // on Windows a coding tool's command is often a .cmd shim, which only the shell can start
-    let mut cmd = if cfg!(windows) {
-        let mut c = tokio::process::Command::from(airband_io::child::command("cmd"));
-        c.arg("/C").arg(program);
-        c
-    } else {
-        tokio::process::Command::from(airband_io::child::command(program))
-    };
-    let mut child = cmd
-        .args(args)
-        // run in the brief's folder: a tool that looks for an agent of its own to be finds the brief there
-        .current_dir(&folder)
-        // some tools take the folder they are in from this, not from where they were started
-        .env("PWD", &folder)
-        .env(INTERNAL_ENV, "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| program_failed(format!("cannot start {program}: {e}")))?;
-    let mut stdin = child.stdin.take().unwrap();
-    tokio::spawn(async move {
-        stdin.write_all(prompt.as_bytes()).await.ok();
-    });
-    let out = tokio::time::timeout(Duration::from_secs(90), child.wait_with_output()).await;
+    let mut run = if cfg!(windows) { crate::tower::edges::procs::Run::of("cmd", [String::from("/C"), program.clone()].iter().chain(args)) } else { crate::tower::edges::procs::Run::of(program, args) };
+    // run in the brief's folder: a tool that looks for an agent of its own to be finds the brief there; some
+    // tools take the folder they are in from PWD, not from where they were started
+    run.set = vec![("PWD".into(), folder.display().to_string()), (INTERNAL_ENV.into(), "1".into())];
+    (run.folder, run.input, run.reads_out, run.ends_with_job) = (Some(folder.clone()), Some(prompt), true, true);
+    let out = tokio::time::timeout(Duration::from_secs(90), procs.run(run)).await;
     if let Some(file) = shape_file {
         airband_io::files::remove(&file).ok();
     }
-    let out = out.map_err(|_| Failed(Trouble::TooSlow, format!("{program} took over 90 seconds")))?.map_err(|e| program_failed(e.to_string()))?;
+    let out = out.map_err(|_| Failed(Trouble::TooSlow, format!("{program} took over 90 seconds")))?.map_err(|e| program_failed(format!("cannot start {program}: {e}")))?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || text.is_empty() {
         return Err(program_failed(format!("{program} stopped with {}", out.status)));

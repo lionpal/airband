@@ -225,10 +225,10 @@ pub(super) mod tests {
         let _ = std::fs::remove_file(&path);
         let store = Arc::new(Store::open(&path).unwrap());
         let cfg: Config = serde_json::from_value(settings).unwrap();
-        let push = push::Wake::load(&store).unwrap();
-        let reached = reached::Reached::load(&store).unwrap();
         let saver = saver::Saver::start(store.clone());
-        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), procs, deliverer, listening: Default::default(), replies: Default::default() })
+        let push = push::Wake::load(&store, saver.keeper()).unwrap();
+        let reached = reached::Reached::load(&store, saver.keeper()).unwrap();
+        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default() })
     }
 
     fn presence(radio: Option<RadioId>, header: Option<&str>) -> Request {
@@ -256,6 +256,65 @@ pub(super) mod tests {
         // with the wrong token the tower does not take it, and nothing is read
         let wrong: Config = serde_json::from_value(serde_json::json!({ "token": "not-it", "radio_token": "radio", "port": port })).unwrap();
         assert!(tokio::task::spawn_blocking(move || crate::adapters::TowerHere::here(&wrong, Duration::from_secs(5)).status()).await.unwrap().is_none());
+    }
+
+    /// The database held up (a slow disk, or the writer in the middle of a write) holds up only what needs its
+    /// answer: an agent's event and something he said wait for it, off the threads that answer, and meanwhile the
+    /// feed and the status page answer. One thread answers here, so anything that waited for the database on it
+    /// would hold up everything after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_database_held_up_holds_up_only_what_needs_its_answer() {
+        let app = app("held-database");
+        drop(app.change());
+        app.flush();
+        let (holding, holds) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        // let go however the test ends, so one that fails ends too
+        struct LetGo(std::sync::mpsc::Sender<()>);
+        impl Drop for LetGo {
+            fn drop(&mut self) {
+                self.0.send(()).ok();
+            }
+        }
+        let release = LetGo(release);
+        let holder = {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let _db = app.store.hold();
+                holding.send(()).unwrap();
+                released.recv().ok();
+            })
+        };
+        holds.recv().unwrap();
+        let ask = |req: Request| {
+            let (app, (done, answer)) = (app.clone(), std::sync::mpsc::channel());
+            tokio::spawn(async move {
+                let res = router(app).oneshot(req).await.unwrap();
+                let status = res.status();
+                let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                done.send((status, body)).ok();
+            });
+            answer
+        };
+        let event = AgentEvent::new(airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") }, Event::Checkin);
+        let event = Request::builder().method("POST").uri(<at::Events as Endpoint>::PATH).header("authorization", "Bearer own").header("content-type", "application/json").body(axum::body::Body::from(serde_json::to_string(&event).unwrap())).unwrap();
+        let said = Request::builder().method("POST").uri(<at::Utterance as Endpoint>::PATH).header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).header("content-type", "application/json").extension(RadioId("kitchen".into())).body(axum::body::Body::from(r#"{"text":"","id":"u1"}"#)).unwrap();
+        let feed = Request::builder().method("GET").uri(format!("{}?since=0&wait=0", <at::Feed as Endpoint>::PATH)).header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).extension(RadioId("kitchen".into())).body(axum::body::Body::empty()).unwrap();
+        let status = Request::builder().method("GET").uri(super::super::STATUS_PATH).header("authorization", "Bearer own").body(axum::body::Body::empty()).unwrap();
+        // the two that need the database go first, so on one thread they would be in front of the rest
+        let (event, said) = (ask(event), ask(said));
+        let (feed, status) = (ask(feed), ask(status));
+        let within = Duration::from_secs(10);
+        assert_eq!(feed.recv_timeout(within).expect("the feed answered while the database was held").0, StatusCode::OK);
+        let (code, page) = status.recv_timeout(within).expect("the status page answered while the database was held");
+        assert_eq!(code, StatusCode::OK);
+        assert!(serde_json::from_slice::<Status>(&page).unwrap().kept.is_none(), "what the database holds is not given while it cannot say");
+        assert!(event.try_recv().is_err() && said.try_recv().is_err(), "what needs the database waits for it");
+        drop(release);
+        holder.join().unwrap();
+        assert_eq!(event.recv_timeout(within).expect("the event was taken once the database was free").0, StatusCode::OK);
+        assert_eq!(said.recv_timeout(within).expect("what he said was taken once the database was free").0, StatusCode::OK);
+        assert!(app.read().find("a").is_some());
     }
 
     #[tokio::test]
@@ -464,7 +523,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_radio_is_told_only_the_addresses_the_tower_is_listening_on() {
         let app = app("feed-direct");
-        app.listening.lock().unwrap().push(std::net::Ipv4Addr::new(10, 0, 0, 5));
+        crate::lock::held(&app.listening).push(std::net::Ipv4Addr::new(10, 0, 0, 5));
         let req = Request::builder().method("GET").uri("/v1/radio/feed?after=0&wait=0").header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).extension(RadioId("phone".into())).body(axum::body::Body::empty()).unwrap();
         let res = router(app.clone()).oneshot(req).await.unwrap();
         let feed: Feed = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();

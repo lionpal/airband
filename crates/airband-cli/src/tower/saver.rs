@@ -20,6 +20,27 @@ pub(crate) struct Saver {
     written: Arc<Mutex<Vec<String>>>,
 }
 
+/// A way to hand the writer a value kept apart from the state's tables (where phones are woken, which
+/// notifications are on a phone, which radios have reached it): written on the writer's thread, never under a
+/// lock or on a thread that answers phones and agents, in the order it was handed over.
+#[derive(Clone)]
+pub(crate) struct Keeper {
+    jobs: mpsc::Sender<Job>,
+}
+impl Keeper {
+    /// Keep `value` under `key`, in place of what was there.
+    pub(super) fn keep<T: Serialize>(&self, key: &'static str, value: &T) {
+        match serde_json::to_string(value) {
+            Ok(text) => {
+                if self.jobs.send(Job::Write(Batch { tables: vec![(key, text)], ..Batch::default() })).is_err() {
+                    log(format!("database: the writer has stopped; '{key}' was not written"));
+                }
+            }
+            Err(e) => log(format!("database: '{key}' could not be put in writing ({e}); what was kept before stays")),
+        }
+    }
+}
+
 /// Asks the writer to finish, and waits at most so long: the writer may be what failed.
 pub(crate) struct Flusher {
     jobs: Mutex<mpsc::Sender<Job>>,
@@ -50,7 +71,7 @@ impl Saver {
                 let mut attempt = |batch: Batch, unwritten: &mut Option<Batch>| match store.write(&batch) {
                     Ok(()) => {
                         if !batch.receipts.is_empty() {
-                            answered.lock().unwrap_or_else(|e| e.into_inner()).extend(batch.receipts.iter().map(|(id, _)| id.clone()));
+                            crate::lock::held(&answered).extend(batch.receipts.iter().map(|(id, _)| id.clone()));
                         }
                         if told {
                             log("database: what could not be written before is written now");
@@ -108,7 +129,7 @@ impl Saver {
     /// writer could not write at first, and wrote later, is let go then, so the same words sent again are given
     /// that answer, never told for good that they are still being answered.
     pub(super) fn written(&self) -> Vec<String> {
-        std::mem::take(&mut *self.written.lock().unwrap_or_else(|e| e.into_inner()))
+        std::mem::take(&mut *crate::lock::held(&self.written))
     }
 
     /// Hand over what is to be written. Called while the state is held, so batches are written in the order
@@ -120,6 +141,11 @@ impl Saver {
         if self.jobs.send(Job::Write(batch)).is_err() {
             log("database: the writer has stopped; a change to the state was not written");
         }
+    }
+
+    /// A way to hand over values kept apart from the state's tables.
+    pub(super) fn keeper(&self) -> Keeper {
+        Keeper { jobs: self.jobs.clone() }
     }
 
     /// A way to ask for what is handed over to be written, for the tower's failure hook.

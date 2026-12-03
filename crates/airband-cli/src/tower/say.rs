@@ -33,7 +33,7 @@ pub(super) enum Say<'a> {
     /// A folder he picked cannot be opened.
     FolderUnopened,
     /// A picture could not be read, and why.
-    PictureUnread(&'a str),
+    PictureUnread,
     /// Who his words reached, and who they did not, by name.
     SentTo { sent: &'a [String], failed: &'a [String] },
     /// What to say to start an agent with work to do: in this project, or with none named.
@@ -95,7 +95,7 @@ impl Say<'_> {
                 Unteamed::Stopped => "It has no team airband can put it in, so it was stopped.".into(),
             },
             Say::FolderUnopened => "That folder cannot be opened from here.".into(),
-            Say::PictureUnread(why) => format!("airband could not read that picture ({why})."),
+            Say::PictureUnread => "airband could not read that picture.".into(),
             Say::SentTo { sent, failed } => match (sent.len(), failed.len()) {
                 (0, _) => format!("Could not reach {}.", list(failed)),
                 (n, 0) if n > 3 => format!("Sent to all {n}."),

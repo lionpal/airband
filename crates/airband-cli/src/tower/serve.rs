@@ -14,35 +14,27 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
     crate::adapters::socket::clear_old_vouches();
     settle_keys();
     stop_whole_on_failure();
-    keep_catalogue_fresh();
-    start_local_model(&cfg);
     // a program it is set up to run that it cannot find fails each time it is needed: said once now, and in
     // `airband status` for as long as it lasts
     for p in crate::programs::unfound(&cfg, &crate::programs::own_path()) {
         log(format!("cannot find {} on this PATH; run `airband install` again once it is installed", p.words()));
     }
+    let port = cfg.port;
+    let local_model = judge::local_model(&cfg.summarizer);
+    // the database is read before anything is served, and on no thread that serves
+    let app = open(cfg)?;
+    app.settings.local.listen_after(port);
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     rt.block_on(async move {
-        let port = cfg.port;
-        let app = open(cfg)?;
         let router = http::router(app.clone());
-        tokio::spawn(pump_loop(app.clone()));
-        tokio::spawn(accounts::keep_alive(app.clone()));
-        tokio::spawn(progress_loop(app.clone()));
-        tokio::spawn(activity_loop(app.clone()));
-        held::carry_on(&app).await;
-        watch_tools(&app);
-        read_worked_folders(&app);
-        drain_spool(&app);
-        relay_link::start(app.clone(), router.clone(), tokio::runtime::Handle::current());
-        tokio::spawn(tidy(app.clone()));
-        tokio::spawn(push::withdraw_ended(app.clone()));
+        jobs(&app, &router, local_model).await;
         let writer = app.clone();
         tokio::select! {
             served = serve(app, router, port) => served,
             _ = told_to_stop() => {
                 // what changed in the last moment is written before the tower goes
                 writer.flush();
+                writer.tasks.stop();
                 writer.replies.close().await;
                 log("stopping");
                 // as the signal would have: nothing else waits to be finished
@@ -92,7 +84,9 @@ fn stop_whole_on_failure() {
     std::panic::set_hook(Box::new(move |info| {
         // where, never what: a panic's message can hold anything it was formatting, his words among them
         let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_else(|| "an unknown place".into());
-        log(format!("the tower stopped itself after an internal failure at {at}"));
+        // and the job it happened in, by name, when it was one of the tower's
+        let job = tasks::current().map(|job| format!(" in '{job}'")).unwrap_or_default();
+        log(format!("the tower stopped itself after an internal failure{job} at {at}"));
         if let Some(saver) = SAVER.get() {
             saver.flush_within(Duration::from_secs(3));
         }
@@ -102,30 +96,77 @@ fn stop_whole_on_failure() {
 /// The tower's writer, for the failure hook to finish with.
 static SAVER: std::sync::OnceLock<saver::Flusher> = std::sync::OnceLock::new();
 
-/// A newer catalogue, now and twice a day: what a phone is offered for this computer comes from it.
-fn keep_catalogue_fresh() {
-    std::thread::spawn(|| loop {
+/// Everything the tower keeps doing while it runs, started in one place: each job by its name, with how often it
+/// runs ([`tasks::every`]). `local_model`: the model on this computer that reads, started now so it is ready when
+/// the first message comes (until it is, a message is given as written).
+async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, String)>) {
+    use tasks::every;
+    let tasks = &app.tasks;
+    let on = |app: &Arc<App>| app.clone();
+    {
+        let app = on(app);
+        tasks.thread("settings", every::SETTINGS, move || app.settings.look());
+    }
+    tasks.thread("catalogue", every::CATALOGUE, || {
         let (changed, lines) = crate::catalog::refresh();
         lines.into_iter().for_each(log);
         if changed {
             log(format!("catalog: now rev {}", airband_core::catalog::current().rev));
         }
-        std::thread::sleep(Duration::from_secs(12 * 3600));
     });
-}
-
-/// A model on this computer is started now, so it is ready when the first message comes; until it is, a message
-/// is given as written.
-fn start_local_model(cfg: &Config) {
-    local::listen_after(cfg.port);
-    if let Some((model, server)) = judge::local_model(&cfg.summarizer) {
-        std::thread::spawn(move || {
-            match local::ensure(&model, &server, local::Patience::Long) {
-                Ok(_) => log("local model: ready"),
-                Err(why) => log(format!("local model: {why}")),
+    if let Some((model, server)) = local_model {
+        let here = app.settings.local.clone();
+        tasks.once("local model", move || match here.ensure(&model, &server, local::Patience::Long) {
+            Ok(_) => log("local model: ready"),
+            Err(why) => log(format!("local model: {why}")),
+        });
+    }
+    tasks.run("call queue", pump_loop(on(app)));
+    {
+        let app = on(app);
+        tasks.every("accounts", accounts::LOOK_EVERY, move || {
+            let app = app.clone();
+            async move { drop(accounts::list(&app, true).await) }
+        });
+    }
+    tasks.run("notes on the way", progress_loop(on(app)));
+    tasks.run("what agents are doing", activity_loop(on(app)));
+    held::carry_on(app).await;
+    watch_tools(app);
+    {
+        let app = on(app);
+        tasks.thread("worked folders", every::WORKED, move || read_worked_folders(&app));
+    }
+    {
+        let (app, runtime) = (on(app), tokio::runtime::Handle::current());
+        tasks.thread("spool", every::SPOOL, move || drain_spool(&app, &runtime));
+    }
+    {
+        let (app, router, runtime) = (on(app), router.clone(), tokio::runtime::Handle::current());
+        let mut links = relay_link::Links::default();
+        tasks.thread("relay links", every::RELAY_LINKS, move || links.watch(&app, &router, &runtime));
+    }
+    {
+        let app = on(app);
+        tasks.thread("permission records", every::PERMISSION_RECORDS, move || permit::look_at_records(&app));
+    }
+    {
+        let app = on(app);
+        // it asks the system after processes and folders: on a thread of its own
+        tasks.thread("tidy", every::TIDY, move || app.reap());
+    }
+    {
+        let app = on(app);
+        tasks.every("prune", every::PRUNE, move || {
+            let app = app.clone();
+            async move {
+                tokio::task::spawn_blocking(pictures::prune).await.ok();
+                app.db(|store| store.prune()).await;
             }
         });
     }
+    tasks.run("notifications taken down", push::withdraw_ended(on(app)));
+    log(format!("running: {}", tasks.names().join(", ")));
 }
 
 /// The tower's state as it was kept, settled for this run, and written again if settling changed it.
@@ -136,7 +177,8 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let mut inner = Inner { sessions: saved.sessions, teams: saved.teams, here: config::station(&cfg), held: saved.held, menus: saved.menus, tools: saved.tools, placed: saved.placed, seq, rev, log: entries, ..Inner::default() };
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
-    inner.reap();
+    let looked = Looked::now(&inner);
+    inner.reap(&looked);
     inner.close_requests_from_before();
     // kept lines masked again by this build's rules: a credential one of them catches is masked now, and sent to
     // every radio again as it is
@@ -148,11 +190,12 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     pictures::prune();
     attachments::prune();
     inner.settle_reading();
-    let push = push::Wake::load(&store)?;
-    let reached = reached::Reached::load(&store)?;
     let saver = saver::Saver::start(store.clone());
+    let push = push::Wake::load(&store, saver.keeper())?;
+    let reached = reached::Reached::load(&store, saver.keeper())?;
     SAVER.set(saver.flusher()).ok();
-    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), procs: Arc::new(edges::procs::SystemProcs), deliverer: None, listening: Default::default(), replies: Default::default() });
+    let procs: Arc<dyn edges::procs::Procs + Send> = Arc::new(edges::procs::SystemProcs);
+    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer: None, listening: Default::default(), replies: Default::default() });
     // what was changed while starting (a credential masked in a kept message) is written now, not at the next
     // thing an agent says
     drop(app.change());
@@ -163,7 +206,8 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
 /// and tells the tower what it sees the same way an event over HTTP is taken. Which of each tool's sessions are
 /// open now is found by one look for all of them.
 fn watch_tools(app: &Arc<App>) {
-    let (app, runtime) = (app.clone(), tokio::runtime::Handle::current());
+    let (watched, runtime) = (app.clone(), tokio::runtime::Handle::current());
+    let app = watched.clone();
     let tower = move || {
         let (taking, runtime, holding, having) = (app.clone(), runtime.clone(), app.clone(), app.clone());
         let (finding, entering, hooking) = (app.clone(), runtime.clone(), app.clone());
@@ -183,7 +227,8 @@ fn watch_tools(app: &Arc<App>) {
         }
     };
     crate::adapters::watch_all(&tower);
-    std::thread::spawn(move || crate::adapters::find_all(tower()));
+    let open_sessions = tower();
+    watched.tasks.once("open sessions", move || crate::adapters::find_all(open_sessions));
 }
 
 /// A session its tool lists as open: checked in as any agent is, and marked as listed (and, when it is new to the
@@ -209,43 +254,21 @@ fn found(app: &Arc<App>, agent: Agent, idle: bool) -> bool {
 
 /// The folders his coding tools have had sessions in, read now and every minute: a new agent can be started in any
 /// of them by name.
-fn read_worked_folders(app: &Arc<App>) {
-    let app = app.clone();
-    std::thread::spawn(move || loop {
-        // their records are read off the lock
-        let worked = crate::adapters::worked_all();
-        app.change().worked = worked;
-        std::thread::sleep(Duration::from_secs(60));
-    });
+fn read_worked_folders(app: &App) {
+    // their records are read, and each folder made real, with nothing held
+    let worked = crate::adapters::worked_all();
+    let disk = app.read().disk.clone();
+    worked.iter().for_each(|(folder, ..)| drop(disk.real(folder)));
+    *crate::lock::held(&app.worked) = worked;
 }
 
 /// What an agent's tool could not hand over while the tower was away is taken now, and whenever more is left: read
 /// from the folder and taken as any event is, with no request to itself.
-fn drain_spool(app: &Arc<App>) {
-    let (app, runtime) = (app.clone(), tokio::runtime::Handle::current());
-    std::thread::spawn(move || loop {
-        crate::adapters::drain_spool(|event| {
-            let _here = runtime.enter();
-            intake::record_and_take(&app, event)
-        });
-        std::thread::sleep(Duration::from_secs(5));
+fn drain_spool(app: &Arc<App>, runtime: &tokio::runtime::Handle) {
+    crate::adapters::drain_spool(|event| {
+        let _here = runtime.enter();
+        intake::record_and_take(app, event)
     });
-}
-
-/// Every half minute: agents that have gone are let go (written only when one has), and once an hour old copies of
-/// pictures and old records go, not only when the tower starts: it runs for weeks.
-async fn tidy(app: Arc<App>) {
-    let mut ticks = 0u32;
-    loop {
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        ticks += 1;
-        if ticks.is_multiple_of(120) {
-            tokio::task::spawn_blocking(pictures::prune);
-            let app = app.clone();
-            tokio::task::spawn_blocking(move || app.store.prune());
-        }
-        app.reap();
-    }
 }
 
 /// Serve this computer's own address, then every private-network address, and the local network's when that is
@@ -258,7 +281,7 @@ async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
     let router = router.merge(relay_link::sealed_router(app.clone()));
     {
         let router = router.clone();
-        tokio::spawn(async move { axum::serve(local, router).await });
+        app.tasks.run("listening on this computer", async move { drop(axum::serve(local, router).await) });
     }
     // read once: `airband lan` says a restart is needed, and the feed tells radios only what is bound here
     let lan = app.cfg().lan;
@@ -266,7 +289,7 @@ async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
     // this computer's that nothing answers at, first, as a phone away from his network is. Only a build with the
     // `stand-ins` feature reads it; the airband he installs never does.
     if let Some(addr) = crate::adapters::stand_in("AIRBAND_STAND_IN_UNREACHABLE").and_then(|a| a.parse().ok()) {
-        app.listening.lock().unwrap().push(addr);
+        crate::lock::held(&app.listening).push(addr);
     }
     let mut bound = HashSet::new();
     loop {
@@ -278,13 +301,13 @@ async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
                 Ok(l) => {
                     log(format!("listening on {addr}:{port}{}", if sealed_only { ", for a paired radio on this network" } else { "" }));
                     bound.insert(addr);
-                    app.listening.lock().unwrap().push(addr);
+                    crate::lock::held(&app.listening).push(addr);
                     let router = if sealed_only { relay_link::sealed_router(app.clone()) } else { router.clone() };
-                    tokio::spawn(async move { axum::serve(l, router).await });
+                    app.tasks.run("listening on an address", async move { drop(axum::serve(l, router).await) });
                 }
                 Err(e) => log(format!("cannot listen on {addr}:{port}: {e}")),
             }
         }
-        tokio::time::sleep(Duration::from_secs(60)).await;
+        tokio::time::sleep(tasks::every::ADDRESSES).await;
     }
 }

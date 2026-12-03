@@ -1,6 +1,8 @@
 //! Something he said, from a radio: an answer to a request for leave, a new agent, a control, or words for agents.
 //! Each step below either settles it and answers, or hands on to the next.
 use super::*;
+mod handing;
+use handing::{kept, send};
 
 /// What an agent is told when he sent it files and said nothing: the tower's note, not his words.
 const WORDLESS: &str = "(He sent this with no words.)";
@@ -47,12 +49,12 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     }
     // files that came with his words: where each is on this computer, for whoever the words go to, and the
     // pictures to show beside them in the chat
-    let (files, shown_files) = match attachments::describe(&said.attachments).await {
+    let (files, shown_files) = match app.attachments.describe(&said.attachments).await {
         Ok(described) => described,
         Err(why) => return Reply { undelivered: Some(Box::new(Undelivered::Files)), ..say(why) },
     };
     // starting a new agent comes next: it is addressed to the tower, not to anyone on the radio
-    let projects: Vec<Place> = app.read().launchable();
+    let projects: Vec<Place> = app.launchable();
     if let Some(reply) = new_agent(app, radio, text, said, &files, &projects).await {
         return reply;
     }
@@ -351,183 +353,6 @@ async fn controlled(app: &Arc<App>, radio: &str, control: Control, to: &Addresse
     }
 }
 
-/// His words to each agent they are for: as his own turn to one the tower runs or one reached through its own
-/// tool, and from outside with one line in front for the rest. What reached each, what did not, and which waited.
-async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Option<&str>, message_id: &str, uid: &str) -> Reached {
-    let files = &to.files;
-    let many = if to.targets.len() > 1 { format!(" Sent to {} agents.", to.targets.len()) } else { String::new() };
-    let rest = if wordless { WORDLESS } else { to.rest.as_str() };
-    let content = format!("From {name}, on his phone.{many}\n\n{rest}{files}", name = app.cfg().name);
-    let answering = answering(app, re);
-    let (mut sent, mut failed, mut queued, mut saying) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    // who they are for is written down before they are handed to any: a tower that stops part way can then say
-    // which of them they did not reach. When it cannot be written, they are handed to none.
-    let intended: Vec<(String, String)> = to.targets.iter().map(|t| (t.agent.id.clone(), t.callsign.text())).collect();
-    if app.store.intend(uid, &intended).is_err() {
-        return Reached { sent, failed: to.targets.iter().map(|t| (t.clone(), NotReachable::Failed)).collect(), queued, saying };
-    }
-    for t in &to.targets {
-        let about = answering(&t.agent.id);
-        let content = if about.is_empty() { content.clone() } else { content.replacen("\n\n", &format!("\n\n{about}"), 1) };
-        let ids = [message_id.to_string()];
-        let outcome = match &t.agent.deliver {
-            // One the tower runs itself gets his words as his own turn, with nothing in front. If it is in the
-            // middle of something they wait here, where he can still take them back, until it stops.
-            Some(Deliver::Held) => {
-                // a turn that starts with "/" is one of its tool's commands, as the tool reads it: nothing goes in
-                // front of it, or the tool would read it as words
-                let about = if rest.starts_with('/') { "" } else { about.as_str() };
-                let words = format!("{about}{rest}{files}");
-                let busy = {
-                    let mut inner = app.change();
-                    match inner.session(&t.agent.id).filter(|s| !s.waiting) {
-                        Some(s) => {
-                            s.queue.push((message_id.to_string(), words.clone()));
-                            true
-                        }
-                        None => false,
-                    }
-                };
-                if busy {
-                    queued.push(t.agent.id.clone());
-                    Ok(Took::Has)
-                } else {
-                    deliver(app, &Deliver::Held, &t.agent.id, &words, &ids).await.map_err(|e| (NotReachable::Failed, e))
-                }
-            }
-            // One reached through its own tool takes his words as a turn of his own too, and the tool keeps them
-            // in order itself while the agent is busy.
-            Some(how @ Deliver::Harness { .. }) => deliver(app, how, &t.agent.id, &format!("{about}{rest}{files}"), &ids).await.map_err(|e| (NotReachable::Failed, e)),
-            // Anything else gets them from outside, as a message: one line in front says who they are from.
-            Some(how) => deliver(app, how, &t.agent.id, &content, &ids).await.map_err(|e| (NotReachable::Failed, e)),
-            None => Err((NotReachable::NoWayIn, NO_WAY_IN.to_string())),
-        };
-        app.store.delivery(message_id, Some(uid), &t.agent.id, &t.callsign.text(), &outcome.clone().map(|_| ()).map_err(|(_, e)| e));
-        match outcome {
-            Ok(Took::Has) => sent.push(t.clone()),
-            Ok(Took::Saying(receipt)) => saying.push((t.clone(), receipt)),
-            Err((why, e)) => {
-                log(format!("could not reach agent {}: {e}", crate::tower::short_id(&t.agent.id)));
-                failed.push((t.clone(), why));
-            }
-        }
-    }
-    Reached { sent, failed, queued, saying }
-}
-
-/// What the log and the delivery record say of an agent with no way in.
-const NO_WAY_IN: &str = "it was started in a way that gives airband nowhere to send it messages";
-
-/// What came of sending his words: the agents they reached, those they did not with why, the ids of the
-/// ones that took them to wait until they stop (among `sent`), and the ones whose tool took them and has yet to
-/// say whether it lets them in, with the id each went under.
-struct Reached {
-    sent: Vec<Session>,
-    failed: Vec<(Session, NotReachable)>,
-    queued: Vec<String>,
-    saying: Vec<(Session, String)>,
-}
-
-/// An answer to a question the agent has since spoken past (or he has since said other things to it) would reach
-/// it with nothing to say what it answers: "Yes", to what? Then the question goes with it, for that agent only.
-/// When the question is the last thing between them, the answer needs no help.
-fn answering(app: &App, re: Option<&str>) -> impl Fn(&str) -> String {
-    let answers: Option<(String, String)> = re.and_then(|id| {
-        let inner = app.read();
-        let at = inner.log.iter().position(|e| e.id == id)?;
-        let asked = &inner.log[at];
-        let agent = asked.agent.clone()?;
-        let since = inner.log[at + 1..].iter().any(|e| e.worth_from(&agent) || e.to_agents.contains(&agent));
-        since.then(|| (agent, asked.line()))
-    });
-    move |agent: &str| answers.as_ref().filter(|(a, _)| a == agent).map(|(_, q)| format!("This answers what you asked earlier (as he was shown it): \"{q}\"\n\n")).unwrap_or_default()
-}
-
-/// What reached its agents is kept in the chat as his, they are no longer waiting on him, and he is told who it
-/// reached.
-#[expect(clippy::too_many_arguments, reason = "who it was for, what he said, and what came of sending it, kept together")]
-fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, Reached { mut sent, mut failed, queued, saying }: Reached, shown: Option<String>, shown_files: Vec<airband_core::radio::Picture>) -> Reply {
-    let mut inner = app.change();
-    // a tool that has already said what came of its message has settled it; the others are waited on, and his
-    // line shows as held while one holds it
-    let (mut pending, mut held_there) = (Vec::new(), false);
-    for (t, receipt) in saying {
-        match inner.stands(&receipt, said) {
-            handed::Stands::Has => sent.push(t),
-            handed::Stands::TurnedAway => failed.push((t, NotReachable::TurnedAway)),
-            handed::Stands::Pending { held } => {
-                held_there |= held;
-                pending.push(t.agent.id.clone());
-                sent.push(t);
-            }
-        }
-    }
-    let ended = inner.ended.len();
-    for t in &sent {
-        let id = t.agent.id.clone();
-        if let Some(s) = inner.session(&id) {
-            s.waiting = false;
-        }
-        inner.no_longer_waiting(&id);
-    }
-    // answered from this radio: what it answered is done with there
-    super::super::push::done_on(&mut inner, ended, radio);
-    if let [one] = sent.as_slice() {
-        inner.call(radio).focus = Some(one.agent.id.clone());
-    }
-    if !sent.is_empty() {
-        // a quick message shows as the button he tapped; the whole instruction is still what was sent and kept
-        // what he sees of his own message is his words, without the list of file paths that the agent got
-        let entry = Entry::his(message_id, &sent, to.rest.clone());
-        let held = if !queued.is_empty() { Some(Held::Queued) } else { held_there.then_some(Held::There) };
-        inner.record(Entry { short: shown.or(entry.short.clone()), pictures: shown_files, held, ..entry });
-    }
-    let sent_names: Vec<String> = sent.iter().map(|s| inner.called(s).said).collect();
-    let failed_names: Vec<String> = failed.iter().map(|(s, _)| inner.called(s).said).collect();
-    // what came of it, by ids: the one line that says whether it was delivered
-    log(match (sent.is_empty(), failed.is_empty()) {
-        (_, true) => format!("delivered to {}", ids_of(&sent)),
-        (true, false) => format!("not delivered: {}", missed_of(&failed)),
-        (false, false) => format!("delivered to {}; not delivered: {}", ids_of(&sent), missed_of(&failed)),
-    });
-    let reply = say(Say::SentTo { sent: &sent_names, failed: &failed_names }.said());
-    // the ones it did not reach, each with why: the radio keeps his words for them
-    let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.clone(), why: *why }).collect() }));
-    // it reached everyone it was for: the words only confirm that
-    // the words he was asked "Who is that for?" about reached everyone: the radio lets go of them
-    let settles = (failed.is_empty() && !sent.is_empty()).then(|| to.settles.clone()).flatten();
-    let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, settles, ..reply };
-    inner.due(said, radio, &reply);
-    reply
-}
-
-/// What he is told of words the tower had handed over part way when it stopped (`store::Handed`): the agents
-/// they reached, and each they were for and did not reach, with why: tried and failed, or not known to have
-/// them (the tower stopped before it handed them over, or before it heard how that went). Nothing is handed
-/// over again; the radio keeps his words for the ones they did not reach. Each agent goes by what it is called
-/// now, or, once gone, by what it was called then.
-pub(in crate::tower) fn after_stopping(app: &App, handed: &store::Handed) -> Reply {
-    let inner = app.read();
-    let name = |id: &str, was: &str| inner.find(id).map(|s| inner.called(s).said).unwrap_or_else(|| was.to_string());
-    let reached: Vec<&str> = handed.reached.iter().filter_map(|(id, _)| id.as_deref()).collect();
-    let sent: Vec<String> = handed.reached.iter().map(|(id, was)| id.as_deref().map_or_else(|| was.clone(), |id| name(id, was))).collect();
-    let missed: Vec<(Missed, String)> = handed
-        .intended
-        .iter()
-        .flatten()
-        .filter(|(id, _)| !reached.contains(&id.as_str()))
-        .map(|(id, was)| (Missed { agent: id.clone(), why: if handed.failed.contains(id) { NotReachable::Failed } else { NotReachable::Untold } }, name(id, was)))
-        .collect();
-    let failed: Vec<String> = missed.iter().map(|(_, n)| n.clone()).collect();
-    let undelivered = (!missed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: missed.into_iter().map(|(m, _)| m).collect() }));
-    Reply { done: undelivered.is_none(), undelivered, ..say(Say::SentTo { sent: &sent, failed: &failed }.said()) }
-}
-
-/// Agents his words did not reach, for the log: each by the start of its id, with why by kind.
-fn missed_of(failed: &[(Session, NotReachable)]) -> String {
-    list(&failed.iter().map(|(s, why)| format!("{} ({why:?})", short_id(&s.agent.id))).collect::<Vec<_>>())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,7 +495,8 @@ mod tests {
             let mut inner = app.change();
             let gone = airband_core::agent::Agent { cwd: Some("/x/billing-refunds".into()), pid: Some(i32::MAX as u32), ..crate::adapters::agent_with("b", "test") };
             inner.check_in(&gone).unwrap();
-            inner.reap();
+            let looked = Looked::now(&inner);
+            inner.reap(&looked);
         }
         let lines = crate::tower::logged::take();
         assert!(lines.iter().any(|l| l.contains("is gone")), "{lines:?}");

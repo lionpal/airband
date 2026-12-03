@@ -1,7 +1,9 @@
 //! The tower's settings while it runs: the one way to them. They are read from the file again whenever it has
 //! changed (`airband pair`, `airband keys` and `airband setup` write it from other processes), and changed
 //! here by writing the file first and only then using the new settings, so the tower never uses settings it
-//! could not keep.
+//! could not keep. The file is looked at by [`Settings::look`], every second while the tower runs
+//! (`serve::LOOKS`); asking for the settings never touches the disk, so they can be asked for anywhere, under
+//! any lock.
 //!
 //! Settings read without their keys (the keychain could not be read this time) are never put in place of ones
 //! that have them: the tower goes on with the last it had, and says why it could not read them again.
@@ -16,7 +18,17 @@ pub(crate) struct Settings {
     /// Why what reads could not, the last time it was asked: said to him on his phone, and gone when it next
     /// answers. Nothing else is asked in its place.
     failed: Mutex<Option<Trouble>>,
+    /// Held while the file is looked at and read: two looks never read it at once, and nothing else waits on a
+    /// look but another look.
+    looking: Mutex<()>,
+    /// The model the tower runs on this computer, when that is what reads.
+    pub(crate) local: Arc<local::Local>,
+    /// The processes a model that is a program is run as.
+    pub(super) procs: Arc<dyn edges::procs::Procs + Send>,
 }
+
+/// How often the file is looked at for a change while the tower runs.
+pub(super) const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 struct Now {
     cfg: Arc<Config>,
@@ -33,51 +45,56 @@ impl Settings {
     /// not known here: a stamp taken now could be of a file another process (`airband pair`) wrote since they
     /// were read, and its change would never be read. So none is kept, and the first look reads the file again.
     pub(crate) fn new(cfg: Config) -> Settings {
-        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: Some(config::file()) }), failed: Mutex::new(None) }
+        let settings = Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: Some(config::file()) }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) };
+        settings.look();
+        settings
     }
 
-    /// The settings now: the file's, when it has changed since they were last read and could be read with its
-    /// keys; the last ones the tower had otherwise.
+    /// The settings now, as the file last read had them with its keys; the last ones the tower had otherwise.
+    /// Never reads the file: [`Settings::look`] does.
     pub(crate) fn current(&self) -> Arc<Config> {
-        let Some(file) = self.now.read().unwrap().file.clone() else { return self.now.read().unwrap().cfg.clone() };
+        crate::lock::read(&self.now).cfg.clone()
+    }
+
+    /// Look at the file, and read it again when it has changed since it was last read. The file is read with
+    /// only the look held; the settings are swapped for the new ones in a moment, so nothing that asks for them
+    /// waits on the disk.
+    pub(crate) fn look(&self) {
+        let Some(file) = crate::lock::read(&self.now).file.clone() else { return };
+        let _one = crate::lock::held(&self.looking);
         let stamp = config::stamp_of(&file);
-        {
-            let now = self.now.read().unwrap();
-            if now.stamp == stamp {
-                return now.cfg.clone();
+        if crate::lock::read(&self.now).stamp == stamp {
+            return;
+        }
+        let read = config::read_from(&file).and_then(|cfg| cfg.ok_or_else(|| "it is not there".to_string()));
+        let mut now = crate::lock::write(&self.now);
+        match read {
+            Ok(cfg) if cfg.keyless.is_none() => {
+                now.cfg = Arc::new(cfg);
+                now.unread = None;
+            }
+            Ok(cfg) => {
+                let why = cfg.keyless.unwrap_or_default();
+                if now.unread.as_deref() != Some(why.as_str()) {
+                    log(format!("the settings changed, and their keys could not be read: going on with the ones before ({why})"));
+                }
+                now.unread = Some(why);
+            }
+            Err(why) => {
+                if now.unread.as_deref() != Some(why.as_str()) {
+                    log(format!("the settings changed, and the file could not be read: going on with the ones before ({why})"));
+                }
+                now.unread = Some(why);
             }
         }
-        let mut now = self.now.write().unwrap();
-        if now.stamp != stamp {
-            match config::read_from(&file).and_then(|cfg| cfg.ok_or_else(|| "it is not there".to_string())) {
-                Ok(cfg) if cfg.keyless.is_none() => {
-                    now.cfg = Arc::new(cfg);
-                    now.unread = None;
-                }
-                Ok(cfg) => {
-                    let why = cfg.keyless.unwrap_or_default();
-                    if now.unread.as_deref() != Some(why.as_str()) {
-                        log(format!("the settings changed, and their keys could not be read: going on with the ones before ({why})"));
-                    }
-                    now.unread = Some(why);
-                }
-                Err(why) => {
-                    if now.unread.as_deref() != Some(why.as_str()) {
-                        log(format!("the settings changed, and the file could not be read: going on with the ones before ({why})"));
-                    }
-                    now.unread = Some(why);
-                }
-            }
-            // tried for this version of the file: it is tried again when it changes again
-            now.stamp = stamp;
-        }
-        now.cfg.clone()
+        // tried for this version of the file: it is tried again when it changes again
+        now.stamp = stamp;
     }
 
     /// Why the settings could not be read again, the last time the file changed. Nothing while they could.
     pub(crate) fn unread(&self) -> Option<String> {
-        self.current();
-        self.now.read().unwrap().unread.clone()
+        self.look();
+        crate::lock::read(&self.now).unread.clone()
     }
 
     /// Change the settings: the change is made to the settings now, written, and used from then on only once it
@@ -85,7 +102,7 @@ impl Settings {
     /// The file is held while it is read, changed and written: what another process wrote is read first and
     /// changed, never written over.
     pub(crate) fn change<R>(&self, f: impl FnOnce(&mut Config) -> R) -> Result<R, String> {
-        let file = self.now.read().unwrap().file.clone();
+        let file = crate::lock::read(&self.now).file.clone();
         // the file these settings were read from, held and written: never another (a test's settings never
         // touch his own)
         let held = match &file {
@@ -93,15 +110,16 @@ impl Settings {
             None => None,
         };
         // read again now it is held: the settings as the file has them this moment
+        let why = self.unread();
         let mut cfg = (*self.current()).clone();
-        if let Some(why) = self.unread() {
+        if let Some(why) = why {
             return Err(Say::SettingsUnread(&why).said());
         }
         let made = f(&mut cfg);
         if let Some((held, file)) = &held {
             config::save_at(&cfg, file, held)?;
         }
-        let mut now = self.now.write().unwrap();
+        let mut now = crate::lock::write(&self.now);
         now.cfg = Arc::new(cfg);
         now.stamp = file.as_deref().and_then(config::stamp_of);
         Ok(made)
@@ -114,18 +132,18 @@ impl Settings {
 
     /// Why what reads could not, the last time it was asked.
     pub(crate) fn failed(&self) -> Option<Trouble> {
-        *self.failed.lock().unwrap()
+        *crate::lock::held(&self.failed)
     }
 
     /// What became of the last time what reads was asked: a failure is kept until it next answers.
     pub(crate) fn asked(&self, failed: Option<Trouble>) {
-        *self.failed.lock().unwrap() = failed;
+        *crate::lock::held(&self.failed) = failed;
     }
 
     /// Settings as given, never read from the file again or written to it: for a command that asks one
     /// question, and for tests.
     pub(crate) fn held(cfg: Config) -> Settings {
-        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: None }), failed: Mutex::new(None) }
+        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: None }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) }
     }
 }
 
@@ -135,7 +153,7 @@ mod tests {
 
     /// Settings read from a file of a test's own, never written.
     fn reading(cfg: Config, file: &std::path::Path) -> Settings {
-        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: config::stamp_of(file), unread: None, file: Some(file.to_path_buf()) }), failed: Mutex::new(None) }
+        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: config::stamp_of(file), unread: None, file: Some(file.to_path_buf()) }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) }
     }
 
     fn write(file: &std::path::Path, text: &str, age: u64) {
@@ -156,13 +174,17 @@ mod tests {
         assert!(settings.current().pairings.is_empty());
         // `airband pair`, from another process
         write(&file, r#"{"token":"own","radio_token":"radio","pairings":[{"name":"phone","secret":"00"}]}"#, 30);
+        assert!(settings.current().pairings.is_empty(), "asking for the settings never reads the file");
+        settings.look();
         assert_eq!(settings.current().pairings.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["phone"]);
         // a file that cannot be read is said, and the settings before go on being used
         write(&file, "{ not settings", 10);
+        settings.look();
         assert_eq!(settings.current().pairings.len(), 1);
         assert!(settings.unread().is_some());
         // and one that can be read again is used again
         write(&file, start, 0);
+        settings.look();
         assert!(settings.current().pairings.is_empty() && settings.unread().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

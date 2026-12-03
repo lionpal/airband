@@ -13,9 +13,9 @@ pub(in crate::tower) struct Team {
     pub(in crate::tower) named: bool,
 }
 impl Team {
-    /// Its folder, when it has one that is still there on `disk`.
-    pub(in crate::tower) fn live_folder(&self, disk: &dyn super::super::edges::folders::Folders) -> Option<String> {
-        self.folder.clone().filter(|f| disk.exists(f))
+    /// Its folder, when it has one that was not among the `missing` when the disk was last looked at.
+    pub(in crate::tower) fn live_folder(&self, missing: &BTreeSet<String>) -> Option<String> {
+        self.folder.clone().filter(|f| !missing.contains(f))
     }
 }
 #[derive(Serialize, Deserialize, Default)]
