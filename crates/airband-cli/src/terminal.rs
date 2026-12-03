@@ -108,14 +108,18 @@ pub(crate) fn run(cfg: &Config, args: &[String]) -> Result<(), String> {
 #[derive(Default)]
 struct Silent {
     known: Known,
+    /// Its standard output is data (`send --keep-trying --json`): what he is told goes to standard error.
+    data_out: bool,
 }
 impl Screen for Silent {
     fn told(&self, _: String) {}
     fn status(&self, _: RadioStatus) {}
     fn hearing(&self, _: String) {}
     fn outbox(&self, _: Vec<Outgoing>, note: Option<String>) {
-        if let Some(n) = note.filter(|n| !n.is_empty()) {
-            println!("{n}");
+        match note.filter(|n| !n.is_empty()) {
+            Some(n) if self.data_out => eprintln!("{n}"),
+            Some(n) => println!("{n}"),
+            None => {}
         }
     }
     fn unplaced(&self, message: airband_radio::Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
@@ -297,7 +301,7 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
     if read.is_on("keep-trying") {
         // what the phone app does: hand it over and let the radio get it through whenever it can
         let dir = crate::config::dir().join("radio");
-        let host = Arc::new(Silent::default());
+        let host = Arc::new(Silent { data_out: json, ..Silent::default() });
         let radio = Radio::start(link_from(cfg, read.flag("link"))?, dir.display().to_string(), host.clone()).map_err(|e| e.to_string())?;
         host.known.are(roster(&radio).unwrap_or_default());
         // until the radio says there is nothing more to wait for; the relay keeping it for a computer that is
