@@ -761,6 +761,10 @@ mod tests {
         let cut = sessions.join("17.json");
         let whole = std::fs::read_to_string(&cut).unwrap();
         std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
+        // one he resumed in a second process while the first still runs, each named its own way: listed once, as
+        // the one started last
+        record(18, "resumed-twice", serde_json::json!({ "name": "shop", "nameSource": "user" }));
+        record(19, "resumed-twice", serde_json::json!({ "name": "(again) shop", "nameSource": "user" }));
         let running = |named: &[(u32, sessions::Began)]| named.iter().filter(|(pid, began)| *pid != 14 && Some(*began) == crate::platform::lstart(&format!("Sun Nov 22 10:00:{pid:02} 2026")).map(sessions::Began::Seconds)).map(|(pid, _)| *pid).collect::<std::collections::HashSet<u32>>();
         let listing = open_in(&claude, &running).unwrap();
         // the one cut short is not read, and the look says it is not whole: nobody missing from it has ended
@@ -768,7 +772,8 @@ mod tests {
         let mut open = listing.open;
         open.sort_by(|a, b| a.agent.id.cmp(&b.agent.id));
         let ids: Vec<&str> = open.iter().map(|o| o.agent.id.as_str()).collect();
-        assert_eq!(ids, ["open-one", "open-two", "rewritten"]);
+        assert_eq!(ids, ["open-one", "open-two", "resumed-twice", "rewritten"]);
+        assert_eq!((open[2].agent.pid, open[2].agent.title.as_deref()), (Some(19), Some("(again) shop")));
         // where a session says what came of a message: beside its socket, or on Windows its folder of records
         let replies = || Some(if cfg!(windows) { claude.join("sessions").display().to_string() } else { "/tmp/cc-socks".to_string() });
         let one = &open[0].agent;

@@ -64,11 +64,14 @@ def permission(e):
 def names(e):
     s = e.s
     with s.section("Names and identity"):
-        before = e.feed()["rev"]
+        seen = e.feed()
         e.report("payouts", "payouts", "payouts friday email", "checkin")
-        changed = e.feed(before)
-        now = e.agent("payouts", e.feed()).get("parts", {}).get("number")
-        s.check("a renamed session's earlier messages come again under the new name", now == "friday email" and any(m.get("agent") == "payouts" and m["from"] == now for m in changed["messages"]), [(m.get("agent"), m["from"]) for m in changed["messages"]])
+        changed = e.feed(seen["rev"])
+        whole = e.feed()
+        now = e.agent("payouts", whole).get("parts", {}).get("number")
+        # the roster carries the new name: its earlier messages are not sent again, and are shown under it
+        s.check("a renamed session's new name comes in the roster, and its earlier messages are not sent again", now == "friday email" and changed["roster_rev"] != seen["roster_rev"] and not any(m.get("agent") == "payouts" for m in changed["messages"]), [(m.get("agent"), m["from"]) for m in changed["messages"]])
+        s.check("its earlier messages are shown under the new name", any(m.get("agent") == "payouts" and m["from"] == now for m in whole["messages"]), [(m.get("agent"), m["from"]) for m in whole["messages"] if m.get("agent") == "payouts"])
         e.report("ask2", "orders", "orders two", "asked", "Ship the fix?")
         opened = until(lambda: e.by("ask2"), 10)
         s.must("its question is in the chat", opened)
