@@ -211,11 +211,18 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         log(format!("{logged} was carried on in a terminal of his: his words go there from now"));
         held::say_back(&mut inner, &id);
     }
+    if shows_work(&ev.event)
+        && let Some(s) = inner.session(&id)
+    {
+        s.active_at = now_ms();
+    }
     match ev.event {
         Event::Working => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.waiting = false;
             s.doing = None;
+            // a call of the turn before is not one of this turn's: the next look at its record says
+            s.calling = false;
             inner.no_longer_waiting(&id);
         }
         Event::Activity { text } => {
@@ -241,6 +248,10 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             if s.helpers != running {
                 log(format!("{logged}: {running} of its helpers running in the background"));
+            }
+            // one of them finished: a helper was heard from. A count told as the turn ends is not a helper's doing.
+            if running < s.helpers {
+                s.helper_at = now_ms();
             }
             s.helpers = running;
         }
@@ -285,6 +296,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         Event::Subagent { done, .. } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.subagents = if done { s.subagents.saturating_sub(1) } else { s.subagents + 1 };
+            s.helper_at = now_ms();
         }
         // the tool asks leave at its keyboard for what is on his phone already: he is not told twice. An agent
         // has one request for leave at a time (a newer one takes the place of the one before), so the one
@@ -319,6 +331,17 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
     }
     inner.tell();
     Ok(())
+}
+
+/// Whether an event shows its agent doing something now ([`Session::active_at`]): a step, a turn begun, something
+/// it made or took in. Not one that ends a turn or asks him something (what it is then is said by its turn being
+/// over), nor what the tower or a tool's listing says of it as it stands (that it is there, its model, its
+/// commands), nor how many helpers it has (a helper's own doing is [`Session::helper_at`]).
+pub(super) fn shows_work(event: &Event) -> bool {
+    match event {
+        Event::Working | Event::Activity { .. } | Event::Picture { .. } | Event::Made { .. } | Event::Subagent { .. } | Event::Tasks { .. } | Event::Took { .. } => true,
+        Event::Checkin | Event::Said { .. } | Event::Notice { .. } | Event::Helpers { .. } | Event::Model { .. } | Event::Stopped { .. } | Event::Commands { .. } | Event::Signoff => false,
+    }
 }
 
 /// Copies of the pictures an event brings: one the agent sent him, or ones its words show. Shrinking one takes a

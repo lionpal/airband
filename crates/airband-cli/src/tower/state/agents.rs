@@ -1,6 +1,9 @@
 //! The agents on the radio, as the state holds them: found by id, let go when gone, and what each is doing.
 use super::*;
 
+/// An agent not heard doing anything for this long, with no tool call open, is not at work: a turn its tool
+/// never said was over, or helpers that are only there, are not shown as work for ever.
+pub(in crate::tower) const ACTIVE_FOR_MS: u64 = 15 * 60 * 1000;
 /// A radio not heard from for this long has nothing worth keeping: it is let go.
 const RADIO_KEPT_FOR: Duration = Duration::from_secs(86_400);
 
@@ -72,21 +75,43 @@ impl Inner {
         let teams = self.drop_unused_teams(&looked.missing);
         !dead.is_empty() || closed || teams
     }
-    /// What an agent is doing.
+    /// What an agent is doing, now.
+    pub(in crate::tower) fn state_of(&self, s: &Session, open: &HashSet<String>) -> AgentState {
+        self.state_at(s, open, now_ms())
+    }
+    /// What an agent is doing at `now` (milliseconds since 1970).
+    ///
+    /// It is at work only while something is happening: a turn the tower runs itself is going, a tool call it
+    /// made has no result yet (a long build is work), or it or a helper of its own was heard doing something in
+    /// the last [`ACTIVE_FOR_MS`]. A turn its tool never said was over, or helpers that are only there, are not
+    /// work by themselves: past that it is idle, and at work again the moment it is heard from.
     ///
     /// One part of this is a rule and not a fact: an agent that stopped to wait for background work of its own
-    /// counts as working for [`STILL_ITS_OWN_WORK_MS`] and as stalled after. No tool says whether that work is
-    /// still running.
-    pub(in crate::tower) fn state_of(&self, s: &Session, open: &HashSet<String>) -> AgentState {
-        // at work on a turn, or its turn is over and helpers of its own still run in the background
-        if !s.waiting || s.helpers > 0 {
+    /// and has not been heard from since counts as stalled after [`STILL_ITS_OWN_WORK_MS`]. No tool says
+    /// whether that work is still running.
+    pub(in crate::tower) fn state_at(&self, s: &Session, open: &HashSet<String>, now: u64) -> AgentState {
+        let lately = |at: u64| at != 0 && now.saturating_sub(at) < ACTIVE_FOR_MS;
+        if !s.waiting {
+            // the tower runs the turn of one it holds, so it knows the turn is going until the turn says it is over
+            let held = s.agent.deliver == Some(Deliver::Held);
+            return if held || s.calling || lately(s.active_at) || lately(s.helper_at) { AgentState::Working } else { AgentState::Idle };
+        }
+        // its turn is over, and a helper of its own is at work in the background
+        if s.helpers > 0 && lately(s.helper_at) {
             return AgentState::Working;
         }
-        // It stopped only to wait for something of its own that is still running: that is still work, for a
-        // while. If nothing has come of it after twenty minutes it is not coming back by itself: it has
-        // stalled, and a poke is offered.
+        // It stopped only to wait for something of its own: it is at work while that is heard from. If nothing
+        // has come of it after twenty minutes it is not coming back by itself: it has stalled, and a poke is
+        // offered.
         if let Some(e) = self.log.iter().rev().find(|e| e.agent.as_deref() == Some(s.agent.id.as_str())).filter(|e| e.background) {
-            return if now_ms().saturating_sub(e.at) < STILL_ITS_OWN_WORK_MS { AgentState::Working } else { AgentState::Stalled };
+            let heard = s.active_at.max(s.helper_at);
+            return if heard > e.at && lately(heard) {
+                AgentState::Working
+            } else if now.saturating_sub(e.at) < STILL_ITS_OWN_WORK_MS {
+                AgentState::Idle
+            } else {
+                AgentState::Stalled
+            };
         }
         match self.last_said(&s.agent.id) {
             Some(e) if open.contains(&e.id) => AgentState::Asking,
@@ -117,7 +142,7 @@ impl Inner {
             Some(_) => Reach::Reaches,
             None => Reach::NoWayIn { take_over: crate::tower::held::can_take_over(self, s, &holding.carried) },
         };
-        self.sessions.iter().map(|s| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state: self.state_of(s, &open), subagents: s.subagents, doing: s.doing.clone().filter(|_| !s.waiting), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived })
+        self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: s.subagents, doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived })
             // and the ones he put away that have ended since: listed for him to find, and nothing more
             .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true }))
             .collect()
@@ -144,8 +169,9 @@ impl Inner {
         if self.sessions.is_empty() {
             return Say::NobodyRunning.said();
         }
-        let names = |waiting: bool| self.sessions.iter().filter(|s| s.waiting == waiting).map(|s| self.called(s).said).collect::<Vec<_>>().join(", ");
-        let (waiting, working) = (names(true), names(false));
+        let open = self.open_ids();
+        let names = |which: &dyn Fn(&Session) -> bool| self.sessions.iter().filter(|s| which(s)).map(|s| self.called(s).said).collect::<Vec<_>>().join(", ");
+        let (waiting, working) = (names(&|s| s.waiting), names(&|s| self.state_of(s, &open) == AgentState::Working));
         [(!waiting.is_empty()).then(|| format!("Waiting on you: {waiting}.")), (!working.is_empty()).then(|| format!("Working: {working}."))].into_iter().flatten().collect::<Vec<_>>().join(" ")
     }
 }

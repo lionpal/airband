@@ -356,6 +356,45 @@ pub(crate) fn turn(agent: &Agent) -> crate::adapters::Turn {
     tail_of(agent, LATELY_READ).map(|tail| turn_in(&tail)).unwrap_or(crate::adapters::Turn::Unsaid)
 }
 
+/// When a session's transcript and its subagents' transcripts were last written, and whether a call of its own
+/// in the end of its transcript has no result yet.
+pub(crate) fn heard(agent: &Agent) -> crate::adapters::Heard {
+    let Some(main) = agent.meta.get("transcript").and_then(Value::as_str).map(std::path::PathBuf::from) else { return crate::adapters::Heard::default() };
+    // its subagents' transcripts are in a folder of the session's own, as the catalogue row names them
+    let row = crate::adapters::row_says(HARNESS, Row::SubagentTranscript);
+    let helpers = std::path::Path::new(&row).parent().map(|folder| main.with_extension("").join(folder));
+    let helpers = helpers.and_then(|folder| airband_io::files::entries(&folder).ok()).unwrap_or_default().iter().filter_map(|p| crate::adapters::written(p)).max();
+    crate::adapters::Heard { written: crate::adapters::written(&main), helpers, calling: tail_of(agent, LATELY_READ).is_some_and(|tail| calling_in(&tail)) }
+}
+
+/// Whether a call the session made in `tail` has no result yet: one it made since its turn last ended whose
+/// result is not written. Its subagents' records are left out (a subagent run in the foreground is the session's
+/// own call, open until the subagent is done).
+pub(super) fn calling_in(tail: &str) -> bool {
+    let mut open: Vec<String> = Vec::new();
+    for line in tail.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        if entry["isSidechain"] == true {
+            continue;
+        }
+        let parts = entry["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+        match entry["type"].as_str() {
+            // the turn is over: nothing it made is still open
+            Some("system") if entry["subtype"] == "turn_duration" => open.clear(),
+            Some("history-suppression") => open.clear(),
+            Some("assistant") if entry["isApiErrorMessage"] == true => open.clear(),
+            Some("assistant") => open.extend(parts.iter().filter(|p| p["type"] == "tool_use").filter_map(|p| p["id"].as_str()).map(str::to_string)),
+            Some("user") => {
+                for done in parts.iter().filter(|p| p["type"] == "tool_result").filter_map(|p| p["tool_use_id"].as_str()) {
+                    open.retain(|id| id != done);
+                }
+            }
+            _ => {}
+        }
+    }
+    !open.is_empty()
+}
+
 /// Where the latest turn stands, by the newest record in `tail` that says, its helpers' records left out:
 /// - Claude Code's own mark of a turn's end (`system`, `turn_duration`): it ended.
 /// - an answer that is an error the API gave (`isApiErrorMessage`): it failed.
@@ -466,6 +505,45 @@ mod tests {
         assert_eq!(turn_in(writing), Turn::Unsaid);
         assert_eq!(turn_in(r#"{"type":"system","subtype":"turn_dur"#), Turn::Unsaid);
         assert_eq!(turn_in(""), Turn::Unsaid);
+    }
+
+    /// A call is open from the record of it until its result is written, however long it runs; a turn that ended,
+    /// failed or was taken away leaves nothing open, and a subagent's records are its own.
+    #[test]
+    fn a_call_is_open_until_its_result_is_written() {
+        assert!(calling_in(include_str!("fixtures/turns/long-tool.jsonl")));
+        for done in [include_str!("fixtures/turns/ended.jsonl"), include_str!("fixtures/turns/interrupted.jsonl"), include_str!("fixtures/turns/disconnected.jsonl"), include_str!("fixtures/turns/api-error.jsonl"), ""] {
+            assert!(!calling_in(done));
+        }
+        // two calls at once: open until the second result too
+        let used = |id: &str| format!(r#"{{"type":"assistant","isSidechain":false,"message":{{"stop_reason":"tool_use","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{}}}}]}}}}"#);
+        let result = |id: &str| format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}","content":"ok"}}]}}}}"#);
+        assert!(calling_in(&[used("a"), used("b"), result("a")].join("\n")));
+        assert!(!calling_in(&[used("a"), used("b"), result("a"), result("b")].join("\n")));
+        // the subagent's own call is not the session's
+        let side = used("s").replace(r#""isSidechain":false"#, r#""isSidechain":true"#);
+        assert!(!calling_in(&side));
+    }
+
+    /// When a session's transcript and its subagents' were last written, as the files say.
+    #[test]
+    fn heard_reads_when_its_transcript_and_its_subagents_were_written() {
+        let dir = std::env::temp_dir().join(format!("airband-heard-{}", crate::config::random_hex(4)));
+        std::fs::create_dir_all(dir.join("s1/subagents")).unwrap();
+        let main = dir.join("s1.jsonl");
+        std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/turns/long-tool.jsonl"), &main).unwrap();
+        let at = |path: &std::path::Path, secs: u64| std::fs::File::options().write(true).open(path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        at(&main, 1_000);
+        let meta = serde_json::Map::from_iter([("transcript".to_string(), Value::String(main.display().to_string()))]);
+        let agent = Agent { meta, ..crate::adapters::agent_with("s1", HARNESS) };
+        assert_eq!(heard(&agent), crate::adapters::Heard { written: Some(1_000_000), helpers: None, calling: true });
+        for (name, secs) in [("agent-a1.jsonl", 2_000), ("agent-a2.jsonl", 3_000)] {
+            let sub = dir.join("s1/subagents").join(name);
+            std::fs::write(&sub, "").unwrap();
+            at(&sub, secs);
+        }
+        assert_eq!(heard(&agent).helpers, Some(3_000_000));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

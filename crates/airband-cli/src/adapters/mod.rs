@@ -161,6 +161,20 @@ pub(crate) struct Record {
     /// Where its latest turn stands, by what the tool's record says last: for a turn whose end the tool sent no
     /// word of. Read only of one thought at work that has written nothing for a while.
     pub(crate) turn: fn(&Agent) -> Turn,
+    /// When its record and its helpers' records were last written, and whether a tool call in it is open now:
+    /// what says whether it is doing anything, for a turn whose tool sends no word as it goes.
+    pub(crate) heard: fn(&Agent) -> Heard,
+}
+
+/// What an agent's record says of whether it is doing anything now ([`Record::heard`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Heard {
+    /// When its own record was last written, in milliseconds since 1970.
+    pub(crate) written: Option<u64>,
+    /// When the record of any helper of its own (a subagent) was last written.
+    pub(crate) helpers: Option<u64>,
+    /// A tool call it made has no result yet: it is at work however long the call runs.
+    pub(crate) calling: bool,
 }
 
 /// What a session runs with, each as its tool's own records say: what a take-over carries it on with, and
@@ -421,6 +435,11 @@ pub(crate) fn touched(agent: &Agent) -> Vec<String> {
 /// The steps this agent has taken since `since`, if its harness's adapter can tell.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.steps)(agent, since)).unwrap_or_default()
+}
+
+/// What this agent's record says of whether it is doing anything now; nothing for a tool that keeps none.
+pub(crate) fn heard(agent: &Agent) -> Heard {
+    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.heard)(agent)).unwrap_or_default()
 }
 
 /// Where this agent's latest turn stands, if its harness's adapter can tell.

@@ -65,9 +65,21 @@ pub(super) struct Session {
     #[serde(default)]
     pub(super) tasks: Vec<airband_core::agent::Task>,
     /// How many helpers it set going in the background are still running, as its tool last said
-    /// ([`airband_core::agent::Event::Helpers`]): while any is, it is at work though its turn has ended.
+    /// ([`airband_core::agent::Event::Helpers`]). Their running alone is not work: one counts only while it is
+    /// heard doing something ([`Session::helper_at`]).
     #[serde(default)]
     pub(super) helpers: u32,
+    /// When it was last heard doing something, in milliseconds since 1970: an event of its tool's that shows work
+    /// ([`super::intake::shows_work`]), or its record written. 0 when never.
+    #[serde(default)]
+    pub(super) active_at: u64,
+    /// When a helper of its own was last heard doing something: one starting, finishing, or its record written.
+    #[serde(default)]
+    pub(super) helper_at: u64,
+    /// A tool call it made has no result yet, as its record said at the last look: it is at work however long
+    /// the call runs. Never kept: the next look says again.
+    #[serde(skip)]
+    pub(super) calling: bool,
     /// How many times its settings have been changed from a radio: told in the roster, so a radio holding them
     /// asks again.
     #[serde(default)]
@@ -110,7 +122,7 @@ impl From<Queued> for (String, String) {
 impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
-        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, settings_rev: Count::default(), archived: false }
+        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

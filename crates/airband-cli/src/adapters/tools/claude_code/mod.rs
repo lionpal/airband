@@ -508,7 +508,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
-    record: Some(&crate::adapters::Record { touched, told, steps, turn }),
+    record: Some(&crate::adapters::Record { touched, told, steps, turn, heard }),
     ran: Some(ran),
     accounts: Some(&ACCOUNTS),
     commands: Some(|agent, _listed| commands::commands(agent)),

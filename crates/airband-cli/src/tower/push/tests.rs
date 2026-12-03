@@ -357,6 +357,7 @@ async fn a_notification_is_taken_down_on_every_phone_but_the_one_done_with_it() 
 fn a_notice_says_what_its_agent_is_doing_as_the_roster_does() {
     let mut inner = tower();
     let r = line(&mut inner, "r", Some(Kind::Report), Some("Shipped."));
+    inner.session("a").unwrap().active_at = now_ms();
     assert_eq!(notice(&inner, &r, "mini").state, Some(airband_core::radio::AgentState::Working));
     inner.session("a").unwrap().waiting = true;
     let q = line(&mut inner, "q", Some(Kind::NeedsYou), Some("Ship it?"));
