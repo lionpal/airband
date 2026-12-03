@@ -93,7 +93,7 @@ pub fn run(on: &mut impl Answers) {
     for a in world.agents {
         let entry = first.roster.iter().find(|r| r.id == a.id).unwrap_or_else(|| panic!("{} is on the roster", a.id));
         assert_eq!(entry.callsign.shown(), callsign(a).shown());
-        assert_eq!(entry.stops, Some(a.working && entry.state == AgentState::Working), "whom he can stop, of {}", a.id);
+        assert_eq!(entry.stops, Some(a.working && entry.state == AgentState::Working), "which agents can be stopped, of {}", a.id);
         assert_eq!(entry.stops, Some(super::rules::stops(true, true, a.working).is_ok()), "{} by the rule", a.id);
     }
     assert_eq!(first.reading, Some(Reading::Nothing), "nothing reads there, and that is said");

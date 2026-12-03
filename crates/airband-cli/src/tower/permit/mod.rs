@@ -82,7 +82,7 @@ pub(super) enum NotAsked {
 impl NotAsked {
     fn said(self) -> &'static str {
         match self {
-            NotAsked::TurnedOff => "putting requests to him is turned off (permission_wait is 0)",
+            NotAsked::TurnedOff => "asking on the phone is turned off (permission_wait is 0)",
             NotAsked::NobodyToAsk => "no radio is there and no phone can be woken",
             NotAsked::NoAgent => "the agent it is for could not be put on the radio",
             NotAsked::PastItsTime => "the time its tool gave it was over before it came",
@@ -225,7 +225,7 @@ pub(super) fn withdraw(app: &App, id: &str, why: airband_core::agent::LeaveWithd
             Withdrawn::SettledThere => "it was settled at the keyboard",
             Withdrawn::RanOut => "the time its tool gave it ran out",
             Withdrawn::RefusedByTool => "its tool refused it itself",
-            Withdrawn::ToolLost => "its tool could no longer be heard; it is put to him again once it can be",
+            Withdrawn::ToolLost => "its tool could no longer be heard; it is asked on the phone again once it can be",
         }));
     }
     inner.close_permit(id, match why {

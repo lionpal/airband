@@ -123,7 +123,7 @@ def doing(e):
         human["timestamp"] = stamp()
         # what the tower itself passed on reaches the transcript as from a peer
         peer = {**SHAPES.record("user"), "uuid": "11111111-aaaa-4bbb-8ccc-000000000002", "timestamp": stamp(), "origin": {"kind": "peer", "from": "uds:/tmp/x.sock"}}
-        peer["message"]["content"] = "Message from Charles, sent through Airband: passed on by the tower"
+        peer["message"]["content"] = "Message from the phone, sent through Airband: passed on by the tower"
         with open(transcript, "w") as f:
             f.write(transcript_lines(human, peer, tool_step("Read", {"file_path": "/x/orders/webhook.ts"}, "medium"),
                                      tool_step("Bash", {"command": "npm test -- payments", "description": "Run the payments tests"}, "high")))

@@ -137,7 +137,7 @@ impl Via {
             Via::Straight => "this computer",
             Via::Relay => "the relay",
             Via::RelayKept => "the relay, kept while the tower was away",
-            Via::OwnNetwork => "his own network",
+            Via::OwnNetwork => "the local network",
         }
     }
 }

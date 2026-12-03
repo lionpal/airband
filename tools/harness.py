@@ -216,7 +216,7 @@ class Tower:
         self.home = suite.folder(name)
         os.makedirs(os.path.join(self.home, ".airband"), exist_ok=True)
         self.own, self.radio_token = f"{name}-own", f"{name}-radio"
-        self.settings = {"token": self.own, "radio_token": self.radio_token, "name": "Charles", "station": "e2e", "relay": None, "summarizer": {"kind": "none"}, "lan": False, **settings}
+        self.settings = {"token": self.own, "radio_token": self.radio_token, "station": "e2e", "relay": None, "summarizer": {"kind": "none"}, "lan": False, **settings}
         # never on his private network: a test tower is served at 127.0.0.1 alone, unless a suite asks otherwise
         # (a build with the stand-ins reads this; `lan` is off above)
         self.env = {**os.environ, "HOME": self.home, "USERPROFILE": self.home, "AIRBAND_STAND_IN_NO_PRIVATE_NETWORK": "1", **(env or {})}

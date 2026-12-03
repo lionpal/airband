@@ -200,7 +200,7 @@ async fn a_request_whose_tool_could_no_longer_be_heard_says_so() {
     let line = app.read().log.iter().find(|e| e.id == card).cloned().unwrap();
     assert_eq!((line.short.as_deref(), line.options.is_empty()), (Some("Wants to run `make`. Lost touch with its tool."), true));
     assert_eq!(line.leave.as_ref().and_then(|r| r.ended), Some(RequestEnded::ToolLost));
-    assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request for leave is taken back: its tool could no longer be heard; it is put to him again once it can be")));
+    assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request for leave is taken back: its tool could no longer be heard; it is asked on the phone again once it can be")));
     assert!(app.change().session("a1").unwrap().waiting, "its tool may still be waiting at its keyboard");
     assert!(matches!(super::asked_leave(&app, Some(&card)), Leave::Over));
 }

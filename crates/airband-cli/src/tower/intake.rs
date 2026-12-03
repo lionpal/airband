@@ -47,11 +47,11 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     let agent = ev_agent;
     if app.read().held.iter().any(|k| k.back.is_some_and(|b| !b.busy && !b.ending)) {
         let app2 = app.clone();
-        app.tasks.now("ending held copies of agents he took back", async move { held::end_copies(&app2).await });
+        app.tasks.now("ending held copies of agents taken back", async move { held::end_copies(&app2).await });
     }
     if app.read().find(&agent).is_some_and(|s| !s.queue.is_empty() && s.agent.deliver.as_ref().is_some_and(|d| *d != Deliver::Held)) {
         let (app2, agent) = (app.clone(), agent.clone());
-        app.tasks.now("words that waited for an agent he took back", async move { held::pass_on(&app2, &agent).await });
+        app.tasks.now("words that waited for an agent taken back", async move { held::pass_on(&app2, &agent).await });
     }
     if let Some(id) = &ended {
         // one the tower runs has stopped: what he said to it meanwhile goes to it now

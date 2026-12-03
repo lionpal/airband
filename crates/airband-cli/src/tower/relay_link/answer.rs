@@ -132,7 +132,7 @@ impl Serve {
         if let Some(id) = &said {
             self.app.change().settle(&self.keys.channel, id, airband_core::radio::Outcome::Rejected { why: airband_core::radio::Rejected::TooOld });
         }
-        self.refused(call, via, Refusal::BadAsk { reason: "only something he said, sent in the last week, is taken late".into() })
+        self.refused(call, via, Refusal::BadAsk { reason: "only a message sent in the last week is taken late".into() })
     }
 
     /// Give the relay the answer to a request (or, with none, take a kept message off its hands). An answer

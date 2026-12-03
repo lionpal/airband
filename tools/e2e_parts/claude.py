@@ -11,7 +11,7 @@ import base64, glob, json, os, shlex, shutil, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler
 
 import harness, wire
-from e2e_parts.fixture import NAME, E
+from e2e_parts.fixture import E
 from harness import BIN, Login, Radio, copy_claude_login, steady, until
 
 INTERACTIVE = ["in an interactive session, the prompt reaches the phone with the command", "Allow from the phone runs it", "the tool's own nudge is not a second card",

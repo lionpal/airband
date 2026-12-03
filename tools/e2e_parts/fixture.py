@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler
 import harness, wire
 from harness import Stop, until
 
-# his name, as the harness's tower settings give it: the line in front of his words to an agent says it
-NAME = "Charles"
+# the line in front of his words to an agent: where they came from, and no name
+FROM_PHONE = "From the phone."
 # What a stand-in agent is handed is kept in got/<agent>, each handing ended by this byte, so one is told from the
 # next exactly.
 END = "\x1e"

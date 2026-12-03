@@ -137,7 +137,7 @@ fn put_to_him(session: String, request: Value, cwd: Option<String>, asked: Arc<M
         _ => true,
     };
     if !given {
-        eprintln!("airband: {} did not take his answer to a request for leave; it is asked again", tool());
+        eprintln!("airband: {} did not take the answer to a request for leave; it is asked again", tool());
     }
     crate::lock::held(&asked).over(&id, &id, given.then_some(&answer));
 }

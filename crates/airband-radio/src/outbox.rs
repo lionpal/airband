@@ -76,7 +76,7 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
         // arrive first. Worth a line, for whoever wonders about the order.
         let kept = outbox.iter().filter(|o| o.stage == Stage::Left && o.undelivered.is_none() && o.id != next.id).count();
         if kept > 0 && got.is_ok() && steps.last().is_some_and(|s| s.way == Way::Near && s.outcome.is_ok()) {
-            link.remark(format!("something he said went straight to his computer ahead of {kept} the relay still keeps for it"));
+            link.remark(format!("a message went straight to the computer ahead of {kept} the relay still keeps for it"));
         }
         match got {
             Ok(Sent::Answered(reply)) => {
