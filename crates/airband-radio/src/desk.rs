@@ -122,6 +122,11 @@ pub trait DeskHost: Send + Sync {
     /// the answer is the sound (16-bit little-endian mono PCM at the rate the model's row gives). Nothing when
     /// the host cannot. May block for as long as it takes.
     fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>>;
+    /// Hear a recording with a listening model `run_model` would run, while the core is still getting it ready
+    /// (on the phone, Core ML preparing it for the Neural Engine, minutes after every update of the app): on a
+    /// slower part of the device, without waiting for that. Same `input` and answer as listening with
+    /// `run_model`. Nothing when the host cannot; what he said is then heard once the model is ready.
+    fn hear_meanwhile(&self, engine: String, folder: String, input: Vec<u8>) -> Option<Vec<u8>>;
     /// A key he gave for a service, by that service's provider id; nothing when none is kept. The host keeps
     /// keys where its system keeps secrets, on this device only. The core asks for one only to use it: it is
     /// never handed to a screen.

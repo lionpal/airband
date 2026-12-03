@@ -100,6 +100,7 @@ class TestHost: DeskHost, @unchecked Sendable {
         HostDevice(engines: engines, os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count))
     }
     func runModel(engine: String, folder: String, job: ChoiceJob, input: Data) -> Data? { nil }
+    func hearMeanwhile(engine: String, folder: String, input: Data) -> Data? { nil }
     func secret(name: String) -> String? { nil }
     func keepSecret(name: String, value: String?) {}
 }
@@ -171,6 +172,12 @@ final class Speaking: TestHost, @unchecked Sendable {
         let began = Date()
         let out = engine == NeuralEngineListening.name && job == .ears ? listening.hear(folder: folder, pcm: input) : nil
         lock.lock(); runs.append("\(input.count / 32000)s of sound: \(out.map { "\($0.count) bytes" } ?? "nothing") in \(Int(Date().timeIntervalSince(began) * 1000)) ms"); lock.unlock()
+        return out
+    }
+    override func hearMeanwhile(engine: String, folder: String, input: Data) -> Data? {
+        let began = Date()
+        let out = engine == NeuralEngineListening.name ? listening.meanwhile(folder: folder, pcm: input) : nil
+        lock.lock(); runs.append("\(input.count / 32000)s of sound on the GPU: \(out.map { "\($0.count) bytes" } ?? "nothing") in \(Int(Date().timeIntervalSince(began) * 1000)) ms"); lock.unlock()
         return out
     }
     override var engines: [String] { [NeuralEngineListening.name] }

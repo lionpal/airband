@@ -454,11 +454,23 @@ impl Ears {
     fn by(&self, host: &dyn RadioHost, mic: Mic, manual: bool) -> Got {
         let got = match mic {
             // Not ready yet: running it now could keep him waiting many minutes with nothing shown (Core ML
-            // compiles a model for the phone the first time it is loaded, on any part of it). The recording is
-            // kept whole, to hear once it is ready, and nothing else listens in its place.
+            // compiles a model for the phone's Neural Engine the first time it is loaded). The host is asked to
+            // hear it meanwhile, with the same model on a slower part of the phone that needs no such wait. When
+            // it cannot, the recording is kept whole, to hear once it is ready, and nothing else listens.
             Mic::Model(held) if !held.ready() => match record(host, manual) {
                 None => Got::Words(None),
-                Some(_) => Got::Failed(Unheard::NotReady { model: held.m.name.clone() }),
+                Some(pcm) => {
+                    // he has finished: the microphone closes now, with its tone, and not after the hearing
+                    host.record_stop();
+                    host.status(RadioStatus::Sending);
+                    let bytes = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+                    // no words from it is not taken for his silence: the model hears it again once it is ready
+                    let heard = held.meanwhile(&|engine, folder, input| host.hear_meanwhile(engine.into(), folder.into(), input), bytes);
+                    match heard.map(|text| text.trim().to_string()).filter(|t| !t.is_empty()) {
+                        Some(text) => Got::Words(Some(text)),
+                        None => Got::Failed(Unheard::NotReady { model: held.m.name.clone() }),
+                    }
+                }
             },
             Mic::Model(held) => {
                 let name = held.m.name.clone();
