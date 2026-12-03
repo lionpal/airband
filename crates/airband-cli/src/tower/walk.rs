@@ -152,7 +152,8 @@ mod tests {
         let app = on_disk("walk-folders", &["/work", "/work/shop", "/work/Garden", "/work/.hidden", "/work/shop/deep"]);
         let f = folders_under(&app, "/work".into()).await.unwrap();
         assert_eq!(f.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Garden", "shop"]);
-        assert_eq!((f.up.as_deref(), f.folders[1].path.as_str()), (Some("/"), "/work/shop"));
+        // compared as paths, part by part: on Windows the system writes them with `\`
+        assert_eq!((f.up.as_deref().map(Path::new), Path::new(&f.folders[1].path)), (Some(Path::new("/")), Path::new("/work/shop")));
         assert_eq!(folders_under(&app, "/nowhere".into()).await.unwrap_err(), Unwalked::NotThere);
     }
 
