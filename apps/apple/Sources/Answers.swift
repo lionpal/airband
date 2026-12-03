@@ -155,9 +155,31 @@ struct Answers: View {
         }
     }
 
+    /// A request for leave: Allow large and green, Deny small at the side. Deny is the rare answer, and a wide one
+    /// was tapped by mistake; it keeps a full-size place to tap.
+    private func leave(allow: AnswerButton, deny: AnswerButton) -> some View {
+        HStack(spacing: 10) {
+            Button { model.tap(m, allow.tapped); after() } label: {
+                Text(allow.words).font(.system(size: 16, weight: .bold))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(Palette.signal, in: RoundedRectangle(cornerRadius: 16))
+                    .foregroundStyle(Palette.ground)
+            }
+            .buttonStyle(.plain).accessibilityLabel(allow.heard)
+            Button { model.tap(m, deny.tapped); after() } label: {
+                Text(deny.words).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft)
+                    .padding(.horizontal, 12).frame(minWidth: 50, minHeight: 50)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain).accessibilityLabel(deny.heard)
+        }
+    }
+
     var body: some View {
         if let agent = apart {
             takeOver(agent)
+        } else if m.permission, let allow = row.first(where: { $0.tapped == .allow }), let deny = row.first(where: { $0.tapped == .deny }) {
+            leave(allow: allow, deny: deny)
         } else if stacked {
             VStack(spacing: 10) {
                 ForEach(buttons.indices.dropLast(), id: \.self) { i in choice(i) }

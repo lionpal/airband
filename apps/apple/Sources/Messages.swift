@@ -120,6 +120,11 @@ struct Question: View {
     let m: ChatMessage
     @State private var showContext = false
     private var picked: Bool { model.picked == m.id }
+    /// A request for leave whose command is taller than `leaveCap` is drawn cut to it until he opens it.
+    @State private var tall = false
+    @State private var opened = false
+    private let leaveCap: CGFloat = 200
+    private var capped: Bool { m.permission && tall && !opened }
 
     /// The words' size: an open question stands out, one answered sits back.
     private var size: CGFloat { m.open ? 18 : 16 }
@@ -137,16 +142,38 @@ struct Question: View {
     var body: some View {
         VStack(alignment: .leading, spacing: m.open ? 12 : 6) {
             Speaker(m: m)
-            Button { if m.open { model.pick(picked ? nil : m.id) } else { showContext = true } } label: {
+            Button {
+                // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
+                if m.permission && tall { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
+                else if m.open { model.pick(picked ? nil : m.id) } else { showContext = true }
+            } label: {
                 Text(text)
                     .font(.system(size: size, weight: m.open ? .semibold : .regular)).tracking(m.open ? -0.2 : 0)
                     .foregroundStyle(m.open ? Palette.ink : Palette.soft)
                     .lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, m.open ? 72 : 0)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: Bool.self) { $0.size.height > leaveCap + 40 } action: { tall = $0 }
+                    .frame(maxHeight: capped ? leaveCap : nil, alignment: .top)
+                    .clipped()
+                    // cut: it fades out at the foot, with the way to see the rest, so nothing is hidden unsaid
+                    .overlay(alignment: .bottom) {
+                        if capped {
+                            LinearGradient(colors: [Palette.card.opacity(0), Palette.card], startPoint: .top, endPoint: .bottom).frame(height: 56).allowsHitTesting(false)
+                        }
+                    }
                     .rewritten(m.text)
             }
-            .buttonStyle(.plain).accessibilityHint(m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
+            .buttonStyle(.plain)
+            .accessibilityHint(m.permission && tall ? (opened ? "Show less" : "Show the whole command") : m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
             .accessibilityAddTraits(picked ? .isSelected : [])
+            if m.permission && tall {
+                Button { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } } label: {
+                    Label(opened ? "Show less" : "Show all", systemImage: opened ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft).frame(minHeight: 32)
+                }
+                .buttonStyle(.plain)
+            }
             if !m.pictures.isEmpty { PictureStrip(m: m, height: m.open ? 150 : 96) }
             if !m.links.isEmpty { LinkRow(m: m) }
             if m.open { Answers(m: m) }
