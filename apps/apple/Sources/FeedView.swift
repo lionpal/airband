@@ -260,14 +260,7 @@ struct FeedView: View {
                 _ = dy
                 // far enough, or flung: the chat goes off to the right and everyone's is there; else it springs back
                 if dx > chatWidth * Drawer.far || g.predictedEndTranslation.width - dx > Drawer.fling {
-                    withAnimation(.snappy(duration: 0.22)) { backDrag = chatWidth } completion: {
-                        var now = Transaction()
-                        now.disablesAnimations = true
-                        withTransaction(now) {
-                            model.look()
-                            backDrag = 0
-                        }
-                    }
+                    goBack()
                 } else {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
                 }
@@ -361,6 +354,18 @@ extension FeedView {
 }
 
 extension FeedView {
+    /// Back to everyone's chat: this one goes off to the right with everyone's under it, then everyone's is the chat.
+    func goBack() {
+        withAnimation(.snappy(duration: 0.22)) { backDrag = max(chatWidth, 1) } completion: {
+            var now = Transaction()
+            now.disablesAnimations = true
+            withTransaction(now) {
+                model.look()
+                backDrag = 0
+            }
+        }
+    }
+
     /// The chat, which a swipe from the left edge pulls to the right on the way back to everyone's: it follows
     /// his finger, and everyone's chat shows behind it, a little to the left and dimmed, coming into place as
     /// it is uncovered.
@@ -378,6 +383,20 @@ extension FeedView {
                     .background(backDrag > 0 ? Palette.ground : .clear)
                     .shadow(color: .black.opacity(backDrag > 0 ? 0.35 : 0), radius: 12, x: -4)
                     .offset(x: backDrag)
+            }
+            // back with one tap of the thumb holding the phone: half a button hanging off the middle of the left
+            // edge, see-through, so it covers almost nothing. It goes as a swipe back does
+            .overlay(alignment: .leading) {
+                if team != nil && backDrag == 0 {
+                    Button { goBack() } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 14, weight: .bold)).foregroundStyle(Palette.ink.opacity(0.85))
+                            .frame(width: 26, height: 60)
+                            .background(Palette.raised.opacity(0.55), in: UnevenRoundedRectangle(bottomTrailingRadius: 30, topTrailingRadius: 30))
+                            // a bigger place to tap than to see
+                            .frame(width: 44, height: 80, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Back").transition(.opacity)
+                }
             }
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
