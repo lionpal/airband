@@ -289,7 +289,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
             Routed::Sure(t) => t,
             Routed::Elsewhere(other) => {
                 log(format!("← radio: {} characters → {}, on another computer", text.chars().count(), short_id(&other.id)));
-                return Err(Reply { elsewhere: Some(other.id.into()), ..Reply::default() });
+                return Err(Reply { elsewhere: Some(other.id), ..Reply::default() });
             }
             Routed::New(mut idea) => {
                 idea.task.push_str(&files);
