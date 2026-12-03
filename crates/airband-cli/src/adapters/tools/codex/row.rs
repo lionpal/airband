@@ -7,9 +7,8 @@ use serde_json::json;
 
 #[test]
 fn every_row_fact_this_code_asks_for_is_there_and_his_words_are_one_whole_word_of_its_command() {
-    crate::adapters::golden::row_has(NAME, &["home", "home_env", "program", "control_socket", "hooks_file", "sessions"]);
     // it is handed words by the command its row gives, his words one whole word of it
-    let run = tool_row(NAME).unwrap().command("deliver", &[("program", "prog"), ("session", "t1"), ("words", "--yes {session}")]);
+    let run = tool_row(NAME).unwrap().command(crate::adapters::tools::codex::Row::Deliver, &[("program", "prog"), ("session", "t1"), ("words", "--yes {session}")]);
     assert_eq!(run.first().map(String::as_str), Some("prog"));
     assert!(run.contains(&"t1".to_string()) && run.contains(&"--yes {session}".to_string()) && !run.iter().any(|w| w == "{words}"), "{run:?}");
 }

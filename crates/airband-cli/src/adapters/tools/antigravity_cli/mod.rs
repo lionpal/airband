@@ -16,6 +16,8 @@
 //! - no way into a session that is open: his words reach only an agent the tower holds;
 //! - no hook when a session ends: one has ended when the lock it holds while open (`presence/`) is let go.
 #![cfg_attr(test, allow(clippy::disallowed_macros, reason = "fixtures in the tool's own shapes"))]
+mod keys;
+pub(crate) use keys::Row;
 mod commands;
 use crate::adapters::hooks::On;
 use airband_core::agent::{Agent, AgentEvent, Event, PermissionAsk};
@@ -32,7 +34,7 @@ fn home() -> PathBuf {
     crate::adapters::tool_home(NAME)
 }
 fn state() -> PathBuf {
-    home().join(crate::adapters::row_says(NAME, "state"))
+    home().join(crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::State))
 }
 
 // ---- its hooks ----
@@ -236,7 +238,7 @@ fn forget_all_but(open: &[PathBuf]) {
 /// The folder each conversation was last had in, by its own record of the latest in each folder. A conversation
 /// that is not the latest anywhere has no folder by that record.
 fn folders() -> Vec<(String, String)> {
-    let path = state().join(crate::adapters::row_says(NAME, "last_conversations"));
+    let path = state().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::LastConversations));
     let read: Option<std::collections::BTreeMap<String, String>> = airband_io::files::read_bytes(&path).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok());
     read.unwrap_or_default().into_iter().filter(|(folder, id)| !folder.is_empty() && !id.is_empty()).collect()
 }
@@ -288,7 +290,7 @@ fn file_path(uri: &str) -> Option<String> {
 }
 
 fn transcript_of(id: &str) -> PathBuf {
-    state().join(crate::adapters::row_says(NAME, "brain")).join(id).join(crate::adapters::row_says(NAME, "transcript"))
+    state().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::Brain)).join(id).join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::Transcript))
 }
 
 /// The kind of lock its row says a conversation holds on its file in `presence/`: `system` is the system's own
@@ -301,14 +303,14 @@ const SYSTEM_LOCK: &str = "system";
 /// when that folder cannot be read (it is not on this computer), or when its row says it locks some other way
 /// than the one asked here.
 fn open() -> Option<Vec<crate::adapters::Open>> {
-    let dir = state().join(crate::adapters::row_says(NAME, "presence"));
-    if crate::adapters::row_says(NAME, "presence_lock") != SYSTEM_LOCK || !dir.is_dir() {
+    let dir = state().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::Presence));
+    if crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::PresenceLock) != SYSTEM_LOCK || !dir.is_dir() {
         return None;
     }
     let files = airband_io::files::entries(&dir).ok()?;
     let folders = folders();
     let ids: Vec<String> = files.iter().filter(|f| f.extension().is_some_and(|e| e == "lock")).filter_map(|f| f.file_stem().and_then(|s| s.to_str()).map(String::from)).collect();
-    let own = own_folders(&state().join(crate::adapters::row_says(NAME, "summaries")), &ids.iter().map(String::as_str).collect::<Vec<_>>());
+    let own = own_folders(&state().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::Summaries)), &ids.iter().map(String::as_str).collect::<Vec<_>>());
     let mut open = Vec::new();
     let mut transcripts = Vec::new();
     for file in files {
@@ -337,7 +339,7 @@ fn open() -> Option<Vec<crate::adapters::Open>> {
 /// The folders it has had conversations in, by its record of the latest in each, with when that one was last
 /// written to.
 fn worked() -> Vec<crate::adapters::Worked> {
-    let conversations = state().join(crate::adapters::row_says(NAME, "conversations"));
+    let conversations = state().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::Conversations));
     let found = folders().into_iter().filter_map(|(folder, id)| {
         // a conversation's file is its id and `.db`, as it names them
         let at = crate::adapters::written(&conversations.join(&id).with_extension("db"))?;
@@ -383,12 +385,13 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     acp: Some(&crate::adapters::Acp { leave: Some(acp_leave), record: None }),
     glance: Some(glance),
     commands: Some(commands::commands),
+    row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };
 
 /// Its hooks file, only once it has been run on this computer: its own folder is there.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
-    state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, "hooks_file")), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Named(ENTRY), shell: crate::adapters::hooks::Shell::Own })
+    state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Named(ENTRY), shell: crate::adapters::hooks::Shell::Own })
 }
 
 #[cfg(test)]

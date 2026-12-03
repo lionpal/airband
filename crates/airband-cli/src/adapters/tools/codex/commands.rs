@@ -24,15 +24,15 @@ pub(super) fn commands(agent: &Agent, listed: Option<&[Listed]>) -> Option<Found
 
 /// Every skill Codex reads for this folder, each under the name its session lists it by.
 fn written(cwd: Option<&Path>, home: &Path, user: &Path, watch: &mut Vec<PathBuf>) -> Vec<Written> {
-    let skills_dir = crate::adapters::row_says(NAME, "skills_folder");
-    let agents_skills = crate::adapters::row_says(NAME, "agents_skills");
+    let skills_dir = crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::SkillsFolder);
+    let agents_skills = crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::AgentsSkills);
     let mut found = Vec::new();
     for dir in cwd.map(upward).unwrap_or_default() {
         found.extend(skills(&dir.join(&agents_skills), Source::Project, watch));
     }
     found.extend(skills(&user.join(&agents_skills), Source::His, watch));
     found.extend(skills(&home.join(&skills_dir), Source::His, watch));
-    found.extend(skills(&home.join(&skills_dir).join(crate::adapters::row_says(NAME, "system_skills")), Source::Tool, watch));
+    found.extend(skills(&home.join(&skills_dir).join(crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::SystemSkills)), Source::Tool, watch));
     found.extend(plugins(home, &skills_dir, watch));
     found.into_iter().map(|w| Written { name: format!("${}", w.name), ..w }).collect()
 }
@@ -44,11 +44,11 @@ fn plugins(home: &Path, skills_dir: &str, watch: &mut Vec<PathBuf>) -> Vec<Writt
     struct Manifest {
         name: String,
     }
-    let cache = home.join(crate::adapters::row_says(NAME, "plugins_cache"));
+    let cache = home.join(crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::PluginsCache));
     watch.push(cache.clone());
     let mut found = Vec::new();
     for version in sorted(&cache).iter().flat_map(|from| sorted(from)).flat_map(|plugin| sorted(&plugin)) {
-        let Some(plugin) = airband_io::files::read_text(&version.join(crate::adapters::row_says(NAME, "plugin_manifest"))).ok().flatten().and_then(|t| serde_json::from_str::<Manifest>(&t).ok()) else { continue };
+        let Some(plugin) = airband_io::files::read_text(&version.join(crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::PluginManifest))).ok().flatten().and_then(|t| serde_json::from_str::<Manifest>(&t).ok()) else { continue };
         found.extend(skills(&version.join(skills_dir), Source::Plugin, watch).into_iter().map(|w| Written { name: format!("{}:{}", plugin.name, w.name), ..w }));
     }
     found

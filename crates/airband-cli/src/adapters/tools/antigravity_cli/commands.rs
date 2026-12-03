@@ -24,22 +24,22 @@ pub(super) fn commands(agent: &Agent, listed: Option<&[Listed]>) -> Option<Found
 /// Every skill agy reads for this folder.
 fn written(cwd: Option<&Path>, home: &Path, watch: &mut Vec<PathBuf>) -> Vec<Written> {
     let row = crate::adapters::tool_row(NAME);
-    let roots = row.map(|t| t.command("customization_folders", &[])).unwrap_or_default();
-    let skills_dir = crate::adapters::row_says(NAME, "skills_folder");
+    let roots = row.map(|t| t.command(crate::adapters::tools::antigravity_cli::Row::CustomizationFolders, &[])).unwrap_or_default();
+    let skills_dir = crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::SkillsFolder);
     let mut found = Vec::new();
     for dir in cwd.map(upward).unwrap_or_default() {
         for root in &roots {
             found.extend(skills(&dir.join(root).join(&skills_dir), Source::Project, watch));
         }
     }
-    let config = home.join(crate::adapters::row_says(NAME, "config_folder"));
+    let config = home.join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::ConfigFolder));
     found.extend(skills(&config.join(&skills_dir), Source::His, watch));
-    let plugins = config.join(crate::adapters::row_says(NAME, "plugins_folder"));
+    let plugins = config.join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::PluginsFolder));
     watch.push(plugins.clone());
     for plugin in sorted(&plugins) {
         found.extend(skills(&plugin.join(&skills_dir), Source::Plugin, watch));
     }
-    let builtin = home.join(crate::adapters::row_says(NAME, "state")).join(crate::adapters::row_says(NAME, "builtin_folder"));
+    let builtin = home.join(crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::State)).join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::BuiltinFolder));
     found.extend(skills(&builtin.join(&skills_dir), Source::Tool, watch));
     found
 }

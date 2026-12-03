@@ -11,7 +11,7 @@ use serde_json::json;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
 
-pub(super) const LISTENER: Listener = Listener { is: Interface { name: "realtime", can: &[], told: &[crate::models::field::STREAM, crate::models::field::PASS, crate::models::field::AUTH] }, wire: &WIRE, pass, once: true };
+pub(super) const LISTENER: Listener = Listener { is: Interface { name: "realtime", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: true };
 
 const WIRE: Wire = Wire { connect, audio, end: |_| Message::text(json!({ "type": "input_audio_buffer.commit" }).to_string()), read, header: false, reopens: false };
 
@@ -25,7 +25,7 @@ fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) 
         "expires_after": { "anchor": "created_at", "seconds": 600 },
         "session": { "type": "transcription", "audio": { "input": {
             "format": { "type": "audio/pcm", "rate": SESSION_RATE },
-            "transcription": { "model": set.get(crate::models::field::MODEL).cloned().unwrap_or_default() },
+            "transcription": { "model": set.get(crate::models::field::MODEL.name()).cloned().unwrap_or_default() },
             "turn_detection": null,
         } } },
     });

@@ -87,17 +87,17 @@ impl std::fmt::Display for Trouble {
 }
 
 /// What Claude Code's row says about it.
-fn row(what: &str) -> String {
+fn row(what: impl airband_core::catalog::Key) -> String {
     crate::adapters::row_says(HARNESS, what)
 }
 /// The arguments that start a sign-in, as the row lists them; nothing when it lists none, never the tool run bare.
 pub(crate) fn sign_in_args() -> Option<Vec<String>> {
-    crate::adapters::tool_row(HARNESS).and_then(|t| t.with.get("sign_in")).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>()).filter(|a| !a.is_empty())
+    crate::adapters::tool_row(HARNESS).and_then(|t| t.said(crate::adapters::tools::claude_code::Row::SignIn)).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>()).filter(|a| !a.is_empty())
 }
 
 /// Where in the tool's login item, and in a saved copy of it, the account's login is kept: its row says.
 pub(super) fn login_key() -> String {
-    row("login_key")
+    row(crate::adapters::tools::claude_code::Row::LoginKey)
 }
 /// What the tool is called, and who makes it, as its row has them: for what he is told.
 fn tool() -> String {
@@ -133,12 +133,12 @@ fn sha8(s: &str) -> String {
 /// names when that is set, else the home folder itself.
 fn login_item(moved: Option<&std::path::Path>) -> vault::Item {
     if !cfg!(target_os = "macos") {
-        let named = crate::adapters::env(&row("credentials_env")).filter(|d| !d.is_empty()).map(PathBuf::from);
-        return vault::Item::LoginIn(named.or_else(|| moved.map(PathBuf::from)).unwrap_or_else(|| config::home().join(row("home"))));
+        let named = crate::adapters::env(&row(crate::adapters::tools::claude_code::Row::CredentialsEnv)).filter(|d| !d.is_empty()).map(PathBuf::from);
+        return vault::Item::LoginIn(named.or_else(|| moved.map(PathBuf::from)).unwrap_or_else(|| config::home().join(row(airband_core::catalog::ToolKey::Home))));
     }
     vault::Item::Keychain(match moved {
-        Some(d) => format!("{}-{}", row("keychain_service"), sha8(&d.to_string_lossy())),
-        None => row("keychain_service"),
+        Some(d) => format!("{}-{}", row(crate::adapters::tools::claude_code::Row::KeychainService), sha8(&d.to_string_lossy())),
+        None => row(crate::adapters::tools::claude_code::Row::KeychainService),
     })
 }
 
@@ -155,10 +155,10 @@ impl Here {
         let vault: Box<dyn vault::Vault> = if cfg!(target_os = "macos") { Box::new(vault::Keychain { saved: place("AIRBAND_STAND_IN_VAULT_ITEM", "airband".into()) }) } else { Box::new(vault::Files { sealed: dir().join("logins.sealed") }) };
         Here {
             vault,
-            api: place("AIRBAND_STAND_IN_ACCOUNTS", row("accounts_api")),
-            token_url: place("AIRBAND_STAND_IN_TOKENS", row("accounts_token")),
+            api: place("AIRBAND_STAND_IN_ACCOUNTS", row(crate::adapters::tools::claude_code::Row::AccountsApi)),
+            token_url: place("AIRBAND_STAND_IN_TOKENS", row(crate::adapters::tools::claude_code::Row::AccountsToken)),
             dir: dir(),
-            account_file: moved.unwrap_or_else(config::home).join(row("account_file")),
+            account_file: moved.unwrap_or_else(config::home).join(row(crate::adapters::tools::claude_code::Row::AccountFile)),
             live,
             user: config::account().map(|a| a.login).filter(|l| !l.is_empty()).ok_or_else(|| "This computer's account has no login name.".into()),
         }
@@ -238,7 +238,7 @@ fn identity(here: &Here, email: &str, live: bool) -> airband_core::identity::Acc
         let at = crate::adapters::Looking { tool_home: folder.clone(), user_home: folder, env: &|_| None, keychain: &|_| None };
         return crate::adapters::identity_of(HARNESS, &at);
     }
-    saved::saved(here, email).ok().flatten().map(|d| crate::adapters::identity_in_copy(HARNESS, &row("account_file"), &d)).unwrap_or_default()
+    saved::saved(here, email).ok().flatten().map(|d| crate::adapters::identity_in_copy(HARNESS, &row(crate::adapters::tools::claude_code::Row::AccountFile), &d)).unwrap_or_default()
 }
 
 fn account(email: String, identity: airband_core::identity::AccountIdentity, live: bool, checked: Res<Vec<airband_core::radio::Limit>>) -> Account {
@@ -416,18 +416,18 @@ fn add_in(here: &Here) -> Res<String> {
     airband_io::files::make_folder(&tmp).map_err(|e| e.to_string())?;
     let service = login_item(Some(&tmp));
     // what the tool's own account file must hold for a sign-in to start at once, as its row has it
-    airband_io::files::write_atomic(&tmp.join(row("account_file")), row("account_seed")).map_err(|e| e.to_string())?;
+    airband_io::files::write_atomic(&tmp.join(row(crate::adapters::tools::claude_code::Row::AccountFile)), row(crate::adapters::tools::claude_code::Row::AccountSeed)).map_err(|e| e.to_string())?;
     println!("A browser opens: sign in to the account to add. The login in use now is not touched.");
-    let program = row("program");
-    let status = airband_io::child::command(&program).args(sign_in_args().ok_or_else(|| Trouble::Said(format!("airband does not know how {} is signed in to.", tool())))?).env(row("home_env"), &tmp).env_remove(row("credentials_env")).status().map_err(|e| Trouble::Said(format!("could not run {program}: {e}")));
+    let program = row(airband_core::catalog::ToolKey::Program);
+    let status = airband_io::child::command(&program).args(sign_in_args().ok_or_else(|| Trouble::Said(format!("airband does not know how {} is signed in to.", tool())))?).env(row(airband_core::catalog::ToolKey::HomeEnv), &tmp).env_remove(row(crate::adapters::tools::claude_code::Row::CredentialsEnv)).status().map_err(|e| Trouble::Said(format!("could not run {program}: {e}")));
     let result = (|| -> Res<String> {
         if !status?.success() {
             return Err("The sign-in did not finish.".into());
         }
         let blob: Value = serde_json::from_str(&here.vault.read(&service, here.user()?)?.ok_or("The sign-in saved no login.")?).map_err(|e| e.to_string())?;
         let oauth = blob.get(login_key()).cloned().ok_or("The sign-in saved no login for an account.")?;
-        let acct = live::oauth_account(&tmp.join(row("account_file"))).ok_or("The sign-in saved no account record.")?;
-        let email = acct.get(row("account_email")).and_then(|e| e.as_str()).map(String::from).ok_or("The account record has no email.")?;
+        let acct = live::oauth_account(&tmp.join(row(crate::adapters::tools::claude_code::Row::AccountFile))).ok_or("The sign-in saved no account record.")?;
+        let email = acct.get(row(crate::adapters::tools::claude_code::Row::AccountEmail)).and_then(|e| e.as_str()).map(String::from).ok_or("The account record has no email.")?;
         locked(here, || saved::keep(here, &email, &oauth, &acct))??;
         Ok(email)
     })();

@@ -7,7 +7,6 @@ use serde_json::json;
 
 #[test]
 fn every_row_fact_this_code_asks_for_is_there() {
-    crate::adapters::golden::row_has(HARNESS, &["home", "home_env", "pid_env", "entry_env", "inbox_env", "inbox_token_env", "inbox_scheme", "artifact_link", "headless_entry", "server_tool", "account_file", "account_seed", "account_email", "accounts_api", "accounts_token", "accounts_profile", "accounts_usage", "account_record", "beta_header", "keychain_service", "credentials_file", "credentials_env", "login_key", "oauth_beta", "oauth_client", "program", "hooks_file", "sessions", "projects", "subagent_transcript", "session_kind", "session_entry"]);
     // a sign-in is started by the arguments the row lists, none written in the code
     assert_eq!(super::accounts::sign_in_args().unwrap(), ["auth", "login"]);
 }

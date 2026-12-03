@@ -55,16 +55,21 @@ pub struct By {
 
 impl By {
     /// Something the interface is told, as text. Empty when the row does not say.
-    pub fn text(&self, name: &str) -> &str {
-        crate::catalog::row_text(self.with.get(name))
+    pub fn text(&self, name: impl crate::catalog::Key) -> &str {
+        crate::catalog::row_text(self.with.get(name.name()))
     }
-    pub fn flag(&self, name: &str) -> bool {
-        self.with.get(name).and_then(Value::as_bool).unwrap_or(false)
+    /// Does the row say yes under that name? No when it does not say.
+    pub fn flag(&self, name: impl crate::catalog::Key) -> bool {
+        self.with.get(name.name()).and_then(Value::as_bool).unwrap_or(false)
+    }
+    /// What the row says under that name, as written. Nothing when it does not say.
+    pub fn said(&self, name: impl crate::catalog::Key) -> Option<&Value> {
+        self.with.get(name.name())
     }
     /// How this service is handed a key: the header it goes in and what stands before it there. Nothing when
     /// the row does not say; an interface that sends a key then has no way to, and says so.
     pub fn auth(&self) -> Option<Auth> {
-        self.with.get("auth").and_then(|a| serde_json::from_value(a.clone()).ok())
+        self.with.get(crate::catalog::ByKey::Auth.name()).and_then(|a| serde_json::from_value(a.clone()).ok())
     }
     /// The header a key goes in for this service and its value there, for sending with a request. Nothing
     /// for a service that is sent no key. Err when there is a key to send and the row does not say how:
@@ -75,8 +80,8 @@ impl By {
         }
         self.auth().map(|a| Some((a.header.clone(), a.value(key)))).ok_or(Untold)
     }
-    pub fn list(&self, name: &str) -> Vec<String> {
-        self.with.get(name).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+    pub fn list(&self, name: impl crate::catalog::Key) -> Vec<String> {
+        self.with.get(name.name()).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
     }
 }
 

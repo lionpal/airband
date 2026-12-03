@@ -69,6 +69,10 @@ pub(super) struct ToolRow {
     with: BTreeMap<String, Value>,
     #[serde(default)]
     commands: crate::commands::Terms,
+    #[serde(default)]
+    model_names: BTreeMap<String, String>,
+    #[serde(default)]
+    not_models: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -158,12 +162,12 @@ pub(super) fn read(text: &str) -> Result<Catalog, String> {
                 .filter_map(|l| serde_json::from_value::<crate::tools::Launcher>(l).map_err(|e| left_out.push(format!("{}: a launcher ({e})", t.id))).ok())
                 .map(|l| crate::tools::Launcher { harness: t.id.clone(), ..l })
                 .collect();
-            Tool { id: t.id, name: t.name, maker: t.maker, first: t.first, launchers, with: t.with, commands: t.commands }
+            Tool { id: t.id, name: t.name, maker: t.maker, first: t.first, launchers, with: t.with, commands: t.commands, model_names: t.model_names, not_models: t.not_models }
         })
         .collect();
     // a phrase or a retired id that is not text is left out and said, like any row; `rev` is what the copy is, so
     // a copy without a readable one is not read at all
     let phrases = each::<String>(doc.phrases, "phrase", &mut left_out);
-    let retired = each::<String>(doc.retired, "retired", &mut left_out);
+    let retired = each::<Retired>(doc.retired, "retired", &mut left_out);
     Ok(Catalog { rev: doc.rev, hash: doc.hash, providers, tools, models, servers, links, secrets, terminals, frames, installers, contact, machines, phrases, retired, left_out })
 }

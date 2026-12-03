@@ -4,7 +4,7 @@ use std::path::Path;
 /// The setting a voice service's voice is chosen by, for a host that lays out its own voice picker.
 #[uniffi::export]
 pub fn voice_setting() -> String {
-    crate::models::field::VOICE.to_string()
+    crate::models::field::VOICE.name().to_string()
 }
 
 /// Who made each model the catalog lists and under what license, each once and as the catalog words it, for

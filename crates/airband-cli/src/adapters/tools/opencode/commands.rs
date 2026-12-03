@@ -26,26 +26,26 @@ pub(super) fn commands(agent: &Agent, listed: Option<&[Listed]>) -> Option<Found
 
 /// His OpenCode config folder: under the folder his system names for settings, or its usual place.
 fn config_folder() -> PathBuf {
-    let base = crate::adapters::env(&crate::adapters::row_says(NAME, "config_env")).map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(crate::adapters::row_says(NAME, "config_home")));
-    base.join(crate::adapters::row_says(NAME, "config"))
+    let base = crate::adapters::env(&crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::ConfigEnv)).map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::ConfigHome)));
+    base.join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::Config))
 }
 
 /// Every command he wrote that OpenCode reads for this folder.
 fn written(cwd: Option<&Path>, config: &Path, watch: &mut Vec<PathBuf>) -> Vec<Written> {
-    let project = crate::adapters::row_says(NAME, "project_folder");
+    let project = crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::ProjectFolder);
     let mut found = Vec::new();
     for dir in cwd.map(upward).unwrap_or_default() {
         found.extend(in_folder(&dir.join(&project), Source::Project, watch));
-        found.extend(in_settings(&dir.join(crate::adapters::row_says(NAME, "settings")), Source::Project, watch));
+        found.extend(in_settings(&dir.join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::Settings)), Source::Project, watch));
     }
     found.extend(in_folder(config, Source::His, watch));
-    found.extend(in_settings(&config.join(crate::adapters::row_says(NAME, "settings")), Source::His, watch));
+    found.extend(in_settings(&config.join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::Settings)), Source::His, watch));
     found
 }
 
 /// The command files in one of its folders, under each of the names OpenCode reads.
 fn in_folder(folder: &Path, source: Source, watch: &mut Vec<PathBuf>) -> Vec<Written> {
-    let names = crate::adapters::tool_row(NAME).map(|t| t.command("commands_folders", &[])).unwrap_or_default();
+    let names = crate::adapters::tool_row(NAME).map(|t| t.command(crate::adapters::tools::opencode::Row::CommandsFolders, &[])).unwrap_or_default();
     names.iter().flat_map(|n| command_files(&folder.join(n), source, Naming::Path, watch)).collect()
 }
 

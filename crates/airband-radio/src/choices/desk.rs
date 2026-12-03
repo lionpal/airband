@@ -208,7 +208,7 @@ impl Desk {
             }
             ChoicePlace::Service => {
                 let mut set: HashMap<String, String> = pick.set.into_iter().collect();
-                set.insert(crate::models::field::VOICE.into(), name);
+                set.insert(crate::models::field::VOICE.name().into(), name);
                 self.choose_for(ChoiceJob::Voice, service_id(&pick.id, &pick.offer), None, set, false)
             }
         }

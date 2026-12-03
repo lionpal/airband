@@ -54,8 +54,8 @@ pub fn check(c: &Catalog) -> Result<(), String> {
         }
     }
     // a job has one model to start with at most
-    for m in c.models.iter().filter(|m| m.with.get("usual").and_then(|u| u.as_bool()) == Some(true)) {
-        if c.models.iter().filter(|o| o.job == m.job && o.with.get("usual").and_then(|u| u.as_bool()) == Some(true)).count() != 1 {
+    for m in c.models.iter().filter(|m| m.usual()) {
+        if c.models.iter().filter(|o| o.job == m.job && o.usual()).count() != 1 {
             return Err(format!("{}: another model for its job is marked usual too", m.kind));
         }
     }

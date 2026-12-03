@@ -708,7 +708,7 @@ mod tests {
     fn a_first_run_starts_with_his_tools_sign_in_and_the_two_models_on_the_phone() {
         // listening and speaking: the rows the catalogue marks usual for each, nothing he has to give
         let saved = Saved::fresh(&phone());
-        let marked = |job: Job| airband_core::catalog::current().models.iter().filter(|m| m.job == job && m.with.get(crate::models::field::USUAL).and_then(|u| u.as_bool()) == Some(true)).map(|m| m.kind.clone()).collect::<Vec<_>>();
+        let marked = |job: Job| airband_core::catalog::current().models.iter().filter(|m| m.job == job && m.said(crate::models::field::USUAL).and_then(|u| u.as_bool()) == Some(true)).map(|m| m.kind.clone()).collect::<Vec<_>>();
         assert_eq!(saved.ears.as_ref().map(|p| vec![p.id.clone()]), Some(marked(Job::Ears)));
         assert_eq!(saved.voice.as_ref().map(|p| vec![p.id.clone()]), Some(marked(Job::Voice)));
         assert!(saved.ears.iter().chain(saved.voice.iter()).all(|p| p.place == ChoicePlace::Phone));
@@ -724,7 +724,7 @@ mod tests {
         // a phone whose system is too old for the listening model: nothing is chosen for listening, and the
         // list says why, so he can pick something else
         let (m, _) = crate::models::usual_row(&phone(), Job::Ears).expect("a usual listening model");
-        let least = m.with.get(crate::models::field::MIN_OS).and_then(|n| n.get("ios")).and_then(|v| v.as_u64()).expect("the listening model names the system it needs") as u32;
+        let least = m.said(crate::models::field::MIN_OS).and_then(|n| n.get("ios")).and_then(|v| v.as_u64()).expect("the listening model names the system it needs") as u32;
         let old = HostDevice { os_version: least - 1, ..phone() };
         assert!(Saved::fresh(&old).ears.is_none() && Saved::fresh(&old).voice.is_some());
         let chooser = Chooser::open("", old);
@@ -915,7 +915,7 @@ mod ready_tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.bin"), "abc").unwrap();
         std::fs::write(folder.join(crate::models::WHOLE), "").unwrap();
-        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64))], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.to_string(), serde_json::json!("Getting it ready"))].into() }
+        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64))], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() }
     }
 
     #[test]

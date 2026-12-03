@@ -12,13 +12,13 @@ fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
     let set = |field: &str| voice.get(Job::Voice, field);
     // the interface does not say the rate in a way every service agrees on, so the row or his setting does
     // nothing given is said as that, never as an empty rate
-    let given = set(crate::models::field::RATE);
+    let given = set(crate::models::field::RATE.name());
     let rate = match given.trim() {
         "" => super::rate_of(None),
         r => r.parse::<u64>().map_err(|_| format!("\"{r}\" is not a rate a voice can be played at. It is a number like 24000.")).and_then(|r| super::rate_of(Some(r))),
     }?;
-    let reach = super::Reach { url: format!("{}/audio/speech", set(crate::models::field::URL).trim_end_matches('/')), auth: super::key_header(by, &voice.key)?, headers: Vec::new(), rate, service: super::Answering::of(provider) };
-    Ok(Box::new(SpeechServer { reach, model: set(crate::models::field::MODEL), voice: set(crate::models::field::VOICE) }))
+    let reach = super::Reach { url: format!("{}/audio/speech", set(crate::models::field::URL.name()).trim_end_matches('/')), auth: super::key_header(by, &voice.key)?, headers: Vec::new(), rate, service: super::Answering::of(provider) };
+    Ok(Box::new(SpeechServer { reach, model: set(crate::models::field::MODEL.name()), voice: set(crate::models::field::VOICE.name()) }))
 }
 
 /// Any service that speaks the common speech interface: `POST {url}/audio/speech`, asked for raw 16-bit mono PCM.

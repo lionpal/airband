@@ -19,6 +19,8 @@
 //! One thing he has to do himself, once: Codex runs a hook only after he has looked at it and trusted it
 //! (`/hooks` inside Codex), and again whenever it changes. `airband install` writes the hooks and says so.
 #![expect(clippy::disallowed_macros, reason = "speaks the tool's own app-server protocol")]
+mod keys;
+pub(crate) use keys::Row;
 mod commands;
 use crate::adapters::Still;
 use crate::adapters::env;
@@ -70,8 +72,8 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
 
 /// His words into that session as a turn of his own, by Codex's own queue.
 fn deliver(session: &str, words: &str) -> Result<(), String> {
-    let program = crate::adapters::row_says(NAME, "program");
-    let argv = crate::adapters::tool_row(NAME).map(|t| t.command("deliver", &[("program", &program), ("session", session), ("words", words)])).unwrap_or_default();
+    let program = crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::Program);
+    let argv = crate::adapters::tool_row(NAME).map(|t| t.command(crate::adapters::tools::codex::Row::Deliver, &[("program", &program), ("session", session), ("words", words)])).unwrap_or_default();
     let (program, args) = argv.split_first().ok_or("its row gives no way to hand it words")?;
     // what it writes on failing is its own, and can hold his words: never read to him or logged
     let done = airband_io::child::command(program).args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map_err(|e| format!("{} could not be started: {e}", crate::adapters::called(NAME).0))?;
@@ -381,7 +383,7 @@ fn worked_in(codex: &std::path::Path) -> Vec<crate::adapters::Worked> {
     let inside = |dirs: Vec<PathBuf>| -> Vec<PathBuf> { dirs.iter().filter_map(|d| airband_io::files::entries(d).ok()).flatten().collect() };
     // newest first by when each was last written, read as a time, never by how its path sorts as text. A
     // session's file is known by its first line (`session_meta`), never by its name's ending
-    let mut files: Vec<(u64, PathBuf)> = inside(inside(inside(inside(vec![codex.join(crate::adapters::row_says(NAME, "sessions"))])))).into_iter().filter_map(|p| Some((crate::adapters::written(&p)?, p))).collect();
+    let mut files: Vec<(u64, PathBuf)> = inside(inside(inside(inside(vec![codex.join(crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::Sessions))])))).into_iter().filter_map(|p| Some((crate::adapters::written(&p)?, p))).collect();
     files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     let found = files.iter().take(300).filter_map(|(at, file)| {
         let first = airband_io::files::first_lines(file, 1).ok()?.into_iter().next()?;
@@ -432,7 +434,7 @@ impl crate::adapters::hooks::Kind for Hook {
 
 /// The socket Codex's app server listens on, under its home, as its row has it.
 fn control_socket() -> PathBuf {
-    home().join(crate::adapters::row_says(NAME, "control_socket"))
+    home().join(crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::ControlSocket))
 }
 fn home() -> PathBuf {
     crate::adapters::tool_home(NAME)
@@ -448,13 +450,14 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
     glance: Some(glance),
     commands: Some(commands::commands),
+    row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };
 
 /// Its hooks file, only when Codex is on this computer. Codex runs a hook only once he has trusted it, and asks
 /// again whenever the file changes.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
-    home().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, "hooks_file")), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Common, shell: crate::adapters::hooks::Shell::Own })
+    home().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Common, shell: crate::adapters::hooks::Shell::Own })
 }
 
 #[cfg(test)]

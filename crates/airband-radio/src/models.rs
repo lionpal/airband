@@ -34,7 +34,7 @@ pub(crate) fn usual(device: &HostDevice, job: airband_core::providers::Job) -> O
 }
 
 fn is_usual(m: &Model) -> bool {
-    m.with.get(field::USUAL).and_then(|u| u.as_bool()) == Some(true)
+    m.said(field::USUAL).and_then(|u| u.as_bool()) == Some(true)
 }
 
 pub(crate) mod field;
@@ -127,7 +127,7 @@ pub(crate) fn steps_over(folder: &Path) {
 /// How long getting the model ready takes the first time at most, as measured on a phone, in minutes, when its
 /// row says ([`field::PREPARE_MINUTES`]).
 pub(crate) fn prepare_minutes(m: &Model) -> Option<u64> {
-    m.with.get(field::PREPARE_MINUTES).and_then(|n| n.as_u64()).filter(|n| *n > 0)
+    m.said(field::PREPARE_MINUTES).and_then(|n| n.as_u64()).filter(|n| *n > 0)
 }
 
 /// One of the voices a voice model can speak in.

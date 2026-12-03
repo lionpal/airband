@@ -158,7 +158,7 @@ impl Files {
     /// Claude Code's own login file for an item: in the folder it names. A keychain item is not kept here.
     fn login_file(&self, item: &Item) -> Res<std::path::PathBuf> {
         match item {
-            Item::LoginIn(folder) => Ok(folder.join(super::row("credentials_file"))),
+            Item::LoginIn(folder) => Ok(folder.join(super::row(crate::adapters::tools::claude_code::Row::CredentialsFile))),
             other => Err(format!("{other:?} is not kept in a file")),
         }
     }

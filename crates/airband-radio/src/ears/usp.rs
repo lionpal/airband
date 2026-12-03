@@ -10,7 +10,7 @@ use serde_json::json;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
 
-pub(super) const LISTENER: Listener = Listener { is: Interface { name: "usp", can: &[], told: &[crate::models::field::STREAM, crate::models::field::PASS, crate::models::field::AUTH] }, wire: &WIRE, pass, once: false };
+pub(super) const LISTENER: Listener = Listener { is: Interface { name: "usp", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: false };
 
 const WIRE: Wire = Wire { connect, audio, end: |request| audio(request, &[]), read, header: true, reopens: true };
 
@@ -42,7 +42,7 @@ fn parse(message: &str) -> Option<(String, Value)> {
 /// Open the connection and say what is coming: the microphone's format, and the names worth listening for.
 fn connect(grant: &Pass, request: &str) -> Result<Socket, ()> {
     let (url, host) = grant.stream()?;
-    let url = super::with_query(&url, &[("language", grant.get(crate::models::field::LANGUAGE)), ("format", "simple"), ("profanity", "raw")]);
+    let url = super::with_query(&url, &[("language", grant.get(crate::models::field::LANGUAGE.name())), ("format", "simple"), ("profanity", "raw")]);
     let mut req = url.into_client_request().map_err(|_| ())?;
     req.headers_mut().insert("Authorization", airband_core::token::as_bearer(&grant.token).parse().map_err(|_| ())?);
     req.headers_mut().insert("X-ConnectionId", random_hex(16).parse().map_err(|_| ())?);

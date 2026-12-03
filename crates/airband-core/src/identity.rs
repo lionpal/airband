@@ -177,7 +177,7 @@ fn jwt_payload(token: &str) -> Option<Value> {
 
 /// A tool row's `with.account_id`, read and checked. A row without one has no sources.
 pub fn sources(with: &std::collections::BTreeMap<String, Value>) -> Result<Vec<IdSource>, String> {
-    let Some(v) = with.get("account_id") else { return Ok(Vec::new()) };
+    let Some(v) = with.get(crate::catalog::ToolKey::AccountId.name()) else { return Ok(Vec::new()) };
     let all: Vec<IdSource> = serde_json::from_value(v.clone()).map_err(|e| format!("account_id: {e}"))?;
     all.iter().try_for_each(IdSource::check)?;
     Ok(all)

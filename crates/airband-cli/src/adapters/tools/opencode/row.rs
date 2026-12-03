@@ -7,7 +7,6 @@ use serde_json::json;
 
 #[test]
 fn every_row_fact_this_code_asks_for_is_there() {
-    crate::adapters::golden::row_has(NAME, &["home", "home_env", "service", "user", "state", "data_home", "data_env", "record"]);
     // where it keeps its files, by the same rule as every tool, from its own row
     assert_eq!(crate::adapters::home_given(NAME, None), crate::config::home().join(".local/state"));
 }

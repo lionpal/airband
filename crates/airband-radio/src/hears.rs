@@ -76,7 +76,7 @@ fn transcriptions(with: &Use, provider: &Provider, by: &By, wav: &[u8], phrases:
     let edge = format!("airband{}", airband_core::encode::random_hex(12));
     let mut body = Vec::with_capacity(wav.len() + 600);
     let mut field = |name: &str, value: &str| body.extend_from_slice(format!("--{edge}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
-    field("model", &set(crate::models::field::MODEL));
+    field("model", &set(crate::models::field::MODEL.name()));
     field("response_format", "json");
     if !phrases.is_empty() {
         // the interface's own place for words to expect
@@ -85,7 +85,7 @@ fn transcriptions(with: &Use, provider: &Provider, by: &By, wav: &[u8], phrases:
     body.extend_from_slice(format!("--{edge}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"said.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
     body.extend_from_slice(wav);
     body.extend_from_slice(format!("\r\n--{edge}--\r\n").as_bytes());
-    let mut req = crate::net::Ask::post(format!("{}/audio/transcriptions", set(crate::models::field::URL).trim_end_matches('/')));
+    let mut req = crate::net::Ask::post(format!("{}/audio/transcriptions", set(crate::models::field::URL.name()).trim_end_matches('/')));
     // how this service takes a key is its row's to say; one sent no key needs nothing said
     req = crate::services::keyed(req, by, &with.key)?;
     // what went wrong is worded once, for every service, by the service's own row and name
@@ -103,6 +103,25 @@ pub fn check(with: &Use) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A row the phone reads (a model's, or a voice or listening service's `by`) says only what the phone
+    /// reads, by the names it knows (`models::field`): one written wrong is caught here.
+    #[test]
+    fn a_row_says_only_what_the_phone_reads() {
+        use airband_core::catalog::{ByKey, Key, ModelKey, unknown};
+        let known = [crate::models::field::Field::NAMES, ByKey::NAMES, ModelKey::NAMES];
+        let c = airband_core::catalog::built();
+        for m in &c.models {
+            let unknown = unknown(m.with.keys(), &known);
+            assert!(unknown.is_empty(), "{}: its row says what nothing reads: {unknown:?}", m.kind);
+        }
+        for p in &c.providers {
+            for o in p.offers.iter().filter(|o| matches!(o.job, Job::Voice | Job::Ears)) {
+                let unknown = unknown(o.by.with.keys(), &known);
+                assert!(unknown.is_empty(), "{} {}: its row says what nothing reads: {unknown:?}", p.id, o.id);
+            }
+        }
+    }
 
     #[test]
     fn every_listener_in_the_catalogue_is_one_this_build_has() {

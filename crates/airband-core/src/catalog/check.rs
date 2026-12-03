@@ -137,6 +137,18 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
     // a later copy says about that is not kept: a tool new to this build comes with no way to start it.
     for t in newer.tools.iter_mut() {
         (t.launchers, t.with) = own_start(built, &t.id);
+        // what models are called is only names: the copy's are taken, over this build's for the same id, and
+        // a name this build has that the copy does not say stays
+        if let Some(own) = built.tools.iter().find(|b| b.id == t.id) {
+            let mut names = own.model_names.clone();
+            names.append(&mut t.model_names);
+            t.model_names = names;
+            for id in &own.not_models {
+                if !t.not_models.contains(id) {
+                    t.not_models.push(id.clone());
+                }
+            }
+        }
     }
     if newer.providers.is_empty() {
         return Err("the catalog has no providers in it".into());
@@ -145,14 +157,14 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
     // (or lists it in a shape this build cannot read) and does not say it is retired, the compiled-in row
     // stays. What he has chosen keeps working.
     for known in &built.providers {
-        if !newer.providers.iter().any(|p| p.id == known.id) && !newer.retired.contains(&known.id) {
+        if !newer.providers.iter().any(|p| p.id == known.id) && !newer.retired.contains(&Retired::Provider(known.id.clone())) {
             newer.left_out.push(format!("{}: not in this copy in a shape this build reads; kept as compiled in", known.id));
             newer.providers.push(known.clone());
         }
     }
     // the same for a coding tool this build knows: his agents of it are still heard
     for known in &built.tools {
-        if !newer.tools.iter().any(|t| t.id == known.id) && !newer.retired.contains(&known.id) {
+        if !newer.tools.iter().any(|t| t.id == known.id) && !newer.retired.contains(&Retired::Tool(known.id.clone())) {
             newer.left_out.push(format!("{}: not in this copy in a shape this build reads; kept as compiled in", known.id));
             newer.tools.push(known.clone());
         }
