@@ -83,6 +83,11 @@ struct FeedView: View {
         .task { await ticker.run { model.view.working } }
     }
 
+    /// The box he types in; in the chat of an agent he put away, the way to bring it back instead.
+    @ViewBuilder private var foot: some View {
+        if let menu = model.view.agentMenu, menu.archived { ArchivedFoot(agent: menu.agent) } else { bar }
+    }
+
     private var column: some View {
         VStack(spacing: 0) {
             header
@@ -94,7 +99,7 @@ struct FeedView: View {
                 if model.view.feed.isEmpty {
                     VStack(spacing: 0) {
                         blank
-                        bar
+                        foot
                     }
                     .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
                 } else {
@@ -121,7 +126,7 @@ struct FeedView: View {
                                 }
                                 .buttonStyle(.plain).accessibilityLabel("\(model.cannotReach) Try again.")
                             }
-                            bar
+                            foot
                         }
                         .frame(maxWidth: .infinity)
                         .background(GeometryReader { g in Color.clear.preference(key: BarHeight.self, value: g.size.height) })
