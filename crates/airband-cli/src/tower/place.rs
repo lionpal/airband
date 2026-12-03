@@ -59,22 +59,21 @@ pub(super) async fn look(app: Arc<App>, agent_id: String) {
     let team = session.callsign.project.clone();
     let team_id = session.team.clone();
     let prompt = format!(
-        "{name} runs several coding agents, grouped into teams by the project each one works on. An agent starts in \
-         the team of the folder it was opened in. Sometimes that is not the project it is working on: he opened it \
+        "The user runs several coding agents, grouped into teams by the project each one works on. An agent starts in \
+         the team of the folder it was opened in. Sometimes that is not the project it is working on: the user opened it \
          in one project's folder and then had it work on another.\n\n\
          This agent is called \"{callsign}\", in the team \"{team}\". It was opened in {folder}.\n\
          The last things it reported, newest first:\n{said}\n\
          The files and commands of its latest steps, newest first:\n{touched}\n\n\
-         His teams:\n{teams}\n\n\
-         Folders of projects he has worked on that have no team yet:\n{folders}\n\n\
+         The user's teams:\n{teams}\n\n\
+         Folders of projects the user has worked on that have no team yet:\n{folders}\n\n\
          Which project is this agent's work part of? Go by where it makes its changes: reading another project's \
          files, or using its data, is not working on it. If its work belongs in the team it is in, or you cannot \
          tell, answer with that team. If it is plainly working on a different project, answer with that project's \
-         team when he has one; otherwise with that project's folder when it is listed; and otherwise with a short \
+         team when the user has one; otherwise with that project's folder when it is listed; and otherwise with a short \
          lowercase name for the project, as its folder is called.\n\
-         {REPLY_WITH} {{\"team\":<the number that team is listed under, or null>,\"folder\":<the number that folder is listed under, or null>,\"new_team\":<a name for a project that is none of his teams and none of the folders, or null>,\"sure\":true or false}}\n\
+         {REPLY_WITH} {{\"team\":<the number that team is listed under, or null>,\"folder\":<the number that folder is listed under, or null>,\"new_team\":<a name for a project that is none of the user's teams and none of the folders, or null>,\"sure\":true or false}}\n\
          \"sure\": true only when its steps leave no doubt.",
-        name = app.cfg().name,
         callsign = session.callsign.text(),
         folder = session.agent.cwd.as_deref().unwrap_or("a folder the tower does not know"),
         said = if said.is_empty() { "- nothing yet".to_string() } else { said.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n") },

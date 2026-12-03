@@ -90,7 +90,7 @@ impl Followup<'_> {
     pub(in crate::tower) fn question(&self) -> String {
         format!(
             "{before}\n{choices}\n\n\
-             He now says: \"{said}\"\n\n\
+             The user now says: \"{said}\"\n\n\
              Does that answer the question, and if so {which}? An answer does little more than name {names}. \
              Anything that {new_message} is a new message and not an answer{even}.\n\
              {REPLY_WITH} {form}\n\

@@ -4,13 +4,13 @@ use judge::{Followup, Picked};
 
 /// What he is told to reply with when he names one of a list, and what it means.
 const PICK_ONE: &str = "{\"number\":<the number it is listed under, or null>}";
-const NONE_PICKED: &str = "Null if he names none of them, rules one out without choosing another, or has gone on to say something else.";
+const NONE_PICKED: &str = "Null if the user names none of them, rules one out without choosing another, or has gone on to say something else.";
 
 /// He was asked which place an idea belongs in, and has said something. The place his words name, or nothing
 /// when they are not an answer to that. `Err` when no model could say: then nothing is known either way.
 pub(super) async fn named_project(app: &Arc<App>, idea: &str, said: &str, projects: &[Place]) -> Result<Option<Place>, String> {
     let prompt = Followup {
-        before: format!("{name} wanted a new coding agent started on this: \"{idea}\"\nHe was asked which of his projects it is for:", name = app.cfg().name),
+        before: format!("The user wanted a new coding agent started on this: \"{idea}\"\nThe user was asked which project it is for:"),
         choices: projects.iter().map(|p| p.name.clone()).collect(),
         said,
         which: "with which project",
@@ -58,7 +58,7 @@ pub(super) async fn start(app: &Arc<App>, radio: &str, text: &str, idea: Idea, p
 /// his words name, or nothing when they are not an answer to that. `Err` when no model could say.
 pub(super) async fn named_launcher(app: &Arc<App>, asked: &str, said: &str, among: &[(LauncherId, String)]) -> Result<Option<LauncherId>, String> {
     let prompt = Followup {
-        before: format!("{name} wanted a new coding agent started, and was asked: \"{asked}\" The choices:", name = app.cfg().name),
+        before: format!("The user wanted a new coding agent started, and was asked: \"{asked}\" The choices:"),
         choices: among.iter().map(|(_, n)| n.clone()).collect(),
         said,
         which: "with which choice",

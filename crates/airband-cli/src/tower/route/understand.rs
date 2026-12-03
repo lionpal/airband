@@ -159,7 +159,7 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     let menus = menus(app);
     // the other thing his words can be: a request for a new agent, on a model and at an effort he may name
     let starting = if can_start { starting(app, &menus, projects, room.as_deref()) } else { String::new() };
-    let prompt = prompt(app, &lines, &last_said(&scene.focus, &scene.names, now), rest, &starting, can_start);
+    let prompt = prompt(&lines, &last_said(&scene.focus, &scene.names, now), rest, &starting, can_start);
     let Ok(judged) = judge::ask_for::<Out>(&app.settings, prompt).await else {
         return no_answer(app, &scene.all, can_start, !others.is_empty());
     };
@@ -214,7 +214,7 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: 
     let about = |s: &Session| format!("{}; {}", known_by(&s.callsign, &scene.names.called(&s.callsign)), activity(s, scene.active.get(&s.agent.id).copied(), now));
     let name = |s: &Session| scene.names.called(&s.callsign).said;
     let line = |n: usize, s: &Session, e: &Entry, since: bool| {
-        format!("{n}. {} ({}; said this {} ago{}{}): {}", name(s), about(s), ago(now.saturating_sub(e.at)), if since { "" } else { ", before he last spoke" }, if e.kind == Some(Kind::NeedsYou) { ", waiting on him" } else { "" }, e.line())
+        format!("{n}. {} ({}; said this {} ago{}{}): {}", name(s), about(s), ago(now.saturating_sub(e.at)), if since { "" } else { ", before the user last spoke" }, if e.kind == Some(Kind::NeedsYou) { ", waiting on the user" } else { "" }, e.line())
     };
     // past the first dozen an agent is listed by its name alone: he can still name it
     let bare = |n: usize, s: &Session| format!("{n}. {} ({})", name(s), about(s));
@@ -237,7 +237,7 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], now: 
     for o in others.iter().take(8) {
         listed.push(Listed::Elsewhere(o));
         let (n, letters) = (listed.len(), o.badge.clone());
-        lines.push(if o.said.is_empty() { format!("{n}. {} (letters {letters}; on another of his computers; has said nothing yet)", o.callsign) } else { format!("{n}. {} (letters {letters}; on another of his computers; {} ago): {}", o.callsign, ago(o.ago * 1000), o.said) });
+        lines.push(if o.said.is_empty() { format!("{n}. {} (letters {letters}; on another of the user's computers; has said nothing yet)", o.callsign) } else { format!("{n}. {} (letters {letters}; on another of the user's computers; {} ago): {}", o.callsign, ago(o.ago * 1000), o.said) });
     }
     (listed, lines)
 }
@@ -264,8 +264,8 @@ fn activity(s: &Session, active: Option<u64>, now: u64) -> String {
 /// What he last said and to whom, or who he last spoke with, for reading his words as carrying on.
 fn last_said(focus: &Option<(Session, Option<Spoke>)>, names: &airband_core::routing::Names, now: u64) -> String {
     match focus {
-        Some((_, Some(Spoke { at, to, said }))) => format!("The last thing he said, {} ago, was to {}: \"{said}\"\n", ago(now.saturating_sub(*at)), list(to)),
-        Some((s, None)) => format!("The agent he last spoke with is {}.\n", names.called(&s.callsign).said),
+        Some((_, Some(Spoke { at, to, said }))) => format!("The last thing the user said, {} ago, was to {}: \"{said}\"\n", ago(now.saturating_sub(*at)), list(to)),
+        Some((s, None)) => format!("The agent the user last spoke with is {}.\n", names.called(&s.callsign).said),
         None => String::new(),
     }
 }
@@ -298,38 +298,38 @@ fn starting(app: &App, menus: &Menus, projects: &[Place], room: Option<&str>) ->
     let (tools, models, efforts) = (&menus.tools, &menus.models.names, &menus.efforts.names);
     // the example is written with a tool he has, by the name its row gives it
     let tool = match tools.last().filter(|_| tools.len() > 1) {
-        Some(eg) => format!("\"tool\" is the number of the coding tool he asked for by name (\"start a {eg} agent\", \"have {eg} look into…\"), of {}; else null. \"tool_said\" is his own word for a tool he named that is not listed, else null. ", numbered(tools)),
+        Some(eg) => format!("\"tool\" is the number of the coding tool the user asked for by name (\"start a {eg} agent\", \"have {eg} look into…\"), of {}; else null. \"tool_said\" is the user's own word for a tool they named that is not listed, else null. ", numbered(tools)),
         None => "\"tool\" is null and so is \"tool_said\". ".to_string(),
     };
     // what he named is passed on as he named it: one that cannot be had is refused in words, never quietly
     // swapped for another
     let offered = |what: &str, names: &[String]| {
         if names.is_empty() {
-            format!("\"{what}\" is empty; \"{what}_said\" is his own word for the {what} when he named one, else null. ")
+            format!("\"{what}\" is empty; \"{what}_said\" is the user's own word for the {what} when they named one, else null. ")
         } else {
-            format!("\"{what}\" lists the number of the {what} he named, of {}; several are listed with one name or alike, one for each way of starting an agent: give the number of every one that is the {what} he named; empty when he named none or one that is not listed. \"{what}_said\" is his own word for it when he named one that is not listed, else null. ", numbered(names))
+            format!("\"{what}\" lists the number of the {what} the user named, of {}; several are listed with one name or alike, one for each way of starting an agent: give the number of every one that is the {what} the user named; empty when the user named none or one that is not listed. \"{what}_said\" is the user's own word for it when they named one that is not listed, else null. ", numbered(names))
         }
     };
     // the examples are written with a model and an effort he can ask for, by the names their rows give
     let by_model = match (menus.models.first_name(), menus.efforts.last_name()) {
         (Some(m), Some(e)) => format!(
-            ", or he asks for work to be done by a model he names (\"with {m}, look into…\", \"with {m} {e}, investigate…\", \"have {m} investigate…\", \"get {m} on {e} to review…\"). \
+            ", or the user asks for work to be done by a model they name (\"with {m}, look into…\", \"with {m} {e}, investigate…\", \"have {m} investigate…\", \"get {m} on {e} to review…\"). \
              A remark about a model (\"with {m} it was too slow\") is not a request for one"
         ),
-        (Some(m), None) => format!(", or he asks for work to be done by a model he names (\"with {m}, look into…\", \"have {m} investigate…\"). A remark about a model (\"with {m} it was too slow\") is not a request for one"),
+        (Some(m), None) => format!(", or the user asks for work to be done by a model they name (\"with {m}, look into…\", \"have {m} investigate…\"). A remark about a model (\"with {m} it was too slow\") is not a request for one"),
         (None, _) => String::new(),
     };
     format!(
-        "\n\nOr he is not talking to any of them: he wants a NEW agent started. Decide this first. He says so \
+        "\n\nOr the user is not talking to any of them, and wants a NEW agent started. Decide this first. The user says so \
          outright (\"new idea: …\", \"start an agent to…\", \"launch…\", \"spin up…\": words like these always \
-         mean a new agent, whatever the work is and whoever is already working on something like it){by_model}. Work he simply asks \
-         for, with no such sign, is for an agent already running. When he wants a new agent, \"to\" is empty and \"new\" says \
-         what to start: \"project\" is the number of the one he named, else of the one the work would be done in{room}, going by \
+         mean a new agent, whatever the work is and whoever is already working on something like it){by_model}. Work the user simply asks \
+         for, with no such sign, is for an agent already running. When the user wants a new agent, \"to\" is empty and \"new\" says \
+         what to start: \"project\" is the number of the one the user named, else of the one the work would be done in{room}, going by \
          who the work is for and what it changes more than by what data it happens to read (a fair \
-         choice beats asking him: he is told where it started), else null when nothing points to \
-         any of them or he named one that is not listed (then \"project_said\" is his own word for it, else null); {tool}{models}{efforts}\"task\" is the work in his own words, without the words \
+         choice beats asking: the user is told where it started), else null when nothing points to \
+         any of them or the user named one that is not listed (then \"project_said\" is the user's own word for it, else null); {tool}{models}{efforts}\"task\" is the work in the user's own words, without the words \
          about starting an agent, the tool, the model or the effort. Otherwise \"new\" is null. The projects:\n{projects}",
-        room = room.and_then(|r| app.read().team_name(&TeamId::new(r)).map(|n| format!(" (he is looking at {n})"))).unwrap_or_default(),
+        room = room.and_then(|r| app.read().team_name(&TeamId::new(r)).map(|n| format!(" (the user is looking at {n})"))).unwrap_or_default(),
         tool = tool,
         by_model = by_model,
         models = offered("model", models),
@@ -339,40 +339,39 @@ fn starting(app: &App, menus: &Menus, projects: &[Place], room: Option<&str>) ->
 }
 
 /// The whole question put to the model.
-fn prompt(app: &App, lines: &[String], last: &str, rest: &str, starting: &str, can_start: bool) -> String {
+fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: bool) -> String {
     format!(
-        "{name} runs several coding agents. Each is listed under a number, by its callsign, with the last thing it said, the ones that have spoken since he last did first, newest first:\n{lines}\n{last}\n\
-         He now says: \"{rest}\"\n\n\
-         {first}Who is it for? Each agent's letters are the label his phone shows for it. If he names one by its \
+        "The user runs several coding agents. Each is listed under a number, by its callsign, with the last thing it said; the ones that have spoken since the user last did come first, newest first:\n{lines}\n{last}\n\
+         The user now says: \"{rest}\"\n\n\
+         {first}Who is it for? Each agent's letters are the label the user's phone shows for it. If the user names one by its \
          letters (\"to SR\", \"tell M3\", \"S R, go ahead\"; speech may write them apart, or as words that sound \
          like them) it is for that agent and you can be sure of it. A team's name by itself (\"to catalog\", \"catalog, how is…\": the \
          first word or words of its agents' callsigns) names the team, not one of its agents, even when a number \
-         stands near it: among that team's agents it is for the one whose work his words are about, and you ask \
-         if that is not plain. If his words are plainly about one agent's work or answer one agent's question, it is that agent, \
+         stands near it: among that team's agents it is for the one whose work the words are about, and you ask \
+         if that is not plain. If the words are plainly about one agent's work or answer one agent's question, it is that agent, \
          and you can be sure of it however recently another one spoke: \"refund them all\" is for whoever is working on refunds. \
-         Otherwise a reply right after an agent speaks is to that agent, and with nobody having spoken since he last did \
-         it carries on with the agent he last spoke with: words that only make sense as more of what he was just saying \
+         Otherwise a reply right after an agent speaks is to that agent, and with nobody having spoken since the user last did \
+         it carries on with the agent the user last spoke with: words that only make sense as more of what the user was just saying \
          (\"and make it blue\", \"also the footer\") are for the same agent, and you can be sure of that too. \
-         An agent with \"its own name\" is that agent when he says the name alone (\"airband, …\", \"to removals\"), and \
+         An agent with \"its own name\" is that agent when the user says the name alone (\"airband, …\", \"to removals\"), and \
          you can be sure of it, even when the same word is part of a team's name; ask only when two agents have that \
          name, or it is a team's whole name too. \
-         Each agent's line says whether it is working now or when it was last active. When his words could be for \
+         Each agent's line says whether it is working now or when it was last active. When the words could be for \
          several agents and one of them is working or was active lately while the others have been idle for hours \
          or days, they are for the active one, and you can be sure of it. \
-         A callsign he says in full (\"catalog two, leave it\"; speech may write its number as a figure, or as a word \
+         A callsign the user says in full (\"catalog two, leave it\"; speech may write its number as a figure, or as a word \
          that sounds like it) is that agent, and you can be sure of it. \
-         Name more than one only if his words plainly address several: every agent of one team (\"all of catalog, \
+         Name more than one only if the words plainly address several: every agent of one team (\"all of catalog, \
          pull main\") is each of that team's agents, and every agent there is (\"everyone, stop\", \"all of you, \
          commit what you have\") is \"all\":true. A sentence that only mentions them all (\"everyone is waiting on \
          the deploy\") addresses whoever its words are for, not all of them.{starting}\n\
          {REPLY_WITH} {{\"to\":[the number each agent it is for is listed under, at the start of its line],\"all\":true or false,\"sure\":true or false{shape}}}\n\
-         \"sure\": false if a careful assistant would check with him before passing this on.",
-        name = app.cfg().name,
+         \"sure\": false if a careful assistant would check with the user before passing this on.",
         lines = if lines.is_empty() { "(none are running)".to_string() } else { lines.join("\n") },
         starting = starting,
         // asking for a model or a tool by name starts a new agent even when the work is one already running's:
         // that is read first, before the rules for who it is for pull towards an agent
-        first = if can_start { "First, does he want a NEW agent started (see the end)? If he does, that settles it. Otherwise: " } else { "" },
+        first = if can_start { "First, does the user want a NEW agent started (see the end)? If so, that settles it. Otherwise: " } else { "" },
         shape = if can_start { ",\"new\":null or {\"tool\":…,\"tool_said\":…,\"project\":…,\"project_said\":…,\"model\":…,\"model_said\":…,\"effort\":…,\"effort_said\":…,\"task\":\"…\"}" } else { "" }
     )
 }
@@ -442,16 +441,16 @@ pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope:
         (inner.sessions.iter().filter(|s| s.in_room(scope)).cloned().collect::<Vec<Session>>(), inner.names())
     };
     let prompt = Followup {
-        before: format!("{name} said this to his coding agents: \"{first}\"\nIt was not clear who it was for, and he was asked. The agents:", name = app.cfg().name),
+        before: format!("The user said this to the coding agents: \"{first}\"\nIt was not clear who it was for, and the user was asked. The agents:"),
         choices: all.iter().map(|s| { let called = names.called(&s.callsign); format!("{} ({})", called.said, known_by(&s.callsign, &called)) }).collect(),
         said,
-        which: "who does he mean",
+        which: "whom the user means",
         names: "who: a callsign, an agent's letters, a number (speech may write these apart or as words that sound like them), \
                 \"the first one\", \"both\", all of them, perhaps with a word or two around it",
         new_message: "asks for work, gives an instruction or says something of its own",
         even: ", even when it is about what one of the agents is working on",
-        form: "{\"to\":[the number each agent he means is listed under],\"all\":true or false}",
-        fields: "\"all\" is true when he means all of them. \"to\" is empty if he names nobody listed, or has gone on to say something else.",
+        form: "{\"to\":[the number each agent the user means is listed under],\"all\":true or false}",
+        fields: "\"all\" is true when the user means all of them. \"to\" is empty if the user names nobody listed, or has gone on to say something else.",
     }
     .question();
     #[derive(Deserialize)]
