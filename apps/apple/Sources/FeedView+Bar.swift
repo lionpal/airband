@@ -141,8 +141,16 @@ extension FeedView {
             .onChange(of: model.view.latest) { _, now in
                 guard boxSend == .going, let now, !now.sending else { return }
                 boxSend = .there
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { if boxSend == .there { boxSend = nil } }
             }
+            // the tick goes after a moment, tied to this view's own state: a timer from a closure could miss it,
+            // and the tick stayed
+            .task(id: boxSend) {
+                guard boxSend == .there else { return }
+                try? await Task.sleep(for: .milliseconds(800))
+                if !Task.isCancelled, boxSend == .there { boxSend = nil }
+            }
+            // anything typed takes the tick's place at once
+            .onChange(of: draft) { _, now in if !now.isBlank, boxSend == .there { boxSend = nil } }
             .onChange(of: model.view.sending.map(\.id)) { was, now in
                 if boxSend == .going, now.count > was.count { boxSend = .failed }
             }
