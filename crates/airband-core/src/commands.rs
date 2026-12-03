@@ -125,6 +125,12 @@ pub fn naming(box_text: &str) -> Option<&str> {
     (!rest.chars().any(char::is_whitespace)).then_some(rest)
 }
 
+/// The name of the command a message he sends starts with: its first word, after `/`. Nothing when it does not
+/// start that way or names nothing ("/" alone).
+pub fn names_command(text: &str) -> Option<&str> {
+    text.strip_prefix('/')?.split_whitespace().next().filter(|_| !text[1..].starts_with(char::is_whitespace))
+}
+
 /// The ones whose names hold what he has typed, those that start with it first, each group in the tool's own
 /// order. Letters are compared without case.
 pub fn matching<'a>(items: &'a [Command], typed: &str) -> Vec<&'a Command> {
@@ -164,6 +170,16 @@ mod tests {
         assert_eq!(naming(" /review"), None);
         assert_eq!(typed("review"), "/review ");
         assert_eq!(naming(typed("review").trim_end()), Some("review"));
+    }
+
+    #[test]
+    fn a_message_names_the_command_it_starts_with_and_nothing_else() {
+        assert_eq!(names_command("/clear"), Some("clear"));
+        assert_eq!(names_command("/review main"), Some("review"));
+        assert_eq!(names_command("/"), None);
+        assert_eq!(names_command("/ clear"), None, "a slash then a space names nothing");
+        assert_eq!(names_command("clear"), None);
+        assert_eq!(names_command("see /clear"), None);
     }
 
     #[test]

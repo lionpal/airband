@@ -112,7 +112,18 @@ impl Desk {
     /// words, among the agents of the `room` he is in or among all of them. It goes to the computer that has
     /// whoever that is. Returns his words when nothing could take them yet (he has several computers and has
     /// not chosen the main one, or none is paired), to put back where he types: nothing he typed is let go.
+    ///
+    /// A message that names a command of the agent's that runs only at its computer is not sent: there it would
+    /// be read as words. It is put back, and the list above the box says why and offers to take the agent over.
     pub fn send(&self, text: String, re: Option<String>, room: Option<String>, agent: Option<String>) -> Option<String> {
+        let to = {
+            let state = self.shared.state.lock().unwrap();
+            let picked = re.clone().or_else(|| state.picked.clone());
+            agent.clone().or_else(|| picked.and_then(|m| state.message(&m).and_then(|(_, m)| m.agent.clone())))
+        };
+        if super::slash::held_back(&self.shared, &text, to.as_deref()) {
+            return Some(text);
+        }
         let re = re.or_else(|| self.shared.state.lock().unwrap().take_picked());
         deliver_his(&self.shared, text, re, room, agent, None)
     }

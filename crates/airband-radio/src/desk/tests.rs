@@ -1610,7 +1610,7 @@ fn on_a_call_nothing_is_read_to_him_while_he_is_talking_and_it_is_read_once_he_h
 
 #[test]
 fn the_box_offers_the_commands_of_the_agent_it_is_for_that_run_from_here_narrowed_to_what_he_typed() {
-    use super::slash::tests::{arrived, command};
+    use super::slash::tests::{arrived, asked, command, on_its_way};
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
     let tool = airband_core::catalog::current().tools[0].clone();
     let mut computer = station("studio", 1, &[("shop 1", "shop"), ("shop 2", "shop")], Vec::new());
@@ -1620,9 +1620,15 @@ fn the_box_offers_the_commands_of_the_agent_it_is_for_that_run_from_here_narrowe
     // closed until the box starts with a slash
     desk.typing("rev".into(), Some("shop 1".into()));
     assert!(view().is_none());
-    // asked for as it opens, and said to be on its way until it arrives
+    // asked for as soon as his words go to it, and said to be on its way until it arrives. The ask goes to a
+    // computer that is not there and comes back at once; what it said is set aside, so the test does not race it
+    assert_eq!(asked(&desk.shared.state.lock().unwrap(), "shop 1"), 1);
     desk.typing("/".into(), Some("shop 1".into()));
-    assert!(view().unwrap().asking);
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        on_its_way(&mut state, "shop 1");
+        assert!(super::slash::view(&state).unwrap().asking);
+    }
     arrived(&mut desk.shared.state.lock().unwrap(), "shop 1", vec![command("code-review", true), command("review", true), command("compact", true), command("deploy-at-desk", false)]);
     let open = view().unwrap();
     assert_eq!(open.title, tool.commands.term, "headed by what its tool calls them");
@@ -1636,11 +1642,17 @@ fn the_box_offers_the_commands_of_the_agent_it_is_for_that_run_from_here_narrowe
     // picked: the name and a space, and the list closes while he gives it what it takes
     desk.typing("/review main".into(), Some("shop 1".into()));
     assert!(view().is_none());
-    // an agent none of whose commands runs from here says so, and offers none
+    // an agent none of whose commands runs from here shows them, so he sees what there is, under one line that
+    // says where they run; one that can be taken over offers that
     arrived(&mut desk.shared.state.lock().unwrap(), "shop 2", vec![command("review", false)]);
     desk.typing("/".into(), Some("shop 2".into()));
     let shut = view().unwrap();
-    assert!(shut.items.is_empty() && shut.note.is_some());
+    assert_eq!(shut.items.iter().map(|c| (c.name.as_str(), c.runs)).collect::<Vec<_>>(), [("review", false)]);
+    assert_eq!(shut.note.as_deref(), Some(super::slash::NOT_FROM_HERE));
+    assert_eq!(shut.take_over, None);
+    desk.shared.state.lock().unwrap().computers[0].agents.iter_mut().find(|a| a.id == "shop 2").unwrap().take_over = true;
+    let shut = view().unwrap();
+    assert_eq!((shut.note.as_deref(), shut.take_over.as_deref()), (Some(super::slash::TAKE_OVER_FIRST), Some("shop 2")));
     // words that would not go to one agent: a word for any tool's, and every agent's in view, each with whose it is
     desk.typing("/".into(), None);
     let anyone = view().unwrap();
@@ -1653,6 +1665,31 @@ fn the_box_offers_the_commands_of_the_agent_it_is_for_that_run_from_here_narrowe
     assert_eq!(desk.view().composer.commands_title, airband_core::commands::NEUTRAL);
     desk.look(None, Some("shop 1".into()));
     assert_eq!(desk.view().composer.commands_title, tool.commands.term);
+}
+
+#[test]
+fn a_command_that_runs_only_at_its_computer_is_not_sent_as_words_and_once_the_agent_is_taken_over_it_goes() {
+    use super::slash::tests::{arrived, command};
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let mut computer = station("studio", 1, &[("shop 1", "shop")], Vec::new());
+    computer.agents[0].take_over = true;
+    desk.shared.state.lock().unwrap().computers.push(computer);
+    arrived(&mut desk.shared.state.lock().unwrap(), "shop 1", vec![command("clear", false), command("review", false)]);
+    // it stays in the box, and the list above it says why and offers to take the agent over
+    assert_eq!(desk.send("/clear".into(), None, None, Some("shop 1".into())).as_deref(), Some("/clear"));
+    assert!(desk.view().sending.is_empty(), "nothing went");
+    desk.typing("/clear".into(), Some("shop 1".into()));
+    let list = desk.view().commands.unwrap();
+    assert_eq!((list.take_over.as_deref(), list.items.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()), (Some("shop 1"), vec!["clear"]));
+    // with what it is given, the list stays open on it while the box holds what he sent
+    assert_eq!(desk.send("/review main".into(), None, None, Some("shop 1".into())).as_deref(), Some("/review main"));
+    desk.typing("/review main".into(), Some("shop 1".into()));
+    assert_eq!(desk.view().commands.unwrap().items.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["review"]);
+    desk.typing("/review mai".into(), Some("shop 1".into()));
+    assert!(desk.view().commands.is_none(), "he changed it: closed");
+    // taken over: its computer lists them as running from here, and the same words go
+    arrived(&mut desk.shared.state.lock().unwrap(), "shop 1", vec![command("clear", true)]);
+    assert_eq!(desk.send("/clear".into(), None, None, Some("shop 1".into())), None);
 }
 
 #[test]

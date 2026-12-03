@@ -8,9 +8,14 @@
 //! hook run, nothing sent to a model. Its files are read only to say which kind each is (a skill's folder, or a
 //! command's file) and where it comes from, and to know when to ask again.
 //!
+//! Its own commands (`/clear`, `/compact`, `/model`, `/context` and the rest) are in that list, marked `builtin`,
+//! and run in a held agent as they do at his computer: `/clear` starts its conversation anew.
+//!
 //! A session open at his computer that the tower reaches through its messaging socket is given his words as a
-//! message from another session, which Claude Code queues with its slash commands left unrun
-//! (`skipSlashCommands`, Claude Code 2.1.331): listed, but none runs from here.
+//! message from another session, which Claude Code queues with its slash commands left unrun: every line its
+//! socket takes is queued with `skipSlashCommands` set, and nothing on the line can unset it; the other lines it
+//! takes (`control`: a new name, what came of a message, a word when it is idle) run nothing (Claude Code 2.1.335).
+//! So they are listed, but none runs from here until he takes the session over.
 use super::{HARNESS, claude_home};
 use crate::adapters::commands::{Found, Naming, Written, command_files, runs_by, skills, sorted, upward};
 use airband_core::agent::Agent;
@@ -73,10 +78,39 @@ pub(super) struct Said {
 /// What Claude Code takes in this agent's folder.
 pub(super) fn commands(agent: &Agent) -> Option<Found> {
     let cwd = PathBuf::from(agent.cwd.as_deref()?);
-    let said = ask(&cwd)?;
     let mut watch = Vec::new();
     let written = written(&cwd, &claude_home(), &mut watch);
+    let said = KEPT.said(&cwd, &watch, || ask(&cwd))?;
     Some(Found { items: listed(&said, &written, runs_by(agent.deliver.as_ref())), watch })
+}
+
+/// The most folders whose answers are kept.
+const FOLDERS: usize = 16;
+
+/// What Claude Code answered for each folder lately, with the files it was read with and their times on the disk
+/// then: every agent in a folder takes the same list, so Claude Code is started once for the folder, and again
+/// only once one of those files changed.
+struct Asked(std::sync::Mutex<Vec<(PathBuf, Stamps, Vec<Said>)>>);
+/// Each file read, with its time on the disk then; nothing for one that was not there.
+type Stamps = Vec<(PathBuf, Option<std::time::SystemTime>)>;
+static KEPT: Asked = Asked(std::sync::Mutex::new(Vec::new()));
+
+impl Asked {
+    /// Claude Code's list for `cwd`: the one kept, while none of `watch` has changed since, else asked anew.
+    fn said(&self, cwd: &Path, watch: &[PathBuf], ask: impl FnOnce() -> Option<Vec<Said>>) -> Option<Vec<Said>> {
+        let stamps: Stamps = watch.iter().map(|f| (f.clone(), crate::config::stamp_of(f))).collect();
+        if let Some((_, _, said)) = self.0.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(at, was, _)| at == cwd && *was == stamps) {
+            return Some(said.clone());
+        }
+        let said = ask()?;
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|(at, _, _)| at != cwd);
+        kept.push((cwd.to_path_buf(), stamps, said.clone()));
+        if kept.len() > FOLDERS {
+            kept.remove(0);
+        }
+        Some(said)
+    }
 }
 
 /// Claude Code, started in `cwd` for as long as it takes to answer, asked what it takes. Nothing when it could
@@ -213,7 +247,7 @@ mod tests {
         let mut lines = line.lines();
         assert!(answer(lines.next().unwrap()).is_none(), "a hook's line is not the answer");
         let said = answer(lines.next().unwrap()).unwrap();
-        assert_eq!(said.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["greet", "deploy", "notes", "lint:check", "compact", "dataviz"]);
+        assert_eq!(said.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["greet", "deploy", "notes", "lint:check", "clear", "compact", "dataviz"]);
         assert!(answer(r#"{"type":"control_response","response":{"request_id":"someone-else","response":{"commands":[]}}}"#).is_none());
     }
 
@@ -241,6 +275,8 @@ mod tests {
         // its own: no file of it, and no kind made up for it
         assert_eq!((by("compact").kind, by("compact").source, by("compact").hint.as_deref()), (None, Some(Source::Tool), Some("<instructions>")));
         assert_eq!((by("dataviz").kind, by("dataviz").source), (None, Some(Source::Tool)));
+        // its own commands are in its own list: what it comes with is listed with his
+        assert_eq!((by("clear").kind, by("clear").source), (None, Some(Source::Tool)));
         assert!(got.iter().all(|c| c.runs == airband_core::commands::Runs::Here));
         // what is watched: the folders and each file read, so a new skill or an edited one asks again
         assert!(watch.contains(&root.join("project/.claude/skills/greet/SKILL.md")));
@@ -256,6 +292,35 @@ mod tests {
             let dest = to.join(p.file_name().unwrap());
             if p.is_dir() { copy_dir(&p, &dest) } else { std::fs::copy(&p, &dest).unwrap(); }
         }
+    }
+
+    #[test]
+    fn claude_code_is_asked_once_for_a_folder_and_again_only_once_a_file_it_was_read_with_changed() {
+        let asked = Asked(std::sync::Mutex::new(Vec::new()));
+        let dir = std::env::temp_dir().join(format!("airband-cc-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let skill = dir.join("SKILL.md");
+        std::fs::write(&skill, "one").unwrap();
+        let watch = vec![skill.clone(), dir.join("not-there")];
+        let times = std::cell::Cell::new(0);
+        let ask = || {
+            times.set(times.get() + 1);
+            Some(vec![Said { name: format!("n{}", times.get()), description: String::new(), hint: String::new(), builtin: true }])
+        };
+        assert_eq!(asked.said(&dir, &watch, ask).unwrap()[0].name, "n1");
+        assert_eq!(asked.said(&dir, &watch, ask).unwrap()[0].name, "n1", "a second agent in the folder: not asked again");
+        assert_eq!(times.get(), 1);
+        assert_eq!(asked.said(&dir.join("other"), &watch, ask).unwrap()[0].name, "n2", "another folder is its own");
+        // a file it was read with changes
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&skill).unwrap().set_modified(later).unwrap();
+        assert_eq!(asked.said(&dir, &watch, ask).unwrap()[0].name, "n3");
+        // none kept past the most
+        for i in 0..FOLDERS + 2 {
+            asked.said(&dir.join(format!("f{i}")), &[], ask);
+        }
+        assert_eq!(asked.0.lock().unwrap().len(), FOLDERS);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
