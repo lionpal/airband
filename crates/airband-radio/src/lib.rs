@@ -53,6 +53,7 @@ mod engines;
 mod hears;
 mod keys;
 mod kept;
+mod log;
 mod link;
 mod catalog;
 mod models;

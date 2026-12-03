@@ -65,7 +65,7 @@ impl Timings {
         let extra = kept.timings.len().saturating_sub(KEPT);
         kept.timings.drain(..extra);
         if let Err(why) = crate::kept::said(self.keeper.save(&*kept)) {
-            eprintln!("airband: {why}");
+            crate::log::line(why);
         }
     }
 

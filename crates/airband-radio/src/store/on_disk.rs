@@ -110,7 +110,7 @@ pub(crate) fn before(data_dir: &str) -> (Vec<Outgoing>, Vec<std::path::PathBuf>,
             Ok(outbox) => words.extend(outbox.map(Outbox::into_outgoing).unwrap_or_default()),
             Err(e) => {
                 let aside = dir.join(format!("radio.json.unreadable-{}", random_hex(4)));
-                eprintln!("airband: the unsent messages in {} cannot be read ({e}); it is kept as {}", now.display(), aside.display());
+                crate::log::line(format_args!("the unsent messages in {} cannot be read ({e}); it is kept as {}", now.display(), aside.display()));
                 if airband_io::files::move_to(&now, &aside).is_ok() {
                     told = Some("What you sent that has not gone yet could not be read on this phone. The old copy is kept beside it.".to_string());
                 }
@@ -124,7 +124,7 @@ pub(crate) fn before(data_dir: &str) -> (Vec<Outgoing>, Vec<std::path::PathBuf>,
 /// outbox: what else it held is his computer's chat, which it gives again.
 pub(crate) fn let_go(file: &std::path::Path) {
     if let Err(e) = airband_io::files::remove(file) {
-        eprintln!("airband: {} could not be removed: {e}", file.display());
+        crate::log::line(format_args!("{} could not be removed: {e}", file.display()));
     }
 }
 

@@ -544,7 +544,7 @@ impl Chooser {
             // only what this set going: his own download for the job, started meanwhile, goes on
             self.rest_from_preparing(job, &m.kind);
             if let Err(why) = went {
-                eprintln!("airband: {} could not be got ready: {why}", m.kind);
+                crate::log::line(format_args!("{} could not be got ready: {why}", m.kind));
             }
         }
         self.apply(host, senses);

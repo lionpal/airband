@@ -24,7 +24,7 @@ pub(crate) fn open<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -> 
 pub(crate) fn opened<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -> (T, Keeper, Loaded, Option<String>) {
     let (value, keeper, loaded) = Keeper::open(path);
     if let Some(trouble) = loaded.trouble() {
-        eprintln!("airband: {trouble}");
+        crate::log::line(trouble);
     }
     let told = damaged(&loaded, what);
     (value, keeper, loaded, told)

@@ -36,7 +36,7 @@ impl SharedFolder {
         self.dir.join(name)
     }
     fn locked(&self, name: &str) -> Option<airband_io::files::Lock> {
-        airband_io::files::lock(&self.at(name)).map_err(|e| eprintln!("airband: the lock {name} in the shared folder cannot be taken: {e}")).ok()
+        airband_io::files::lock(&self.at(name)).map_err(|e| crate::log::line(format_args!("the lock {name} in the shared folder cannot be taken: {e}"))).ok()
     }
     /// What is kept in the file `name`, as it is now, and the keeper that saves it again. Nothing when a newer
     /// build kept it: what it holds is not known here, and every save to it is refused. What could not be read
@@ -44,7 +44,7 @@ impl SharedFolder {
     fn now<T: Keepable + Default>(&self, name: &str) -> (Option<T>, Keeper) {
         let (kept, keeper, loaded) = Keeper::open::<T>(Some(self.at(name)));
         if let Some(trouble) = loaded.trouble() {
-            eprintln!("airband: {trouble}");
+            crate::log::line(trouble);
         }
         (if matches!(loaded, Loaded::Newer { .. }) { None } else { Some(kept) }, keeper)
     }
@@ -70,7 +70,7 @@ impl SharedFolder {
         if now == kept {
             return false;
         }
-        keeper.save(&now).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok() && now.shows != kept.shows
+        keeper.save(&now).into_result().map_err(crate::log::line).is_ok() && now.shows != kept.shows
     }
     fn colours_now(&self) -> (Option<TeamColours>, Keeper) {
         self.now(COLOURS)
@@ -95,7 +95,7 @@ impl SharedFolder {
     pub fn keep_colours(&self, colours: HashMap<String, u8>) -> bool {
         let Some(_held) = self.locked("team-colours.lock") else { return false };
         let (_, keeper) = self.colours_now();
-        keeper.save(&TeamColours { colours }).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
+        keeper.save(&TeamColours { colours }).into_result().map_err(crate::log::line).is_ok()
     }
 
     /// Add a question's answers to the sets of buttons kept, newest first, under the lock, which is let go
@@ -111,7 +111,7 @@ impl SharedFolder {
         match adding {
             Some(options) => {
                 let sets = AnswerSets { rev: kept.rev + 1, sets: newest_first(kept.sets, options) };
-                keeper.save(&sets).into_result().map_err(|why| eprintln!("airband: {why}")).ok()?;
+                keeper.save(&sets).into_result().map_err(crate::log::line).ok()?;
                 Some(sets)
             }
             None => Some(kept),
@@ -125,7 +125,7 @@ impl SharedFolder {
         kept.notices.push(shown);
         let extra = kept.notices.len().saturating_sub(KEPT_NOTICES);
         kept.notices.drain(..extra);
-        keeper.save(&kept).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
+        keeper.save(&kept).into_result().map_err(crate::log::line).is_ok()
     }
 
     /// Keep what a notification just opened ([`crate::open_notice`]) says, for the app to show in the chat the
@@ -145,7 +145,7 @@ impl SharedFolder {
             crate::NoticeOpening::Withdrawn { message, .. } => arrived.retain(|a| a.message != message),
             crate::NoticeOpening::Plain { .. } => return true,
         }
-        keeper.save(&kept).into_result().map_err(|why| eprintln!("airband: {why}")).is_ok()
+        keeper.save(&kept).into_result().map_err(crate::log::line).is_ok()
     }
 
     /// What the latest notifications said, oldest first. None when a newer build kept them: the chat waits for
