@@ -173,6 +173,8 @@ pub(crate) struct Chooser {
     /// The host's own way to bring a model's files, which goes on while the app is in the background, when
     /// it has given one (`Desk::use_transfers`).
     pub(crate) transfers: Mutex<Option<Arc<dyn crate::models::Transfers>>>,
+    /// The download of a model under way, one at a time, and how far it has got.
+    pub(crate) fetching: crate::models::Fetching,
     /// Models this device could not get ready the last time it tried since the app opened, by kind, and why.
     unready: Mutex<HashMap<String, String>>,
     /// How long each download and each getting ready took, for the connection record.
@@ -198,7 +200,7 @@ impl Chooser {
     pub(crate) fn open(dir: &str, device: HostDevice) -> Chooser {
         let (kept, keeper, opened) = crate::kept::open::<Option<Saved>>(crate::kept::file(dir, "choices.json"), "What you chose in Settings");
         let saved = Mutex::new(kept.unwrap_or_else(|| Saved::fresh(&device)));
-        Chooser { dir: dir.into(), keeper, device, saved, working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Mutex::new(()), held: Mutex::new(Vec::new()) }
+        Chooser { dir: dir.into(), keeper, device, saved, fetching: Default::default(), working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Mutex::new(()), held: Mutex::new(Vec::new()) }
     }
 
     /// The model as it is run from the folder it is in now: the one already made when it is the same.
@@ -318,7 +320,7 @@ impl Chooser {
         let w = self.working.lock().unwrap_or_else(|e| e.into_inner()).get(&job).cloned()?;
         Some(match w.fetching {
             true => {
-                let progress = crate::models::local_model_progress();
+                let progress = self.fetching.progress();
                 // one fetch at a time: the one running may be another model's, and this one waits its turn
                 if progress.kind.as_deref() == Some(w.id.as_str()) {
                     (w.id, progress.said(), Some(progress.fraction()))
@@ -369,8 +371,8 @@ impl Chooser {
             self.work(job, &m.kind, String::new(), true);
             host.changed();
             let began = std::time::Instant::now();
-            let went = crate::models::fetch_local_model(self.dir.clone(), m, self.transfers.lock().unwrap_or_else(|e| e.into_inner()).clone());
-            let progress = crate::models::local_model_progress();
+            let went = self.fetching.fetch(self.dir.clone(), m, self.transfers.lock().unwrap_or_else(|e| e.into_inner()).clone());
+            let progress = self.fetching.progress();
             self.timings.note(m, match went {
                 Ok(()) => Did::Downloaded { bytes: progress.of, ms: began.elapsed().as_millis() as u64 },
                 Err(why) => Did::NotDownloaded { bytes: progress.got, ms: began.elapsed().as_millis() as u64, why: why.said() },

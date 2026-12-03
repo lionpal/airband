@@ -83,7 +83,7 @@ impl Chooser {
         let w = self.working.lock().unwrap_or_else(|e| e.into_inner()).get(&job).cloned()?;
         let m = self.model(&w.id).filter(|m| m.job == job.job())?;
         let step = if w.fetching {
-            let p = crate::models::local_model_progress();
+            let p = self.fetching.progress();
             match () {
                 _ if p.kind.as_deref() != Some(m.kind.as_str()) => ReadyStep::WaitingTurn,
                 _ if p.offline && !p.whole => ReadyStep::WaitingNetwork,

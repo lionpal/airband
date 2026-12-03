@@ -217,7 +217,7 @@ impl Mouth {
 mod tests {
     use super::*;
     use crate::engines::HostDevice;
-    use crate::models::{fetch_local_model, folder, local_model_progress, model};
+    use crate::models::{folder, model};
 
     /// The real thing: fetches the model (65 MB) and speaks a sentence. Run by hand with
     /// `AIRBAND_VOICE_DIR=<folder> cargo test --release -p airband-radio fetched -- --ignored --nocapture`.
@@ -227,9 +227,9 @@ mod tests {
         let dir = std::env::var("AIRBAND_VOICE_DIR").expect("AIRBAND_VOICE_DIR");
         let device = HostDevice::default();
         let m = model("phonon", &device).unwrap();
-        let _one = crate::models::one_fetching_test();
-        fetch_local_model(dir.clone(), &m, None).unwrap();
-        assert_eq!(local_model_progress().fraction(), 1.0);
+        let (_one, fetching) = crate::models::one_fetching_test();
+        fetching.fetch(dir.clone(), &m, None).unwrap();
+        assert_eq!(fetching.progress().fraction(), 1.0);
         let mouth = Mouth::default();
         // every voice it offers speaks, and changing voice does not load the model again
         let mut took = Vec::new();
