@@ -398,3 +398,44 @@ fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
         choices: guessed.chain(rest).take(8).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
     }
 }
+
+/// What the screens show that is different from what the host was last given ([`Desk::update`]): each part
+/// only when it changed, so the host draws that and nothing else.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DeskChange {
+    /// The chat and everything around it ([`Desk::view`]).
+    pub view: Option<DeskView>,
+    /// What he can choose for each job, in the order the first run asks about them ([`Desk::choices`]).
+    pub choices: Option<Vec<JobChoices>>,
+    /// What the tile holds ([`Desk::tile`]).
+    pub tile: Option<TileFacts>,
+}
+
+/// What he can choose for one job.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct JobChoices {
+    pub job: ChoiceJob,
+    pub choices: Vec<Choice>,
+}
+
+#[uniffi::export]
+impl Desk {
+    /// What has changed on the screens since the host last asked: the host asks when it is told something
+    /// changed ([`DeskHost::changed`]), and draws only the parts given. The first time, every part is given.
+    /// Whatever the host draws, it draws from this, so the core alone says what changed.
+    pub fn update(&self) -> DeskChange {
+        let view = self.view();
+        let choices: Vec<JobChoices> = self.choice_jobs().into_iter().map(|job| JobChoices { job, choices: self.choices(job) }).collect();
+        let tile = self.tile();
+        let mut given = self.shared.given.lock().unwrap();
+        DeskChange { view: newer(&mut given.view, view), choices: newer(&mut given.choices, choices), tile: newer(&mut given.tile, tile) }
+    }
+}
+
+/// `now`, when it is not what was last given, which it becomes.
+fn newer<T: PartialEq + Clone>(given: &mut Option<T>, now: T) -> Option<T> {
+    (given.as_ref() != Some(&now)).then(|| {
+        *given = Some(now.clone());
+        now
+    })
+}

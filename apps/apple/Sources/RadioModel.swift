@@ -299,9 +299,9 @@ import UIKit
     func refresh() {
         // what the screen shows is in front of him: read, before it is drawn
         desk.shown()
-        // only when something he can see has changed: the chat is not laid out again for nothing
-        let now = desk.view()
-        if now != view {
+        // the core says which parts changed: only those are drawn again, and the chat is not laid out for nothing
+        let change = desk.update()
+        if let now = change.view {
             if Timings.on, let newest = now.feed.last?.id, newest != view.feed.last?.id { Timings.mark("newest \(newest)") }
             // a team given its colour just now: the notification extension shows it the same
             if now.colours != view.colours { Together.keepTeamColours(now.colours) }
@@ -314,10 +314,10 @@ import UIKit
             let shown = Set(view.feed.map(\.id))
             full = full.filter { shown.contains($0.key) }
         }
-        refreshChoices()
+        if let now = change.choices { choices = Dictionary(uniqueKeysWithValues: now.map { ($0.job, $0.choices) }) }
         refreshReadying()
         syncBanners()
-        syncTile()
+        if let facts = change.tile { keepTile(facts) }
     }
 
     /// Ask the core again how far the listening model has got. Cheap; asked a few times a second while it is
@@ -379,7 +379,7 @@ import UIKit
 
     /// The banners up now, by the agent each is for (`RadioModel+Banners.swift`).
     var banners: [String: Activity<NeedsYouAttributes>] = [:]
-    /// What the tile was last given from the chat (`syncTile`).
+    /// What the tile was last given from the chat (`keepTile`).
     var keptTile: TileFacts?
 
     /// The coding tools he uses, by id. The core keeps them: what can write his summaries follows from them.

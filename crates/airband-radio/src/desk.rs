@@ -436,6 +436,16 @@ pub(crate) struct Shared {
     /// What reaches a computer in place of the network, by its pairing link: a stand-in tower in tests.
     /// Nothing in the app, where every computer is reached the way its link says.
     pub(crate) dial: Option<Dial>,
+    /// What the host was last given of what the screens show ([`Desk::update`]).
+    pub(crate) given: Mutex<Given>,
+}
+/// What the host was last given of each part of what the screens show: the next update gives only what is
+/// different from it.
+#[derive(Default)]
+pub(crate) struct Given {
+    view: Option<DeskView>,
+    choices: Option<Vec<JobChoices>>,
+    tile: Option<TileFacts>,
 }
 /// A stand-in for the network to a computer, by its pairing link ([`Shared::dial`]).
 pub(crate) type Dial = Arc<dyn Fn(&str) -> Arc<dyn crate::link::Transport> + Send + Sync>;
@@ -449,7 +459,7 @@ impl Desk {
     /// A desk with no computers, keeping what it keeps in `data_dir`.
     pub(crate) fn alone(data_dir: &str, host: Arc<dyn DeskHost>) -> Desk {
         let chooser = crate::choices::Chooser::open(data_dir, host.device());
-        Desk { shared: Arc::new(Shared { state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses: Arc::default(), key_test: crate::keys::pretend, dial: None }), data_dir: data_dir.into() }
+        Desk { shared: Arc::new(Shared { state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: data_dir.into() }
     }
 }
 /// The pass for the live listening service he chose is fetched before he first needs it, and again when the
@@ -487,7 +497,7 @@ impl Desk {
         let senses: Arc<Senses> = Arc::new(Senses { takes, ..Senses::default() });
         // what he chose to listen and speak with is in use from the start
         chooser.apply(&*host, &senses);
-        let desk = Arc::new(Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses, key_test: crate::keys::check, dial: None }), data_dir });
+        let desk = Arc::new(Desk { shared: Arc::new(Shared { state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses, key_test: crate::keys::check, dial: None, given: Mutex::default() }), data_dir });
         warm_passes(Arc::downgrade(&desk.shared));
         // a model chosen here that came down while the app was away, or was not got ready before it closed, is
         // got ready now, behind everything else, so it is ready before he first uses it

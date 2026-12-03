@@ -2,7 +2,7 @@
 use super::*;
 
 /// One team: a project and the agents working in it.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskRoom {
     /// The room's id: one team on one computer. What every call about the room takes.
     pub id: String,
@@ -53,7 +53,7 @@ pub struct DeskWorker {
 }
 
 /// One agent, as a row in a list of them.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskMember {
     pub id: String,
     pub callsign: String,
@@ -113,7 +113,7 @@ pub struct NewAgentDefaults {
     pub tool: Option<CodingTool>,
 }
 /// Everything a chat screen shows, for the team or the agent he is looking at (or all of them).
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskView {
     /// The microphone: shut, open, open for his reply on a call, or closing. The host draws it and opens its
     /// audio only when [`Desk::talk`] says so.
@@ -233,13 +233,13 @@ pub enum IntentKind {
     ForPhone,
 }
 /// One thing his computers are to be told, and the computers that do not have it yet.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskIntent {
     pub kind: IntentKind,
     pub computers: Vec<DeskReachLine>,
 }
 /// One computer that does not have it yet, by id and name, and why.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskReachLine {
     pub computer: String,
     pub name: String,
@@ -253,14 +253,14 @@ pub enum DeskDelivery {
     Refused { reason: String },
 }
 /// His words, waiting to be told who they are for.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskAsk {
     /// What he said (or the words on the button, for a quick message).
     pub text: String,
     /// Who it could be for: the tower's guesses first, then everyone else he can see.
     pub choices: Vec<DeskChoice>,
 }
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskChoice {
     /// The agent's id: what [`Desk::choose`] takes.
     pub id: String,
@@ -269,7 +269,7 @@ pub struct DeskChoice {
     pub colour: Option<u8>,
 }
 /// One file he attached: how far it has got ([`UploadState`]), with `sent` of `total` bytes there so far.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskUpload {
     pub id: String,
     pub name: String,
@@ -340,7 +340,7 @@ pub struct DeskRecent {
 }
 
 /// Which team he moved an agent to: a room on his screen ([`DeskRoom::id`]), or a new team of a name he gave.
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum DeskTeamPick {
     Room { room: String },
     New { name: String },
