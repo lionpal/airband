@@ -16,7 +16,7 @@ import UIKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], pinned: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], working: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], pinned: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], working: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -139,11 +139,14 @@ import UIKit
             MainActor.assumeIsolated {
                 Timings.mark("active")
                 self?.setFront(true)
+                // copied something while away: the paste button shows
+                self?.checkClipboard()
                 // also when it was only covered (Control Center, a call): the desk leaves a computer that answered lately
                 let desk = self?.desk
                 DispatchQueue.global(qos: .userInitiated).async { desk?.wake() }
             }
         }
+        center.addObserver(forName: UIPasteboard.changedNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.checkClipboard() } }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.wentAway() } }
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.setFront(false) } }
         // links that could not be read before the phone was first unlocked are read once it is
