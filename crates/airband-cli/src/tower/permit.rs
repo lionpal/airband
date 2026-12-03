@@ -668,9 +668,9 @@ mod tests {
     /// keyboard: the card says the tool was lost, the agent may still be waiting, and an answer now does nothing.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_whose_tool_could_no_longer_be_heard_says_so() {
-        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret() };
+        let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = push::channel_of(&phone).unwrap();
-        let app = super::super::http::tests::app_with("permit-lost", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone], "permission_wait": 180 }));
+        let app = super::super::http::tests::app_with("permit-lost", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 180 }));
         push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
         let asked = super::ask(&app, PermissionAsk { schema: agent::SCHEMA.into(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None });
         let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
