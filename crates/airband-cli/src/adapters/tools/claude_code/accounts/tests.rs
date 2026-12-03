@@ -397,3 +397,33 @@ fn off_the_mac_the_live_login_is_claude_codes_own_file_and_saved_ones_are_sealed
     assert!(files.read(&Item::Keychain("Claude Code-credentials".into()), "me").is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn saved_logins_from_before_versions_read_and_a_newer_builds_are_never_written_over() {
+    let b = bench(Service::default());
+    std::fs::create_dir_all(&b.here.dir).unwrap();
+    let list = b.here.dir.join("accounts.json");
+    // from before versions: the list and a login as they were kept
+    std::fs::write(&list, r#"{"accounts":["a@x"]}"#).unwrap();
+    b.here.vault.write(&Item::Saved, "a@x", &json!({ "email": "a@x", "oauthAccount": {}, "savedAt": 1, "claudeAiOauth": login("a", "r-a", true) }).to_string()).unwrap();
+    assert_eq!(saved::index(&b.here).unwrap(), ["a@x"]);
+    assert!(saved::saved(&b.here, "a@x").unwrap().is_some());
+    put_saved(&b, "b@x", login("b", "r-b", true));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&list).unwrap()).unwrap();
+    assert_eq!((written["schema"].as_str(), &written["accounts"]), (Some("airband.kept.claude-code.accounts/1"), &json!(["a@x", "b@x"])));
+    let item: Value = serde_json::from_str(&b.here.vault.read(&Item::Saved, "b@x").unwrap().unwrap()).unwrap();
+    assert_eq!(item["schema"], "airband.kept.claude-code.saved-login/1");
+    // a newer build's login: not read, and not written over
+    let newer = json!({ "schema": "airband.kept.claude-code.saved-login/2", "email": "a@x" }).to_string();
+    b.here.vault.write(&Item::Saved, "a@x", &newer).unwrap();
+    assert!(saved::saved(&b.here, "a@x").is_err());
+    assert!(saved::keep(&b.here, "a@x", &login("a2", "r-a2", true), &json!({})).is_err());
+    assert_eq!(b.here.vault.read(&Item::Saved, "a@x").unwrap().unwrap(), newer);
+    // a newer build's list: not read, and not written over
+    let newer = r#"{"schema":"airband.kept.claude-code.accounts/2","accounts":{"moved":true}}"#;
+    std::fs::write(&list, newer).unwrap();
+    assert!(saved::index(&b.here).is_err());
+    assert!(saved::keep(&b.here, "c@x", &login("c", "r-c", true), &json!({})).is_err());
+    assert!(saved::forget(&b.here, "b@x").is_err());
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), newer);
+}
