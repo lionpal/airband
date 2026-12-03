@@ -11,6 +11,41 @@ pub(super) fn keep(host: &dyn DeskHost, provider: &str, key: &str) -> Result<(),
     }
 }
 
+/// What writes his summaries being sent to these computers, by one sender alone: his choosing, or a computer
+/// being reached while the choice is owed. Each computer is sent it by one of them at a time, so the same choice
+/// never goes to it twice at once, and a newer one never goes ahead of an older one still on its way. Let go when
+/// dropped, after what came of it is kept, so the next sender sees that.
+struct SendingReads<'a> {
+    shared: &'a Shared,
+    stations: Vec<StationId>,
+}
+
+impl<'a> SendingReads<'a> {
+    /// These computers, once nothing else is sending to any of them. Blocks while something is.
+    fn wait_for(shared: &'a Shared, stations: Vec<StationId>) -> SendingReads<'a> {
+        let busy = |s: &State| s.telling.iter().any(|(k, c)| *k == IntentKind::Reads && stations.contains(c));
+        let mut state = shared.moved.wait_while(shared.state.lock().unwrap(), |s| busy(s)).unwrap();
+        state.telling.extend(stations.iter().map(|c| (IntentKind::Reads, c.clone())));
+        SendingReads { shared, stations }
+    }
+    /// This computer, unless something is sending to it now.
+    fn take(shared: &'a Shared, station: &StationId) -> Option<SendingReads<'a>> {
+        let mut state = shared.state.lock().unwrap();
+        if state.telling.iter().any(|(k, c)| *k == IntentKind::Reads && c == station) {
+            return None;
+        }
+        state.telling.push((IntentKind::Reads, station.clone()));
+        Some(SendingReads { shared, stations: vec![station.clone()] })
+    }
+}
+
+impl Drop for SendingReads<'_> {
+    fn drop(&mut self) {
+        self.shared.state.lock().unwrap_or_else(|e| e.into_inner()).telling.retain(|(k, c)| !(*k == IntentKind::Reads && self.stations.contains(c)));
+        self.shared.moved.notify_all();
+    }
+}
+
 #[uniffi::export]
 impl Desk {
     /// The jobs he chooses something for, in the order to ask about them.
@@ -102,6 +137,8 @@ impl Desk {
                 chooser.work(job, &id, "Asking your computer to switch", false);
                 host.changed();
             }
+            // sent by this alone until what came of it is kept: a computer reached meanwhile is not sent it too
+            let _sending = SendingReads::wait_for(&self.shared, online.iter().map(|(c, _)| c.clone()).collect());
             // every computer it can reach is asked at once, each with what it needs: a key only where it has none
             let per = fan_out(online, |radio| match radio.reads_offered() {
                 // he is choosing now: nothing newer can be waiting
@@ -341,6 +378,8 @@ fn send_reads(wanted: &ReadsWanted, phone_key: Option<&str>, radio: &Radio, mut 
 /// Blocks: called on a thread of its own, when it is reached and on each round while it is owed the choice.
 pub(crate) fn tell_reads(shared: &Shared, station: &StationId, epoch: u64, ask_offered: bool) {
     let chooser = &shared.chooser;
+    // something else is sending it there now (he is choosing): what that sends is newer, and is kept when done
+    let Some(_sending) = SendingReads::take(shared, station) else { return };
     let (radio, is_main) = {
         let mut state = shared.state.lock().unwrap();
         let is_main = state.main().is_some_and(|s| s.id() == *station);

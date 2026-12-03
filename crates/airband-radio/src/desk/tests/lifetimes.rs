@@ -229,7 +229,9 @@ fn each_computer_is_drawn_as_the_shape_its_model_is_and_unknown_when_no_row_list
 
 #[test]
 fn the_default_computer_is_asked_for_only_once_every_computer_has_a_name_and_each_has_one_from_its_link() {
-    let desk = desk_with(vec![(link(1), tower("studio")), (link(2), tower("laptop"))]);
+    // computers that do not answer: what each is called comes from its link alone, and no answer renames one
+    // while the test looks
+    let desk = desk_with(vec![(link(1), Arc::new(FakeTower::default())), (link(2), Arc::new(FakeTower::default()))]);
     desk.set_links(vec![link(1), link(2)]);
     let view = desk.view();
     // every computer is named from the moment it is paired: the question can be put at once

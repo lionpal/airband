@@ -19,13 +19,16 @@ paired and opened, then each of these, a few times over:
 
 What is timed: from the command that brings the app forward or launches it, to the app's own log saying the newest
 message is drawn (`-airband.devTimings`, a development build's switch: it logs the steps of opening and the id of
-the newest message drawn, nothing anyone said). The relay is reached through a stand-in for the internet that holds
+the newest message drawn, nothing anyone said; and when the system started its process, so the time before the
+app's own code runs is told apart). The relay is reached through a stand-in for the internet that holds
 each piece of what passes for a while each way (AIRBAND_E2E_RELAY_DELAY_MS, 75 by default), both for the phone and
 the computer, as a relay far away is.
 
 A relay and a tower in a throwaway folder, each on a port nothing else is on, with a stand-in agent; a simulator
 made for this run alone and deleted at the end, so no pairing of his is ever on it. Prints a table of the times,
-and with --json the numbers. --max-ms <n> fails the run when the slowest median is over n.
+and with --json the numbers. --max-ms <n> fails the run when the slowest median is over n, --max-launched-ms <n>
+when a launch's median is (`--max-launched-ms 850` is what the app does on a quiet machine: before the launch path
+was cut it took 920 to 1400).
 """
 import argparse, asyncio, json, os, shutil, signal, socket, statistics, subprocess, sys, tempfile, threading, time, urllib.request
 from datetime import datetime
@@ -49,6 +52,7 @@ ap.add_argument("--ways", default="relay,near,unreachable", help="which ways to 
 ap.add_argument("--kinds", default="resumed,launched", help="of resumed, returned and launched; in the simulator an app in the background that long is let run again by the system, so returned is drawn before it is brought forward")
 ap.add_argument("--json", help="write the numbers here too")
 ap.add_argument("--max-ms", type=float, help="fail when the slowest median is over this")
+ap.add_argument("--max-launched-ms", type=float, help="fail when the median of a launch, any way, is over this")
 ap.add_argument("--no-build", action="store_true", help="use the app built last time")
 args = ap.parse_args()
 
@@ -298,6 +302,8 @@ try:
                 # drawn before it was brought forward (it was not suspended after all) counts as less than nothing
                 at = log.drawn(said, newest)
                 steps = [(round((a - t) * 1000), s if not s.startswith("newest ") else "newest" + (" (this)" if s == f"newest {newest}" else "")) for a, s in log.since(t)]
+                # when the system started the process, as the app read it: placed at that time, not at when it was logged
+                steps = sorted((round(int(s.split()[1]) - t * 1000), "exec") if s.startswith("exec ") else (m, s) for m, s in steps)
                 ms = None if at is None else round((at - t) * 1000)
                 results.append({"way": way, "kind": kind, "round": n, "ms": ms, "steps": steps})
                 if os.environ.get("AIRBAND_E2E_DEBUG"):
@@ -328,6 +334,9 @@ try:
         code = 1
     elif args.max_ms is not None and max(worst) > args.max_ms:
         print(f"The slowest median is over {args.max_ms:.0f} ms.")
+        code = 1
+    elif args.max_launched_ms is not None and any(m > args.max_launched_ms for (_, kind), m in medians.items() if kind == "launched"):
+        print(f"A launch's median is over {args.max_launched_ms:.0f} ms.")
         code = 1
 finally:
     for c in computers:

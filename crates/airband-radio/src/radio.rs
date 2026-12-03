@@ -499,9 +499,12 @@ impl Drop for Radio {
 }
 
 impl Radio {
-    /// Whether the chat is in front of him, as the host last said.
+    /// Whether the chat is in front of him, as the host last said: said by the request for the feed that
+    /// follows it, which every round of following makes at once. Not told on its own as well: that would be a
+    /// second request at the same moment, and on opening the app it would be the one to try the computer's own
+    /// addresses, sending the feed the long way round meanwhile.
     pub(crate) fn set_away(&self, away: bool) {
-        self.stands(|p| p.showing_chat = !away);
+        self.link.set_presence(|p| p.showing_chat = !away);
     }
     /// Where this radio stands has changed, perhaps: every request says so from now on, and when it is news
     /// the tower is told at once, without waiting for the next thing there is to ask it.

@@ -10,10 +10,19 @@ struct AirbandApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = RadioModel.shared
 
+    init() {
+        Timings.markStart()
+        Timings.mark("main")
+        // The chat kept on the phone is read, and each computer asked for what is new, before the system sets up
+        // the window: the answer is on its way while the first screen is made, not only after.
+        _ = RadioModel.shared
+    }
+
     var body: some Scene {
         WindowGroup {
             FeedView()
                 .environmentObject(model)
+                .onAppear { Timings.mark("shown") }
                 .onOpenURL { model.open($0) }
                 .tint(Palette.signal)
                 .preferredColorScheme(.dark)

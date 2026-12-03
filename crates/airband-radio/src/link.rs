@@ -11,6 +11,10 @@ pub(crate) use trail::*;
 /// The tower holds `GET /next` open for 25 seconds; anything past this means the connection is dead.
 pub(crate) const POLL_TIMEOUT: Duration = Duration::from_secs(50);
 
+/// How long something he said is given to reach the tower straight, on his own network, before it is sent
+/// through the relay as well: a tower in the room has taken it well before this.
+pub(crate) const SAID_HEAD_START: Duration = Duration::from_millis(250);
+
 use airband_core::radio::wire::{self, Endpoint, Nothing, Refusal, at};
 use airband_core::relay::Route as RelayRoute;
 use crate::net::Ask;
@@ -313,16 +317,17 @@ impl Link {
     }
 
     /// Which of the tower's own addresses to try now: the one that last answered, or each of them when none has
-    /// yet (marked as being tried until that is known). Nothing when there are none, while they are being tried,
-    /// or for a while after none answered.
-    fn tries(&self) -> Option<Tries> {
+    /// yet (marked as being tried until that is known). Nothing when there are none, or for a while after none
+    /// answered. While another request is trying them, nothing, unless this one goes by the relay at the same
+    /// time (`alongside`): then it does not wait to hear how that went, and tries them too.
+    fn tries(&self, alongside: bool) -> Option<Tries> {
         let mut d = self.direct.lock().unwrap();
         if d.addrs.is_empty() || d.rest_until.is_some_and(|t| std::time::Instant::now() < t) {
             return None;
         }
         match &d.good {
             Some(good) => Some(Tries::Known(good.clone())),
-            None if d.trying => None,
+            None if d.trying && !alongside => None,
             None => {
                 d.trying = true;
                 Some(Tries::Untried(d.addrs.clone()))
@@ -367,7 +372,7 @@ impl Link {
         change(&mut presence);
         *presence != was
     }
-    fn presence(&self) -> airband_core::radio::Presence {
+    pub(crate) fn presence(&self) -> airband_core::radio::Presence {
         *self.presence.lock().unwrap()
     }
     /// Say where this radio stands, with nothing else to ask.
@@ -411,19 +416,22 @@ impl Link {
     /// Make a request straight to the tower, sealed exactly as it would be for the relay. `None` when there is
     /// nothing to try ([`Link::tries`]).
     fn straight(&self, keys: &Keys, asked: &Sealing, steps: &mut Vec<Step>) -> Option<Result<(u16, Value), LinkError>> {
-        let tries = match self.tries()? {
+        let tries = match self.tries(false)? {
             Tries::Known(good) => vec![good],
             Tries::Untried(all) => all,
         };
         Some(self.straight_way().attempt(tries, keys, asked, steps))
     }
 
-    /// A question asked both ways at once, straight at the tower's own addresses and through the relay, while
-    /// whether it is on this network is not known: the first answer is taken, so he waits neither on an address
-    /// nothing answers at (he is away from home) nor on the relay when the tower is in the room. The way that
-    /// loses still finishes, on its own, and what it found decides how the next request goes. When neither
-    /// answers, what the relay said is why.
-    fn race(&self, addrs: Vec<String>, keys: &Keys, relay: ByRelay, asked: &Sealing, steps: &mut Vec<Step>) -> Result<(u16, Value), LinkError> {
+    /// A request sent both ways, straight at the tower's own addresses and through the relay, while whether it is
+    /// on this network is not known, or when what is known may have changed (he may have left home): the first
+    /// answer is taken, so he waits neither on an address nothing answers at nor on the relay when the tower is
+    /// in the room. The relay is asked `head_start` after the tower's own addresses, or at once when none of
+    /// them answers before that; with an answer straight in that time it is not asked at all. The way that loses
+    /// still finishes, on its own, and what it found decides how the next request goes. When neither answers,
+    /// what the relay said is why. Only for a request the tower can be handed twice: a question, or something he
+    /// said, which the tower takes once by its id.
+    fn race(&self, addrs: Vec<String>, keys: &Keys, relay: ByRelay, asked: &Sealing, head_start: Duration, steps: &mut Vec<Step>) -> Result<(u16, Value), LinkError> {
         let (tx, rx) = std::sync::mpsc::channel::<(Way, Result<(u16, Value), LinkError>, Vec<Step>)>();
         {
             let (tx, straight, keys, asked) = (tx.clone(), self.straight_way(), keys.clone(), asked.clone());
@@ -432,6 +440,20 @@ impl Link {
                 let got = straight.attempt(addrs, &keys, &asked, &mut steps);
                 tx.send((Way::Near, got, steps)).ok();
             });
+        }
+        let mut straight_failed = false;
+        if !head_start.is_zero() {
+            match rx.recv_timeout(head_start) {
+                Ok((_, Ok(answer), tried)) => {
+                    steps.extend(tried);
+                    return Ok(answer);
+                }
+                Ok((_, Err(_), tried)) => {
+                    steps.extend(tried);
+                    straight_failed = true;
+                }
+                Err(_) => {}
+            }
         }
         {
             let asked = asked.clone();
@@ -442,7 +464,10 @@ impl Link {
             });
         }
         let mut failed = LinkError::Unreachable(Way::Relay);
-        for (way, got, tried) in rx {
+        let mut waiting = if straight_failed { 1 } else { 2 };
+        while waiting > 0 {
+            let Ok((way, got, tried)) = rx.recv() else { break };
+            waiting -= 1;
             steps.extend(tried);
             match got {
                 Ok(answer) => return Ok(answer),
@@ -524,11 +549,17 @@ impl Link {
                 // Straight to the tower whenever it is on this network: no trip to the relay and back, and it
                 // works when the relay does not. Only while the relay still keeps earlier words of his does
                 // something he says go by the relay first, so it keeps its place behind them. A question asked
-                // while it is not known whether the tower is on this network is asked both ways at once; a
-                // request that changes something is not, as the tower could be handed it twice.
+                // while it is not known whether the tower is on this network is asked both ways at once.
+                // Something he says goes straight with the relay a moment behind, whether or not the tower
+                // answered there last time: he never waits long on an address nothing answers at, and the
+                // tower takes his words once by their id however many ways they come. Any other request that
+                // changes something goes one way at a time, as the tower could be handed it twice.
+                let question = !ordered && method == Method::Get;
                 if !(ordered && self.kept_at_relay.load(std::sync::atomic::Ordering::SeqCst)) {
-                    match self.tries() {
-                        Some(Tries::Untried(addrs)) if !ordered && method == Method::Get => return self.race(addrs, keys, by_relay, &asked, steps),
+                    match self.tries(question || ordered) {
+                        Some(Tries::Untried(addrs)) if question => return self.race(addrs, keys, by_relay, &asked, Duration::ZERO, steps),
+                        Some(Tries::Untried(addrs)) if ordered => return self.race(addrs, keys, by_relay, &asked, SAID_HEAD_START, steps),
+                        Some(Tries::Known(good)) if ordered => return self.race(vec![good], keys, by_relay, &asked, SAID_HEAD_START, steps),
                         Some(tries) => {
                             let tries = match tries {
                                 Tries::Known(good) => vec![good],
@@ -791,14 +822,17 @@ mod tests {
         assert!(trail.iter().any(|l| l.contains("GET /v1/radio/feed by own network")) && trail.iter().any(|l| l.contains("GET /v1/radio/feed by relay")), "{trail:?}");
     }
 
+    /// The requests a stand-in tower was handed, each one's path and body.
+    type Handed = Arc<Mutex<Vec<(String, Value)>>>;
+
     /// A tower on this machine that answers every sealed request it is handed, at its own address or as a relay
-    /// would pass it on, after `after`: with a feed from `station`. `None` for `after` holds each connection
-    /// open and answers nothing, as an address on a network the phone has left can. With it, how many requests
-    /// it was handed.
-    fn sealed_tower(keys: Keys, station: &'static str, after: Option<Duration>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    /// would pass it on, after `after`: with a feed from `station`, or to something he said, that it has it.
+    /// `None` for `after` holds each connection open and answers nothing, as an address on a network the phone
+    /// has left can. With it, the requests it was handed: each one's path and body.
+    fn sealed_tower(keys: Keys, station: &'static str, after: Option<Duration>) -> (String, Handed) {
         let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = format!("http://{}", at.local_addr().unwrap());
-        let handed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let handed = Arc::new(Mutex::new(Vec::new()));
         let counted = handed.clone();
         std::thread::spawn(move || {
             for conn in at.incoming().flatten() {
@@ -823,10 +857,10 @@ mod tests {
                         }
                     };
                     let Some(call) = keys.open_call(&body) else { return };
-                    counted.fetch_add(1, Ordering::SeqCst);
+                    counted.lock().unwrap().push((call.path.clone(), call.body.clone()));
                     std::thread::sleep(after);
-                    let feed = airband_core::radio::Feed { station: station.into(), ..Default::default() };
-                    let sealed = keys.seal_answer(&airband_core::relay::Answer { id: call.id, status: 200, body: serde_json::to_value(feed).unwrap() });
+                    let answer = if call.path == at::Utterance::PATH { serde_json::to_value(airband_core::radio::Outcome::Taken) } else { serde_json::to_value(airband_core::radio::Feed { station: station.into(), ..Default::default() }) };
+                    let sealed = keys.seal_answer(&airband_core::relay::Answer { id: call.id, status: 200, body: answer.unwrap() });
                     let _ = conn.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", sealed.len()).as_bytes());
                     let _ = conn.write_all(&sealed);
                 });
@@ -890,7 +924,71 @@ mod tests {
         let _ = link.request_as::<at::Reads>(None, &Nothing {}, &airband_core::radio::SetReads::default(), false, &mut steps);
         // the relay would have had it by now, had it been sent both ways
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!((straight.load(Ordering::SeqCst), by_relay.load(Ordering::SeqCst)), (1, 0), "{steps:?}");
+        assert_eq!((straight.lock().unwrap().len(), by_relay.lock().unwrap().len()), (1, 0), "{steps:?}");
+    }
+
+    #[test]
+    fn at_home_a_question_asked_while_another_request_tries_the_addresses_is_still_answered_straight() {
+        let secret = "ab".repeat(32);
+        let keys = Keys::derive(&secret).unwrap();
+        // a relay far away, and the computer in the room, a little slow to answer the first request
+        let relay = sealed_tower(keys.clone(), "by relay", Some(Duration::from_secs(3))).0;
+        let link = Arc::new(Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap());
+        link.set_direct(vec![sealed_tower(keys, "straight", Some(Duration::from_millis(300))).0]);
+        // something that changes nothing he sees, sent first: it is the one trying the computer's addresses
+        let told = link.clone();
+        let telling = thread::spawn(move || told.call::<at::Reads>(None, &Nothing {}, &airband_core::radio::SetReads::default()));
+        thread::sleep(Duration::from_millis(50));
+        assert!(!link.untried(), "being tried by the first request");
+        let (got, took) = opening_feed(&link);
+        let _ = telling.join();
+        assert_eq!(got.ok().as_deref(), Some("straight"));
+        assert!(took < Duration::from_secs(2), "it waited {took:?} on the relay");
+    }
+
+    /// Something he said, sent as the phone sends it: what came of it, the ways it went, and how long it took.
+    fn saying(link: &Link, id: &str) -> (Result<Sent, LinkError>, Vec<Way>, Duration) {
+        let began = std::time::Instant::now();
+        let (got, steps) = link.utterance_once(&said(id, "ship it"));
+        (got, steps.iter().map(|s| s.way).collect(), began.elapsed())
+    }
+
+    #[test]
+    fn something_he_says_waits_only_a_moment_on_his_own_network_before_the_relay_and_goes_once_by_its_id() {
+        let secret = "ef".repeat(32);
+        let keys = Keys::derive(&secret).unwrap();
+        let (relay, by_relay) = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO));
+        // an address of the computer's that takes the connection and is slow to answer, as a network the phone
+        // is leaving can be
+        let (home, straight) = sealed_tower(keys, "straight", Some(Duration::from_millis(1500)));
+        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap();
+        link.set_direct(vec![home]);
+        let (got, ways, took) = saying(&link, "0123456789ab");
+        assert!(matches!(got, Ok(Sent::Taken)), "{got:?}");
+        assert!(took < SAID_HEAD_START + Duration::from_millis(600), "it waited {took:?} on his own network");
+        assert_eq!(ways, [Way::Relay], "answered by the relay; the straight try still going");
+        // both ways had it, as the same words under the same id: the tower takes them once by it
+        thread::sleep(Duration::from_millis(1600));
+        let ids = |handed: &Handed| handed.lock().unwrap().iter().map(|(path, body)| (path.clone(), body["id"].clone())).collect::<Vec<_>>();
+        let one = vec![(at::Utterance::PATH.to_string(), serde_json::json!("0123456789ab"))];
+        assert_eq!((ids(&straight), ids(&by_relay)), (one.clone(), one));
+    }
+
+    #[test]
+    fn something_he_says_at_home_goes_straight_and_never_by_the_relay_too() {
+        let secret = "cd".repeat(32);
+        let keys = Keys::derive(&secret).unwrap();
+        let (relay, by_relay) = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO));
+        let (home, straight) = sealed_tower(keys, "straight", Some(Duration::ZERO));
+        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap();
+        link.set_direct(vec![home]);
+        for id in ["0123456789ab", "0123456789ac"] {
+            let (got, ways, _) = saying(&link, id);
+            assert!(matches!(got, Ok(Sent::Taken)), "{got:?}");
+            assert_eq!(ways, [Way::Near]);
+        }
+        thread::sleep(Duration::from_millis(SAID_HEAD_START.as_millis() as u64 + 200));
+        assert_eq!((straight.lock().unwrap().len(), by_relay.lock().unwrap().len()), (2, 0));
     }
 
     #[test]

@@ -23,4 +23,15 @@ enum Timings {
     static func mark(_ step: String) {
         if on { NSLog("airband dev: timing \(step)") }
     }
+    /// When this process was started, in milliseconds since 1970, as the system keeps it: logged once, as
+    /// `exec <ms>`, so a script can tell the time the system takes to start the app from the time it runs.
+    static func markStart() {
+        guard on else { return }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0 else { return }
+        let began = info.kp_proc.p_starttime
+        mark("exec \(Int64(began.tv_sec) * 1000 + Int64(began.tv_usec) / 1000)")
+    }
 }

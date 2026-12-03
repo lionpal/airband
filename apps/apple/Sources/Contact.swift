@@ -1,7 +1,12 @@
 // Writing to the person who makes airband, from the end of every list he picks from and from Settings. Who
 // and what the message starts with are the core's; this opens a new text message with them.
-import MessageUI
+//
+// The system's message sheet comes from MessageUI, which is loaded only once a row that opens it is on screen
+// (`Texts`). Linked with the app, it was loaded with everything it needs at every launch, before any of the
+// app's own code ran: more than half the time the system took to start the app (in the simulator, 175 of 345
+// ms; a bare SwiftUI app takes 160). Nothing else in the app uses it.
 import SwiftUI
+import UIKit
 
 /// A row that opens a new text message to the person who makes airband.
 struct ContactRow: View {
@@ -15,6 +20,8 @@ struct ContactRow: View {
         if let note = model.desk.contact(from: from) {
             Button(note.label) { open(note) }
                 .modifier(Look(plain: plain))
+                // ready before he taps: loading it takes a moment
+                .onAppear { DispatchQueue.global(qos: .utility).async { _ = Texts.sheet } }
                 .sheet(isPresented: Binding(get: { writing != nil }, set: { if !$0 { writing = nil } })) {
                     if let writing { MessageSheet(note: writing).ignoresSafeArea() }
                 }
@@ -23,7 +30,7 @@ struct ContactRow: View {
 
     /// The message sheet where the phone can send texts; else the Messages app, with the same message.
     private func open(_ note: ContactNote) {
-        if MFMessageComposeViewController.canSendText() {
+        if Texts.canSend {
             writing = note
             return
         }
@@ -47,24 +54,46 @@ struct ContactRow: View {
     }
 }
 
+/// MessageUI's sheet for a new text message (`MFMessageComposeViewController`), reached through the Objective-C
+/// runtime once the framework is loaded: the app does not link it, so it costs nothing at launch.
+enum Texts {
+    /// The sheet's class, the first time it is asked for loading MessageUI. Nil only if the system has no
+    /// MessageUI, which every iPhone has.
+    static let sheet: UIViewController.Type? = {
+        guard dlopen("/System/Library/Frameworks/MessageUI.framework/MessageUI", RTLD_NOW) != nil else { return nil }
+        return NSClassFromString("MFMessageComposeViewController") as? UIViewController.Type
+    }()
+
+    /// `+[MFMessageComposeViewController canSendText]`: whether this phone can send a text from the sheet.
+    static var canSend: Bool {
+        guard let sheet else { return false }
+        let ask = NSSelectorFromString("canSendText")
+        guard let method = (sheet as AnyClass).method(for: ask) else { return false }
+        return unsafeBitCast(method, to: (@convention(c) (AnyClass, Selector) -> Bool).self)(sheet, ask)
+    }
+}
+
 /// The system's sheet for a new text message, filled in.
 private struct MessageSheet: UIViewControllerRepresentable {
     let note: ContactNote
     @Environment(\.dismiss) private var dismiss
 
-    func makeCoordinator() -> Done { Done { dismiss() } }
-    func makeUIViewController(context: Context) -> MFMessageComposeViewController {
-        let sheet = MFMessageComposeViewController()
-        sheet.recipients = [note.to]
-        sheet.body = note.body
-        sheet.messageComposeDelegate = context.coordinator
+    func makeCoordinator() -> TextsDone { TextsDone { dismiss() } }
+    func makeUIViewController(context: Context) -> UIViewController {
+        // shown only once `Texts.canSend` said yes, so the class is there
+        guard let sheet = Texts.sheet?.init() else { return UIViewController() }
+        sheet.setValue([note.to], forKey: "recipients")
+        sheet.setValue(note.body, forKey: "body")
+        sheet.setValue(context.coordinator, forKey: "messageComposeDelegate")
         return sheet
     }
-    func updateUIViewController(_ controller: MFMessageComposeViewController, context: Context) {}
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+}
 
-    final class Done: NSObject, MFMessageComposeViewControllerDelegate {
-        let close: () -> Void
-        init(_ close: @escaping () -> Void) { self.close = close }
-        func messageComposeViewController(_ controller: MFMessageComposeViewController, didFinishWith result: MessageComposeResult) { close() }
-    }
+/// The message sheet's delegate: it answers the one call of `MFMessageComposeViewControllerDelegate`, told when he
+/// has sent the message or given up on it. (MessageUI asks nothing more of its delegate than that call.)
+final class TextsDone: NSObject {
+    let close: () -> Void
+    init(_ close: @escaping () -> Void) { self.close = close }
+    @objc(messageComposeViewController:didFinishWithResult:) func finished(_ controller: UIViewController, result: Int) { close() }
 }
