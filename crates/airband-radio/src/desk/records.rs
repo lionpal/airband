@@ -104,6 +104,21 @@ pub struct DeskMember {
     /// Its task list, in order, when its tool keeps one: how far along it is. Empty when there is none, and
     /// then nothing of it is shown.
     pub tasks: Vec<AgentTask>,
+    /// He pinned it to the top of the view of everyone ([`Desk::pin`]).
+    pub pinned: bool,
+}
+
+/// An agent he pinned, at the top of the view of everyone beside "all": its badge on its team's colour, and the
+/// dot for what it is doing. A tap goes to its chat.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskPin {
+    pub agent: String,
+    pub callsign: String,
+    pub badge: String,
+    pub colour: Option<u8>,
+    pub state: AgentState,
+    /// How many things it has said that he has not had in front of him.
+    pub unread: u32,
 }
 /// What he is looking at: one team, one agent in it, or (both empty) everyone. The desk keeps it valid: a team
 /// that has gone is let go of once the computers can say so.
@@ -152,6 +167,9 @@ pub struct DeskView {
     pub feed: Vec<ChatMessage>,
     /// One per team with an agent on the radio, each known by its room id ([`DeskRoom::id`]). Not narrowed by what he is looking at.
     pub rooms: Vec<DeskRoom>,
+    /// The agents he pinned, in the order he pinned them, while he is looking at everyone; none inside a team or
+    /// one agent's chat. One archived or not on any computer now is left out.
+    pub pinned: Vec<DeskPin>,
     /// The same teams, for the list of his agents: the team whose agent was active last first, and in each the
     /// agent active last first (by the newest line in the chat from it or to it). The order it had when the list
     /// opened is kept while it is open; a team or agent new since then comes after.

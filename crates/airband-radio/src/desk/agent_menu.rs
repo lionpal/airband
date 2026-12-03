@@ -30,6 +30,10 @@ pub enum DeskMenuItem {
     TakeOver,
     /// Hand a session the tower runs back to a terminal of his own: its computer answers with the command to run.
     GiveBack,
+    /// Pin it to the top of the view of everyone ([`Desk::pin`]), or unpin it. Kept on the phone, so there
+    /// while its computer is away too.
+    Pin,
+    Unpin,
     /// Put it away: ended first when its computer runs it.
     Archive,
     Unarchive,
@@ -131,7 +135,13 @@ impl State {
         let computer = self.with_agent(id)?;
         let agent = computer.agents.iter().find(|a| a.id == *id)?;
         let can_stop = rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == *id && m.can_stop);
-        Some(menu(agent, can_stop, self.fetched.0.get(id).map(|(_, s)| s), computer.online))
+        let mut menu = menu(agent, can_stop, self.fetched.0.get(id).map(|(_, s)| s), computer.online);
+        if !menu.archived {
+            // just before Archive and End, which take it off his screen
+            let at = menu.items.iter().position(|i| matches!(i, DeskMenuItem::Archive | DeskMenuItem::End)).unwrap_or(menu.items.len());
+            menu.items.insert(at, if self.pins.has(id) { DeskMenuItem::Unpin } else { DeskMenuItem::Pin });
+        }
+        Some(menu)
     }
 }
 
