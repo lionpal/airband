@@ -67,6 +67,10 @@ extension RadioModel {
     func setSetting(_ agent: String, _ setting: String, _ value: String, confirmed: Bool) {
         tell("It was not changed.") { try self.desk.setSetting(agent: agent, setting: setting, value: value, confirmed: confirmed) }
     }
+    /// Pin an agent to the top of the view of everyone, or unpin it. Kept on the phone.
+    func pin(_ agent: String, _ pinned: Bool) {
+        if pinned { desk.pin(agent: agent) } else { desk.unpin(agent: agent) }
+    }
     /// Put an agent away, or bring it back.
     func archive(_ agent: String, _ archived: Bool) {
         tell(archived ? "It was not archived." : "It was not brought back.") { try self.desk.archiveAgent(agent: agent, archived: archived) }

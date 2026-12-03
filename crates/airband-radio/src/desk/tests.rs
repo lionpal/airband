@@ -1189,6 +1189,7 @@ mod kept_files;
 mod lifetimes;
 mod mic;
 mod opening;
+mod pins;
 mod reopen;
 mod scenarios;
 mod sending;

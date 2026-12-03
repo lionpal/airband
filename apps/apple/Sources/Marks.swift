@@ -40,6 +40,35 @@ struct AgentMarks: View {
         .accessibilityElement().accessibilityLabel([agent.toolName, model.computerName(agent.station)].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
+/// An agent he pinned, in the row of teams: its badge the height of the row, with the dot for what it is doing on
+/// its corner and what it said that he has not read.
+struct PinnedAgent: View {
+    let pin: DeskPin
+
+    var body: some View {
+        Badge(text: pin.badge, colour: pin.colour, size: 40)
+            .overlay(alignment: .bottomTrailing) {
+                StateDot(state: pin.state).id(pin.state).padding(3).background(Palette.ground, in: Circle()).offset(x: 4, y: 4)
+            }
+            .overlay(alignment: .topTrailing) { Unread(count: pin.unread).offset(x: 6, y: -5) }
+            .padding(.horizontal, 2)
+    }
+}
+/// The one-tap pin on an agent's row in the list of his agents: pinned, it is at the top of the view of everyone.
+struct PinToggle: View {
+    @EnvironmentObject var model: RadioModel
+    let agent: DeskMember
+
+    var body: some View {
+        Button { model.pin(agent.id, !agent.pinned) } label: {
+            Image(systemName: agent.pinned ? "pin.fill" : "pin").font(.system(size: 14, weight: .medium))
+                .foregroundStyle(agent.pinned ? Palette.ink : Palette.dim)
+                .frame(width: 32, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(agent.pinned ? "Unpin \(agent.callsign)" : "Pin \(agent.callsign)")
+    }
+}
 /// How many things have been said somewhere he is not looking: a small count. Nothing when there are none.
 struct Unread: View {
     let count: UInt32
