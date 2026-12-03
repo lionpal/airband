@@ -191,8 +191,9 @@ pub(crate) struct Chooser {
     unready: Mutex<HashMap<String, String>>,
     /// How long each download and each getting ready took, for the connection record.
     pub(crate) timings: Timings,
-    /// One model is got ready at a time.
-    preparing: Mutex<()>,
+    /// One model is got ready at a time for each job: a voice is never kept waiting behind a listening model
+    /// that takes minutes (and so neither is he, choosing one).
+    preparing: [Mutex<()>; 3],
     /// Told each time something is set going for a job, for whoever watches how far it has got.
     begun: Arc<WorkBegun>,
     /// Each model on this device as it is run, from the folder it is run from: one for getting it ready and for
@@ -249,7 +250,7 @@ impl Chooser {
             airband_io::kept::Loaded::Fresh => Saved::fresh(&device),
             _ => kept,
         });
-        Chooser { dir: dir.into(), keeper, device, saved, fetching: Default::default(), working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Mutex::new(()), held: Mutex::new(Vec::new()), begun: Arc::default() }
+        Chooser { dir: dir.into(), keeper, device, saved, fetching: Default::default(), working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Default::default(), held: Mutex::new(Vec::new()), begun: Arc::default() }
     }
 
     /// The model as it is run from the folder it is in now: the one already made when it is the same.
@@ -454,9 +455,14 @@ impl Chooser {
     /// installed, and again only on another build of the system. How long it took is kept, and a failure is
     /// kept as the model's state until it is tried again.
     fn prepare(&self, job: ChoiceJob, m: &Model, host: &dyn DeskHost) -> Result<(), RadioError> {
-        let _one = self.preparing.lock().unwrap_or_else(|e| e.into_inner());
+        let ready = |held: &crate::engines::Held| held.ready() && !self.unready.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&m.kind);
+        // ready already: nothing to wait for, not even another model of its job getting ready
+        if ready(&self.held(m)) {
+            return Ok(());
+        }
+        let _one = self.preparing[job as usize].lock().unwrap_or_else(|e| e.into_inner());
         let held = self.held(m);
-        if held.ready() && !self.unready.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&m.kind) {
+        if ready(&held) {
             return Ok(());
         }
         held.set_ready(false);
@@ -1135,6 +1141,27 @@ mod ready_tests {
         *host.os_build.lock().unwrap() = "next".into();
         let updated = Desk::alone(&dir.display().to_string(), host.clone());
         assert!(!updated.shared.chooser.held(&m).ready());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_model_ready_already_is_chosen_while_another_of_its_job_gets_ready() {
+        let dir = std::env::temp_dir().join(format!("airband-ready-busy-{}", random_hex(4)));
+        let host = Arc::new(Host::default());
+        let desk = Desk::alone(&dir.display().to_string(), host.clone());
+        let chooser = &desk.shared.chooser;
+        let m = tiny(&dir);
+        host.runs.store(true, std::sync::atomic::Ordering::SeqCst);
+        chooser.prepare(ChoiceJob::Ears, &m, &*host).unwrap();
+        // another model of the same job taking minutes to get ready holds the job's turn
+        let _busy = chooser.preparing[ChoiceJob::Ears as usize].lock().unwrap();
+        let (done, got) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| done.send(chooser.prepare(ChoiceJob::Ears, &m, &*host).is_ok()).unwrap());
+            assert_eq!(got.recv_timeout(std::time::Duration::from_secs(2)), Ok(true), "switching back to a ready model waited behind the other");
+        });
+        // and a voice is never kept waiting behind a listening model
+        assert!(chooser.preparing[ChoiceJob::Voice as usize].try_lock().is_ok());
         let _ = std::fs::remove_dir_all(dir);
     }
 
