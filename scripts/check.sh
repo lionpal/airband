@@ -1,5 +1,6 @@
 #!/bin/sh
-# The checks, run on this computer: what CI ran on every push, without spending build minutes on it.
+# The checks, run on this computer before a push: the linter and the unit tests that CI runs too, and with --full
+# the end-to-end suites. CI does more (every system, the phone build); this catches most of what it would.
 #
 #   scripts/check.sh           the linter (for this Mac, Linux and Windows), then the unit tests of every crate
 #                              (under a minute once built)

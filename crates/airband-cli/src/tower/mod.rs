@@ -2,11 +2,13 @@
 //!
 //! Agents → him: adapters post `airband.agent/1` events. When an agent finishes a turn, the tower cuts what it
 //! wrote down to one or two spoken sentences, puts the agent's callsign in front, and hands it to the radio,
-//! one transmission at a time, blocking questions first. Nothing is summarised while no radio is connected.
-//! Him → agents: the radio posts what he said as text. A leading callsign picks the agent; otherwise it goes
-//! to whoever spoke last. The tower delivers it the way that agent said it can be reached.
+//! one transmission at a time, blocking questions first. A message is summarised when a radio asks for it, or as
+//! it comes when a phone can be woken and nobody is reading the chat.
+//! Him → agents: the radio posts what he said as text, with what a button did as typed data. A tag, the message
+//! he tapped or the agents he picked say who it is for; otherwise a model reads his words, and when none
+//! answers he is asked (`route`). The tower delivers it the way that agent said it can be reached.
 //!
-//! Radios reach it through a relay (relay_link.rs), sealed end to end, or directly: it listens on 127.0.0.1
+//! Radios reach it through a relay (`relay_link`), sealed end to end, or directly: it listens on 127.0.0.1
 //! and this machine's address on a private network laid over the internet, if it has one
 //! (`config::overlay_addrs`), where every request needs the token; and with `airband lan` on its local network
 //! addresses, which take only sealed requests (`relay_link::sealed_router`), so the pairing key is what opens them.
@@ -44,6 +46,11 @@
 //! - `push`: waking his phone with a sealed notification when a message deserves it and he is not looking
 //! - `tasks`: everything the tower keeps doing while it runs, each job by name and how often, started and
 //!   stopped in one place
+//! - `serve`: starting the tower up: its keys settled, its state opened, its jobs started, its addresses served
+//! - `settings`: the settings while it runs, read again when the file changes and changed by writing it first
+//! - `commands`: the commands and skills each agent's tool takes, kept until a file they were read from changes
+//! - `reached`: which paired radios have reached this tower
+//! - `say`: every sentence it tells him that is said from more than one place
 //! - `accounts`, `local`, `links`, `access`, `loops`, `probe`, `status`: a tool's accounts, a model run on this
 //!   computer, links in messages, the locks on the tower's state, the jobs that watch agents at work, the
 //!   commands that try a model, and the tower's page about itself
