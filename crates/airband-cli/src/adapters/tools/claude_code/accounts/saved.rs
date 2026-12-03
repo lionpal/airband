@@ -1,7 +1,7 @@
 //! Saved logins: one keychain item each (service `airband`, account: the email), with the list of emails, and
 //! nothing secret, in `accounts.json`. A list that cannot be read is never taken for an empty one: writing it
 //! back would orphan every login it names.
-use super::{Here, Res, ADD_AGAIN};
+use super::{vault, Here, Res, Trouble};
 use crate::config;
 use serde_json::Value;
 
@@ -35,21 +35,21 @@ pub(super) fn index(here: &Here) -> Res<Vec<String>> {
     let text = match airband_io::files::read_text(&p) {
         Ok(Some(t)) => t,
         Ok(None) => return Ok(Vec::new()),
-        Err(e) => return Err(unreadable(&p, &e.to_string())),
+        Err(e) => return Err(unreadable(&p, &e.to_string()).into()),
     };
-    serde_json::from_str::<List>(&text).map(|l| l.accounts).map_err(|e| unreadable(&p, &e.to_string()))
+    serde_json::from_str::<List>(&text).map(|l| l.accounts).map_err(|e| unreadable(&p, &e.to_string()).into())
 }
 fn unreadable(p: &std::path::Path, why: &str) -> String {
     format!("The list of saved accounts ({}) cannot be read ({why}), so nothing was changed. Put it right or move it aside, then try again.", p.display())
 }
 fn write_index(here: &Here, list: &[String]) -> Res<()> {
     airband_io::files::make_folder(&here.dir).map_err(|e| e.to_string())?;
-    config::write_private(&index_path(here), serde_json::to_string(&List { accounts: list.to_vec() }).unwrap_or_default()).map_err(|e| e.to_string())
+    config::write_private(&index_path(here), serde_json::to_string(&List { accounts: list.to_vec() }).unwrap_or_default()).map_err(|e| e.to_string().into())
 }
 
 /// A saved login, as it was kept.
 pub(super) fn saved(here: &Here, email: &str) -> Res<Option<Value>> {
-    Ok(match here.vault.read(&here.vault_service, email)? {
+    Ok(match here.vault.read(&vault::Item::Saved, email)? {
         Some(s) => Some(serde_json::from_str(&s).map_err(|e| format!("the saved login for {email} cannot be read: {e}"))?),
         None => None,
     })
@@ -60,7 +60,7 @@ pub(super) fn keep(here: &Here, email: &str, oauth: &Value, account: &Value) -> 
     // the list first: one that cannot be read stops this before anything is written
     let mut list = index(here)?;
     let entry = Entry { email, oauth_account: account, saved_at: airband_core::clock::now_ms(), login: [(super::login_key(), oauth)].into() };
-    here.vault.write(&here.vault_service, email, &serde_json::to_string(&entry).unwrap_or_default())?;
+    here.vault.write(&vault::Item::Saved, email, &serde_json::to_string(&entry).unwrap_or_default())?;
     if !list.iter().any(|e| e == email) {
         list.push(email.into());
         write_index(here, &list)?;
@@ -72,7 +72,7 @@ pub(super) fn keep(here: &Here, email: &str, oauth: &Value, account: &Value) -> 
 pub(super) fn forget(here: &Here, email: &str) -> Res<()> {
     let list = index(here)?;
     // still listed while the keychain still has it: never a login kept that he can no longer see
-    here.vault.delete(&here.vault_service, email).map_err(|e| format!("Did not forget {email}: {e}"))?;
+    here.vault.delete(&vault::Item::Saved, email).map_err(|e| format!("Did not forget {email}: {e}"))?;
     write_index(here, &list.into_iter().filter(|x| x != email).collect::<Vec<_>>())
 }
 
@@ -82,7 +82,7 @@ pub(super) fn resolve(here: &Here, query: &str) -> Res<String> {
     let numbered = query.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| list.get(i));
     match list.iter().find(|e| e.as_str() == query).or(numbered) {
         Some(e) => Ok(e.clone()),
-        None => Err(format!("No saved account is \"{query}\". Give its whole email or its number: {}.", if list.is_empty() { "none saved".into() } else { list.iter().enumerate().map(|(i, e)| format!("{}. {e}", i + 1)).collect::<Vec<_>>().join(", ") })),
+        None => Err(format!("No saved account is \"{query}\". Give its whole email or its number: {}.", if list.is_empty() { "none saved".into() } else { list.iter().enumerate().map(|(i, e)| format!("{}. {e}", i + 1)).collect::<Vec<_>>().join(", ") }).into()),
     }
 }
 
@@ -93,5 +93,5 @@ pub(super) fn refresh_token_of(here: &Here, email: &str) -> Option<String> {
 
 /// The saved login's own record, or a reason to sign in again.
 pub(super) fn entry(here: &Here, email: &str) -> Res<Value> {
-    saved(here, email)?.ok_or_else(|| ADD_AGAIN.to_string())
+    saved(here, email)?.ok_or(Trouble::SignInAgain)
 }

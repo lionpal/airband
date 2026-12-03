@@ -2,7 +2,7 @@
 //! access token for a saved login. Every answer is read by its status and its own fields; one that cannot be
 //! read is said to be so, never taken for an empty one.
 #![expect(clippy::disallowed_macros, reason = "the account service's own request bodies, and the tool's own records (oauthAccount, its login), field for field as the tool writes them")]
-use super::{maker, Here, Res, ADD_AGAIN};
+use super::{maker, Here, Res, Trouble};
 use airband_core::radio::Limit;
 use airband_io::http::Ask;
 use serde::Deserialize;
@@ -52,7 +52,7 @@ struct ProfileOrg {
 /// Nothing when the server cannot say (expired, offline), or says it in a shape that lacks the account's own
 /// fields.
 pub(super) fn profile(here: &Here, token: &str) -> Option<(String, Value)> {
-    match ask(here, "/api/oauth/profile", token).ok()? {
+    match ask(here, &super::row("accounts_profile"), token).ok()? {
         (200, text) => account_record(&serde_json::from_str(&text).ok()?),
         _ => None,
     }
@@ -99,7 +99,7 @@ fn refresh_body(refresh: &str, client: &str, scopes: &str) -> Value {
 
 /// A new login for a saved one, from its refresh token: the login as it was, with the new tokens and times.
 pub(super) fn refresh(here: &Here, o: &Value) -> Res<Value> {
-    let refresh = o.get("refreshToken").and_then(|x| x.as_str()).filter(|x| !x.is_empty()).ok_or(ADD_AGAIN)?;
+    let refresh = o.get("refreshToken").and_then(|x| x.as_str()).filter(|x| !x.is_empty()).ok_or(Trouble::SignInAgain)?;
     let scopes = o.get("scopes").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
     // the login says which client it was made by; one that does not was made by Claude Code's own, as its row has it
     let client = o.get("clientId").and_then(|x| x.as_str()).map(String::from).unwrap_or_else(|| super::row("oauth_client"));
@@ -111,15 +111,15 @@ pub(super) fn refresh(here: &Here, o: &Value) -> Res<Value> {
     // OAuth names a refusal of the refresh token itself `invalid_grant` (RFC 6749, section 5.2)
     let refused = body.as_ref().and_then(|b| b.get("error")).and_then(|e| e.as_str()) == Some("invalid_grant");
     let body = match status {
-        200 => body.ok_or_else(|| format!("{}'s new login for this account could not be read. Try again later.", maker()))?,
-        401 => return Err(ADD_AGAIN.into()),
-        400 if refused => return Err(ADD_AGAIN.into()),
-        429 => return Err(format!("{} is busy just now. Try again in a minute.", maker())),
-        500..=599 => return Err(format!("{} had trouble just now ({status}). Try again later.", maker())),
-        n => return Err(format!("{} would not refresh this login ({n}).", maker())),
+        200 => body.ok_or_else(|| Trouble::Said(format!("{}'s new login for this account could not be read. Try again later.", maker())))?,
+        401 => return Err(Trouble::SignInAgain),
+        400 if refused => return Err(Trouble::SignInAgain),
+        429 => return Err(format!("{} is busy just now. Try again in a minute.", maker()).into()),
+        500..=599 => return Err(format!("{} had trouble just now ({status}). Try again later.", maker()).into()),
+        n => return Err(format!("{} would not refresh this login ({n}).", maker()).into()),
     };
     // an empty token is no token: never sent on as "Bearer " with nothing after it
-    let new_token = body.get("access_token").and_then(|x| x.as_str()).filter(|t| !t.is_empty()).ok_or_else(|| format!("{}'s new login for this account came without a token. Try again later.", maker()))?;
+    let new_token = body.get("access_token").and_then(|x| x.as_str()).filter(|t| !t.is_empty()).ok_or_else(|| Trouble::Said(format!("{}'s new login for this account came without a token. Try again later.", maker())))?;
     let mut n = o.clone();
     n["accessToken"] = json!(new_token);
     if let Some(r) = body.get("refresh_token").and_then(|x| x.as_str()) {
@@ -135,19 +135,6 @@ pub(super) fn refresh(here: &Here, o: &Value) -> Res<Value> {
     Ok(n)
 }
 
-/// Why an account's allowance could not be read.
-pub(super) enum Unchecked {
-    /// The service refused the login it was asked with.
-    Expired,
-    /// Anything else, in words for him.
-    Said(String),
-}
-impl From<String> for Unchecked {
-    fn from(said: String) -> Self {
-        Unchecked::Said(said)
-    }
-}
-
 /// What Anthropic's usage answer says, as limits: the week, then the 5 hours when that window is open.
 pub(super) fn limits_in(usage: &Value) -> Vec<Limit> {
     [("week", "seven_day"), ("5 hours", "five_hour")]
@@ -160,11 +147,11 @@ pub(super) fn limits_in(usage: &Value) -> Vec<Limit> {
 }
 
 /// How much of an account is used. Costs nothing: it is the same question Claude Code's own usage page asks.
-pub(super) fn usage(here: &Here, token: &str) -> Result<Vec<Limit>, Unchecked> {
-    match ask(here, "/api/oauth/usage", token)? {
-        (200, text) => serde_json::from_str::<Value>(&text).map(|u| limits_in(&u)).map_err(|_| Unchecked::Said(format!("{}'s answer about how much is used could not be read.", maker()))),
-        (401 | 403, _) => Err(Unchecked::Expired),
-        (n, _) => Err(Unchecked::Said(format!("{} would not say how much is used ({n}).", maker()))),
+pub(super) fn usage(here: &Here, token: &str) -> Res<Vec<Limit>> {
+    match ask(here, &super::row("accounts_usage"), token)? {
+        (200, text) => serde_json::from_str::<Value>(&text).map(|u| limits_in(&u)).map_err(|_| Trouble::Said(format!("{}'s answer about how much is used could not be read.", maker()))),
+        (401 | 403, _) => Err(Trouble::Expired),
+        (n, _) => Err(Trouble::Said(format!("{} would not say how much is used ({n}).", maker()))),
     }
 }
 
