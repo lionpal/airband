@@ -4,12 +4,11 @@
 //! (`headers`, such as the sound format it is asked for) and the rate of what comes back (`rate`).
 use super::{Made, Reach, Synth, Voicing};
 use airband_core::providers::{By, Interface, Job, Provider, Use};
-use std::time::Duration;
 
 pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "ssml", can: &[], told: &[crate::models::field::URL.name(), crate::models::field::LANGUAGE.name(), crate::models::field::AUTH.name(), crate::models::field::RATE.name()] }, make };
 
 fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
-    let reach = Reach::of(voice, by, provider, Duration::from_secs(30))?;
+    let reach = Reach::of(voice, by, provider, super::SENTENCE_WAIT)?;
     Ok(Box::new(Ssml { language: by.text(crate::models::field::LANGUAGE).into(), voice: voice.get(Job::Voice, crate::models::field::VOICE.name()), reach }))
 }
 

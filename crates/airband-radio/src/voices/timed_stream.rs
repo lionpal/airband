@@ -10,10 +10,14 @@ use serde_json::json;
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
+/// How long it is given to answer each sentence: twice what other voices are, as it says when each word is
+/// spoken as well as giving the sound.
+const SENTENCE_WAIT: Duration = Duration::from_secs(60);
+
 pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "timed-stream", can: &[], told: &[crate::models::field::URL.name(), crate::models::field::AUTH.name(), crate::models::field::RATE.name()] }, make };
 
 fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
-    Ok(Box::new(Timed { reach: Reach::of(voice, by, provider, Duration::from_secs(60))?, model: voice.get(Job::Voice, crate::models::field::MODEL.name()) }))
+    Ok(Box::new(Timed { reach: Reach::of(voice, by, provider, SENTENCE_WAIT)?, model: voice.get(Job::Voice, crate::models::field::MODEL.name()) }))
 }
 
 struct Timed {

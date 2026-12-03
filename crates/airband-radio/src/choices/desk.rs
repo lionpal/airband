@@ -1,6 +1,9 @@
 //! What a host asks of the desk about choices, and what is done when a computer can be reached.
 use super::*;
 
+/// How long the place a voice's sample is kept is given to send it.
+const PREVIEW_WAIT: Duration = Duration::from_secs(20);
+
 /// Have the phone keep a key, and see that it did: a key the phone could not keep is not taken for kept, and
 /// the service is not chosen with nothing to call it with.
 pub(super) fn keep(host: &dyn DeskHost, provider: &str, key: &str) -> Result<(), RadioError> {
@@ -241,7 +244,7 @@ impl Desk {
         if airband_core::links::web(&preview).is_none() {
             return Err(told("That sample is not at an address that can be reached."));
         }
-        let mut res = crate::net::Client::new(Duration::from_secs(20)).send(crate::net::Ask::get(&preview)).map_err(|_| told(UNREACHED))?;
+        let mut res = crate::net::Client::new(PREVIEW_WAIT).send(crate::net::Ask::get(&preview)).map_err(|_| told(UNREACHED))?;
         if res.status().as_u16() != 200 {
             return Err(told(format!("The sample could not be fetched ({}).", res.status().as_u16())));
         }

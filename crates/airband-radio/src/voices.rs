@@ -51,6 +51,12 @@ pub(crate) struct Reach {
     client: crate::net::Client,
 }
 
+/// How long a voice service is given to answer each sentence.
+const SENTENCE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How much of a service's sound is handed on at a time, in bytes: a tenth of a second at 24 kHz.
+const HANDED: usize = 4800;
+
 /// The rates a voice's sound can be played at.
 const RATES: std::ops::RangeInclusive<u32> = 8000..=48000;
 
@@ -101,7 +107,7 @@ use crate::services::key_header;
 
 /// Hand a service's sound on as it arrives, a tenth of a second at a time, until it ends or `stop` says so.
 fn pump(mut sound: impl std::io::Read, sink: &mut dyn FnMut(&[u8]), stop: &dyn Fn() -> bool) -> Result<(), String> {
-    let mut buf = [0u8; 4800];
+    let mut buf = [0u8; HANDED];
     loop {
         if stop() {
             return Ok(());
@@ -245,7 +251,7 @@ mod tests {
             reads.set(reads.get() + 1);
         }, &stop)
         .unwrap();
-        assert_eq!(got, 2 * 4800);
+        assert_eq!(got, 2 * HANDED);
     }
 
     #[test]

@@ -50,10 +50,13 @@ struct Upload {
 /// Every upload interface this build speaks. The common transcription interface takes a file of at most 25 MB.
 const UPLOADS: &[Upload] = &[Upload { is: Interface { name: "transcribe", can: &[], told: &[] }, hear: transcriptions, largest: 25_000_000 }];
 
+/// How long a service is given to hear a recording sent to it and answer.
+const UPLOAD_WAIT: Duration = Duration::from_secs(60);
+
 /// How far back from the end of a piece its cut may move, to fall where he was quietest: ten seconds.
 const CUT_WITHIN_SECS: usize = 10;
-/// The stretch of sound the quietest moment is looked for in: 20 ms at 16 kHz.
-const CUT_FRAME: usize = 320;
+/// The stretch of sound the quietest moment is looked for in: the endpointer's frame.
+const CUT_FRAME: usize = crate::ears::FRAME;
 
 fn upload(offer: &Offer) -> Option<&'static Upload> {
     UPLOADS.iter().find(|u| offer.job == Job::Ears && u.is.fits(offer))
@@ -106,7 +109,7 @@ fn pieces(pcm: &[i16], rate: u32, most: usize) -> Vec<&[i16]> {
         let loudness = |frame: &[i16]| frame.iter().map(|s| u64::from(s.unsigned_abs())).sum::<u64>();
         // the quietest frame's end, counted from the window's start; the latest of equals, so a piece is as
         // long as it can be
-        let quiet = window.chunks_exact(CUT_FRAME).enumerate().min_by_key(|(i, f)| (loudness(f), std::cmp::Reverse(*i))).map_or(within, |(i, _)| (i + 1) * CUT_FRAME);
+        let quiet = window.as_chunks::<CUT_FRAME>().0.iter().enumerate().min_by_key(|(i, f)| (loudness(&f[..]), std::cmp::Reverse(*i))).map_or(within, |(i, _)| (i + 1) * CUT_FRAME);
         let (piece, rest) = left.split_at(most - within + quiet);
         out.push(piece);
         left = rest;
@@ -135,14 +138,14 @@ fn transcriptions(with: &Use, provider: &Provider, by: &By, wav: &[u8], phrases:
     req = crate::services::keyed(req, by, &with.key)?;
     // what went wrong is worded once, for every service, by the service's own row and name
     let service = airband_core::providers::Answering::of(provider);
-    let v: Value = airband_io::http::sent(&service, crate::net::Client::new(Duration::from_secs(60)).send(req.bytes(&format!("multipart/form-data; boundary={edge}"), body)))?.body_mut().read_json().map_err(|_| service.no_answer())?;
+    let v: Value = airband_io::http::sent(&service, crate::net::Client::new(UPLOAD_WAIT).send(req.bytes(&format!("multipart/form-data; boundary={edge}"), body)))?.body_mut().read_json().map_err(|_| service.no_answer())?;
     // an answer with no text in it is no answer, not silence
     v["text"].as_str().map(|t| t.trim().to_string()).ok_or_else(|| service.no_answer())
 }
 
 /// Does the service take this key and these settings? One real call, with half a second of silence.
 pub fn check(with: &Use) -> Result<(), String> {
-    transcribe(with, 16000, &[0i16; 8000], &[]).map(|_| ())
+    transcribe(with, crate::ears::RATE, &[0i16; crate::ears::RATE as usize / 2], &[]).map(|_| ())
 }
 
 #[cfg(test)]

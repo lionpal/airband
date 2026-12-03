@@ -9,9 +9,12 @@ use crate::ears_stream::{Opening, Piece, Ready, Wire, json};
 use serde_json::json;
 use tungstenite::Message;
 
+/// The silence the last piece is, in bytes: a tenth of a second, which is what it is asked to commit on.
+const END_SILENCE: usize = crate::ears::RATE as usize / 10 * 2;
+
 pub(super) const LISTENER: Listener = Listener { is: Interface { name: "chunks", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: true };
 
-const WIRE: Wire = Wire { opening, audio: |_, bytes| chunk(bytes, false), end: |_| chunk(&[0u8; 3200], true), read, header: false, reopens: false };
+const WIRE: Wire = Wire { opening, audio: |_, bytes| chunk(bytes, false), end: |_| chunk(&[0u8; END_SILENCE], true), read, header: false, reopens: false };
 
 /// The service's token: asked for with nothing in the request, good for a quarter of an hour and for one
 /// connection.

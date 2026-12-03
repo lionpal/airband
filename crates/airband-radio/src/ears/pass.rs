@@ -79,6 +79,9 @@ pub(super) fn lasts(by: &By) -> Option<u64> {
     by.said(crate::models::field::LASTS).and_then(Value::as_u64).map(|s| now_ms() + s * 1000)
 }
 
+/// How long a service is given to answer when it is asked for a pass.
+const PASS_WAIT: Duration = Duration::from_secs(8);
+
 /// What he is told when a service answered and gave nothing to listen with.
 pub(super) fn no_pass(service: &Provider) -> String {
     airband_core::providers::Answering::of(service).no_answer()
@@ -106,7 +109,7 @@ pub(super) fn ask_pass(by: &By, service: &Provider, set: &BTreeMap<String, Strin
         Some(body) => req.json(&body),
         None => req.header("Content-Length", "0"),
     };
-    airband_io::http::sent(&airband_core::providers::Answering::of(service), crate::net::Client::new(Duration::from_secs(8)).send(req))
+    airband_io::http::sent(&airband_core::providers::Answering::of(service), crate::net::Client::new(PASS_WAIT).send(req))
 }
 
 #[cfg(test)]

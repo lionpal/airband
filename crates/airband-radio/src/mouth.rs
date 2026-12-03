@@ -14,6 +14,10 @@ use crate::engines::{ByHost, Held};
 /// Said when the voice he chose ran and nothing came of it.
 const NO_SOUND: &str = "The voice you chose made no sound.";
 
+/// How many times a second sound is handed to the host: a quarter of a second at a time, so a slow moment in
+/// the making is not heard.
+const HANDS_A_SECOND: usize = 4;
+
 /// The voice of the device's own that he chose, when he chose one. One thing at a time: which one is decided
 /// where he chooses (`choices.rs`) and only carried out here.
 #[derive(Clone)]
@@ -179,7 +183,7 @@ impl Mouth {
             Ok(rate) => rate,
             Err(why) => return fail(why),
         };
-        let hand = rate as usize / 4 * 2;
+        let hand = rate as usize / HANDS_A_SECOND * 2;
         let made = self.speak(
             &|engine, folder, job, input| host.run_model(engine.into(), folder.into(), job, input),
             text,

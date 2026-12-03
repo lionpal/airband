@@ -4,7 +4,6 @@
 use super::{Made, Synth, Voicing};
 use airband_core::providers::{By, Interface, Job, Provider, Use};
 use serde_json::json;
-use std::time::Duration;
 
 pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "speech", can: &[], told: &[] }, make };
 
@@ -13,7 +12,7 @@ fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
     // the interface does not say the rate in a way every service agrees on, so the row or his setting does
     // nothing given is said as that, never as an empty rate
     let rate = super::rate_written(&set(crate::models::field::RATE.name()), || super::UNSAID_RATE.into())?;
-    let reach = super::Reach::at(format!("{}/audio/speech", set(crate::models::field::URL.name()).trim_end_matches('/')), voice, by, provider, rate, Duration::from_secs(30))?;
+    let reach = super::Reach::at(format!("{}/audio/speech", set(crate::models::field::URL.name()).trim_end_matches('/')), voice, by, provider, rate, super::SENTENCE_WAIT)?;
     Ok(Box::new(SpeechServer { reach, model: set(crate::models::field::MODEL.name()), voice: set(crate::models::field::VOICE.name()) }))
 }
 

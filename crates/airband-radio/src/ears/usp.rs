@@ -48,7 +48,7 @@ fn opening(grant: &Pass, request: &str) -> Opening {
         let names: Vec<Value> = grant.phrases_sent().iter().map(|p| json!({ "Text": p })).collect();
         first.push(text("speech.context", request, &json!({ "dgi": { "Groups": [{ "Type": "Generic", "Items": names }] } })));
     }
-    Opening { query, bearer: true, headers: vec![("X-ConnectionId", random_hex(16))], first, ready: None }
+    Opening { query, bearer: true, headers: vec![("X-ConnectionId", random_hex(crate::ears_stream::REQUEST_ID))], first, ready: None }
 }
 
 /// What one message from the service says: an unfinished stretch (replacing the last), a finished one, or

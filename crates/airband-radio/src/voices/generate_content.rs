@@ -8,12 +8,11 @@ use airband_core::encode::unbase64;
 use airband_core::providers::{By, Interface, Job, Provider, Use};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
-use std::time::Duration;
 
 pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "generate-content", can: &[], told: &[crate::models::field::URL.name(), crate::models::field::STYLE.name(), crate::models::field::AUTH.name(), crate::models::field::RATE.name()] }, make };
 
 fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
-    Ok(Box::new(Generated { reach: Reach::of(voice, by, provider, Duration::from_secs(30))?, style: by.text(crate::models::field::STYLE).into(), voice: voice.get(Job::Voice, crate::models::field::VOICE.name()) }))
+    Ok(Box::new(Generated { reach: Reach::of(voice, by, provider, super::SENTENCE_WAIT)?, style: by.text(crate::models::field::STYLE).into(), voice: voice.get(Job::Voice, crate::models::field::VOICE.name()) }))
 }
 
 struct Generated {

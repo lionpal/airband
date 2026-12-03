@@ -18,6 +18,24 @@ use tungstenite::client::IntoClientRequest;
 
 pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
+/// How long the line is given to connect, and each read or write on it while it opens.
+const LINE_WAIT: Duration = Duration::from_secs(6);
+
+/// How long a read waits once the connection is open: a moment, so sound keeps going out.
+const GLANCE: Duration = Duration::from_millis(12);
+
+/// How long the connection is waited for once he has finished, when it was not up yet.
+const OPEN_WAIT: Duration = Duration::from_secs(12);
+
+/// The least a service is given to finish all he said, after the end of the sound went.
+const LEAST_FINISH: Duration = Duration::from_secs(5);
+
+/// The most of the microphone's reads kept unsent while there is no connection: two minutes of them.
+const MOST_UNSENT: usize = 1200;
+
+/// How many random bytes name a request to a service.
+pub(crate) const REQUEST_ID: usize = 16;
+
 /// A WebSocket to `url`, over the same TLS as every other request this library makes, with the same roots, for
 /// a `wss` address. Reads and writes give up after six seconds until the caller says otherwise.
 fn dial(url: &url::Url, req: tungstenite::handshake::client::Request) -> Result<Socket, ()> {
@@ -29,16 +47,16 @@ fn dial(url: &url::Url, req: tungstenite::handshake::client::Request) -> Result<
         let at = there.uri().authority().map(|a| a.to_string()).ok_or(())?;
         there.headers_mut().insert("host", at.parse().map_err(|_| ())?);
         let tcp = TcpStream::connect(at.as_str()).map_err(|_| ())?;
-        tcp.set_read_timeout(Some(Duration::from_secs(6))).ok();
+        tcp.set_read_timeout(Some(LINE_WAIT)).ok();
         let (socket, _) = tungstenite::client(there, MaybeTlsStream::Plain(tcp)).map_err(|_| ())?;
         return Ok(socket);
     }
     let host = url.host_str().ok_or(())?;
     let address = (host, url.port_or_known_default().ok_or(())?).to_socket_addrs().map_err(|_| ())?.next().ok_or(())?;
-    let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(6)).map_err(|_| ())?;
+    let tcp = TcpStream::connect_timeout(&address, LINE_WAIT).map_err(|_| ())?;
     tcp.set_nodelay(true).ok();
-    tcp.set_read_timeout(Some(Duration::from_secs(6))).ok();
-    tcp.set_write_timeout(Some(Duration::from_secs(6))).ok();
+    tcp.set_read_timeout(Some(LINE_WAIT)).ok();
+    tcp.set_write_timeout(Some(LINE_WAIT)).ok();
     // only a secure address is reached over TLS; any other is plain, as the address itself says
     if url.scheme() != "wss" {
         let (socket, _) = tungstenite::client(req, MaybeTlsStream::Plain(tcp)).map_err(|_| ())?;
@@ -55,10 +73,10 @@ fn dial(url: &url::Url, req: tungstenite::handshake::client::Request) -> Result<
 fn read_briefly(socket: &Socket) {
     match socket.get_ref() {
         MaybeTlsStream::Rustls(stream) => {
-            stream.get_ref().set_read_timeout(Some(Duration::from_millis(12))).ok();
+            stream.get_ref().set_read_timeout(Some(GLANCE)).ok();
         }
         MaybeTlsStream::Plain(tcp) => {
-            tcp.set_read_timeout(Some(Duration::from_millis(12))).ok();
+            tcp.set_read_timeout(Some(GLANCE)).ok();
         }
         _ => {}
     }
@@ -229,7 +247,7 @@ pub(crate) type PassFor = Arc<dyn Fn() -> Result<Pass, String> + Send + Sync>;
 pub(crate) fn live(wire: &'static Wire, pass: PassFor, host: &dyn RadioHost, rate: u32, header: Vec<u8>, manual: bool) -> Result<Option<String>, Unheard> {
     // what goes first on every connection: a recording's header, for a service that wants one
     let header: Vec<Vec<u8>> = if wire.header { vec![header] } else { Vec::new() };
-    let request = random_hex(16);
+    let request = random_hex(REQUEST_ID);
     // The pass is asked for and the connection opened on a thread of their own, while the microphone is already
     // being read here: he does not wait for either before he can talk.
     let opening = connect(wire, &pass, &request);
@@ -247,7 +265,7 @@ fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: 
         }
         let mut verdict = Speech::Waiting;
         if !manual {
-            for frame in samples(&bytes).chunks(320) {
+            for frame in samples(&bytes).chunks(crate::ears::FRAME) {
                 verdict = end.feed(frame);
                 if matches!(verdict, Speech::Finished | Speech::Silence) {
                     break;
@@ -332,7 +350,7 @@ impl Stream<'_> {
     /// A new connection, under a new request, its header first, then the sound the last one was never sent.
     fn reconnect(&mut self) {
         self.socket = None;
-        self.request = random_hex(16);
+        self.request = random_hex(REQUEST_ID);
         self.opening = connect(self.wire, &self.pass, &self.request);
         let unsent = std::mem::take(&mut self.waiting).into_iter().skip(self.header_unsent);
         self.waiting = self.header.iter().cloned().chain(unsent).collect();
@@ -360,13 +378,13 @@ impl Stream<'_> {
         let lead = self.header_unsent;
         self.waiting.push_back(bytes);
         // with no connection for a long while, the oldest sound goes: two minutes are kept
-        while self.waiting.len() > 1200 {
+        while self.waiting.len() > MOST_UNSENT {
             self.waiting.remove(lead);
             self.cut |= sending;
         }
         if !sending {
             // not speaking yet: keep only the header and the last half second
-            while self.waiting.len() > 5 + lead {
+            while self.waiting.len() > crate::ears::LEAD + lead {
                 self.waiting.remove(lead);
             }
         }
@@ -453,7 +471,7 @@ impl Stream<'_> {
     fn last(&mut self) -> Result<(), Unheard> {
         let mut s = match self.socket.take() {
             Some(s) => s,
-            None => match self.opening.recv_timeout(Duration::from_secs(12)) {
+            None => match self.opening.recv_timeout(OPEN_WAIT) {
                 Ok(Ok(s)) => s,
                 Ok(Err(why)) => return Err(not_opened(why)),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(Unheard::TimedOut),
@@ -471,7 +489,7 @@ impl Stream<'_> {
         // The service's own end of its turn is what is waited for, or the line going. A service that says
         // neither is given at most as long as the sound it was sent, and never less than a few seconds, to
         // finish all of it.
-        let until = Instant::now() + Duration::from_millis((self.sent * 1000 / (u64::from(self.rate) * 2)).max(5000));
+        let until = Instant::now() + Duration::from_millis(self.sent * 1000 / (u64::from(self.rate) * 2)).max(LEAST_FINISH);
         while !self.ended && Instant::now() < until {
             if let Some(now) = drain(self.wire, &mut s, &mut self.kept, &mut self.ended, &self.unfinished).map_err(|()| Unheard::Dropped)? {
                 self.tell(&now);
@@ -599,7 +617,7 @@ mod tests {
         for _ in 0..1300 {
             stream.keep(vec![0u8; 2], true);
         }
-        assert_eq!(stream.waiting.len(), 1200.max(before));
+        assert_eq!(stream.waiting.len(), MOST_UNSENT.max(before));
         assert_eq!(stream.settle(Ok(())), Err(Unheard::Dropped));
     }
 

@@ -25,6 +25,9 @@ use airband_core::radio::{OfferName, ReadsOffered};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
+/// What a listening model is given to hear when it is got ready, in bytes: a second of silence.
+const TRIAL_SILENCE: usize = crate::ears::RATE as usize * 2;
+
 mod contact;
 mod desk;
 mod list;
@@ -475,7 +478,7 @@ impl Chooser {
         };
         held.run(|loaded| match m.job {
             Job::Voice => loaded.speak(by, &voice, "Ready.", &mut |_| {}, &|| false),
-            _ => loaded.hear(by, vec![0u8; 32000]).map(|_| ()),
+            _ => loaded.hear(by, vec![0u8; TRIAL_SILENCE]).map(|_| ()),
         })
         .map_err(|fault| told(fault.told(&m.name)))
     }
