@@ -116,7 +116,7 @@ impl Turn {
             // under the id of its recording, which is kept until his computer has it; words that could go
             // nowhere wait in the chat with their recording: nothing comes back
             Listened::Said { text, take } => {
-                let _kept = deliver(&self.shared, text, None, aim.re, aim.room, aim.agent, take);
+                let _kept = deliver(&self.shared, text, None, aim.re, aim.room, aim.agent, take, None);
             }
             // its recording waits in the chat, to be heard again
             Listened::Unheard { .. } => self.shared.host.changed(),

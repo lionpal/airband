@@ -253,6 +253,9 @@ pub(crate) struct State {
     epochs: u64,
     calling: bool,
     uploads: Vec<Upload>,
+    /// The files that went, or wait to go, with each of his messages, by its id, as they look on the phone
+    /// ([`uploads::keep_looks`]).
+    looks: HashMap<String, Vec<(String, DeskLook)>>,
     /// Words of his waiting for the files he attached to reach another computer: sent when the last of them
     /// has got there, failed, or been taken off ([`uploads::move_files`]).
     after_files: Option<AfterFiles>,
@@ -293,6 +296,9 @@ pub(crate) struct State {
     stopping: Option<String>,
     /// The list of his agents is open beside the chat ([`Desk::show_agents`]).
     agents_open: bool,
+    /// Long messages he opened, by id: all of what each wrote, or how fetching it stands
+    /// ([`Desk::open_whole`]).
+    whole: HashMap<String, DeskWhole>,
 }
 /// What he is looking at: everyone, one team, or one agent; and a team he has just made, which stays open
 /// while it waits for its first agent.
@@ -424,6 +430,8 @@ impl State {
                         // his own line carries the badge of the one agent it went to
                         badge: m.agent.as_ref().or(if m.his { m.to_agents.first().filter(|_| m.to_agents.len() == 1) } else { None }).and_then(badge).unwrap_or_else(|| m.badge.clone()),
                         to: if m.to_agents.len() == m.to.len() { m.to_agents.iter().zip(&m.to).map(|(id, was)| called(id).unwrap_or_else(|| was.clone())).collect() } else { m.to.clone() },
+                        // his files, as they looked from the moment he sent them
+                        pictures: if m.his { uploads::looks_of(self, &m.id, &m.pictures).unwrap_or_else(|| m.pictures.clone()) } else { m.pictures.clone() },
                         ..m.clone()
                     }
                 })

@@ -78,12 +78,12 @@ struct Answers: View {
 
     private func yourCall(_ button: AnswerButton) -> some View {
         Button { model.tap(m, button.tapped); after() } label: {
-            Text(button.words).font(.system(size: 12, weight: .semibold)).lineSpacing(-2).lineLimit(2)
+            Text(button.stacked ?? button.words).font(.system(size: 13, weight: .heavy, design: .rounded)).tracking(1).lineSpacing(-2)
                 .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
                 .frame(width: 46, height: 46)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain).accessibilityLabel(button.words)
+        .buttonStyle(.plain).accessibilityLabel(button.heard)
     }
 
     /// Answer in his own words. It picks this question and opens the ordinary microphone at the bottom, which is

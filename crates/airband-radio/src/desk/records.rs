@@ -204,12 +204,11 @@ pub struct DeskView {
     pub stopping: Option<DeskStopAsk>,
     /// The list of his agents is open ([`Desk::show_agents`]), however he opened it.
     pub agents_open: bool,
+    /// For each long message in the feed he opened: all of what it wrote, or how fetching it stands.
+    pub whole: HashMap<String, DeskWhole>,
     /// Who is at work now in what he is looking at, each with its team's colour: shown at the foot of the chat,
     /// where a chat shows who is typing.
     pub working: Vec<DeskWorker>,
-    /// Words he sent that wait for his files to get to his computer, as the chat shows them: they go when the
-    /// files have.
-    pub after_files: Option<String>,
     /// What a new agent starts on when he is not asked.
     pub new_agent: NewAgentDefaults,
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.
@@ -237,6 +236,29 @@ pub struct DeskView {
     /// How each computer was last reached, while the connection page is open ([`Desk::connection_open`]).
     pub reach: Option<Vec<DeskReach>>,
 }
+/// How a file he attaches looks, as the phone made it ready: what the chat shows of it from the moment he sends
+/// it, at its own shape.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DeskLook {
+    /// A picture of it on this phone: the photo itself, or a video's first frame.
+    pub still: String,
+    pub width: u32,
+    pub height: u32,
+    /// For a video: how long it is, in seconds.
+    pub seconds: Option<f64>,
+}
+
+/// All of what an agent wrote, for a long message he opened ([`Desk::open_whole`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DeskWhole {
+    /// Being fetched from its computer.
+    Loading,
+    /// Exactly what the agent wrote.
+    Here { text: String },
+    /// It could not be had: why, in his computer's words or the phone's. He can ask again.
+    Failed { why: String },
+}
+
 /// Asking him before an agent is stopped: whom, by the name the chat shows and its computer.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeskStopAsk {

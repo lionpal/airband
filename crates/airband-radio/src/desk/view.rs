@@ -225,6 +225,7 @@ impl Desk {
         let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
         let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: (m.seen > 0).then_some(m.seen), sending: m.sending });
         let composer = super::compose::composer(&state, &all, &rooms, &agents);
+        let whole = feed.iter().filter_map(|m| state.whole.get(&m.id).map(|w| (m.id.clone(), w.clone()))).collect();
         DeskView {
             mic: state.mic_shown(),
             calling: state.calling,
@@ -235,8 +236,8 @@ impl Desk {
             stoppable,
             stopping,
             agents_open: state.agents_open,
+            whole,
             working,
-            after_files: state.after_files.as_ref().map(|w| w.label.clone().unwrap_or_else(|| w.text.clone())),
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
             tools: used,
             cannot_reach: cannot_reach(&state),
@@ -427,48 +428,58 @@ fn on_its_way(state: &State, agents: &[&ChatAgent]) -> Vec<ChatMessage> {
         }
         // to the agents he picked, or the one he was looking at; with neither, his computer decides
         let to_agents: Vec<String> = if o.to.is_empty() { o.sent_from.agent.iter().cloned().collect() } else { o.to.clone() };
-        let named: Vec<&&ChatAgent> = to_agents.iter().filter_map(|id| agents.iter().find(|a| a.id == *id)).collect();
-        let one = (named.len() == 1).then(|| named[0]);
-        out.push(ChatMessage {
-            seq: u64::MAX,
-            id: o.id.clone(),
-            at: o.at,
-            from: String::new(),
-            his: true,
-            group: String::new(),
-            team: String::new(),
-            room: o.sent_from.room.clone().unwrap_or_default(),
-            to: named.iter().map(|a| a.callsign.clone()).collect(),
-            to_agents,
-            needs_you: false,
-            fyi: false,
-            stalled: false,
-            marks: Vec::new(),
-            text: o.shown(),
-            long: false,
-            queued: false,
-            held_there: false,
-            seen: 0,
-            options: Vec::new(),
-            recommended: None,
-            permission: false,
-            pictures: Vec::new(),
-            links: Vec::new(),
-            agent: None,
-            station: String::new(),
-            computer_name: String::new(),
-            open: false,
-            badge: one.map(|a| a.badge.clone()).unwrap_or_default(),
-            colour: one.and_then(|a| state.colours.of(&a.room)),
-            read: None,
-            own_session: false,
-            answer_apart: false,
-            news: false,
-            sending: true,
-        });
+        out.push(his_line(state, agents, &o.id, o.at, o.shown(), to_agents, o.sent_from.room.clone()));
+    }
+    // words waiting for his files to get there: his line all the same, with the files as they look on the phone
+    if let Some(w) = &state.after_files {
+        let to_agents: Vec<String> = w.agent.iter().filter(|_| w.re.is_none()).cloned().collect();
+        out.push(his_line(state, agents, &w.id, w.at, w.label.clone().unwrap_or_else(|| w.text.clone()), to_agents, w.room.clone()));
     }
     out.sort_by_key(|m| m.at);
     out
+}
+
+/// His line, before his computer's chat has it, as it will be when it does.
+fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: String, to_agents: Vec<String>, room: Option<String>) -> ChatMessage {
+    let named: Vec<&&ChatAgent> = to_agents.iter().filter_map(|id| agents.iter().find(|a| a.id == *id)).collect();
+    let one = (named.len() == 1).then(|| named[0]);
+    ChatMessage {
+        seq: u64::MAX,
+        id: id.to_string(),
+        at,
+        from: String::new(),
+        his: true,
+        group: String::new(),
+        team: String::new(),
+        room: room.unwrap_or_default(),
+        to: named.iter().map(|a| a.callsign.clone()).collect(),
+        to_agents,
+        needs_you: false,
+        fyi: false,
+        stalled: false,
+        marks: Vec::new(),
+        text,
+        long: false,
+        queued: false,
+        held_there: false,
+        seen: 0,
+        options: Vec::new(),
+        recommended: None,
+        permission: false,
+        pictures: super::uploads::looks_of(state, id, &[]).unwrap_or_default(),
+        links: Vec::new(),
+        agent: None,
+        station: String::new(),
+        computer_name: String::new(),
+        open: false,
+        badge: one.map(|a| a.badge.clone()).unwrap_or_default(),
+        colour: one.and_then(|a| state.colours.of(&a.room)),
+        read: None,
+        own_session: false,
+        answer_apart: false,
+        news: false,
+        sending: true,
+    }
 }
 
 /// What he said aloud that is not on its way, each in a line: not heard, being heard again, or heard and not

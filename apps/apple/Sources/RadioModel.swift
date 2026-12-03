@@ -16,14 +16,13 @@ import UIKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentsOpen: false, working: [], afterFiles: nil, newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentsOpen: false, whole: [:], working: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
     var only: String? { view.focus.agent }
     /// What the agent he is looking at is called now.
     var onlyName: String? { only.flatMap { member($0)?.agent.callsign } }
-    @Published var full: [String: String] = [:] // message id → exactly what the agent wrote
     /// He reads everything each agent wrote, not the short form, unless he closes one.
     @Published var showWhole = UserDefaults.standard.bool(forKey: "airband.show.whole") { didSet { UserDefaults.standard.set(showWhole, forKey: "airband.show.whole") } }
     @Published var pictureFiles: [String: String] = [:] // picture id → the file it was fetched into
@@ -281,7 +280,8 @@ import UIKit
     nonisolated static func spoken(state: AgentState) -> String { spokenState(state: state) }
 
     /// A message's words whole, once they have been fetched; as it came until then.
-    func whole(_ m: ChatMessage) -> String { full[m.id] ?? m.text }
+    /// All of what it wrote once the core has it; its opening until then.
+    func whole(_ m: ChatMessage) -> String { if case .here(let text) = view.whole[m.id] { text } else { m.text } }
 
     func refresh() {
         // what the screen shows is in front of him: read, before it is drawn
@@ -297,12 +297,6 @@ import UIKit
             view = now
         }
         letGoOfSent()
-        // opened long ago: fetched again if he looks again. What is in the chat now stays, so a long message
-        // on screen never falls back to its opening
-        if full.count > (showWhole ? 400 : 60) {
-            let shown = Set(view.feed.map(\.id))
-            full = full.filter { shown.contains($0.key) }
-        }
         #if DEBUG
         // development only: `-airband.devReadying talking` shows the microphone open while it gets ready
         if Dev.text("devReadying") == "talking" { view.mic = .open }

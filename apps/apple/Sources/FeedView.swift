@@ -363,8 +363,6 @@ private struct FeedRows: View {
             if let opening = model.view.opening { OpeningLine(opening: opening) }
             // what he sent that has not reached the tower yet
             ForEach(model.view.sending, id: \.id) { o in Unsent(o: o).transition(.opacity) }
-            // what he sent while a file he attached was still on its way
-            if let waiting = model.view.afterFiles { AfterFiles(text: waiting).transition(.opacity) }
             // what he said aloud that was not heard, or not sent
             ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t).transition(.opacity) }
             // who is at work, where a chat shows who is typing. Its room is kept when nobody is, so the chat

@@ -11,6 +11,8 @@ pub(super) struct Upload {
     /// out to be for an agent there.
     pub(super) file_path: String,
     pub(super) name: String,
+    /// How it looks, as the phone made it ready: shown in his line from the moment he sends it.
+    pub(super) look: Option<DeskLook>,
 }
 /// Send one attached file to a computer, keeping the tray's picture of it up to date. When it is there it is
 /// armed on that computer's radio: the next thing he sends there takes it along.
@@ -56,6 +58,10 @@ pub(super) fn send_file(shared: Arc<Shared>, radio: Arc<Radio>, id: String, file
 }
 /// Words of his that wait for his files to reach the computer they are going to.
 pub(super) struct AfterFiles {
+    /// The id they go under, given as he sent them: his line in the chat has it from then on.
+    pub(super) id: String,
+    /// When he sent them, in milliseconds since 1970.
+    pub(super) at: u64,
     pub(super) text: String,
     pub(super) label: Option<String>,
     pub(super) re: Option<String>,
@@ -65,9 +71,9 @@ pub(super) struct AfterFiles {
     pub(super) said: Option<String>,
 }
 impl AfterFiles {
-    fn go(self, shared: &Arc<Shared>) {
+    pub(super) fn go(self, shared: &Arc<Shared>) {
         // they had a computer to go to when he sent them, which is where the files went: it is still there
-        let _back = deliver(shared, self.text, self.label, self.re, self.room, self.agent, self.said);
+        let _back = deliver(shared, self.text, self.label, self.re, self.room, self.agent, self.said, Some(self.id));
     }
 }
 /// The words waiting for his files, taken, once none of the files is still on its way: each has got there,
@@ -98,6 +104,39 @@ pub(super) fn move_files(shared: &Arc<Shared>, state: &mut State, from: &Station
     }
     true
 }
+/// The files of his going with the message `id` now, kept by it: his line shows them as they look on the phone
+/// ([`DeskLook`]), from the moment he sends it and after his computer has it. What is kept of lines the chat has
+/// let go is let go.
+pub(super) fn keep_looks(state: &mut State, id: &str, going: Vec<(String, DeskLook)>) {
+    let held: HashSet<String> = state.computers.iter().flat_map(|s| s.messages.iter().map(|m| m.id.clone()).chain(s.radio.unsent().into_iter().map(|o| o.id))).chain(state.after_files.iter().map(|w| w.id.clone())).collect();
+    state.looks.retain(|id, _| held.contains(id));
+    if !going.is_empty() {
+        state.looks.insert(id.to_string(), going);
+    }
+}
+/// How each of these files looks, by its id, for those the phone said.
+pub(super) fn looks<'a>(going: impl Iterator<Item = &'a Upload>) -> Vec<(String, DeskLook)> {
+    going.filter_map(|u| u.look.clone().map(|l| (u.shown.id.clone(), l))).collect()
+}
+
+/// His files with message `id`, as the chat shows them: each as it looks on the phone, with how far it has got
+/// while it is on its way. `given` are the pictures his computer's chat has for it, whose ids are used in turn
+/// when there are as many.
+pub(super) fn looks_of(state: &State, id: &str, given: &[ChatPicture]) -> Option<Vec<ChatPicture>> {
+    let looks = state.looks.get(id)?;
+    let same = given.len() == looks.len();
+    Some(
+        looks
+            .iter()
+            .enumerate()
+            .map(|(i, (upload, look))| {
+                let sent = state.uploads.iter().find(|u| u.shown.id == *upload && u.shown.state == UploadState::Sending).map(|u| if u.shown.total == 0 { 0.0 } else { u.shown.sent as f64 / u.shown.total as f64 });
+                ChatPicture { id: if same { given[i].id.clone() } else { upload.clone() }, width: look.width, height: look.height, on_phone: Some(look.still.clone()), seconds: look.seconds, sent }
+            })
+            .collect(),
+    )
+}
+
 /// Where the files he attached are, among his computers now: everything attached to one message goes to one
 /// computer, the first file's.
 pub(super) fn files_at(state: &State) -> Option<StationId> {
@@ -109,7 +148,9 @@ impl Desk {
     /// to whoever his next words go to. `name` is what to call it there; its extension says what it is. Returns
     /// its id straight away; [`DeskView::uploads`] shows how far it has got. Err when there is no computer for
     /// it to go to: none is paired, or several are and none is chosen as the main one.
-    pub fn attach(&self, file_path: String, name: String, re: Option<String>, room: Option<String>, agent: Option<String>) -> Result<String, RadioError> {
+    /// `look` is how it looks, as the phone made it ready: his line shows it from the moment he sends it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach(&self, file_path: String, name: String, look: Option<DeskLook>, re: Option<String>, room: Option<String>, agent: Option<String>) -> Result<String, RadioError> {
         let id = random_hex(12);
         let dropped = Arc::new(AtomicBool::new(false));
         let total = airband_io::files::metadata(std::path::Path::new(&file_path)).map(|m| m.len()).unwrap_or(0);
@@ -120,7 +161,7 @@ impl Desk {
             let re = re.or_else(|| state.picked.clone());
             let station = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref())).ok_or_else(RadioError::no_computer)?;
             let radio = state.computer(&station).map(|s| s.radio.clone()).ok_or_else(RadioError::no_computer)?;
-            state.uploads.push(Upload { shown: DeskUpload { id: id.clone(), name: name.clone(), sent: 0, total, state: UploadState::Sending, why: None, part: None }, station, dropped: dropped.clone(), file_path: file_path.clone(), name: name.clone() });
+            state.uploads.push(Upload { shown: DeskUpload { id: id.clone(), name: name.clone(), sent: 0, total, state: UploadState::Sending, why: None, part: None }, station, dropped: dropped.clone(), file_path: file_path.clone(), name: name.clone(), look });
             radio
         };
         self.shared.host.changed();

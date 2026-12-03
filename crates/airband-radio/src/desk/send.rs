@@ -178,7 +178,7 @@ impl Desk {
 
 impl Desk {
     pub(super) fn deliver(&self, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>) -> Option<String> {
-        deliver(&self.shared, text, label, re, room, agent, None)
+        deliver(&self.shared, text, label, re, room, agent, None, None)
     }
 }
 
@@ -192,7 +192,9 @@ impl Desk {
 /// Returns typed words that could go nowhere yet, to be put back where he typed them: words he said wait in
 /// the chat with their recording instead, and anything that went is kept by an outbox until it is delivered.
 #[must_use]
-pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>) -> Option<String> {
+/// `id`: the id it goes under, when it was given one already (words that waited for his files).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, id: Option<String>) -> Option<String> {
     let takes = &shared.senses.takes;
     let typed = text.clone();
     let unsent = || {
@@ -207,7 +209,9 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
     };
     // where he was looking: where it is shown until it is delivered
     let sent_from = crate::SentFrom { room: room.clone(), agent: agent.clone() };
-    let line = |text: String| Outgoing { id: said.clone().unwrap_or_else(|| random_hex(12)), sent_from: sent_from.clone(), spoken: said.is_some(), ..Outgoing::of(text) };
+    // one id from now on: the line he sees is the line his computer's chat will have
+    let id = said.clone().or(id).unwrap_or_else(|| random_hex(12));
+    let line = |text: String| Outgoing { id: id.clone(), sent_from: sent_from.clone(), spoken: said.is_some(), ..Outgoing::of(text) };
     let text = text.trim().to_string();
     let (radio, text, re, scope, others, to) = {
         let mut state = shared.state.lock().unwrap();
@@ -246,7 +250,9 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
         // if that is another computer the files are sent there first: the words wait for them.
         let pick = match files_at(&state) {
             Some(at) if at != wanted && (tagged || aimed || re.is_some()) => {
-                let words = AfterFiles { text: text.clone(), label: label.clone(), re: re.clone(), room: room.clone(), agent: agent.clone(), said: said.clone() };
+                let words = AfterFiles { id: id.clone(), at: now_ms(), text: text.clone(), label: label.clone(), re: re.clone(), room: room.clone(), agent: agent.clone(), said: said.clone() };
+                let going = looks(state.uploads.iter());
+                keep_looks(&mut state, &id, going);
                 if !move_files(shared, &mut state, &at, &wanted, words) {
                     drop(state);
                     return unsent();
@@ -265,12 +271,16 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
                 drop(state);
                 return unsent();
             }
-            state.after_files = Some(AfterFiles { text, label, re, room, agent, said: said.clone() });
+            state.after_files = Some(AfterFiles { id: id.clone(), at: now_ms(), text, label, re, room, agent, said: said.clone() });
+            let going = looks(state.uploads.iter());
+            keep_looks(&mut state, &id, going);
             drop(state);
             shared.host.changed();
             return None;
         }
-        // the ones that have arrived leave with this message
+        // the ones that have arrived leave with this message, as they look on the phone
+        let going = looks(state.uploads.iter().filter(|u| u.station == pick && u.shown.state == UploadState::Ready));
+        keep_looks(&mut state, &id, going);
         state.files_went(&pick, &[]);
         let Some(computer) = state.computer(&pick) else {
             drop(state);

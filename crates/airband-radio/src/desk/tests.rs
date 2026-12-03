@@ -883,7 +883,7 @@ fn files_on_a_computer_he_unpaired_are_not_sent_with_words_to_the_one_now_in_its
     let mini = state.computers[0].id();
     let macbook_link = state.computers[1].origin.link().unwrap().to_string();
     let desk = desk_of(state);
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None }, station: mini, dropped: Arc::default(), file_path: String::new(), name: "a.png".into() });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None }, station: mini, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None });
     // he unpairs the first computer: the second is now the only one
     desk.set_links(vec![macbook_link]);
     desk.send("hi".into(), None, None, None);
@@ -939,8 +939,8 @@ fn a_question_he_opens_the_microphone_for_still_waits_until_his_words_go() {
 fn a_question_whose_answer_was_put_back_where_he_typed_it_still_waits_on_him() {
     let mut state = two();
     // a file still on its way, and words already waiting for it: what he types now goes back where he typed it
-    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None }, station: state.computers[0].id(), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into() });
-    state.after_files = Some(AfterFiles { text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
+    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None }, station: state.computers[0].id(), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None });
+    state.after_files = Some(AfterFiles { id: "w1".into(), at: 0, text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
     let desk = desk_of(state);
     assert_eq!(desk.send("yes".into(), Some("q1".into()), None, None).as_deref(), Some("yes"));
     assert!(desk.shared.state.lock().unwrap().is_open("q1"), "an answer that never went hid the question");
@@ -1181,7 +1181,7 @@ mod scenarios;
 mod sending;
 
 fn upload_on(computer: &StationId, id: &str, state: UploadState) -> Upload {
-    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), dropped: Arc::default(), file_path: String::new(), name: "a.png".into() }
+    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }
 }
 
 #[test]
@@ -1313,7 +1313,7 @@ fn words_said_aloud_go_once_under_their_recordings_id_and_trying_again_never_sen
     let rec = takes.begin(Aim::default());
     let id = rec.id.clone();
     let Listened::Said { text, take } = takes.ended(rec, Got::Words(Some("ship it".into()))) else { panic!() };
-    assert_eq!(deliver(&desk.shared, text, None, None, None, None, take), None);
+    assert_eq!(deliver(&desk.shared, text, None, None, None, None, take, None), None);
     assert_eq!(radio.unsent().iter().map(|o| (o.id.clone(), o.text.clone())).collect::<Vec<_>>(), [(id.clone(), "ship it".to_string())]);
     assert_eq!(stage(&id), Some(Stage::Sent { text: "ship it".into() }));
     // on its way, it shows as his message; there is nothing else to show for it
@@ -2043,4 +2043,38 @@ fn what_is_on_screen_is_told_as_seen_and_a_tower_of_8_is_told_it_as_8_said_it() 
     assert_eq!(OnScreen::of(9, true, &shown), OnScreen::Seen(vec!["r1".into(), "q1".into(), "h1".into()]));
     assert_eq!(OnScreen::of(8, false, &shown), OnScreen::Heard(vec!["r1".into()]));
     assert_eq!(OnScreen::of(8, true, &shown), OnScreen::Heard(Vec::new()));
+}
+
+#[test]
+fn a_long_message_opens_to_all_it_wrote_and_says_why_when_it_cannot() {
+    let wait = |desk: &Desk, id: &str| {
+        for _ in 0..200 {
+            match desk.view().whole.get(id) {
+                Some(DeskWhole::Loading) | None => thread::sleep(Duration::from_millis(10)),
+                Some(done) => return done.clone(),
+            }
+        }
+        panic!("still loading");
+    };
+    let long = |id: &str| ChatMessage { long: true, ..msg(id, 1, "shop two", "shop", false) };
+    // a computer that has it: all of what it wrote, kept through every view after
+    let (port, asked) = tower_answering_after(r#"{"text":"all of it"}"#, Duration::ZERO);
+    let desk = desk_of(State { computers: vec![station("mini", port, &[("shop two", "shop")], vec![long("r1")])], ..State::default() });
+    desk.open_whole("r1".into());
+    assert_eq!(wait(&desk, "r1"), DeskWhole::Here { text: "all of it".into() });
+    desk.open_whole("r1".into());
+    assert_eq!(desk.view().whole.get("r1"), Some(&DeskWhole::Here { text: "all of it".into() }));
+    assert_eq!(asked.lock().unwrap().as_slice(), ["GET /v1/radio/message/r1?form=full HTTP/1.1"], "asked again for what it has");
+    // the first computer with it does not answer, the second does: it is had from the second
+    let gone = tower_saying(410, r#"{"refusal":"gone"}"#);
+    let (port, _) = tower_answering_after(r#"{"text":"from the other"}"#, Duration::ZERO);
+    let desk = desk_of(State { computers: vec![station("mini", gone, &[("shop two", "shop")], vec![long("r2")]), station("macbook", port, &[], vec![long("r2")])], ..State::default() });
+    desk.open_whole("r2".into());
+    assert_eq!(wait(&desk, "r2"), DeskWhole::Here { text: "from the other".into() });
+    // none can give it: why, and asking again tries again
+    let desk = desk_of(State { computers: vec![station("mini", gone, &[("shop two", "shop")], vec![long("r3")])], ..State::default() });
+    desk.open_whole("r3".into());
+    assert!(matches!(wait(&desk, "r3"), DeskWhole::Failed { .. }));
+    desk.open_whole("r3".into());
+    assert!(matches!(desk.view().whole.get("r3"), Some(DeskWhole::Loading | DeskWhole::Failed { .. })));
 }
