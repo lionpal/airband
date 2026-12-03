@@ -249,7 +249,7 @@ impl File {
 /// would only ask again), and his answer goes back in its place.
 pub(crate) fn decision(allow: bool, reason: &str, answered: bool) -> String {
     let decision = if answered {
-        json!({ "behavior": "deny", "message": format!("He answered this from his phone. His answer: {reason}\nTake that as his answer to the question and carry on. Do not ask it again.") })
+        json!({ "behavior": "deny", "message": format!("The user answered this from the phone: {reason}\nTake that as the user's answer to the question and carry on. Do not ask it again.") })
     } else if allow {
         json!({ "behavior": "allow" })
     } else {

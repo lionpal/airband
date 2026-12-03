@@ -5,7 +5,7 @@ mod handing;
 use handing::{kept, send};
 
 /// What an agent is told when he sent it files and said nothing: the tower's note, not his words.
-const WORDLESS: &str = "(He sent this with no words.)";
+const WORDLESS: &str = "(The user sent this with no words.)";
 
 fn say(s: String) -> Reply {
     reply(s, false)

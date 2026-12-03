@@ -636,25 +636,20 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
 /// asked for that and the tool has a way to give it (`Hooked::context`). Nothing otherwise.
 fn at_start(adapter: &Hooked, notification: &Value) -> Option<String> {
     let context = adapter.context?;
-    context(notification, &for_phone(&config::for_phone()?))
+    config::for_phone().then(|| context(notification, FOR_PHONE)).flatten()
 }
 
 /// What an agent is told as its session starts when he has asked for agents to write for his phone
-/// (`Config::for_phone`): how to write for someone who reads on a phone, away from his desk. Read by the agent
-/// at the start of every session, so it is kept short.
-pub(crate) fn for_phone(name: &str) -> String {
-    let who = if name.trim().is_empty() { "The person you work for" } else { name.trim() };
-    format!(
-        "{who} reads and answers your messages on his phone, often away from his desk. Write each message for that:\n\
-         - Lead with what you need from him, or with what happened.\n\
-         - Ask one question at a time, with its choices.\n\
-         - Say concretely what now works.\n\
-         - Give an error as its cause and its fix.\n\
-         - No preamble and no closing lines.\n\
-         - At most five items in a list.\n\
-         If he reads only your first and last lines, he knows what happened and what to do next."
-    )
-}
+/// (`Config::for_phone`): how to write for someone who reads on a phone, away from the computer. Read by the
+/// agent at the start of every session, so it is kept short. It says "the user", as agents call him.
+pub(crate) const FOR_PHONE: &str = "The user reads and answers your messages on a phone, often away from the computer. Write each message for that:
+- Lead with what you need from the user, or with what happened.
+- Ask one question at a time, with its choices.
+- Say concretely what now works.
+- Give an error as its cause, and its fix if you know it.
+- No preamble and no closing lines.
+- At most five items in a list.
+If the user reads only your first and last lines, they know what happened and what to do next.";
 
 use crate::vars::{HELD, HELD_ID};
 
@@ -718,14 +713,14 @@ mod for_phone_tests {
         let tools = ["claude-code", "codex", "antigravity-cli"];
         // no settings, and settings with it off: nothing for any tool
         assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
-        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","name":"Sam"}"#).unwrap();
+        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t"}"#).unwrap();
         assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
         // on
-        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","name":"Sam","for_phone":true}"#).unwrap();
+        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","for_phone":true}"#).unwrap();
         for tool in ["claude-code", "codex"] {
             let said: Value = serde_json::from_str(&printed(tool, &started(tool)).unwrap_or_else(|| panic!("{tool} printed nothing"))).unwrap();
             assert_eq!(said["hookSpecificOutput"]["hookEventName"], "SessionStart", "{tool}");
-            assert_eq!(said["hookSpecificOutput"]["additionalContext"], for_phone("Sam"), "{tool}");
+            assert_eq!(said["hookSpecificOutput"]["additionalContext"], FOR_PHONE, "{tool}");
             // only as a session starts
             let stopped = serde_json::json!({ "session_id": "s1", "hook_event_name": "Stop", "last_assistant_message": "done" });
             assert!(printed(tool, &stopped).is_none(), "{tool}");
@@ -736,17 +731,16 @@ mod for_phone_tests {
         assert!(printed("claude-code", &started("claude-code")).is_none());
         test_env::clear();
         // turned off again: the next session is told nothing
-        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","name":"Sam","for_phone":false}"#).unwrap();
+        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","for_phone":false}"#).unwrap();
         assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
         std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]
-    fn what_a_session_is_told_is_short_and_names_him_when_his_name_is_known() {
-        assert!(for_phone("Sam").starts_with("Sam reads"));
-        assert!(for_phone(" ").starts_with("The person you work for reads"));
+    fn what_a_session_is_told_is_short_and_names_nobody() {
+        assert!(FOR_PHONE.starts_with("The user reads"));
         // read by the agent as every session starts: kept short
-        assert!(for_phone("Sam").split_whitespace().count() < 100);
+        assert!(FOR_PHONE.split_whitespace().count() < 100);
     }
 }
 
