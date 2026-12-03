@@ -58,7 +58,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         // asks for it afresh, or brings the app forward. A newer app is a new launch.
         if round.refused {
             let state = shared.state.lock().unwrap();
-            drop(shared.moved.wait_while(state, |s| s.live(&station, epoch).is_some()).unwrap());
+            drop(shared.state.wait_while(&shared.moved, state, |s| s.live(&station, epoch).is_some()));
             return;
         }
         // What waits to write his summaries goes to it when it is reached, and on each round while it is owed,
@@ -191,6 +191,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
 /// The teams this computer has are given their colours, beside every other computer's. Once every paired
 /// computer has answered, a colour kept for a team none of them has is let go. Their save, when they changed.
 fn colour_teams(state: &mut State, station: &StationId) -> Option<crate::kept::Save> {
+    state.changed();
     let computer = state.computer(station)?;
     let rooms: Vec<String> = computer.agents.iter().map(|a| a.room.clone()).chain(computer.messages.iter().map(|m| m.room.clone())).collect();
     let lost = state.colours.see(rooms);

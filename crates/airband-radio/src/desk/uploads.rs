@@ -23,7 +23,7 @@ pub(super) fn send_file(shared: Arc<Shared>, radio: Arc<Radio>, id: String, file
             if dropped.load(Ordering::SeqCst) {
                 return false;
             }
-            if let Some(u) = shared.state.lock().unwrap().uploads.iter_mut().find(|u| u.shown.id == id && Arc::ptr_eq(&u.dropped, &dropped)) {
+            if let Some(u) = shared.state.lock().unwrap().uploads_mut().iter_mut().find(|u| u.shown.id == id && Arc::ptr_eq(&u.dropped, &dropped)) {
                 u.shown.sent = sent;
             }
             // the screen is told a few times a second at most, however fast the parts land
@@ -39,7 +39,7 @@ pub(super) fn send_file(shared: Arc<Shared>, radio: Arc<Radio>, id: String, file
         let after = {
             let mut state = shared.state.lock().unwrap();
             // only if this is still the sending that counts: it may have been taken off, or started again elsewhere
-            if let Some(u) = state.uploads.iter_mut().find(|u| u.shown.id == id && Arc::ptr_eq(&u.dropped, &dropped)) {
+            if let Some(u) = state.uploads_mut().iter_mut().find(|u| u.shown.id == id && Arc::ptr_eq(&u.dropped, &dropped)) {
                 let arrived = matches!(outcome, Ok(crate::radio::UploadEnd::Arrived));
                 u.shown.state = if arrived { UploadState::Ready } else { UploadState::Failed };
                 // why it did not get there stays with it, for him to see
@@ -86,7 +86,7 @@ pub(super) fn settled(state: &mut State) -> Option<AfterFiles> {
 pub(super) fn move_files(shared: &Arc<Shared>, state: &mut State, from: &StationId, to: &StationId, words: AfterFiles) -> bool {
     let (Some(to_radio), Some(from_radio)) = (state.computer(to).map(|s| s.radio.clone()), state.computer(from).map(|s| s.radio.clone())) else { return false };
     let mut moved = Vec::new();
-    for u in state.uploads.iter_mut() {
+    for u in state.uploads_mut().iter_mut() {
         u.dropped.store(true, Ordering::SeqCst);
         u.dropped = Arc::new(AtomicBool::new(false));
         moved.push((u.shown.id.clone(), u.file_path.clone(), u.name.clone(), u.dropped.clone()));
@@ -109,9 +109,9 @@ pub(super) fn move_files(shared: &Arc<Shared>, state: &mut State, from: &Station
 /// let go is let go.
 pub(super) fn keep_looks(state: &mut State, id: &str, going: Vec<(String, DeskLook)>) {
     let held: HashSet<String> = state.computers.iter().flat_map(|s| s.messages.iter().map(|m| m.id.clone()).chain(s.radio.unsent().into_iter().map(|o| o.id))).chain(state.after_files.iter().map(|w| w.id.clone())).collect();
-    state.looks.retain(|id, _| held.contains(id));
+    state.looks_mut().retain(|id, _| held.contains(id));
     if !going.is_empty() {
-        state.looks.insert(id.to_string(), going);
+        state.looks_mut().insert(id.to_string(), going);
     }
 }
 /// How each of these files looks, by its id, for those the phone said.
@@ -161,7 +161,7 @@ impl Desk {
             let re = re.or_else(|| state.picked.clone());
             let station = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref())).ok_or_else(RadioError::no_computer)?;
             let radio = state.computer(&station).map(|s| s.radio.clone()).ok_or_else(RadioError::no_computer)?;
-            state.uploads.push(Upload { shown: DeskUpload { id: id.clone(), name: name.clone(), sent: 0, total, state: UploadState::Sending, why: None, part: None }, station, dropped: dropped.clone(), file_path: file_path.clone(), name: name.clone(), look });
+            state.uploads_mut().push(Upload { shown: DeskUpload { id: id.clone(), name: name.clone(), sent: 0, total, state: UploadState::Sending, why: None, part: None }, station, dropped: dropped.clone(), file_path: file_path.clone(), name: name.clone(), look });
             radio
         };
         self.shared.host.changed();
@@ -173,7 +173,7 @@ impl Desk {
         let radio = {
             let mut state = self.shared.state.lock().unwrap();
             let Some(i) = state.uploads.iter().position(|u| u.shown.id == id) else { return };
-            let gone = state.uploads.remove(i);
+            let gone = state.uploads_mut().remove(i);
             gone.dropped.store(true, Ordering::SeqCst);
             (state.computer(&gone.station).map(|s| s.radio.clone()), settled(&mut state))
         };

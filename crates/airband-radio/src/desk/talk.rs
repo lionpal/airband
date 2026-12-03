@@ -242,7 +242,7 @@ impl Desk {
                 return MicTap::Nothing;
             }
             let room = state.everyone().into_iter().find(|a| a.id == agent).map(|a| a.room.clone());
-            let question = state.merged().into_iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(agent.as_str()) && state.is_open(&m.id)).map(|m| m.id);
+            let question = state.merged().iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(agent.as_str()) && state.is_open(&m.id)).map(|m| m.id.clone());
             room.map(|room| (room, question))
         };
         let Some((room, question)) = found else {

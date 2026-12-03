@@ -283,7 +283,7 @@ impl Desk {
         let view = self.view();
         let (said, computers) = {
             let state = self.shared.state.lock().unwrap();
-            let said: Vec<ChatMessage> = state.merged().into_iter().map(|m| ChatMessage { open: state.is_open(&m.id), ..m }).collect();
+            let said: Vec<ChatMessage> = state.merged().iter().map(|m| ChatMessage { open: state.is_open(&m.id), ..m.clone() }).collect();
             let computers: Vec<(DeskComputer, bool)> = state.computers.iter().map(|c| (state.shown(c), c.online)).collect();
             (said, computers)
         };

@@ -173,6 +173,7 @@ impl Save {
     }
     /// Write it: the words to tell him when this is the first save in a row that could not be kept.
     pub(crate) fn write(self) -> Option<String> {
+        crate::desk::not_held("a kept file's write");
         let lost = self.lost;
         told(self.saved(), lost)
     }

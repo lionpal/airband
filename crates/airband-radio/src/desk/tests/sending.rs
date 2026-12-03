@@ -233,7 +233,7 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     let radio = radio_of(&desk, &link(1));
     let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
     let look = DeskLook { still: "/phone/clip.jpg".into(), width: 1080, height: 1920, seconds: Some(12.5) };
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: Some(look.clone()) });
+    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: Some(look.clone()) });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
     // waiting for the file: his line, with the video as the phone has it, a quarter of the way there
     let line = desk.view().feed.into_iter().find(|m| m.sending).expect("his line is not shown");
@@ -242,6 +242,7 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     // the file gets there and the words go: the same line, under the same id, with the same picture
     let words = {
         let mut state = desk.shared.state.lock().unwrap();
+        state.changed();
         state.uploads[0].shown.state = UploadState::Ready;
         settled(&mut state).expect("the words were let go")
     };
@@ -251,7 +252,7 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
     assert_eq!((line.sending, line.pictures[0].width, line.pictures[0].height, line.pictures[0].on_phone.as_deref(), line.pictures[0].sent), (true, 1080, 1920, Some("/phone/clip.jpg"), None));
     // his computer's chat has it, with its own copy: still the phone's picture, at the same size, and its id
-    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { his: true, pictures: vec![ChatPicture { id: "p9".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None }], ..msg(&id, 50, "you", "", false) });
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { his: true, pictures: vec![ChatPicture { id: "p9".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None }], ..msg(&id, 50, "you", "", false) });
     let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
     assert!(!line.sending);
     assert_eq!(line.pictures, [ChatPicture { id: "p9".into(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: None }]);

@@ -93,7 +93,7 @@ fn keeping_through(phone: Arc<Phone>, dir: &str, tower: Arc<FakeTower>) -> Desk 
     let (takes, _) = crate::takes::Takes::open(dir);
     let dial: Dial = Arc::new(move |_: &str| tower.clone() as Arc<dyn crate::link::Transport>);
     let chooser = crate::choices::Chooser::open(dir, phone.device());
-    Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: phone, chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: Some(dial), given: Mutex::default() }), data_dir: dir.into() }
+    Desk { shared: Arc::new(Shared::new(State::default(), phone, chooser, Arc::new(Senses { takes, ..Senses::default() }), crate::keys::pretend, Some(dial))), data_dir: dir.into() }
 }
 
 /// Until the desk's microphone is shown as this, for up to a few seconds.
@@ -371,7 +371,7 @@ fn talk_over(delay: Duration, never: bool) -> (u128, u128, Desk, Arc<Timed>, Arc
     let to = link.clone();
     let dial: Dial = Arc::new(move |_: &str| to.clone() as Arc<dyn crate::link::Transport>);
     let chooser = crate::choices::Chooser::open(&dir.path(), phone.device());
-    let desk = Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: phone.clone(), chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: Some(dial), given: Mutex::default() }), data_dir: dir.path() };
+    let desk = Desk { shared: Arc::new(Shared::new(State::default(), phone.clone(), chooser, Arc::new(Senses { takes, ..Senses::default() }), crate::keys::pretend, Some(dial))), data_dir: dir.path() };
     ready_listening_chosen(&desk);
     desk.set_links(vec![LINK.into()]);
     *phone.began.lock().unwrap() = Some(std::time::Instant::now());

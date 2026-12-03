@@ -21,6 +21,9 @@ mod follow;
 mod ids;
 mod intents;
 mod kept_shared;
+mod lock;
+use lock::{DeskLock, Unlocked};
+pub(crate) use lock::not_held;
 mod looking;
 pub use kept_shared::DeskTile;
 mod mention;
@@ -312,6 +315,9 @@ pub(crate) struct State {
     whole: HashMap<String, DeskWhole>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
     fetched: agent_menu::Fetched,
+    /// Every computer's messages merged, as [`State::merged`] last made them: kept until something they are
+    /// made from changes ([`State::changed`]).
+    merged: std::cell::OnceCell<Arc<Vec<ChatMessage>>>,
 }
 /// What he is looking at: everyone, one team, or one agent; and a team he has just made, which stays open
 /// while it waits for its first agent.
@@ -352,14 +358,41 @@ impl State {
     pub(super) fn computer(&self, id: &StationId) -> Option<&Computer> {
         self.computers.iter().find(|s| s.id() == *id)
     }
+    /// Something [`State::merged`] is made from has changed, or may have: the computers, their messages,
+    /// agents and names, the teams' colours, or his files. Called by everything that changes one of them; the
+    /// next `merged` is made afresh.
+    pub(crate) fn changed(&mut self) {
+        self.merged.take();
+    }
+    /// The state, to change by hand in a test: what is merged is made afresh after ([`State::changed`]).
+    #[cfg(test)]
+    pub(crate) fn changing(&mut self) -> &mut State {
+        self.changed();
+        self
+    }
+    /// Every computer, to change: what is merged is made afresh after ([`State::changed`]).
+    pub(crate) fn computers_mut(&mut self) -> std::slice::IterMut<'_, Computer> {
+        self.changed();
+        self.computers.iter_mut()
+    }
+    /// His files, to change ([`State::changed`]).
+    fn uploads_mut(&mut self) -> &mut Vec<Upload> {
+        self.changed();
+        &mut self.uploads
+    }
+    /// How his files look by the message they went with, to change ([`State::changed`]).
+    fn looks_mut(&mut self) -> &mut HashMap<String, Vec<(String, DeskLook)>> {
+        self.changed();
+        &mut self.looks
+    }
     /// A computer by its id, whatever its connection now: for what an old connection reports about the outbox
     /// every connection of the computer shares, which stays true after a reconnect.
     fn paired(&mut self, id: &StationId) -> Option<&mut Computer> {
-        self.computers.iter_mut().find(|s| s.id() == *id)
+        self.computers_mut().find(|s| s.id() == *id)
     }
     /// A computer by its id, while `epoch` is still its connection: for the threads of one connection.
     pub(crate) fn live(&mut self, id: &StationId, epoch: u64) -> Option<&mut Computer> {
-        self.computers.iter_mut().find(|s| s.epoch == epoch && s.id() == *id)
+        self.computers_mut().find(|s| s.epoch == epoch && s.id() == *id)
     }
     /// The computer that has this agent, by the agent's id.
     fn with_agent(&self, id: &str) -> Option<&Computer> {
@@ -406,7 +439,7 @@ impl State {
     /// all but those its radio still holds for the next thing (`still`). True when any left.
     pub(super) fn files_went(&mut self, computer: &StationId, still: &[String]) -> bool {
         let before = self.uploads.len();
-        self.uploads.retain(|u| !(u.station == *computer && u.shown.state == UploadState::Ready && !still.contains(&u.shown.id)));
+        self.uploads_mut().retain(|u| !(u.station == *computer && u.shown.state == UploadState::Ready && !still.contains(&u.shown.id)));
         self.uploads.len() != before
     }
     /// Which computer a room on his screen is on, by its id.
@@ -420,8 +453,17 @@ impl State {
     fn message(&self, id: &str) -> Option<(&Computer, &ChatMessage)> {
         self.computers.iter().find_map(|s| s.messages.iter().find(|m| m.id == id).map(|m| (s, m)))
     }
-    /// Every message, oldest first, each labelled with its computer when there are several.
-    fn merged(&self) -> Vec<ChatMessage> {
+    /// Every message, oldest first, each labelled with its computer when there are several. Made once for each
+    /// change to what it is made from ([`State::changed`]): the screens, the tile and the car all ask for it, many
+    /// times a second while he scrolls.
+    fn merged(&self) -> Arc<Vec<ChatMessage>> {
+        let kept = self.merged.get_or_init(|| Arc::new(self.merge()));
+        // in a debug build every change that missed `changed` is caught: what was kept is what is there now
+        debug_assert!(*kept.as_ref() == self.merge(), "what the merged messages are made from changed without State::changed");
+        kept.clone()
+    }
+    /// Every message, merged afresh ([`State::merged`]).
+    fn merge(&self) -> Vec<ChatMessage> {
         let several = self.computers.len() > 1;
         let agents = self.everyone();
         let apart = |m: &ChatMessage| m.own_session && agents.iter().any(|a| m.agent.as_ref() == Some(&a.id) && !a.held);
@@ -461,6 +503,7 @@ impl State {
     /// alone when that tells it apart ([`airband_core::routing::short_names`]). Done each time the agents
     /// change; everything shown or said of an agent on this device takes its name from here.
     pub(crate) fn name_everyone(&mut self) {
+        self.changed();
         let mut seen = HashSet::new();
         let all: Vec<(String, airband_core::routing::Callsign)> = self.computers.iter().flat_map(|s| s.agents.iter()).filter(|a| seen.insert(a.id.clone())).map(|a| (a.id.clone(), a.parts())).collect();
         let callsigns: Vec<airband_core::routing::Callsign> = all.iter().map(|(_, c)| c.clone()).collect();
@@ -482,7 +525,9 @@ impl State {
     }
 }
 pub(crate) struct Shared {
-    pub(crate) state: Mutex<State>,
+    /// Everything the desk knows, behind its one lock ([`lock`]): nothing that tells the host or writes a file
+    /// is done while it is held.
+    pub(crate) state: DeskLock,
     /// Told whenever a computer's connection is replaced or let go: a connection waiting on a refusal for a
     /// fact (he paired again, he asked for it afresh) looks again then ([`follow`]).
     pub(crate) moved: Condvar,
@@ -504,8 +549,19 @@ pub(crate) struct Shared {
     /// only when it is different.
     pub(crate) given: Mutex<Option<DeskView>>,
 }
+impl Shared {
+    /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
+    /// ([`Unlocked`]).
+    pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
+        Shared { kept_shared: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default() }
+    }
+}
 /// A stand-in for the network to a computer, by its pairing link ([`Shared::dial`]).
 pub(crate) type Dial = Arc<dyn Fn(&str) -> Arc<dyn crate::link::Transport> + Send + Sync>;
+/// Every computer he is paired with, as one. A host may call it from any thread. It must not call it from inside
+/// a [`DeskHost`] callback on the thread the callback came on: a callback can come from a radio or a choice in
+/// the middle of its own work. What the desk holds of everything ([`State`]) is never locked while the host is
+/// told something or a file is written ([`lock`]), and a debug build stops on any call that breaks that.
 #[derive(uniffi::Object)]
 pub struct Desk {
     pub(crate) shared: Arc<Shared>,
@@ -516,7 +572,7 @@ impl Desk {
     /// A desk with no computers, keeping what it keeps in `data_dir`.
     pub(crate) fn alone(data_dir: &str, host: Arc<dyn DeskHost>) -> Desk {
         let chooser = crate::choices::Chooser::open(data_dir, host.device());
-        Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses: Arc::default(), key_test: crate::keys::pretend, dial: None, given: Mutex::default() }), data_dir: data_dir.into() }
+        Desk { shared: Arc::new(Shared::new(State::default(), host, chooser, Arc::default(), crate::keys::pretend, None)), data_dir: data_dir.into() }
     }
 }
 /// The pass for the live listening service he chose is fetched before he first needs it, and again when the
@@ -554,7 +610,7 @@ impl Desk {
         let senses: Arc<Senses> = Arc::new(Senses { takes, ..Senses::default() });
         // what he chose to listen and speak with is in use from the start
         chooser.apply(&*host, &senses);
-        let desk = Arc::new(Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(state), floor: Floor::default(), moved: Condvar::new(), host, chooser, senses, key_test: crate::keys::check, dial: None, given: Mutex::default() }), data_dir });
+        let desk = Arc::new(Desk { shared: Arc::new(Shared::new(state, host, chooser, senses, crate::keys::check, None)), data_dir });
         warm_passes(Arc::downgrade(&desk.shared));
         takes::when_back_on_calls(&desk.shared);
         settings::watch_work(Arc::downgrade(&desk.shared));
@@ -617,6 +673,7 @@ impl Desk {
         let started: Vec<(StationId, u64, Arc<Radio>)> = made.iter().map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
         let (taken, gone) = {
             let mut state = self.shared.state.lock().unwrap();
+            state.changed();
             let mut was = std::mem::take(&mut state.computers);
             let mut kept: Vec<Computer> = Vec::new();
             for link in &wanted {
@@ -634,7 +691,7 @@ impl Desk {
             }
             let paired: HashSet<StationId> = kept.iter().map(|s| s.id()).collect();
             // files on a computer he no longer has, and words that reached it, go nowhere else
-            state.uploads.retain(|u| {
+            state.uploads_mut().retain(|u| {
                 let keep = paired.contains(&u.station);
                 if !keep {
                     u.dropped.store(true, Ordering::SeqCst);
@@ -739,7 +796,7 @@ impl Desk {
             radio.set_call_mode(calling);
             let old = {
                 let mut state = self.shared.state.lock().unwrap();
-                let Some(computer) = state.computers.iter_mut().find(|s| s.id() == id) else {
+                let Some(computer) = state.computers_mut().find(|s| s.id() == id) else {
                     radio.stop();
                     continue;
                 };
@@ -759,6 +816,7 @@ impl Desk {
     pub(crate) fn stop(&self) {
         let mut state = self.shared.state.lock().unwrap();
         state.epochs += 1;
+        state.changed();
         state.computers.drain(..).for_each(|s| s.radio.stop());
         self.shared.moved.notify_all();
     }

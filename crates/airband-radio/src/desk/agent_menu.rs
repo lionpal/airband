@@ -183,7 +183,7 @@ impl Desk {
         {
             // shown as the computer now has it, without waiting for the next look at the feed
             let mut state = self.shared.state.lock().unwrap();
-            for a in state.computers.iter_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.id == agent) {
+            for a in state.computers_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.id == agent) {
                 a.archived = archived;
             }
             if archived && state.focus.agent.as_deref() == Some(agent.as_str()) {

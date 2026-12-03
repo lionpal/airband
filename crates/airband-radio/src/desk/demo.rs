@@ -67,6 +67,7 @@ impl Desk {
     pub fn leave_demo(&self) {
         let gone: Vec<Computer> = {
             let mut state = self.shared.state.lock().unwrap();
+            state.changed();
             let (gone, kept) = std::mem::take(&mut state.computers).into_iter().partition(Computer::is_demo);
             state.computers = kept;
             gone
@@ -103,6 +104,7 @@ impl Desk {
                 radio.stop();
                 return;
             }
+            state.changed();
             state.computers.push(computer);
         }
         let shared = self.shared.clone();
@@ -138,7 +140,7 @@ fn forget(state: &mut State, demo: &Computer) -> Vec<crate::kept::Save> {
     if state.asking.as_ref().is_some_and(|a| a.at == id) {
         state.asking = None;
     }
-    state.uploads.retain(|u| {
+    state.uploads_mut().retain(|u| {
         if u.station == id {
             u.dropped.store(true, Ordering::SeqCst);
         }
@@ -150,5 +152,6 @@ fn forget(state: &mut State, demo: &Computer) -> Vec<crate::kept::Save> {
     marks.pictures.remove(id.as_str());
     let read = (marks.upto.len() + marks.pictures.len() < had).then(|| state.read.keep());
     let rooms: HashSet<String> = demo.agents.iter().map(|a| a.room.clone()).collect();
+    state.changed();
     read.into_iter().chain(state.colours.let_go(&rooms)).collect()
 }
