@@ -53,8 +53,8 @@ struct AccountsView: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(r.shown).font(.system(size: 17, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    if !r.computer.isEmpty {
-                        Text(r.computer).font(.system(size: 13)).foregroundStyle(Palette.quiet)
+                    if !r.computerName.isEmpty {
+                        Text(r.computerName).font(.system(size: 13)).foregroundStyle(Palette.quiet)
                     }
                 }
                 Spacer(minLength: 8)

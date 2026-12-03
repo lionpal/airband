@@ -74,7 +74,6 @@ enum Together {
     static func teamColours() -> [String: UInt8] {
         folder?.colours() ?? [:]
     }
-    static func keepTeamColours(_ colours: [String: UInt8]) { _ = folder?.keepColours(colours: colours) }
 }
 
 /// Something kept as JSON text, in the Keychain or in the app's own settings. The one way either is read and
@@ -114,7 +113,7 @@ enum NoticeButtons {
     /// A request for leave shown by its opening: Deny and the reply box, and no Allow under part of a command.
     static let permitAfterReading = "airband.permit.read"
     static let failed = "airband.failed"
-    static let typed = "reply"
+    static let typed = noticeReplyId()
 
     private static var type: UNTextInputNotificationAction {
         UNTextInputNotificationAction(identifier: typed, title: labelWords(label: .reply), options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
@@ -145,7 +144,8 @@ enum NoticeButtons {
     /// The name for a set of answers: the same answers always get the same name.
     static func name(for options: [String]) -> String { noticeAnswersName(options: options) }
     static func category(for options: [String]) -> UNNotificationCategory {
-        let buttons = options.prefix(3).enumerated().map { UNNotificationAction(identifier: noticeOptionId(index: UInt32($0.offset)), title: $0.element, options: []) }
+        // as many as the system shows, each with the id the core reads back
+        let buttons = noticeAnswers(options: options).map { UNNotificationAction(identifier: $0.id, title: $0.title, options: []) }
         return UNNotificationCategory(identifier: name(for: options), actions: buttons + [type], intentIdentifiers: [], options: [])
     }
     /// Register the fixed sets and the answer sets kept in the shared folder, newest first, with `adding` put
@@ -162,15 +162,15 @@ enum NoticeButtons {
         set(kept, in: folder, wanted: wanted, then: done)
     }
     /// Hands the system these sets and reads them back; again, as they are now, while another change has been
-    /// kept since or they are not all there.
-    private static func set(_ kept: AnswerSets, in folder: SharedFolder, wanted: Set<String>, tries: Int = 3, then done: @escaping (Bool) -> Void) {
+    /// kept since or they are not all there, as many times as the core says.
+    private static func set(_ kept: AnswerSets, in folder: SharedFolder, wanted: Set<String>, tried: UInt32 = 1, then done: @escaping (Bool) -> Void) {
         let center = UNUserNotificationCenter.current()
         center.setNotificationCategories(Set(fixed + kept.sets.map(category(for:))))
         center.getNotificationCategories { have in
             let registered = wanted.isSubset(of: Set(have.map(\.identifier)))
             let current = folder.answerSetsRev() == kept.rev
-            guard !(registered && current), tries > 1, let now = folder.answerSets(adding: nil) else { return done(registered) }
-            set(now, in: folder, wanted: wanted, tries: tries - 1, then: done)
+            guard noticeRegisterAgain(registered: registered, current: current, tried: tried), let now = folder.answerSets(adding: nil) else { return done(registered) }
+            set(now, in: folder, wanted: wanted, tried: tried + 1, then: done)
         }
     }
 }

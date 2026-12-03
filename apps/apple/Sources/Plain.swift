@@ -20,19 +20,13 @@ extension Date {
     }
 }
 
-/// Where the two handles of a trim may go: inside the clip, the start before the end, with at least a second
-/// between them, or the whole clip when it is shorter than that.
+/// Where the two handles of a trim may go, as the core says: inside the clip, the start before the end, with at
+/// least the least a trim keeps between them.
 enum TrimBounds {
-    /// The least that can be kept: a second, or all of a clip that is shorter.
-    static func least(_ length: Double) -> Double { min(1, max(0, length)) }
     /// The start, dragged to `wanted`, with the end where it is.
-    static func start(_ wanted: Double, end: Double, length: Double) -> Double {
-        min(max(0, wanted), max(0, end - least(length)))
-    }
+    static func start(_ wanted: Double, end: Double, length: Double) -> Double { trimStart(wanted: wanted, end: end, length: length) }
     /// The end, dragged to `wanted`, with the start where it is.
-    static func end(_ wanted: Double, start: Double, length: Double) -> Double {
-        max(min(length, wanted), min(length, start + least(length)))
-    }
+    static func end(_ wanted: Double, start: Double, length: Double) -> Double { trimEnd(wanted: wanted, start: start, length: length) }
 }
 
 extension RadioModel {

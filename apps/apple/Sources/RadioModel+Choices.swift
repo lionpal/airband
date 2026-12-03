@@ -6,27 +6,22 @@ import SwiftUI
 import UIKit
 
 extension RadioModel {
-    /// Ask for a newer catalogue, at most once every few minutes. The choosers call this when they open.
-    func refreshCatalog() {
-        guard Date().timeIntervalSince(catalogAsked) > 300 else { return }
-        catalogAsked = Date()
-        let dir = voiceDir
-        fetch.async {
-            if Airband.refreshCatalog(dir: dir) { DispatchQueue.main.async { self.catalogRev += 1 } }
-        }
+    /// A screen that chooses things (Settings, the first run) opened or closed. While one is open the core says
+    /// what they show (`view.settings`), asks for a newer catalogue when it is due, and says when anything being
+    /// fetched or got ready has moved on.
+    func settingsShown(_ open: Bool) {
+        desk.settingsOpen(open: open)
+        refresh()
     }
 
-    /// Ask the core again. Cheap: nothing is asked of a network.
-    func refreshChoices() {
-        let now = Dictionary(uniqueKeysWithValues: desk.choiceJobs().map { ($0, desk.choices(job: $0)) })
-        if now != choices { choices = now }
-    }
+    /// What Settings and the first run show, as the core last said: nothing while none of them is open.
+    var settings: DeskSettings? { view.settings }
 
-    /// The jobs he chooses something for, in the order the first run asks about them.
-    var jobs: [ChoiceJob] { desk.choiceJobs() }
+    /// Each job he chooses something for, in the order the first run asks about them, with its choices.
+    var jobs: [DeskJob] { view.settings?.jobs ?? [] }
 
-    /// What is chosen for a job, in a few words.
-    func chosenLabel(_ job: ChoiceJob) -> String { desk.chosenLabel(job: job) }
+    /// What he can choose for a job, and how each choice stands.
+    func choices(_ job: ChoiceJob) -> [Choice] { jobs.first { $0.job == job }?.choices ?? [] }
 
     /// Choose something for a job. `key` is a key he has just typed; `later` only notes a model, to be fetched
     /// by `finishChoices`. The core tries a service, or fetches a model, before it takes it. Calls back with

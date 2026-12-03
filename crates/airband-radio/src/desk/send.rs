@@ -51,6 +51,7 @@ impl Desk {
                 Tapped::Option { index } => state.message(&message_id).and_then(|(_, m)| m.options.get(*index as usize).cloned()),
                 Tapped::Allow | Tapped::Deny | Tapped::YourCall => Some(tapped.words()),
             };
+            state.unpick(&message_id);
             text.map(|text| {
                 state.answered.insert(message_id.clone());
                 (text, radio)
@@ -67,6 +68,7 @@ impl Desk {
         {
             let mut state = self.shared.state.lock().unwrap();
             state.answered.insert(message_id.clone());
+            state.unpick(&message_id);
             // the files that have arrived on that computer leave with his answer: they leave the tray too
             if let Some(there) = state.owner(&message_id).map(|s| s.id()) {
                 state.files_went(&there, &[]);
@@ -99,6 +101,7 @@ impl Desk {
     /// whoever that is. Returns his words when nothing could take them yet (he has several computers and has
     /// not chosen the main one, or none is paired), to put back where he types: nothing he typed is let go.
     pub fn send(&self, text: String, re: Option<String>, room: Option<String>, agent: Option<String>) -> Option<String> {
+        let re = re.or_else(|| self.shared.state.lock().unwrap().take_picked());
         self.deliver(text, None, re, room, agent)
     }
     /// Send the words of one of his messages again, to another agent: the whole of them, fetched from the
@@ -121,6 +124,7 @@ impl Desk {
     /// Send a quick message: the feed shows `label`, the agent gets `text`. Who it is for is worked out as for
     /// anything he types.
     pub fn quick(&self, label: String, text: String, re: Option<String>, room: Option<String>, agent: Option<String>) {
+        let re = re.or_else(|| self.shared.state.lock().unwrap().take_picked());
         // a button he can tap again: nothing of his to put back
         let _back = self.deliver(text, Some(label), re, room, agent);
     }

@@ -1,4 +1,5 @@
-// The banners on the lock screen, and on a car's screen, for agents waiting on him during a call; and the tile.
+// The banners on the lock screen, and on a car's screen, for agents waiting on him during a call. The tile the
+// desk keeps itself (`Desk.useShared`); `refresh` draws it again when the core says.
 import ActivityKit
 import Foundation
 import WidgetKit
@@ -27,16 +28,5 @@ extension RadioModel {
             // the alert is what makes it show itself, and not only sit on the lock screen
             Task { await banner.update(.init(state: state, staleDate: nil), alertConfiguration: .init(title: LocalizedStringResource(stringLiteral: Words.needsYou(agent.callsign)), body: LocalizedStringResource(stringLiteral: agent.line), sound: .default)) }
         }
-    }
-
-    /// The tile holds what the chat now says (the core decides what that is): kept in the shared folder when it
-    /// changes, and drawn again when what it shows does.
-    func syncTile() {
-        let facts = desk.tile()
-        guard facts != keptTile, let folder = Together.folder else { return }
-        keptTile = facts
-        let redraw = folder.keepTile(facts: facts)
-        Board.protect(folder.tilePath())
-        if redraw { Board.redraw() }
     }
 }

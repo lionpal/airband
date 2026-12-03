@@ -1,0 +1,98 @@
+//! Pairing, as the host keeps it: the links are secrets the host keeps where its system keeps them, and
+//! everything about them is decided here. Whether what he gave is a link, whether it is new, whether the kept
+//! ones could be read (until they have been, nothing is written over them), what he is told, and what the host
+//! is to keep.
+use super::*;
+
+/// What he is told when the kept pairing links cannot be read yet (the phone has not been unlocked since it
+/// started).
+pub(super) const LINKS_UNREAD: &str = "Can\u{2019}t read your pairings yet. Unlock your phone.";
+/// What he is told when what he gave is not a pairing link.
+pub(super) const NOT_A_LINK: &str = "That is not a pairing link. Run airband pair on your computer.";
+/// What he is told when the host could not keep the links.
+pub(super) const NOT_KEPT: &str = "Couldn\u{2019}t save your pairings on this phone.";
+
+/// What the host found where it keeps the pairing links.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum KeptLinks {
+    Found { links: Vec<String> },
+    /// None are kept: none were ever paired, or all were forgotten.
+    Nothing,
+    /// They could not be read: nothing is connected and nothing is written over them.
+    Unread,
+}
+
+/// What the host does after a change to the pairings.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinksNow {
+    /// The links to keep, in place of what is kept. Nothing when what is kept stays as it is.
+    pub keep: Option<Vec<String>>,
+    /// What he is told, when anything.
+    pub told: Option<String>,
+    /// What he is told when the host could not keep `keep`.
+    pub not_kept: String,
+}
+
+impl LinksNow {
+    fn told(why: &str) -> LinksNow {
+        LinksNow { keep: None, told: Some(why.into()), not_kept: NOT_KEPT.into() }
+    }
+    fn nothing() -> LinksNow {
+        LinksNow { keep: None, told: None, not_kept: NOT_KEPT.into() }
+    }
+    fn keep(paired: PairedLinks) -> LinksNow {
+        LinksNow { keep: Some(paired.links), told: paired.unread, not_kept: NOT_KEPT.into() }
+    }
+}
+
+#[uniffi::export]
+impl Desk {
+    /// What the host found where it keeps the pairing links: as the app opens, and again once the phone is
+    /// unlocked when they could not be read before. Once read, they are not read again.
+    pub fn links_read(&self, kept: KeptLinks) -> LinksNow {
+        let links = {
+            let mut state = self.shared.state.lock().unwrap();
+            if state.links_read {
+                return LinksNow::nothing();
+            }
+            let links = match kept {
+                KeptLinks::Unread => return LinksNow::told(LINKS_UNREAD),
+                KeptLinks::Nothing => Vec::new(),
+                KeptLinks::Found { links } => links,
+            };
+            state.links_read = true;
+            links
+        };
+        LinksNow::keep(self.set_links(links))
+    }
+
+    /// He gave a pairing link: scanned, opened from Messages or Mail, or pasted. Each computer has its own;
+    /// pairing another adds it.
+    pub fn pair(&self, link: String) -> LinksNow {
+        let link = link.trim().to_string();
+        if !is_pairing_link(link.clone()) {
+            return LinksNow::told(NOT_A_LINK);
+        }
+        let links = {
+            let state = self.shared.state.lock().unwrap();
+            if !state.links_read {
+                return LinksNow::told(LINKS_UNREAD);
+            }
+            let mut links: Vec<String> = state.computers.iter().filter_map(|c| c.origin.link().map(String::from)).collect();
+            if links.contains(&link) {
+                return LinksNow::nothing();
+            }
+            links.push(link);
+            links
+        };
+        LinksNow::keep(self.set_links(links))
+    }
+
+    /// He forgot every computer.
+    pub fn forget_all(&self) -> LinksNow {
+        if !self.shared.state.lock().unwrap().links_read {
+            return LinksNow::told(LINKS_UNREAD);
+        }
+        LinksNow::keep(self.set_links(Vec::new()))
+    }
+}

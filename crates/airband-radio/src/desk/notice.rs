@@ -292,6 +292,175 @@ const DENY_ID: &str = "deny";
 const OPTION: &str = "option.";
 const ANSWERS: &str = "airband.o.";
 
+/// How many of a question's answers a notification carries as buttons: what the system shows, with the reply
+/// box after them.
+const NOTICE_ANSWERS: usize = 3;
+/// How many times the sets of buttons are registered with the system, at most, while another process keeps a
+/// change meanwhile or the system does not show them all.
+const REGISTER_TRIES: u32 = 3;
+/// The id of the reply box a notification carries.
+const REPLY_ID: &str = "reply";
+
+/// One answer a notification carries as a button: the id it is made with, and its words.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoticeAnswer {
+    pub id: String,
+    pub title: String,
+}
+/// The buttons a notification carries for these answers, in order: no more than the system shows.
+#[uniffi::export]
+pub fn notice_answers(options: Vec<String>) -> Vec<NoticeAnswer> {
+    options.into_iter().take(NOTICE_ANSWERS).enumerate().map(|(i, title)| NoticeAnswer { id: notice_option_id(i as u32), title }).collect()
+}
+/// The id of a notification's reply box.
+#[uniffi::export]
+pub fn notice_reply_id() -> String {
+    REPLY_ID.into()
+}
+/// The sets of buttons were handed to the system and read back: whether to hand them over again, as they are
+/// now. Not when the ones wanted are all there (`registered`) and no other process kept a change since
+/// (`current`); not after [`REGISTER_TRIES`] tries (`tried`, counting this one).
+#[uniffi::export]
+pub fn notice_register_again(registered: bool, current: bool, tried: u32) -> bool {
+    !(registered && current) && tried < REGISTER_TRIES
+}
+
+/// The protocol of what a shown notification carries for when he acts on it ([`NoticeCarry`]). The app reads
+/// what its notification extension wrote, which can be another build of it in the middle of an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CarryProtocol;
+impl airband_core::schema::Versioned for CarryProtocol {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.notice-carry", oldest: 1, newest: 1 };
+}
+
+/// What a shown notification carries for when he acts on it. The host keeps it with the notification as the
+/// text [`notice_carry`] gives, under [`notice_carry_key`], and hands that text back to [`notice_response`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NoticeCarry {
+    /// A message of an agent's, as the notification showed it, and the tag it is shown under.
+    Message { station: String, message: String, rev: u64, room: String, agent: String, options: Vec<String>, from: String, words: String, tag: String },
+    /// What the app said of an answer he gave on a notification, about this agent.
+    Told { room: String, agent: String },
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Carried {
+    schema: airband_core::schema::Schema<CarryProtocol>,
+    #[serde(flatten)]
+    carry: NoticeCarry,
+}
+
+/// The one name a notification's carry is kept under, among what else the system keeps with it.
+#[uniffi::export]
+pub fn notice_carry_key() -> String {
+    "airband".into()
+}
+/// The text a shown notification keeps of what it carries ([`NoticeCarry`]), at this build's version.
+#[uniffi::export]
+pub fn notice_carry(carry: NoticeCarry) -> String {
+    serde_json::to_string(&Carried { schema: airband_core::schema::Schema::newest(), carry }).unwrap_or_default()
+}
+/// What an opened notification carries.
+#[uniffi::export]
+pub fn notice_carry_of(notice: OpenedNotice) -> NoticeCarry {
+    NoticeCarry::Message { station: notice.station, message: notice.message, rev: notice.rev, room: notice.room, agent: notice.agent, options: notice.options, from: notice.title, words: notice.body, tag: notice.tag }
+}
+/// What a notification shown before the record had a version carried (version 0): each field under its own
+/// name among what the system kept with it. The host hands all of that over as one JSON object.
+#[derive(serde::Deserialize)]
+struct Before {
+    #[serde(default)]
+    station: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    rev: u64,
+    #[serde(default)]
+    room: String,
+    #[serde(default)]
+    agent: String,
+    #[serde(default)]
+    options: Vec<String>,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    words: String,
+    #[serde(default)]
+    tag: String,
+}
+
+impl Before {
+    /// A message of an agent's when it names one; else, what the app said of an answer about an agent; else
+    /// nothing to act on.
+    fn carry(self) -> Option<NoticeCarry> {
+        let Before { station, message, rev, room, agent, options, from, words, tag } = self;
+        if !message.is_empty() {
+            return Some(NoticeCarry::Message { station, message, rev, room, agent, options, from, words, tag });
+        }
+        (!agent.is_empty()).then_some(NoticeCarry::Told { room, agent })
+    }
+}
+
+/// What a shown notification carries, from the text it was kept with: the record ([`notice_carry`]), or, with
+/// no version in it, the shape from before versions (version 0: [`Before`]), so an answer he gives on a
+/// notification shown before an update still goes. Nothing when there was none, or it was kept by a build that
+/// wrote a version this one does not read.
+#[uniffi::export]
+pub fn notice_carried(carry: Option<String>) -> Option<NoticeCarry> {
+    let value: serde_json::Value = serde_json::from_str(&carry?).ok()?;
+    if value.get("schema").is_some() {
+        return serde_json::from_value::<Carried>(value).ok().map(|c| c.carry);
+    }
+    serde_json::from_value::<Before>(value).ok()?.carry()
+}
+use notice_carried as carried;
+
+/// What to do with a notification he acted on.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum NoticeResponse {
+    /// He tapped the notification of a message: open on it ([`Desk::open_message`]).
+    Open { station: String, message: String, rev: u64, room: String, agent: String, from: String, words: String },
+    /// He answered it, with these words, standing for this button when one was tapped ([`Desk::answer_now`]).
+    /// What the app says of it goes under `notice`, so what it says later takes the place of what it said before.
+    Answer { station: String, message: String, room: String, agent: String, text: String, tapped: Option<Tapped>, notice: String },
+    /// He tapped what the app said of an answer: open on that agent.
+    Look { room: String, agent: String },
+    /// Nothing to do: a notification this build cannot read, a button it did not make, or nothing typed.
+    Nothing,
+}
+
+/// What to do with a notification he acted on: `carry` is the text it was kept with (nothing when there was
+/// none), `action` the id of the button he used (nothing for a tap on the notification itself), and `typed` the
+/// words he typed in its reply box.
+#[uniffi::export]
+pub fn notice_response(carry: Option<String>, action: Option<String>, typed: Option<String>) -> NoticeResponse {
+    let Some(carry) = carried(carry) else { return NoticeResponse::Nothing };
+    let (station, message, rev, room, agent, options, from, words) = match carry {
+        NoticeCarry::Told { room, agent } => return if action.is_none() { NoticeResponse::Look { room, agent } } else { NoticeResponse::Nothing },
+        NoticeCarry::Message { station, message, rev, room, agent, options, from, words, tag: _ } => (station, message, rev, room, agent, options, from, words),
+    };
+    let (text, tapped) = match action.as_deref() {
+        None if message.is_empty() => return NoticeResponse::Nothing,
+        None => return NoticeResponse::Open { station, message, rev, room, agent, from, words },
+        Some(REPLY_ID) => (typed.unwrap_or_default(), None),
+        Some(id) => match notice_button(id.to_string(), options) {
+            Some(button) => (button.words, Some(button.tapped)),
+            None => return NoticeResponse::Nothing,
+        },
+    };
+    let text = text.trim().to_string();
+    if text.is_empty() || station.is_empty() || message.is_empty() {
+        return NoticeResponse::Nothing;
+    }
+    NoticeResponse::Answer { notice: format!("answer-{message}"), station, message, room, agent, text, tapped }
+}
+/// Whether a notification is shown while the app is in front of him: the chat shows everything else already, so
+/// only what the app says of an answer he gave on a notification is.
+#[uniffi::export]
+pub fn notice_in_front(carry: Option<String>) -> bool {
+    matches!(carried(carry), Some(NoticeCarry::Told { .. }))
+}
+
 /// Words a host shows that the core also says on screens it makes (the car's): one copy of each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ButtonWords {
@@ -347,6 +516,57 @@ mod tests {
         assert_eq!(answer_buttons(false, Vec::new(), None).iter().map(|b| b.tapped.clone()).collect::<Vec<_>>(), [Tapped::YourCall]);
         let leave = answer_buttons(true, vec!["ignored".into()], Some(0));
         assert_eq!(leave.iter().map(|b| (b.tapped.clone(), b.recommended)).collect::<Vec<_>>(), [(Tapped::Allow, false), (Tapped::Deny, false)]);
+    }
+
+    fn message(options: &[&str]) -> NoticeCarry {
+        NoticeCarry::Message { station: "ch1".into(), message: "m1".into(), rev: 7, room: "ch1/shop".into(), agent: "a1".into(), options: options.iter().map(|o| o.to_string()).collect(), from: "shop 1".into(), words: "Ship it?".into(), tag: "t1".into() }
+    }
+
+    #[test]
+    fn what_a_notification_carries_reads_back_as_what_to_do_whatever_he_used_on_it() {
+        let carry = Some(notice_carry(message(&["Ship it", "Wait"])));
+        // a tap on the notification opens on its message, in its words
+        assert_eq!(notice_response(carry.clone(), None, None), NoticeResponse::Open { station: "ch1".into(), message: "m1".into(), rev: 7, room: "ch1/shop".into(), agent: "a1".into(), from: "shop 1".into(), words: "Ship it?".into() });
+        // its reply box sends what he typed; an answer button, its words and what it stands for
+        let answer = |text: &str, tapped: Option<Tapped>| NoticeResponse::Answer { station: "ch1".into(), message: "m1".into(), room: "ch1/shop".into(), agent: "a1".into(), text: text.into(), tapped, notice: "answer-m1".into() };
+        assert_eq!(notice_response(carry.clone(), Some(notice_reply_id()), Some("  later ".into())), answer("later", None));
+        assert_eq!(notice_response(carry.clone(), Some(notice_answers(vec!["Ship it".into(), "Wait".into()])[1].id.clone()), None), answer("Wait", Some(Tapped::Option { index: 1 })));
+        assert_eq!(notice_response(carry.clone(), Some(notice_deny_id()), None), answer(airband_core::radio::DENY, Some(Tapped::Deny)));
+        // nothing typed, a button it did not make, or an answer it did not offer: nothing
+        assert_eq!(notice_response(carry.clone(), Some(notice_reply_id()), Some(" ".into())), NoticeResponse::Nothing);
+        assert_eq!(notice_response(carry.clone(), Some("other".into()), None), NoticeResponse::Nothing);
+        assert_eq!(notice_response(carry.clone(), Some(notice_option_id(5)), None), NoticeResponse::Nothing);
+        // what the app said of an answer opens on that agent, and only it shows while the app is in front
+        let told = Some(notice_carry(NoticeCarry::Told { room: "ch1/shop".into(), agent: "a1".into() }));
+        assert_eq!(notice_response(told.clone(), None, None), NoticeResponse::Look { room: "ch1/shop".into(), agent: "a1".into() });
+        assert!(notice_in_front(told) && !notice_in_front(carry));
+        // one kept by a build that wrote another version, or not this at all, is nothing to act on
+        let newer = notice_carry(message(&[])).replace("airband.notice-carry/1", "airband.notice-carry/2");
+        assert_eq!(notice_response(Some(newer.clone()), None, None), NoticeResponse::Nothing);
+        assert!(!notice_in_front(Some(newer)));
+        assert_eq!(notice_response(None, None, None), NoticeResponse::Nothing);
+        assert_eq!(notice_response(Some("{}".into()), None, None), NoticeResponse::Nothing);
+        // one shown before the record had a version: its fields under their old names, read as version 0, so
+        // an answer given on it still goes
+        let before = r#"{"aps":{"alert":"x"},"sealed":"s","station":"ch1","message":"m1","rev":7,"room":"ch1/shop","agent":"a1","options":["Ship it","Wait"],"from":"shop 1","words":"Ship it?","tag":"t1"}"#;
+        assert_eq!(notice_carried(Some(before.into())), Some(message(&["Ship it", "Wait"])));
+        assert_eq!(notice_response(Some(before.into()), Some(notice_option_id(0)), None), answer("Ship it", Some(Tapped::Option { index: 0 })));
+        assert_eq!(notice_response(Some(before.into()), None, None), NoticeResponse::Open { station: "ch1".into(), message: "m1".into(), rev: 7, room: "ch1/shop".into(), agent: "a1".into(), from: "shop 1".into(), words: "Ship it?".into() });
+        let told_before = r#"{"room":"ch1/shop","agent":"a1"}"#.to_string();
+        assert_eq!(notice_response(Some(told_before.clone()), None, None), NoticeResponse::Look { room: "ch1/shop".into(), agent: "a1".into() });
+        assert!(notice_in_front(Some(told_before)));
+        assert_eq!(notice_carried(Some(r#"{"aps":{}}"#.into())), None);
+        // read back whole, tag and all
+        assert_eq!(notice_carried(Some(notice_carry(message(&["a"])))), Some(message(&["a"])));
+    }
+
+    #[test]
+    fn a_notification_carries_as_many_answers_as_the_system_shows_and_registering_stops_when_settled_or_tried_enough() {
+        let answers = notice_answers(["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect());
+        assert_eq!(answers.iter().map(|a| (a.id.as_str(), a.title.as_str())).collect::<Vec<_>>(), [("option.0", "a"), ("option.1", "b"), ("option.2", "c")]);
+        assert!(!notice_register_again(true, true, 1), "all there and no change since: done");
+        assert!(notice_register_again(true, false, 1) && notice_register_again(false, true, 2));
+        assert!(!notice_register_again(false, false, REGISTER_TRIES), "tried enough");
     }
 
     #[test]

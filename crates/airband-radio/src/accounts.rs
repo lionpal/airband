@@ -114,7 +114,7 @@ pub struct ToolAccounts {
 pub struct AccountRow {
     /// The computer, by id, to pass back to switch; and its name, shown only when he has several.
     pub station: String,
-    pub computer: String,
+    pub computer_name: String,
     /// What the row says: the account's name, or "Key …ab12" for a key.
     pub shown: String,
     pub entry: AccountEntry,
@@ -130,7 +130,7 @@ pub fn accounts_by_tool(accounts: Vec<StationAccounts>) -> Vec<ToolAccounts> {
         for entry in &station.accounts {
             let row = AccountRow {
                 station: station.station.clone(),
-                computer: if several { station.name.clone() } else { String::new() },
+                computer_name: if several { station.name.clone() } else { String::new() },
                 shown: match &entry.who {
                     AccountWho::Key { last4 } => format!("Key \u{2026}{last4}"),
                     _ => entry.label.clone(),
@@ -210,6 +210,6 @@ mod tests {
         let shown = accounts_by_tool(StationAccounts::across(&told));
         let names: Vec<(&str, Vec<&str>)> = shown.iter().map(|t| (t.harness.as_str(), t.rows.iter().map(|r| r.shown.as_str()).collect())).collect();
         assert!(names.iter().any(|(h, rows)| *h == "some-tool" && rows == &vec!["Key \u{2026}1234"]), "{names:?}");
-        assert!(shown.iter().all(|t| t.rows.iter().all(|r| r.computer.is_empty())), "one computer is never named");
+        assert!(shown.iter().all(|t| t.rows.iter().all(|r| r.computer_name.is_empty())), "one computer is never named");
     }
 }

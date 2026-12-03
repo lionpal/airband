@@ -6,6 +6,12 @@
 //   record…                 the microphone as plain PCM, for what he chose on this phone to listen with
 // His computer makes no sound and hears none. Apple's own voice and recognition are never used.
 //
+// Everything that touches the audio session, the engines, the players and the tones runs on one serial queue
+// (`audio`), in the order it was asked for: a beep never lands in the middle of the session being set for the
+// voice, and nothing here is changed from two threads at once. Two locks are left, each for one thing read across
+// threads: what has been queued to play (`playLock`, read by the captions on the main thread) and what the
+// microphone caught (`recLock`, filled by the input's own thread and read by the core's).
+//
 // Microphone settings, as learned on real phones:
 // voice processing on the input gives echo cancellation and noise suppression, and is only held while listening,
 // because it makes everything played sound quiet.
@@ -20,7 +26,15 @@ final class Voice: NSObject, @unchecked Sendable {
     /// use, and held one way: play and record, the default mode, mixing with nothing. So it is taken when an
     /// agent speaks or he does, which mutes the car's own music, and given back as soon as that is over, which
     /// brings the music back. Nothing is held while he waits. The car does its own echo cancelling.
-    var inCar = false
+    var inCar: Bool {
+        get { audio.sync { car } }
+        set { audio.async { self.car = newValue } }
+    }
+    /// `inCar`, as the audio queue reads it.
+    private var car = false
+    /// The one queue all of the audio runs on. Never the main thread: opening the audio session takes a moment,
+    /// and a tap must not wait for it.
+    private let audio = DispatchQueue(label: "dev.airband.audio", qos: .userInitiated)
 
     override init() {
         super.init()
@@ -37,48 +51,48 @@ final class Voice: NSObject, @unchecked Sendable {
     /// On a call: hold the audio session open, quietly, so iOS keeps the app running with the screen off and other
     /// apps' music keeps playing untouched.
     func goOnDuty() {
-        set(.idle)
-        if keepAlive == nil {
-            keepAlive = try? AVAudioPlayer(data: Voice.wav(frequency: 0, seconds: 2))
-            keepAlive?.numberOfLoops = -1
-            keepAlive?.volume = 0
+        audio.async {
+            self.set(.idle)
+            if self.keepAlive == nil {
+                self.keepAlive = try? AVAudioPlayer(data: Voice.wav(frequency: 0, seconds: 2))
+                self.keepAlive?.numberOfLoops = -1
+                self.keepAlive?.volume = 0
+            }
+            // in the car nothing is held while he waits, not even silence
+            if !self.car { self.keepAlive?.play() }
         }
-        // in the car nothing is held while he waits, not even silence
-        if !inCar { keepAlive?.play() }
     }
 
     /// Stop whatever is playing.
-    func hush() { stopPlayback() }
+    func hush() { audio.async { self.stopPlayback() } }
 
     func goOffDuty() {
-        stopPlayback()
-        recordStop()
-        keepAlive?.stop()
-        keepAlive = nil
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        audio.async {
+            self.stopPlayback()
+            self.forget()
+            self.keepAlive?.stop()
+            self.keepAlive = nil
+            try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
-    /// The audio session is set from the core's threads, the microphone's queue and the main thread: one at a
-    /// time, here.
-    private let sessionLock = NSRecursiveLock()
-
+    /// Set the audio session for what is happening now. On the audio queue only.
     private func set(_ mode: Mode) {
-        sessionLock.lock()
-        defer { sessionLock.unlock() }
+        dispatchPrecondition(condition: .onQueue(audio))
         do {
             switch mode {
-            case .idle where inCar:
+            case .idle where car:
                 // nothing to say or hear: the car has its music back
                 keepAlive?.stop()
                 do { try session.setActive(false, options: .notifyOthersOnDeactivation) } catch {
                     // a closing beep is still sounding: let it finish, then give the audio back
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                        guard let self, self.inCar, !self.recording, !self.session.isOtherAudioPlaying else { return }
+                    audio.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        guard let self, self.car, !self.isRecording, !self.session.isOtherAudioPlaying else { return }
                         try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
                     }
                 }
                 return
-            case _ where inCar:
+            case _ where car:
                 if session.category != .playAndRecord || session.mode != .default || !session.categoryOptions.isEmpty {
                     try session.setCategory(.playAndRecord, mode: .default, options: [])
                 }
@@ -95,7 +109,7 @@ final class Voice: NSObject, @unchecked Sendable {
         } catch {
             NSLog("airband: audio session \(mode): \(error.localizedDescription)")
         }
-        if !inCar, keepAlive?.isPlaying == false { keepAlive?.play() }
+        if !car, keepAlive?.isPlaying == false { keepAlive?.play() }
     }
 
     @objc private func interrupted(_ note: Notification) {
@@ -104,11 +118,13 @@ final class Voice: NSObject, @unchecked Sendable {
         case .began:
             // a phone call or Siri took the audio: the microphone stops capturing, and what it caught stays for
             // the core to read, so his words up to here are kept; what was playing stops
-            micQueue.async { self.halt() }
-            stopPlayback()
+            audio.async {
+                self.halt()
+                self.stopPlayback()
+            }
         case .ended:
             // when it ends, take our place back
-            if keepAlive != nil { set(.idle) }
+            audio.async { if self.keepAlive != nil { self.set(.idle) } }
         @unknown default:
             break
         }
@@ -125,9 +141,24 @@ final class Voice: NSObject, @unchecked Sendable {
     private var queuedUntil = Date.distantPast
     private let playLock = NSLock()
 
-    /// Queue a part of a clip. Returns at once, except on the last part, when it returns as the clip ends.
+    /// Queue a part of a clip. Returns once it is queued, except on the last part, when it returns as the clip
+    /// ends. Called from the core's threads.
     func play(rate: UInt32, pcm: Data, last: Bool) {
+        let ends = audio.sync { queue(rate: rate, pcm: pcm) }
+        guard last else { return }
+        // wait for what is queued to be heard, off the audio queue, then give the music back
+        let wait = ends.timeIntervalSinceNow
+        if wait > 0 { Thread.sleep(forTimeInterval: min(wait + 0.12, 60)) }
+        audio.sync {
+            stopPlayback()
+            set(.idle)
+        }
+    }
+
+    /// Hand a part of a clip to the speaker. When what is queued so far will have been heard. On the audio queue.
+    private func queue(rate: UInt32, pcm: Data) -> Date {
         playLock.lock()
+        defer { playLock.unlock() }
         if !playing {
             set(.speaking)
             let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false)!
@@ -171,14 +202,7 @@ final class Voice: NSObject, @unchecked Sendable {
             queuedUntil = queuedUntil.addingTimeInterval(Double(samples) / Double(rate) / Double(pace.rate))
             player.scheduleBuffer(buffer, completionHandler: nil)
         }
-        let ends = queuedUntil
-        playLock.unlock()
-        guard last else { return }
-        // wait for what is queued to be heard, then give the music back
-        let wait = ends.timeIntervalSinceNow
-        if wait > 0 { Thread.sleep(forTimeInterval: min(wait + 0.12, 60)) }
-        stopPlayback()
-        set(.idle)
+        return queuedUntil
     }
 
     /// Each piece of the clip handed to the speaker: when it starts to sound, where in the clip that is (seconds),
@@ -201,6 +225,7 @@ final class Voice: NSObject, @unchecked Sendable {
         return min(position, limit)
     }
 
+    /// On the audio queue.
     private func stopPlayback() {
         playLock.lock()
         if playing {
@@ -224,25 +249,39 @@ final class Voice: NSObject, @unchecked Sendable {
     func playClip(_ data: Data, ended: @escaping () -> Void) -> ClipRefused? {
         if micBusy { return .micOpen }
         guard let player = try? AVAudioPlayer(data: data) else { return .unreadable }
-        stopClip()
-        set(.speaking)
-        clipEnd.ended = { [weak self] in
-            self?.clip = nil
-            if let self, !self.micBusy { self.set(.idle) }
-            ended()
+        audio.async {
+            self.stopClipNow()
+            self.set(.speaking)
+            // the player says it is over on the main thread: back to the audio queue, in turn
+            self.clipEnd.ended = { [weak self] in self?.audio.async { self?.clipOver(player, ended) } }
+            self.clip = player
+            self.clipTold = ended
+            player.delegate = self.clipEnd
+            player.play()
         }
-        clip = player
-        player.delegate = clipEnd
-        player.play()
         return nil
+    }
+    /// What to tell when the clip playing now ends.
+    private var clipTold: (() -> Void)?
+
+    /// The clip `player` is over: the audio is given back unless the microphone has it, and he is told. Nothing
+    /// when another clip has taken its place since. On the audio queue.
+    private func clipOver(_ player: AVAudioPlayer, _ ended: @escaping () -> Void) {
+        guard clip === player else { return }
+        clip = nil
+        clipTold = nil
+        if !micBusy { set(.idle) }
+        DispatchQueue.main.async(execute: ended)
     }
 
     /// Stop the clip playing, if one is.
-    func stopClip() {
-        guard let playing = clip else { return }
+    func stopClip() { audio.async { self.stopClipNow() } }
+
+    /// On the audio queue.
+    private func stopClipNow() {
+        guard let playing = clip, let told = clipTold else { return }
         playing.stop()
-        clip = nil
-        clipEnd.ended()
+        clipOver(playing, told)
     }
 
     // MARK: the microphone, as plain audio
@@ -256,17 +295,21 @@ final class Voice: NSObject, @unchecked Sendable {
     private var opening = false
     private var captured = Data()
     private let recLock = NSCondition()
-    /// Everything that starts or stops the microphone runs here, in order, and never on the main thread: opening
-    /// the audio session takes a moment, and a tap must not wait for it.
-    private let micQueue = DispatchQueue(label: "dev.airband.mic", qos: .userInitiated)
     private static let micRate: Double = 16000
+
+    /// The microphone is being captured, read under its lock.
+    private var isRecording: Bool {
+        recLock.lock()
+        defer { recLock.unlock() }
+        return recording
+    }
 
     /// The core opened the microphone for him (`Desk.talk` said so): start capturing now. The core comes for the
     /// audio a moment later, when it has a pass for the listening service; nothing he says meanwhile is lost.
     /// When it has come already, it is capturing: that capture is his, and is left as it is.
     func openMic() {
         recLock.lock(); opening = true; recLock.unlock()
-        micQueue.async {
+        audio.async {
             self.recLock.lock()
             let capturing = self.recording
             self.recLock.unlock()
@@ -284,7 +327,7 @@ final class Voice: NSObject, @unchecked Sendable {
 
     /// He tapped again: stop capturing. What was captured stays until the core has read it all.
     func closeMic() {
-        micQueue.async { self.halt() }
+        audio.async { self.halt() }
     }
 
     /// The core wants the microphone at `rate`. If he has already opened it, this is that same capture, from
@@ -296,7 +339,7 @@ final class Voice: NSObject, @unchecked Sendable {
             NSLog("airband: the core asked for the microphone at \(rate) Hz, and this app records at \(Voice.micRate)")
             return false
         }
-        return micQueue.sync {
+        return audio.sync {
             recLock.lock()
             let mine = held
             held = false
@@ -312,7 +355,7 @@ final class Voice: NSObject, @unchecked Sendable {
         beep(880) // "your turn"
         let input = recEngine.inputNode
         // echo cancellation and noise suppression; without it a car's cabin and the phone's own speaker get in
-        if !inCar { try? input.setVoiceProcessingEnabled(true) }
+        if !car { try? input.setVoiceProcessingEnabled(true) }
         let from = input.outputFormat(forBus: 0)
         guard from.sampleRate > 0, from.channelCount > 0,
               let to = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Voice.micRate, channels: 1, interleaved: true) else {
@@ -398,22 +441,26 @@ final class Voice: NSObject, @unchecked Sendable {
 
     /// The core has finished with the microphone.
     func recordStop() {
-        micQueue.sync {
-            halt()
-            recLock.lock(); captured.removeAll(); held = false; recLock.unlock()
-        }
+        audio.sync { forget() }
+    }
+
+    /// Stop capturing and let go of what was caught. On the audio queue.
+    private func forget() {
+        halt()
+        recLock.lock(); captured.removeAll(); held = false; recLock.unlock()
     }
 
     // MARK: tones
 
     /// Something went wrong and he may not be looking: two short low notes, the second lower.
     func uhOh() {
-        micQueue.async {
+        audio.async {
             self.beep(392)
             self.beep(294)
         }
     }
 
+    /// On the audio queue.
     private func beep(_ frequency: Double) {
         tone = try? AVAudioPlayer(data: Voice.wav(frequency: frequency, seconds: 0.12))
         tone?.volume = 0.5

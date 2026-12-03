@@ -6,11 +6,10 @@ import SwiftUI
 /// pairs the two. Nothing is downloaded until he has been through them.
 ///
 /// The same picker is each job's Settings page (`Choices.swift`), so what he sees here is what he changes later.
+/// Which screen he is on, how many there are and what its buttons do are the core's (`DeskSettings.firstRun`).
 struct OnboardingView: View {
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
-    // development only: `-airband.devStep 2` opens on that step, for a screenshot
-    @State private var step = Dev.number("devStep")
     @State private var scanning = false
     /// What runs on this phone and is not on it yet, asked about once before it is downloaded.
     @State private var downloads: DownloadAsk?
@@ -18,33 +17,50 @@ struct OnboardingView: View {
     /// The keyboard is up.
     @State private var typing = false
 
-    /// The first step waits for him to pick the coding agent he uses: none is picked for him.
-    private var unchosen: Bool { step == 0 && model.tools.isEmpty }
-    /// The steps: the coding agent, each job, then the computer.
-    private var jobs: [ChoiceJob] { model.jobs }
-    private var last: Int { jobs.count + 1 }
-    /// The computer step is skipped by someone who is paired already and is only being shown the choices.
-    private var steps: Int { model.paired && step < last ? last : last + 1 }
+    /// Where he is, as the core says: nothing until it has opened the first run.
+    private var run: FirstRun? { model.settings?.firstRun }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let run { screen(run) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
+        .padding(.horizontal, 24).padding(.bottom, 16)
+        .frame(maxWidth: 560).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .darkPage()
+        .interactiveDismissDisabled()
+        .fullScreenCover(isPresented: $scanning) { ScanSheet().environmentObject(model) }
+        // development only: `-airband.devStep 2` opens on that step, for a screenshot
+        .onAppear { model.desk.firstRunOpen(at: UInt32(max(0, Dev.number("devStep")))); model.refresh() }
+        .onDisappear { model.desk.firstRunClose(); model.refresh() }
+        // paired on the computer's screen, by the scan or by a link, or in the demo: fetch what he chose and finish
+        .onChange(of: run?.done == true) { _, done in if done { finish() } }
+        .confirmationDialog(downloads?.title ?? "", isPresented: Binding(get: { downloads != nil }, set: { if !$0 { downloads = nil } }), titleVisibility: .visible) {
+            Button(downloads?.button ?? "") { fetch() }
+            // not now: each card in Settings offers its download
+            Button("Not now", role: .cancel) { close(nil) }
+        }
+    }
+
+    @ViewBuilder private func screen(_ run: FirstRun) -> some View {
             HStack(spacing: 6) {
-                ForEach(0..<steps, id: \.self) { i in Capsule().fill(i <= step ? Palette.ink : Palette.raised).frame(height: 4) }
+                ForEach(0..<Int(run.steps), id: \.self) { i in Capsule().fill(i <= Int(run.at) ? Palette.ink : Palette.raised).frame(height: 4) }
             }
             .padding(.top, 18).padding(.bottom, 20)
             ScrollViewReader { page in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if step == 0 {
+                    switch run.page {
+                    case .tools:
                         headline(Headline.tools)
                         Text("airband runs on your computer. Which agent do you use there?").font(.system(size: 16)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
                         ToolsPicker(single: true)
-                    } else if step <= jobs.count {
-                        let job = jobs[step - 1]
+                    case .job(let job):
                         headline(job.headline)
                         label(job.label)
-                        ChoicePicker(job: job, mode: .onboarding).id(step)
-                    } else {
+                        ChoicePicker(job: job, mode: .onboarding).id(run.at)
+                    case .computer:
                         computer
                     }
                 }
@@ -57,17 +73,17 @@ struct OnboardingView: View {
             if !typing {
             Button(action: next) {
                 HStack(spacing: 10) {
-                    if step == last { Image(systemName: "qrcode.viewfinder").font(.system(size: 19, weight: .semibold)) }
-                    Text(step == last ? "Scan the code" : "Continue").font(.system(size: 18, weight: .semibold))
+                    if run.go == .scan { Image(systemName: "qrcode.viewfinder").font(.system(size: 19, weight: .semibold)) }
+                    Text(run.go == .scan ? "Scan the code" : "Continue").font(.system(size: 18, weight: .semibold))
                 }
                 .foregroundStyle(Palette.ground).frame(maxWidth: .infinity, minHeight: 56)
-                .background(unchosen ? Palette.dim : Palette.ink, in: RoundedRectangle(cornerRadius: 18))
+                .background(run.canGo ? Palette.ink : Palette.dim, in: RoundedRectangle(cornerRadius: 18))
             }
-            .buttonStyle(.plain).disabled(unchosen)
+            .buttonStyle(.plain).disabled(!run.canGo)
             HStack {
-                if step > 0 { Button("Back") { withAnimation(.snappy(duration: 0.2)) { step -= 1 } } }
+                if run.back { Button("Back") { withAnimation(.snappy(duration: 0.2)) { model.desk.firstRunBack(); model.refresh() } } }
                 Spacer()
-                if step == last {
+                if run.paste {
                     Button(Words.pasteLink) {
                         wrong = model.pairPasted()
                     }
@@ -75,21 +91,6 @@ struct OnboardingView: View {
             }
             .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).padding(.top, 12).frame(minHeight: 30)
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
-        .padding(.horizontal, 24).padding(.bottom, 16)
-        .frame(maxWidth: 560).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .darkPage()
-        .interactiveDismissDisabled()
-        .fullScreenCover(isPresented: $scanning) { ScanSheet().environmentObject(model) }
-        // paired, by the scan or by a link, or in the demo: fetch what he chose and finish
-        .onChange(of: model.paired) { _, paired in if paired && step == last { finish() } }
-        .confirmationDialog(downloads?.title ?? "", isPresented: Binding(get: { downloads != nil }, set: { if !$0 { downloads = nil } }), titleVisibility: .visible) {
-            Button(downloads?.button ?? "") { fetch() }
-            // not now: each card in Settings offers its download
-            Button("Not now", role: .cancel) { close(nil) }
-        }
     }
 
     private func headline(_ text: String) -> some View {
@@ -122,18 +123,18 @@ struct OnboardingView: View {
 
     private func next() {
         wrong = nil
-        if step < last - 1 || (step == last - 1 && !model.paired) {
-            withAnimation(.snappy(duration: 0.2)) { step += 1 }
-        } else if step == last - 1 {
-            finish()
-        } else {
-            scanning = true
+        switch model.desk.firstRunGo() {
+        case .moved: withAnimation(.snappy(duration: 0.2)) { model.refresh() }
+        case .finish: finish()
+        case .scan: scanning = true
+        case .nothing: break
         }
     }
 
     /// Ask once to download what he chose that runs on this phone, with its size, then close.
     private func finish() {
-        if let ask = model.desk.downloadsWanted() { downloads = ask } else { fetch() }
+        model.refresh()
+        if let ask = model.settings?.downloads { downloads = ask } else { fetch() }
     }
 
     /// Close, and fetch the models he chose that run on this phone, one after another, and get them ready, while

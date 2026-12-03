@@ -42,15 +42,6 @@ pub(crate) fn note(from: ContactFrom) -> Option<ContactNote> {
     })
 }
 
-#[uniffi::export]
-impl Desk {
-    /// A text message to the person who makes airband, from `from`: for the last row of a list he picks from,
-    /// and for Settings. Nothing when this build names no one.
-    pub fn contact(&self, from: ContactFrom) -> Option<ContactNote> {
-        note(from)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,7 +54,7 @@ mod tests {
         lists.push(ContactFrom::Tools);
         let mut bodies = Vec::new();
         for from in lists {
-            let note = desk.contact(from).expect("a way to ask");
+            let note = note(from).expect("a way to ask");
             assert_eq!((note.label.as_str(), note.to.as_str()), ("Ask for another", who.sms.as_str()), "{from:?}");
             assert!(note.body.starts_with(&format!("Hi {}", who.name)), "{from:?}");
             bodies.push(note.body);
@@ -72,7 +63,7 @@ mod tests {
         for (body, names) in bodies.iter().zip(["summaries", "listening", "a voice", "a coding agent"]) {
             assert!(body.contains(names), "{body}");
         }
-        let settings = desk.contact(ContactFrom::Settings).unwrap();
+        let settings = note(ContactFrom::Settings).unwrap();
         assert_eq!(settings.label, format!("Text {}", who.name));
     }
 }

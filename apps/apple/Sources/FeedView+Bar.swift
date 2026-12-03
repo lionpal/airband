@@ -4,33 +4,14 @@ import SwiftUI
 extension FeedView {
     // MARK: bottom
 
-    /// What the agent that said this is called now: it may have been renamed since he picked the message.
-    func name(of m: ChatMessage) -> String {
-        model.view.feed.first { $0.id == m.id }?.from ?? m.from
-    }
-    private var placeholder: String {
-        if let aim { return model.replyingTo == nil ? "message \(aim)" : "reply to \(aim)" }
-        if let room = model.room(model.room) { return "message \(room.name)" }
-        return "say anything"
-    }
-    /// Who the line above the buttons says his words will go to, when it says so: the message he picked or the
-    /// agent he is looking at, while the microphone is open or a message is picked.
-    private var aimed: String? {
-        guard model.micOpen || model.replyingTo != nil else { return nil }
-        return aim
-    }
-    /// Who his words go to whenever that is already settled: the message he picked, or the agent he is looking at.
-    private var aim: String? { model.replyingTo.map { name(of: $0) } ?? model.onlyName }
-    /// The agent it will go to, by id: the one that wrote the message he picked, or the one he is looking at.
-    var aimedAgent: String? {
-        // a message he picked says who, even when that is nobody: the agent he is looking at does not stand in
-        if let re = model.replyingTo { return re.agent.flatMap(\.orNone) }
-        return model.only
-    }
-    /// One quiet line above the buttons: who he is answering, or what the radio is doing.
+    /// What the box he types in says while it is empty, as the core says it.
+    private var placeholder: String { model.view.composer.placeholder }
+    /// The agent his words go to, by id, as the core says: the one that wrote the message he picked, or the one
+    /// he is looking at.
+    var aimedAgent: String? { model.view.composer.agent }
+    /// One quiet line above the buttons: who he is answering (the core's words), or what the radio is doing.
     private var statusLine: String? {
-        if model.micOpen { return aim.map { "to \($0) \u{b7} tap to send" } ?? "listening \u{b7} tap to send" }
-        if model.replyingTo != nil, let aim { return "to \(aim) \u{b7} tap here to undo" }
+        if let line = model.view.composer.line { return line }
         switch model.status {
         case .listening: return "listening \u{b7} tap to send"
         case .sending: return "sending"
@@ -90,7 +71,7 @@ extension FeedView {
             }
         }
         .animation(.easeOut(duration: 0.15), value: atEnd)
-        .onChange(of: model.replyingTo?.id) { _, id in if id != nil && typingOpen { typing = true } }
+        .onChange(of: model.picked) { _, id in if id != nil && typingOpen { typing = true } }
         // the core reads the box: what it holds, and who it is for, decide the list above it
         .onChange(of: draft) { _, text in model.desk.typing(text: text, agent: aimedAgent) }
         .onChange(of: aimedAgent) { _, agent in model.desk.typing(text: draft, agent: agent) }
@@ -164,7 +145,7 @@ extension FeedView {
         } else if model.hearing.isEmpty {
             HStack(spacing: 6) {
                 // whoever it will go to, with its badge, when that is settled
-                if aimed != nil, let agent = aimedAgent, let badge = model.badge(of: agent) {
+                if model.view.composer.showsTo, let agent = aimedAgent, let badge = model.badge(of: agent) {
                     Badge(text: badge.0, colour: badge.1, size: 16)
                 }
                 Text(statusLine ?? " ").font(.system(size: 14, weight: .medium)).foregroundStyle(statusLine == nil ? Palette.quiet : Palette.soft)
@@ -172,10 +153,10 @@ extension FeedView {
                 .frame(height: 18).padding(.horizontal, 12).padding(.vertical, 4)
                 .frosted(Capsule(), shown: statusLine != nil).accessibilityHidden(statusLine == nil)
                 // a tap lets go of the message he picked: what he says next is placed afresh
-                .onTapGesture { if !model.micOpen { model.replyingTo = nil } }
+                .onTapGesture { if !model.micOpen { model.pick(nil) } }
         } else {
             // his own words, as he says them: the end of a long sentence stays in view
-            if let aim {
+            if let aim = model.view.composer.to {
                 HStack(spacing: 5) {
                     Text("to")
                     if let agent = aimedAgent, let badge = model.badge(of: agent) { Badge(text: badge.0, colour: badge.1, size: 16) }
@@ -246,13 +227,7 @@ extension FeedView {
                 .frame(width: 96, height: 112)
             }
             .buttonStyle(.plain).accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
-            // while it is getting ready, how far it has got is asked again a few times a second
-            .task(id: model.micReadying == nil) {
-                while !Task.isCancelled, model.micReadying != nil {
-                    model.refreshReadying()
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                }
-            }
+            // while it is getting ready the core says again each time it has got further: nothing is asked here
                                 Spacer(minLength: 0)
             HStack(spacing: 8) {
             if model.listening {
@@ -296,7 +271,7 @@ extension FeedView {
             }
             // what is in the box would be lost to a "/": the way in is there while the box is empty or names one
             if draft.isBlank || draft.hasPrefix("/") {
-                CommandsTile(title: model.desk.commandsTitle(agent: aimedAgent)) { openCommands() }
+                CommandsTile(title: model.view.composer.commandsTitle) { openCommands() }
             }
         }
         .padding(10)

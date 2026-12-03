@@ -81,7 +81,7 @@ fn keeping(phone: Arc<Phone>, dir: &str) -> Desk {
     let (takes, _) = crate::takes::Takes::open(dir);
     let dial: Dial = Arc::new(|_: &str| Arc::new(FakeTower::default()) as Arc<dyn crate::link::Transport>);
     let chooser = crate::choices::Chooser::open(dir, phone.device());
-    Desk { shared: Arc::new(Shared { state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: phone, chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: Some(dial) }), data_dir: dir.into() }
+    Desk { shared: Arc::new(Shared { kept_shared: Mutex::default(), state: Mutex::new(State::default()), floor: Floor::default(), moved: Condvar::new(), host: phone, chooser, senses: Arc::new(Senses { takes, ..Senses::default() }), key_test: crate::keys::pretend, dial: Some(dial) }), data_dir: dir.into() }
 }
 
 /// Until the desk's microphone is shown as this, for up to a few seconds.

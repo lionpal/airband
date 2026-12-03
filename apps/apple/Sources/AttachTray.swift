@@ -54,11 +54,9 @@ private struct TrayThumb: View {
     let upload: DeskUpload?
     private var ready: Bool { upload?.state == .ready }
     private var failed: Bool { item.failed || upload?.state == .failed }
-    /// How much of it has reached his computer, from 0 to 1. Nothing while the phone is still preparing it.
-    private var progress: Double? {
-        guard let upload, upload.total > 0 else { return nil }
-        return min(1, Double(upload.sent) / Double(upload.total))
-    }
+    /// How much of it has reached his computer, from 0 to 1, as the core says. Nothing while the phone is still
+    /// preparing it.
+    private var progress: Double? { upload?.part }
 
     var body: some View {
         ZStack {

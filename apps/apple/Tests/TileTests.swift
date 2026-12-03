@@ -51,14 +51,16 @@ final class TileTests: XCTestCase {
         XCTAssertEqual([first.message, first.agent, first.text], ["q1", "shop two", waiting[0].text])
         XCTAssertEqual(more, 1)
         XCTAssertEqual(view.medium.count, 3)
-        XCTAssertEqual(view.top, .waiting(Board.Line(message: "q1", agent: "shop two", callsign: "shop two", badge: "S2", colour: 0, text: waiting[0].text)))
-        XCTAssertEqual(tileOpens(view.small), OpenWith.answer("shop two"))
+        XCTAssertEqual(view.top, .waiting(Board.Line(message: "q1", agent: "shop two", callsign: "shop two", badge: "S2", colour: 0, text: waiting[0].text), opens: .answer(agent: "shop two")))
+        // where a tap goes is the core's: the agent waiting on him is answered
+        XCTAssertEqual(TileFace(view: view, family: .systemSmall).opens, OpenWith.answer("shop two"))
+        XCTAssertEqual(TileFace(view: view, family: .systemMedium).opens, OpenWith.answer("shop two"))
         // the same again changes nothing to draw
         XCTAssertFalse(shared.keepTile(facts: states[0].1))
         XCTAssertTrue(shared.keepTile(facts: states[2].1))
         guard case .working(let agents) = try kept(shared).small else { return XCTFail() }
         XCTAssertEqual(agents.map(\.doing), ["Lightening the molecule models", "Running the test suite", nil])
-        XCTAssertEqual(tileOpens(try kept(shared).small), OpenWith.talk)
+        XCTAssertEqual(TileFace(view: try kept(shared), family: .systemSmall).opens, OpenWith.talk)
         XCTAssertTrue(shared.keepTile(facts: states[3].1))
         XCTAssertEqual(try kept(shared).small, .quiet)
     }

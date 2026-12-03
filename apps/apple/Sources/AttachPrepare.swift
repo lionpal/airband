@@ -37,10 +37,11 @@ private struct PickedMovie: Transferable {
     }
 }
 
-/// Making what he picked ready to send. A photo is sent at a size an agent can use (2400 pixels at most on its
-/// long side), a video at 960x540, so neither takes long on a phone connection. Returns the file, what to call it,
-/// and a small picture of it.
+/// Making what he picked ready to send, to the sizes, quality and names the core says (`attachRules`): a photo
+/// at a size an agent can use, a video small, so neither takes long on a phone connection. Returns the file, what
+/// to call it, and a small picture of it.
 enum Prepare {
+    static let rules = attachRules()
     /// The ending a file's name needs to say what it is, with its dot: its own, or the one its type has as the
     /// system reads it. Nothing when neither says.
     static func ending(_ file: URL) -> String {
@@ -50,13 +51,13 @@ enum Prepare {
     static func photo(_ data: Data, number: Int) -> (URL, String, UIImage)? {
         guard let image = UIImage(data: data) else { return nil }
         let long = max(image.size.width, image.size.height) * image.scale
-        let scale = min(1, 2400 / max(long, 1))
+        let scale = min(1, CGFloat(rules.photoLongSide) / max(long, 1))
         let size = CGSize(width: image.size.width * image.scale * scale, height: image.size.height * image.scale * scale)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        guard let jpeg = small.jpegData(compressionQuality: 0.85) else { return nil }
-        let name = "photo-\(number).jpg"
+        guard let jpeg = small.jpegData(compressionQuality: rules.photoQuality) else { return nil }
+        let name = attachName(kind: .photo, number: UInt32(number))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
         guard (try? jpeg.write(to: file)) != nil else { return nil }
         return (file, name, thumb(small))
@@ -66,18 +67,17 @@ enum Prepare {
     /// is, so he can trim it again.
     static func video(_ source: URL, number: Int, kept: ClosedRange<Double>? = nil) async -> Made {
         let asset = AVURLAsset(url: source)
-        let name = "video-\(number).mp4"
+        let name = attachName(kind: .video, number: UInt32(number))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
         var picture: UIImage?
         let frames = AVAssetImageGenerator(asset: asset)
         frames.appliesPreferredTrackTransform = true
-        frames.maximumSize = CGSize(width: 400, height: 400)
+        frames.maximumSize = CGSize(width: Int(rules.frameSide), height: Int(rules.frameSide))
         let first = CMTime(seconds: kept?.lowerBound ?? 0, preferredTimescale: 600)
         if let frame = try? await frames.image(at: first).image { picture = thumb(UIImage(cgImage: frame)) }
-        // smaller first: a minute at 960x540 is around a tenth of what the camera recorded
-        // with no way to make it smaller it is not sent: the whole recording never goes in its place, and the tray
-        // shows it failed
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset960x540) else { return .failure(Unmade(why: Unmade.notSmaller)) }
+        // smaller first, at the size the core says; with no way to make it smaller it is not sent: the whole
+        // recording never goes in its place, and the tray shows it failed
+        guard let export = AVAssetExportSession(asset: asset, presetName: preset(rules.videoSize)) else { return .failure(Unmade(why: Unmade.notSmaller)) }
         export.shouldOptimizeForNetworkUse = true
         if let kept { export.timeRange = CMTimeRange(start: first, end: CMTime(seconds: kept.upperBound, preferredTimescale: 600)) }
         // one that could not be made is not sent as the whole recording: the tray shows it failed
@@ -93,8 +93,15 @@ enum Prepare {
         static let unread = "This could not be read on the phone."
     }
 
+    /// The system's name for a size the core says a video is made.
+    private static func preset(_ size: VideoSize) -> String {
+        switch size {
+        case .qhd960x540: AVAssetExportPreset960x540
+        }
+    }
+
     private static func thumb(_ image: UIImage) -> UIImage {
-        let side: CGFloat = 200
+        let side = CGFloat(rules.thumbSide)
         let scale = side / min(image.size.width, image.size.height)
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
         let format = UIGraphicsImageRendererFormat.default()

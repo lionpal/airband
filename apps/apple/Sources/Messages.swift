@@ -31,7 +31,7 @@ struct Report: View {
     /// He turned this one the other way from his usual: opened it when he reads the short form, or closed it
     /// when he reads everything.
     @State private var expanded = false
-    private var picked: Bool { model.replyingTo?.id == m.id }
+    private var picked: Bool { model.picked == m.id }
     /// Showing everything it wrote, and not the short form.
     private var whole: Bool { expanded != model.showWhole }
 
@@ -43,7 +43,7 @@ struct Report: View {
             // a tap picks it as the message he is answering, and nothing else: it does not change size under his
             // finger. Seeing all of what it wrote is the small button beside it.
             HStack(alignment: .bottom, spacing: 6) {
-                Button { model.replyingTo = picked ? nil : m } label: {
+                Button { model.pick(picked ? nil : m.id) } label: {
                     // words are laid out once for their width and never moved by an animation: a change to them
                     // (opened, closed, made shorter) is drawn at once, never word by word across the line
                     Prose(text: whole ? model.whole(m) : m.text, plain: !whole).transaction { $0.animation = nil }
@@ -105,7 +105,7 @@ struct Question: View {
     @EnvironmentObject var model: RadioModel
     let m: ChatMessage
     @State private var showContext = false
-    private var picked: Bool { model.replyingTo?.id == m.id }
+    private var picked: Bool { model.picked == m.id }
 
     /// The words' size: an open question stands out, one answered sits back.
     private var size: CGFloat { m.open ? 18 : 16 }
@@ -123,7 +123,7 @@ struct Question: View {
     var body: some View {
         VStack(alignment: .leading, spacing: m.open ? 12 : 6) {
             Speaker(m: m)
-            Button { if m.open { model.replyingTo = picked ? nil : m } else { showContext = true } } label: {
+            Button { if m.open { model.pick(picked ? nil : m.id) } else { showContext = true } } label: {
                 Text(text)
                     .font(.system(size: size, weight: m.open ? .semibold : .regular)).tracking(m.open ? -0.2 : 0)
                     .foregroundStyle(m.open ? Palette.ink : Palette.soft)
@@ -167,7 +167,7 @@ struct Question: View {
         // and `-airband.devPick <callsign>` picks it, as a tap on the sentence would
         .onAppear {
             if Dev.text("devContext") == m.from { showContext = true }
-            if Dev.text("devPick") == m.from, m.open { model.replyingTo = m }
+            if Dev.text("devPick") == m.from, m.open { model.pick(m.id) }
         }
         #endif
     }

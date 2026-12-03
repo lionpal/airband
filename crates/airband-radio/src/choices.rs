@@ -35,6 +35,8 @@ pub(crate) use timings::{Did, Timings};
 pub use contact::{ContactFrom, ContactNote};
 pub use readying::{Readying, ReadyStep, readying_shown};
 pub(crate) use desk::tell_reads;
+pub(crate) use desk::{DownloadAsk, SummaryTool};
+pub(crate) use contact::note as contact_note;
 use list::*;
 use saved::{Pick, Saved};
 pub(crate) use saved::ReadsWanted;
@@ -179,9 +181,38 @@ pub(crate) struct Chooser {
     pub(crate) timings: Timings,
     /// One model is got ready at a time.
     preparing: Mutex<()>,
+    /// Told each time something is set going for a job, for whoever watches how far it has got.
+    begun: Arc<WorkBegun>,
     /// Each model on this device as it is run, from the folder it is run from: one for getting it ready and for
     /// every use after, so what getting it ready did ([`crate::engines::Held::ready`]) is what is used.
     held: Mutex<Vec<Arc<crate::engines::Held>>>,
+}
+
+/// How far what is being done for one job has got: what is being done (its choice's id, its words, how far
+/// along) and the model being got ready.
+pub(crate) type Progress = (Option<(String, String, Option<f64>)>, Option<Readying>);
+
+/// Something set going for a job, as a count a watcher waits to see move ([`Chooser::work_begun`]).
+#[derive(Default)]
+pub(crate) struct WorkBegun {
+    count: Mutex<u64>,
+    moved: std::sync::Condvar,
+}
+
+impl WorkBegun {
+    fn tell(&self) {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.moved.notify_all();
+    }
+    /// How many times something has been set going.
+    pub(crate) fn seen(&self) -> u64 {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Wait until something more than `seen` has been set going, or `most` has passed.
+    pub(crate) fn wait_past(&self, seen: u64, most: Duration) {
+        let count = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.moved.wait_timeout_while(count, most, |n| *n == seen));
+    }
 }
 
 /// The key kept on this phone for a provider, when there is one.
@@ -203,7 +234,7 @@ impl Chooser {
             airband_io::kept::Loaded::Fresh => Saved::fresh(&device),
             _ => kept,
         });
-        Chooser { dir: dir.into(), keeper, device, saved, working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Mutex::new(()), held: Mutex::new(Vec::new()) }
+        Chooser { dir: dir.into(), keeper, device, saved, working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Mutex::new(()), held: Mutex::new(Vec::new()), begun: Arc::default() }
     }
 
     /// The model as it is run from the folder it is in now: the one already made when it is the same.
@@ -313,6 +344,16 @@ impl Chooser {
 
     pub(crate) fn work(&self, job: ChoiceJob, id: &str, label: impl Into<String>, fetching: bool) {
         self.working.lock().unwrap_or_else(|e| e.into_inner()).insert(job, Work { id: id.into(), label: label.into(), fetching });
+        self.begun.tell();
+    }
+    /// What is told each time something is set going ([`Chooser::work`]).
+    pub(crate) fn work_begun(&self) -> Arc<WorkBegun> {
+        self.begun.clone()
+    }
+    /// How far what is being done for this job has got, as its card and the microphone's ring show it: what
+    /// is being done, in words, with how far along; and the model being got ready. Nothing while nothing is.
+    pub(crate) fn progress(&self, job: ChoiceJob) -> Progress {
+        (self.at_work(job), self.readying_for(job).map(|(_, r)| r))
     }
     /// That job's work is over.
     pub(crate) fn rest(&self, job: ChoiceJob) {

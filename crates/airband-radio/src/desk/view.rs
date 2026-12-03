@@ -110,8 +110,10 @@ impl Desk {
             let mut state = self.shared.state.lock().unwrap();
             let made = state.focus.made.clone();
             state.focus = Focus { room: room.filter(|r| !r.is_empty()), agent: agent.filter(|a| !a.is_empty()), made };
-            // he looks somewhere else: a message opened from a notification is no longer what he is on
+            // he looks somewhere else: a message opened from a notification is no longer what he is on, and the
+            // message he picked may no longer be in view
             state.opening = None;
+            state.picked = None;
         }
         self.shared.host.changed();
     }
@@ -146,6 +148,19 @@ impl Desk {
     /// What to show, for what he is looking at ([`Desk::look`]): one team, one agent, or everything. Changes
     /// nothing: what it shows is marked read by [`Desk::shown`].
     pub fn view(&self) -> DeskView {
+        let mut view = self.view_now();
+        self.looking(&mut view);
+        // the colours and the tile, kept where the app's extensions read them, as this view has them
+        view.tile = self.keep_shared(&view.colours);
+        view
+    }
+}
+
+impl Desk {
+    fn view_now(&self) -> DeskView {
+        // before the state is held: the choices ask the host for its keys
+        let settings = self.settings_shown();
+        let mic_readying = self.shared.chooser.mic_readying();
         let state = self.shared.state.lock().unwrap();
         let (room, agent) = (state.focus.room.clone(), state.focus.agent.clone());
         let all = state.merged();
@@ -195,6 +210,7 @@ impl Desk {
         let away: Vec<String> = if state.computers.len() > 1 { state.computers.iter().filter(|s| s.tried && !s.online).map(|s| state.computer_name(&s.id())).collect() } else { Vec::new() };
         let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
         let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && !m.to.is_empty()).map(|m| DeskLatest { message: m.id.clone(), read_at: (m.seen > 0).then_some(m.seen) });
+        let composer = super::compose::composer(&state, &all, &rooms, &agents);
         DeskView {
             mic: state.mic_shown(),
             calling: state.calling,
@@ -233,13 +249,23 @@ impl Desk {
             main_computer: state.main().map(|s| s.id().to_string()),
             // asked only once every computer can be named to him: each is, from its pairing link on
             choose_main: state.computers.len() > 1 && state.main().is_none() && state.computers.iter().all(|s| !state.computer_name(&s.id()).trim().is_empty()),
-            uploads: state.uploads.iter().map(|u| u.shown.clone()).collect(),
+            uploads: state.uploads.iter().map(|u| DeskUpload { part: (u.shown.total > 0).then(|| (u.shown.sent as f64 / u.shown.total as f64).min(1.0)), ..u.shown.clone() }).collect(),
             intents: self.intents_view(&state),
             commands: super::slash::view(&state),
             mentions: super::mention::view(&state),
             asking: state.asking.as_ref().map(|asking| asked(&state, &agents, asking)),
+            composer,
+            mic_readying,
+            settings,
+            tile: DeskTile::default(),
+            context: None,
+            reach: None,
         }
     }
+}
+
+#[uniffi::export]
+impl Desk {
     /// What was said between him and an agent just before one of its messages, oldest first: the context for
     /// a question.
     pub fn thread(&self, message_id: String) -> Vec<ChatMessage> {
