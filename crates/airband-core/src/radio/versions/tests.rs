@@ -52,6 +52,7 @@ fn full() -> Feed {
         commands: 1,
         tasks: vec![crate::agent::Task { id: "1".into(), title: "x".into(), status: crate::agent::TaskStatus::Active }],
         stops: Some(true),
+        taking_over: Some(crate::radio::TakingOver::Failed { why: crate::radio::TakeOverFailed::Busy }),
     };
     let reply = Reply {
         say: "x".into(),
@@ -135,7 +136,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "roster[].stops"] {
+    for added in ["answers[].reply.effect", "roster[].stops", "roster[].taking_over"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }

@@ -5,7 +5,6 @@
 use super::fanout::Reach;
 use super::*;
 use airband_core::radio::PushTarget;
-use airband_io::kept::Keeper;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -162,24 +161,20 @@ impl crate::kept::Rejoin for Intents {
 #[derive(Default)]
 pub(crate) struct KeptIntents {
     pub(crate) now: Intents,
-    keeper: Option<Keeper>,
-    /// Words for him when the file could not be read as the app opened: told once.
-    pub(crate) opened: Option<String>,
+    /// `intents.json`. Its `opened` is the words for him when it could not be read as the app opened: told once.
+    pub(crate) file: crate::kept::File<Intents>,
 }
 
 impl KeptIntents {
     pub(crate) fn open(dir: &str) -> KeptIntents {
-        let (now, keeper, opened) = crate::kept::open(crate::kept::file(dir, "intents.json"), "What your computers were told");
-        KeptIntents { now, keeper: Some(keeper), opened }
+        let (now, file) = crate::kept::File::open(dir, "intents.json", "What your computers were told", "Your computers may be told again what they already know.");
+        KeptIntents { now, file }
     }
-    /// Change them and keep them. The words for him when they could not be kept, the first time in a row.
-    pub(crate) fn change<R>(&mut self, f: impl FnOnce(&mut Intents) -> R) -> (R, Option<String>) {
-        if let Some(k) = &self.keeper {
-            crate::kept::again(k, &mut self.now);
-        }
+    /// Change them, with the save to write once the desk's lock is let go.
+    pub(crate) fn change<R>(&mut self, f: impl FnOnce(&mut Intents) -> R) -> (R, crate::kept::Save) {
+        self.file.again(&mut self.now);
         let out = f(&mut self.now);
-        let lost = self.keeper.as_ref().and_then(|k| crate::kept::told(k.save(&self.now), "Your computers may be told again what they already know."));
-        (out, lost)
+        (out, self.file.save(&self.now))
     }
 }
 

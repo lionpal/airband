@@ -42,6 +42,10 @@ use talk::Mic;
 mod station_host;
 mod takes;
 pub(crate) use takes::hear_held_back;
+mod takeover;
+mod poke;
+pub use poke::DeskPoking;
+pub use takeover::DeskTakeOver;
 mod tell;
 mod tile;
 #[cfg(test)]
@@ -251,6 +255,9 @@ pub(crate) struct State {
     epochs: u64,
     calling: bool,
     uploads: Vec<Upload>,
+    /// The files that went, or wait to go, with each of his messages, by its id, as they look on the phone
+    /// ([`uploads::keep_looks`]).
+    looks: HashMap<String, Vec<(String, DeskLook)>>,
     /// Words of his waiting for the files he attached to reach another computer: sent when the last of them
     /// has got there, failed, or been taken off ([`uploads::move_files`]).
     after_files: Option<AfterFiles>,
@@ -285,6 +292,17 @@ pub(crate) struct State {
     context: Option<String>,
     /// The connection page is open ([`Desk::connection_open`]).
     connection: bool,
+    /// Take-overs he asked for that have not been done ([`takeover`]).
+    take_overs: takeover::TakeOvers,
+    /// The agent he asked to stop, by id, until he says yes or no ([`Desk::ask_stop`]).
+    stopping: Option<String>,
+    /// The poke he sent last ([`Desk::poke`]).
+    poke: Option<poke::Poke>,
+    /// The list of his agents is open beside the chat ([`Desk::show_agents`]).
+    agents_open: bool,
+    /// Long messages he opened, by id: all of what each wrote, or how fetching it stands
+    /// ([`Desk::open_whole`]).
+    whole: HashMap<String, DeskWhole>,
 }
 /// What he is looking at: everyone, one team, or one agent; and a team he has just made, which stays open
 /// while it waits for its first agent.
@@ -398,8 +416,9 @@ impl State {
         let several = self.computers.len() > 1;
         let agents = self.everyone();
         let apart = |m: &ChatMessage| m.own_session && agents.iter().any(|a| m.agent.as_ref() == Some(&a.id) && !a.held);
-        // what each agent is called now, by id
+        // what each agent is called now, by id, and its badge
         let called = |id: &String| agents.iter().find(|a| a.id == *id).map(|a| a.callsign.clone());
+        let badge = |id: &String| agents.iter().find(|a| a.id == *id).map(|a| a.badge.clone());
         let mut all: Vec<ChatMessage> = self
             .computers
             .iter()
@@ -412,7 +431,11 @@ impl State {
                         colour: self.colours.of(&m.room),
                         // who said it and who it went to, by what each is called now
                         from: m.agent.as_ref().and_then(called).unwrap_or_else(|| m.from.clone()),
+                        // his own line carries the badge of the one agent it went to
+                        badge: m.agent.as_ref().or(if m.his { m.to_agents.first().filter(|_| m.to_agents.len() == 1) } else { None }).and_then(badge).unwrap_or_else(|| m.badge.clone()),
                         to: if m.to_agents.len() == m.to.len() { m.to_agents.iter().zip(&m.to).map(|(id, was)| called(id).unwrap_or_else(|| was.clone())).collect() } else { m.to.clone() },
+                        // his files, as they looked from the moment he sent them
+                        pictures: if m.his { uploads::looks_of(self, &m.id, &m.pictures).unwrap_or_else(|| m.pictures.clone()) } else { m.pictures.clone() },
                         ..m.clone()
                     }
                 })
@@ -432,10 +455,11 @@ impl State {
         let mut seen = HashSet::new();
         let all: Vec<(String, airband_core::routing::Callsign)> = self.computers.iter().flat_map(|s| s.agents.iter()).filter(|a| seen.insert(a.id.clone())).map(|a| (a.id.clone(), a.parts())).collect();
         let callsigns: Vec<airband_core::routing::Callsign> = all.iter().map(|(_, c)| c.clone()).collect();
-        let short: HashMap<String, String> = all.into_iter().map(|(id, _)| id).zip(airband_core::routing::short_names(&callsigns).into_iter().map(|c| c.shown)).collect();
+        let short: HashMap<String, airband_core::routing::Called> = all.into_iter().map(|(id, _)| id).zip(airband_core::routing::short_names(&callsigns)).collect();
         for a in self.computers.iter_mut().flat_map(|s| s.agents.iter_mut()) {
-            if let Some(name) = short.get(&a.id) {
-                a.callsign = name.clone();
+            // its badge is worked out from the name it is shown by, never from its whole callsign
+            if let Some(called) = short.get(&a.id) {
+                (a.callsign, a.badge) = (called.shown.clone(), called.badge.clone());
             }
         }
     }
@@ -509,7 +533,7 @@ impl Desk {
         let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
-        let damaged = [state.read.opened.take(), state.colours.opened.take(), state.intents.opened.take(), state.demo.opened.take(), chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take()];
+        let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take()];
         damaged.into_iter().flatten().for_each(|told| host.note(told));
         // what he said and has not gone yet, kept from before: what was left partway is shown again
         let (takes, damaged) = crate::takes::Takes::open(&data_dir);

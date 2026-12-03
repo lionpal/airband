@@ -5,8 +5,8 @@ use super::*;
 use crate::demo::DemoTower;
 
 /// What `demo.json` holds (`airband.kept.demo/1`; version 0, from before versions, has the same shape).
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-struct Trying {
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct Trying {
     on: bool,
 }
 impl airband_core::schema::Versioned for Trying {
@@ -24,25 +24,27 @@ impl crate::kept::Rejoin for Trying {
 #[derive(Default)]
 pub(super) struct KeptDemo {
     now: Trying,
-    keeper: airband_io::kept::Keeper,
-    /// What he is to be told about the file when the desk opens: it could not be read.
-    pub(super) opened: Option<String>,
+    /// `demo.json`. Its `opened` is what he is to be told about it when the desk opens: it could not be read.
+    pub(super) file: crate::kept::File<Trying>,
 }
 
 impl KeptDemo {
     pub(super) fn open(dir: &str) -> KeptDemo {
-        let (now, keeper, opened) = crate::kept::open(crate::kept::file(dir, "demo.json"), "Whether the demo is open");
-        KeptDemo { now, keeper, opened }
+        let (now, file) = crate::kept::File::open(dir, "demo.json", "Whether the demo is open", "Whether the demo is open is not kept if the app closes.");
+        KeptDemo { now, file }
     }
-    /// The words to tell him when it could not be kept.
-    #[must_use]
-    fn set(&mut self, on: bool) -> Option<String> {
-        crate::kept::again(&self.keeper, &mut self.now);
+    /// Whether he is trying it now.
+    pub(super) fn on(&self) -> bool {
+        self.now.on
+    }
+    /// The save, when it changed.
+    fn set(&mut self, on: bool) -> Option<crate::kept::Save> {
+        self.file.again(&mut self.now);
         if self.now.on == on {
             return None;
         }
         self.now.on = on;
-        crate::kept::told(self.keeper.save(&self.now), "Whether the demo is open is not kept if the app closes.")
+        Some(self.file.save(&self.now))
     }
 }
 
@@ -54,7 +56,7 @@ impl Desk {
             let mut state = self.shared.state.lock().unwrap();
             if state.computers.is_empty() { state.demo.set(true) } else { None }
         };
-        if let Some(lost) = lost {
+        if let Some(lost) = lost.and_then(crate::kept::Save::write) {
             self.shared.host.note(lost);
         }
         self.resume_demo();
@@ -81,7 +83,7 @@ impl Desk {
     pub(super) fn resume_demo(&self) {
         let (calling, epoch) = {
             let mut state = self.shared.state.lock().unwrap();
-            if !state.demo.now.on || !state.computers.is_empty() {
+            if !state.demo.on() || !state.computers.is_empty() {
                 return;
             }
             state.epochs += 1;
@@ -97,7 +99,7 @@ impl Desk {
         {
             let mut state = self.shared.state.lock().unwrap();
             // a computer paired, or the demo left, meanwhile
-            if !state.demo.now.on || !state.computers.is_empty() {
+            if !state.demo.on() || !state.computers.is_empty() {
                 radio.stop();
                 return;
             }
@@ -110,12 +112,13 @@ impl Desk {
     /// The demo is over: what this device kept of it goes, and `demo`, its computer when it was open, answers
     /// nothing more. Whoever took it from the list stops its radio.
     pub(super) fn demo_over(&self, demo: Option<&Computer>) {
-        let lost: Vec<String> = {
+        let saves: Vec<crate::kept::Save> = {
             let mut state = self.shared.state.lock().unwrap();
             let kept = state.demo.set(false);
             let forgotten = demo.map(|demo| forget(&mut state, demo));
             kept.into_iter().chain(forgotten.into_iter().flatten()).collect()
         };
+        let lost: Vec<String> = saves.into_iter().filter_map(crate::kept::Save::write).collect();
         if let Some(Computer { origin: Origin::Demo(tower), .. }) = demo {
             tower.leave();
         }
@@ -124,9 +127,9 @@ impl Desk {
     }
 }
 
-/// Nothing of the demo's is left among what is kept about his computers. The words to tell him when that could
-/// not be kept.
-fn forget(state: &mut State, demo: &Computer) -> Vec<String> {
+/// Nothing of the demo's is left among what is kept about his computers. The saves, to write once the lock is
+/// let go.
+fn forget(state: &mut State, demo: &Computer) -> Vec<crate::kept::Save> {
     let id = demo.id();
     let ours = |agent: &str| demo.agents.iter().any(|a| a.id == agent);
     state.focus = Focus::default();
@@ -145,7 +148,7 @@ fn forget(state: &mut State, demo: &Computer) -> Vec<String> {
     let had = marks.upto.len() + marks.pictures.len();
     marks.upto.retain(|agent, _| !ours(agent));
     marks.pictures.remove(id.as_str());
-    let read = if marks.upto.len() + marks.pictures.len() < had { state.read.keep() } else { None };
+    let read = (marks.upto.len() + marks.pictures.len() < had).then(|| state.read.keep());
     let rooms: HashSet<String> = demo.agents.iter().map(|a| a.room.clone()).collect();
     read.into_iter().chain(state.colours.let_go(&rooms)).collect()
 }

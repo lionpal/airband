@@ -9,8 +9,10 @@ struct NoWayIn: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(shut.line).font(.footnote).foregroundStyle(Palette.soft).frame(maxWidth: .infinity, alignment: .leading)
-            if shut.takeOver, let agent = model.member(shut.agent)?.agent {
+            let agent = model.member(shut.agent)?.agent
+            // while it is being taken over, that is what it says, and then why not if it was not
+            Text(agent?.takingOverLine ?? shut.line).font(.footnote).foregroundStyle(Palette.soft).frame(maxWidth: .infinity, alignment: .leading)
+            if shut.takeOver, let agent, !agent.beingTakenOver {
                 Button("Take over") { taking = agent }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
             }
         }

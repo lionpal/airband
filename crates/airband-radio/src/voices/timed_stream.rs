@@ -10,10 +10,14 @@ use serde_json::json;
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
+/// How long it is given to answer each sentence: twice what other voices are, as it says when each word is
+/// spoken as well as giving the sound.
+const SENTENCE_WAIT: Duration = Duration::from_secs(60);
+
 pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "timed-stream", can: &[], told: &[crate::models::field::URL.name(), crate::models::field::AUTH.name(), crate::models::field::RATE.name()] }, make };
 
 fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
-    Ok(Box::new(Timed { reach: Reach::of(voice, by, provider, Duration::from_secs(60))?, model: voice.get(Job::Voice, crate::models::field::MODEL.name()) }))
+    Ok(Box::new(Timed { reach: Reach::of(voice, by, provider, SENTENCE_WAIT)?, model: voice.get(Job::Voice, crate::models::field::MODEL.name()) }))
 }
 
 struct Timed {
@@ -28,7 +32,7 @@ impl Synth for Timed {
     fn service(&self) -> &super::Answering {
         &self.reach.service
     }
-    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
+    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), super::Unsaid> {
         let res = self.reach.sent(self.reach.post().json(&json!({ "text": text, "model_id": self.model })))?;
         // where in the text the service has got to, and whether the character before was a gap between words
         let (mut at, mut gap, mut sounded) = (0u32, true, false);
@@ -36,7 +40,7 @@ impl Synth for Timed {
             if stop() {
                 return Ok(());
             }
-            let line = line.map_err(|e| e.to_string())?;
+            let line = line.map_err(|_| super::broke(&self.reach.service))?;
             if line.trim().is_empty() {
                 continue;
             }

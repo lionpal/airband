@@ -54,9 +54,14 @@ extension RadioModel {
     }
 
     /// Stop what an agent is doing, now. What he said to it meanwhile it then reads together.
-    func stop(_ agent: DeskMember) {
-        tell("It did not stop.") { try self.desk.stopAgent(agent: agent.id) }
+    func askStop(_ agent: DeskMember) { desk.askStop(agent: agent.id) }
+    /// He said yes to stopping the agent he was asked about (`view.stopping`).
+    func confirmStop() {
+        tell("It did not stop.") { try self.desk.confirmStop() }
     }
+    func cancelStop() { desk.cancelStop() }
+    /// Open or close the list of his agents.
+    func showAgents(_ open: Bool) { desk.showAgents(open: open) }
 
     /// End an agent its computer runs: it finishes and leaves the radio.
     func end(_ agent: DeskMember) {
@@ -86,9 +91,16 @@ extension RadioModel {
     func sendAgain(_ o: DeskOutgoing) { desk.sendAgain(id: o.id) }
     /// Ask again who a message that went to no one is for: the "Who is this for?" card comes back for it.
     func pickFor(_ o: DeskOutgoing) { desk.pickFor(id: o.id) }
-    /// Take over the agent a message did not reach, then send it there once.
+    /// Take over the agent a message did not reach, then send it there once. The agent shows it is being
+    /// taken over at once; the core sends the message when it has been.
     func takeOverAndSend(_ o: DeskOutgoing) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         tell("It was not taken over.") { try self.desk.takeOverAndSend(id: o.id) }
+    }
+    /// Take over the agent that asked, then give it the answer he tapped.
+    func takeOverAndAnswer(_ m: ChatMessage, _ tapped: Tapped) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        tell("It was not taken over.") { try self.desk.takeOverAndAnswer(messageId: m.id, tapped: tapped) }
     }
     /// Let go of a message that was not sent. Its words come back, for a screen that puts them back where he
     /// types; Delete drops them.
@@ -103,6 +115,7 @@ extension RadioModel {
 
     /// Have its computer take over an agent he started in a terminal, so his words reach it as his own.
     func takeOver(_ agent: DeskMember) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         tell("It was not taken over.") { try self.desk.takeOver(agent: agent.id) }
     }
 
@@ -137,11 +150,29 @@ extension RadioModel {
             return
         }
         tray[i].thumb = made.2
-        do {
-            tray[i].attachment = try desk.attach(filePath: made.0.path, name: made.1, re: nil, room: room, agent: only)
-        } catch {
-            tray[i].why = Self.words(for: error, else: "It was not sent.")
+        let video = tray[i].video
+        Task { @MainActor in
+            let look = await Self.look(of: made.0, thumb: made.2, video: video)
+            // taken off, or trimmed again, while its look was made
+            guard let i = tray.firstIndex(where: { $0.id == item }), tray[i].making == making else { return }
+            do {
+                tray[i].attachment = try desk.attach(filePath: made.0.path, name: made.1, look: look, re: nil, room: room, agent: only)
+            } catch {
+                tray[i].why = Self.words(for: error, else: "It was not sent.")
+            }
         }
+    }
+
+    /// How a file made ready to send looks: a picture of it kept beside it (the photo, or a video's first
+    /// frame), its shape, and for a video how long it is. His line shows it so from the moment he sends it.
+    /// Nothing when the phone has no picture of it.
+    static func look(of file: URL, thumb: UIImage?, video: Bool) async -> DeskLook? {
+        guard let thumb, let data = thumb.jpegData(compressionQuality: 0.8) else { return nil }
+        let still = file.appendingPathExtension("still.jpg")
+        guard (try? data.write(to: still)) != nil else { return nil }
+        let (width, height) = (thumb.size.width * thumb.scale, thumb.size.height * thumb.scale)
+        let seconds = video ? (try? await AVURLAsset(url: file).load(.duration)).map(CMTimeGetSeconds) : nil
+        return DeskLook(still: still.path, width: UInt32(width), height: UInt32(height), seconds: seconds.flatMap { $0.isFinite ? $0 : nil })
     }
 
     /// Stop sending something that is on its way, without taking it out of the tray.
@@ -161,20 +192,16 @@ extension RadioModel {
     }
 
     /// Set going again everyone who has stopped without finishing: in the team he is looking at, or everywhere.
-    func poke() { desk.poke(room: room) }
+    func poke() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        desk.poke(room: room)
+    }
 
-    /// Fetch what the agent actually wrote, once it arrives. Until then the opening is shown; a fetch that
-    /// failed is tried again the next time it is on screen.
+    /// Fetch what the agent actually wrote. The core keeps it, and says while it is on its way and why when it
+    /// could not be had (`view.whole`); asked again only after a failure.
     func loadFull(_ m: ChatMessage) {
-        guard m.long, full[m.id] == nil, !fetching.contains(m.id) else { return }
-        fetching.insert(m.id)
-        fetch.async {
-            let text = try? self.desk.full(messageId: m.id)
-            DispatchQueue.main.async {
-                self.fetching.remove(m.id)
-                if let text { self.full[m.id] = text }
-            }
-        }
+        guard m.long else { return }
+        desk.openWhole(messageId: m.id)
     }
 
     /// Read one message aloud, by its id, as a call reads it: who said it, then its line in the chat's words.

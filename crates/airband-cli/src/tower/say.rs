@@ -64,10 +64,6 @@ pub(super) enum Waiting {
 pub(super) enum Unteamed {
     /// It was not started.
     NotStarted,
-    /// It was left running in its terminal.
-    LeftRunning,
-    /// It was stopped.
-    Stopped,
 }
 
 impl Say<'_> {
@@ -91,8 +87,6 @@ impl Say<'_> {
             Say::TeamOrFolderGone => "That team is not on this computer any more, or its folder is gone.".into(),
             Say::NoTeam(what) => match what {
                 Unteamed::NotStarted => "It has no team airband can put it in.".into(),
-                Unteamed::LeftRunning => "It has no team airband can put it in, so it was left running in its terminal.".into(),
-                Unteamed::Stopped => "It has no team airband can put it in, so it was stopped.".into(),
             },
             Say::FolderUnopened => "That folder cannot be opened from here.".into(),
             Say::PictureUnread => "airband could not read that picture.".into(),

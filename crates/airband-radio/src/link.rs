@@ -912,7 +912,14 @@ mod tests {
                     let Some(call) = keys.open_call(&body) else { return };
                     counted.lock().unwrap().push((call.path.clone(), call.body.clone()));
                     std::thread::sleep(after);
-                    let answer = if call.path == at::Utterance::PATH { serde_json::to_value(airband_core::radio::Outcome::Taken) } else { serde_json::to_value(airband_core::radio::Feed { station: station.into(), ..Default::default() }) };
+                    let answer = if call.path == at::Utterance::PATH {
+                        serde_json::to_value(airband_core::radio::Outcome::Taken)
+                    } else if call.path.starts_with("/v1/radio/message/") {
+                        // one message whole: which form, and how it came, in its words
+                        serde_json::to_value(wire::MessageText { text: format!("{station}: {}", call.path), asked: None })
+                    } else {
+                        serde_json::to_value(airband_core::radio::Feed { station: station.into(), ..Default::default() })
+                    };
                     let sealed = keys.seal_answer(&airband_core::relay::Answer { id: call.id, status: 200, body: answer.unwrap() });
                     let _ = conn.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", sealed.len()).as_bytes());
                     let _ = conn.write_all(&sealed);
@@ -1034,6 +1041,21 @@ mod tests {
         let (got, took) = opening_feed(&link);
         assert_eq!(got.ok().as_deref(), Some("by relay"));
         assert!(took < Duration::from_secs(2), "{took:?}");
+    }
+
+    #[test]
+    fn a_long_message_is_had_whole_by_the_relay_and_straight() {
+        let secret = "cb".repeat(32);
+        let keys = Keys::derive(&secret).unwrap();
+        let whole = |link: &Link| link.call::<at::Message>(Some("r1"), &wire::MessageQuery { form: Some(airband_core::radio::Form::Full), part: None }, &Nothing {}).map(|m| m.text);
+        // away from his network: by the relay
+        let relay = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0;
+        let away = Link::new(Pairing::Relay { relay, secret: secret.clone() }, "test", Trail::open(None)).unwrap();
+        away.set_direct(vec!["http://127.0.0.1:9".into()]);
+        assert_eq!(whole(&away), Ok("by relay: /v1/radio/message/r1?form=full".to_string()));
+        // at home: straight to it
+        let near = Link::new(Pairing::Near { at: vec![sealed_tower(keys, "straight", Some(Duration::ZERO)).0], secret }, "test", Trail::open(None)).unwrap();
+        assert_eq!(whole(&near), Ok("straight: /v1/radio/message/r1?form=full".to_string()));
     }
 
     #[test]

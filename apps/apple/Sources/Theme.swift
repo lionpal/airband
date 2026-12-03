@@ -64,3 +64,12 @@ extension Binding {
         Binding<Bool>(get: { wrappedValue != nil }, set: { if !$0 { wrappedValue = nil } })
     }
 }
+
+/// A button that answers his finger at once: a little smaller and dimmer while it is held down.
+struct PressedStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1).opacity(configuration.isPressed ? 0.8 : 1)
+            .animation(.snappy(duration: 0.12), value: configuration.isPressed)
+    }
+}

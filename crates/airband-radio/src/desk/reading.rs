@@ -29,9 +29,43 @@ impl Desk {
         }
         ends
     }
-    /// Exactly what the agent wrote. Blocks: call it off the main thread.
+    /// Exactly what the agent wrote. Asked of each computer that has the message until one answers. Blocks:
+    /// call it off the main thread.
     pub fn full(&self, message_id: String) -> Result<String, RadioError> {
-        self.owner(&message_id)?.more(message_id, true)
+        let radios: Vec<Arc<Radio>> = self.shared.state.lock().unwrap().computers.iter().filter(|s| s.messages.iter().any(|m| m.id == message_id)).map(|s| s.radio.clone()).collect();
+        let mut failed = RadioError::gone("message");
+        for radio in radios {
+            match radio.more(message_id.clone(), true) {
+                Ok(text) => return Ok(text),
+                Err(e) => failed = e,
+            }
+        }
+        Err(failed)
+    }
+    /// He opened a long message to read all of it: what the agent wrote is fetched, and the view has it, or
+    /// that it is on its way, or why it could not be had ([`DeskView::whole`]). Kept while the message is in
+    /// the chat; asked again only after a failure. Returns at once.
+    pub fn open_whole(&self, message_id: String) {
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            if matches!(state.whole.get(&message_id), Some(DeskWhole::Loading | DeskWhole::Here { .. })) {
+                return;
+            }
+            // what was fetched of messages the chat no longer has is let go
+            let held: HashSet<String> = state.computers.iter().flat_map(|s| s.messages.iter().map(|m| m.id.clone())).collect();
+            state.whole.retain(|id, _| held.contains(id));
+            state.whole.insert(message_id.clone(), DeskWhole::Loading);
+        }
+        self.shared.host.changed();
+        let desk = Desk::on(self.shared.clone());
+        thread::spawn(move || {
+            let got = match desk.full(message_id.clone()) {
+                Ok(text) => DeskWhole::Here { text },
+                Err(e) => DeskWhole::Failed { why: e.said() },
+            };
+            desk.shared.state.lock().unwrap().whole.insert(message_id, got);
+            desk.shared.host.changed();
+        });
     }
     /// Read a message to him, a question before he answers it or the latest an agent said, as a call reads it:
     /// who said it, then its line in the chat's words, in the voice he chose on this device. Blocks until it has

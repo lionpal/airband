@@ -308,7 +308,7 @@ pub(super) fn read_out(app: &App, radio: &str, id: &str) {
 /// phones. On a call what he sees is still read out to him: from a radio on one this does nothing.
 pub(super) fn on_screen(app: &App, radio: &str, ids: &[String]) {
     let mut inner = app.change();
-    if inner.calls.get(radio).is_some_and(|c| c.presence.on_call()) {
+    if !airband_core::radio::rules::on_screen_counts(inner.calls.get(radio).is_some_and(|c| c.presence.on_call())) {
         return;
     }
     let read: Vec<String> = inner.log.iter().filter(|e| ids.contains(&e.id) && e.aloud.unheard() && airband_core::radio::rules::seen_is_read(e.kind)).map(|e| e.id.clone()).collect();

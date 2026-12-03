@@ -124,6 +124,11 @@ pub(crate) fn steps_over(folder: &Path) {
     STEPS.lock().unwrap_or_else(|e| e.into_inner()).remove(&folder.display().to_string());
 }
 
+/// For a model that is got ready after its download, the part of the way to ready its download is, when its
+/// row says ([`field::DOWNLOAD_PART`]): a number between 0 and 1. Nothing when it does not say one.
+pub(crate) fn download_part(m: &Model) -> Option<f64> {
+    m.said(field::DOWNLOAD_PART).and_then(serde_json::Value::as_f64).filter(|p| *p > 0.0 && *p < 1.0)
+}
 /// How long getting the model ready takes the first time at most, as measured on a phone, in minutes, when its
 /// row says ([`field::PREPARE_MINUTES`]).
 pub(crate) fn prepare_minutes(m: &Model) -> Option<u64> {

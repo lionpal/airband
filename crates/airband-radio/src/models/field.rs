@@ -8,6 +8,7 @@ airband_core::row_keys! {
         Usual = airband_core::catalog::ModelKey::Usual.name(),
         Prepare = "prepare",
         PrepareMinutes = "prepare_minutes",
+        DownloadPart = "download_part",
         MinOs = "min_os",
         Rate = "rate",
         Voice = "voice",
@@ -19,6 +20,8 @@ airband_core::row_keys! {
         Style = "style",
         Stream = "stream",
         Pass = "pass",
+        Lasts = "lasts",
+        MostPhrases = "most_phrases",
         Quant = "quant",
         Lang = "lang",
         Device = "device",
@@ -31,6 +34,9 @@ pub(crate) const USUAL: Field = Field::Usual;
 pub(crate) const PREPARE: Field = Field::Prepare;
 /// A model row: the longest that work takes the first time, as measured on a phone, in minutes.
 pub(crate) const PREPARE_MINUTES: Field = Field::PrepareMinutes;
+/// A model row that is got ready after its download: the part of the way to ready its download is, from 0 to
+/// 1, as the two were measured on a phone.
+pub(crate) const DOWNLOAD_PART: Field = Field::DownloadPart;
 /// A model row: the lowest system it runs on, for each kind of device.
 pub(crate) const MIN_OS: Field = Field::MinOs;
 /// A voice: the rate of its sound.
@@ -53,6 +59,10 @@ pub(crate) const STYLE: Field = Field::Style;
 pub(crate) const STREAM: Field = Field::Stream;
 /// A live listening row: where a pass for the stream is asked for.
 pub(crate) const PASS: Field = Field::Pass;
+/// A live listening row: how long a pass it is asked for is to last, in seconds.
+pub(crate) const LASTS: Field = Field::Lasts;
+/// A live listening row: the most names to expect it takes, when it takes no more than some.
+pub(crate) const MOST_PHRASES: Field = Field::MostPhrases;
 /// A model row for the device's own voice: how its weights are packed, its language, and what runs it.
 #[cfg(feature = "phonon")]
 pub(crate) const QUANT: Field = Field::Quant;

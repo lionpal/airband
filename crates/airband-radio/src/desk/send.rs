@@ -46,20 +46,19 @@ impl Desk {
     /// now.
     pub fn tap(&self, message_id: String, tapped: Tapped) -> Result<(), RadioError> {
         let radio = self.owner(&message_id)?;
-        let sent = {
+        let text = {
             let mut state = self.shared.state.lock().unwrap();
-            let text = match &tapped {
+            state.unpick(&message_id);
+            match &tapped {
                 Tapped::Option { index } => state.message(&message_id).and_then(|(_, m)| m.options.get(*index as usize).cloned()),
                 Tapped::Allow | Tapped::Deny | Tapped::YourCall => Some(tapped.words()),
-            };
-            state.unpick(&message_id);
-            text.map(|text| {
-                state.answered.insert(message_id.clone());
-                (text, radio)
-            })
+            }
         };
-        if let Some((text, radio)) = sent {
-            radio.queue_as(Outgoing { re: Some(message_id), ..Outgoing::of(text) }.with_act(Some(&tapped.act())), Carry::Nothing);
+        if let Some(text) = text {
+            // on its way first: from then on the question shows as answered, with his answer under it, in one
+            // change of the screen ([`Desk::view`])
+            radio.queue_as(Outgoing { re: Some(message_id.clone()), ..Outgoing::of(text) }.with_act(Some(&tapped.act())), Carry::Nothing);
+            self.shared.state.lock().unwrap().answered.insert(message_id);
         }
         self.shared.host.changed();
         Ok(())
@@ -132,15 +131,29 @@ impl Desk {
         let _back = self.deliver(text, Some(label), re, room, agent);
     }
     /// Set going again every agent that has stopped without finishing: in one team, or everywhere.
+    /// The poke goes at once, and the view says how it goes ([`DeskView::poking`]): on its way, then done
+    /// when each computer has it, or why for the computers that did not get it. A second tap while one is on
+    /// its way does nothing.
     pub fn poke(&self, room: Option<String>) {
-        // each computer with a stopped agent, and in one room, that room's team there by its id
-        let radios: Vec<(Arc<Radio>, Option<String>)> = {
-            let state = self.shared.state.lock().unwrap();
-            state.computers.iter().filter_map(|s| s.agents.iter().find(|a| a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r)).map(|a| (s.radio.clone(), room.as_ref().map(|_| a.team.clone())))).collect()
+        // each computer with a stopped agent, and in one room, that room's team there by its id; and whom
+        let radios = {
+            let mut state = self.shared.state.lock().unwrap();
+            if state.poke.as_ref().is_some_and(|p| super::poke::going(&state, p)) {
+                return;
+            }
+            let stalled: Vec<&ChatAgent> = state.everyone().into_iter().filter(|a| a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r)).collect();
+            if stalled.is_empty() {
+                return;
+            }
+            let label = super::poke::line(&stalled.iter().map(|a| a.callsign.clone()).collect::<Vec<_>>());
+            let radios: Vec<(Arc<Radio>, Option<String>)> = state.computers.iter().filter_map(|s| s.agents.iter().find(|a| a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r)).map(|a| (s.radio.clone(), room.as_ref().map(|_| a.team.clone())))).collect();
+            let ids: Vec<String> = radios.iter().map(|_| random_hex(12)).collect();
+            state.poke = Some(super::poke::Poke { ids: ids.clone() });
+            radios.into_iter().zip(ids).map(|((r, team), id)| (r, team, id, label.clone())).collect::<Vec<_>>()
         };
-        for (radio, team) in radios {
-            // what the chat shows for it is what the stopped agents are told
-            radio.queue_as(Outgoing { scope: team, ..Outgoing::of(airband_core::routing::KEEP_GOING.into()) }.with_act(Some(&Act::Control { control: airband_core::routing::Control::Poke })), Carry::Nothing);
+        for (radio, team, id, label) in radios {
+            // the agents are told to keep going; the chat shows whom he poked
+            radio.queue_as(Outgoing { id, scope: team, label: Some(label), ..Outgoing::of(airband_core::routing::KEEP_GOING.into()) }.with_act(Some(&Act::Control { control: airband_core::routing::Control::Poke })), Carry::Nothing);
         }
         self.shared.host.changed();
     }
@@ -153,19 +166,6 @@ impl Desk {
             radio.send_again(&id, &fresh, None);
         }
         self.shared.host.changed();
-    }
-    /// He tapped "Take over and send" on a message that did not reach an agent with no way in
-    /// ([`DeskOutgoing::take_over`]): its computer takes that agent over, and then the message goes to it, once.
-    /// When the take-over does not happen the message stays as it was, not delivered, and he is told why.
-    /// Blocks: call it off the main thread.
-    pub fn take_over_and_send(&self, id: String) -> Result<(), RadioError> {
-        let agent = self.view().sending.into_iter().find(|o| o.id == id).and_then(|o| o.take_over).ok_or_else(|| RadioError::gone("message"))?;
-        // the computer that has the agent is the one the message did not reach it on
-        let radio = self.senders_of(&id).into_iter().find(|r| r.unsent_one(&id).and_then(|o| o.undelivered).is_some_and(|u| u.missed().iter().any(|m| m.agent == agent))).ok_or_else(|| RadioError::gone("message"))?;
-        radio.take_over(agent.clone())?;
-        radio.send_again(&id, &random_hex(12), Some(agent));
-        self.shared.host.changed();
-        Ok(())
     }
     /// Let go of a message that was not delivered (every copy not delivered, for words sent to several
     /// computers). Returns its words, for putting back where he types.
@@ -192,7 +192,7 @@ impl Desk {
 
 impl Desk {
     pub(super) fn deliver(&self, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>) -> Option<String> {
-        deliver(&self.shared, text, label, re, room, agent, None)
+        deliver(&self.shared, text, label, re, room, agent, None, None)
     }
 }
 
@@ -206,7 +206,9 @@ impl Desk {
 /// Returns typed words that could go nowhere yet, to be put back where he typed them: words he said wait in
 /// the chat with their recording instead, and anything that went is kept by an outbox until it is delivered.
 #[must_use]
-pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>) -> Option<String> {
+/// `id`: the id it goes under, when it was given one already (words that waited for his files).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, id: Option<String>) -> Option<String> {
     let takes = &shared.senses.takes;
     let typed = text.clone();
     let unsent = || {
@@ -221,7 +223,9 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
     };
     // where he was looking: where it is shown until it is delivered
     let sent_from = crate::SentFrom { room: room.clone(), agent: agent.clone() };
-    let line = |text: String| Outgoing { id: said.clone().unwrap_or_else(|| random_hex(12)), sent_from: sent_from.clone(), spoken: said.is_some(), ..Outgoing::of(text) };
+    // one id from now on: the line he sees is the line his computer's chat will have
+    let id = said.clone().or(id).unwrap_or_else(|| random_hex(12));
+    let line = |text: String| Outgoing { id: id.clone(), sent_from: sent_from.clone(), spoken: said.is_some(), ..Outgoing::of(text) };
     let text = text.trim().to_string();
     let (radio, text, re, scope, others, to) = {
         let mut state = shared.state.lock().unwrap();
@@ -260,7 +264,9 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
         // if that is another computer the files are sent there first: the words wait for them.
         let pick = match files_at(&state) {
             Some(at) if at != wanted && (tagged || aimed || re.is_some()) => {
-                let words = AfterFiles { text: text.clone(), label: label.clone(), re: re.clone(), room: room.clone(), agent: agent.clone(), said: said.clone() };
+                let words = AfterFiles { id: id.clone(), at: now_ms(), text: text.clone(), label: label.clone(), re: re.clone(), room: room.clone(), agent: agent.clone(), said: said.clone() };
+                let going = looks(state.uploads.iter());
+                keep_looks(&mut state, &id, going);
                 if !move_files(shared, &mut state, &at, &wanted, words) {
                     drop(state);
                     return unsent();
@@ -279,12 +285,16 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
                 drop(state);
                 return unsent();
             }
-            state.after_files = Some(AfterFiles { text, label, re, room, agent, said: said.clone() });
+            state.after_files = Some(AfterFiles { id: id.clone(), at: now_ms(), text, label, re, room, agent, said: said.clone() });
+            let going = looks(state.uploads.iter());
+            keep_looks(&mut state, &id, going);
             drop(state);
             shared.host.changed();
             return None;
         }
-        // the ones that have arrived leave with this message
+        // the ones that have arrived leave with this message, as they look on the phone
+        let going = looks(state.uploads.iter().filter(|u| u.station == pick && u.shown.state == UploadState::Ready));
+        keep_looks(&mut state, &id, going);
         state.files_went(&pick, &[]);
         let Some(computer) = state.computer(&pick) else {
             drop(state);

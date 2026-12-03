@@ -1,36 +1,23 @@
 //! What he says is kept whatever the live listening does: against a stand-in service on this machine that
 //! answers, drops the line, or never gives its final words.
 use super::*;
-use crate::ears_stream::{Socket, Wire};
+use crate::ears_stream::{Opening, Piece, Wire};
 use crate::takes::Stage;
 use crate::takes::tests::{Folder, speech};
 use std::collections::VecDeque;
 use std::net::{TcpListener, TcpStream};
 use tungstenite::Message;
-use tungstenite::stream::MaybeTlsStream;
 
 /// The stand-in's own way of talking: sound goes as binary; it answers words it has not finished as text and
-/// its final words as binary, which ends its turn. The port it is at is the pass's token.
-const WIRE: Wire = Wire { connect, audio: |_, bytes| Message::binary(bytes.to_vec()), end: |_| Message::text("end"), read, header: false, reopens: false };
+/// its final words as binary, which ends its turn. Where it is, is its row's `stream`.
+const WIRE: Wire = Wire { opening: |_, _| Opening::default(), audio: |_, bytes| Message::binary(bytes.to_vec()), end: |_| Message::text("end"), read, header: false, reopens: false };
 const LISTENER: Listener = Listener { is: Interface { name: "stand-in", can: &[], told: &[] }, wire: &WIRE, pass: |_, _, _, _| Err(String::new()), once: true };
 
-fn connect(pass: &Pass, _: &str) -> Result<Socket, ()> {
-    let tcp = TcpStream::connect(("127.0.0.1", pass.token.parse::<u16>().map_err(|_| ())?)).map_err(|_| ())?;
-    let (socket, _) = tungstenite::client(format!("ws://127.0.0.1:{}/", pass.token), MaybeTlsStream::Plain(tcp)).map_err(|_| ())?;
-    if let MaybeTlsStream::Plain(tcp) = socket.get_ref() {
-        tcp.set_read_timeout(Some(Duration::from_millis(12))).ok();
-    }
-    Ok(socket)
-}
-fn read(m: &Message, kept: &mut Vec<String>, ended: &mut bool, _: &str) -> Option<String> {
+fn read(m: &Message) -> Vec<Piece> {
     match m {
-        Message::Text(t) => Some(t.to_string()),
-        Message::Binary(b) => {
-            kept.push(String::from_utf8_lossy(b).into_owned());
-            *ended = true;
-            None
-        }
-        _ => None,
+        Message::Text(t) => vec![Piece::SoFar(t.to_string())],
+        Message::Binary(b) => vec![Piece::Finished(String::from_utf8_lossy(b).into_owned()), Piece::TurnEnded],
+        _ => Vec::new(),
     }
 }
 
@@ -108,8 +95,8 @@ fn ears_in(dir: &Folder) -> Ears {
     Ears::new(Arc::new(Senses { takes: crate::takes::Takes::open(&dir.path()).0, ..Senses::default() }))
 }
 fn by_stand_in(port: u16) -> super::Mic {
-    let by: By = serde_json::from_value(serde_json::json!({ "interface": "stand-in" })).unwrap();
-    let grant = Pass { dialect: "stand-in".into(), token: port.to_string(), set: BTreeMap::new(), phrases: Vec::new(), by, until: None };
+    let by: By = serde_json::from_value(serde_json::json!({ "interface": "stand-in", "with": { crate::models::field::STREAM.name(): format!("ws://127.0.0.1:{port}/") } })).unwrap();
+    let grant = Pass { dialect: "stand-in".into(), token: String::new(), set: BTreeMap::new(), phrases: Vec::new(), by, until: None };
     super::Mic::Live { with: &LISTENER, pass: Arc::new(move || Ok(grant.clone())) }
 }
 fn kept(ears: &Ears, dir: &Folder, id: &str) -> (Option<Stage>, Option<usize>) {
@@ -244,13 +231,15 @@ fn an_upload_closes_the_microphone_when_he_stops_and_not_after_the_upload() {
     assert!(tape.record_read().is_empty());
 }
 
+/// However long he talks, every sample is kept: the microphone is his to close, and nothing past any length
+/// is let go (the phone once held at most four minutes of it).
 #[test]
-fn a_take_ends_at_the_longest_one_is() {
+fn a_take_is_as_long_as_he_talks() {
     let dir = Folder::new();
     let ears = ears_in(&dir);
-    // a microphone left open, giving sound for as long as it is read
-    let longest = crate::takes::LONGEST as usize;
-    let mic = Mic::of(&vec![1u8; longest + 32000], Duration::ZERO);
+    // a microphone left open for ten minutes
+    let longest = crate::ears::RATE as usize * 2 * 600;
+    let mic = Mic::of(&vec![1u8; longest], Duration::ZERO);
     let capture = ears.takes().capture(Aim::default());
     let tape = capture.tape(&mic);
     let mut read = 0;
@@ -265,7 +254,6 @@ fn a_take_ends_at_the_longest_one_is() {
         }
     });
     assert_eq!(read, longest);
-    // the microphone is closed for him there
     assert!(*mic.stopped.lock().unwrap());
     assert_eq!(kept(&ears, &dir, &capture.id).1, Some(longest));
 }

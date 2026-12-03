@@ -131,11 +131,34 @@ impl Desk {
         self.shared.host.changed();
         Ok(now)
     }
-    /// Stop what an agent is doing, now: one its computer runs itself. What he said to it meanwhile it then
-    /// reads together. Blocks: call it off the main thread.
-    pub fn stop_agent(&self, agent: String) -> Result<(), RadioError> {
-        let radio = self.agent_radio(&agent)?;
-        radio.stop_agent(agent)
+    /// He asked to stop what an agent is doing: he is asked first, naming it and its computer
+    /// ([`DeskView::stopping`]). Wherever he asked from (the top of its chat, the agents list), the asking is
+    /// the same.
+    pub fn ask_stop(&self, agent: String) {
+        self.shared.state.lock().unwrap().stopping = Some(agent);
+        self.shared.host.changed();
+    }
+    /// He did not mean it: nothing is stopped.
+    pub fn cancel_stop(&self) {
+        self.shared.state.lock().unwrap().stopping = None;
+        self.shared.host.changed();
+    }
+    /// He said yes: what the agent he was asked about is doing stops now, when there is still something to
+    /// stop. One that stopped working meanwhile is left as it is. What he said to it meanwhile it then reads
+    /// together. Blocks: call it off the main thread.
+    pub fn confirm_stop(&self) -> Result<(), RadioError> {
+        let (agent, radio) = {
+            let mut state = self.shared.state.lock().unwrap();
+            let Some(agent) = state.stopping.take() else { return Ok(()) };
+            let can = state.everyone().into_iter().any(|a| a.id == agent && a.stops == Some(true));
+            (agent.clone(), state.radio_with_agent(&agent).filter(|_| can))
+        };
+        self.shared.host.changed();
+        match radio {
+            Some(radio) => radio.stop_agent(agent),
+            // it finished, or left, before he said yes: nothing to stop
+            None => Ok(()),
+        }
     }
     /// End an agent its computer runs itself: it finishes and leaves the radio. Blocks: call it off the main thread.
     pub fn end_agent(&self, agent: String) -> Result<(), RadioError> {
@@ -159,10 +182,5 @@ impl Desk {
             self.shared.host.changed();
         }
         done
-    }
-    /// Have its computer take over an agent he started in a terminal. Blocks: call it off the main thread.
-    pub fn take_over(&self, agent: String) -> Result<(), RadioError> {
-        let radio = self.agent_radio(&agent)?;
-        radio.take_over(agent)
     }
 }

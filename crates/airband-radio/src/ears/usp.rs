@@ -1,18 +1,18 @@
 //! Listening over the Universal Speech Protocol, the wire format of a speech SDK's streaming connection: a
 //! text message is headers, a blank line and JSON; an audio message is a two-byte header length, headers, then
 //! the audio. The service answers with `speech.hypothesis` (what it has so far, revised as he goes on) and
-//! `speech.phrase` (a finished stretch). Where the service is, where its pass is asked for and how the key is
-//! presented are its row's to say (`stream`, `pass`, `auth`).
+//! `speech.phrase` (a finished stretch), in the simple format this reads. Where the service is (with anything
+//! else its address is to say, such as how it writes words it would mask), where its pass is asked for and how
+//! the key is presented are its row's to say (`stream`, `pass`, `auth`).
 #![expect(clippy::disallowed_macros, reason = "a listening service's own messages")]
 use super::*;
-use crate::ears_stream::{Socket, Wire, dial, read_briefly};
+use crate::ears_stream::{Opening, Piece, Wire};
 use serde_json::json;
 use tungstenite::Message;
-use tungstenite::client::IntoClientRequest;
 
 pub(super) const LISTENER: Listener = Listener { is: Interface { name: "usp", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: false };
 
-const WIRE: Wire = Wire { connect, audio, end: |request| audio(request, &[]), read, header: true, reopens: true };
+const WIRE: Wire = Wire { opening, audio, end: |request| audio(request, &[]), read, header: true, reopens: true };
 
 /// `2026-11-19T10:00:00.000Z`, as the service wants on every message.
 fn stamp() -> String {
@@ -39,40 +39,27 @@ fn parse(message: &str) -> Option<(String, Value)> {
     Some((path, serde_json::from_str(body).unwrap_or(Value::Null)))
 }
 
-/// Open the connection and say what is coming: the microphone's format, and the names worth listening for.
-fn connect(grant: &Pass, request: &str) -> Result<Socket, ()> {
-    let (url, host) = grant.stream()?;
-    let url = super::with_query(&url, &[("language", grant.get(crate::models::field::LANGUAGE.name())), ("format", "simple"), ("profanity", "raw")]);
-    let mut req = url.into_client_request().map_err(|_| ())?;
-    req.headers_mut().insert("Authorization", airband_core::token::as_bearer(&grant.token).parse().map_err(|_| ())?);
-    req.headers_mut().insert("X-ConnectionId", random_hex(16).parse().map_err(|_| ())?);
-    let mut socket = dial(&host, req)?;
+/// Say what is coming: the microphone's format, and the names worth listening for.
+fn opening(grant: &Pass, request: &str) -> Opening {
+    let query = vec![("language", grant.get(crate::models::field::LANGUAGE.name()).to_string()), ("format", "simple".to_string())];
     let config = json!({ "context": { "system": { "name": "airband", "version": env!("CARGO_PKG_VERSION") }, "os": { "platform": std::env::consts::OS, "name": "airband", "version": "1" }, "audio": { "source": { "connectivity": "Unknown", "manufacturer": "Unknown", "model": "Unknown", "type": "Microphones" } } } });
-    socket.send(text("speech.config", request, &config)).map_err(|_| ())?;
-    if !grant.phrases.is_empty() {
-        let names: Vec<Value> = grant.phrases.iter().map(|p| json!({ "Text": p })).collect();
-        socket.send(text("speech.context", request, &json!({ "dgi": { "Groups": [{ "Type": "Generic", "Items": names }] } }))).map_err(|_| ())?;
+    let mut first = vec![text("speech.config", request, &config)];
+    if !grant.phrases_sent().is_empty() {
+        let names: Vec<Value> = grant.phrases_sent().iter().map(|p| json!({ "Text": p })).collect();
+        first.push(text("speech.context", request, &json!({ "dgi": { "Groups": [{ "Type": "Generic", "Items": names }] } })));
     }
-    read_briefly(&socket);
-    Ok(socket)
+    Opening { query, bearer: true, headers: vec![("X-ConnectionId", random_hex(crate::ears_stream::REQUEST_ID))], first, ready: None }
 }
 
-/// What one message from the service says: an unfinished stretch (replacing the last), a finished one
-/// (into `kept`), or that its turn is over.
-fn read(m: &Message, kept: &mut Vec<String>, ended: &mut bool, _: &str) -> Option<String> {
+/// What one message from the service says: an unfinished stretch (replacing the last), a finished one, or
+/// that its turn is over.
+fn read(m: &Message) -> Vec<Piece> {
     match m.to_text().ok().and_then(parse) {
-        Some((path, v)) if path == "speech.hypothesis" => v["Text"].as_str().map(String::from),
-        Some((path, v)) if path == "speech.phrase" => {
-            if let Some(t) = v["DisplayText"].as_str().map(str::trim).filter(|t| !t.is_empty() && v["RecognitionStatus"] == "Success") {
-                kept.push(t.to_string());
-            }
-            Some(String::new())
-        }
-        Some((path, _)) if path == "turn.end" => {
-            *ended = true;
-            None
-        }
-        _ => None,
+        Some((path, v)) if path == "speech.hypothesis" => v["Text"].as_str().map(|t| Piece::SoFar(t.into())).into_iter().collect(),
+        // one it did not recognise is a finished stretch with no words in it
+        Some((path, v)) if path == "speech.phrase" => vec![Piece::Finished(v["DisplayText"].as_str().filter(|_| v["RecognitionStatus"] == "Success").unwrap_or_default().into())],
+        Some((path, _)) if path == "turn.end" => vec![Piece::TurnEnded],
+        _ => Vec::new(),
     }
 }
 

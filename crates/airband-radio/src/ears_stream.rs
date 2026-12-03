@@ -14,14 +14,31 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
-#[cfg(feature = "stand-ins")]
 use tungstenite::client::IntoClientRequest;
 
 pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
-/// A WebSocket to `host`, over the same TLS as every other request this library makes, with the same roots.
-/// Reads and writes give up after six seconds until the caller says otherwise.
-pub(crate) fn dial(host: &str, req: tungstenite::handshake::client::Request) -> Result<Socket, ()> {
+/// How long the line is given to connect, and each read or write on it while it opens.
+const LINE_WAIT: Duration = Duration::from_secs(6);
+
+/// How long a read waits once the connection is open: a moment, so sound keeps going out.
+const GLANCE: Duration = Duration::from_millis(12);
+
+/// How long the connection is waited for once he has finished, when it was not up yet.
+const OPEN_WAIT: Duration = Duration::from_secs(12);
+
+/// The least a service is given to finish all he said, after the end of the sound went.
+const LEAST_FINISH: Duration = Duration::from_secs(5);
+
+/// The most of the microphone's reads kept unsent while there is no connection: two minutes of them.
+const MOST_UNSENT: usize = 1200;
+
+/// How many random bytes name a request to a service.
+pub(crate) const REQUEST_ID: usize = 16;
+
+/// A WebSocket to `url`, over the same TLS as every other request this library makes, with the same roots, for
+/// a `wss` address. Reads and writes give up after six seconds until the caller says otherwise.
+fn dial(url: &url::Url, req: tungstenite::handshake::client::Request) -> Result<Socket, ()> {
     // a build for the end-to-end suites reaches a stand-in on this machine in the service's place
     #[cfg(feature = "stand-ins")]
     if let Some(to) = airband_io::http::stand_in(&req.uri().to_string()) {
@@ -30,15 +47,21 @@ pub(crate) fn dial(host: &str, req: tungstenite::handshake::client::Request) -> 
         let at = there.uri().authority().map(|a| a.to_string()).ok_or(())?;
         there.headers_mut().insert("host", at.parse().map_err(|_| ())?);
         let tcp = TcpStream::connect(at.as_str()).map_err(|_| ())?;
-        tcp.set_read_timeout(Some(Duration::from_secs(6))).ok();
+        tcp.set_read_timeout(Some(LINE_WAIT)).ok();
         let (socket, _) = tungstenite::client(there, MaybeTlsStream::Plain(tcp)).map_err(|_| ())?;
         return Ok(socket);
     }
-    let address = (host, 443).to_socket_addrs().map_err(|_| ())?.next().ok_or(())?;
-    let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(6)).map_err(|_| ())?;
+    let host = url.host_str().ok_or(())?;
+    let address = (host, url.port_or_known_default().ok_or(())?).to_socket_addrs().map_err(|_| ())?.next().ok_or(())?;
+    let tcp = TcpStream::connect_timeout(&address, LINE_WAIT).map_err(|_| ())?;
     tcp.set_nodelay(true).ok();
-    tcp.set_read_timeout(Some(Duration::from_secs(6))).ok();
-    tcp.set_write_timeout(Some(Duration::from_secs(6))).ok();
+    tcp.set_read_timeout(Some(LINE_WAIT)).ok();
+    tcp.set_write_timeout(Some(LINE_WAIT)).ok();
+    // only a secure address is reached over TLS; any other is plain, as the address itself says
+    if url.scheme() != "wss" {
+        let (socket, _) = tungstenite::client(req, MaybeTlsStream::Plain(tcp)).map_err(|_| ())?;
+        return Ok(socket);
+    }
     // the same TLS as every other request this library makes, with the same roots
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().map_err(|_| ())?.with_root_certificates(roots).with_no_client_auth();
@@ -47,35 +70,147 @@ pub(crate) fn dial(host: &str, req: tungstenite::handshake::client::Request) -> 
 }
 
 /// From here on a read waits only a moment, so audio keeps going out while answers are looked for.
-pub(crate) fn read_briefly(socket: &Socket) {
+fn read_briefly(socket: &Socket) {
     match socket.get_ref() {
         MaybeTlsStream::Rustls(stream) => {
-            stream.get_ref().set_read_timeout(Some(Duration::from_millis(12))).ok();
+            stream.get_ref().set_read_timeout(Some(GLANCE)).ok();
         }
         MaybeTlsStream::Plain(tcp) => {
-            tcp.set_read_timeout(Some(Duration::from_millis(12))).ok();
+            tcp.set_read_timeout(Some(GLANCE)).ok();
         }
         _ => {}
     }
 }
 
+/// What a dialect says as its connection opens. Everything else about opening one is the same for every
+/// live service ([`open`]): the address its row gives, the request, the line, and reading briefly after.
+#[derive(Default)]
+pub(crate) struct Opening {
+    /// Added to the query of the address the row gives (`stream`).
+    pub query: Vec<(&'static str, String)>,
+    /// The pass goes in the request's own header, as a bearer token. Without, the dialect put it in `query`.
+    pub bearer: bool,
+    /// Further headers the request carries.
+    pub headers: Vec<(&'static str, String)>,
+    /// Sent first, as soon as it is open, in order.
+    pub first: Vec<Message>,
+    /// How the service says it is ready, when it says so: nothing is sent before. Each of its messages until
+    /// then is read by this.
+    pub ready: Option<fn(&Value) -> Ready>,
+}
+
+/// What one of a service's first messages says about the connection.
+pub(crate) enum Ready {
+    /// It is ready for sound.
+    Yes,
+    /// It will not take this connection.
+    Refused,
+    /// Something else: the next message is read.
+    NotYet,
+}
+
+/// One of a service's messages as JSON, in a text frame or a binary one. Nothing when it is not JSON.
+pub(crate) fn json(m: &Message) -> Option<Value> {
+    match m {
+        Message::Text(t) => serde_json::from_str(t.as_str()).ok(),
+        Message::Binary(b) => serde_json::from_slice(b).ok(),
+        _ => None,
+    }
+}
+
+/// Where the connection is made: the row's address (`stream`), with `query` after whatever query it has of its
+/// own, each value encoded.
+fn address(grant: &Pass, query: &[(&'static str, String)]) -> Result<url::Url, ()> {
+    let mut url = grant.stream()?;
+    if !query.is_empty() {
+        let pairs: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let added = crate::with_query("", &pairs);
+        let all = [url.query(), added.strip_prefix('?')].into_iter().flatten().filter(|q| !q.is_empty()).collect::<Vec<_>>().join("&");
+        url.set_query(Some(&all));
+    }
+    Ok(url)
+}
+
+/// Open the connection to where the pass's row says, as the dialect says to (`opening`), and wait until the
+/// service is ready when it says when it is. Err when it could not be opened or the service would not take it.
+fn open(grant: &Pass, opening: Opening) -> Result<Socket, ()> {
+    let url = address(grant, &opening.query)?;
+    let mut req = url.as_str().into_client_request().map_err(|_| ())?;
+    if opening.bearer {
+        req.headers_mut().insert("Authorization", airband_core::token::as_bearer(&grant.token).parse().map_err(|_| ())?);
+    }
+    for (name, value) in &opening.headers {
+        req.headers_mut().insert(*name, value.parse().map_err(|_| ())?);
+    }
+    let mut socket = dial(&url, req)?;
+    for m in opening.first {
+        socket.send(m).map_err(|_| ())?;
+    }
+    if let Some(ready) = opening.ready {
+        loop {
+            let m = socket.read().map_err(|_| ())?;
+            if m.is_close() {
+                return Err(());
+            }
+            match json(&m).as_ref().map_or(Ready::NotYet, ready) {
+                Ready::Yes => break,
+                Ready::Refused => return Err(()),
+                Ready::NotYet => {}
+            }
+        }
+    }
+    read_briefly(&socket);
+    Ok(socket)
+}
+
+/// What one of a service's messages says of what he has said.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Piece {
+    /// The stretch it has not finished, whole, in place of the one before.
+    SoFar(String),
+    /// More of the stretch it has not finished, added to the end of it.
+    More(String),
+    /// A stretch it has finished: kept, and the next one starts from nothing. Empty when it heard no words in it.
+    Finished(String),
+    /// It has ended its turn.
+    TurnEnded,
+}
+
 /// How one live service is spoken to. Everything else about listening live (the microphone, when he has
 /// finished, what is shown as he talks, carrying on after the service ends a turn) is the same for all.
 pub(crate) struct Wire {
-    /// Open the connection and say what is coming.
-    pub connect: fn(&Pass, &str) -> Result<Socket, ()>,
+    /// What it is told as the connection opens ([`open`]), under this request.
+    pub opening: fn(&Pass, &str) -> Opening,
     /// One piece of the microphone's sound.
     pub audio: fn(&str, &[u8]) -> Message,
     /// No more sound is coming: say what you have.
     pub end: fn(&str) -> Message,
-    /// What one of its messages says: the unfinished stretch if it changed, given the one so far (a service
-    /// that sends only what is new adds it to that). Finished stretches go into the list; the flag is set when
-    /// it has ended its turn.
-    pub read: fn(&Message, &mut Vec<String>, &mut bool, &str) -> Option<String>,
+    /// What one of its messages says, in order.
+    pub read: fn(&Message) -> Vec<Piece>,
     /// A recording's header goes first, before any sound.
     pub header: bool,
     /// When it ends a turn while he still has the microphone open, a new connection is needed to go on.
     pub reopens: bool,
+}
+
+/// A piece the service said, taken in: a finished stretch goes into `kept`, and the end of its turn sets
+/// `ended`. Returns the unfinished stretch when it changed, given the one so far.
+fn take(piece: Piece, kept: &mut Vec<String>, ended: &mut bool, so_far: &str) -> Option<String> {
+    match piece {
+        Piece::SoFar(now) => Some(now.trim().to_string()),
+        Piece::More(more) => Some(format!("{so_far}{more}")),
+        Piece::Finished(done) => {
+            let done = done.trim();
+            if !done.is_empty() {
+                kept.push(done.to_string());
+            }
+            Some(String::new())
+        }
+        Piece::TurnEnded => {
+            *ended = true;
+            None
+        }
+    }
 }
 
 /// Whatever the service has said since last asked, without waiting for more. `kept` gathers finished stretches;
@@ -86,8 +221,10 @@ fn drain(wire: &Wire, socket: &mut Socket, kept: &mut Vec<String>, ended: &mut b
         match socket.read() {
             Ok(m) if m.is_close() => return Err(()),
             Ok(m) if m.is_text() || m.is_binary() => {
-                if let Some(now) = (wire.read)(&m, kept, ended, hypothesis.as_deref().unwrap_or(so_far)) {
-                    hypothesis = Some(now);
+                for piece in (wire.read)(&m) {
+                    if let Some(now) = take(piece, kept, ended, hypothesis.as_deref().unwrap_or(so_far)) {
+                        hypothesis = Some(now);
+                    }
                 }
             }
             Ok(_) => {}
@@ -110,7 +247,7 @@ pub(crate) type PassFor = Arc<dyn Fn() -> Result<Pass, String> + Send + Sync>;
 pub(crate) fn live(wire: &'static Wire, pass: PassFor, host: &dyn RadioHost, rate: u32, header: Vec<u8>, manual: bool) -> Result<Option<String>, Unheard> {
     // what goes first on every connection: a recording's header, for a service that wants one
     let header: Vec<Vec<u8>> = if wire.header { vec![header] } else { Vec::new() };
-    let request = random_hex(16);
+    let request = random_hex(REQUEST_ID);
     // The pass is asked for and the connection opened on a thread of their own, while the microphone is already
     // being read here: he does not wait for either before he can talk.
     let opening = connect(wire, &pass, &request);
@@ -121,8 +258,6 @@ pub(crate) fn live(wire: &'static Wire, pass: PassFor, host: &dyn RadioHost, rat
 /// The listening itself, on a stream made ready.
 fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: u32, manual: bool) -> Result<Option<String>, Unheard> {
     let mut end = Endpointer::new(rate);
-    // a microphone he left open is closed for him once the take is as long as one is ([`crate::takes::Tape`]):
-    // what he said is kept and goes as said
     loop {
         let bytes = host.record_read();
         if bytes.is_empty() {
@@ -130,7 +265,7 @@ fn listen(stream: &mut Stream, wire: &'static Wire, host: &dyn RadioHost, rate: 
         }
         let mut verdict = Speech::Waiting;
         if !manual {
-            for frame in samples(&bytes).chunks(320) {
+            for frame in samples(&bytes).chunks(crate::ears::FRAME) {
                 verdict = end.feed(frame);
                 if matches!(verdict, Speech::Finished | Speech::Silence) {
                     break;
@@ -176,7 +311,7 @@ fn connect(wire: &'static Wire, pass: &PassFor, request: &str) -> Receiver<Opene
     let (pass, request) = (pass.clone(), request.to_string());
     thread::spawn(move || {
         // with no pass to be had there is nothing to connect with, and the service's reason is kept
-        tx.send(pass().map_err(Some).and_then(|grant| (wire.connect)(&grant, &request).map_err(|()| None))).ok();
+        tx.send(pass().map_err(Some).and_then(|grant| open(&grant, (wire.opening)(&grant, &request)).map_err(|()| None))).ok();
     });
     rx
 }
@@ -215,7 +350,7 @@ impl Stream<'_> {
     /// A new connection, under a new request, its header first, then the sound the last one was never sent.
     fn reconnect(&mut self) {
         self.socket = None;
-        self.request = random_hex(16);
+        self.request = random_hex(REQUEST_ID);
         self.opening = connect(self.wire, &self.pass, &self.request);
         let unsent = std::mem::take(&mut self.waiting).into_iter().skip(self.header_unsent);
         self.waiting = self.header.iter().cloned().chain(unsent).collect();
@@ -243,13 +378,13 @@ impl Stream<'_> {
         let lead = self.header_unsent;
         self.waiting.push_back(bytes);
         // with no connection for a long while, the oldest sound goes: two minutes are kept
-        while self.waiting.len() > 1200 {
+        while self.waiting.len() > MOST_UNSENT {
             self.waiting.remove(lead);
             self.cut |= sending;
         }
         if !sending {
             // not speaking yet: keep only the header and the last half second
-            while self.waiting.len() > 5 + lead {
+            while self.waiting.len() > crate::ears::LEAD + lead {
                 self.waiting.remove(lead);
             }
         }
@@ -336,7 +471,7 @@ impl Stream<'_> {
     fn last(&mut self) -> Result<(), Unheard> {
         let mut s = match self.socket.take() {
             Some(s) => s,
-            None => match self.opening.recv_timeout(Duration::from_secs(12)) {
+            None => match self.opening.recv_timeout(OPEN_WAIT) {
                 Ok(Ok(s)) => s,
                 Ok(Err(why)) => return Err(not_opened(why)),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(Unheard::TimedOut),
@@ -354,7 +489,7 @@ impl Stream<'_> {
         // The service's own end of its turn is what is waited for, or the line going. A service that says
         // neither is given at most as long as the sound it was sent, and never less than a few seconds, to
         // finish all of it.
-        let until = Instant::now() + Duration::from_millis((self.sent * 1000 / (u64::from(self.rate) * 2)).max(5000));
+        let until = Instant::now() + Duration::from_millis(self.sent * 1000 / (u64::from(self.rate) * 2)).max(LEAST_FINISH);
         while !self.ended && Instant::now() < until {
             if let Some(now) = drain(self.wire, &mut s, &mut self.kept, &mut self.ended, &self.unfinished).map_err(|()| Unheard::Dropped)? {
                 self.tell(&now);
@@ -371,9 +506,6 @@ fn not_opened(why: Option<String>) -> Unheard {
         Some(why) => Unheard::Service { why },
         None => Unheard::Unreachable,
     }
-}
-
-impl Stream<'_> {
 }
 
 /// A recording played in place of the microphone, at the speed it was spoken, for the tests: it hears what a
@@ -433,7 +565,33 @@ mod tests {
     use super::*;
 
     /// A wire that never connects: what is kept is all there is.
-    const NOWHERE: Wire = Wire { connect: |_, _| Err(()), audio: |_, _| Message::text(""), end: |_| Message::text(""), read: |_, _, _, _| None, header: false, reopens: false };
+    const NOWHERE: Wire = Wire { opening: |_, _| Opening::default(), audio: |_, _| Message::text(""), end: |_| Message::text(""), read: |_| Vec::new(), header: false, reopens: false };
+
+    #[test]
+    fn what_a_service_says_is_taken_in_the_one_way_for_every_dialect() {
+        let (mut kept, mut ended) = (Vec::new(), false);
+        // the stretch so far, whole or added to; a finished one kept and the next started from nothing
+        assert_eq!(take(Piece::SoFar(" ship ".into()), &mut kept, &mut ended, "x"), Some("ship".into()));
+        assert_eq!(take(Piece::More(" it".into()), &mut kept, &mut ended, "ship"), Some("ship it".into()));
+        assert_eq!(take(Piece::Finished(" Ship it. ".into()), &mut kept, &mut ended, "ship it"), Some(String::new()));
+        // one with no words in it keeps nothing
+        assert_eq!(take(Piece::Finished("  ".into()), &mut kept, &mut ended, ""), Some(String::new()));
+        assert_eq!((kept.as_slice(), ended), (&["Ship it.".to_string()][..], false));
+        assert_eq!(take(Piece::TurnEnded, &mut kept, &mut ended, ""), None);
+        assert!(ended);
+    }
+
+    #[test]
+    fn a_dialects_query_goes_after_the_rows_own() {
+        let grant = |stream: &str| Pass { dialect: String::new(), token: String::new(), set: Default::default(), phrases: Vec::new(), by: serde_json::from_value(serde_json::json!({ "interface": "x", "with": { "stream": stream } })).unwrap(), until: None };
+        let at = |stream: &str, query: &[(&'static str, String)]| address(&grant(stream), query).map(|u| u.to_string());
+        assert_eq!(at("wss://s.example/v1/live?intent=hear", &[("token", "a b&c".into())]), Ok("wss://s.example/v1/live?intent=hear&token=a+b%26c".into()));
+        assert_eq!(at("wss://s.example/v1/live", &[("token", "t".into())]), Ok("wss://s.example/v1/live?token=t".into()));
+        assert_eq!(at("wss://s.example/v1/live?intent=hear", &[]), Ok("wss://s.example/v1/live?intent=hear".into()));
+        // a web address is reached at the same place over its WebSocket; anything else is no place to listen
+        assert_eq!(at("https://s.example/v1/live", &[]), Ok("wss://s.example/v1/live".into()));
+        assert_eq!(at("ftp://s.example/v1/live", &[]), Err(()));
+    }
 
     #[test]
     fn only_the_final_words_for_the_whole_recording_are_what_he_said() {
@@ -459,7 +617,7 @@ mod tests {
         for _ in 0..1300 {
             stream.keep(vec![0u8; 2], true);
         }
-        assert_eq!(stream.waiting.len(), 1200.max(before));
+        assert_eq!(stream.waiting.len(), MOST_UNSENT.max(before));
         assert_eq!(stream.settle(Ok(())), Err(Unheard::Dropped));
     }
 

@@ -68,7 +68,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     };
     // A poke sets going again everyone who has stopped without finishing or asking: the ones he named, or in the
     // room he is looking at, or all of them. From here on it is an ordinary message to those agents.
-    let mut shown = said.label.clone();
+    let shown = said.label.clone();
     let mut control = control;
     if control == Some(Control::Poke) {
         let stopped = app.read().stalled();
@@ -78,9 +78,9 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
             return Reply { effect: Some(Box::new(Effect::NobodyStopped)), ..say("Nobody has stopped.".into()) };
         }
         control = None;
-        // shown as it is sent: there is nothing more behind it to open
+        // what the agents are told is always the same; the chat shows the radio's line for it ("Poked shop
+        // two") when it gave one, and what was sent when not: there is nothing more behind it to open
         to.rest = airband_core::routing::KEEP_GOING.into();
-        shown = None;
     }
     // a button that hands the decision back: the agent is told so in the tower's words, whatever came with it
     if let Some(words) = button_words(said.act.as_ref()) {
@@ -394,6 +394,26 @@ mod tests {
         let to = Addressed { rest: String::new(), files: String::new(), named: Vec::new(), targets: vec![s], roster: String::new(), names: Vec::new(), everyone: Vec::new(), pending: 0, settles: None };
         let reply = controlled(&app, "radio", Control::Repeat, &to).await;
         assert!(reply.say.ends_with("The deploy is done."), "{}", reply.say);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_poke_shows_in_the_chat_as_the_radio_put_it_and_the_agents_are_told_to_keep_going() {
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on("poked", serde_json::json!({}), Arc::new(crate::tower::edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with("a", "test") };
+            inner.check_in(&a).unwrap();
+            let s = inner.find("a").unwrap().clone();
+            inner.record(Entry::said("m1".into(), &s, Some(Kind::Stalled), "Two done. I'll do the third next.".into()));
+            inner.session("a").unwrap().waiting = true;
+        }
+        let poke = Some(airband_core::radio::Act::Control { control: Control::Poke });
+        let said = airband_core::radio::Utterance { text: airband_core::routing::KEEP_GOING.into(), id: "u1".into(), label: Some("Poked shop".into()), act: poke, ..Default::default() };
+        let reply = on_utterance(&app, "radio", airband_core::routing::KEEP_GOING, &said).await;
+        assert_eq!(reply.effect.as_deref(), Some(&Effect::Sent { to: vec!["a".into()] }));
+        let line = app.read().entry("u1").map(|e| e.line());
+        assert_eq!(line.as_deref(), Some("Poked shop"), "his line is not the radio's");
     }
 
     #[tokio::test]

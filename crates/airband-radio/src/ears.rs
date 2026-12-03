@@ -20,6 +20,18 @@ use crate::takes::{Aim, Unheard};
 
 pub(crate) const RATE: u32 = 16000;
 
+/// The stretch of sound the endpointer is fed at a time, in samples: 20 ms at [`RATE`]. Wherever he is listened
+/// to, his sound is judged a frame of this length at a time.
+pub(crate) const FRAME: usize = RATE as usize / 50;
+
+/// How many of the microphone's reads from before he was judged to be speaking are kept, so his first word is
+/// not clipped: about half a second.
+pub(crate) const LEAD: usize = 5;
+
+/// How much more he has said, in samples, before a model on the device reads the recording again to show his
+/// words as he talks: half a second.
+const READ_AGAIN: usize = RATE as usize / 2;
+
 /// Said after why he was not heard: nothing of it is lost.
 pub(crate) const KEPT: &str = "Your recording is in the chat to try again.";
 
@@ -435,7 +447,7 @@ impl Ears {
                     // he has finished: the microphone closes now, with its tone, and not after the upload
                     host.record_stop();
                     host.status(RadioStatus::Sending);
-                    match crate::hears::transcribe(&with, &crate::hears::wav(RATE, &pcm), &phrases) {
+                    match crate::hears::transcribe(&with, RATE, &pcm, &phrases) {
                         Ok(text) => Got::Words(Some(text)),
                         // the service's reason names it already
                         Err(why) => Got::Failed(Unheard::Service { why }),
@@ -487,7 +499,7 @@ fn record_with(host: &dyn RadioHost, manual: bool, so_far: &mut dyn FnMut(&[i16]
         }
         let heard = samples(&bytes);
         let mut verdict = Speech::Waiting;
-        for frame in heard.chunks(320) {
+        for frame in heard.chunks(FRAME) {
             verdict = end.feed(frame);
             if matches!(verdict, Speech::Finished | Speech::Silence) {
                 break;
@@ -506,7 +518,7 @@ fn record_with(host: &dyn RadioHost, manual: bool, so_far: &mut dyn FnMut(&[i16]
             so_far(&kept);
         } else {
             lead.push_back(heard);
-            while lead.len() > 5 {
+            while lead.len() > LEAD {
                 lead.pop_front();
             }
         }
@@ -545,7 +557,7 @@ fn by_model(host: &dyn RadioHost, held: &crate::engines::Held, manual: bool) -> 
         let mut read_at = 0usize;
         // dropping `tx` when this returns ends the thread above, once the reading it is on has finished
         record_with(host, manual, &mut |kept| {
-            if kept.len() >= read_at + RATE as usize / 2 && tx.try_send(bytes(kept)).is_ok() {
+            if kept.len() >= read_at + READ_AGAIN && tx.try_send(bytes(kept)).is_ok() {
                 read_at = kept.len();
             }
         })

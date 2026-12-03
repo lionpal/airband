@@ -103,7 +103,7 @@ impl Tapped {
             Tapped::Option { .. } => String::new(),
         }
     }
-    /// What its button says.
+    /// What its button says, on one line.
     fn label(&self) -> String {
         match self {
             Tapped::YourCall => YOUR_CALL_BUTTON.into(),
@@ -111,8 +111,13 @@ impl Tapped {
         }
     }
 }
-/// The button that hands a question back to the agent that asked it.
-const YOUR_CALL_BUTTON: &str = "Your call";
+/// The button that hands a question back to the agent that asked it: YO/LO, his own name for it, kept as it is
+/// by every pass over the app's words. On one line where two cannot stack (the car's list); stacked
+/// ([`YOUR_CALL_STACKED`]) on the phone; read out as [`YOUR_CALL_HEARD`]. What it sends is
+/// [`airband_core::routing::YOUR_CALL`].
+const YOUR_CALL_BUTTON: &str = "YOLO";
+const YOUR_CALL_STACKED: &str = "YO\nLO";
+const YOUR_CALL_HEARD: &str = "Your call";
 /// Which set of buttons a notification carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 #[serde(rename_all = "kebab-case")]
@@ -246,7 +251,12 @@ pub fn notice_tap(action: String) -> Option<Tapped> {
 /// recommended (the one to mark).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AnswerButton {
+    /// What it says, on one line.
     pub words: String,
+    /// What it says on a button that has room for two short lines, when that is otherwise: the YO/LO button.
+    pub stacked: Option<String>,
+    /// What a screen reader says for it.
+    pub heard: String,
     pub tapped: Tapped,
     pub recommended: bool,
 }
@@ -255,11 +265,11 @@ pub struct AnswerButton {
 /// back. The one rule, for the chat and the car.
 #[uniffi::export]
 pub fn answer_buttons(permission: bool, options: Vec<String>, recommended: Option<u32>) -> Vec<AnswerButton> {
-    let button = |tapped: Tapped| AnswerButton { words: tapped.label(), tapped, recommended: false };
+    let button = |tapped: Tapped| AnswerButton { words: tapped.label(), stacked: (tapped == Tapped::YourCall).then(|| YOUR_CALL_STACKED.into()), heard: if tapped == Tapped::YourCall { YOUR_CALL_HEARD.into() } else { tapped.label() }, tapped, recommended: false };
     if permission {
         return [Tapped::Allow, Tapped::Deny].into_iter().map(button).collect();
     }
-    let offered = options.into_iter().enumerate().map(|(i, words)| AnswerButton { words, tapped: Tapped::Option { index: i as u32 }, recommended: recommended == Some(i as u32) });
+    let offered = options.into_iter().enumerate().map(|(i, words)| AnswerButton { heard: words.clone(), words, stacked: None, tapped: Tapped::Option { index: i as u32 }, recommended: recommended == Some(i as u32) });
     offered.chain([button(Tapped::YourCall)]).collect()
 }
 /// The button of a notification that was tapped, from the id it was made with and the answers the question
@@ -271,7 +281,7 @@ pub fn notice_button(action: String, options: Vec<String>) -> Option<AnswerButto
         Tapped::Allow | Tapped::Deny | Tapped::YourCall => tapped.words(),
         Tapped::Option { index } => options.into_iter().nth(*index as usize)?,
     };
-    Some(AnswerButton { words, tapped, recommended: false })
+    Some(AnswerButton { heard: words.clone(), words, stacked: None, tapped, recommended: false })
 }
 /// The name of the set of buttons for these answers: the same answers always get the same name.
 #[uniffi::export]
@@ -508,7 +518,9 @@ mod tests {
     fn a_question_offers_its_answers_marked_as_the_agent_recommended_then_hands_back_and_leave_never_does() {
         let row = answer_buttons(false, vec!["Ship it".into(), "Wait".into()], Some(1));
         let shown: Vec<(&str, &Tapped, bool)> = row.iter().map(|b| (b.words.as_str(), &b.tapped, b.recommended)).collect();
-        assert_eq!(shown, [("Ship it", &Tapped::Option { index: 0 }, false), ("Wait", &Tapped::Option { index: 1 }, true), ("Your call", &Tapped::YourCall, false)]);
+        assert_eq!(shown, [("Ship it", &Tapped::Option { index: 0 }, false), ("Wait", &Tapped::Option { index: 1 }, true), ("YOLO", &Tapped::YourCall, false)]);
+        let back = answer_buttons(false, Vec::new(), None).pop().unwrap();
+        assert_eq!((back.words.as_str(), back.stacked.as_deref(), back.heard.as_str()), ("YOLO", Some("YO\nLO"), "Your call"));
         // the agent gets words of the core's, and the tower words it again by what it is
         assert_eq!(Tapped::YourCall.words(), airband_core::routing::YOUR_CALL);
         assert_eq!(Tapped::YourCall.act(), Act::YourCall);

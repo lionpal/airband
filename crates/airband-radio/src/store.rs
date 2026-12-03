@@ -83,9 +83,9 @@ pub(crate) struct Store {
     /// Who is told when what he said could not be kept, once until it can be again.
     host: Option<Arc<dyn RadioHost>>,
     /// `radio.json`: the chat.
-    chat: airband_io::kept::Keeper,
+    chat: crate::kept::File<Chat>,
     /// `outbox.json`: his unsent words.
-    outbox: airband_io::kept::Keeper,
+    outbox: crate::kept::File<Outbox>,
 }
 
 impl Store {
@@ -95,8 +95,9 @@ impl Store {
                 host.told(told);
             }
         };
-        let (outbox, outbox_keeper, damaged) = crate::kept::open::<Outbox>(crate::kept::file(data_dir, "outbox.json"), "What you sent that has not gone yet");
-        tell(damaged);
+        // what a save that failed costs him is said for both files at once (`Store::change`)
+        let (outbox, mut outbox_file) = crate::kept::File::<Outbox>::open(data_dir, "outbox.json", "What you sent that has not gone yet", "");
+        tell(outbox_file.opened.take());
         let mut saved = Saved { outbox: outbox.into_outgoing(), ..Saved::default() };
         // what a build from before kept of his words beside the chat comes over first, so the chat alone is at
         // stake when a line of it cannot be read
@@ -108,15 +109,15 @@ impl Store {
                     saved.outbox.push(o);
                 }
             }
-            if outbox_keeper.save(&Outbox::of(&saved.outbox)) == airband_io::kept::Saved::Kept {
+            if outbox_file.save_as(Outbox::of(&saved.outbox)).saved() == airband_io::kept::Saved::Kept {
                 done.iter().for_each(|f| on_disk::let_go(f));
             }
         }
-        let (chat, chat_keeper, damaged) = crate::kept::open::<Chat>(crate::kept::file(data_dir, "radio.json"), "This computer's chat");
-        tell(damaged);
+        let (chat, mut chat_file) = crate::kept::File::<Chat>::open(data_dir, "radio.json", "This computer's chat", "");
+        tell(chat_file.opened.take());
         let outbox = std::mem::take(&mut saved.outbox);
         saved = Saved { outbox, ..chat.into_saved() };
-        Store { saved: Mutex::new(saved), moved: std::sync::Condvar::new(), host, chat: chat_keeper, outbox: outbox_keeper }
+        Store { saved: Mutex::new(saved), moved: std::sync::Condvar::new(), host, chat: chat_file, outbox: outbox_file }
     }
     /// Where fetched pictures are kept: beside the saved chat, or in the system's temporary folder when the
     /// host keeps nothing.
@@ -127,26 +128,28 @@ impl Store {
     pub(crate) fn prune_pictures(&self) {
         airband_io::files::prune_older(&self.pictures(), PICTURES_KEEP);
     }
+    /// Change what is kept, and keep it: both files are written once the lock is let go, and before this
+    /// returns, so what he said is on the phone before anything is done with it.
     pub(crate) fn change<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> T {
-        let (out, told) = {
+        let (out, outbox_save, chat_save) = {
             let mut saved = self.saved.lock().unwrap();
             // a file that could not be read as the app opened is read again first: what it holds is joined to
             // what is held
-            crate::kept::again_as::<Chat, Saved>(&self.chat, &mut saved, |found| found.unwrap_or_default().into_saved());
-            crate::kept::again_as::<Outbox, Saved>(&self.outbox, &mut saved, |found| Saved { outbox: found.unwrap_or_default().into_outgoing(), ..Saved::default() });
+            self.chat.again_as(&mut *saved, |found| found.unwrap_or_default().into_saved());
+            self.outbox.again_as(&mut *saved, |found| Saved { outbox: found.unwrap_or_default().into_outgoing(), ..Saved::default() });
             let before = Outbox::of(&saved.outbox);
             let out = f(&mut saved);
             let outbox = Outbox::of(&saved.outbox);
-            let outbox_saved = (outbox != before).then(|| self.outbox.save(&outbox));
-            let chat_saved = self.chat.save(&Chat::of(&saved));
-            // one word for him for each change, the first time in a row either could not be kept
-            let told = match (outbox_saved.as_ref().and_then(airband_io::kept::Saved::news), chat_saved.news()) {
-                (Some(why), Some(_)) => Some(format!("{} What you send and the chat are lost if the app closes.", crate::kept::not_kept(why))),
-                (Some(why), None) => Some(format!("{} What you send is lost if the app closes.", crate::kept::not_kept(why))),
-                (None, Some(why)) => Some(format!("{} The chat is lost if the app closes.", crate::kept::not_kept(why))),
-                (None, None) => None,
-            };
-            (out, told)
+            let outbox_save = (outbox != before).then(|| self.outbox.save_as(outbox));
+            (out, outbox_save, self.chat.save_as(Chat::of(&saved)))
+        };
+        let (outbox_saved, chat_saved) = (outbox_save.map(crate::kept::Save::saved), chat_save.saved());
+        // one word for him for each change, the first time in a row either could not be kept
+        let told = match (outbox_saved.as_ref().and_then(airband_io::kept::Saved::news), chat_saved.news()) {
+            (Some(why), Some(_)) => Some(format!("{} What you send and the chat are lost if the app closes.", crate::kept::not_kept(why))),
+            (Some(why), None) => Some(format!("{} What you send is lost if the app closes.", crate::kept::not_kept(why))),
+            (None, Some(why)) => Some(format!("{} The chat is lost if the app closes.", crate::kept::not_kept(why))),
+            (None, None) => None,
         };
         self.moved.notify_all();
         // told once the file is let go: whoever is told may well look at it again

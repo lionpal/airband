@@ -121,6 +121,8 @@
         "with": {
           "pass": "https://generativelanguage.googleapis.com/v1beta/auth_tokens",
           "stream": "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained",
+          "lasts": 1200,
+          "most_phrases": 100,
           "auth": {
             "header": "x-goog-api-key"
           }

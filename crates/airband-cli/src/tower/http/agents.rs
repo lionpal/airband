@@ -3,7 +3,7 @@ use super::*;
 
 /// He asked the tower to take over an agent he started in a terminal.
 pub(super) async fn takeover(State(app): State<Arc<App>>, Sent(to): Sent<at::TakeOver>) -> Answer<at::TakeOver> {
-    held::take_over(&app, &to.agent).await.map_err(no)?;
+    held::take_over(&app, &to.agent).await.map_err(|why| no(why.said()))?;
     done()
 }
 

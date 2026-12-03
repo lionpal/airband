@@ -37,8 +37,13 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         if let Some(model) = round.remodelled {
             radio.store.change(|s| s.model = model);
         }
-        if let Some(lost) = round.colours_lost {
+        if let Some(lost) = round.colours.and_then(crate::kept::Save::write) {
             shared.host.note(lost);
+        }
+        // what he wanted to say to an agent he had taken over goes now, once
+        if !round.taken_over.is_empty() {
+            let desk = Desk::on(shared.clone());
+            round.taken_over.into_iter().for_each(|(agent, then)| desk.then(&agent, Some(then)));
         }
         if let Some(why) = round.reads_trouble {
             let name = shared.state.lock().unwrap().computer_name(&station);
@@ -84,8 +89,8 @@ struct Round {
     reached: bool,
     /// What reads there has just stopped working, in words for him.
     reads_trouble: Option<String>,
-    /// The team colours could not be kept, in words for him.
-    colours_lost: Option<String>,
+    /// The team colours changed: their save, to write once the lock is let go.
+    colours: Option<crate::kept::Save>,
     /// It answered that it will never talk to this phone as things are.
     refused: bool,
     /// It is a computer of his ([`Origin::his`]).
@@ -94,6 +99,8 @@ struct Round {
     fails: u32,
     /// What it now says it is called, and its model, to be kept with its chat once the lock is let go.
     renamed: Option<String>,
+    /// Agents its roster now says were taken over, with what was to go to each once they were.
+    taken_over: Vec<(String, Vec<super::takeover::Then>)>,
     remodelled: Option<String>,
 }
 
@@ -105,7 +112,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
     let mut state = shared.state.lock().unwrap();
     let open: HashSet<String> = state.computers.iter().flat_map(|s| s.open.iter().cloned()).collect();
     let computer = state.live(station, epoch)?;
-    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours_lost: None, refused: false, his: computer.his(), fails: 0, renamed: None, remodelled: None };
+    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours: None, refused: false, his: computer.his(), fails: 0, renamed: None, remodelled: None, taken_over: Vec::new() };
     match got {
         Ok(followed) => {
             let feed = &followed.chat;
@@ -134,6 +141,9 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             }
             computer.reads_failed = followed.reads_failed;
             computer.agents = feed.agents.clone();
+            let taken_over = state.take_overs.roster(&feed.agents);
+            round.taken_over = taken_over;
+            let Some(computer) = state.live(station, epoch) else { return Some(round) };
             computer.open = feed.open.iter().cloned().collect();
             computer.quick = feed.quick.clone();
             // the radio keeps the chat itself, each line in its current form
@@ -145,7 +155,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
                 round.seen = feed.messages.clone();
             }
             state.name_everyone();
-            round.colours_lost = colour_teams(&mut state, station);
+            round.colours = colour_teams(&mut state, station);
         }
         // it answered, and will never talk to this phone as things are: he is told what to do, at once
         Err(e) if e.retry() == Retry::Never => {
@@ -178,9 +188,8 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
 }
 
 /// The teams this computer has are given their colours, beside every other computer's. Once every paired
-/// computer has answered, a colour kept for a team none of them has is let go. The words for him when the
-/// colours could not be kept.
-fn colour_teams(state: &mut State, station: &StationId) -> Option<String> {
+/// computer has answered, a colour kept for a team none of them has is let go. Their save, when they changed.
+fn colour_teams(state: &mut State, station: &StationId) -> Option<crate::kept::Save> {
     let computer = state.computer(station)?;
     let rooms: Vec<String> = computer.agents.iter().map(|a| a.room.clone()).chain(computer.messages.iter().map(|m| m.room.clone())).collect();
     let lost = state.colours.see(rooms);
@@ -188,7 +197,8 @@ fn colour_teams(state: &mut State, station: &StationId) -> Option<String> {
         return lost;
     }
     let all: std::collections::BTreeSet<String> = state.computers.iter().flat_map(|c| c.agents.iter().map(|a| a.room.clone()).chain(c.messages.iter().map(|m| m.room.clone()))).filter(|r| !r.is_empty()).collect();
-    lost.or(state.colours.keep_only(&all))
+    // the later save holds both changes
+    state.colours.keep_only(&all).or(lost)
 }
 
 /// Two computers number their agents without knowing of each other. The later one in his list is told the

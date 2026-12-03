@@ -55,7 +55,9 @@ fn n25_what_did_not_go_is_still_shown_after_a_relaunch_and_can_be_let_go() {
     // the app is opened again
     let desk = opened(&dir);
     desk.set_links(vec![nobody(1)]);
-    let shown: Vec<String> = looked(&desk, None, None).sending.into_iter().map(|o| o.id).collect();
+    // the one still on its way as his line in the chat; the one given up on with what he can do about it
+    let view = looked(&desk, None, None);
+    let shown: Vec<String> = view.feed.into_iter().filter(|m| m.sending).map(|m| m.id).chain(view.sending.into_iter().map(|o| o.id)).collect();
     let kept: Vec<String> = radio_at(&desk, 0).unsent().into_iter().map(|o| o.id).collect();
     let let_go = desk.discard_unsent(given_up.clone());
     desk.stop();
@@ -75,7 +77,7 @@ fn n26_an_attached_file_follows_its_computer_and_not_its_place_in_the_list() {
     {
         let mut state = desk.shared.state.lock().unwrap();
         let shown = DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None };
-        state.uploads.push(Upload { shown, station: super::super::ids::station_id(&nobody(2)), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into() });
+        state.uploads.push(Upload { shown, station: super::super::ids::station_id(&nobody(2)), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None });
     }
     // the second computer is unpaired; the first stays
     desk.set_links(vec![nobody(1)]);

@@ -81,9 +81,9 @@ fn a_notification_answer_goes_only_to_the_computer_it_came_from() {
 #[test]
 fn words_waiting_for_files_go_once_no_file_is_still_on_its_way() {
     let mut state = State::default();
-    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: StationId::new("s"), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into() };
+    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: StationId::new("s"), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None };
     state.uploads.push(upload(UploadState::Sending));
-    state.after_files = Some(AfterFiles { text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
+    state.after_files = Some(AfterFiles { id: "w1".into(), at: 0, text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
     assert!(settled(&mut state).is_none(), "the words went before the file got there");
     state.uploads[0].shown.state = UploadState::Failed;
     assert_eq!(settled(&mut state).map(|w| w.text).as_deref(), Some("look"));
@@ -144,7 +144,7 @@ fn a_file_that_did_not_get_there_keeps_why() {
     desk.set_links(vec![link(1)]);
     let file = std::env::temp_dir().join(format!("airband-upload-{}.png", airband_core::encode::random_hex(6)));
     std::fs::write(&file, b"not much").unwrap();
-    desk.attach(file.display().to_string(), "a.png".into(), None, None, None).unwrap();
+    desk.attach(file.display().to_string(), "a.png".into(), None, None, None, None).unwrap();
     let mut shown = None;
     for _ in 0..300 {
         shown = desk.shared.state.lock().unwrap().uploads.first().map(|u| u.shown.clone()).filter(|u| u.state == UploadState::Failed);
@@ -197,10 +197,12 @@ fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
     let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into() });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: None });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
     assert!(radio.unsent().is_empty(), "the words went ahead of the file");
-    assert_eq!(desk.view().after_files.as_deref(), Some("look at this"));
+    // shown as his line, on its way, from the moment he sent them
+    let waiting = desk.view().feed.into_iter().filter(|m| m.sending).map(|m| m.text).collect::<Vec<_>>();
+    assert_eq!(waiting, ["look at this"]);
     assert_eq!(desk.send("and this".into(), None, None, None).as_deref(), Some("and this"), "words were lost while others waited");
     // the file gets there: the words go, and nothing is left waiting
     let words = {
@@ -209,7 +211,7 @@ fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
         settled(&mut state).expect("the words were let go")
     };
     assert_eq!(words.text, "look at this");
-    assert!(desk.view().after_files.is_none());
+    assert!(desk.shared.state.lock().unwrap().after_files.is_none());
     desk.stop();
 }
 
@@ -217,6 +219,41 @@ fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
 fn a_file_with_no_computer_to_go_to_is_answered_with_why_and_never_shown_as_on_its_way() {
     // a file attached with no computer paired was given an id and went nowhere, with nothing said
     let desk = desk_with(Vec::new());
-    assert_eq!(desk.attach("/nowhere/a.png".into(), "a.png".into(), None, None, None), Err(RadioError::no_computer()));
+    assert_eq!(desk.attach("/nowhere/a.png".into(), "a.png".into(), None, None, None, None), Err(RadioError::no_computer()));
     assert!(desk.view().uploads.is_empty());
+}
+
+// A picture or video he sends shows in his line from the first frame, at its own shape, as the phone has it,
+// with how far it has got; once his computer's chat has the line, the same line keeps the same picture at the
+// same size.
+#[test]
+fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it() {
+    let desk = desk_with(vec![(link(1), Arc::default())]);
+    desk.set_links(vec![link(1)]);
+    let radio = radio_of(&desk, &link(1));
+    let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
+    let look = DeskLook { still: "/phone/clip.jpg".into(), width: 1080, height: 1920, seconds: Some(12.5) };
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: Some(look.clone()) });
+    assert_eq!(desk.send("look at this".into(), None, None, None), None);
+    // waiting for the file: his line, with the video as the phone has it, a quarter of the way there
+    let line = desk.view().feed.into_iter().find(|m| m.sending).expect("his line is not shown");
+    let id = line.id.clone();
+    assert_eq!(line.pictures, [ChatPicture { id: "f1".into(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: Some(0.25) }]);
+    // the file gets there and the words go: the same line, under the same id, with the same picture
+    let words = {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.uploads[0].shown.state = UploadState::Ready;
+        settled(&mut state).expect("the words were let go")
+    };
+    words.go(&desk.shared);
+    let o = radio.unsent().into_iter().find(|o| o.text == "look at this").expect("the words did not go");
+    assert_eq!(o.id, id, "the words went under another id than the line he saw");
+    let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
+    assert_eq!((line.sending, line.pictures[0].width, line.pictures[0].height, line.pictures[0].on_phone.as_deref(), line.pictures[0].sent), (true, 1080, 1920, Some("/phone/clip.jpg"), None));
+    // his computer's chat has it, with its own copy: still the phone's picture, at the same size, and its id
+    desk.shared.state.lock().unwrap().computers[0].messages.push(ChatMessage { his: true, pictures: vec![ChatPicture { id: "p9".into(), width: 540, height: 960, on_phone: None, seconds: None, sent: None }], ..msg(&id, 50, "you", "", false) });
+    let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
+    assert!(!line.sending);
+    assert_eq!(line.pictures, [ChatPicture { id: "p9".into(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: None }]);
+    desk.stop();
 }

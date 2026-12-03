@@ -116,7 +116,8 @@
         "interface": "realtime",
         "with": {
           "pass": "{url}/realtime/client_secrets",
-          "stream": "wss://api.openai.com/v1/realtime?intent=transcription",
+          "stream": "{url}/realtime?intent=transcription",
+          "lasts": 600,
           "auth": {
             "header": "authorization",
             "prefix": "Bearer "

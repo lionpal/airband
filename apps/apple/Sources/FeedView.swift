@@ -1,12 +1,24 @@
 import SwiftUI
+import UIKit
 
 struct FeedView: View {
     @EnvironmentObject var model: RadioModel
     @State var draft = ""
     @State var showSetup = false
+    /// His poke has just got where it was going: the button says so for a moment.
+    @State var pokedNow = false
+    /// What he sent from the box, as its button shows it: on its way (a small spinner), there (a tick for a
+    /// moment), or not sent (try again). Nothing once the button is the microphone again.
+    @State var boxSend: BoxSend?
+    enum BoxSend: Equatable { case going, there, failed }
     /// The first run: shown once, until he has been through it.
     @State private var onboarding = !UserDefaults.standard.bool(forKey: "airband.onboarded")
-    @State var showAgents = false
+    /// How far his finger has pulled the list of agents open (positive) or closed (negative), while it drags.
+    @State var drawerDrag: CGFloat = 0
+    /// How far his finger has pulled this team's or agent's chat to the right, on his way back to everyone's.
+    @State var backDrag: CGFloat = 0
+    /// How wide the chat is: how far a swipe back has to go.
+    @State var chatWidth: CGFloat = 390
     @State var showScan = false
     /// What the agents at work are doing, typed out a letter at a time. Kept here but watched only by the line that
     /// shows it (`WorkingFoot`): each letter redraws that line, not the whole chat and the box he types in.
@@ -26,6 +38,9 @@ struct FeedView: View {
     @State private var endShown = true
     @State private var scrolling = false
     @State var toEnd = 0
+    /// Where he was in each chat he scrolled back in, by what he is looking at (`chosen`): the message at the
+    /// top of the screen. A chat he left at its end has none, and opens at its end again.
+    @State private var places: [String: String] = [:]
     /// How tall the buttons over the bottom of the chat are now.
     @State private var barHeight: CGFloat = 0
     /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
@@ -49,6 +64,7 @@ struct FeedView: View {
             }
             column.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
         }
+        .overlay { if !wide && model.paired { drawer } }
         .background(Palette.ground.ignoresSafeArea())
         .foregroundStyle(Palette.ink)
         .sheet(isPresented: $showSetup) { SetupView().environmentObject(model) }
@@ -63,7 +79,7 @@ struct FeedView: View {
         }
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
         .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model) }
-        .sheet(isPresented: $showAgents) { AgentsMenu(openSetup: { showAgents = false; showSetup = true }).environmentObject(model).presentationDetents([.medium, .large]) }
+        .stopAlert()
         .task { await ticker.run { model.view.working } }
     }
 
@@ -85,7 +101,7 @@ struct FeedView: View {
                     // The chat runs on under the buttons: they sit over it, frosted, and it fades towards the bottom
                     // edge. The room they take is a margin at the chat's end, so its end always comes to rest above
                     // them however it was scrolled there.
-                    feed.overlay(alignment: .bottom) {
+                    swipeable.overlay(alignment: .bottom) {
                         VStack(spacing: 0) {
                             // the chat he already has stays readable with the computer out of reach; this says why it is still
                             if model.connecting {
@@ -136,7 +152,7 @@ struct FeedView: View {
         .onAppear {
             if Dev.flag("devQuick") { showQuick = true }
             if Dev.flag("devAccounts") || Dev.text("devPage") != nil { showSetup = true }
-            if Dev.flag("devAgents") { showAgents = true }
+            if Dev.flag("devAgents") { model.showAgents(true) }
             // `-airband.devProse YES` opens a message with every kind of formatting in it
             if Dev.flag("devProse") { showProse = true }
             // `-airband.devNewAgent YES` opens the sheet that starts a new agent, for a screenshot
@@ -179,8 +195,10 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker)
+                FeedRows(ticker: ticker).scrollTargetLayout()
             }
+            // back in a chat he had scrolled back in: where he was, from the first frame
+            .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
             // the room the buttons take over the chat: its end comes to rest above them however it was scrolled
             .safeAreaPadding(.bottom, barHeight)
             // it opens at the latest
@@ -192,6 +210,8 @@ struct FeedView: View {
             .id(chosen)
             // and swapped at once: an animated swap draws both chats over each other for a moment
             .transaction(value: chosen) { $0.animation = nil }
+            // what he now looks at opens where he left it: at its end unless he had scrolled back
+            .onChange(of: chosen) { _, now in atEnd = places[now] == nil }
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
@@ -202,14 +222,43 @@ struct FeedView: View {
             }
             .onScrollPhaseChange { _, phase in
                 scrolling = phase != .idle
-                if phase == .idle { atEnd = endShown }
+                if phase == .idle {
+                    atEnd = endShown
+                    if endShown { places[chosen] = nil }
+                }
             }
             .scrollDismissesKeyboard(.interactively)
-            // the one swipe: from the left edge, back, wherever there is a back arrow to go back with
-            .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { g in
+            // the one swipe from the left edge: back, wherever there is a back arrow to go back with; on the view
+            // of everyone, where there is none, it pulls the list of agents open under his finger (`drawer`)
+            .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).onChanged { g in
+                guard g.startLocation.x < Drawer.edge, g.translation.width > abs(g.translation.height) || backDrag > 0 || drawerDrag > 0 else { return }
+                if team == nil { drawerDrag = max(0, g.translation.width) } else { backDrag = max(0, g.translation.width) }
+            }.onEnded { g in
                 let (dx, dy) = (g.translation.width, g.translation.height)
-                guard team != nil, g.startLocation.x < 28, dx > 60, dx > abs(dy) * 2 else { return }
-                withAnimation(.snappy(duration: 0.2)) { model.look() }
+                if team == nil {
+                    guard g.startLocation.x < Drawer.edge, drawerDrag > 0 else { return }
+                    let open = Drawer.settlesOpen(moved: dx, flung: g.predictedEndTranslation.width - dx)
+                    withAnimation(.snappy(duration: 0.25)) {
+                        drawerDrag = 0
+                        if open { model.showAgents(true) }
+                    }
+                    return
+                }
+                guard g.startLocation.x < Drawer.edge, backDrag > 0 else { return }
+                _ = dy
+                // far enough, or flung: the chat goes off to the right and everyone's is there; else it springs back
+                if dx > chatWidth * Drawer.far || g.predictedEndTranslation.width - dx > Drawer.fling {
+                    withAnimation(.snappy(duration: 0.22)) { backDrag = chatWidth } completion: {
+                        var now = Transaction()
+                        now.disablesAnimations = true
+                        withTransaction(now) {
+                            model.look()
+                            backDrag = 0
+                        }
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
+                }
             })
             // opened from a notification: once the chat has it, that message is brought into view
             .onChange(of: model.view.opening) { _, opening in
@@ -217,13 +266,21 @@ struct FeedView: View {
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(opening.message, anchor: .center) }
             }
             // what he says himself takes him to the end, wherever he was
-            .onChange(of: model.view.sending.count) { was, now in
-                if now > was { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: model.view.latest?.message) { _, now in
+                guard now != nil, model.view.latest?.sending == true else { return }
+                withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: model.view.takes.count) { was, now in
                 if now > was { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .onChange(of: toEnd) { _, _ in withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
+            // the keyboard opening, or the box he types in growing a line: at the end, the end stays just above it
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                if atEnd { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+            }
+            .onChange(of: barHeight) { was, now in
+                if atEnd, now > was { proxy.scrollTo("end", anchor: .bottom) }
+            }
             #if DEBUG
             // development only: `-airband.devBehind 1` scrolls back a little, for a screenshot of the chat under the buttons
             .task {
@@ -235,6 +292,103 @@ struct FeedView: View {
         }
     }
 
+}
+
+/// The list of his agents as a drawer from the left, on a phone: open by its button or a swipe from the left
+/// edge on the view of everyone, closed by a swipe left on it or a tap beside it. It follows the finger, and
+/// settles open or closed by how far and how fast it was pulled. Whether it is open is the core's
+/// (`view.agentsOpen`).
+enum Drawer {
+    /// How near the left edge a swipe must start to pull it.
+    static let edge: CGFloat = 28
+    /// How wide it is, at most, and as a share of the screen.
+    static let widest: CGFloat = 360
+    static let share: CGFloat = 0.86
+    /// Pulled at least this far, or flung at least this far beyond where the finger let go, it settles that way.
+    static let far: CGFloat = 0.4
+    static let fling: CGFloat = 160
+    static func width(_ screen: CGFloat) -> CGFloat { min(widest, screen * share) }
+    /// Whether a pull of `moved` points its way, flung `flung` points further, carries it there.
+    static func settlesOpen(moved: CGFloat, flung: CGFloat) -> Bool { moved > widest * far || flung > fling }
+}
+
+extension FeedView {
+    /// The list of agents, over the chat, from the left, as far open as it is.
+    var drawer: some View {
+        GeometryReader { g in
+            let width = Drawer.width(g.size.width)
+            let open = model.view.agentsOpen
+            // how much of it shows: all of it when open, less the finger's pull closed; or as far as it is pulled
+            let shown = open ? max(0, width + min(0, drawerDrag)) : min(width, drawerDrag)
+            ZStack(alignment: .leading) {
+                if shown > 0 {
+                    Color.black.opacity(0.4 * shown / width).ignoresSafeArea()
+                        .onTapGesture { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
+                    AgentsMenu(openSetup: { model.showAgents(false); showSetup = true }).environmentObject(model)
+                        .frame(width: width).background(Palette.card.ignoresSafeArea())
+                        .offset(x: shown - width)
+                        // a swipe left on it closes it, under his finger
+                        .simultaneousGesture(DragGesture(minimumDistance: 16).onChanged { d in
+                            guard open, d.translation.width < 0, abs(d.translation.width) > abs(d.translation.height) else { return }
+                            drawerDrag = d.translation.width
+                        }.onEnded { d in
+                            guard open, drawerDrag < 0 else { return }
+                            let close = Drawer.settlesOpen(moved: -d.translation.width, flung: d.translation.width - d.predictedEndTranslation.width)
+                            withAnimation(.snappy(duration: 0.25)) {
+                                drawerDrag = 0
+                                if close { model.showAgents(false) }
+                            }
+                        })
+                        .transition(.move(edge: .leading))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .animation(.snappy(duration: 0.25), value: model.view.agentsOpen)
+    }
+}
+
+extension FeedView {
+    /// The chat, which a swipe from the left edge pulls to the right on the way back to everyone's: it follows
+    /// his finger, and everyone's chat shows behind it, a little to the left and dimmed, coming into place as
+    /// it is uncovered.
+    var swipeable: some View {
+        GeometryReader { g in
+            let shown = g.size.width > 0 ? min(1, backDrag / g.size.width) : 0
+            ZStack {
+                if backDrag > 0 {
+                    Behind(lines: model.view.behind)
+                        .offset(x: -g.size.width * 0.3 * (1 - shown))
+                        .overlay(Color.black.opacity(0.35 * (1 - shown)).allowsHitTesting(false))
+                        .allowsHitTesting(false)
+                }
+                feed
+                    .background(backDrag > 0 ? Palette.ground : .clear)
+                    .shadow(color: .black.opacity(backDrag > 0 ? 0.35 : 0), radius: 12, x: -4)
+                    .offset(x: backDrag)
+            }
+            .onAppear { chatWidth = g.size.width }
+            .onChange(of: g.size.width) { _, w in chatWidth = w }
+        }
+    }
+}
+
+/// The end of everyone's chat, drawn still behind a team's or an agent's as he swipes back to it.
+private struct Behind: View {
+    let lines: [ChatMessage]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Spacer(minLength: 0)
+            ForEach(lines, id: \.id) { m in
+                if m.his { Mine(m: m) } else if m.needsYou { Question(m: m) } else { Report(m: m) }
+            }
+        }
+        .padding(.horizontal, 8).padding(.bottom, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .clipped()
+        .background(Palette.ground)
+    }
 }
 
 /// How tall the chat is, told upward by the chat itself.
@@ -270,17 +424,20 @@ private struct FeedRows: View {
                 .id(m.id)
                 // the message he opened from its notification
                 .background(model.view.opening.map { $0.message == m.id && $0.state == .here } == true ? Palette.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 18))
-                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
+                // his own line comes up from the box he sent it from; anything else fades in where it lands
+                .transition(.asymmetric(insertion: m.sending ? .offset(y: 70).combined(with: .opacity) : .opacity.combined(with: .offset(y: 12)), removal: .opacity))
             }
             if let opening = model.view.opening { OpeningLine(opening: opening) }
             // what he sent that has not reached the tower yet
             ForEach(model.view.sending, id: \.id) { o in Unsent(o: o).transition(.opacity) }
-            // what he sent while a file he attached was still on its way
-            if let waiting = model.view.afterFiles { AfterFiles(text: waiting).transition(.opacity) }
             // what he said aloud that was not heard, or not sent
             ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t).transition(.opacity) }
-            // who is at work, where a chat shows who is typing
-            if !model.view.working.isEmpty { WorkingFoot(workers: model.view.working, ticker: ticker).transition(.opacity) }
+            // who is at work, where a chat shows who is typing. Its room is kept when nobody is, so the chat
+            // above it never moves as agents start and stop
+            ZStack(alignment: .topLeading) {
+                if !model.view.working.isEmpty { WorkingFoot(workers: model.view.working, ticker: ticker).transition(.opacity) }
+            }
+            .frame(height: WorkingFoot.height, alignment: .topLeading)
             Color.clear.frame(height: 1).id("end")
         }
         .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)

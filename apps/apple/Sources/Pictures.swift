@@ -47,9 +47,10 @@ struct PictureImage: View {
                 Image(systemName: "photo").font(.system(size: 20)).foregroundStyle(Palette.quiet)
             }
         }
-        .onAppear { model.loadPicture(m, p) }
-        .task(id: model.pictureFiles[p.id]) {
-            guard let path = model.pictureFiles[p.id] else { return }
+        // one of his own: the phone's picture of it, from the first frame; otherwise fetched from his computer
+        .onAppear { if p.onPhone == nil { model.loadPicture(m, p) } }
+        .task(id: p.onPhone ?? model.pictureFiles[p.id]) {
+            guard let path = p.onPhone ?? model.pictureFiles[p.id] else { return }
             let side = side
             image = await Task.detached(priority: .userInitiated) { PictureLoader.image(path, side: side) }.value
         }
@@ -82,6 +83,22 @@ struct PictureStrip: View {
                 Button { viewing = Viewing(id: p.id) } label: {
                     PictureImage(m: m, p: p, side: 720)
                         .frame(width: still ? min(width(p), 96) : width(p), height: height).clipShape(RoundedRectangle(cornerRadius: 14))
+                        // a video of his: how long it is; on its way: how far it has got, over it
+                        .overlay(alignment: .bottomTrailing) {
+                            if let seconds = p.seconds {
+                                Text(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.5), in: Capsule()).padding(5)
+                            }
+                        }
+                        .overlay {
+                            if let sent = p.sent {
+                                ZStack {
+                                    Circle().stroke(.white.opacity(0.3), lineWidth: 3)
+                                    Circle().trim(from: 0, to: sent).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                                }
+                                .frame(width: 26, height: 26).animation(.linear(duration: 0.25), value: sent)
+                            }
+                        }
                 }
                 .buttonStyle(.plain).accessibilityLabel("Picture. Opens full screen.")
             }

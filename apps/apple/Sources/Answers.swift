@@ -78,12 +78,12 @@ struct Answers: View {
 
     private func yourCall(_ button: AnswerButton) -> some View {
         Button { model.tap(m, button.tapped); after() } label: {
-            Text(button.words).font(.system(size: 12, weight: .semibold)).lineSpacing(-2).lineLimit(2)
+            Text(button.stacked ?? button.words).font(.system(size: 13, weight: .heavy, design: .rounded)).tracking(1).lineSpacing(-2)
                 .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
                 .frame(width: 46, height: 46)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain).accessibilityLabel(button.words)
+        .buttonStyle(.plain).accessibilityLabel(button.heard)
     }
 
     /// Answer in his own words. It picks this question and opens the ordinary microphone at the bottom, which is
@@ -122,20 +122,37 @@ struct Answers: View {
         guard m.answerApart else { return nil }
         return m.agent.flatMap { model.member($0)?.agent }
     }
-    @State private var taking: DeskMember?
+    /// The answer he tapped while an answer from here would not count: given once its agent is taken over.
+    @State private var takingWith: AnswerButton?
 
-    /// In place of the answers: why one from here will not do, and the way to make it do.
+    /// In place of the answers: why one from here will not do, and the answers to tap, each of which takes the
+    /// agent over first and then gives it. While it is being taken over, that is what it says.
     private func takeOver(_ agent: DeskMember) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Answer this on your computer. From here, it gets your words as a note.")
+            Text(agent.takingOverLine ?? "Answer this on your computer, or take it over and answer here.")
                 .font(.system(size: 14)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
-            Button { taking = agent } label: {
-                Text("Take over, then answer").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ground)
-                    .frame(maxWidth: .infinity, minHeight: 46).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
+            if !agent.beingTakenOver {
+                ForEach(row.indices, id: \.self) { i in
+                    let button = row[i]
+                    Button { takingWith = button } label: {
+                        Text(button.words).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                            .multilineTextAlignment(.center).padding(.horizontal, 12).padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16)).foregroundStyle(Palette.ink)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .buttonStyle(.plain)
         }
-        .takeOverAlert($taking)
+        .alert("Take over \(agent.callsign)?", isPresented: $takingWith.isSet()) {
+            Button("Take over and answer") {
+                if let button = takingWith { model.takeOverAndAnswer(m, button.tapped); after() }
+                takingWith = nil
+            }
+            Button("Cancel", role: .cancel) { takingWith = nil }
+        } message: {
+            Text("Its terminal session ends and airband carries on the same conversation, then gives it your answer.")
+        }
     }
 
     var body: some View {

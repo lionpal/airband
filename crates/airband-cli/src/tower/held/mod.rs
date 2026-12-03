@@ -322,6 +322,25 @@ mod tests {
         assert_eq!(holder_for(&several, "tool-three"), launch::Starts::Nobody);
     }
 
+    /// A take-over he asked for is said on the roster while it is under way, and what came of it after: a
+    /// failure with its typed reason, until the next one is asked.
+    #[tokio::test]
+    async fn a_take_over_says_on_the_roster_how_it_ended() {
+        use airband_core::radio::{TakeOverFailed, TakingOver};
+        let app = crate::tower::http::tests::app("take-over");
+        app.change().check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("a", "no-such-tool") }).unwrap();
+        let roster = |app: &Arc<App>| app.read().roster_entries(&Holding::default()).into_iter().find(|r| r.id.as_str() == "a").and_then(|r| r.taking_over);
+        assert_eq!(roster(&app), None);
+        // no launcher here runs this tool's agents
+        assert_eq!(take_over(&app, "a").await, Err(TakeOverFailed::NoLauncher { tool: "no-such-tool".into() }));
+        assert_eq!(roster(&app), Some(TakingOver::Failed { why: TakeOverFailed::NoLauncher { tool: "no-such-tool".into() } }));
+        // one that is not running is said as that
+        assert_eq!(take_over(&app, "gone").await, Err(TakeOverFailed::NotRunning));
+        // under way, it says so
+        app.change().taking_over.insert("a".into(), TakingOver::Taking);
+        assert_eq!(roster(&app), Some(TakingOver::Taking));
+    }
+
     #[test]
     fn a_line_taken_back_from_one_agent_still_stands_for_another_it_reached() {
         let app = crate::tower::http::tests::app("unsend-some");

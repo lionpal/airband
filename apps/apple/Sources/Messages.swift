@@ -55,8 +55,15 @@ struct Report: View {
                         expanded.toggle()
                         if whole { model.loadFull(m) }
                     } label: {
-                        Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
-                            .frame(width: 30, height: 30).background(Palette.field, in: Circle())
+                        // while all of it is on its way, the button says so in its own place
+                        ZStack {
+                            if whole, case .loading = model.view.whole[m.id] {
+                                ProgressView().controlSize(.mini).tint(Palette.quiet)
+                            } else {
+                                Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
+                            }
+                        }
+                        .frame(width: 30, height: 30).background(Palette.field, in: Circle())
                     }
                     .buttonStyle(.plain).accessibilityLabel(whole ? "Show the short version" : "Show everything it wrote")
                 }
@@ -64,6 +71,13 @@ struct Report: View {
             // when he reads everything by default, the whole of it is fetched as the line comes on screen
             .onAppear { if whole { model.loadFull(m) } }
             .onChange(of: model.showWhole) { _, _ in if whole { model.loadFull(m) } }
+            // all of it could not be had: why, and another try
+            if whole, case .failed(let why) = model.view.whole[m.id] {
+                HStack(spacing: 10) {
+                    Text("Couldn\u{2019}t load the full reply. \(why)").font(.system(size: 13)).foregroundStyle(Palette.ask)
+                    Button("Try again") { model.loadFull(m) }.font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
+                }
+            }
             if !m.pictures.isEmpty { PictureStrip(m: m, height: 150).padding(.top, 3) }
             if !m.links.isEmpty { LinkRow(m: m).padding(.top, 3) }
         }
@@ -182,7 +196,10 @@ struct Mine: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 3) {
-            if !m.to.isEmpty {
+            if m.to.isEmpty && m.sending {
+                // on its way, with his computer to say whom it is for: the room the line takes once it does
+                Color.clear.frame(height: 26)
+            } else if !m.to.isEmpty {
                 // who it went to, with that agent's badge when it went to one. A tap shows only that agent, so
                 // what he says next goes to it
                 Button { if m.toAgents.count == 1 { model.look(agent: m.toAgents[0]) } } label: {
@@ -246,16 +263,22 @@ struct Mine: View {
             }
             }
             }
-            // has it got there, and has the agent read it: one tick when it is delivered, two and the time once
-            // the agent has taken it in (an agent busy with something else may not for a long while)
+            // on its way, got there, and read by the agent: nothing while it is on its way, one tick when it is
+            // delivered, two and the time once the agent has taken it in (an agent busy with something else may
+            // not for a long while). One line of the same height throughout, so the line above never moves
             if let delivery = model.view.latest, delivery.message == m.id {
                 HStack(spacing: 4) {
-                    Image(systemName: delivery.readAt != nil ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
-                    Text(delivery.readAt.map { "read " + Date(ms: $0).formatted(date: .omitted, time: .shortened) } ?? "delivered")
-                        .font(.system(size: 11, weight: .medium))
+                    if delivery.sending {
+                        Text("sending").font(.system(size: 11, weight: .medium))
+                    } else {
+                        Image(systemName: delivery.readAt != nil ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
+                        Text(delivery.readAt.map { "read " + Date(ms: $0).formatted(date: .omitted, time: .shortened) } ?? "delivered")
+                            .font(.system(size: 11, weight: .medium))
+                    }
                 }
+                .frame(height: 14)
                 .foregroundStyle(delivery.readAt != nil ? Palette.signal.opacity(0.85) : Palette.dim)
-                .accessibilityLabel(delivery.readAt != nil ? "Read" : "Delivered, not read yet")
+                .accessibilityLabel(delivery.sending ? "Sending" : delivery.readAt != nil ? "Read" : "Delivered, not read yet")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 50)
@@ -266,25 +289,6 @@ struct Mine: View {
 /// Something he sent that is on its way or was not delivered. Once it has been trying for a while it says how
 /// the last try went, each way it was tried. One not delivered says why, in the core's line, and stays: to try
 /// again, copy or delete, and to take over the agent it did not reach when the core says that can be done.
-/// Words he sent while a file he attached was still on its way: they wait for it, and go with it.
-struct AfterFiles: View {
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 5) {
-            Text(text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(Palette.ink.opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini).tint(Palette.quiet)
-                Text("Sends when the upload finishes").font(.system(size: 13)).foregroundStyle(Palette.quiet)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Sends when the upload finishes: \(text)")
-    }
-}
 
 struct Unsent: View {
     @EnvironmentObject var model: RadioModel

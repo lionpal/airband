@@ -27,16 +27,15 @@ use std::path::{Path, PathBuf};
 
 /// How much of what he said the phone keeps before he is told it is piling up: this many takes, or this much
 /// sound in all (about half an hour). Nothing past it is deleted: every take kept is words his computer has not
-/// taken yet. A take is at most [`LONGEST`], which [`Tape`] holds every listening to.
+/// taken yet. A take is as long as he talks: the microphone stays open until he closes it (or a reply he was
+/// asked for ends), and every sample of it is kept. A service that takes a recording of only so long is sent it
+/// in pieces ([`crate::hears::transcribe`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Keep {
     pub(crate) takes: usize,
     pub(crate) bytes: u64,
 }
 pub(crate) const KEEP: Keep = Keep { takes: 20, bytes: 64 * 1024 * 1024 };
-/// The longest one take is, in bytes of sound: four minutes. The microphone is closed for him there, and what
-/// he said goes as said.
-pub(crate) const LONGEST: u64 = crate::ears::RATE as u64 * 2 * 240;
 /// How much sound is written between flushes to the disk: about a second. A piece written and not yet flushed
 /// is still the system's to write if the app is killed.
 /// How long a call waits, once his computer has his words, for it to say what came of them before he is told it
@@ -553,7 +552,7 @@ pub(crate) struct Recorder {
     spoke: bool,
     /// He talked and stopped, or never started: what a reply opened for him (not by his own tap) ends on.
     finished: bool,
-    /// The host stopped the microphone, or the take reached [`LONGEST`].
+    /// The host stopped the microphone.
     ended: bool,
     bytes: u64,
     /// Bytes written since the file was last flushed to the disk.
@@ -607,8 +606,7 @@ pub(crate) struct Capture {
     pub(crate) aim: Aim,
     held: Mutex<Held>,
     moved: std::sync::Condvar,
-    /// The host's microphone was stopped: once, by whichever came first, his end, the take's length or the
-    /// listening's.
+    /// The host's microphone was stopped: once, by whichever came first, his end or the listening's.
     stopped: AtomicBool,
 }
 
@@ -638,25 +636,28 @@ impl Capture {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
     /// Open the host's microphone `mic` and write everything read from it to the take, until it gives its
-    /// last or the take is as long as one is ([`LONGEST`]). Blocks until then: run it on a thread of its own.
+    /// last. Blocks until then: run it on a thread of its own.
     pub(crate) fn record(&self, takes: &Takes, mic: &dyn Microphone) {
         let opened = mic.record_start(crate::ears::RATE);
         self.held().opened = Some(opened);
         self.moved.notify_all();
-        while opened && self.held().rec.bytes < LONGEST {
-            let bytes = mic.record_read();
-            if bytes.is_empty() {
-                break;
-            }
-            let told = {
-                let mut held = self.held();
-                let told = held.rec.keep(&bytes);
-                held.waiting.push_back(bytes);
-                told
-            };
-            self.moved.notify_all();
-            if let Some(told) = told {
-                takes.say(told);
+        // a microphone that did not open gives nothing
+        if opened {
+            loop {
+                let bytes = mic.record_read();
+                if bytes.is_empty() {
+                    break;
+                }
+                let told = {
+                    let mut held = self.held();
+                    let told = held.rec.keep(&bytes);
+                    held.waiting.push_back(bytes);
+                    told
+                };
+                self.moved.notify_all();
+                if let Some(told) = told {
+                    takes.say(told);
+                }
             }
         }
         // all he said is off the microphone, and on the phone
