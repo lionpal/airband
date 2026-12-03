@@ -16,6 +16,9 @@ struct Phone {
     notes: Mutex<Vec<String>>,
     /// Its listening model hears "ship it" in anything.
     hears: bool,
+    /// While set, its listening model has not made out his words yet.
+    slow: Mutex<bool>,
+    made_out: Condvar,
 }
 impl Phone {
     /// His tap closes the microphone, as the host's capture does: the core reads what is left, then nothing.
@@ -68,6 +71,7 @@ impl DeskHost for Phone {
         HostDevice::default()
     }
     fn run_model(&self, _: String, _: String, job: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+        drop(self.made_out.wait_while(self.slow.lock().unwrap(), |slow| *slow).unwrap());
         (self.hears && job == ChoiceJob::Ears).then(|| b"ship it".to_vec())
     }
 }
@@ -487,4 +491,148 @@ fn a_calls_reply_and_a_recording_the_app_closed_on_are_heard_by_themselves() {
     assert!(matches!(stage(&cut), Some(crate::takes::Stage::Sent { .. })), "what the app closed on was never heard: {:?}", stage(&cut));
     assert!(desk.view().feed.iter().any(|m| m.id == cut && m.his), "and it is his line in the chat");
     assert!(phone.notes.lock().unwrap().is_empty(), "{:?}", phone.notes.lock().unwrap());
+}
+
+/// His computers with their agents (`two`), their connections stopped so nothing he says leaves their outboxes,
+/// a listening model ready that hears "ship it", and what he says kept in `dir`.
+fn agents_desk(phone: Arc<Phone>, dir: &str) -> Desk {
+    let (takes, _) = crate::takes::Takes::open(dir);
+    let chooser = crate::choices::Chooser::open(dir, phone.device());
+    let desk = Desk { shared: Arc::new(Shared::new(two(), phone, chooser, Arc::new(Senses { takes, ..Senses::default() }), crate::keys::pretend, None)), data_dir: dir.into() };
+    ready_listening_chosen(&desk);
+    desk
+}
+
+/// What waits in the first computer's outbox.
+fn waiting(desk: &Desk) -> Vec<Outgoing> {
+    desk.shared.state.lock().unwrap().computers[0].radio.unsent()
+}
+
+/// He is in agent A's chat and presses the microphone, as the app does: with where he is looking.
+fn talk_in_chat_of_a(desk: &Desk) -> String {
+    let a = desk.shared.state.lock().unwrap().computers[0].agents[0].clone();
+    desk.look(Some(a.room.clone()), Some(a.id.clone()));
+    assert_eq!(desk.talk(None, Some(a.room), Some(a.id.clone())), MicTap::Opened);
+    a.id
+}
+
+#[test]
+fn words_he_began_in_one_agents_chat_go_to_that_agent_wherever_he_is_looking_when_they_are_made_out() {
+    // He dictated in one agent's chat, tapped send and went straight back to everyone: who it was for must be
+    // where he was when he spoke, never where he is looking once his words are made out.
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, slow: Mutex::new(true), ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let a = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    // back to everyone, before the words are made out
+    desk.look(None, None);
+    *phone.slow.lock().unwrap() = false;
+    phone.made_out.notify_all();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
+    let out = waiting(&desk).remove(0);
+    assert_eq!(out.to, vec![a], "his words went to whoever he was looking at when they were made out");
+}
+
+#[test]
+fn his_cancel_while_he_talks_sends_nothing() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    desk.cancel_talk();
+    phone.close();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+    thread::sleep(Duration::from_millis(200));
+    assert!(waiting(&desk).is_empty(), "what he let go of was sent");
+    assert!(desk.shared.senses.takes.all().is_empty(), "what he let go of was kept");
+}
+
+#[test]
+fn his_cancel_after_he_closed_the_microphone_and_before_his_words_are_made_out_sends_nothing() {
+    // the cross stays while his words are being made out: a cancel then once went on to send them
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, slow: Mutex::new(true), ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| *phone.stops.lock().unwrap() == 1));
+    desk.cancel_talk();
+    *phone.slow.lock().unwrap() = false;
+    phone.made_out.notify_all();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+    thread::sleep(Duration::from_millis(200));
+    assert!(waiting(&desk).is_empty(), "what he let go of was sent");
+    assert!(desk.shared.senses.takes.all().is_empty(), "what he let go of was kept");
+}
+
+#[test]
+fn his_cancel_after_his_words_are_waiting_to_go_takes_them_back_before_they_are_sent() {
+    // his cancel reached the core a moment after his words went into the outbox
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
+    desk.cancel_talk();
+    assert!(waiting(&desk).is_empty(), "what he let go of stayed in the outbox to be sent");
+    assert!(desk.shared.senses.takes.all().is_empty(), "what he let go of was kept");
+}
+
+#[test]
+fn his_cancel_lets_go_of_only_the_turn_he_is_on_and_not_words_of_an_earlier_one_still_being_made_out() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, slow: Mutex::new(true), ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    // the first: said and sent, still being made out
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| *phone.stops.lock().unwrap() == 1));
+    // the second, opened meanwhile, and cancelled
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    desk.cancel_talk();
+    phone.close();
+    *phone.slow.lock().unwrap() = false;
+    phone.made_out.notify_all();
+    assert!(within(|| waiting(&desk).len() == 1), "the words of his first turn were let go with his second");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(waiting(&desk).len(), 1, "what he let go of was sent");
+}
+
+#[test]
+fn words_for_an_agent_go_to_him_even_when_his_computers_list_is_still_being_had_again_as_they_go() {
+    // he went to the home screen as his words were made out; back, his computer's agents were not listed yet,
+    // and the words went to nobody, for his computer to guess who they were for
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, slow: Mutex::new(true), ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    desk.shared.state.lock().unwrap().computers.truncate(1);
+    let a = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    desk.look(None, None);
+    desk.shared.state.lock().unwrap().computers[0].agents.clear();
+    *phone.slow.lock().unwrap() = false;
+    phone.made_out.notify_all();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
+    assert_eq!(waiting(&desk).remove(0).to, vec![a], "his words went to nobody in particular");
 }

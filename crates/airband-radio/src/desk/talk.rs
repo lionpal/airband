@@ -71,6 +71,23 @@ impl State {
     }
 }
 
+/// He cancelled words of his that were heard and are on their way: wherever they wait short of his computer
+/// (an outbox, or for files to arrive) they are taken back and never sent. Words already handed to a request
+/// may still arrive.
+fn take_back(shared: &Arc<Shared>, take: &str) {
+    let radios: Vec<Arc<Radio>> = {
+        let mut state = shared.state.lock().unwrap();
+        if state.after_files.as_ref().is_some_and(|w| w.said.as_deref() == Some(take)) {
+            state.after_files = None;
+        }
+        state.computers.iter().map(|c| c.radio.clone()).collect()
+    };
+    for radio in radios {
+        radio.withdraw(take);
+    }
+    shared.host.changed();
+}
+
 /// What he is told when he opens the microphone with no computer paired.
 const NO_COMPUTER: &str = "Pair a computer first.";
 
@@ -116,7 +133,16 @@ impl Turn {
             // under the id of its recording, which is kept until his computer has it, with what he pasted;
             // words that could go nowhere wait in the chat with their recording: nothing comes back
             Listened::Said { text, take } => {
-                let _kept = deliver_his(&self.shared, text, aim.re, aim.room, aim.agent, take);
+                // he cancelled it as it was heard: its take is gone, and nothing goes
+                if take.as_deref().is_some_and(|t| !self.shared.senses.takes.has(t)) {
+                    self.heard();
+                    return;
+                }
+                let _kept = deliver_his(&self.shared, text, aim.re, aim.room, aim.agent, take.clone());
+                // he cancelled it as it went into the outbox: it is taken back before it is tried
+                if let Some(take) = take.filter(|t| !self.shared.senses.takes.has(t)) {
+                    take_back(&self.shared, &take);
+                }
             }
             // its recording waits in the chat, to be heard again: by itself once the listening service can be
             // reached, when that is all that was wrong
@@ -220,6 +246,15 @@ impl Desk {
         // what he says is on the phone from its first sample, whenever the listening comes for it
         let aim = crate::takes::Aim { re, room, agent };
         let capture = Arc::new(self.shared.senses.takes.capture(aim));
+        let cancelled = {
+            let mut state = self.shared.state.lock().unwrap();
+            state.turn_take = Some((n, capture.id.clone()));
+            state.cancelled_turn.take() == Some(n)
+        };
+        // he cancelled it in the moment before its take was made
+        if cancelled {
+            self.shared.senses.takes.let_go_of(&capture.id);
+        }
         let mic: Arc<dyn crate::Microphone> = Arc::new(DeskMic { shared: self.shared.clone() });
         {
             let (capture, mic, senses) = (capture.clone(), mic.clone(), self.shared.senses.clone());
@@ -280,13 +315,41 @@ impl Desk {
     /// He took back what he was saying, whoever opened the microphone for it: he did, or a call did for his
     /// reply. The host closes the microphone next; nothing is sent, and its recording is deleted: he chose to
     /// let it go.
+    ///
+    /// His own turn is let go of whatever it has got to short of his computer having it: while he talks, after
+    /// he closed it and before his words are made out, and once they are made out and waiting to go. Only that
+    /// turn: words of an earlier turn still being heard are his and go.
     pub fn cancel_talk(&self) {
-        self.shared.senses.takes.let_go_of_recording();
-        {
+        let turn = {
             let mut state = self.shared.state.lock().unwrap();
-            if let Mic::Open(n) = state.mic {
-                state.mic = Mic::Closing(n);
+            let n = match state.mic {
+                Mic::Open(n) => {
+                    state.mic = Mic::Closing(n);
+                    Some(n)
+                }
+                Mic::Closing(n) | Mic::Taken(n) | Mic::Heard(n) => Some(n),
+                // a call listening for his reply: that reply
+                Mic::Shut if state.listening => None,
+                // his turn was dealt with a moment before his cancel reached here: its words, if they still wait
+                Mic::Shut => state.turn_take.as_ref().map(|(n, _)| *n),
+            };
+            n.map(|n| match &state.turn_take {
+                Some((t, take)) if *t == n => Some(take.clone()),
+                _ => {
+                    state.cancelled_turn = Some(n);
+                    None
+                }
+            })
+        };
+        match turn {
+            Some(Some(take)) => {
+                if self.shared.senses.takes.let_go_of(&take) {
+                    take_back(&self.shared, &take);
+                }
             }
+            // its take is still being made: let go of as soon as it is
+            Some(None) => {}
+            None => self.shared.senses.takes.let_go_of_recording(),
         }
         self.shared.host.changed();
     }
