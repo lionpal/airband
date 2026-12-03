@@ -371,13 +371,32 @@ pub fn lock(path: &Path) -> std::io::Result<Lock> {
 
 /// Wait for the system's lock on the file at `path` itself and hold it, without making it: for a file another
 /// program keeps, which is never written through this handle. Nothing when it is not there.
+///
+/// On Windows the lock is on a file of its own in the temporary folder, named for this one: a lock there
+/// (LockFileEx) is mandatory, and one on the file itself kept every other handle from reading it or putting
+/// its new version in its place, this process's own included. That one keeps any two of airband's processes
+/// from changing it at once; nothing is left beside the other program's file.
 pub fn hold(path: &Path) -> std::io::Result<Option<Lock>> {
     let file = match std::fs::File::open(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
-    file.lock()?;
-    Ok(Some(Lock { file }))
+    #[cfg(windows)]
+    {
+        drop(file);
+        let whole = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        // Named by a hash of its whole path, as Windows compares paths (without regard to case). The hash is
+        // FNV-1a, written out here, so every airband process names it the same, whichever Rust built it: the
+        // standard library's own hasher may change from one release to the next, and a tower still running
+        // while a newer airband is installed would then hold another file.
+        let hash = whole.to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
+        lock(&std::env::temp_dir().join(format!("airband-hold-{hash:016x}.lock"))).map(Some)
+    }
+    #[cfg(not(windows))]
+    {
+        file.lock()?;
+        Ok(Some(Lock { file }))
+    }
 }
 
 /// Whether another process holds a lock on the file at `path` right now (the system's own lock, as [`lock`]

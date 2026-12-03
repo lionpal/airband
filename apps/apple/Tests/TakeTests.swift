@@ -24,6 +24,9 @@ import XCTest
         let ended = expectation(description: "ended")
         XCTAssertNil(voice.playClip(Voice.wav(frequency: 440, seconds: 2), ended: { ended.fulfill() }))
         voice.stopClip()
-        wait(for: [ended], timeout: 1)
+        // The audio session is set for playing, and set back after, on the voice's own queue and not before
+        // playClip returns. On a simulator in CI the two together take most of a second (0.8 s in a run that
+        // passed), so the wait is for those as well as for the stop.
+        wait(for: [ended], timeout: 5)
     }
 }
