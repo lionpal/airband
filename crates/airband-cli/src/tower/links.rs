@@ -45,8 +45,11 @@ impl Book {
         book.known.retain(|_, k| k.at >= oldest);
         book
     }
-    /// An agent's tool made something. It goes with the next thing that agent says.
+    /// An agent's tool made something. It goes with the next thing that agent says, the first time only: Claude
+    /// Code writes its record of a pull request again each time a command touches it (a look at its checks, a
+    /// merge), and each of those is not something made, so the card would follow every message after.
     pub(super) fn made(&mut self, agent: &str, address: &str, title: Option<String>, kind: Option<String>) {
+        let first = !self.known.contains_key(address);
         let known = self.known.entry(address.to_string()).or_default();
         known.at = airband_core::clock::now_secs();
         if kind.is_some() {
@@ -54,6 +57,9 @@ impl Book {
         }
         if title.is_some() {
             known.title = title;
+        }
+        if !first {
+            return;
         }
         let pending = self.pending.entry(agent.to_string()).or_default();
         pending.retain(|a| a != address);
@@ -124,6 +130,24 @@ mod tests {
         assert!(book.links(&kinds(), "m2", "Done.").is_empty());
         let cards = book.links(&kinds(), "m1", "The fix is at https://github.com/a/shop/pull/12 and the plan is published.");
         assert_eq!(cards.iter().map(|l| (l.name.as_str(), l.title.as_deref())).collect::<Vec<_>>(), [("Pull request", Some("a/shop #12")), ("Artifact", Some("Plan"))]);
+    }
+
+    #[test]
+    fn a_thing_said_to_be_made_again_goes_with_no_later_message() {
+        let mut book = Book::default();
+        let pr = "https://github.com/a/shop/pull/12";
+        book.made("a1", pr, Some("a/shop #12".into()), Some("pull-request".into()));
+        book.said("a1", "m1", "Opened it.");
+        // its checks looked at, then merged: the same record again each time
+        book.made("a1", pr, Some("a/shop #12".into()), Some("pull-request".into()));
+        book.said("a1", "m2", "Checks are running.");
+        book.made("a1", pr, None, Some("pull-request".into()));
+        book.said("a1", "m3", "Merged.");
+        assert_eq!(book.links(&kinds(), "m1", "Opened it.").len(), 1);
+        assert!(book.links(&kinds(), "m2", "Checks are running.").is_empty());
+        assert!(book.links(&kinds(), "m3", "Merged.").is_empty());
+        // written out, it is still a card
+        assert_eq!(book.links(&kinds(), "m4", &format!("See {pr}"))[0].name, "Pull request");
     }
 
     #[test]
