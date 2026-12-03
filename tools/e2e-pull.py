@@ -3,7 +3,8 @@
 message it is still answering for (airband_core::relay::Pulling on the tower, the relay's pull and open). Each
 half has tests against a stand-in for the other; this is the two real programs together, on this machine only.
 
-    cargo build --release -p airband-cli -p airband-relay && tools/e2e-pull.py      about a minute, no model calls
+    CARGO_TARGET_DIR=target/stand-ins cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins && CARGO_TARGET_DIR=target/stand-ins tools/e2e-pull.py
+                                                         about a minute, no model calls
 
 A relay on a throwaway folder, one tower, and then a second tower with the first one's settings copied (as when he
 copies his settings to another computer): the second is told another computer serves the pairing, and the first
@@ -17,6 +18,7 @@ import wire
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILT = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release")
 BIN, RELAY = os.path.join(BUILT, "airband"), os.path.join(BUILT, "airband-relay")
+wire.require_stand_ins(BIN)
 RELAY_PORT, FIRST_PORT, SECOND_PORT = wire.free_port(), wire.free_port(), wire.free_port()
 BASE = f"http://127.0.0.1:{RELAY_PORT}"
 work = tempfile.mkdtemp(prefix="airband-pull-e2e-")

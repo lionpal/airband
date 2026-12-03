@@ -28,7 +28,7 @@
 //!   airband hold ...             run by the tower: drive a coding tool's program it holds
 //!   airband catalog ...          the catalogue built into this program: export, sign, check, stamp
 //!   airband triage | progress    try what reads messages by hand, on standard input
-//!   airband --version            which version this is
+//!   airband --version            which version this is (`airband version --json`: and what it was built with)
 #![warn(clippy::let_underscore_must_use)]
 // test code may touch files and build JSON by hand to stand in for the outside
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros, clippy::let_underscore_must_use))]
@@ -101,12 +101,44 @@ pub(crate) fn words(command: &str, args: &[String], takes: &[&str], switches: &[
     Ok(read)
 }
 
+/// What `airband version --json` prints: this build's version, and the features it was compiled with, so a
+/// harness can tell a build that reads the end-to-end suites' stand-ins from one that ignores them.
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+struct Build {
+    version: &'static str,
+    features: Vec<Feature>,
+}
+
+/// A feature a build may be compiled with, by its name in Cargo.toml.
+#[derive(Debug, Clone, Copy, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Feature {
+    StandIns,
+}
+
+/// This build, as `airband version --json` states it.
+fn build() -> Build {
+    let features = [(Feature::StandIns, cfg!(feature = "stand-ins"))].into_iter().filter(|(_, on)| *on).map(|(f, _)| f).collect();
+    Build { version: env!("CARGO_PKG_VERSION"), features }
+}
+
+/// `airband version`, plain or as JSON.
+fn version(args: &[String]) -> Result<(), String> {
+    let w = words("version", args, &[], &["--json"])?;
+    if w.is_on("json") {
+        println!("{}", serde_json::to_string(&build()).map_err(|e| e.to_string())?);
+    } else {
+        println!("airband {}", env!("CARGO_PKG_VERSION"));
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The catalogue: the newest signed copy this computer has kept, for everything but the small commands a
     // harness runs many times a minute. Where he is about to choose from it, a newer one is fetched first.
     match args.first().map(String::as_str) {
-        Some("hook" | "report" | "hold" | "catalog") => {}
+        Some("hook" | "report" | "hold" | "catalog" | "--version" | "-V" | "version") => {}
         Some("setup" | "model") => {
             catalog::load();
             // what the copy had to say (one refused, rows this build cannot use) is said before he chooses
@@ -120,10 +152,7 @@ fn main() {
         }
     }
     let result = match args.first().map(String::as_str) {
-        Some("--version" | "-V" | "version") => {
-            println!("airband {}", env!("CARGO_PKG_VERSION"));
-            Ok(())
-        },
+        Some("--version" | "-V" | "version") => version(&args[1..]),
         Some("hook") => adapters::hook(args.get(1).map(String::as_str)),
         Some("report") => adapters::report::run(&args[1..]),
         Some("hold") => hold::run(&args[1..]),
@@ -175,5 +204,15 @@ mod words_tests {
         assert_eq!((read.flag("team"), read.is_on("once"), read.rest.as_slice()), (Some("shop"), true, ["rest".to_string()].as_slice()));
         assert!(super::words("model", &args(&["maker", "--key-evn", "V"]), &["--key-env"], &[]).map(|_| ()).unwrap_err().contains("--key-evn"));
         assert!(super::words("radio", &args(&["--window"]), &["--window"], &[]).map(|_| ()).unwrap_err().contains("needs a value"));
+    }
+
+    #[test]
+    fn the_build_states_its_features_by_their_names_in_cargo_toml() {
+        let build = super::build();
+        assert_eq!(build.features.contains(&super::Feature::StandIns), cfg!(feature = "stand-ins"));
+        let read: serde_json::Value = serde_json::from_str(&serde_json::to_string(&build).unwrap()).unwrap();
+        assert_eq!(read["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
+        let named: Vec<&str> = read["features"].as_array().unwrap().iter().filter_map(|f| f.as_str()).collect();
+        assert_eq!(named.contains(&"stand-ins"), cfg!(feature = "stand-ins"));
     }
 }

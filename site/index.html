@@ -445,7 +445,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
       <code id="cmd">curl -fsSL https://airband.dev/install.sh | sh</code>
       <button type="button" id="copy">Copy</button>
     </div>
-    <div class="direct">
+    <div class="direct" hidden>
       <button type="button" id="direct" aria-expanded="false">Pair without the relay</button>
       <p id="directnote" hidden>Your phone connects straight to your computer. You get no notifications this way.</p>
     </div>
@@ -615,15 +615,21 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 
 <script>
 (function () {
-  // the command for the computer this page is open on, from the same file the app and the tests read
+  // the command for the computer this page is open on, from the same file the app and the tests read. Until it
+  // has come, and if it never does, the page shows what it was served with: the Mac and Linux line, its label,
+  // and no choice of relay, since there is no other line to change to.
   const windows = /Windows/.test(navigator.userAgentData?.platform || navigator.userAgent);
   let commands = null, relay = true;
   const show = () => {
     if (!commands) return;
     document.getElementById("cmd").textContent = windows ? (relay ? commands.windows : commands.windows_without_relay) : (relay ? commands.start : commands.start_without_relay);
+    if (windows) document.getElementById("where").textContent = "On your Windows computer, in PowerShell";
+    document.getElementById("direct").parentElement.hidden = false;
   };
-  if (windows) document.getElementById("where").textContent = "On your Windows computer, in PowerShell";
-  fetch("/install.json").then((r) => r.json()).then((c) => { commands = c; show(); }).catch(() => {});
+  fetch("/install.json")
+    .then((r) => { if (!r.ok) throw new Error(`/install.json: ${r.status}`); return r.json(); })
+    .then((c) => { commands = c; show(); })
+    .catch((e) => console.error("The install commands did not load, so the page shows the Mac and Linux one.", e));
   document.getElementById("direct").addEventListener("click", (e) => {
     relay = !relay;
     e.target.textContent = relay ? "Pair without the relay" : "Use the relay";

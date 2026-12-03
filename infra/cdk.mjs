@@ -249,8 +249,7 @@ class AirbandRelayUs extends Stack {
 
 // airband.dev: the homepage. One static page (site/index.html) in a private bucket behind a CDN. It is its own
 // stack so that changing the page never restarts the relay: the relay's deploy drops every phone for a minute, and
-// a copy change should not. The page's waiting-list form posts to the relay (POST /v1/waitlist), which keeps the
-// addresses in its database; nothing here stores anything. airband.dev/admin goes to the admin page, which the
+// a copy change should not. The page talks to nothing but its own site; nothing here stores anything. airband.dev/admin goes to the admin page, which the
 // relay serves (relay.airband.dev/admin), so its sign-in cookie belongs to the relay's name alone.
 //
 // In us-east-1 because a CDN certificate has to be issued there. The zone is the same one, in the same account.
@@ -261,10 +260,11 @@ class AirbandSite extends Stack {
     const names = [ZONE_NAME, `www.${ZONE_NAME}`];
     const cert = new acm.Certificate(this, 'Cert', { domainName: names[0], subjectAlternativeNames: [names[1]], validation: acm.CertificateValidation.fromDns(zone) });
     const bucket = new s3.Bucket(this, 'Pages', { blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL, enforceSSL: true });
-    // What the page may do, said to the browser: run its own script and styles, load its one font, talk to the
-    // relay's sign-up address and nothing else, and never be shown inside another site's frame.
+    // What the page may do, said to the browser: run its own script and styles, load its one font, read files
+    // from its own site (the install commands, /install.json) and nothing else, and never be shown inside another
+    // site's frame.
     const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-      + "connect-src https://relay.airband.dev; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+      + "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     const headers = new cloudfront.ResponseHeadersPolicy(this, 'Headers', {
       securityHeadersBehavior: {
         contentSecurityPolicy: { contentSecurityPolicy: csp, override: true },

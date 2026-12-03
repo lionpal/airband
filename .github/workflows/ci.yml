@@ -42,7 +42,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p airband-cli -p airband-relay
+      # with the stand-ins, which these suites set and refuse to run without (tools/wire.py, require_stand_ins)
+      - run: cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins
       - name: What he says while the computer is away is kept by the relay and delivered
         run: python3 tools/e2e-relay.py
       - name: The built tower against the built relay, for the pull itself (two towers, a restart, kept words)
@@ -89,3 +90,14 @@ jobs:
       - run: brew install xcodegen
       - name: Build the radio core, generate the Swift module, compile and link the app (unsigned)
         run: scripts/build-apple.sh --device
+      # an iPhone on the newest iOS this runner's Xcode has, by its id: device names change with each Xcode
+      - name: The phone's own Swift rules, on a simulator (AirbandTests)
+        run: |
+          sim=$(python3 -c '
+          import json, subprocess
+          def simctl(*what): return json.loads(subprocess.run(["xcrun", "simctl", "list", *what, "-j"], capture_output=True, text=True, check=True).stdout)
+          iphones = {t["identifier"] for t in simctl("devicetypes")["devicetypes"] if t["productFamily"] == "iPhone"}
+          runtimes = sorted((r for r in simctl("runtimes")["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]), key=lambda r: tuple(int(p) for p in r["version"].split(".")), reverse=True)
+          devices = simctl("devices", "available")["devices"]
+          print(next(d["udid"] for r in runtimes for d in devices.get(r["identifier"], []) if d["deviceTypeIdentifier"] in iphones))')
+          cd apps/apple && xcodebuild test -project Airband.xcodeproj -scheme AirbandTests -destination "id=$sim" CODE_SIGNING_ALLOWED=NO

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """End to end, for the things an agent makes that live at a web address (a pull request, a published page).
 
-    cargo build --release -p airband-cli && tools/e2e-links.py          a few seconds, no model, no network
+    CARGO_TARGET_DIR=target/stand-ins cargo build --release -p airband-cli --features airband-cli/stand-ins && CARGO_TARGET_DIR=target/stand-ins tools/e2e-links.py
+                                                         a few seconds, no model, no network
 
 A real tower in a throwaway home. A Claude Code session is played to it through `airband hook claude-code`,
 with hook payloads and transcript lines in the shapes Claude Code really writes (taken from real sessions; see
@@ -14,6 +15,7 @@ import wire
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "airband")
+wire.require_stand_ins(BIN)
 PORT = wire.free_port()
 work = tempfile.mkdtemp(prefix="airband-links-")
 home, shop, tools = os.path.join(work, "home"), os.path.join(work, "code", "shop"), os.path.join(work, "bin")
