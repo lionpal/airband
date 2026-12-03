@@ -134,6 +134,13 @@ extension FeedView {
                 }
                 .frame(width: 54, height: 54).background(empty && shows == nil ? Palette.raised : Palette.ink, in: Circle())
                 .foregroundStyle(empty && shows == nil ? Palette.ink : Palette.ground)
+                // the microphone, while the listening model gets ready: how far, as around the big one. Only while it
+                // is the microphone: never around the send button or a tick
+                .overlay {
+                    if empty && shows == nil, let readying = model.micReadying {
+                        MicRing(readying: readying, width: 3).frame(width: 62, height: 62).allowsHitTesting(false)
+                    }
+                }
                 .animation(.snappy(duration: 0.2), value: shows)
             }
             .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send")
@@ -246,7 +253,7 @@ extension FeedView {
                 // something copied and not yet pasted: a small paste button over its corner
                 .overlay(alignment: .topTrailing) {
                     if model.view.composer.paste, !model.listening, !model.talkCancellable {
-                        PasteOffer().offset(x: 44, y: -40).transition(.scale(scale: 0.5).combined(with: .opacity))
+                        PasteOffer().offset(x: 21, y: -21).transition(.scale(scale: 0.5).combined(with: .opacity))
                     }
                 }
                 .animation(.snappy(duration: 0.2), value: model.view.composer.paste)
@@ -388,17 +395,19 @@ struct QuickMessages: View {
 /// encoder), shown over its span as under way, never as filling. Gone once it is ready.
 struct MicRing: View {
     let readying: Readying
+    /// How thick the ring is: thinner around the small microphone beside the box he types in.
+    var width: CGFloat = 5
     @State private var pulse = false
 
     var body: some View {
         ZStack {
-            Circle().stroke(Palette.raised, lineWidth: 5)
+            Circle().stroke(Palette.raised, lineWidth: width)
             if readying.stepEnds > readying.done {
                 Circle().trim(from: readying.done, to: readying.stepEnds)
-                    .stroke(Palette.signal.opacity(pulse ? 0.5 : 0.15), style: StrokeStyle(lineWidth: 5))
+                    .stroke(Palette.signal.opacity(pulse ? 0.5 : 0.15), style: StrokeStyle(lineWidth: width))
                     .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: pulse)
             }
-            Circle().trim(from: 0, to: readying.done).stroke(Palette.signal, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            Circle().trim(from: 0, to: readying.done).stroke(Palette.signal, style: StrokeStyle(lineWidth: width, lineCap: .round))
         }
         .rotationEffect(.degrees(-90))
         .onAppear { pulse = true }

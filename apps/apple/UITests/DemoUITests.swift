@@ -157,8 +157,11 @@ final class ComposerUITests: DemoTestCase {
         guard paste.waitForExistence(timeout: 10) else { throw XCTSkip("the system's paste button did not show for what the test copied") }
         let plus = app.buttons["Attach, or quick messages"]
         XCTAssert(plus.exists, "no + button")
-        let overlap = paste.frame.intersection(plus.frame)
-        XCTAssert(overlap.isNull || overlap.width * overlap.height < 1, "the paste button \(paste.frame) covers the + button \(plus.frame)")
+        // round, and touching the + button's circle without covering it
+        XCTAssertEqual(paste.frame.width, paste.frame.height, accuracy: 1, "the paste button is not round: \(paste.frame)")
+        let apart = hypot(paste.frame.midX - plus.frame.midX, paste.frame.midY - plus.frame.midY)
+        let touching = (paste.frame.width + plus.frame.width) / 2
+        XCTAssert(apart >= touching - 3 && apart <= touching + 4, "the paste button \(paste.frame) does not touch the + button \(plus.frame) without covering it")
     }
 
     /// The demo's Settings list has no Accounts row (it is for a paired computer): the page is opened as that row
