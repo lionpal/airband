@@ -16,6 +16,10 @@ struct Phone {
     notes: Mutex<Vec<String>>,
     /// Its listening model hears "ship it" in anything.
     hears: bool,
+    /// Its listening model, while not ready, hears "ship it" in anything on a slower part of the phone; and how
+    /// many times it was asked to.
+    meanwhile: bool,
+    asked_meanwhile: Mutex<u32>,
     /// While set, its listening model has not made out his words yet.
     slow: Mutex<bool>,
     made_out: Condvar,
@@ -73,6 +77,10 @@ impl DeskHost for Phone {
     fn run_model(&self, _: String, _: String, job: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
         drop(self.made_out.wait_while(self.slow.lock().unwrap(), |slow| *slow).unwrap());
         (self.hears && job == ChoiceJob::Ears).then(|| b"ship it".to_vec())
+    }
+    fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
+        *self.asked_meanwhile.lock().unwrap() += 1;
+        self.meanwhile.then(|| b"ship it".to_vec())
     }
 }
 
@@ -359,6 +367,9 @@ impl DeskHost for Timed {
     fn run_model(&self, _: String, _: String, job: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
         (job == ChoiceJob::Ears).then(|| b"ship it".to_vec())
     }
+    fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// He taps, talks for a second and taps again, with the listening model on the device and his computer
@@ -538,6 +549,44 @@ fn words_he_began_in_one_agents_chat_go_to_that_agent_wherever_he_is_looking_whe
     assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
     let out = waiting(&desk).remove(0);
     assert_eq!(out.to, vec![a], "his words went to whoever he was looking at when they were made out");
+}
+
+#[test]
+fn while_the_listening_model_gets_ready_what_he_says_is_heard_meanwhile_and_goes_at_once() {
+    // After an update of the app the phone takes minutes to get its listening model ready for the Neural
+    // Engine again: the same model on a slower part of the phone hears him in the meantime
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { meanwhile: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    listening_chosen(&desk);
+    let a = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said was not sent");
+    let out = waiting(&desk).remove(0);
+    assert_eq!((out.text.as_str(), out.to.clone()), ("ship it", vec![a]));
+    assert_eq!(*phone.asked_meanwhile.lock().unwrap(), 1);
+    // nothing of it is left waiting for the model to be ready
+    assert!(!desk.shared.senses.takes.all().iter().any(|t| matches!(t.stage, crate::takes::Stage::Unheard { .. })));
+}
+
+#[test]
+fn while_the_listening_model_gets_ready_and_nothing_can_hear_meanwhile_what_he_says_waits_for_it() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    listening_chosen(&desk);
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+    assert!(within(|| desk.shared.senses.takes.all().iter().any(|t| matches!(&t.stage, crate::takes::Stage::Unheard { why: crate::takes::Unheard::NotReady { model } } if model == "Tiny"))), "not kept until the model is ready");
+    assert_eq!(*phone.asked_meanwhile.lock().unwrap(), 1);
+    assert!(waiting(&desk).is_empty());
 }
 
 #[test]

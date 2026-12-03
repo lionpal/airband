@@ -118,6 +118,9 @@ impl DeskHost for Watching {
     fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
         None
     }
+    fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 #[test]
@@ -150,6 +153,9 @@ fn a_computer_is_never_picked_for_him() {
             HostDevice::default()
         }
         fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+            None
+        }
+        fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
             None
         }
     }
@@ -1149,6 +1155,9 @@ fn a_main_computer_the_phone_could_not_keep_is_told_once() {
         fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
             None
         }
+        fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
+            None
+        }
     }
     let dir = temp_dir("main-unkept");
     let host = Arc::new(Noting(Mutex::new(Vec::new())));
@@ -1742,6 +1751,9 @@ fn a_letter_typed_into_a_message_draws_nothing_again_and_only_a_change_to_the_li
         fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
             None
         }
+        fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
+            None
+        }
     }
     let host = Arc::new(Drawn(std::sync::atomic::AtomicUsize::new(0)));
     let desk = Desk::through("", host.clone(), |_| Arc::default());
@@ -1797,6 +1809,9 @@ impl DeskHost for Readied {
     }
     fn run_model(&self, _: String, _: String, job: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
         (job == ChoiceJob::Ears).then(|| b"ship it".to_vec())
+    }
+    fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -2074,6 +2089,9 @@ fn a_host_that_looks_at_the_desk_while_asked_whether_he_is_watching_does_not_han
             HostDevice::default()
         }
         fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+            None
+        }
+        fn hear_meanwhile(&self, _: String, _: String, _: Vec<u8>) -> Option<Vec<u8>> {
             None
         }
     }

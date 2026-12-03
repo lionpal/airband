@@ -201,6 +201,12 @@ pub trait Engine: Send + Sync {
     fn run_model(&self, _engine: String, _folder: String, _job: ChoiceJob, _input: Vec<u8>) -> Option<Vec<u8>> {
         None
     }
+    /// Hear a recording with a listening model that is still being got ready, on a slower part of the device
+    /// and without waiting for that: the words, as UTF-8, as [`Engine::run_model`] gives them. Nothing when the
+    /// host cannot.
+    fn hear_meanwhile(&self, _engine: String, _folder: String, _input: Vec<u8>) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Lines printed and typed, for a radio started on its own ([`Radio::start`]: a terminal). Never asked of a
@@ -262,6 +268,9 @@ impl Screen for Over<'_> {
 impl Engine for Over<'_> {
     fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>> {
         self.host.run_model(engine, folder, job, input)
+    }
+    fn hear_meanwhile(&self, engine: String, folder: String, input: Vec<u8>) -> Option<Vec<u8>> {
+        self.host.hear_meanwhile(engine, folder, input)
     }
 }
 impl Typed for Over<'_> {

@@ -57,6 +57,17 @@ final class NeuralEngineListening: @unchecked Sendable {
     private var slots: [String: Slot] = [:]
     private let lock = NSLock()
 
+    /// The same model on the GPU, for hearing him while it is got ready for the Neural Engine ([`meanwhile`]).
+    /// Its lock is its own, never the Neural Engine slot's, which getting it ready holds for minutes.
+    private final class Meanwhile {
+        let lock = NSLock()
+        var model: Transcriber?
+        /// The Neural Engine's copy is loaded: this one is not needed again, and is not loaded again.
+        var done = false
+    }
+    /// By the folder each model is in.
+    private var meanwhiles: [String: Meanwhile] = [:]
+
     /// The words in `pcm`, or nothing when the model could not be loaded or run (why is logged, by its code; never
     /// his words or his sound). The first call for a folder loads the model's 15 s encoder ([`load`]): Core ML
     /// prepares it for this phone's Neural Engine the first time after each install or update of the app, minutes
@@ -76,6 +87,63 @@ final class NeuralEngineListening: @unchecked Sendable {
             NSLog("airband: the listening model failed: \(e.domain) \(e.code)")
             return nil
         }
+    }
+
+    /// The words in `pcm` heard on the GPU, while the model in `folder` is still being got ready for the Neural
+    /// Engine (minutes after every update of the app, as Core ML throws its work for the Neural Engine away):
+    /// nothing waits for that here. Nothing once the Neural Engine's copy is loaded, or when this could not load
+    /// or run it (why is logged, by its code; never his words or his sound). The GPU's copy is loaded on first
+    /// use, 15 s encoder only, and let go once the Neural Engine's is loaded, so the two are not kept together.
+    func meanwhile(folder: String, pcm: Data) -> Data? {
+        let meanwhile = self.meanwhile(folder)
+        meanwhile.lock.lock()
+        defer { meanwhile.lock.unlock() }
+        if meanwhile.done { return nil }
+        do {
+            let model: Transcriber
+            if let loaded = meanwhile.model {
+                model = loaded
+            } else {
+                var options = self.options
+                options.computeUnits = .cpuAndGPU
+                options.functions = [15]
+                options.eagerFunctions = [15]
+                options.backgroundLoad = false
+                let began = Date()
+                model = try Transcriber(bundle: URL(fileURLWithPath: folder), options: options)
+                meanwhile.model = model
+                NSLog("airband: the listening model was loaded on the GPU in \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+            }
+            let samples: [Float] = pcm.withUnsafeBytes { raw in raw.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
+            let began = Date()
+            let words = try model.transcribe(samples).text
+            // how long it took for how much sound, never what was heard
+            NSLog("airband: the listening model heard \(pcm.count / 32000) s on the GPU in \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+            return Data(words.utf8)
+        } catch {
+            let e = error as NSError
+            NSLog("airband: the listening model failed on the GPU: \(e.domain) \(e.code)")
+            return nil
+        }
+    }
+
+    private func meanwhile(_ folder: String) -> Meanwhile {
+        lock.lock()
+        defer { lock.unlock() }
+        if let meanwhile = meanwhiles[folder] { return meanwhile }
+        let meanwhile = Meanwhile()
+        meanwhiles[folder] = meanwhile
+        return meanwhile
+    }
+
+    /// The Neural Engine's copy of the model in `folder` is loaded: the GPU's is let go, once what it is hearing
+    /// now is heard.
+    private func letGoOfMeanwhile(_ folder: String) {
+        let meanwhile = self.meanwhile(folder)
+        meanwhile.lock.lock()
+        meanwhile.done = true
+        meanwhile.model = nil
+        meanwhile.lock.unlock()
     }
 
     private func slot(_ folder: String) -> Slot {
@@ -108,6 +176,7 @@ final class NeuralEngineListening: @unchecked Sendable {
         // how long it took, never what was heard: a second or so means the system had kept its work
         NSLog("airband: the listening model's 15 s encoder was ready in \(Int(Date().timeIntervalSince(began))) s")
         steps(folder, 1, 1)
+        letGoOfMeanwhile(folder)
         return model
     }
 }

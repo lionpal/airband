@@ -80,7 +80,7 @@ The compiler keeps some of them, so they cannot drift:
 | A better judgement of what is worth showing | `tower/judge.rs`. Try it with `airband triage < message.txt` on real messages first, then measure it against the build before with the summary eval (`tools/evals/run.py`, scored against `tools/evals/rubric.md`). | One file |
 | A better guess at who a reply is for | `tower/route/understand.rs` for the model's reading; `airband-core/src/routing/` for tags | One of two files |
 | Something else a button can tell the tower (mute, today) | A `Control` in `airband-core/src/routing/tags.rs` and its arm in `tower/route/utterance.rs` (`controlled`). A radio's button sends it as `Act::Control`, never as words. | Two files |
-| Another client (Android, Windows, a watch, a car) | A host: implement `DeskHost` (fourteen calls: four for raw audio, `changed`, `status`, `note`, `hearing`, `words`, `watching`, `device`, `run_model`, `secret`, `keep_secret`) over the bindings `crates/uniffi-bindgen` generates, draw `Desk.view()`, and keep the links. The Swift one is `apps/apple/Sources/RadioModel.swift`. `terminal.rs` is a single-computer host on `RadioHost`. | A new folder under `apps/` |
+| Another client (Android, Windows, a watch, a car) | A host: implement `DeskHost` (fifteen calls: four for raw audio, `changed`, `status`, `note`, `hearing`, `words`, `watching`, `device`, `run_model`, `hear_meanwhile`, `secret`, `keep_secret`) over the bindings `crates/uniffi-bindgen` generates, draw `Desk.view()`, and keep the links. The Swift one is `apps/apple/Sources/RadioModel.swift`. `terminal.rs` is a single-computer host on `RadioHost`. | A new folder under `apps/` |
 | Another transport to the tower (a local socket) | A variant of `Route` in `airband-radio/src/link.rs` | One file |
 | What happens in the demo (the pretend computer someone with none paired can try) | Its lines, in `airband-radio/src/demo/script.json`. What it answers to each request of the radio protocol is `demo.rs`, which decides and says what the tower does by the same rules (`airband-core/src/radio/rules.rs`); when it is in his list of computers is `desk/demo.rs`. The desk treats it as any computer but one capability, `Origin::his` (it is told nothing about this device). `airband-core/src/radio/contract.rs` is one script both the tower and the demo must answer the same; what the demo does not do as the tower does is listed at the top of `demo.rs`. | One file |
 | Another push service (Android's, a desktop's) | A variant of `PushService` in `airband-core/src/relay/push.rs`, a struct beside `Apns` in `airband-relay/src/push.rs` and an arm in `Push::send`. The client opens the notification with `open_notice` and reports its address with `Desk.set_push`. | Two files, and the client |
@@ -185,7 +185,9 @@ minutes, which its row says (`prepare_minutes`) and its card says before he pick
 first run closes as the downloads start, and the microphone opens all along. While it is on its way and getting
 ready, `Desk::mic_readying` says how far from facts alone (the download's bytes, then each encoder the host's
 engine says is done, `model_steps`); a step with no measure of its own is shown as under way, never as filling.
-What he says meanwhile is kept, and heard by the model once it is ready (`desk::hear_held_back`).
+What he says meanwhile is heard by the same model on the phone's GPU, which needs no such wait, and goes at
+once (the host's `hear_meanwhile`); when the host cannot, it is kept, and heard by the model once it is ready
+(`desk::hear_held_back`).
 
 A call starts from when he joins: what was said before is in the chat and is not read out. The microphone never
 opens by itself: a question is read to him and then waits in the chat (`airband-radio/src/call.rs`).
