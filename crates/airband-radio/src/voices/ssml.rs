@@ -29,7 +29,7 @@ impl Synth for Ssml {
     fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
         let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;");
         let ssml = format!("<speak version='1.0' xml:lang='{}'><voice name='{}'>{escaped}</voice></speak>", self.language, self.voice);
-        let res = self.reach.sent(self.reach.post().header("User-Agent", "airband").bytes("application/ssml+xml", ssml.into_bytes()))?;
+        let res = self.reach.sent(self.reach.post().bytes("application/ssml+xml", ssml.into_bytes()))?;
         super::pump(res.into_body().into_reader(), sink, stop)
     }
 }

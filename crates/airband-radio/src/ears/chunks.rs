@@ -1,8 +1,8 @@
 //! Listening by audio chunks with manual commits: each piece of audio goes up as base64 in JSON, what he has
 //! said so far comes back whole each time (`partial_transcript`), and a stretch is closed when it is asked to
 //! be (`commit` on a final piece of silence, when he has finished) or by the service itself after about half a
-//! minute of speech (`committed_transcript`). Where the service is, where its pass is asked for and how the
-//! key is presented are its row's to say (`stream`, `pass`, `auth`).
+//! minute of speech (`committed_transcript`). Where the service is, where its pass is asked for, how the key
+//! is presented and how many names it takes are its row's to say (`stream`, `pass`, `auth`, `most_phrases`).
 #![expect(clippy::disallowed_macros, reason = "a listening service's own messages")]
 use super::*;
 use crate::ears_stream::{Opening, Piece, Ready, Wire, json};
@@ -35,7 +35,7 @@ fn opening(grant: &Pass, _request: &str) -> Opening {
         query.push(("language_code", language.to_string()));
     }
     // the names he is likely to say, so "shop two" is not heard as something else
-    query.extend(grant.phrases.iter().take(50).map(|term| ("keyterms", term.clone())));
+    query.extend(grant.phrases_sent().iter().map(|term| ("keyterms", term.clone())));
     let ready = |v: &Value| match v["message_type"].as_str() {
         Some("session_started") => Ready::Yes,
         Some(_) => Ready::Refused,

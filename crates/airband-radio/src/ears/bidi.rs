@@ -1,22 +1,23 @@
 //! Listening over a two-way content stream, with a model that only transcribes: the model, the language and
 //! the names to expect go in the first message, audio goes up as base64 in JSON, and finished and unfinished
-//! stretches come back as JSON. Where the service is, where its pass is asked for and how the key is presented
-//! are its row's to say (`stream`, `pass`, `auth`).
+//! stretches come back as JSON. Where the service is, where its pass is asked for, how the key is presented,
+//! how long a pass is to last and how many names it takes are its row's to say (`stream`, `pass`, `auth`,
+//! `lasts`, `most_phrases`).
 #![expect(clippy::disallowed_macros, reason = "a listening service's own messages")]
 use super::*;
 use crate::ears_stream::{Opening, Piece, Ready, Wire, json};
 use serde_json::json;
 use tungstenite::Message;
 
-pub(super) const LISTENER: Listener = Listener { is: Interface { name: "bidi", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: false };
+pub(super) const LISTENER: Listener = Listener { is: Interface { name: "bidi", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name(), crate::models::field::LASTS.name()] }, wire: &WIRE, pass, once: false };
 
 const WIRE: Wire = Wire { opening, audio, end: |_| Message::text(json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()), read, header: false, reopens: false };
 
-/// The service's short-lived token: asked for with how long it is to last, good for twenty minutes and for
-/// any number of connections in that time, so one fetched ahead is still good when he opens the microphone,
-/// and again if a connection drops.
+/// The service's short-lived token: asked for with how long it is to last, as the row says, and good for any
+/// number of connections in that time, so one fetched ahead is still good when he opens the microphone, and
+/// again if a connection drops.
 fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, String> {
-    let ends = now_ms() + 20 * 60 * 1000;
+    let ends = lasts(by).ok_or_else(crate::ears::cannot_listen)?;
     let until = airband_core::clock::rfc3339(ends);
     let body = serde_json::json!({ "uses": 0, "expireTime": until, "newSessionExpireTime": until });
     // it ends when it was asked to: that is when a new one is fetched ahead
@@ -30,10 +31,10 @@ fn opening(grant: &Pass, _request: &str) -> Opening {
     if !grant.get(crate::models::field::LANGUAGE.name()).is_empty() {
         hearing["languageCodes"] = json!([grant.get(crate::models::field::LANGUAGE.name())]);
     }
-    if !grant.phrases.is_empty() {
-        // it does best with a hundred or fewer
-        hearing["customVocabulary"] = json!(grant.phrases.iter().take(100).collect::<Vec<_>>());
+    if !grant.phrases_sent().is_empty() {
+        hearing["customVocabulary"] = json!(grant.phrases_sent());
     }
+    // the model is named as the dialect's own resource, under `models/`
     let setup = json!({ "setup": { "model": format!("models/{}", grant.get(crate::models::field::MODEL.name())), "generationConfig": { "responseModalities": ["TEXT"] }, "inputAudioTranscription": hearing } });
     let ready = |v: &Value| if v.get("setupComplete").is_some() { Ready::Yes } else { Ready::NotYet };
     Opening { query: vec![("access_token", grant.token.clone())], first: vec![Message::text(setup.to_string())], ready: Some(ready), ..Opening::default() }

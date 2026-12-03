@@ -35,7 +35,8 @@
             "header": "ocp-apim-subscription-key"
           },
           "headers": {
-            "X-Microsoft-OutputFormat": "raw-24khz-16bit-mono-pcm"
+            "X-Microsoft-OutputFormat": "raw-24khz-16bit-mono-pcm",
+            "User-Agent": "airband"
           },
           "rate": 24000
         }
@@ -87,7 +88,7 @@
         "interface": "usp",
         "with": {
           "pass": "https://{region}.api.cognitive.microsoft.com/sts/v1.0/issueToken",
-          "stream": "wss://{region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1",
+          "stream": "wss://{region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?profanity=raw",
           "auth": {
             "header": "ocp-apim-subscription-key"
           }

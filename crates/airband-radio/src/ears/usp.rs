@@ -1,8 +1,9 @@
 //! Listening over the Universal Speech Protocol, the wire format of a speech SDK's streaming connection: a
 //! text message is headers, a blank line and JSON; an audio message is a two-byte header length, headers, then
 //! the audio. The service answers with `speech.hypothesis` (what it has so far, revised as he goes on) and
-//! `speech.phrase` (a finished stretch). Where the service is, where its pass is asked for and how the key is
-//! presented are its row's to say (`stream`, `pass`, `auth`).
+//! `speech.phrase` (a finished stretch), in the simple format this reads. Where the service is (with anything
+//! else its address is to say, such as how it writes words it would mask), where its pass is asked for and how
+//! the key is presented are its row's to say (`stream`, `pass`, `auth`).
 #![expect(clippy::disallowed_macros, reason = "a listening service's own messages")]
 use super::*;
 use crate::ears_stream::{Opening, Piece, Wire};
@@ -40,11 +41,11 @@ fn parse(message: &str) -> Option<(String, Value)> {
 
 /// Say what is coming: the microphone's format, and the names worth listening for.
 fn opening(grant: &Pass, request: &str) -> Opening {
-    let query = vec![("language", grant.get(crate::models::field::LANGUAGE.name()).to_string()), ("format", "simple".to_string()), ("profanity", "raw".to_string())];
+    let query = vec![("language", grant.get(crate::models::field::LANGUAGE.name()).to_string()), ("format", "simple".to_string())];
     let config = json!({ "context": { "system": { "name": "airband", "version": env!("CARGO_PKG_VERSION") }, "os": { "platform": std::env::consts::OS, "name": "airband", "version": "1" }, "audio": { "source": { "connectivity": "Unknown", "manufacturer": "Unknown", "model": "Unknown", "type": "Microphones" } } } });
     let mut first = vec![text("speech.config", request, &config)];
-    if !grant.phrases.is_empty() {
-        let names: Vec<Value> = grant.phrases.iter().map(|p| json!({ "Text": p })).collect();
+    if !grant.phrases_sent().is_empty() {
+        let names: Vec<Value> = grant.phrases_sent().iter().map(|p| json!({ "Text": p })).collect();
         first.push(text("speech.context", request, &json!({ "dgi": { "Groups": [{ "Type": "Generic", "Items": names }] } })));
     }
     Opening { query, bearer: true, headers: vec![("X-ConnectionId", random_hex(16))], first, ready: None }

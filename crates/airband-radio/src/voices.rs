@@ -219,6 +219,19 @@ mod tests {
     }
 
     #[test]
+    fn what_a_voice_service_is_sent_besides_the_words_is_its_rows() {
+        // an SSML service's own client name was written in the code
+        for p in &airband_core::catalog::built().providers {
+            for o in p.offers.iter().filter(|o| o.job == Job::Voice && o.by.interface == "ssml") {
+                let mut with = Use::of(&p.id, &o.id);
+                with.set.insert("region".into(), serde_json::json!("eastus"));
+                let reach = Reach::of(&with, &o.by, p, std::time::Duration::from_secs(1)).unwrap();
+                assert!(reach.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("user-agent")), "{}", p.id);
+            }
+        }
+    }
+
+    #[test]
     fn a_services_error_is_told_in_its_words_and_a_stop_ends_its_answer() {
         let service = Answering { name: "Voices".into(), check: None };
         assert_eq!(service_said(&service, &serde_json::json!({ "message": "quota used up" })), "Voices: quota used up");

@@ -19,6 +19,8 @@ airband_core::row_keys! {
         Style = "style",
         Stream = "stream",
         Pass = "pass",
+        Lasts = "lasts",
+        MostPhrases = "most_phrases",
         Quant = "quant",
         Lang = "lang",
         Device = "device",
@@ -53,6 +55,10 @@ pub(crate) const STYLE: Field = Field::Style;
 pub(crate) const STREAM: Field = Field::Stream;
 /// A live listening row: where a pass for the stream is asked for.
 pub(crate) const PASS: Field = Field::Pass;
+/// A live listening row: how long a pass it is asked for is to last, in seconds.
+pub(crate) const LASTS: Field = Field::Lasts;
+/// A live listening row: the most names to expect it takes, when it takes no more than some.
+pub(crate) const MOST_PHRASES: Field = Field::MostPhrases;
 /// A model row for the device's own voice: how its weights are packed, its language, and what runs it.
 #[cfg(feature = "phonon")]
 pub(crate) const QUANT: Field = Field::Quant;

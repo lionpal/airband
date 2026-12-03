@@ -570,8 +570,9 @@ mod tests {
         assert_eq!(at("wss://s.example/v1/live?intent=hear", &[("token", "a b&c".into())]), Ok("wss://s.example/v1/live?intent=hear&token=a+b%26c".into()));
         assert_eq!(at("wss://s.example/v1/live", &[("token", "t".into())]), Ok("wss://s.example/v1/live?token=t".into()));
         assert_eq!(at("wss://s.example/v1/live?intent=hear", &[]), Ok("wss://s.example/v1/live?intent=hear".into()));
-        // an address that is not a WebSocket's is no place to listen
-        assert_eq!(at("https://s.example/v1/live", &[]), Err(()));
+        // a web address is reached at the same place over its WebSocket; anything else is no place to listen
+        assert_eq!(at("https://s.example/v1/live", &[]), Ok("wss://s.example/v1/live".into()));
+        assert_eq!(at("ftp://s.example/v1/live", &[]), Err(()));
     }
 
     #[test]

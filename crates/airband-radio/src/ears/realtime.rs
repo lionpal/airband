@@ -3,25 +3,28 @@
 //! (`input_audio_buffer.append`) at 24 kHz, the only rate the session takes; what it has heard so far comes
 //! back as pieces of text added to the end (`…input_audio_transcription.delta`), and the whole of a stretch once
 //! it is asked to finish it (`input_audio_buffer.commit`, answered by `…completed`). Where the service is, where
-//! its secret is asked for and how the key is presented are its row's to say (`stream`, `pass`, `auth`).
+//! its secret is asked for, how the key is presented and how long a secret is to last are its row's to say
+//! (`stream`, `pass`, `auth`, `lasts`).
 #![expect(clippy::disallowed_macros, reason = "a listening service's own messages")]
 use super::*;
 use crate::ears_stream::{Opening, Piece, Wire, json};
 use serde_json::json;
 use tungstenite::Message;
 
-pub(super) const LISTENER: Listener = Listener { is: Interface { name: "realtime", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: true };
+pub(super) const LISTENER: Listener = Listener { is: Interface { name: "realtime", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name(), crate::models::field::LASTS.name()] }, wire: &WIRE, pass, once: true };
 
 const WIRE: Wire = Wire { opening, audio, end: |_| Message::text(json!({ "type": "input_audio_buffer.commit" }).to_string()), read, header: false, reopens: false };
 
-/// The one rate the session takes sound at.
+/// The one rate the session takes sound at: the dialect's own, whatever service speaks it.
 pub(super) const SESSION_RATE: u32 = 24000;
 
 /// A client secret for one session: what it is to be (transcription only, by the model he chose, of sound at
-/// the session's rate, ended by the phone and never by the service's own idea of a pause), good for ten minutes.
+/// the session's rate, ended by the phone and never by the service's own idea of a pause), good for as long as
+/// the row says.
 fn pass(by: &By, service: &Provider, set: &BTreeMap<String, String>, key: &str) -> Result<Ticket, String> {
+    let seconds = by.said(crate::models::field::LASTS).and_then(Value::as_u64).ok_or_else(crate::ears::cannot_listen)?;
     let body = json!({
-        "expires_after": { "anchor": "created_at", "seconds": 600 },
+        "expires_after": { "anchor": "created_at", "seconds": seconds },
         "session": { "type": "transcription", "audio": { "input": {
             "format": { "type": "audio/pcm", "rate": SESSION_RATE },
             "transcription": { "model": set.get(crate::models::field::MODEL.name()).cloned().unwrap_or_default() },
