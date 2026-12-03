@@ -232,9 +232,6 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
         let tagging = tagged_on(&state, &text);
         let tagged = !tagging.is_empty();
         let re = re.filter(|_| !tagged);
-        if let Some(id) = &re {
-            state.answered.insert(id.clone());
-        }
         // a tag that names agents on several computers (`@all`, a team on two of them) goes to each of them
         if tagging.len() > 1 {
             drop(state);
@@ -295,7 +292,13 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
         let scope = room.as_ref().filter(|_| re.is_none() && agent.is_none() && !tagged).and_then(|r| computer.agents.iter().find(|a| a.room == *r)).map(|a| a.team.clone());
         // when the tower has to work out who it is for, it is told who else is on his screen
         let others = if tagged || aimed || re.is_some() || state.computers.len() < 2 { Vec::new() } else { others(&state, &pick, room.as_deref()) };
-        (computer.radio.clone(), text, re, scope, others, to)
+        let radio = computer.radio.clone();
+        // the message he answers stops waiting on him only now that his answer goes: words put back where he
+        // typed them, or waiting for his files, have not answered it yet
+        if let Some(id) = &re {
+            state.answered.insert(id.clone());
+        }
+        (radio, text, re, scope, others, to)
     };
     if let Some(take) = &said {
         takes.sent(take);
