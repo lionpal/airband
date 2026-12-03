@@ -26,6 +26,8 @@ pub use kept_shared::DeskTile;
 mod mention;
 mod notice;
 mod opening;
+mod paste;
+pub use paste::DeskPasted;
 mod pins;
 mod pairing;
 pub use pairing::{KeptLinks, LinksNow};
@@ -283,6 +285,8 @@ pub(crate) struct State {
     demo: KeptDemo,
     /// The agents he pinned to the top of the view of everyone ([`Desk::pin`]).
     pins: pins::KeptPins,
+    /// What he pasted to go with his next message, and whether the clipboard holds something to paste ([`Desk::paste`]).
+    paste: paste::KeptPaste,
     /// The box he types in, as far as the commands it can offer go.
     slash: slash::Slash,
     /// The message he picked to answer, by id ([`Desk::pick`]).
@@ -542,10 +546,10 @@ impl Desk {
     #[uniffi::constructor]
     pub fn open(data_dir: String, host: Arc<dyn DeskHost>) -> Arc<Self> {
         let device = host.device();
-        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), ..State::default() };
+        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
-        let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take()];
+        let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), state.paste.file.opened.take(), chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take()];
         damaged.into_iter().flatten().for_each(|told| host.note(told));
         // what he said and has not gone yet, kept from before: what was left partway is shown again
         let (takes, damaged) = crate::takes::Takes::open(&data_dir);

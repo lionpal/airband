@@ -23,6 +23,11 @@ pub struct DeskComposer {
     /// What the commands of the agent his words go to are called, for the way into their list: that agent's
     /// tool's word for them, or a word for any tool's.
     pub commands_title: String,
+    /// What he pasted, to go with the next thing he says or types: its chip by the box. Nothing when he pasted
+    /// nothing.
+    pub pasted: Option<DeskPasted>,
+    /// The clipboard holds text he has not pasted or put aside: the way to paste is shown, by the attach button.
+    pub paste: bool,
 }
 
 #[uniffi::export]
@@ -76,5 +81,5 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], a
         _ => None,
     };
     let commands_title = agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map_or_else(|| super::slash::title_for(None), |a| super::slash::title_for(Some(&a.harness)));
-    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title }
+    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered() }
 }

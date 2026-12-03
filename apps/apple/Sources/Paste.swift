@@ -1,0 +1,75 @@
+// What he copied: a small paste button over the attach button while the clipboard holds something he has not
+// pasted, and the chip of what he pasted by the box until it goes with his next message. The core says when each
+// shows and joins what he pasted to his words; this reads the clipboard only when he taps the system's own paste
+// button, so iOS never asks to allow pasting.
+import SwiftUI
+import UIKit
+
+extension RadioModel {
+    /// Tell the core what the clipboard holds, without reading it: its change count, and whether it holds text or
+    /// a link.
+    func checkClipboard() {
+        let board = UIPasteboard.general
+        desk.clipboard(change: Int64(board.changeCount), hasText: board.hasStrings || board.hasURLs)
+    }
+    /// He tapped paste: what the clipboard held goes with his next message.
+    func paste(_ text: String) {
+        desk.paste(text: text, change: Int64(UIPasteboard.general.changeCount))
+    }
+    /// He put what the clipboard holds aside: the paste button goes until it changes.
+    func putPasteAside() {
+        desk.putPasteAside(change: Int64(UIPasteboard.general.changeCount))
+    }
+}
+
+/// The paste button: the system's own, so reading the clipboard asks nothing. A long press puts it aside.
+struct PasteOffer: View {
+    @EnvironmentObject var model: RadioModel
+
+    var body: some View {
+        PasteButton(payloadType: String.self) { strings in
+            let text = strings.joined(separator: "\n")
+            DispatchQueue.main.async { model.paste(text) }
+        }
+        .labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.mini).tint(Palette.raised)
+        .contextMenu { Button("Hide", systemImage: "eye.slash") { model.putPasteAside() } }
+        .accessibilityHint("Adds what you copied to your next message")
+    }
+}
+
+/// What he pasted, by the box: its host or first line, and a cross to take it off. Alone, an arrow sends it as
+/// the message.
+struct PastedChip: View {
+    @EnvironmentObject var model: RadioModel
+    let pasted: DeskPasted
+    /// Its own send button, as the tray's: hidden while the microphone or the text box sends it along.
+    var sends = true
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: pasted.link ? "link" : "doc.on.clipboard").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.soft)
+                Text(pasted.shown).font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
+                Button { model.desk.unpaste() } label: {
+                    RoundIcon("xmark", side: 22, glyph: 10, weight: .heavy).foregroundStyle(Palette.ink)
+                        .frame(width: 36, height: 36) // a finger's worth to hit
+                }
+                .buttonStyle(.plain).accessibilityLabel("Remove")
+            }
+            .padding(.leading, 14).padding(.trailing, 2).frame(height: 44)
+            .frosted(Capsule(), strength: 0.8)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(pasted.link ? "Link" : "Pasted text")
+            .accessibilityValue(pasted.shown)
+            Spacer(minLength: 0)
+            if sends {
+                Button { model.send("") } label: {
+                    Image(systemName: "arrow.up").font(.system(size: 19, weight: .bold)).foregroundStyle(Palette.ground)
+                        .frame(width: 46, height: 46).background(Palette.ink, in: Circle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Send what you pasted")
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+}

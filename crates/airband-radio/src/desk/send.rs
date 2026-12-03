@@ -114,7 +114,7 @@ impl Desk {
     /// not chosen the main one, or none is paired), to put back where he types: nothing he typed is let go.
     pub fn send(&self, text: String, re: Option<String>, room: Option<String>, agent: Option<String>) -> Option<String> {
         let re = re.or_else(|| self.shared.state.lock().unwrap().take_picked());
-        self.deliver(text, None, re, room, agent)
+        deliver_his(&self.shared, text, re, room, agent, None)
     }
     /// Send the words of one of his messages again, to another agent: the whole of them, fetched from the
     /// computer that has the message if the chat holds only their opening. Nothing goes when the whole of them
@@ -219,9 +219,32 @@ impl Desk {
 /// `id`: the id it goes under, when it was given one already (words that waited for his files).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, id: Option<String>) -> Option<String> {
+    route(shared, text, None, label, re, room, agent, said, id, &std::cell::Cell::new(true))
+}
+/// His own next words, typed or just said: [`deliver`], with what he pasted after them ([`paste::joined`]). What
+/// he pasted is let go once they went; when they could go nowhere yet it stays by the box. Words tried again
+/// later, a quick message, and words that waited for his files go as they are.
+#[must_use]
+pub(super) fn deliver_his(shared: &Arc<Shared>, text: String, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>) -> Option<String> {
+    let pasted = shared.state.lock().unwrap().paste.text().map(str::to_string);
+    let went = std::cell::Cell::new(true);
+    let back = route(shared, text, pasted.as_deref(), None, re, room, agent, said, None, &went);
+    if pasted.is_some() && went.get() {
+        let save = shared.state.lock().unwrap().paste.clear();
+        if let Some(lost) = save.and_then(crate::kept::Save::write) {
+            shared.host.note(lost);
+        }
+        shared.host.changed();
+    }
+    back
+}
+/// [`deliver`], with what he pasted: `went` is cleared when nothing went.
+#[allow(clippy::too_many_arguments)]
+fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, id: Option<String>, went: &std::cell::Cell<bool>) -> Option<String> {
     let takes = &shared.senses.takes;
     let typed = text.clone();
     let unsent = || {
+        went.set(false);
         match &said {
             Some(take) => {
                 takes.unsent(take);
@@ -236,12 +259,14 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
     // one id from now on: the line he sees is the line his computer's chat will have
     let id = said.clone().or(id).unwrap_or_else(|| random_hex(12));
     let line = |text: String| Outgoing { id: id.clone(), sent_from: sent_from.clone(), spoken: said.is_some(), ..Outgoing::of(text) };
+    // who it is for is read from his words alone; what goes is his words with what he pasted
     let text = text.trim().to_string();
-    let (radio, text, re, scope, others, to) = {
+    let body = paste::joined(&text, pasted);
+    let (radio, body, re, scope, others, to) = {
         let mut state = shared.state.lock().unwrap();
         // nothing typed is still something to send when files have arrived: the files themselves. Files still
         // on their way are not yet anything to send
-        if state.computers.is_empty() || (text.is_empty() && !state.uploads.iter().any(|u| u.shown.state == UploadState::Ready)) {
+        if state.computers.is_empty() || (body.is_empty() && !state.uploads.iter().any(|u| u.shown.state == UploadState::Ready)) {
             drop(state);
             return unsent();
         }
@@ -259,7 +284,7 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
             if let Some(take) = &said {
                 takes.sent(take);
             }
-            to_each(shared, &tagging, line(text), label);
+            to_each(shared, &tagging, line(body), label);
             return None;
         }
         // looking at one agent, with nobody tagged and no message picked: it is for that agent
@@ -274,7 +299,7 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
         // if that is another computer the files are sent there first: the words wait for them.
         let pick = match files_at(&state) {
             Some(at) if at != wanted && (tagged || aimed || re.is_some()) => {
-                let words = AfterFiles { id: id.clone(), at: now_ms(), text: text.clone(), label: label.clone(), re: re.clone(), room: room.clone(), agent: agent.clone(), said: said.clone() };
+                let words = AfterFiles { id: id.clone(), at: now_ms(), text: body.clone(), label: label.clone(), re: re.clone(), room: room.clone(), agent: agent.clone(), said: said.clone() };
                 let going = looks(state.uploads.iter());
                 keep_looks(&mut state, &id, going);
                 if !move_files(shared, &mut state, &at, &wanted, words) {
@@ -295,7 +320,7 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
                 drop(state);
                 return unsent();
             }
-            state.after_files = Some(AfterFiles { id: id.clone(), at: now_ms(), text, label, re, room, agent, said: said.clone() });
+            state.after_files = Some(AfterFiles { id: id.clone(), at: now_ms(), text: body, label, re, room, agent, said: said.clone() });
             let going = looks(state.uploads.iter());
             keep_looks(&mut state, &id, going);
             drop(state);
@@ -325,12 +350,12 @@ pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>,
         if let Some(id) = &re {
             state.answered.insert(id.clone());
         }
-        (radio, text, re, scope, others, to)
+        (radio, body, re, scope, others, to)
     };
     if let Some(take) = &said {
         takes.sent(take);
     }
-    radio.queue_as(Outgoing { re, scope, label, others, to, ..line(text) }, Carry::Answer);
+    radio.queue_as(Outgoing { re, scope, label, others, to, ..line(body) }, Carry::Answer);
     shared.host.changed();
     None
 }

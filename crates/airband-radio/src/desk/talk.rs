@@ -113,10 +113,10 @@ impl Turn {
         let aim = self.capture.aim.clone();
         self.shared.host.hearing(String::new());
         match heard {
-            // under the id of its recording, which is kept until his computer has it; words that could go
-            // nowhere wait in the chat with their recording: nothing comes back
+            // under the id of its recording, which is kept until his computer has it, with what he pasted;
+            // words that could go nowhere wait in the chat with their recording: nothing comes back
             Listened::Said { text, take } => {
-                let _kept = deliver(&self.shared, text, None, aim.re, aim.room, aim.agent, take, None);
+                let _kept = deliver_his(&self.shared, text, aim.re, aim.room, aim.agent, take);
             }
             // its recording waits in the chat, to be heard again: by itself once the listening service can be
             // reached, when that is all that was wrong

@@ -30,6 +30,8 @@ extension FeedView {
             if let ask = model.view.asking { AskCard(ask: ask) }
             if let shut = model.view.noWayIn { NoWayIn(shut: shut) }
             if !model.tray.isEmpty { Tray(sends: !model.listening && !typingOpen) }
+            // what he pasted, to go with what he says next; the tray's arrow sends both when both are there
+            if let pasted = model.view.composer.pasted { PastedChip(pasted: pasted, sends: !model.listening && !typingOpen && model.tray.isEmpty) }
             if showQuick { quickGrid }
             // the commands and skills of the agent his words go to, while the box holds "/" and the start of a name
             if typingOpen, let list = model.view.commands {
@@ -103,7 +105,8 @@ extension FeedView {
                 // room above and below, so lines never touch the box's edge; one line is as tall as the buttons
                 .padding(.horizontal, 14).padding(.vertical, 14).frame(minHeight: 54)
                 .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
-            let empty = draft.isBlank
+            // what he pasted is something to send with nothing typed
+            let empty = draft.isBlank && model.view.composer.pasted == nil
             // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
             let shows = empty ? boxSend : nil
             Button {
@@ -224,6 +227,13 @@ extension FeedView {
                 if model.listening { model.cancelTalk() } else { withAnimation(.snappy(duration: 0.2)) { showQuick.toggle() } }
             } label: { PlusButtonLabel(open: showQuick || model.listening) }
                 .buttonStyle(.plain).accessibilityLabel(model.listening ? "Cancel" : "Attach, or quick messages").accessibilityAddTraits(showQuick ? .isSelected : [])
+                // something copied and not yet pasted: a small paste button over its corner
+                .overlay(alignment: .topTrailing) {
+                    if model.view.composer.paste, !model.listening {
+                        PasteOffer().offset(x: 12, y: -12).transition(.scale(scale: 0.5).combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: model.view.composer.paste)
             Spacer(minLength: 0)
             // Join the channel: what arrives is read aloud, hands free. As large as the microphone beside
             // it, since talking and listening are the two things this is for. Green while it is on. It
