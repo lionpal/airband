@@ -91,6 +91,9 @@ extension FeedView {
     }
 
     /// The box he types in, with the way to attach and the way back to talking.
+    /// The listening model he chose is getting ready, and the microphone is shut: it stays shut until it is ready.
+    private var waitingForEars: Bool { model.micReadying != nil && !model.listening }
+
     private var typingRow: some View {
         HStack(spacing: 10) {
             // attach, or a quick message, without leaving the keyboard
@@ -287,15 +290,16 @@ extension FeedView {
                     } else {
                         Circle().fill(Palette.signal.opacity(model.listening ? 0.25 : 0)).frame(width: 104, height: 104)
                     }
-                    // not ready yet: the microphone still opens, and looks it
-                    let waiting = model.micReadying != nil && !model.listening
+                    // not ready yet: the microphone does not open, and looks it
+                    let waiting = waitingForEars
                     Circle().fill(model.listening ? Palette.signal : waiting ? Palette.raised : Palette.ink).frame(width: 88, height: 88)
                     // open, it is the send button: nothing goes until he taps it
                     Image(systemName: model.listening ? "arrow.up" : "mic.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(waiting ? Palette.soft : Palette.ground)
                 }
                 .frame(width: 96, height: 112)
             }
-            .buttonStyle(.plain).accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
+            // not ready yet: it shows how far, and opens nothing
+            .buttonStyle(.plain).disabled(waitingForEars).accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
                                 Spacer(minLength: 0)
             HStack(spacing: 8) {
