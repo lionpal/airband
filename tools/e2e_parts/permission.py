@@ -58,7 +58,7 @@ def permission(e):
         t.join(60)
         s.check("no answer is not a yes: the harness is told to ask some other way (exit 2)", out == [(2, "")], out)
         left = e.message(card["id"])
-        s.check("and the card stops offering an answer, and says its time ran out", left and not left.get("options") and not left.get("permission") and (e.tower.leave(card["id"]) or {}).get("ended") == "ran-out", (left, e.tower.leave(card["id"])))
+        s.check("and the card stops offering an answer, and says it is asked at the keyboard now", left and not left.get("options") and not left.get("permission") and (e.tower.leave(card["id"]) or {}).get("ended") == "at-keyboard", (left, e.tower.leave(card["id"])))
 
 
 def names(e):
