@@ -14,7 +14,7 @@ pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>,
         // `part=asked` is the question as he would be asked it on a call, for a radio that reads it to him
         // before he answers: in the words a call reads it in, which are the chat's and its notification's
         let inner = app.read();
-        let text: Option<String> = inner.log.iter().find(|e| e.id == id).map(|e| match q.part {
+        let text: Option<String> = inner.entry(&id).map(|e| match q.part {
             Some(airband_core::radio::Part::Asked) => super::super::pump::aloud_line(&inner, e),
             // the whole of it, read from its blocks: no mark is said, a table goes row by row, code is passed over
             None => airband_core::prose::clip(&spoken(&e.full), 3000),
@@ -22,7 +22,7 @@ pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>,
         return text.map(|text| Json(wire::MessageText { text })).ok_or(No(Refusal::Gone));
     }
     if q.form == Some(airband_core::radio::Form::Full) {
-        return app.read().log.iter().find(|e| e.id == id).map(|e| Json(wire::MessageText { text: e.full.clone() })).ok_or(No(Refusal::Gone));
+        return app.read().entry(&id).map(|e| Json(wire::MessageText { text: e.full.clone() })).ok_or(No(Refusal::Gone));
     }
     detail_of(&app, &id).await.map(|text| Json(wire::MessageText { text })).ok_or(No(Refusal::Gone))
 }
@@ -32,7 +32,7 @@ pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>,
 pub(super) async fn picture_part(Path(id): Path<String>, Ask(wire::PartQuery { from }): Ask<at::Picture>) -> Answer<at::Picture> {
     match tokio::task::spawn_blocking(move || pictures::part(&id, from)).await {
         Ok(part) => part.map(Json).map_err(No),
-        Err(e) => Err(No(Refusal::NotNow { reason: Say::PictureUnread(&e.to_string()).said() })),
+        Err(_) => Err(No(Refusal::NotNow { reason: Say::PictureUnread.said() })),
     }
 }
 

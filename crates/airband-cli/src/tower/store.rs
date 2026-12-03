@@ -399,7 +399,11 @@ impl Store {
             Some(Some(reply)) => match serde_json::from_str(&reply) {
                 Ok(reply) => Receipt::Done(reply),
                 // answered, but the answer cannot be read: it is never answered a second time
-                Err(e) => Receipt::Done(Reply { say: format!("This was already answered; the answer could not be read ({e})."), listen: false, done: true, ..Reply::default() }),
+                // what the reader said is for this computer's log; he is told it was answered
+                Err(e) => {
+                    log(format!("database: the answer kept for utterance {id} could not be read ({e})"));
+                    Receipt::Done(Reply { say: "This was already answered; the answer could not be read.".into(), listen: false, done: true, ..Reply::default() })
+                }
             },
             // A receipt with no answer: the tower stopped part way. If the words had already reached an agent,
             // nothing is handed over again (a message arriving twice can be acted on twice), and what had been
@@ -772,6 +776,16 @@ mod tests {
         assert_eq!(saved.tools, ["some-tool"], "the others are read");
         let aside: String = crate::lock::held(&s.db).query_row("select value from state where key = 'teams.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, "not json");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_answer_kept_that_cannot_be_read_is_said_without_the_readers_words() {
+        let (s, path) = store("receipt-unread");
+        assert!(matches!(s.begin_receipt("u5"), Receipt::Begun));
+        crate::lock::held(&s.db).execute("update receipts set reply = 'not json' where id = 'u5'", []).unwrap();
+        let Receipt::Done(reply) = s.begin_receipt("u5") else { panic!("an answered one is never answered again") };
+        assert_eq!(reply.say, "This was already answered; the answer could not be read.");
         let _ = std::fs::remove_file(path);
     }
 
