@@ -1,7 +1,7 @@
 //! The copy of the catalogue kept on this device, and fetching a newer one: the one place either is done, for
 //! the app and the tower alike. Whether a copy is airband's and newer, and what is worth saying about it, are
 //! core's (`airband_core::catalog::accept`, `news`).
-use airband_core::catalog::{ADDRESS, KEPT, accept, news};
+use airband_core::catalog::{ADDRESS, KEPT, News, accept, news};
 use airband_core::providers::Offer;
 use std::path::Path;
 use std::time::Duration;
@@ -13,6 +13,43 @@ pub enum NotFetched {
     Unreachable,
     /// The address answered, with something other than 200: worth a line, since the catalogue should be there.
     Status(u16),
+}
+
+/// Something worth a line in a log about the catalogue on this device.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    /// What a copy that was looked at holds, or why it was not taken ([`news`]).
+    News(News),
+    /// The copy kept here was not used, and why.
+    KeptNotUsed(String),
+    /// The copy kept here could not be read, so the one built in is used.
+    KeptUnreadable(String),
+    /// A copy kept here with no signature beside it, or a signature and no copy.
+    KeptHalf,
+    /// The published copy's address answered with this status, not the catalogue.
+    PublishedAnswered(u16),
+    /// The published copy was not taken, and why.
+    NotTaken(String),
+    /// The copy taken could not be kept for next time.
+    NotKept(String),
+}
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Said::News(n) => write!(f, "{n}"),
+            Said::KeptNotUsed(why) => write!(f, "catalog: the copy kept here was not used ({why})"),
+            Said::KeptUnreadable(e) => write!(f, "catalog: the copy kept here could not be read, so the one built in is used ({e})"),
+            Said::KeptHalf => write!(f, "catalog: the copy kept here has no signature beside it (or a signature and no copy), so the one built in is used"),
+            Said::PublishedAnswered(status) => write!(f, "catalog: the published copy could not be had (the address answered {status})"),
+            Said::NotTaken(why) => write!(f, "catalog: the published copy was not taken ({why})"),
+            Said::NotKept(e) => write!(f, "catalog: the copy taken could not be kept for next time ({e})"),
+        }
+    }
+}
+
+fn said_of(news: Vec<News>) -> Vec<Said> {
+    news.into_iter().map(Said::News).collect()
 }
 
 /// Where a catalogue comes from: the published one, or a test's.
@@ -35,50 +72,50 @@ impl Fetch for Published {
 
 /// Use the newest catalogue kept in `dir`, if it is newer than the one built in. Nothing is fetched. Returns
 /// what is worth a line in a log. `speaks` says whether this program has the code for an offer.
-pub fn load_kept(dir: &Path, speaks: &dyn Fn(&Offer) -> bool) -> Vec<String> {
+pub fn load_kept(dir: &Path, speaks: &dyn Fn(&Offer) -> bool) -> Vec<Said> {
     let at = dir.join(KEPT);
     let (doc, sig) = (crate::files::read_bytes(&at), crate::files::read_text(&at.with_extension("json.sig")));
     match (doc, sig) {
         (Ok(Some(doc)), Ok(Some(sig))) => match accept(&doc, &sig) {
-            Ok(taken) => news(&taken, speaks),
-            Err(why) => vec![format!("catalog: the copy kept here was not used ({why})")],
+            Ok(taken) => said_of(news(&taken, speaks)),
+            Err(why) => vec![Said::KeptNotUsed(why)],
         },
         // none kept yet: nothing to say
         (Ok(None), Ok(None)) => Vec::new(),
-        (Err(e), _) | (_, Err(e)) => vec![format!("catalog: the copy kept here could not be read, so the one built in is used ({e})")],
-        (Ok(_), Ok(_)) => vec!["catalog: the copy kept here has no signature beside it (or a signature and no copy), so the one built in is used".to_string()],
+        (Err(e), _) | (_, Err(e)) => vec![Said::KeptUnreadable(e.to_string())],
+        (Ok(_), Ok(_)) => vec![Said::KeptHalf],
     }
 }
 
 /// Fetch the published catalogue and, if it is airband's and newer, use it and keep it in `dir`. True when
 /// it is now the one in use, with what is worth a line in a log. Does nothing with no network.
-pub fn refresh(dir: &Path, speaks: &dyn Fn(&Offer) -> bool) -> (bool, Vec<String>) {
+pub fn refresh(dir: &Path, speaks: &dyn Fn(&Offer) -> bool) -> (bool, Vec<Said>) {
     refresh_from(&Published, dir, speaks)
 }
 
 /// [`refresh`], from `from`.
-pub fn refresh_from(from: &dyn Fetch, dir: &Path, speaks: &dyn Fn(&Offer) -> bool) -> (bool, Vec<String>) {
+pub fn refresh_from(from: &dyn Fetch, dir: &Path, speaks: &dyn Fn(&Offer) -> bool) -> (bool, Vec<Said>) {
     let (doc, sig) = match (from.get(ADDRESS), from.get(&format!("{ADDRESS}.sig"))) {
         (Ok(doc), Ok(sig)) => (doc, sig),
-        (Err(NotFetched::Status(status)), _) | (_, Err(NotFetched::Status(status))) => return (false, vec![format!("catalog: the published copy could not be had (the address answered {status})")]),
+        (Err(NotFetched::Status(status)), _) | (_, Err(NotFetched::Status(status))) => return (false, vec![Said::PublishedAnswered(status)]),
         _ => return (false, Vec::new()),
     };
     let sig = String::from_utf8_lossy(&sig).to_string();
     match accept(&doc, &sig) {
         Ok(taken) => {
-            let mut lines = news(&taken, speaks);
+            let mut lines = said_of(news(&taken, speaks));
             if taken.newer {
                 // each written whole; a pair that could not both be written is said (the next start then reads
                 // the one built in, as the signature no longer fits)
                 let at = dir.join(KEPT);
                 let kept = crate::files::write_atomic(&at, &doc).and_then(|_| crate::files::write_atomic(&at.with_extension("json.sig"), sig));
                 if let Err(e) = kept {
-                    lines.push(format!("catalog: the copy taken could not be kept for next time ({e})"));
+                    lines.push(Said::NotKept(e.to_string()));
                 }
             }
             (taken.newer, lines)
         }
-        Err(why) => (false, vec![format!("catalog: the published copy was not taken ({why})")]),
+        Err(why) => (false, vec![Said::NotTaken(why)]),
     }
 }
 
@@ -113,15 +150,15 @@ mod tests {
         assert!(load_kept(&dir, &|_| true).is_empty());
         // a copy kept without its signature: said, never passed over unseen
         std::fs::write(dir.join(KEPT), b"{}").unwrap();
-        assert_eq!(load_kept(&dir, &|_| true).len(), 1);
+        assert_eq!(load_kept(&dir, &|_| true), [Said::KeptHalf]);
         std::fs::remove_file(dir.join(KEPT)).unwrap();
         // no network: nothing, quietly; a forged copy: said, and nothing kept
         assert_eq!(refresh_from(&Nothing, &dir, &|_| true), (false, Vec::new()));
         // K-N1: an address that answers, but not with the catalogue, is said
         let (taken, said) = refresh_from(&Missing, &dir, &|_| true);
-        assert!(!taken && said.len() == 1 && said[0].contains("404"), "{said:?}");
+        assert!(!taken && said == [Said::PublishedAnswered(404)], "{said:?}");
         let (taken, said) = refresh_from(&Forged, &dir, &|_| true);
-        assert!(!taken && said.len() == 1, "{said:?}");
+        assert!(!taken && matches!(said.as_slice(), [Said::NotTaken(_)]), "{said:?}");
         assert!(!dir.join(KEPT).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

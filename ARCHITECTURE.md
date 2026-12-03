@@ -396,8 +396,10 @@ in the same folder. Rooms and callsigns make themselves from where agents run an
 - The tower has no `if harness == …` anywhere, and starts no tool's watcher by name: it starts every adapter's (`adapters::watch_all`). Keep it that way.
 - Messages from agents are untrusted input to the model that judges them. That model is given no tools.
 - CI runs on every push to main that changes code: build and tests on Linux, Windows and macOS, the radio core
-  for Android, the iPhone app, and four end-to-end suites that need no model (`tools/e2e-relay.py`, `tools/e2e-pull.py`
-  (the built tower against the built relay, for the pull itself), `tools/e2e-held.py`, `tools/e2e-links.py`).
-- `tools/e2e.py` goes through everything a radio can do with real model calls, so it runs on your computer:
-  `scripts/check.sh --full`. Run it before a release.
+  for Android, the iPhone app, and every end-to-end suite that needs no model. The suites, and what each needs (a
+  model, Claude Code, a simulator, a Gemini key, Windows), are listed once, in `tools/suites.py`: CI and
+  `scripts/check.sh --full` both run from it, each what it can. Run `--full` before a release.
+- A suite is built from `tools/harness.py` (its checks, throwaway homes, a tower and a relay of the build) and
+  reads the protocols' names from the build (`airband wire`). It asserts on typed data (`/v1/status`, the feed, a
+  reply's `effect`), never on the tower's log or on the words it says.
 - Say what was run and what was only compiled. `docs/state.md` is the record; keep it true.

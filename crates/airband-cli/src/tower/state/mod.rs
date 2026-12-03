@@ -27,7 +27,7 @@ pub(super) struct Inner {
     pub(super) sessions: Vec<Session>,
     pub(super) log: Vec<Entry>,
     /// The last changes to what is read out, as the log has them: for `airband status`.
-    pub(super) aloud_trail: std::collections::VecDeque<String>,
+    pub(super) aloud_trail: std::collections::VecDeque<super::status::AloudChange>,
     pub(super) seq: u64,
     /// The change count: see [`Entry::rev`].
     pub(super) rev: u64,

@@ -78,6 +78,21 @@ pub(crate) fn words(command: &str, args: &[String], takes: &[&str], switches: &[
     Ok(read)
 }
 
+/// What `airband wire` prints: the protocols' fixed facts ([`airband_core::facts`]), and the tower's own page.
+fn wire() -> String {
+    #[derive(serde::Serialize)]
+    struct Wire {
+        #[serde(flatten)]
+        facts: airband_core::facts::Facts,
+        tower: Tower,
+    }
+    #[derive(serde::Serialize)]
+    struct Tower {
+        status: &'static str,
+    }
+    serde_json::to_string(&Wire { facts: airband_core::facts::table(), tower: Tower { status: tower::STATUS_PATH } }).expect("the facts write as JSON")
+}
+
 /// What `airband version --json` prints: this build's version, and the features it was compiled with, so a
 /// harness can tell a build that reads the end-to-end suites' stand-ins from one that ignores them.
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
@@ -139,6 +154,7 @@ enum Command {
     Triage,
     Progress,
     Version,
+    Wire,
 }
 
 /// Which copy of the catalogue a command reads, and what is said of it.
@@ -170,7 +186,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Start, names: &["start"], usage: "start", does: "install, and show the code a phone scans when none is paired", catalogue: Catalogue::Kept },
     Listed { command: Command::Install, names: &["install"], usage: "install", does: "add the hooks of the coding tools he uses and start the tower at login", catalogue: Catalogue::Kept },
     Listed { command: Command::Uninstall, names: &["uninstall"], usage: "uninstall", does: "remove both", catalogue: Catalogue::Kept },
-    Listed { command: Command::Status, names: &["status"], usage: "status", does: "agents, and what is waiting to be heard", catalogue: Catalogue::Kept },
+    Listed { command: Command::Status, names: &["status"], usage: "status [--json]", does: "agents, and what is waiting to be heard (`--json`: as the tower's own page has it)", catalogue: Catalogue::Kept },
     Listed { command: Command::Keys, names: &["keys"], usage: "keys [add <provider> | remove <name>]", does: "the keys he gave, one per provider", catalogue: Catalogue::Kept },
     Listed { command: Command::Relay, names: &["relay"], usage: "relay <url> | off", does: "reach radios through this relay, or through none", catalogue: Catalogue::Kept },
     Listed { command: Command::Lan, names: &["lan"], usage: "lan [on | off]", does: "whether a phone on the same network may reach this computer straight", catalogue: Catalogue::Kept },
@@ -182,8 +198,8 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Accounts, names: &["accounts"], usage: "accounts", does: "the logins of a coding tool, and which one its agents run under", catalogue: Catalogue::Kept },
     Listed { command: Command::Catalog, names: &["catalog"], usage: "catalog ...", does: "the catalogue built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Radio, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies (it makes no sound: voice is the phone's)", catalogue: Catalogue::Kept },
-    Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once]", does: "the chat in this terminal: every message, cut to a line or two", catalogue: Catalogue::Kept },
-    Listed { command: Command::Send, names: &["send"], usage: "send \"@shop2 ...\"", does: "say something; @group and @all work too", catalogue: Catalogue::Kept },
+    Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once] [--json]", does: "the chat in this terminal: every message, cut to a line or two (`--json`: one message a line, as data)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Send, names: &["send"], usage: "send \"@shop2 ...\" [--keep-trying [--json]]", does: "say something; @group and @all work too (`--keep-trying --json`: what came of it, as data)", catalogue: Catalogue::Kept },
     Listed { command: Command::Launch, names: &["launch"], usage: "launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]", does: "start a new agent in one of his teams that has an agent here (`airband status` lists them)", catalogue: Catalogue::Kept },
     Listed { command: Command::Triage, names: &["triage"], usage: "triage [--json]", does: "try what reads messages by hand, on standard input", catalogue: Catalogue::Kept },
     Listed { command: Command::Progress, names: &["progress"], usage: "progress", does: "try what reads progress notes by hand, on standard input", catalogue: Catalogue::Kept },
@@ -191,6 +207,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Report, names: &["report"], usage: "report ...", does: "put any other agent on the radio from a script (see `airband report` with no arguments)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Hold, names: &["hold"], usage: "hold ...", does: "run by the tower: drive a coding tool's program it holds", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Version, names: &["version", "--version", "-V"], usage: "--version", does: "which version this is (`airband version --json`: and what it was built with)", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Wire, names: &["wire"], usage: "wire", does: "the protocols' schemas, headers, routes and key labels, as JSON (for the test suites)", catalogue: Catalogue::BuiltIn },
 ];
 
 /// The command these words call, if any; no words at all run the tower.
@@ -242,7 +259,7 @@ fn main() {
         // reads, speaks and listens is chosen on the phone.
         Command::Start => install::install().and_then(|()| commands::first_phone()),
         Command::Uninstall => install::uninstall(),
-        Command::Status => cfg().map(|cfg| commands::status(&cfg)),
+        Command::Status => words("status", rest, &[], &["--json"]).and_then(|w| cfg().map(|cfg| commands::status(&cfg, w.is_on("json")))),
         Command::Pair => words("pair", rest, &[], &[]).and_then(|w| one_at_most("pair", &w)).and_then(|name| cfg().and_then(|cfg| commands::pair(cfg, name.as_deref().unwrap_or("phone")))),
         Command::Unpair => words("unpair", rest, &[], &[]).and_then(|w| one_at_most("unpair", &w)).and_then(|name| cfg().and_then(|cfg| commands::unpair(cfg, name.as_deref()))),
         Command::Quick => cfg().and_then(|cfg| commands::quick(cfg, rest)),
@@ -260,6 +277,7 @@ fn main() {
         Command::Progress => cfg().and_then(tower::progress),
         Command::Feed => cfg().and_then(|cfg| terminal::feed(&cfg, rest)),
         Command::Send => cfg().and_then(|cfg| terminal::send(&cfg, rest)),
+        Command::Wire => words("wire", rest, &[], &[]).map(|_| println!("{}", wire())),
     };
     if let Err(e) = result {
         eprintln!("airband: {e}");

@@ -8,10 +8,12 @@ use airband_core::radio::wire::Refusal;
 /// An utterance that takes longer than this to answer is written down as slow.
 const SLOW: Duration = Duration::from_secs(10);
 
-/// Something he said, from `radio`, which came `via` the way named. It is answered at once: the tower has it,
+/// Something he said, from `radio`, which came the way `came` says (nothing when the request said it came some
+/// way the tower's own link does not write). It is answered at once: the tower has it,
 /// under its id. Working out who it is for and handing it over can take a model a while, and no request waits on
 /// that: what comes of it is told in the feed, and to anyone who asks again under the same id.
-pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, via: String, u: Utterance) -> Result<Outcome, Refusal> {
+pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<status::Via>, u: Utterance) -> Result<Outcome, Refusal> {
+    let via = came.map_or("a way it did not say", status::Via::words);
     if u.id.is_empty() {
         return Err(Refusal::BadAsk { reason: "what he said has to come with an id".into() });
     }
@@ -76,6 +78,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, via: String, u
         // one line for everything he says: its id (the same on the phone and at the relay), how it came, what
         // became of it and how long that took
         let took = began.elapsed();
+        app.trail.answered(status::Answered { id: u.id.clone(), radio: radio.clone(), via: came, took_ms: took.as_millis() as u64 });
         log(format!("utterance {} from {} by {via}: answered in {:.1} s{}{}", u.id, radio_tag(&radio), took.as_secs_f32(), if reply.say.is_empty() { String::new() } else { format!(" ({} characters said back)", reply.say.chars().count()) }, if took > SLOW { ", which is slow" } else { "" }));
         // The answer is handed to the saver after the lines that came of it, and written with them in one go,
         // so it is never on record while they are not. The id stays among those being answered until it is
@@ -133,9 +136,9 @@ mod tests {
     async fn words_with_no_id_are_refused_and_words_still_being_answered_are_taken_once() {
         let app = super::super::super::http::tests::app("receipt-take");
         let said = |id: &str| Utterance { text: String::new(), id: id.into(), ..Default::default() };
-        assert!(matches!(take(&app, "phone".into(), "this computer".into(), said("")).await, Err(Refusal::BadAsk { .. })));
+        assert!(matches!(take(&app, "phone".into(), Some(status::Via::Straight), said("")).await, Err(Refusal::BadAsk { .. })));
         app.change().answering.insert("u1".into());
-        assert!(matches!(take(&app, "phone".into(), "this computer".into(), said("u1")).await, Ok(Outcome::Taken)));
+        assert!(matches!(take(&app, "phone".into(), Some(status::Via::Straight), said("u1")).await, Ok(Outcome::Taken)));
         assert!(app.read().answering.contains("u1"), "it is still the first that answers it");
     }
 }

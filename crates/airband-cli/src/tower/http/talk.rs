@@ -36,6 +36,7 @@ pub(super) async fn ready(State(app): State<Arc<App>>, RadioId(radio): RadioId) 
 pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): RadioId, headers: HeaderMap, Sent(u): Sent<at::Utterance>) -> Answer<at::Utterance> {
     // how it came: through the relay, straight over his own network, kept by the relay while the tower was
     // away, or from this computer
-    let via = headers.get(VIA_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("this computer").to_string();
-    route::take(&app, radio, via, u).await.map(Json).map_err(No)
+    // as the tower's own link says it; one that says something else is said to be unknown
+    let came = super::super::status::Via::of(headers.get(VIA_HEADER).map(|v| v.to_str().unwrap_or_default()));
+    route::take(&app, radio, came, u).await.map(Json).map_err(No)
 }

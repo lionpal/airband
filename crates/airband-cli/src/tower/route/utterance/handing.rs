@@ -154,7 +154,8 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
     // it reached everyone it was for: the words only confirm that
     // the words he was asked "Who is that for?" about reached everyone: the radio lets go of them
     let settles = (failed.is_empty() && !sent.is_empty()).then(|| to.settles.clone()).flatten();
-    let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, settles, ..reply };
+    let effect = Some(Box::new(Effect::Sent { to: sent.iter().map(|s| s.agent.id.clone()).collect() }));
+    let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, settles, effect, ..reply };
     inner.due(said, radio, &reply);
     reply
 }

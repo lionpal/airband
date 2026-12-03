@@ -272,7 +272,7 @@ pub(super) use airband_core::radio::{ALLOW, DENY};
 /// A line that is, or was, a request for leave: what it asked to do, and how it ended once it is over. The
 /// line's words are made from this, so its ending is never read back out of its text.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub(super) struct Request {
+pub(crate) struct Request {
     /// What it asked leave to do. Nothing for a line kept before this was written down.
     pub(super) what: Option<String>,
     /// How the request ended without his answer; nothing while it waits, or once he answered.
@@ -283,7 +283,7 @@ pub(super) struct Request {
 /// How a request for leave ended, when it was not by his answer from here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(super) enum RequestEnded {
+pub(crate) enum RequestEnded {
     /// The agent asks at its own keyboard now.
     AtKeyboard,
     /// It was settled at the tool's own keyboard.

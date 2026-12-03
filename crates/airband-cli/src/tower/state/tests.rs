@@ -459,9 +459,8 @@ fn every_way_out_of_the_reading_queue_is_written_down_with_its_reason() {
     inner.leave_old_news();
     assert_eq!(aloud(&inner, &report), dropped(Dropped::Stale));
     // each of those is in the trail `airband status` shows, with what it was and what it became
-    let trail: Vec<&String> = inner.aloud_trail.iter().collect();
-    for reason in ["routine", "permission ended", "agent gone", "stale"] {
-        assert!(trail.iter().any(|l| l.contains(&format!("waiting → dropped ({reason})"))), "{reason}: {trail:?}");
+    for (line, why) in [(&routine, Dropped::Routine), (&leave, Dropped::PermissionEnded), (&question, Dropped::AgentGone), (&report, Dropped::Stale)] {
+        assert!(inner.aloud_trail.iter().any(|c| &c.line == line && c.from == Aloud::Waiting && c.to == dropped(why)), "{why:?}");
     }
     assert!(inner.unheard().next().is_none());
 }

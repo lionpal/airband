@@ -82,6 +82,7 @@ impl Inner {
             return;
         }
         let line = format!("aloud: line {id} {} → {}", e.aloud.words(), to.words());
+        let change = super::status::AloudChange { at: now_secs(), line: id.to_string(), from: e.aloud.clone(), to: to.clone() };
         // it was news and is not any more: a notification it woke a phone with is taken down, whatever ended it
         let ended = if e.aloud.unheard() { to.ends_news() } else { None };
         let was_news = e.aloud.unheard();
@@ -109,7 +110,7 @@ impl Inner {
             }
         }
         log(&line);
-        self.aloud_trail.push_back(format!("{} {line}", clock()));
+        self.aloud_trail.push_back(change);
         while self.aloud_trail.len() > 20 {
             self.aloud_trail.pop_front();
         }

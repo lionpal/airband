@@ -2,6 +2,7 @@
 //! each answered on a task of its own ([`super::answer`]).
 use super::super::log;
 use super::said::RelaySaid;
+use super::super::status::Link;
 use super::{Ended, Serve};
 use airband_core::relay::{ADMISSION_HEADER, Handing, KEPT_HEADER, PullRefused, Pulling, RADIO_HASH_HEADER, REQUEST_HEADER, Route, Side};
 use airband_io::http::Ask;
@@ -109,9 +110,15 @@ impl Loop {
 }
 
 impl Serve {
+    /// How this pairing is served now, for `/v1/status`.
+    fn link(&self, link: Option<Link>) {
+        self.app.trail.link(&self.keys.channel, link);
+    }
+
     pub(super) fn run(self) -> Ended {
         // with no relay there is nothing to pull: requests come straight (`answer_here`) until this is stopped
         let Some(relay) = self.relay.clone() else {
+            self.link(Some(Link::Here));
             log(format!("serving {} at this computer's own addresses, with no relay", self.tag));
             while !self.stop.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_secs(1));
@@ -129,6 +136,7 @@ impl Serve {
             // phone that was cut off
             if !self.still_paired() {
                 log(format!("{} is no longer paired; its channel is not opened again", self.tag));
+                self.link(None);
                 return Ended::Unpaired;
             }
             if !at.open {
@@ -182,12 +190,19 @@ impl Serve {
         if let Ok((_, Some(why))) = &answered {
             match why {
                 Ok(PullRefused::AskAgain) => at.again(),
-                why => at.refused(relay, why.as_ref().copied().map_err(String::as_str)),
+                why => {
+                    self.link(Some(match why {
+                        Ok(why) => Link::Refused { why: *why },
+                        Err(_) => Link::Trying,
+                    }));
+                    at.refused(relay, why.as_ref().copied().map_err(String::as_str))
+                }
             }
             return None;
         }
         match answered.map(|(said, _)| said) {
             Ok(RelaySaid::Done | RelaySaid::Nothing) => {
+                self.link(Some(Link::Relay));
                 log(format!("serving {} through {relay}", self.tag));
                 // opened again, the relay hands again whatever it had handed and is not still answered for
                 crate::lock::held(&self.pulling).reopened();
@@ -195,10 +210,12 @@ impl Serve {
             }
             // the relay keeps this channel closed for good: it was unpaired, and only a new pairing opens one
             Ok(RelaySaid::Closed) => {
+                self.link(Some(Link::Closed));
                 log(format!("{relay} keeps the channel for {} closed; pair again to use it", self.tag));
                 return Some(Ended::Closed);
             }
             other => {
+                self.link(Some(Link::Trying));
                 if !at.told {
                     log(match other {
                         Ok(RelaySaid::NeedsAdmission) => format!("{relay} needs an admission key: airband relay <url> --admission <key>"),
@@ -246,6 +263,7 @@ impl Serve {
             Pull::Handed { id, kept, body } => {
                 // the relay has taken this pull, and so heard what it got
                 crate::lock::held(&self.pulling).taken();
+                self.link(Some(Link::Relay));
                 at.wait = 1;
                 // a request with no id could never be answered: the relay has broken its side of the contract
                 let Some(id) = id else {
@@ -263,6 +281,7 @@ impl Serve {
             }
             Pull::Nothing => {
                 crate::lock::held(&self.pulling).taken();
+                self.link(Some(Link::Relay));
                 // nothing waiting, kept or not: whatever kept failing is over
                 (at.wait, at.let_go) = (1, Duration::ZERO);
             }
@@ -276,12 +295,19 @@ impl Serve {
             // not be read is said as that, never guessed
             // asked to ask again: nothing for him, and no pause beyond the shortest
             Pull::Refused(Ok(PullRefused::AskAgain)) => at.again(),
-            Pull::Refused(why) => at.refused(relay, why.as_ref().copied().map_err(String::as_str)),
+            Pull::Refused(why) => {
+                self.link(Some(match &why {
+                    Ok(why) => Link::Refused { why: *why },
+                    Err(_) => Link::Trying,
+                }));
+                at.refused(relay, why.as_ref().copied().map_err(String::as_str))
+            }
             Pull::Other(said) => {
                 log(format!("{relay} answered {said:?} when asked for {}'s requests; retrying", self.tag));
                 at.nap();
             }
             Pull::Lost(e) => {
+                self.link(Some(Link::Trying));
                 if !at.told {
                     log(format!("lost {relay}: {e}; retrying"));
                     at.told = true;

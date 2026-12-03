@@ -61,10 +61,16 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     let card = card_of(&super::ask(&app, ask()).id);
     let reply = super::answer(&app, "radio", ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true)).expect("it answers the request");
     assert!(reply.done);
+    assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: true }), "what came of it, as data");
+    // and the tower's page has it as data: what it asked to do, and that he allowed it
+    let asked = super::super::status::Status::of(&app).await.leave;
+    assert_eq!((asked.len(), asked[0].line.as_str(), asked[0].agent.as_deref()), (1, card.as_str(), Some("a1")));
+    assert_eq!((asked[0].request.what.as_deref(), asked[0].request.ended), (Some("run `ls`"), Some(RequestEnded::Allowed)));
     assert_eq!(his(), [("d0af0c1603f65c0760ed2abc".to_string(), ALLOW.to_string())]);
     // an id already in the chat is never taken twice: the line gets one of its own
     let card = card_of(&super::ask(&app, ask()).id);
-    super::answer(&app, "radio", DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false)).expect("it answers the request");
+    let reply = super::answer(&app, "radio", DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false)).expect("it answers the request");
+    assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: false }));
     let lines = his();
     assert_eq!(lines.len(), 2);
     assert_ne!(lines[1].0, lines[0].0);

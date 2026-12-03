@@ -75,7 +75,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         let room = said.scope.as_deref();
         to.targets = stopped.into_iter().filter(|s| if to.named.is_empty() { s.in_room(room) } else { to.named.iter().any(|n| n.agent.id == s.agent.id) }).collect();
         if to.targets.is_empty() {
-            return say("Nobody has stopped.".into());
+            return Reply { effect: Some(Box::new(Effect::NobodyStopped)), ..say("Nobody has stopped.".into()) };
         }
         control = None;
         // shown as it is sent: there is nothing more behind it to open
@@ -149,7 +149,7 @@ async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::rad
             Some(true) => Some(true),
             // his own words, which are not a yes: they refuse it and go back to the agent as the reason
             Some(false) => None,
-            None => return Some(say("That one needs a yes or a no from you.".into())),
+            None => return Some(Reply { effect: Some(Box::new(Effect::NeedsYesOrNo)), ..say("That one needs a yes or a no from you.".into()) }),
         },
     };
     if let Some(reply) = permit::answer(app, radio, text, &said.id, re, verdict) {
@@ -412,8 +412,8 @@ mod tests {
         assert!(app.store.load(10).unwrap().0.sessions.is_empty(), "written down as gone");
     }
 
-    /// What the tower logged while he said `words` to it, with these agents checked in.
-    async fn logged_saying(app: &Arc<App>, agents: &[&str], words: &str, others: Vec<airband_core::radio::Other>) -> Vec<String> {
+    /// What the tower answered and logged while he said `words` to it, with these agents checked in.
+    async fn logged_saying(app: &Arc<App>, agents: &[&str], words: &str, others: Vec<airband_core::radio::Other>) -> (Reply, Vec<String>) {
         {
             let mut inner = app.change();
             for id in agents {
@@ -422,8 +422,8 @@ mod tests {
             }
         }
         crate::tower::logged::take();
-        let _ = on_utterance(app, "radio", words, &airband_core::radio::Utterance { text: words.into(), id: "u1".into(), others, ..Default::default() }).await;
-        crate::tower::logged::take()
+        let reply = on_utterance(app, "radio", words, &airband_core::radio::Utterance { text: words.into(), id: "u1".into(), others, ..Default::default() }).await;
+        (reply, crate::tower::logged::take())
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -431,18 +431,19 @@ mod tests {
         let words = "please ship the secret plan";
         let unlogged = |lines: &[String]| !lines.is_empty() && lines.iter().all(|l| !l.contains("secret plan"));
         // for the one agent there is
-        let lines = logged_saying(&crate::tower::http::tests::app("words-unlogged"), &["a"], words, Vec::new()).await;
+        let (reply, lines) = logged_saying(&crate::tower::http::tests::app("words-unlogged"), &["a"], words, Vec::new()).await;
+        assert!(reply.undelivered.is_some(), "it has no way in");
         assert!(unlogged(&lines), "{lines:?}");
         // unsure, with two agents and no model: he is asked which
-        let lines = logged_saying(&crate::tower::http::tests::app("words-unlogged-ask"), &["a", "b"], words, Vec::new()).await;
-        assert!(lines.iter().any(|l| l.contains("unsure")) && unlogged(&lines), "{lines:?}");
+        let (reply, lines) = logged_saying(&crate::tower::http::tests::app("words-unlogged-ask"), &["a", "b"], words, Vec::new()).await;
+        assert!(!reply.ask.is_empty() && unlogged(&lines), "{lines:?}");
         // for an agent on another computer, as a reader of his own says
         #[cfg(unix)]
         {
             let reader = serde_json::json!({ "summarizer": { "kind": "command", "offer": "own", "argv": ["sh", "-c", "cat >/dev/null; echo '{\"to\":[2],\"all\":false,\"sure\":true,\"new\":null}'"] } });
             let other = airband_core::radio::Other { id: "far".into(), callsign: "far one".into(), group: "far".into(), team: airband_core::ids::TeamId::new("/far"), badge: String::new(), said: String::new(), ago: 0 };
-            let lines = logged_saying(&crate::tower::http::tests::app_with("words-unlogged-far", reader), &["a"], words, vec![other]).await;
-            assert!(lines.iter().any(|l| l.contains("on another computer")) && unlogged(&lines), "{lines:?}");
+            let (reply, lines) = logged_saying(&crate::tower::http::tests::app_with("words-unlogged-far", reader), &["a"], words, vec![other]).await;
+            assert!(reply.elsewhere.is_some() && unlogged(&lines), "{lines:?}");
         }
     }
 
@@ -494,6 +495,21 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn what_reached_agents_says_which_by_their_ids() {
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on("sent-to", serde_json::json!({}), Arc::new(crate::tower::edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with("a", "test") };
+            inner.check_in(&a).unwrap();
+        }
+        let said = airband_core::radio::Utterance { text: "ship it".into(), id: "u1".into(), to: vec!["a".into()], ..Default::default() };
+        let reply = on_utterance(&app, "radio", "ship it", &said).await;
+        assert_eq!(reply.effect.as_deref(), Some(&Effect::Sent { to: vec!["a".into()] }));
+        assert_eq!(ways.0.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn his_agents_names_are_never_written_in_the_log() {
         // an agent named for its folder, that cannot be reached, and then is found gone
         let app = crate::tower::http::tests::app("names-unlogged");
@@ -512,8 +528,8 @@ mod tests {
             inner.reap(&looked);
         }
         let lines = crate::tower::logged::take();
-        assert!(lines.iter().any(|l| l.contains("is gone")), "{lines:?}");
-        assert!(lines.iter().all(|l| !l.contains("billing") && !l.contains("refunds")), "{lines:?}");
+        assert!(app.read().sessions.iter().all(|s| s.agent.id != "b"), "it was found gone");
+        assert!(!lines.is_empty() && lines.iter().all(|l| !l.contains("billing") && !l.contains("refunds")), "{lines:?}");
     }
 
     #[tokio::test(flavor = "current_thread")]

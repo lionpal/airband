@@ -88,17 +88,17 @@ pub(super) async fn new_team(app: &Arc<App>, new: NewProject) -> Result<ProjectM
     let folder = project_folder(app, &new)?;
     // a tool he named that this computer cannot start is refused before anything is made
     let starts = launch::starter(app, &Idea { tool: new.tool.clone(), ..Idea::default() }, None);
-    if new.tool.is_some() && matches!(starts, Err(launch::Unsettled::Say(_))) {
+    if new.tool.is_some() && matches!(starts, Err(launch::Unsettled::Say(..))) {
         return Err("This computer cannot start that tool.".into());
     }
     let at = folder.display().to_string();
     let (id, name) = project_team(app, &at, name)?;
     if !starts.is_ok_and(|(_, l)| l.held.is_some()) {
-        return Ok(ProjectMade { say: Say::ProjectReady(&name).said(), team: name, id: id.into() });
+        return Ok(ProjectMade { say: Say::ProjectReady(&name).said(), team: name, id: id.into(), effect: None });
     }
     let place = Place { name: name.clone(), folder: at };
     let reply = launch::launch(app, &place, &Idea { tool: new.tool.clone(), project: Some(place.clone()), model: None, effort: None, task: String::new() }).await.unwrap_or_else(|refused| refused);
-    Ok(ProjectMade { say: reply.say, team: name, id: id.into() })
+    Ok(ProjectMade { say: reply.say, team: name, id: id.into(), effect: reply.effect })
 }
 
 /// The folder a new team works in: one he made, called exactly as he wrote the name (one part of a path, not

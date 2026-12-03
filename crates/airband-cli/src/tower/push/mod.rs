@@ -75,7 +75,7 @@ pub(super) struct Ending {
 pub(super) struct Wake {
     /// Where what changes here is written.
     keeper: super::saver::Keeper,
-    targets: Mutex<BTreeMap<String, Vec<PushTarget>>>,
+    pub(super) targets: Mutex<BTreeMap<String, Vec<PushTarget>>>,
     /// The radios woken for each line still news, by the line's id. Kept across a restart, so a line that stops
     /// being news after one still has its notification taken down.
     shown: Mutex<BTreeMap<String, Woken>>,

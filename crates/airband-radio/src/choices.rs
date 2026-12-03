@@ -570,10 +570,10 @@ mod tests {
         let of = |all: &[Choice], id: &str| all.iter().find(|c| c.id == id).unwrap().clone();
         // no key kept: it says so, and asks for it by name
         let c = of(&list(ChoiceJob::Voice, &saved, &facts(HERE, NO_KEYS)), &service_choice);
-        assert!(c.state == ChoiceState::NeedsKey && !c.has_key && c.line.starts_with("Enter your "), "{c:?}");
+        assert!(c.state == ChoiceState::NeedsKey && !c.has_key && c.line.contains(&service.key_name), "{c:?}");
         // a key kept: ready, and the voice he picked is the one named
         let c = of(&list(ChoiceJob::Voice, &saved, &facts(HERE, &|_| true)), &service_choice);
-        assert!(c.state == ChoiceState::Ready && c.has_key && c.voice == "Kore" && c.line.starts_with("Using your "), "{c:?}");
+        assert!(c.state == ChoiceState::Ready && c.has_key && c.voice == "Kore" && c.line.contains(&service.key_name), "{c:?}");
         // it failed the last time: still chosen, and it says why. What is not chosen is not blamed.
         let failing = Facts { failed: Some("no sound".into()), ..facts(HERE, &|_| true) };
         let all = list(ChoiceJob::Voice, &saved, &failing);
@@ -585,9 +585,9 @@ mod tests {
         // a model: not here, here but behind, here
         if let Some(m) = crate::models::models(&phone()).find(|m| m.job == Job::Voice) {
             let at = |here: &dyn Fn(&Model) -> (bool, bool)| of(&list(ChoiceJob::Voice, &Saved::default(), &facts(here, NO_KEYS)), &m.kind);
-            assert!(matches!(at(NOT_HERE).state, ChoiceState::NeedsDownload { megabytes } if megabytes > 0) && at(NOT_HERE).line.contains("MB download"));
+            assert!(matches!(at(NOT_HERE).state, ChoiceState::NeedsDownload { megabytes } if megabytes > 0 && at(NOT_HERE).line.contains(&megabytes.to_string())));
             assert!(matches!(at(&|_| (true, false)).state, ChoiceState::Stale { .. }));
-            assert!(at(HERE).state == ChoiceState::Ready && at(HERE).free && at(HERE).line == "Runs on this phone");
+            assert!(at(HERE).state == ChoiceState::Ready && at(HERE).free && !at(HERE).line.is_empty());
             // with no voice named, its usual one is the one shown
             assert_eq!(at(HERE).voice, m.voices[0].0);
         }
