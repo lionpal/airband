@@ -166,6 +166,10 @@ fn team_tag(team: &TeamId) -> String {
     airband_core::encode::hex(&Sha256::digest(team.as_str().as_bytes())[..4])
 }
 
+/// A folder one of his coding tools has had sessions in, as their records say (`adapters::worked_all`): the
+/// folder, the tools, when.
+type Worked = (String, Vec<String>, u64);
+
 /// One radio's line: what it said is worked on in the order it was put here.
 type Line = tokio::sync::mpsc::UnboundedSender<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>;
 
@@ -176,6 +180,13 @@ pub(crate) struct App {
     /// Writes what changes in the state, off the lock.
     saver: saver::Saver,
     inner: Mutex<Inner>,
+    /// The folders his coding tools have had sessions in, as last read from their records: read again every
+    /// minute, never kept, and apart from the state, so reading them again changes nothing else.
+    worked: Mutex<Vec<Worked>>,
+    /// The events lately taken in, by their own ids: one sent again is taken once (see [`intake::Taken`]).
+    events_taken: Mutex<intake::Taken>,
+    /// How many requests for the whole chat are open right now: while there is one, it reads what agents say.
+    readers: std::sync::atomic::AtomicU32,
     kick: Notify,
     /// Counts every change to the state, once it is let go: what a request held open waits on to look again,
     /// in place of looking every few hundred milliseconds. A waiter looks only, never changes, while it waits.
@@ -213,6 +224,15 @@ impl App {
     pub(crate) fn cfg(&self) -> Arc<Config> {
         self.settings.current()
     }
+    /// The folders his coding tools have had sessions in, as last read.
+    fn worked(&self) -> Vec<Worked> {
+        crate::lock::held(&self.worked).clone()
+    }
+    /// Where a new agent can be started ([`Inner::launchable`]).
+    fn launchable(&self) -> Vec<Place> {
+        let worked = self.worked();
+        self.read().launchable(&worked)
+    }
 }
 
 /// The time of day as the log stamps it.
@@ -227,13 +247,6 @@ fn log(msg: impl AsRef<str>) {
 }
 
 
-/// Whether a process on this computer is running ([`edges::procs::Procs::alive`]).
-fn alive(pid: u32) -> bool {
-    use edges::procs::Procs;
-    edges::procs::SystemProcs.alive(pid)
-}
-
-
 /// What was written to the tower's log by any thread (a tokio worker, a blocking task, a link's own thread), for
 /// a test to see that something is, or is never, written there. Kept for the whole run and never emptied, so one
 /// test taking its lines never takes another's.
@@ -242,11 +255,11 @@ pub(crate) mod logged {
     static LINES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     thread_local!(static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
     pub(super) fn push(line: &str) {
-        LINES.lock().unwrap_or_else(|e| e.into_inner()).push(line.to_string());
+        crate::lock::held(&LINES).push(line.to_string());
     }
     /// Every line written, by any thread, since this thread last took them (since the run began, the first time).
     pub(crate) fn take() -> Vec<String> {
-        let lines = LINES.lock().unwrap_or_else(|e| e.into_inner());
+        let lines = crate::lock::held(&LINES);
         let from = READ.with(|r| r.replace(lines.len()));
         lines[from.min(lines.len())..].to_vec()
     }

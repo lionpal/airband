@@ -129,7 +129,11 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
         log(format!("utterance {} from {} by {via}: asked after, still being answered", u.id, radio_tag(&radio)));
         return Ok(Json(Outcome::Taken));
     }
-    match app.store.begin_receipt(&u.id) {
+    let receipt = {
+        let id = u.id.clone();
+        app.db(move |store| store.begin_receipt(&id)).await
+    };
+    match receipt {
         Receipt::Begun => {}
         Receipt::Done(kept) => {
             // as it stands now: a tool it went to may have said since what came of it
@@ -160,7 +164,7 @@ pub(super) async fn utterance(State(app): State<Arc<App>>, RadioId(radio): Radio
     }
     // answered in the order it came from this radio: several can arrive in one moment (what the relay kept
     // while the tower was away), and each is finished before the next is begun
-    let line = app.said.lock().unwrap().entry(radio.clone()).or_insert_with(|| {
+    let line = crate::lock::held(&app.said).entry(radio.clone()).or_insert_with(|| {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>();
         tokio::spawn(async move {
             while let Some(next) = rx.recv().await {

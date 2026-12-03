@@ -171,12 +171,17 @@ impl Inner {
         // one first heard of from its tool's list of open sessions comes without the name it was started
         // under; its own first report has it, and it goes to the team of that name
         if let Some(name) = agent.name.clone().filter(|_| self.find(&agent.id).is_some_and(|s| s.agent.name.is_none() && s.moved != Some(Mover::Him))) {
-            self.session(&agent.id).unwrap().agent.name = Some(name.clone());
+            if let Some(s) = self.session(&agent.id) {
+                s.agent.name = Some(name.clone());
+            }
             if let Ok(team) = self.team_he_named(&name) {
                 self.move_to(&agent.id, &team, Mover::Tower);
             }
         }
-        let s = self.session(&agent.id).unwrap();
+        let Some(s) = self.session(&agent.id) else {
+            log(format!("an agent of {} was not taken in: it was let go while it was being taken in", agent.harness));
+            return None;
+        };
         // an adapter that cannot see something on this event must not erase what an earlier one reported
         if agent.title.is_some() {
             s.agent.title = agent.title.clone();

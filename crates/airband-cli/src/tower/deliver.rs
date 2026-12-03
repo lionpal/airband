@@ -26,13 +26,13 @@ mod seam_tests {
         let ways = Arc::new(edges::deliver::FakeWays::default());
         let app = crate::tower::http::tests::app_on("ways-seam", serde_json::json!({}), Arc::new(edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
         deliver(&app, &Deliver::Command { argv: vec!["never-run".into()] }, "a1", "hello", &[]).await.unwrap();
-        assert_eq!(ways.0.lock().unwrap().as_slice(), [("a1".to_string(), "hello".to_string())]);
+        assert_eq!(crate::lock::held(&ways.0).as_slice(), [("a1".to_string(), "hello".to_string())]);
     }
 
     #[test]
     fn a_teams_folder_is_looked_for_on_the_disk_the_state_was_given() {
         let team = Team { name: TeamName::new("shop").unwrap(), folder: Some("/work/shop".into()), named: false };
-        assert_eq!(team.live_folder(&edges::folders::FakeFolders(vec!["/work/shop".into()])), Some("/work/shop".into()));
-        assert_eq!(team.live_folder(&edges::folders::FakeFolders(Vec::new())), None);
+        assert_eq!(team.live_folder(&BTreeSet::new()), Some("/work/shop".into()));
+        assert_eq!(team.live_folder(&BTreeSet::from(["/work/shop".to_string()])), None);
     }
 }

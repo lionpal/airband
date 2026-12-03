@@ -51,7 +51,7 @@ pub(crate) struct Served(Mutex<HashMap<String, Serve>>);
 
 impl Served {
     fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, Serve>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        crate::lock::held(&self.0)
     }
     fn get(&self, channel: &str) -> Option<Serve> {
         self.map().get(channel).cloned()

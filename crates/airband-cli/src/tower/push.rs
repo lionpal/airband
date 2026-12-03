@@ -57,8 +57,9 @@ pub(super) struct Ending {
 
 /// Where each paired radio can be woken, by the radio's id: its pairing's relay channel; and the lines each
 /// was woken for that are still news.
-#[derive(Default)]
 pub(super) struct Wake {
+    /// Where what changes here is written.
+    keeper: super::saver::Keeper,
     targets: Mutex<BTreeMap<String, Vec<PushTarget>>>,
     /// The radios woken for each line still news, by the line's id. Kept across a restart, so a line that stops
     /// being news after one still has its notification taken down.
@@ -90,22 +91,31 @@ pub(super) struct Woken {
 
 impl Wake {
     /// The addresses kept, each under its radio's channel.
-    pub(super) fn load(store: &Store) -> Result<Wake, String> {
+    pub(super) fn load(store: &Store, keeper: super::saver::Keeper) -> Result<Wake, String> {
         Ok(Wake {
+            keeper,
             targets: Mutex::new(store.push_targets()?),
             shown: Mutex::new(store.notified()?),
             #[cfg(test)]
             asked: Mutex::default(),
         })
     }
+    /// Keep where each radio can be woken.
+    fn keep_targets(&self, targets: &BTreeMap<String, Vec<PushTarget>>) {
+        self.keeper.keep("push", targets);
+    }
+    /// Keep which lines' notifications are on a phone.
+    fn keep_shown(&self, shown: &BTreeMap<String, Woken>) {
+        self.keeper.keep("notified", shown);
+    }
     /// Is there any phone to wake at all?
     pub(super) fn any(&self) -> bool {
-        !self.targets.lock().unwrap().is_empty()
+        !crate::lock::held(&self.targets).is_empty()
     }
     /// Can a phone be woken now: one paired through the relay has said where it can be. Then a request for
     /// leave has someone to be put to even with no radio there, because that phone will be told of it.
     pub(super) fn can_wake(&self, cfg: &Config) -> bool {
-        cfg.relay.is_some() && self.targets.lock().unwrap().keys().any(|radio| cfg.pairings.iter().any(|p| channel_of(p).as_deref() == Some(radio.as_str())))
+        cfg.relay.is_some() && crate::lock::held(&self.targets).keys().any(|radio| cfg.pairings.iter().any(|p| channel_of(p).as_deref() == Some(radio.as_str())))
     }
 }
 
@@ -114,7 +124,7 @@ pub(super) fn register(app: &App, radio: &str, target: PushTarget) {
     if !(target.token.is_empty() || airband_core::relay::push_address(&target.token)) {
         return;
     }
-    let mut targets = app.push.targets.lock().unwrap();
+    let mut targets = crate::lock::held(&app.push.targets);
     let mine = targets.entry(radio.to_string()).or_default();
     let before = mine.clone();
     if target.token.is_empty() {
@@ -129,7 +139,7 @@ pub(super) fn register(app: &App, radio: &str, target: PushTarget) {
         if mine.is_empty() {
             targets.remove(radio);
         }
-        app.store.save_push_targets(&targets);
+        app.push.keep_targets(&targets);
     }
 }
 
@@ -207,7 +217,7 @@ async fn withdraw_now(app: &Arc<App>) {
     let ended = std::mem::take(&mut app.change().ended);
     for ending in ended {
         let now = {
-            let mut shown = app.push.shown.lock().unwrap();
+            let mut shown = crate::lock::held(&app.push.shown);
             let now = match shown.get_mut(&ending.id) {
                 None => None,
                 // its notification is still on its way: taken down once that is sent (`consider`)
@@ -218,7 +228,7 @@ async fn withdraw_now(app: &Arc<App>) {
                 Some(_) => shown.remove(&ending.id).map(|w| (w, ending)),
             };
             if now.is_some() {
-                app.store.save_notified(&shown);
+                app.push.keep_shown(&shown);
             }
             now
         };
@@ -231,7 +241,7 @@ async fn withdraw_now(app: &Arc<App>) {
 /// Send what takes a line's notification down to the radios woken for it, but the one that has it done with.
 async fn take_down(app: &Arc<App>, w: Woken, ending: Ending) {
     let to: Vec<(String, Vec<PushTarget>)> = {
-        let targets = app.push.targets.lock().unwrap();
+        let targets = crate::lock::held(&app.push.targets);
         w.radios.into_iter().filter(|r| ending.by.as_ref() != Some(r)).filter_map(|r| targets.get(&r).map(|t| (r, t.clone()))).collect()
     };
     let pushed = Pushed::Withdraw { id: ending.id, why: ending.why };
@@ -252,7 +262,7 @@ pub(super) fn done_on(inner: &mut Inner, since: usize, radio: &str) {
 /// phone woken for them has theirs taken down.
 pub(super) fn read_on(app: &App, inner: &mut Inner, radio: &str) {
     let Some(has) = inner.calls.get(radio).map(|c| c.has) else { return };
-    let mut shown = app.push.shown.lock().unwrap();
+    let mut shown = crate::lock::held(&app.push.shown);
     let read: Vec<String> = shown.iter().filter(|(id, w)| w.ended.is_none() && w.radios.iter().any(|r| r == radio) && inner.log.iter().any(|e| e.id == **id && e.rev <= has)).map(|(id, _)| id.clone()).collect();
     if read.is_empty() {
         return;
@@ -266,7 +276,7 @@ pub(super) fn read_on(app: &App, inner: &mut Inner, radio: &str) {
             inner.ended.push(Ending { id, why: Withdrawn::Read, by: Some(radio.to_string()) });
         }
     }
-    app.store.save_notified(&shown);
+    app.push.keep_shown(&shown);
 }
 
 /// A line's short version has just been made, or a card was put to him: wake whichever phones should know.
@@ -292,7 +302,7 @@ pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
         loop {
             let waiting = {
                 let inner = app.read();
-                let targets = app.push.targets.lock().unwrap();
+                let targets = crate::lock::held(&app.push.targets);
                 targets.keys().any(|radio| may_ask(inner.calls.get(radio), rev))
             };
             if !waiting || tokio::time::timeout_at(until, changes.changed()).await.is_err() {
@@ -306,7 +316,7 @@ pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
                 return log(format!("push: line {id} stopped being news before it was sent; no notification"));
             };
             let needs_him = e.kind == Some(Kind::NeedsYou);
-            let targets = app.push.targets.lock().unwrap();
+            let targets = crate::lock::held(&app.push.targets);
             let mut to = Vec::new();
             for (radio, t) in targets.iter() {
                 match wake(inner.calls.get(radio), rev, needs_him) {
@@ -342,7 +352,7 @@ pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
 pub(super) fn replace(app: &Arc<App>, inner: &Inner, id: &str) {
     let Some(e) = inner.log.iter().find(|e| e.id == id) else { return };
     {
-        let mut shown = app.push.shown.lock().unwrap();
+        let mut shown = crate::lock::held(&app.push.shown);
         let Some(w) = shown.get_mut(id).filter(|w| w.ended.is_none() && w.rev < e.rev) else { return };
         if !e.aloud.unheard() {
             return;
@@ -371,12 +381,12 @@ async fn again(app: &Arc<App>, id: &str) {
         let Some(e) = inner.log.iter().find(|e| e.id == id).filter(|e| e.aloud.unheard()) else { return };
         let note = Notice { replacing: true, ..notice(&inner, e, &station) };
         let radios = {
-            let mut shown = app.push.shown.lock().unwrap();
+            let mut shown = crate::lock::held(&app.push.shown);
             let Some(w) = shown.get_mut(id) else { return };
             w.rev = note.rev;
             w.radios.clone()
         };
-        let targets = app.push.targets.lock().unwrap();
+        let targets = crate::lock::held(&app.push.targets);
         to = radios.into_iter().filter_map(|r| targets.get(&r).map(|t| (r, t.clone()))).collect();
         note
     };
@@ -401,7 +411,7 @@ async fn settle(app: &Arc<App>, id: &str) {
 
 /// A line's notification is on its way to these radios, showing the line at change count `rev`.
 fn shown(app: &App, id: &str, radios: Vec<String>, at: u64, rev: u64) {
-    let mut shown = app.push.shown.lock().unwrap();
+    let mut shown = crate::lock::held(&app.push.shown);
     shown.insert(id.to_string(), Woken { radios, at, sending: true, ended: None, rev, changed: false });
     let extra = shown.len().saturating_sub(SHOWN_MOST);
     if extra > 0 {
@@ -425,7 +435,7 @@ enum Sent {
 
 /// A line's notification has been sent: what follows.
 fn sent(app: &App, id: &str) -> Sent {
-    let mut shown = app.push.shown.lock().unwrap();
+    let mut shown = crate::lock::held(&app.push.shown);
     let next = match shown.get_mut(id) {
         Some(w) if w.ended.is_some() => shown.remove(id).and_then(|w| w.ended.clone().map(|e| Sent::Ended(w, e))).unwrap_or(Sent::Kept),
         Some(w) if w.changed => {
@@ -438,7 +448,7 @@ fn sent(app: &App, id: &str) -> Sent {
         }
         None => Sent::Kept,
     };
-    app.store.save_notified(&shown);
+    app.push.keep_shown(&shown);
     next
 }
 
@@ -455,7 +465,7 @@ fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushed) {
     };
     let Some(asks) = requests(&keys, pushed, targets) else { return log(format!("push: {what} is too long to send to {}", radio_tag(radio))) };
     #[cfg(test)]
-    app.push.asked.lock().unwrap().extend(asks.iter().map(|a| (radio.to_string(), a.clone())));
+    crate::lock::held(&app.push.asked).extend(asks.iter().map(|a| (radio.to_string(), a.clone())));
     let client = airband_io::http::Client::new(Duration::from_secs(20));
     for (target, ask) in targets.iter().zip(asks) {
         let res = client.send(airband_io::http::Ask::post(keys.to(&relay, Route::Push)).header("authorization", keys.as_tower()).json(&ask));
@@ -467,14 +477,14 @@ fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushed) {
                 match res.body_mut().read_json::<PushAnswer>() {
                     Ok(answer) if answer.sent => "sent".into(),
                     Ok(PushAnswer { why: Some(NotPushed::Gone), .. }) => {
-                        let mut all = app.push.targets.lock().unwrap();
+                        let mut all = crate::lock::held(&app.push.targets);
                         if let Some(mine) = all.get_mut(radio) {
                             mine.retain(|t| t != target);
                             if mine.is_empty() {
                                 all.remove(radio);
                             }
                         }
-                        app.store.save_push_targets(&all);
+                        app.push.keep_targets(&all);
                         format!("{}; forgotten", NotPushed::Gone)
                     }
                     Ok(PushAnswer { why: Some(why), .. }) => format!("not sent: {why}"),
@@ -552,9 +562,12 @@ mod tests {
         let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
         let channel = channel_of(&phone).unwrap();
         let target = PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) };
-        store.save_push_targets(&BTreeMap::from([(channel.clone(), vec![target.clone()])]));
-        let wake = Wake::load(&store).unwrap();
-        assert_eq!(wake.targets.lock().unwrap().get(&channel), Some(&vec![target]));
+        let store = Arc::new(store);
+        let saver = super::super::saver::Saver::start(store.clone());
+        saver.keeper().keep("push", &BTreeMap::from([(channel.clone(), vec![target.clone()])]));
+        assert!(saver.flush());
+        let wake = Wake::load(&store, saver.keeper()).unwrap();
+        assert_eq!(crate::lock::held(&wake.targets).get(&channel), Some(&vec![target]));
         let _ = std::fs::remove_file(&path);
     }
 
@@ -865,7 +878,7 @@ mod tests {
         inner.call(&p).has = rev;
         read_on(&app, &mut inner, &p);
         assert_eq!(inner.ended, [Ending { id: "d".into(), why: Withdrawn::Read, by: Some(p.clone()) }]);
-        assert_eq!(app.push.shown.lock().unwrap().get("d").map(|w| w.radios.clone()), Some(vec![d.clone()]));
+        assert_eq!(crate::lock::held(&app.push.shown).get("d").map(|w| w.radios.clone()), Some(vec![d.clone()]));
         // and on the one phone woken, on screen there: nothing to send anyone
         news(&mut inner, "e", Kind::Report, "Done again.");
         inner.ended.clear();
@@ -873,8 +886,9 @@ mod tests {
         sent(&app, "e");
         inner.call(&p).has = inner.rev;
         read_on(&app, &mut inner, &p);
-        assert!(inner.ended.iter().all(|e| e.id != "e") && !app.push.shown.lock().unwrap().contains_key("e"));
+        assert!(inner.ended.iter().all(|e| e.id != "e") && !crate::lock::held(&app.push.shown).contains_key("e"));
         // what is shown is kept across a restart
+        app.flush();
         assert!(app.store.notified().unwrap().contains_key("d"));
     }
 }

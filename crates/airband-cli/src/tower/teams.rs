@@ -238,18 +238,8 @@ impl Inner {
     /// keeps: an agent is in it; an agent that went away was put in it; a line in the chat is of it; its folder
     /// is still on disk. So a folder's team lasts as long as its folder, and a team with no folder (one he named)
     /// lasts while it has agents or lines. Returns whether any was let go.
-    pub(super) fn drop_unused_teams(&mut self) -> bool {
-        let unused: Vec<TeamId> = self
-            .teams
-            .iter()
-            .filter(|(id, t)| {
-                t.live_folder(&*self.disk).is_none()
-                    && !self.sessions.iter().any(|s| s.team == **id)
-                    && !self.placed.values().any(|p| p.team == **id)
-                    && !self.log.iter().any(|e| e.team.as_ref() == Some(*id))
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
+    pub(super) fn drop_unused_teams(&mut self, missing: &BTreeSet<String>) -> bool {
+        let unused: Vec<TeamId> = self.unused_teams(missing).cloned().collect();
         for id in &unused {
             if self.teams.remove(id).is_some() {
                 log(format!("the team {} is let go: nothing is in it and its folder is gone", team_tag(id)));
@@ -257,10 +247,22 @@ impl Inner {
         }
         !unused.is_empty()
     }
+    /// The teams nothing uses any more, when these folders are not on the disk.
+    pub(super) fn unused_teams<'a>(&'a self, missing: &'a BTreeSet<String>) -> impl Iterator<Item = &'a TeamId> + 'a {
+        self.teams
+            .iter()
+            .filter(move |(id, t)| {
+                t.live_folder(missing).is_none()
+                    && !self.sessions.iter().any(|s| s.team == **id)
+                    && !self.placed.values().any(|p| p.team == **id)
+                    && !self.log.iter().any(|e| e.team.as_ref() == Some(*id))
+            })
+            .map(|(id, _)| id)
+    }
     /// His teams that have a folder, by what each is called, with the folder: what the configuration lists
     /// and wherever agents have been seen. A team whose folder has gone is not offered.
     pub(super) fn folder_teams(&self) -> BTreeMap<String, String> {
-        self.teams.values().filter_map(|t| t.live_folder(&*self.disk).map(|f| (t.name.to_string(), f))).collect()
+        self.teams.values().filter_map(|t| t.live_folder(&self.missing).map(|f| (t.name.to_string(), f))).collect()
     }
     /// What a folder is called in his lists: by the team that works there, or by the name one would have, and
     /// whether there is one. Nothing for a folder with no name to give a team.
@@ -273,9 +275,10 @@ impl Inner {
     /// Where a new agent can be started: his teams, then the folders his coding tools have lately had sessions
     /// in, each by the name a team there would have. Every folder is listed once; one whose name another place
     /// in the list already has is called by where it is instead, so none is left out and none is taken for another.
-    pub(super) fn launchable(&self) -> Vec<Place> {
+    /// `worked`: the folders his coding tools have had sessions in ([`super::Worked`]).
+    pub(super) fn launchable(&self, worked: &[Worked]) -> Vec<Place> {
         let mut all: Vec<Place> = self.folder_teams().into_iter().map(|(name, folder)| Place { name, folder }).collect();
-        for recent in self.recent().into_iter().filter(|r| r.team.is_none() && !r.name.is_empty()).take(20) {
+        for recent in self.recent(worked).into_iter().filter(|r| r.team.is_none() && !r.name.is_empty()).take(20) {
             if all.iter().any(|p| self.disk.real(&p.folder) == self.disk.real(&recent.folder)) {
                 continue;
             }
@@ -287,14 +290,13 @@ impl Inner {
     /// The place of one of his teams, by its id, when it has a folder that is there.
     pub(super) fn team_place(&self, id: &TeamId) -> Option<Place> {
         let team = self.teams.get(id)?;
-        team.live_folder(&*self.disk).map(|folder| Place { name: team.name.to_string(), folder })
+        team.live_folder(&self.missing).map(|folder| Place { name: team.name.to_string(), folder })
     }
     /// The folders his coding tools have had sessions in, newest first, with his teams: one that has a team
     /// is called by it, and a team no tool has a record of comes last.
-    pub(super) fn recent(&self) -> Vec<airband_core::radio::RecentFolder> {
+    pub(super) fn recent(&self, worked: &[Worked]) -> Vec<airband_core::radio::RecentFolder> {
         let teams = self.folder_teams();
-        let mut all: Vec<airband_core::radio::RecentFolder> = self
-            .worked
+        let mut all: Vec<airband_core::radio::RecentFolder> = worked
             .iter()
             .take(60)
             .cloned()

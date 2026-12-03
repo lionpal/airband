@@ -7,7 +7,11 @@ use super::*;
 pub(super) async fn events(State(app): State<Arc<App>>, body: String) -> Answer<at::Events> {
     let raw = serde_json::from_str::<Value>(&body).map_err(|_| bad("not JSON"))?;
     // one that cannot be written down is not acted on: its tool keeps it and sends it again
-    if app.store.event(&raw).is_err() {
+    let written = {
+        let raw = raw.clone();
+        app.db(move |store| store.event(&raw)).await
+    };
+    if written.is_err() {
         return Err(No(Refusal::NotNow { reason: "This computer could not write that down just now. Send it again in a moment.".into() }));
     }
     let ev: <at::Events as Endpoint>::Body = serde_json::from_value(raw).map_err(|e| bad(format!("not an airband.agent/1 event: {e}")))?;

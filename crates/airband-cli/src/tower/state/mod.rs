@@ -8,8 +8,12 @@
 use super::*;
 #[derive(Default)]
 pub(super) struct Inner {
-    /// The disk folders are asked about on: this computer's, or a stand-in in tests.
+    /// The disk folders are asked about on: this computer's, or a stand-in in tests. Each folder is made real on
+    /// it once, the first time it is seen ([`super::edges::folders::Disks::real`]).
     pub(super) disk: super::edges::folders::Disks,
+    /// His teams' folders that were not on the disk when it was last looked at ([`Looked`]): looked at with the
+    /// state let go, every time agents that have gone are let go. None until then.
+    pub(super) missing: BTreeSet<String>,
     /// By the id each delivery of his words went out under, the chat lines it carried. The agent's own record
     /// names that id when it takes the words in: that, and nothing about the words, is how a line is marked read.
     pub(super) receipts: HashMap<String, Vec<String>>,
@@ -18,8 +22,6 @@ pub(super) struct Inner {
     pub(super) handed: HashMap<String, super::handed::Handed>,
     /// By utterance, the answer that still waits on such a tool, and the radio it is told to.
     pub(super) due: HashMap<String, (String, Reply)>,
-    /// The events lately taken in, by their own ids: one sent again is taken once (see [`intake::Taken`]).
-    pub(super) events_taken: super::intake::Taken,
     /// What is known about the things at the web addresses in the chat.
     pub(super) links: links::Book,
     pub(super) sessions: Vec<Session>,
@@ -35,9 +37,6 @@ pub(super) struct Inner {
     pub(super) teams: BTreeMap<TeamId, Team>,
     /// This computer's name, as a phone paired with several shows it. Never kept.
     pub(super) here: String,
-    /// The folders his coding tools have had sessions in, as last read from their records
-    /// (`adapters::worked_all`): the folder, the tools, when. Never kept: it is read again every minute.
-    pub(super) worked: Vec<(String, Vec<String>, u64)>,
     /// The agents the tower runs itself.
     pub(super) held: Vec<held::Kept>,
     /// What an agent of each launcher that says so itself last said it can be set to, by the launcher's name
@@ -73,8 +72,6 @@ pub(super) struct Inner {
     /// Lines that stopped being news, for the notification each phone was woken with to be taken down
     /// (`push::withdraw_ended`).
     pub(super) ended: Vec<super::push::Ending>,
-    /// How many requests for the whole chat are open right now: while there is one, it reads what agents say.
-    pub(super) readers: u32,
     /// Ids of things he said that this tower is working out an answer to right now.
     pub(super) answering: HashSet<String>,
     /// What he said that has just been answered, by its id, with the answer: written by the saver with the
@@ -83,6 +80,27 @@ pub(super) struct Inner {
     /// What has come of the last things he said, for telling the radio that said each in its feed: the change
     /// count it was settled at, the radio, and the outcome under the utterance's id.
     pub(super) settled: VecDeque<(u64, String, airband_core::radio::Settled)>,
+}
+
+/// What was found on the computer, with the state let go, for letting go of what has gone: the processes that
+/// have ended, and the folders of his teams that are not on the disk.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(in crate::tower) struct Looked {
+    pub(in crate::tower) ended: HashSet<u32>,
+    pub(in crate::tower) missing: BTreeSet<String>,
+}
+
+impl Looked {
+    /// Ask the computer about these processes and folders. Never called with the state held.
+    pub(in crate::tower) fn at(pids: Vec<u32>, folders: Vec<String>, procs: &dyn super::edges::procs::Procs, disk: &dyn super::edges::folders::Folders) -> Looked {
+        Looked { ended: pids.into_iter().filter(|p| !procs.alive(*p)).collect(), missing: folders.into_iter().filter(|f| !disk.exists(f)).collect() }
+    }
+    /// What the state asks to be looked at, looked at on this computer: for a start, when nothing else holds the
+    /// state, and for tests.
+    pub(in crate::tower) fn now(inner: &Inner) -> Looked {
+        let (pids, folders) = inner.to_look_at();
+        Looked::at(pids, folders, &super::edges::procs::SystemProcs, &*inner.disk)
+    }
 }
 
 mod agents;

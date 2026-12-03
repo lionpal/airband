@@ -66,7 +66,7 @@ impl App {
     /// finishing, the state is taken as it was left, never made to panic every holder after it. What he said
     /// whose answer the writer has written since is let go as being answered.
     fn hold(&self) -> std::sync::MutexGuard<'_, Inner> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = crate::lock::held(&self.inner);
         for id in self.saver.written() {
             inner.answering.remove(&id);
         }
@@ -74,9 +74,20 @@ impl App {
     }
     /// Let go of the agents that have gone and the requests for leave nobody waits on: written down, and the
     /// radios told, when there were any.
+    /// What is asked of the computer for that (whether an agent's process is still running, whether a team's
+    /// folder is still there) is asked with the state let go; it is changed only when something is let go.
     pub(super) fn reap(&self) {
+        let (pids, folders, disk) = {
+            let inner = self.read();
+            let (pids, folders) = inner.to_look_at();
+            (pids, folders, inner.disk.clone())
+        };
+        let looked = Looked::at(pids, folders, &*self.procs, &*disk);
+        if !self.read().anything_to_reap(&looked) {
+            return;
+        }
         let mut inner = self.change();
-        if inner.reap() {
+        if inner.reap(&looked) {
             inner.tell();
         }
     }
@@ -88,5 +99,56 @@ impl App {
     /// Wait until every change made so far is written to the database.
     pub(super) fn flush(&self) {
         self.saver.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Processes that have all ended, asked about while it is noted whether the tower's state was held then.
+    #[derive(Default)]
+    struct Asked {
+        app: std::sync::OnceLock<std::sync::Weak<App>>,
+        under_the_lock: AtomicBool,
+        asked: AtomicBool,
+    }
+    impl edges::procs::Procs for Asked {
+        fn alive(&self, _pid: u32) -> bool {
+            self.asked.store(true, Ordering::SeqCst);
+            if let Some(app) = self.app.get().and_then(std::sync::Weak::upgrade)
+                && app.inner.try_lock().is_err()
+            {
+                self.under_the_lock.store(true, Ordering::SeqCst);
+            }
+            false
+        }
+        fn terminate(&self, _pid: u32) {}
+        fn start_apart(&self, _run: edges::procs::Run) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn whether_an_agent_is_still_running_is_asked_with_the_state_let_go() {
+        let procs = Arc::new(Asked::default());
+        let app = super::super::http::tests::app_on("reap-looks", serde_json::json!({}), procs.clone(), None);
+        procs.app.set(Arc::downgrade(&app)).ok();
+        let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), pid: Some(4242), ..crate::adapters::agent_with("a", "test") };
+        app.change().check_in(&agent).unwrap();
+        app.reap();
+        assert!(procs.asked.load(Ordering::SeqCst), "its process was asked after");
+        assert!(!procs.under_the_lock.load(Ordering::SeqCst), "never while the state was held");
+        assert!(app.read().find("a").is_none(), "and it was let go, its process having ended");
+    }
+
+    #[tokio::test]
+    async fn a_look_that_finds_nothing_gone_changes_nothing() {
+        let app = super::super::http::tests::app("reap-nothing");
+        let mut changes = app.watch_changes();
+        changes.borrow_and_update();
+        app.reap();
+        assert!(!changes.has_changed().unwrap(), "nobody waiting on the tower is woken for nothing");
     }
 }

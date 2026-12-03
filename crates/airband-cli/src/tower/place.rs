@@ -37,6 +37,7 @@ pub(super) async fn look(app: Arc<App>, agent_id: String) {
     if app.settings.reader().is_none() {
         return;
     }
+    let worked = app.worked();
     let (session, said, teams, folders) = {
         let inner = app.read();
         // one he placed himself is where he wants it
@@ -46,7 +47,7 @@ pub(super) async fn look(app: Arc<App>, agent_id: String) {
         let teams: Vec<(TeamId, Team)> = inner.teams.iter().map(|(id, t)| (id.clone(), t.clone())).collect();
         // the folders his tools have worked in that no team works in yet, newest first: a project picked from
         // these becomes that folder's team, so a session he later opens in the folder joins it
-        let folders: Vec<airband_core::radio::RecentFolder> = inner.recent().into_iter().filter(|r| r.team.is_none() && !r.name.is_empty()).take(FOLDERS_SHOWN).collect();
+        let folders: Vec<airband_core::radio::RecentFolder> = inner.recent(&worked).into_iter().filter(|r| r.team.is_none() && !r.name.is_empty()).take(FOLDERS_SHOWN).collect();
         (s, said, teams, folders)
     };
     let agent = session.agent.clone();
@@ -157,10 +158,10 @@ mod tests {
         let (lionpal, arcady) = (folder("lionpal"), folder("arcady"));
         let mut inner = Inner::default();
         inner.check_in(&agent("biking", &lionpal)).unwrap();
-        inner.worked = vec![(arcady.clone(), vec!["some-tool".into()], 9), (lionpal.clone(), vec!["some-tool".into()], 5)];
+        let worked = vec![(arcady.clone(), vec!["some-tool".into()], 9), (lionpal.clone(), vec!["some-tool".into()], 5)];
         let was_in = inner.find("biking").unwrap().team.clone();
         let teams: Vec<(TeamId, Team)> = inner.teams.iter().map(|(id, t)| (id.clone(), t.clone())).collect();
-        let folders: Vec<_> = inner.recent().into_iter().filter(|r| r.team.is_none()).collect();
+        let folders: Vec<_> = inner.recent(&worked).into_iter().filter(|r| r.team.is_none()).collect();
         assert_eq!(folders.iter().map(|f| f.folder.as_str()).collect::<Vec<_>>(), [arcady.as_str()], "the folder with no team is offered");
         // the model picks the project's folder by its number
         assert!(settle(&mut inner, "biking", &was_in, &Out { team: None, folder: Some(1), new_team: None, sure: true }, &teams, &folders));

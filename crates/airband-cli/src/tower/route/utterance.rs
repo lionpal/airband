@@ -52,7 +52,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         Err(why) => return Reply { undelivered: Some(Box::new(Undelivered::Files)), ..say(why) },
     };
     // starting a new agent comes next: it is addressed to the tower, not to anyone on the radio
-    let projects: Vec<Place> = app.read().launchable();
+    let projects: Vec<Place> = app.launchable();
     if let Some(reply) = new_agent(app, radio, text, said, &files, &projects).await {
         return reply;
     }
@@ -363,7 +363,11 @@ async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Option<&str>, 
     // who they are for is written down before they are handed to any: a tower that stops part way can then say
     // which of them they did not reach. When it cannot be written, they are handed to none.
     let intended: Vec<(String, String)> = to.targets.iter().map(|t| (t.agent.id.clone(), t.callsign.text())).collect();
-    if app.store.intend(uid, &intended).is_err() {
+    let written = {
+        let (uid, intended) = (uid.to_string(), intended.clone());
+        app.db(move |store| store.intend(&uid, &intended)).await
+    };
+    if written.is_err() {
         return Reached { sent, failed: to.targets.iter().map(|t| (t.clone(), NotReachable::Failed)).collect(), queued, saying };
     }
     for t in &to.targets {
@@ -402,7 +406,10 @@ async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Option<&str>, 
             Some(how) => deliver(app, how, &t.agent.id, &content, &ids).await.map_err(|e| (NotReachable::Failed, e)),
             None => Err((NotReachable::NoWayIn, NO_WAY_IN.to_string())),
         };
-        app.store.delivery(message_id, Some(uid), &t.agent.id, &t.callsign.text(), &outcome.clone().map(|_| ()).map_err(|(_, e)| e));
+        {
+            let (message, uid, agent, called, how) = (message_id.to_string(), uid.to_string(), t.agent.id.clone(), t.callsign.text(), outcome.clone().map(|_| ()).map_err(|(_, e)| e));
+            app.db(move |store| store.delivery(&message, Some(&uid), &agent, &called, &how)).await;
+        }
         match outcome {
             Ok(Took::Has) => sent.push(t.clone()),
             Ok(Took::Saying(receipt)) => saying.push((t.clone(), receipt)),
@@ -670,7 +677,8 @@ mod tests {
             let mut inner = app.change();
             let gone = airband_core::agent::Agent { cwd: Some("/x/billing-refunds".into()), pid: Some(i32::MAX as u32), ..crate::adapters::agent_with("b", "test") };
             inner.check_in(&gone).unwrap();
-            inner.reap();
+            let looked = Looked::now(&inner);
+            inner.reap(&looked);
         }
         let lines = crate::tower::logged::take();
         assert!(lines.iter().any(|l| l.contains("is gone")), "{lines:?}");

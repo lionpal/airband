@@ -697,7 +697,7 @@ mod tests {
         assert!(run.unset.contains(&INTERNAL_ENV.into()));
         let procs = edges::procs::FakeProcs::ending_after(None);
         edges::procs::Procs::start_apart(&procs, run.clone()).unwrap();
-        assert_eq!(procs.started.lock().unwrap().as_slice(), [run]);
+        assert_eq!(crate::lock::held(&procs.started).as_slice(), [run]);
         // carried on, a program with no launcher of that name is never started
         let unknown = Kept { launcher: "gone".into(), ..kept("b", "/work/shop") };
         assert!(holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/b.sock"), &unknown, false).is_err());

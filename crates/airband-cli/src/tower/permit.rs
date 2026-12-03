@@ -104,7 +104,7 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     }
     let agent_id = ask.agent.id.clone();
     let session = {
-        let s = inner.session(&agent_id).unwrap();
+        let Some(s) = inner.session(&agent_id) else { return Err(NotAsked::NoAgent) };
         s.waiting = true;
         s.clone()
     };

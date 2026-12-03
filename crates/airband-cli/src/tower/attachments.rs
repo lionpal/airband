@@ -64,7 +64,7 @@ fn take_in(root: &Path, part: AttachmentPart) -> Result<u64, String> {
     let dir = root.join(&part.id);
     airband_io::files::make_folder(&dir).map_err(|e| e.to_string())?;
     let name = {
-        let _guard = GOT.lock().unwrap();
+        let _guard = crate::lock::held(&GOT);
         let named = dir.join(".name");
         match airband_io::files::read_text(&named) {
             Ok(Some(name)) if !name.is_empty() => name,
@@ -95,7 +95,7 @@ fn take_in(root: &Path, part: AttachmentPart) -> Result<u64, String> {
     file.seek(SeekFrom::Start(part.from)).map_err(|e| e.to_string())?;
     file.write_all(&bytes).map_err(|e| e.to_string())?;
     let (next, first_whole) = {
-        let _guard = GOT.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::lock::held(&GOT);
         // a part sent again after the file was whole: it is whole still, and what came is not counted afresh
         // from a note that went when it was
         if dir.join(".whole").exists() {
@@ -145,7 +145,7 @@ static MAKING: std::sync::Mutex<Vec<(PathBuf, tokio::sync::watch::Receiver<bool>
 fn frames(video: &Path) -> tokio::sync::watch::Receiver<bool> {
     let (video, dir) = (video.to_path_buf(), video.parent().map(Path::to_path_buf).unwrap_or_default());
     let (done, waiting) = tokio::sync::watch::channel(false);
-    MAKING.lock().unwrap_or_else(|e| e.into_inner()).push((dir.clone(), waiting.clone()));
+    crate::lock::held(&MAKING).push((dir.clone(), waiting.clone()));
     std::thread::spawn(move || {
         let out = dir.join("frames");
         // each program its rows name is tried in turn; the first that runs and succeeds is the one that did it
@@ -168,7 +168,7 @@ fn frames(video: &Path) -> tokio::sync::watch::Receiver<bool> {
         if let Err(e) = airband_io::files::write_atomic(&dir.join(".ready"), "") {
             log(format!("a video he attached could not be marked ready ({e})"));
         }
-        MAKING.lock().unwrap_or_else(|e| e.into_inner()).retain(|(d, _)| *d != dir);
+        crate::lock::held(&MAKING).retain(|(d, _)| *d != dir);
         done.send(true).ok();
     });
     waiting
@@ -179,7 +179,7 @@ fn frames(video: &Path) -> tokio::sync::watch::Receiver<bool> {
 /// for. Never a folder half written.
 async fn frames_done(dir: &Path, video: &Path) {
     let waiting = {
-        let making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+        let making = crate::lock::held(&MAKING);
         if dir.join(".ready").exists() {
             return;
         }
@@ -317,7 +317,7 @@ mod tests {
         std::fs::write(dir.join(".whole"), "secret-holiday.mp4").unwrap();
         // its program is still running: one frame written so far
         let (done, waiting) = tokio::sync::watch::channel(false);
-        MAKING.lock().unwrap().push((dir.clone(), waiting));
+        crate::lock::held(&MAKING).push((dir.clone(), waiting));
         std::fs::write(dir.join("frames").join("f001.jpg"), b"x").unwrap();
         let (found_root, found_id) = (root.clone(), id.clone());
         let found = tokio::spawn(async move { find_in(&found_root, &found_id).await });
@@ -328,7 +328,7 @@ mod tests {
         assert!(!found.is_finished(), "offered while its frames were still being made");
         std::fs::write(dir.join("frames").join("f002.jpg"), b"x").unwrap();
         std::fs::write(dir.join(".ready"), "").unwrap();
-        MAKING.lock().unwrap().retain(|(d, _)| *d != dir);
+        crate::lock::held(&MAKING).retain(|(d, _)| *d != dir);
         done.send(true).ok();
         let a = found.await.unwrap().unwrap();
         assert_eq!(a.frames.len(), 2, "every frame, never part of them");

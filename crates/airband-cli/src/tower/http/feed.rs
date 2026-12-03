@@ -6,8 +6,7 @@ pub(super) struct Reading(Arc<App>);
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        let mut inner = self.0.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.readers = inner.readers.saturating_sub(1);
+        self.0.readers.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -40,7 +39,7 @@ pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, A
     }
     // while a request for the whole chat is open, what agents say is read by it
     let _reading = (team.is_none() && agent.is_none()).then(|| {
-        app.change().readers += 1;
+        app.readers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Reading(app.clone())
     });
     let limit = limit.unwrap_or(if since.is_some() { 200 } else { 50 }).clamp(1, 200);
@@ -108,7 +107,7 @@ pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, A
                 m
             })
             .collect();
-        return Ok(Json(Feed { schema: airband_core::radio::SCHEMA.into(), rev: upto, messages, roster: inner.roster_entries(&carried), roster_rev: inner.roster_rev(&carried), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: app.listening.lock().unwrap().iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq, open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), answers: inner.settled_for(&radio, since) }));
+        return Ok(Json(Feed { schema: airband_core::radio::SCHEMA.into(), rev: upto, messages, roster: inner.roster_entries(&carried), roster_rev: inner.roster_rev(&carried), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq, open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), answers: inner.settled_for(&radio, since) }));
     }
 }
 
@@ -153,7 +152,7 @@ pub(super) async fn reads(State(app): State<Arc<App>>, Sent(wanted): Sent<at::Re
 }
 
 pub(super) async fn status(State(app): State<Arc<App>>) -> Json<Status> {
-    Json(Status::of(&app))
+    Json(Status::of(&app).await)
 }
 
 #[cfg(test)]

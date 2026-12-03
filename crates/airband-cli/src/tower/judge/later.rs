@@ -189,14 +189,14 @@ mod tests {
     async fn sent(app: &Arc<App>, keys: &airband_core::relay::Keys, at_least: usize) -> Vec<(airband_core::radio::Notice, bool, String)> {
         use airband_core::radio::Pushed;
         let _ = tokio::time::timeout(Duration::from_secs(60), async {
-            while app.push.asked.lock().unwrap().len() < at_least {
+            while crate::lock::held(&app.push.asked).len() < at_least {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await;
         // anything more that was going to be sent has been by now
         tokio::time::sleep(Duration::from_secs(1)).await;
-        app.push.asked.lock().unwrap().iter().map(|(_, r)| {
+        crate::lock::held(&app.push.asked).iter().map(|(_, r)| {
             let open = keys.open(airband_core::relay::Direction::Push, &airband_core::encode::unbase64(&r.sealed).unwrap()).unwrap();
             let Ok(Pushed::Show { notice }) = serde_json::from_slice(&open) else { panic!("not a notification to show") };
             (notice, r.quiet, r.replaces.clone().unwrap_or_default())

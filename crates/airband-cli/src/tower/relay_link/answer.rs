@@ -33,8 +33,9 @@ impl Serve {
     /// Is this the first time a request of this id has come? Each is answered once: a copy of one, sent again by
     /// someone who saw it go by, is not, after a restart too. Ids are remembered for as long as a request counts
     /// as fresh. An error is said in the log and to the radio, and the request is not run.
-    fn seen(&self, call: &Call, now: u64, via: &str) -> Result<Seen, (u16, Value)> {
-        match self.app.store.first_time(&call.id, now, FRESH_MS * 2) {
+    async fn seen(&self, call: &Call, now: u64, via: &str) -> Result<Seen, (u16, Value)> {
+        let id = call.id.clone();
+        match self.app.db(move |store| store.first_time(&id, now, FRESH_MS * 2)).await {
             Ok(true) => Ok(Seen::First),
             Ok(false) => Ok(Seen::Again),
             Err(why) => {
@@ -53,7 +54,7 @@ impl Serve {
         let (status, body) = if !fresh(call.t, now) {
             self.refused(&call, via, Refusal::told(wrong_clock()))
         } else {
-            match self.seen(&call, now, via) {
+            match self.seen(&call, now, via).await {
                 Ok(Seen::First) => self.dispatch(&call, via, true).await,
                 Ok(Seen::Again) => return None,
                 Err(refused) => refused,
@@ -102,7 +103,7 @@ impl Serve {
             // answered, not dropped, so a phone with a wrong clock is told why nothing works
             self.refused(&call, "the relay", Refusal::told(wrong_clock()))
         } else {
-            match self.seen(&call, now, "the relay") {
+            match self.seen(&call, now, "the relay").await {
                 Ok(Seen::First) => self.dispatch(&call, "the relay", true).await,
                 // its first copy is being answered; an answer to this one would reach the radio in its place
                 Ok(Seen::Again) => {

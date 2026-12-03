@@ -22,10 +22,18 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
         log(format!("cannot find {} on this PATH; run `airband install` again once it is installed", p.words()));
     }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let port = cfg.port;
+    // the database is read before anything is served, and on no thread that serves
+    let app = open(cfg)?;
     rt.block_on(async move {
-        let port = cfg.port;
-        let app = open(cfg)?;
         let router = http::router(app.clone());
+        {
+            let app = app.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(settings::LOOK_EVERY);
+                app.settings.look();
+            });
+        }
         tokio::spawn(pump_loop(app.clone()));
         tokio::spawn(accounts::keep_alive(app.clone()));
         tokio::spawn(progress_loop(app.clone()));
@@ -136,7 +144,8 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let mut inner = Inner { sessions: saved.sessions, teams: saved.teams, here: config::station(&cfg), held: saved.held, menus: saved.menus, tools: saved.tools, placed: saved.placed, seq, rev, log: entries, ..Inner::default() };
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
-    inner.reap();
+    let looked = Looked::now(&inner);
+    inner.reap(&looked);
     inner.close_requests_from_before();
     // kept lines masked again by this build's rules: a credential one of them catches is masked now, and sent to
     // every radio again as it is
@@ -148,11 +157,11 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     pictures::prune();
     attachments::prune();
     inner.settle_reading();
-    let push = push::Wake::load(&store)?;
-    let reached = reached::Reached::load(&store)?;
     let saver = saver::Saver::start(store.clone());
+    let push = push::Wake::load(&store, saver.keeper())?;
+    let reached = reached::Reached::load(&store, saver.keeper())?;
     SAVER.set(saver.flusher()).ok();
-    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), procs: Arc::new(edges::procs::SystemProcs), deliverer: None, listening: Default::default(), replies: Default::default() });
+    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), reviving: Default::default(), procs: Arc::new(edges::procs::SystemProcs), deliverer: None, listening: Default::default(), replies: Default::default() });
     // what was changed while starting (a credential masked in a kept message) is written now, not at the next
     // thing an agent says
     drop(app.change());
@@ -212,9 +221,11 @@ fn found(app: &Arc<App>, agent: Agent, idle: bool) -> bool {
 fn read_worked_folders(app: &Arc<App>) {
     let app = app.clone();
     std::thread::spawn(move || loop {
-        // their records are read off the lock
+        // their records are read, and each folder made real, with nothing held
         let worked = crate::adapters::worked_all();
-        app.change().worked = worked;
+        let disk = app.read().disk.clone();
+        worked.iter().for_each(|(folder, ..)| drop(disk.real(folder)));
+        *crate::lock::held(&app.worked) = worked;
         std::thread::sleep(Duration::from_secs(60));
     });
 }
@@ -266,7 +277,7 @@ async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
     // this computer's that nothing answers at, first, as a phone away from his network is. Only a build with the
     // `stand-ins` feature reads it; the airband he installs never does.
     if let Some(addr) = crate::adapters::stand_in("AIRBAND_STAND_IN_UNREACHABLE").and_then(|a| a.parse().ok()) {
-        app.listening.lock().unwrap().push(addr);
+        crate::lock::held(&app.listening).push(addr);
     }
     let mut bound = HashSet::new();
     loop {
@@ -278,7 +289,7 @@ async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
                 Ok(l) => {
                     log(format!("listening on {addr}:{port}{}", if sealed_only { ", for a paired radio on this network" } else { "" }));
                     bound.insert(addr);
-                    app.listening.lock().unwrap().push(addr);
+                    crate::lock::held(&app.listening).push(addr);
                     let router = if sealed_only { relay_link::sealed_router(app.clone()) } else { router.clone() };
                     tokio::spawn(async move { axum::serve(l, router).await });
                 }

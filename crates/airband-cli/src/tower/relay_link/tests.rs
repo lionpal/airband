@@ -81,7 +81,7 @@ fn fake_relay(answer: impl Fn(&str, usize) -> Vec<u8> + Send + Sync + 'static) -
                 let mut buf = vec![0u8; 65536];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).to_lowercase();
-                let before = { let mut k = kept.lock().unwrap(); k.push(head.clone()); k.len() - 1 };
+                let before = { let mut k = crate::lock::held(&kept); k.push(head.clone()); k.len() - 1 };
                 stream.write_all(&answer(&head, before)).ok();
             });
         }
@@ -125,7 +125,7 @@ async fn an_answer_to_a_kept_message_that_does_not_reach_the_relay_is_handed_ove
     let tried = |asked: &[String]| asked.iter().position(|r| r.starts_with("post") && r.contains("/reply/k1"));
     let let_go = |asked: &[String]| tried(asked).and_then(|at| asked[at + 1..].iter().position(|r| r.starts_with("get") && said(r, ANSWERING_HEADER).is_none()).map(|n| at + 1 + n));
     let waited = tokio::time::timeout(Duration::from_secs(10), async {
-        while let_go(&asked.lock().unwrap()).is_none() {
+        while let_go(&crate::lock::held(&asked)).is_none() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -133,7 +133,7 @@ async fn an_answer_to_a_kept_message_that_does_not_reach_the_relay_is_handed_ove
     assert!(waited.is_ok(), "the pulls went on naming a kept message whose answer was refused");
     stop.store(true, Ordering::SeqCst);
     running.await.unwrap();
-    let asked = asked.lock().unwrap();
+    let asked = crate::lock::held(&asked);
     let pulls: Vec<&String> = asked.iter().filter(|r| r.starts_with("get")).collect();
     // every pull says its version and the one tower it is from
     assert!(pulls.iter().all(|p| said(p, PULL_HEADER).as_deref() == Some(PULL_VERSION)));
@@ -153,7 +153,7 @@ async fn an_answer_to_a_kept_message_that_does_not_reach_the_relay_is_handed_ove
 #[tokio::test(flavor = "multi_thread")]
 async fn the_work_on_a_kept_message_that_panics_still_ends_its_answering() {
     let pulling = Arc::new(Mutex::new(Pulling::of_tower("t")));
-    let handing = pulling.lock().unwrap().handed("k1", true);
+    let handing = crate::lock::held(&pulling).handed("k1", true);
     assert_eq!(answering(&pulling).as_deref(), Some("k1"));
     let (turns, _inbox) = mpsc::channel();
     let guard = Answering { pulling: pulling.clone(), handing, delivered: false, turns };
@@ -179,12 +179,12 @@ async fn a_refused_pull_says_why_and_told_the_relay_nothing_so_what_was_got_is_s
     let serve = serving(&app, &relay, &"55".repeat(32));
     let stop = serve.stop.clone();
     let running = tokio::task::spawn_blocking(move || serve.run());
-    while asked.lock().unwrap().iter().filter(|r| r.starts_with("get")).count() < 4 {
+    while crate::lock::held(&asked).iter().filter(|r| r.starts_with("get")).count() < 4 {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     stop.store(true, Ordering::SeqCst);
     running.await.unwrap();
-    let asked = asked.lock().unwrap();
+    let asked = crate::lock::held(&asked);
     let pulls: Vec<&String> = asked.iter().filter(|r| r.starts_with("get")).collect();
     assert_eq!(said(pulls[1], GOT_HEADER).as_deref(), Some("r1"));
     assert_eq!(said(pulls[2], GOT_HEADER).as_deref(), Some("r1"), "the refused pull was not taken: it is said again");
@@ -207,17 +207,17 @@ fn he_is_told_which_side_to_update_or_that_another_computer_pulls() {
 
 /// What the pulls name as being answered for.
 fn answering(p: &Arc<Mutex<Pulling>>) -> Option<String> {
-    p.lock().unwrap().headers().into_iter().find(|(k, _)| *k == airband_core::relay::ANSWERING_HEADER).map(|(_, v)| v)
+    crate::lock::held(p).headers().into_iter().find(|(k, _)| *k == airband_core::relay::ANSWERING_HEADER).map(|(_, v)| v)
 }
 
 #[test]
 fn the_work_on_an_earlier_handing_of_a_kept_message_never_lets_go_of_the_one_after_it() {
     let pulling = Arc::new(Mutex::new(Pulling::of_tower("t")));
     let (turns, inbox) = mpsc::channel();
-    let first = pulling.lock().unwrap().handed("k1", true);
+    let first = crate::lock::held(&pulling).handed("k1", true);
     // the channel opened again while k1 was being answered: the relay hands it over a second time
-    pulling.lock().unwrap().reopened();
-    let second = pulling.lock().unwrap().handed("k1", true);
+    crate::lock::held(&pulling).reopened();
+    let second = crate::lock::held(&pulling).handed("k1", true);
     drop(Answering { pulling: pulling.clone(), handing: first, delivered: false, turns: turns.clone() });
     assert_eq!(answering(&pulling).as_deref(), Some("k1"), "the first handing's work ending does not let go of the second");
     assert!(inbox.try_recv().is_err(), "and does not cut the pull in flight short");
@@ -248,7 +248,7 @@ async fn a_kept_message_whose_answer_failed_is_let_go_without_waiting_out_the_pu
     let running = tokio::task::spawn_blocking(move || serve.run());
     let freed = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            let seen = asked.lock().unwrap().clone();
+            let seen = crate::lock::held(&asked).clone();
             let tried = seen.iter().position(|r| r.starts_with("post") && r.contains("/reply/k1"));
             if tried.is_some_and(|at| seen[at + 1..].iter().any(|r| r.starts_with("get") && said(r, ANSWERING_HEADER).is_none())) {
                 break;
@@ -271,7 +271,7 @@ async fn a_link_started_again_pulls_under_the_same_tower_id() {
     let phone = crate::config::PairedRadio { name: "phone".into(), secret: "77".repeat(32).into() };
     let tower = |relay: &str| {
         let serve = Serve::new(&app, Some(relay.into()), &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
-        let said = serve.pulling.lock().unwrap().headers();
+        let said = crate::lock::held(&serve.pulling).headers();
         said.into_iter().find(|(k, _)| *k == TOWER_HEADER).map(|(_, v)| v)
     };
     assert_eq!(tower("https://relay.example"), tower("https://RELAY.example/"));
@@ -290,12 +290,12 @@ async fn a_request_cut_off_on_the_way_is_never_said_to_be_got_and_one_read_whole
     let serve = serving(&app, &relay, &"44".repeat(32));
     let stop = serve.stop.clone();
     let running = tokio::task::spawn_blocking(move || serve.run());
-    while asked.lock().unwrap().len() < 5 {
+    while crate::lock::held(&asked).len() < 5 {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     stop.store(true, Ordering::SeqCst);
     running.await.unwrap();
-    let asked = asked.lock().unwrap();
+    let asked = crate::lock::held(&asked);
     let got = |n: usize| asked[n].lines().find_map(|l| l.strip_prefix(&format!("{}: ", airband_core::relay::GOT_HEADER)).map(str::to_string));
     assert_eq!(got(2), None, "the cut-off one is handed over again, not said to be got");
     assert_eq!(got(3).as_deref(), Some("whole"));

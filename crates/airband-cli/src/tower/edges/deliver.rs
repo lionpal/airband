@@ -120,7 +120,7 @@ pub(in crate::tower) struct FakeWays(pub(in crate::tower) std::sync::Mutex<Vec<(
 impl Deliverer for FakeWays {
     fn deliver<'a>(&'a self, _how: &'a Deliver, agent: &'a str, words: &'a str, _lines: &'a [String]) -> Boxed<'a, Result<Took, String>> {
         Box::pin(async move {
-            self.0.lock().unwrap().push((agent.to_string(), words.to_string()));
+            crate::lock::held(&self.0).push((agent.to_string(), words.to_string()));
             Ok(Took::Has)
         })
     }

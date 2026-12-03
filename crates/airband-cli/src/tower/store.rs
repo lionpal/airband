@@ -229,7 +229,7 @@ impl Store {
     /// Each table is read on its own, so one this build cannot read is set aside alone. Agents check in again
     /// by themselves, so a table of them that cannot be read starts with nobody on the radio.
     pub(super) fn load(&self, keep: usize) -> Result<(Saved, Vec<Entry>), String> {
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         let saved = Saved {
             sessions: Self::kept(&db, "sessions")?,
             teams: Self::kept(&db, "teams")?,
@@ -299,7 +299,7 @@ impl Store {
     /// Write what changed in the state: each kept table under its own key, and the messages, in one go. All of it
     /// is written or none of it is, and an error says so: the caller keeps the batch and tries again.
     pub(super) fn write(&self, batch: &Batch) -> rusqlite::Result<()> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = crate::lock::held(&self.db);
         let tx = db.transaction()?;
         for (key, text) in &batch.tables {
             tx.execute(KEEP_UNDER, params![key, text])?;
@@ -317,31 +317,21 @@ impl Store {
     }
 
     /// Where each paired radio can be woken with a notification, by the radio's name. Kept apart from the rest
-    /// of the state: it changes rarely, and it is not something a status page should ever show.
+    /// of the state: it changes rarely, and it is not something a status page should ever show. Written by the
+    /// saver ([`super::saver::Keeper`]), under `push`.
     pub(super) fn push_targets(&self) -> Result<BTreeMap<String, Vec<airband_core::radio::PushTarget>>, String> {
-        Self::kept(&self.db.lock().unwrap(), "push")
-    }
-    pub(super) fn save_push_targets(&self, targets: &BTreeMap<String, Vec<airband_core::radio::PushTarget>>) {
-        let db = self.db.lock().unwrap();
-        Self::warn("saving where phones can be woken", db.execute(KEEP_UNDER, params!["push", serde_json::to_string(targets).unwrap()]));
+        Self::kept(&crate::lock::held(&self.db), "push")
     }
 
-    /// The lines whose notification is on a phone, with the radios woken for each.
+    /// The lines whose notification is on a phone, with the radios woken for each: written by the saver, under
+    /// `notified`.
     pub(super) fn notified(&self) -> Result<BTreeMap<String, super::push::Woken>, String> {
-        Self::kept(&self.db.lock().unwrap(), "notified")
-    }
-    pub(super) fn save_notified(&self, shown: &BTreeMap<String, super::push::Woken>) {
-        let db = self.db.lock().unwrap();
-        Self::warn("saving which notifications are on a phone", db.execute(KEEP_UNDER, params!["notified", serde_json::to_string(shown).unwrap()]));
+        Self::kept(&crate::lock::held(&self.db), "notified")
     }
 
-    /// The radios that have reached this tower, by their channel.
+    /// The radios that have reached this tower, by their channel: written by the saver, under `reached`.
     pub(super) fn reached(&self) -> Result<std::collections::BTreeSet<String>, String> {
-        Self::kept(&self.db.lock().unwrap(), "reached")
-    }
-    pub(super) fn save_reached(&self, radios: &std::collections::BTreeSet<String>) {
-        let db = self.db.lock().unwrap();
-        Self::warn("saving which phones have connected", db.execute(KEEP_UNDER, params!["reached", serde_json::to_string(radios).unwrap()]));
+        Self::kept(&crate::lock::held(&self.db), "reached")
     }
 
     /// Write new messages, and messages whose short or fuller version has just been made.
@@ -362,7 +352,7 @@ impl Store {
     /// memory holds. A database that cannot say is an error: counting again from nothing would write new lines
     /// over old ones.
     pub(super) fn last_counts(&self) -> Result<(u64, u64), String> {
-        self.db.lock().unwrap().query_row("select coalesce(max(seq), 0), coalesce(max(rev), 0) from messages", [], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))).map_err(|e| format!("the database could not say how many messages it holds ({e})"))
+        crate::lock::held(&self.db).query_row("select coalesce(max(seq), 0), coalesce(max(rev), 0) from messages", [], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))).map_err(|e| format!("the database could not say how many messages it holds ({e})"))
     }
 
     /// Drop what is too old to be wanted, so the file does not grow for ever: the record of raw events and of
@@ -370,7 +360,7 @@ impl Store {
     /// most, so none can come again later than that), and all but the newest 5,000 messages.
     pub(super) fn prune(&self) {
         let before = now_ms().saturating_sub(30 * 24 * 3600 * 1000) as i64;
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         for table in ["events", "deliveries", "receipts"] {
             Self::warn("dropping old records", db.execute(&format!("delete from {table} where at < ?1"), params![before]));
         }
@@ -387,7 +377,7 @@ impl Store {
             deliver.remove("token");
         }
         let redact = airband_core::redact::redact;
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         db.execute("insert into events (at, agent, harness, event, agent_doc) values (?1, ?2, ?3, ?4, ?5)", params![now_ms() as i64, raw["agent"]["id"].as_str().unwrap_or(""), raw["agent"]["harness"].as_str().unwrap_or(""), redact(&raw["event"].to_string()), redact(&about.to_string())])
             .map(|_| ())
             .map_err(|e| {
@@ -400,7 +390,7 @@ impl Store {
     /// right now and does not ask about those: a receipt found here with no answer was left by a tower that
     /// stopped part way.
     pub(super) fn begin_receipt(&self, id: &str) -> Receipt {
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         let found = match db.query_row("select reply from receipts where id = ?1", params![id], |r| r.get::<_, Option<String>>(0)).optional() {
             Ok(found) => found,
             Err(e) => return Receipt::Unknown(e.to_string()),
@@ -442,7 +432,7 @@ impl Store {
     /// across restarts, so a recorded request played back after the tower started again is still dropped. An
     /// error says it could not be checked: the request is not run, since it could be a second time.
     pub(super) fn first_time(&self, id: &str, now: u64, keep_ms: u64) -> Result<bool, String> {
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         db.execute("delete from replays where at < ?1", params![now.saturating_sub(keep_ms) as i64]).map_err(|e| e.to_string())?;
         db.execute("insert into replays (id, at) values (?1, ?2) on conflict (id) do nothing", params![id, now as i64]).map(|n| n == 1).map_err(|e| e.to_string())
     }
@@ -451,7 +441,7 @@ impl Store {
     /// (`machine`, a digest of the machine's own id, [`crate::vault::machine_digest`]); else a new one, kept from
     /// then on. Two computers with one copy of the database never pull under one id.
     pub(super) fn tower_id(&self, machine: &str) -> Result<String, String> {
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         let kept = db.query_row("select id, machine from tower_here where one = 1", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().map_err(|e| e.to_string())?;
         if let Some((id, _)) = kept.filter(|(_, made_on)| made_on == machine) {
             return Ok(id);
@@ -464,7 +454,7 @@ impl Store {
     /// The agents an utterance is for, each by id with what it is called, written to its receipt before it is
     /// handed to any of them. An error says it could not be written, and then it is handed to none.
     pub(super) fn intend(&self, utterance: &str, agents: &[(String, String)]) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         db.execute("update receipts set intended = ?2 where id = ?1", params![utterance, serde_json::to_string(agents).unwrap()]).map(|_| ()).map_err(|e| {
             log(format!("database: writing who an utterance is for: {e}"));
             e.to_string()
@@ -474,7 +464,7 @@ impl Store {
     /// One attempt to hand his words to an agent: the line they are, the id the radio gave what he said (when it
     /// gave one), the agent by id with what it is called, and how it went.
     pub(super) fn delivery(&self, message: &str, utterance: Option<&str>, agent: &str, called: &str, outcome: &Result<(), String>) {
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         Self::warn("recording a delivery", db.execute("insert into deliveries (at, message, agent, callsign, ok, error, utterance) values (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![now_ms() as i64, message, agent, called, outcome.is_ok() as i64, outcome.as_ref().err(), utterance]));
     }
 
@@ -499,14 +489,29 @@ impl Store {
     /// The database held, as another writer would hold it: for tests of what does not wait on it.
     #[cfg(test)]
     pub(super) fn hold(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.db.lock().unwrap()
+        crate::lock::held(&self.db)
     }
 
     /// Counts, for `airband status`.
     pub(super) fn counts(&self) -> Option<(u64, u64)> {
-        let db = self.db.lock().unwrap();
+        let db = crate::lock::held(&self.db);
         let n = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).ok().map(|n| n as u64);
         Some((n("select count(*) from messages")?, n("select count(*) from events")?))
+    }
+}
+
+impl App {
+    /// Ask the database, on a thread that may wait for it: never on one of the threads that answer phones and
+    /// agents, so a slow disk, or the writer holding the database, holds up only what needs the answer.
+    pub(super) async fn db<T: Send + 'static>(&self, ask: impl FnOnce(&Store) -> T + Send + 'static) -> T {
+        let store = self.store.clone();
+        match tokio::task::spawn_blocking(move || ask(&store)).await {
+            Ok(answer) => answer,
+            // a failure while asking is the failure it was, passed on (`serve::stop_whole_on_failure`)
+            Err(failed) if failed.is_panic() => std::panic::resume_unwind(failed.into_panic()),
+            // never asked: the runtime is stopping, and nothing is left to wait on the answer
+            Err(_) => std::future::pending().await,
+        }
     }
 }
 
@@ -691,7 +696,7 @@ mod tests {
         let (s, path) = store("events");
         let key = format!("ghp_{}", "a".repeat(36));
         s.event(&json!({ "schema": "airband.agent/1", "agent": { "id": "a", "harness": "new-thing", "title": format!("use {key}"), "deliver": { "kind": "socket", "path": "/s", "token": "secret" } }, "event": { "type": "molting", "depth": 3 } })).unwrap();
-        let (event, about): (String, String) = s.db.lock().unwrap().query_row("select event, agent_doc from events", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (event, about): (String, String) = crate::lock::held(&s.db).query_row("select event, agent_doc from events", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&event).unwrap(), json!({ "type": "molting", "depth": 3 }));
         assert!(about.contains("/s") && !about.contains("secret"));
         assert!(about.contains("use ghp_") && !about.contains(&key), "{about}");
@@ -701,7 +706,7 @@ mod tests {
     #[test]
     fn an_event_that_cannot_be_written_down_says_so() {
         let (s, path) = store("events-unwritten");
-        s.db.lock().unwrap().execute("drop table events", []).unwrap();
+        crate::lock::held(&s.db).execute("drop table events", []).unwrap();
         assert!(s.event(&json!({ "agent": { "id": "a" }, "event": { "type": "stop" } })).is_err());
         let _ = std::fs::remove_file(path);
     }
@@ -709,9 +714,9 @@ mod tests {
     #[test]
     fn where_phones_are_woken_that_cannot_be_read_is_set_aside_and_not_written_over() {
         let (s, path) = store("push-unreadable");
-        s.db.lock().unwrap().execute("insert into state (key, value) values ('push', 'not json')", []).unwrap();
+        crate::lock::held(&s.db).execute("insert into state (key, value) values ('push', 'not json')", []).unwrap();
         assert_eq!(s.push_targets().unwrap().len(), 0);
-        let aside: String = s.db.lock().unwrap().query_row("select value from state where key = 'push.unreadable'", [], |r| r.get(0)).unwrap();
+        let aside: String = crate::lock::held(&s.db).query_row("select value from state where key = 'push.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, "not json");
         let _ = std::fs::remove_file(path);
     }
@@ -753,7 +758,7 @@ mod tests {
             let back = read.tables.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str());
             assert_eq!(back, Some(text.as_str()), "the kept {key} reads back as it was written");
         }
-        let aside: i64 = s.db.lock().unwrap().query_row("select count(*) from state where key like '%.unreadable'", [], |r| r.get(0)).unwrap();
+        let aside: i64 = crate::lock::held(&s.db).query_row("select count(*) from state where key like '%.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, 0, "nothing this build wrote is set aside as unreadable");
         let _ = std::fs::remove_file(path);
     }
@@ -765,7 +770,7 @@ mod tests {
         let (saved, _) = s.load(10).unwrap();
         assert!(saved.teams.is_empty(), "the unreadable table starts empty");
         assert_eq!(saved.tools, ["some-tool"], "the others are read");
-        let aside: String = s.db.lock().unwrap().query_row("select value from state where key = 'teams.unreadable'", [], |r| r.get(0)).unwrap();
+        let aside: String = crate::lock::held(&s.db).query_row("select value from state where key = 'teams.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, "not json");
         let _ = std::fs::remove_file(path);
     }
@@ -775,7 +780,7 @@ mod tests {
         let (s, path) = store("receipt-unknown");
         assert!(matches!(s.begin_receipt("u4"), Receipt::Begun));
         // the tower stopped part way, and who the words reached cannot be read now
-        s.db.lock().unwrap().execute("drop table deliveries", []).unwrap();
+        crate::lock::held(&s.db).execute("drop table deliveries", []).unwrap();
         assert!(matches!(s.begin_receipt("u4"), Receipt::Unknown(_)), "never taken as not yet delivered");
         let _ = std::fs::remove_file(path);
     }
@@ -784,8 +789,8 @@ mod tests {
     fn a_message_row_that_cannot_be_read_is_left_out_and_the_rest_are_read() {
         let (s, path) = store("bad-row");
         s.put_messages(&[Entry { seq: 1, id: "a".into(), ..Entry::default() }, Entry { seq: 2, id: "b".into(), ..Entry::default() }]);
-        s.db.lock().unwrap().execute("update messages set at = 'not a number' where seq = 1", []).unwrap();
-        s.db.lock().unwrap().execute("update messages set options = 'not json' where seq = 2", []).unwrap();
+        crate::lock::held(&s.db).execute("update messages set at = 'not a number' where seq = 1", []).unwrap();
+        crate::lock::held(&s.db).execute("update messages set options = 'not json' where seq = 2", []).unwrap();
         let (_, kept) = s.load(10).unwrap();
         assert_eq!(kept.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["b"]);
         let _ = std::fs::remove_file(path);
@@ -794,7 +799,7 @@ mod tests {
     #[test]
     fn a_database_that_cannot_count_its_messages_stops_the_start() {
         let (s, path) = store("counts");
-        s.db.lock().unwrap().execute("drop table messages", []).unwrap();
+        crate::lock::held(&s.db).execute("drop table messages", []).unwrap();
         assert!(s.last_counts().is_err());
         let _ = std::fs::remove_file(path);
     }

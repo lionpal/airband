@@ -33,8 +33,8 @@ fn a_new_agent_can_be_started_by_name_in_a_folder_a_coding_tool_has_worked_in() 
     let (shop, back, other_shop) = (folder("shop"), folder("back-office"), folder("elsewhere/shop"));
     let mut inner = Inner::default();
     joins(&mut inner, &agent("a", &shop, None));
-    inner.worked = vec![(back.clone(), vec!["some-tool".into()], 9), (other_shop.clone(), vec!["other-tool".into()], 7), (shop.clone(), vec!["other-tool".into(), "some-tool".into()], 5)];
-    let recent = inner.recent();
+    let worked = vec![(back.clone(), vec!["some-tool".into()], 9), (other_shop.clone(), vec!["other-tool".into()], 7), (shop.clone(), vec!["other-tool".into(), "some-tool".into()], 5)];
+    let recent = inner.recent(&worked);
     let listed: Vec<(&str, &str, bool, u64)> = recent.iter().map(|r| (r.name.as_str(), r.folder.as_str(), r.team.is_some(), r.at)).collect();
     // the folder with a team carries that team's id
     assert_eq!(recent.iter().find(|r| r.folder == shop).and_then(|r| r.team.clone()), inner.team_at(&shop));
@@ -42,21 +42,22 @@ fn a_new_agent_can_be_started_by_name_in_a_folder_a_coding_tool_has_worked_in() 
     // another folder called as his team is would be a team of its own, its parent's name in front
     assert_eq!(listed, [("back office", back.as_str(), false, 9), ("elsewhere shop", other_shop.as_str(), false, 7), ("shop", shop.as_str(), true, 5)]);
     // by name: his team keeps its name, and a folder that is only recent never takes it
-    let launchable: BTreeMap<String, String> = inner.launchable().into_iter().map(|p| (p.name, p.folder)).collect();
+    let launchable: BTreeMap<String, String> = inner.launchable(&worked).into_iter().map(|p| (p.name, p.folder)).collect();
     assert_eq!(launchable.get("shop").map(|f| edges::folders::Folders::real(&edges::folders::Disk, f)), Some(edges::folders::Folders::real(&edges::folders::Disk, &shop)));
     assert_eq!(launchable.get("elsewhere shop"), Some(&other_shop));
     assert_eq!(launchable.get("back office"), Some(&back));
     assert_eq!(inner.teams.len(), 1);
     // a team no tool has a record of is still listed, last
-    inner.worked = vec![(back.clone(), vec!["some-tool".into()], 9)];
-    assert_eq!(inner.recent().iter().map(|r| (r.name.as_str(), r.team.is_some(), r.at)).collect::<Vec<_>>(), [("back office", false, 9), ("shop", true, 0)]);
+    let worked = vec![(back.clone(), vec!["some-tool".into()], 9)];
+    assert_eq!(inner.recent(&worked).iter().map(|r| (r.name.as_str(), r.team.is_some(), r.at)).collect::<Vec<_>>(), [("back office", false, 9), ("shop", true, 0)]);
     let _ = std::fs::remove_dir_all(&here);
 }
 
 #[test]
 fn two_recent_folders_that_would_be_called_alike_are_both_places_to_start_in() {
-    let inner = Inner { worked: vec![("/a/x/shop".into(), vec!["some-tool".into()], 9), ("/b/y/shop".into(), vec!["some-tool".into()], 7)], ..Inner::default() };
-    let folders: Vec<String> = inner.launchable().into_iter().map(|p| p.folder).collect();
+    let inner = Inner::default();
+    let worked = vec![("/a/x/shop".into(), vec!["some-tool".into()], 9), ("/b/y/shop".into(), vec!["some-tool".into()], 7)];
+    let folders: Vec<String> = inner.launchable(&worked).into_iter().map(|p| p.folder).collect();
     assert_eq!(folders, ["/a/x/shop", "/b/y/shop"]);
 }
 
@@ -234,7 +235,8 @@ fn a_request_for_leave_offers_an_answer_only_while_the_harness_waits() {
     assert!(card(&inner, &line).permission && card(&inner, &line).options.len() == 2);
     // the harness stopped asking after it: the next sweep closes it, and the line says where it went
     inner.permits.get_mut("p1").unwrap().polled = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
-    inner.reap();
+    let looked = Looked::now(&inner);
+    inner.reap(&looked);
     let over = card(&inner, &line);
     assert!(!over.permission && over.options.is_empty() && inner.permits.is_empty());
     assert_eq!(over.text, "Wants to run `make`. It stopped waiting for your answer.");
@@ -573,7 +575,8 @@ fn a_radio_that_only_reads_and_types_keeps_who_it_was_talking_to() {
     joins(&mut inner, &agent("a", "/x/shop", None));
     // never on a call: it has not polled for anything to play
     inner.call("phone").focus = Some("a".into());
-    inner.reap();
+    let looked = Looked::now(&inner);
+    inner.reap(&looked);
     assert_eq!(inner.calls.get("phone").and_then(|c| c.focus.as_deref()), Some("a"));
 }
 
@@ -711,14 +714,15 @@ fn a_team_is_let_go_only_when_nothing_is_in_it_and_its_folder_is_gone() {
     let named = inner.new_team("errands", true).unwrap();
     std::fs::remove_dir_all(here.join("gone")).unwrap();
     std::fs::remove_dir_all(here.join("talked")).unwrap();
-    assert!(inner.drop_unused_teams());
+    let missing = Looked::now(&inner).missing;
+    assert!(inner.drop_unused_teams(&missing));
     // a folder still there keeps its team; one whose chat lines remain keeps it; a team with no folder and
     // nothing in it goes, as does the one whose folder went
     assert!(inner.teams.contains_key(&ids[0]));
     assert!(!inner.teams.contains_key(&ids[1]));
     assert!(inner.teams.contains_key(&ids[2]));
     assert!(!inner.teams.contains_key(&named));
-    assert!(!inner.drop_unused_teams());
+    assert!(!inner.drop_unused_teams(&missing));
     let _ = std::fs::remove_dir_all(&here);
 }
 

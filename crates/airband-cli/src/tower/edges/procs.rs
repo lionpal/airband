@@ -199,7 +199,7 @@ impl Procs for FakeProcs {
         self.asked_to_end.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     fn start_apart(&self, run: Run) -> Result<(), String> {
-        self.started.lock().unwrap().push(run);
+        crate::lock::held(&self.started).push(run);
         Ok(())
     }
 }

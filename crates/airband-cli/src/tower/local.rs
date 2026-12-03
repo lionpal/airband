@@ -27,7 +27,7 @@ static FETCHING: Mutex<()> = Mutex::new(());
 /// program is still being fetched.
 fn fetched_apart<T>(patience: Patience, fetch: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let _one = match patience {
-        Patience::Long => FETCHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        Patience::Long => crate::lock::held(&FETCHING),
         Patience::Moment => match FETCHING.try_lock() {
             Ok(one) => one,
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
@@ -142,7 +142,7 @@ fn end(keeper: &mut Child) {
 
 /// Stop the server, when something else reads from now on.
 pub(crate) fn stop() {
-    if let Some((_, mut child)) = RUNNING.lock().unwrap().take() {
+    if let Some((_, mut child)) = crate::lock::held(&RUNNING).take() {
         end(&mut child);
     }
     airband_io::files::remove(&dir().join("server.pid")).ok();
@@ -164,11 +164,11 @@ pub(crate) fn ensure(model: &str, server: &str, patience: Patience) -> Result<St
     let server = server_row(server)?;
     let at = address()?;
     let port = port()?;
-    let alive = || RUNNING.lock().unwrap().as_mut().is_some_and(|(has, child)| has == model && !ended(child));
+    let alive = || crate::lock::held(&RUNNING).as_mut().is_some_and(|(has, child)| has == model && !ended(child));
     if !alive() {
         // fetched before `RUNNING` is held: a caller asking only whether it is ready is answered meanwhile
         let program = fetched_apart(patience, || fetch(server))?;
-        let mut running = RUNNING.lock().unwrap();
+        let mut running = crate::lock::held(&RUNNING);
         // started meanwhile by another caller
         let alive = running.as_mut().is_some_and(|(has, child)| has == model && !ended(child));
         if !alive {
@@ -209,7 +209,7 @@ pub(crate) fn ensure(model: &str, server: &str, patience: Patience) -> Result<St
         if healthy() {
             return Ok(format!("{at}/v1"));
         }
-        if RUNNING.lock().unwrap().as_mut().is_some_and(|(_, child)| ended(child)) {
+        if crate::lock::held(&RUNNING).as_mut().is_some_and(|(_, child)| ended(child)) {
             return Err(format!("the program that runs the model stopped. Its log is {}", dir().join("server.log").display()));
         }
         if Instant::now() >= until {

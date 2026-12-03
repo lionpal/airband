@@ -61,7 +61,8 @@ pub(super) async fn folders(State(app): State<Arc<App>>, Sent(ask): Sent<at::Fol
 
 /// The folders his coding tools have had sessions in, newest first, then his teams no tool has a record of.
 pub(super) async fn recent(State(app): State<Arc<App>>) -> Answer<at::Recent> {
-    Ok(Json(airband_core::radio::Recent { folders: app.read().recent() }))
+    let worked = app.worked();
+    Ok(Json(airband_core::radio::Recent { folders: app.read().recent(&worked) }))
 }
 
 /// He made a new team from a radio, or asked for another agent in one: a name, and the folder its agents

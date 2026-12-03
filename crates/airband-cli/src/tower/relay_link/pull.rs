@@ -48,7 +48,7 @@ pub(super) struct Answering {
 impl Drop for Answering {
     fn drop(&mut self) {
         let Some(handing) = &self.handing else { return };
-        let let_go = self.pulling.lock().unwrap_or_else(|e| e.into_inner()).answered(handing);
+        let let_go = crate::lock::held(&self.pulling).answered(handing);
         if let_go && !self.delivered {
             self.turns.send(Turn::LetGo).ok();
         }
@@ -119,7 +119,7 @@ impl Serve {
             return Ended::Stopped;
         };
         let inbox = self.inbox.clone();
-        let inbox = inbox.lock().unwrap_or_else(|e| e.into_inner());
+        let inbox = crate::lock::held(&inbox);
         let mut at = Loop { open: false, wait: 1, let_go: Duration::ZERO, told: false, told_refused: Vec::new() };
         // the number of the last pull made, and of the one in flight
         let (mut pulls, mut in_flight) = (0u64, None);
@@ -167,7 +167,7 @@ impl Serve {
         // who its radio is goes with the opening, so the relay knows from the first moment whose channel it is, and
         // which tower this is and what it still answers for, so the relay neither kicks another computer's pull
         // for it nor hands again what is still being answered
-        let said = self.pulling.lock().unwrap_or_else(|e| e.into_inner()).headers();
+        let said = crate::lock::held(&self.pulling).headers();
         let mut req = Ask::put(self.keys.to(relay, Route::Channel)).header("authorization", self.keys.as_tower()).header(RADIO_HASH_HEADER, airband_core::relay::token_hash(&self.keys.radio_token)).headers(said);
         // the admission key as the settings hold it now: a new one is used without a restart
         if let Some(a) = &self.app.cfg().relay_admission {
@@ -190,7 +190,7 @@ impl Serve {
             Ok(RelaySaid::Done | RelaySaid::Nothing) => {
                 log(format!("serving {} through {relay}", self.tag));
                 // opened again, the relay hands again whatever it had handed and is not still answered for
-                self.pulling.lock().unwrap_or_else(|e| e.into_inner()).reopened();
+                crate::lock::held(&self.pulling).reopened();
                 (at.open, at.wait, at.told) = (true, 1, false);
             }
             // the relay keeps this channel closed for good: it was unpaired, and only a new pairing opens one
@@ -217,7 +217,7 @@ impl Serve {
     /// Make pull `n` on a thread of its own, its outcome sent to the loop: a pull is held up to 25 s, and one
     /// whose kept message was let go is replaced without waiting for it.
     fn pull_apart(&self, n: u64, relay: &str) {
-        let said = self.pulling.lock().unwrap_or_else(|e| e.into_inner()).headers();
+        let said = crate::lock::held(&self.pulling).headers();
         let ask = Ask::get(self.keys.to(relay, Route::Pull)).header("authorization", self.keys.as_tower()).headers(said);
         let (client, turns) = (self.pulls.clone(), self.turns.clone());
         std::thread::spawn(move || {
@@ -245,7 +245,7 @@ impl Serve {
         match pull {
             Pull::Handed { id, kept, body } => {
                 // the relay has taken this pull, and so heard what it got
-                self.pulling.lock().unwrap_or_else(|e| e.into_inner()).taken();
+                crate::lock::held(&self.pulling).taken();
                 at.wait = 1;
                 // a request with no id could never be answered: the relay has broken its side of the contract
                 let Some(id) = id else {
@@ -254,7 +254,7 @@ impl Serve {
                 match body {
                     // read whole: the next pull says it was got, and it is answered for from here
                     Ok(sealed) => {
-                        let handing = self.pulling.lock().unwrap_or_else(|e| e.into_inner()).handed(&id, kept);
+                        let handing = crate::lock::held(&self.pulling).handed(&id, kept);
                         self.answer_apart(id, kept, handing, sealed);
                     }
                     // one cut off on the way is not named as got, so the relay hands it over again
@@ -262,7 +262,7 @@ impl Serve {
                 }
             }
             Pull::Nothing => {
-                self.pulling.lock().unwrap_or_else(|e| e.into_inner()).taken();
+                crate::lock::held(&self.pulling).taken();
                 // nothing waiting, kept or not: whatever kept failing is over
                 (at.wait, at.let_go) = (1, Duration::ZERO);
             }

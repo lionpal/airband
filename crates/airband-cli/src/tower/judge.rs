@@ -449,7 +449,7 @@ mod tests {
         // the question the model is put has his words, and its answer is read the same way
         let model = FakeModel::answers(Ok(answer));
         let judged = prepare_by(&model, &his, &item).await;
-        assert_eq!(model.heard.lock().unwrap().as_slice(), [with_his]);
+        assert_eq!(crate::lock::held(&model.heard).as_slice(), [with_his]);
         assert_eq!((judged.kind, judged.say.as_str(), judged.cut), (Kind::Report, "Sir, the bug is fixed and pushed.", true));
     }
 
