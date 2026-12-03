@@ -160,8 +160,12 @@ final class Voice: NSObject, @unchecked Sendable {
         playLock.lock()
         defer { playLock.unlock() }
         if !playing {
+            // a rate the system can make no format for (nought) has nothing to play: said, and nothing queued
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false) else {
+                NSLog("airband: a clip at \(rate) Hz cannot be played")
+                return queuedUntil
+            }
             set(.speaking)
-            let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false)!
             if playFormat != format || !playEngine.isRunning {
                 playEngine.stop()
                 if player.engine == nil {
@@ -181,9 +185,10 @@ final class Voice: NSObject, @unchecked Sendable {
             clipQueued = 0
         }
         let samples = pcm.count / 2
-        if samples > 0, let format = playFormat, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples)) {
+        // a float format's buffer always has its channels' samples
+        if samples > 0, let format = playFormat, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples)), let channels = buffer.floatChannelData {
             buffer.frameLength = AVAudioFrameCount(samples)
-            let out = buffer.floatChannelData![0]
+            let out = channels[0]
             pcm.withUnsafeBytes { raw in
                 let ints = raw.bindMemory(to: Int16.self)
                 for i in 0..<samples { out[i] = Float(Int16(littleEndian: ints[i])) / 32768 }

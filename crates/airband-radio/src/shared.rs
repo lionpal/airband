@@ -293,18 +293,22 @@ impl Versioned for AnswerSets {
 }
 impl Keepable for AnswerSets {}
 
-/// `notices.json` (`airband.kept.notices/1`): what became of the latest notifications. Version 0, from before
-/// versions, was the list alone.
+/// `notices.json` (`airband.kept.notices/2`): what became of the latest notifications. Version 0, from before
+/// versions, was the list alone; version 1 is read as today's shape, as it knew no reason
+/// [`crate::NoticeTrouble::NotChangeable`], which an older build cannot read.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Notices {
     notices: Vec<NoticeShown>,
 }
 impl Versioned for Notices {
-    const SPEAKS: Speaks = Speaks { name: "airband.kept.notices", oldest: 0, newest: 1 };
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.notices", oldest: 0, newest: 2 };
 }
 impl Keepable for Notices {
-    fn older(_: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
-        Ok(Notices { notices: serde_json::from_value(kept)? })
+    fn older(version: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
+        match version {
+            0 => Ok(Notices { notices: serde_json::from_value(kept)? }),
+            _ => serde_json::from_value(kept),
+        }
     }
 }
 
@@ -418,7 +422,7 @@ mod tests {
     #[test]
     fn what_a_newer_build_kept_in_the_shared_folder_is_never_written_over_by_this_one() {
         let (shared, dir) = folder();
-        let files = [("tile.json", "airband.kept.tile/2"), ("answer-sets.json", "airband.kept.answer-sets/2"), ("notices.json", "airband.kept.notices/2"), ("arrived.json", "airband.kept.arrived/2"), ("team-colours.json", "airband.kept.team-colours/2")];
+        let files = [("tile.json", "airband.kept.tile/2"), ("answer-sets.json", "airband.kept.answer-sets/2"), ("notices.json", "airband.kept.notices/3"), ("arrived.json", "airband.kept.arrived/2"), ("team-colours.json", "airband.kept.team-colours/2")];
         for (file, schema) in files {
             std::fs::write(dir.join(file), format!(r#"{{"schema":"{schema}","shape":"new"}}"#)).unwrap();
         }
@@ -450,7 +454,21 @@ mod tests {
         assert_eq!(colours, HashMap::from([("shop".to_string(), 2)]));
         assert_eq!(notices, [NoticeShown { at: 5, how: NoticeHow::OutOfTime }]);
         assert_eq!(sets, Some(AnswerSets { rev: 3, sets: vec![vec!["Yes".into(), "No".into()]] }));
-        assert_eq!((kept["schema"].as_str(), kept["notices"].as_array().map(Vec::len)), (Some("airband.kept.notices/1"), Some(2)));
+        assert_eq!((kept["schema"].as_str(), kept["notices"].as_array().map(Vec::len)), (Some("airband.kept.notices/2"), Some(2)));
+    }
+
+    #[test]
+    fn notices_kept_as_version_one_read_as_they_are_and_are_kept_as_version_two() {
+        let (shared, dir) = folder();
+        std::fs::write(dir.join("notices.json"), br#"{"schema":"airband.kept.notices/1","notices":[{"at":5,"how":{"how":"out-of-time"}}]}"#).unwrap();
+        let notices = shared.notices();
+        let why = crate::NoticeTrouble::NotChangeable;
+        assert!(shared.keep_notice(NoticeShown { at: 6, how: NoticeHow::Plain { why: why.clone() } }));
+        let (kept, again): (serde_json::Value, _) = (serde_json::from_slice(&std::fs::read(dir.join("notices.json")).unwrap()).unwrap(), shared.notices());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(notices, [NoticeShown { at: 5, how: NoticeHow::OutOfTime }]);
+        assert_eq!(kept["schema"].as_str(), Some("airband.kept.notices/2"));
+        assert_eq!(again.last(), Some(&NoticeShown { at: 6, how: NoticeHow::Plain { why } }));
     }
 
     #[test]

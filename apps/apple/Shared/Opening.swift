@@ -39,8 +39,11 @@ enum Opening {
 
     /// Show an opened notification: its sender, words, badge and buttons, at the level the core gave it.
     private static func show(_ request: UNNotificationRequest, _ note: OpenedNotice, _ hand: @escaping (UNNotificationContent, NoticeHow) -> Void) {
-        // a notification's content always copies as one that can be changed
-        let content = request.content.mutableCopy() as! UNMutableNotificationContent
+        // a notification's content copies as one that can be changed; were it ever not to, it is shown as it came,
+        // and the core is told it was not opened
+        guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
+            return hand(request.content, .plain(why: .notChangeable))
+        }
         content.title = note.title
         content.subtitle = note.subtitle
         content.body = note.body

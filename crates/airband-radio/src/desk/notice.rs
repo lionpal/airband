@@ -172,6 +172,8 @@ pub enum NoticeTrouble {
     NoPairingOpensIt,
     /// It opened, but is not a notification of this version's shape.
     NotANotice,
+    /// The system gave what it carried in a form that cannot be changed, so it is shown as it came.
+    NotChangeable,
 }
 
 impl std::fmt::Display for NoticeTrouble {
@@ -182,6 +184,7 @@ impl std::fmt::Display for NoticeTrouble {
             NoticeTrouble::NotSealed => f.write_str("it carried nothing this phone can open"),
             NoticeTrouble::NoPairingOpensIt => f.write_str("none of the computers paired here sent it"),
             NoticeTrouble::NotANotice => f.write_str("it is from a different version of airband"),
+            NoticeTrouble::NotChangeable => f.write_str("the system gave it in a form that cannot be changed"),
         }
     }
 }
