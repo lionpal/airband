@@ -52,6 +52,20 @@ final class Voice: NSObject, @unchecked Sendable {
     override init() {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reconfigured(_:)), name: .AVAudioEngineConfigurationChange, object: recEngine)
+    }
+
+    /// The microphone's engine stopped itself: its input changed under it (headphones came or went, the route
+    /// settled after the session was set). While he is talking it is started again at once, with the same tap,
+    /// which takes whatever format now arrives; left stopped, every read after it would be silence.
+    @objc private func reconfigured(_ note: Notification) {
+        audio.async {
+            guard self.isRecording, !self.recEngine.isRunning else { return }
+            self.recEngine.prepare()
+            do { try self.recEngine.start() } catch {
+                NSLog("airband: the microphone did not start again after its input changed: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// Ask for the microphone. Returns what is missing, or nil when it is granted. The phone's own speech
