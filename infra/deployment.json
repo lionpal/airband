@@ -1,0 +1,30 @@
+{
+  "why": "The names the relay's and the site's deployment go by, once: infra/cdk.mjs makes them, the workflows (deploy-relay.yml, release.yml) and the scripts (scripts/aws.sh) find them by these, and the relay's server is told them in /airband/relay-env (infra/host/). Nothing here is secret: which account, domain and network is in AIRBAND_INFRA.",
+  "relay": {
+    "stack": "AirbandRelayUs",
+    "region": "us-west-2",
+    "port": 7474,
+    "tables": "airband-relay",
+    "bucket": "airband-relay-ship",
+    "document": "airband-relay-deploy",
+    "shipRole": "airband-relay-us-deploy",
+    "host": "airband-relay",
+    "parameters": {
+      "env": "/airband/relay-env",
+      "apnsKey": "/airband/apns-key",
+      "cloudflareToken": "/airband/cloudflare-dns-token"
+    },
+    "secrets": {
+      "testflight": "airband/testflight-invites",
+      "admin": "airband/admin"
+    },
+    "testflight": {
+      "app": "dev.airband.app",
+      "group": "airband pilot"
+    }
+  },
+  "site": {
+    "stack": "AirbandSite",
+    "region": "us-east-1"
+  }
+}

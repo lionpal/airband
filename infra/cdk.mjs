@@ -53,6 +53,10 @@ const of = (key) => {
   return INFRA[key];
 };
 const ACCOUNT = of('account'), REGION = of('region');
+// The names the deployment goes by, kept once in deployment.json: the workflows, the scripts and the relay's server
+// find them there too.
+const DEPLOYMENT = JSON.parse(readFileSync(join(HERE, 'deployment.json'), 'utf8'));
+const RELAY = DEPLOYMENT.relay, SITE = DEPLOYMENT.site;
 // Optional: with AIRBAND_APNS set to {"keyId","teamId","topic"} the relay can wake iPhones through Apple's push
 // service. None of the three is secret. The signing key itself is (see the task's secrets below). The deploy
 // workflow takes it from the repository variable AIRBAND_APNS.
@@ -61,7 +65,7 @@ const APNS = JSON.parse(process.env.AIRBAND_APNS || 'null');
 // With Cloudflare the stacks write nothing in DNS: the names are pointed at what they make by hand there, the
 // site's certificate is proved by records put there by hand while it is made (its deploy waits for them), and the
 // relay's server proves its own names with a Cloudflare token that can write only that zone's records, kept
-// encrypted in this account as the SSM parameter /airband/cloudflare-dns-token (made by hand, never by a stack).
+// encrypted in this account as the SSM parameter deployment.json names `cloudflareToken` (made by hand, never by a stack).
 const CLOUDFLARE = INFRA.dns === 'cloudflare';
 const ZONE_NAME = of('zoneName'), ZONE_ID = CLOUDFLARE ? undefined : of('zoneId'), DOMAIN = of('domain');
 // The site's distribution answers for airband.dev and www only once `siteNames` is not false: a name can be on one
@@ -70,19 +74,25 @@ const ZONE_NAME = of('zoneName'), ZONE_ID = CLOUDFLARE ? undefined : of('zoneId'
 const SITE_NAMES = INFRA.siteNames !== false;
 // The relay as it ran before, in Tokyo (AirbandRelay): only where `albArn` is set, in the account it ran in.
 const TOKYO = INFRA.albArn !== undefined;
-const PORT = 7474;
-// The server in the United States: { region, zone, ami, githubSubject }. `ami` is an Amazon Linux 2023 arm64
+const PORT = RELAY.port;
+// The server in the United States: { zone, ami, githubSubject }, in the region deployment.json names (a `region` here
+// must be that one). `ami` is an Amazon Linux 2023 arm64
 // image in that region, named outright so a newer image never replaces the server behind our back
 // (aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64).
 // `githubSubject` is what GitHub's token says a run on this repository's main branch is (the `sub` claim).
 const US = INFRA.us;
+if (US && US.region !== undefined && US.region !== RELAY.region) throw new Error(`AIRBAND_INFRA puts the relay in ${US.region}, and infra/deployment.json in ${RELAY.region}.`);
 // The Secrets Manager secret the relay in the United States reads its App Store Connect key from, for the TestFlight
-// invites Charles sends from the admin page: {"keyId","issuerId","key"}. Its name is also in scripts/testflight-invite-key.sh.
-const TESTFLIGHT_SECRET = 'airband/testflight-invites';
+// invites Charles sends from the admin page: {"keyId","issuerId","key"} (scripts/testflight-invite-key.sh puts it
+// there). The app and its external group the invites are to are named beside it in deployment.json.
+const TESTFLIGHT_SECRET = RELAY.secrets.testflight;
 // The one address allowed into the admin page (relay.airband.dev/admin) and its password, hashed:
-// {"email","password":{"iterations","salt","hash"}} (crates/airband-relay/src/admin.rs). Its name is also in
-// scripts/admin-password.sh, which puts it there.
-const ADMIN_SECRET = 'airband/admin';
+// {"email","password":{"iterations","salt","hash"}} (crates/airband-relay/src/admin.rs; scripts/admin-password.sh
+// puts it there).
+const ADMIN_SECRET = RELAY.secrets.admin;
+// The parameters the relay's server reads: what it is told (made here), Apple's push key and, with the zone at
+// Cloudflare, its token (both made by hand). Each is a name starting with "/".
+const PARAMETERS = RELAY.parameters;
 
 class AirbandRelay extends Stack {
   constructor(scope, id, props) {
@@ -109,8 +119,8 @@ class AirbandRelay extends Stack {
         ...(APNS ? { APNS_KEY_ID: APNS.keyId, APNS_TEAM_ID: APNS.teamId, APNS_TOPIC: APNS.topic } : {}) },
       secrets: {
         // optional: Apple's push signing key, the .p8 file's text, written once by hand and never in the repo
-        // (aws ssm put-parameter --name /airband/apns-key --type SecureString --value file://AuthKey_….p8)
-        ...(APNS ? { APNS_KEY: ecs.Secret.fromSsmParameter(ssm.StringParameter.fromSecureStringParameterAttributes(this, 'ApnsKey', { parameterName: '/airband/apns-key' })) } : {}),
+        // (aws ssm put-parameter --name <PARAMETERS.apnsKey> --type SecureString --value file://AuthKey_….p8)
+        ...(APNS ? { APNS_KEY: ecs.Secret.fromSsmParameter(ssm.StringParameter.fromSecureStringParameterAttributes(this, 'ApnsKey', { parameterName: PARAMETERS.apnsKey })) } : {}),
         DB_USER: ecs.Secret.fromSecretsManager(dbSecret, 'username'), DB_PASS: ecs.Secret.fromSecretsManager(dbSecret, 'password'),
       },
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: 'relay', logRetention: logs.RetentionDays.TWO_WEEKS }),
@@ -147,20 +157,20 @@ class AirbandRelay extends Stack {
 // own settings and secrets, fetch what is shipped to it, and write the two DNS records Caddy proves itself with.
 //
 // Shipping: the workflow builds the relay for arm64, puts it with the files in infra/host/ in the bucket here,
-// and asks the server to run the `airband-relay-deploy` document, which fetches that and runs its setup.sh.
+// and asks the server to run the deploy document (`document` in deployment.json), which fetches that and runs its setup.sh.
 // The role the workflow uses for this can do only those two things. A new server does the same on first boot.
 //
 // Before the first deploy, once, by hand (none of it is in the repository):
-//   1. the Apple push key, in this stack's region, as a SecureString parameter: /airband/apns-key. (The
-//      other setting the server reads, /airband/relay-env, is made by this stack from what is below: it holds
+//   1. the Apple push key, in this stack's region, as the SecureString parameter deployment.json names `apnsKey`.
+//      (The other setting the server reads, `env`, is made by this stack from what is below: it holds
 //      no secret, and one made by hand under that name would make the deploy fail.)
 //   2. for the TestFlight invites sent from the admin page: the App Store Connect key made for them (App Manager
-//      role), in this stack's region, as the Secrets Manager secret airband/testflight-invites.
+//      role), in this stack's region, as the Secrets Manager secret deployment.json names `testflight`.
 //      scripts/testflight-invite-key.sh puts it there. Until it is there, the admin page says invites aren't set up.
-//   3. for the admin page: the address allowed in and its password, as the Secrets Manager secret airband/admin,
+//   3. for the admin page: the address allowed in and its password, as the Secrets Manager secret `admin`,
 //      in this stack's region. scripts/admin-password.sh puts it there. Until it is there, nobody can sign in.
 //   4. a Caddy built with the Route 53 and Cloudflare modules, in the bucket as caddy/caddy-linux-arm64 (https://caddyserver.com/api/download?os=linux&arch=arm64&p=github.com/caddy-dns/route53&p=github.com/caddy-dns/cloudflare)
-//   5. with the zone at Cloudflare: its token, as the SecureString parameter /airband/cloudflare-dns-token (above)
+//   5. with the zone at Cloudflare: its token, as the SecureString parameter `cloudflareToken` (above)
 // The name itself (the A record for relay.airband.dev) is not made here: it is pointed at this server's address by
 // hand. With the zone in Route 53, this stack makes relay-us.<zone>, which always points here; at Cloudflare,
 // that one is pointed by hand too.
@@ -170,7 +180,7 @@ class AirbandRelayUs extends Stack {
     Tags.of(this).add('app', 'airband');
     const zone = CLOUDFLARE ? undefined : route53.HostedZone.fromHostedZoneAttributes(this, 'Zone', { hostedZoneId: ZONE_ID, zoneName: ZONE_NAME });
     const names = [DOMAIN, `relay-us.${ZONE_NAME}`];
-    const prefix = 'airband-relay';
+    const prefix = RELAY.tables;
 
     // what the relay keeps (crates/airband-relay/src/store.rs says what is in each). Paid for by the request.
     const table = (name, keys, more = {}) => new dynamodb.Table(this, name, { tableName: `${prefix}-${name.toLowerCase()}`, ...keys, billingMode: dynamodb.BillingMode.PAY_PER_REQUEST, removalPolicy: RemovalPolicy.RETAIN, ...more });
@@ -184,7 +194,7 @@ class AirbandRelayUs extends Stack {
       table('Sessions', { partitionKey: text('hash') }, { timeToLiveAttribute: 'expires' }),
     ];
 
-    const ship = new s3.Bucket(this, 'Ship', { bucketName: `airband-relay-ship-${this.account}-${this.region}`, blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL, enforceSSL: true, versioned: true,
+    const ship = new s3.Bucket(this, 'Ship', { bucketName: `${RELAY.bucket}-${this.account}-${this.region}`, blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL, enforceSSL: true, versioned: true,
       lifecycleRules: [{ noncurrentVersionExpiration: Duration.days(30) }] });
 
     // a network of its own with one public subnet: nothing to share with, and nothing that costs by the hour
@@ -196,7 +206,7 @@ class AirbandRelayUs extends Stack {
     const role = new iam.Role(this, 'HostRole', { assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'), description: 'The airband relay server',
       managedPolicies: [iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore')] });
     role.addToPolicy(new iam.PolicyStatement({ actions: JSON.parse(readFileSync(join(HERE, 'relay-dynamodb.json'), 'utf8')).actions, resources: tables.map((t) => t.tableArn) }));
-    const settings = ['relay-env', 'apns-key', ...(CLOUDFLARE ? ['cloudflare-dns-token'] : [])].map((n) => `arn:aws:ssm:${this.region}:${this.account}:parameter/airband/${n}`);
+    const settings = [PARAMETERS.env, PARAMETERS.apnsKey, ...(CLOUDFLARE ? [PARAMETERS.cloudflareToken] : [])].map((n) => `arn:aws:ssm:${this.region}:${this.account}:parameter${n}`);
     role.addToPolicy(new iam.PolicyStatement({ actions: ['ssm:GetParameter', 'ssm:GetParameters'], resources: settings }));
     // the App Store Connect key the relay sends TestFlight invites with (crates/airband-relay/src/testflight.rs), and
     // the admin page's address and password (admin.rs): read only, and made by hand, never by this stack, so their
@@ -213,14 +223,16 @@ class AirbandRelayUs extends Stack {
     }
 
     // everything the server is told that is not a secret: read by setup.sh at each deploy
-    const env = { AWS_REGION: this.region, AIRBAND_RELAY_DYNAMO: prefix, AIRBAND_TESTFLIGHT_SECRET: TESTFLIGHT_SECRET, AIRBAND_ADMIN_SECRET: ADMIN_SECRET, HOST: '127.0.0.1', PORT: String(PORT), SHIP_BUCKET: ship.bucketName, RELAY_NAMES: `"${names.join(', ')}"`,
-      ...(CLOUDFLARE ? { DNS: 'cloudflare' } : { ZONE_ID }),
+    const env = { AWS_REGION: this.region, AIRBAND_RELAY_DYNAMO: prefix, AIRBAND_TESTFLIGHT_SECRET: TESTFLIGHT_SECRET, AIRBAND_TESTFLIGHT_APP: RELAY.testflight.app,
+      AIRBAND_TESTFLIGHT_GROUP: `"${RELAY.testflight.group}"`, AIRBAND_ADMIN_SECRET: ADMIN_SECRET, HOST: '127.0.0.1', PORT: String(PORT), SHIP_BUCKET: ship.bucketName, RELAY_NAMES: `"${names.join(', ')}"`,
+      APNS_KEY_PARAMETER: PARAMETERS.apnsKey,
+      ...(CLOUDFLARE ? { DNS: 'cloudflare', CLOUDFLARE_TOKEN_PARAMETER: PARAMETERS.cloudflareToken } : { ZONE_ID }),
       ...(APNS ? { APNS_KEY_ID: APNS.keyId, APNS_TEAM_ID: APNS.teamId, APNS_TOPIC: APNS.topic } : {}) };
-    new ssm.StringParameter(this, 'Env', { parameterName: '/airband/relay-env', stringValue: Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n' });
+    new ssm.StringParameter(this, 'Env', { parameterName: PARAMETERS.env, stringValue: Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n' });
 
     // fetch what was shipped and run its setup: what a deploy asks of the server, and what a new server does by itself
     const fetchAndSetUp = ['set -euo pipefail', 'd=$(mktemp -d)', `aws s3 cp --only-show-errors s3://${ship.bucketName}/relay/relay.tar.gz "$d/relay.tar.gz"`, 'tar -xzf "$d/relay.tar.gz" -C "$d"', 'bash "$d/setup.sh"', 'rm -rf "$d"'];
-    const document = new ssm.CfnDocument(this, 'Deploy', { name: 'airband-relay-deploy', documentType: 'Command', documentFormat: 'JSON', updateMethod: 'NewVersion',
+    const document = new ssm.CfnDocument(this, 'Deploy', { name: RELAY.document, documentType: 'Command', documentFormat: 'JSON', updateMethod: 'NewVersion',
       content: { schemaVersion: '2.2', description: 'Fetch the airband relay that was shipped and put it in service', mainSteps: [{ action: 'aws:runShellScript', name: 'deploy', inputs: { timeoutSeconds: '600', runCommand: fetchAndSetUp } }] } });
 
     const userData = ec2.UserData.forLinux();
@@ -228,18 +240,18 @@ class AirbandRelayUs extends Stack {
     // t4g.nano: two arm64 cores' worth of bursts and half a gigabyte, of which the relay and Caddy use about a tenth
     const host = new ec2.Instance(this, 'Host', { vpc, vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC }, instanceType: new ec2.InstanceType('t4g.nano'), machineImage: ec2.MachineImage.genericLinux({ [this.region]: US.ami }),
       role, securityGroup: sg, requireImdsv2: true, userData, blockDevices: [{ deviceName: '/dev/xvda', volume: ec2.BlockDeviceVolume.ebs(8, { volumeType: ec2.EbsDeviceVolumeType.GP3, encrypted: true }) }] });
-    Tags.of(host).add('Name', 'airband-relay');
+    Tags.of(host).add('Name', RELAY.host);
     const ip = new ec2.CfnEIP(this, 'Ip', { domain: 'vpc' });
     new ec2.CfnEIPAssociation(this, 'IpOnHost', { allocationId: ip.attrAllocationId, instanceId: host.instanceId });
     if (!CLOUDFLARE) new route53.ARecord(this, 'UsName', { zone, recordName: 'relay-us', target: route53.RecordTarget.fromIpAddresses(ip.attrPublicIp), ttl: Duration.seconds(60) });
 
     // what the deploy workflow becomes to ship: it can put the relay in the bucket and ask this one server to run
     // this one document. It cannot run anything else there.
-    const deployer = new iam.Role(this, 'Deployer', { roleName: 'airband-relay-us-deploy', description: 'GitHub Actions: ship the airband relay to its server',
+    const deployer = new iam.Role(this, 'Deployer', { roleName: RELAY.shipRole, description: 'GitHub Actions: ship the airband relay to its server',
       assumedBy: new iam.WebIdentityPrincipal(`arn:aws:iam::${this.account}:oidc-provider/token.actions.githubusercontent.com`, { StringEquals: { 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com', 'token.actions.githubusercontent.com:sub': US.githubSubject } }) });
     deployer.addToPolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [ship.arnForObjects('relay/*')] }));
     deployer.addToPolicy(new iam.PolicyStatement({ actions: ['ssm:SendCommand'], resources: [`arn:aws:ssm:${this.region}:${this.account}:document/${document.name}`] }));
-    deployer.addToPolicy(new iam.PolicyStatement({ actions: ['ssm:SendCommand'], resources: [`arn:aws:ec2:${this.region}:${this.account}:instance/*`], conditions: { StringEquals: { 'ssm:resourceTag/Name': 'airband-relay' } } }));
+    deployer.addToPolicy(new iam.PolicyStatement({ actions: ['ssm:SendCommand'], resources: [`arn:aws:ec2:${this.region}:${this.account}:instance/*`], conditions: { StringEquals: { 'ssm:resourceTag/Name': RELAY.host } } }));
     deployer.addToPolicy(new iam.PolicyStatement({ actions: ['ssm:ListCommandInvocations'], resources: ['*'] }));
 
     new CfnOutput(this, 'Address', { value: ip.attrPublicIp });
@@ -322,6 +334,6 @@ class AirbandSite extends Stack {
 }
 
 const app = new App();
-if (US) new AirbandRelayUs(app, 'AirbandRelayUs', { env: { account: ACCOUNT, region: US.region }, description: 'The airband relay in the United States: one small server and DynamoDB' });
+if (US) new AirbandRelayUs(app, RELAY.stack, { env: { account: ACCOUNT, region: RELAY.region }, description: 'The airband relay in the United States: one small server and DynamoDB' });
 if (TOKYO) new AirbandRelay(app, 'AirbandRelay', { env: { account: ACCOUNT, region: REGION }, description: 'The airband relay: one small task behind an existing load balancer' });
-new AirbandSite(app, 'AirbandSite', { env: { account: ACCOUNT, region: 'us-east-1' }, description: 'airband.dev: the homepage, one static page behind a CDN' });
+new AirbandSite(app, SITE.stack, { env: { account: ACCOUNT, region: SITE.region }, description: 'airband.dev: the homepage, one static page behind a CDN' });

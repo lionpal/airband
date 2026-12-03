@@ -13,8 +13,8 @@
 # and from there to AWS, and the file is removed. Needs the aws CLI signed in to the relay's account.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NAME="airband/testflight-invites"   # infra/cdk.mjs: TESTFLIGHT_SECRET
-REGION="${AWS_REGION:-us-west-2}"   # where the relay's server is (.github/workflows/deploy-relay.yml)
+AIRBAND_ROOT="$ROOT"; . "$AIRBAND_ROOT/scripts/aws.sh"
+NAME="$(deployment relay.secrets.testflight)"
 ENV_FILE="$ROOT/apps/apple/.env.testflight"
 
 [[ $# -eq 2 ]] || { echo "usage: $0 <AuthKey_….p8> <key id>" >&2; exit 1; }
@@ -40,11 +40,4 @@ with os.fdopen(fd, "w") as out:
     json.dump({"keyId": os.environ["KEY_ID"], "issuerId": os.environ["ISSUER_ID"], "key": key}, out)
 PY
 
-there="$(aws secretsmanager list-secrets --region "$REGION" --filters Key=name,Values="$NAME" --query "length(SecretList[?Name=='$NAME'])" --output text)"
-if [[ "$there" == "0" ]]; then
-  version="$(aws secretsmanager create-secret --region "$REGION" --name "$NAME" --description "App Store Connect key (App Manager) the airband relay sends TestFlight invites with" --secret-string "file://$dir/secret.json" --query VersionId --output text)"
-  echo "✓ made the secret $NAME in $REGION (version $version)"
-else
-  version="$(aws secretsmanager put-secret-value --region "$REGION" --secret-id "$NAME" --secret-string "file://$dir/secret.json" --query VersionId --output text)"
-  echo "✓ replaced the key in $NAME in $REGION (version $version)"
-fi
+put_secret "$NAME" "App Store Connect key (App Manager) the airband relay sends TestFlight invites with" "$dir/secret.json"
