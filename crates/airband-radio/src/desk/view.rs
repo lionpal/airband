@@ -9,13 +9,12 @@ const FEED_SHOWN: usize = 80;
 #[derive(Default)]
 pub(super) struct ReadMarks {
     pub(super) marks: Marks,
-    keeper: airband_io::kept::Keeper,
-    /// What he is to be told about the file when the desk opens: it could not be read.
-    pub(super) opened: Option<String>,
+    /// `read.json`. Its `opened` is what he is to be told about it when the desk opens: it could not be read.
+    pub(super) file: crate::kept::File<Marks>,
 }
 
 /// What `read.json` holds.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Marks {
     /// When this device began keeping count: what an agent said before then is not counted against him.
     pub(super) since: u64,
@@ -61,14 +60,13 @@ impl crate::kept::Rejoin for Marks {
 impl ReadMarks {
     pub(super) fn load(dir: &str) -> Self {
         // nothing read yet, or what was read not known: the count begins now
-        let (kept, keeper, loaded, opened) = crate::kept::opened::<Marks>(crate::kept::file(dir, "read.json"), "What you have read, and your main computer,");
-        ReadMarks { marks: if loaded == airband_io::kept::Loaded::Read { kept } else { Marks::begun() }, keeper, opened }
+        let (kept, file, loaded) = crate::kept::File::opened(dir, "read.json", "What you have read, and your main computer,", "What you have read, your main computer and its picture are not kept if the app closes.");
+        ReadMarks { marks: if loaded == airband_io::kept::Loaded::Read { kept } else { Marks::begun() }, file }
     }
-    /// Keep them on the device. The words to tell him when they could not be kept.
-    #[must_use]
-    pub(super) fn keep(&mut self) -> Option<String> {
-        crate::kept::again_as::<Marks, Marks>(&self.keeper, &mut self.marks, |found| found.unwrap_or_else(Marks::begun));
-        crate::kept::told(self.keeper.save(&self.marks), "What you have read, your main computer and its picture are not kept if the app closes.")
+    /// Keep them on the device: the save, to write once the desk's lock is let go.
+    pub(super) fn keep(&mut self) -> crate::kept::Save {
+        self.file.again_as(&mut self.marks, |found| found.unwrap_or_else(Marks::begun));
+        self.file.save(&self.marks)
     }
     pub(super) fn unread(&self, m: &ChatMessage) -> bool {
         !m.his && !m.fyi && m.at > self.marks.upto.get(m.agent.as_deref().unwrap_or_default()).copied().unwrap_or(self.marks.since)
@@ -84,7 +82,7 @@ impl Desk {
             state.read.marks.main = Some(StationId::new(computer));
             state.read.keep()
         };
-        if let Some(lost) = lost {
+        if let Some(lost) = lost.write() {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
@@ -97,7 +95,7 @@ impl Desk {
             state.read.marks.pictures.insert(computer, picture);
             state.read.keep()
         };
-        if let Some(lost) = lost {
+        if let Some(lost) = lost.write() {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
@@ -139,10 +137,10 @@ impl Desk {
                     moved = true;
                 }
             }
-            if moved { state.read.keep() } else { None }
+            moved.then(|| state.read.keep())
         };
-        // told once the screen's state is let go: the host may ask for a view again when told
-        if let Some(lost) = lost {
+        // written and told once the screen's state is let go: the host may ask for a view again when told
+        if let Some(lost) = lost.and_then(crate::kept::Save::write) {
             self.shared.host.note(lost);
         }
     }

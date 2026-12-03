@@ -84,9 +84,9 @@ fn files_that_read_tell_him_nothing() {
 fn a_colour_kept_for_a_team_no_computer_has_is_let_go_and_the_rest_stay() {
     let dir = temp_dir("colours-prune");
     let mut colours = super::super::colours::Colours::open(dir.to_str().unwrap(), 6);
-    let _ = colours.see(["mini/shop".to_string(), "mini/garden".to_string(), "laptop/shop".to_string()]);
+    let _ = colours.see(["mini/shop".to_string(), "mini/garden".to_string(), "laptop/shop".to_string()]).map(crate::kept::Save::write);
     let still: std::collections::BTreeSet<String> = ["mini/shop".to_string(), "laptop/shop".to_string()].into();
-    let lost = colours.keep_only(&still);
+    let lost = colours.keep_only(&still).and_then(crate::kept::Save::write);
     assert!(lost.is_none());
     let again = super::super::colours::Colours::open(dir.to_str().unwrap(), 6);
     let _ = std::fs::remove_dir_all(&dir);

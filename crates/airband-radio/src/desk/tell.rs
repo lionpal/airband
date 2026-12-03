@@ -43,49 +43,28 @@ impl Desk {
     /// Turn it on or off: every computer is told, now and whenever one is reached. Sessions already running
     /// keep what they were told as they started.
     pub fn set_for_phone(&self, on: bool) {
-        let (changed, lost) = self.shared.state.lock().unwrap().intents.change(|i| i.want_for_phone(on));
-        if let Some(lost) = lost {
-            self.shared.host.note(lost);
-        }
-        self.shared.host.changed();
-        if !changed {
-            return;
-        }
-        let shared = self.shared.clone();
-        thread::spawn(move || {
-            let connections: Vec<(StationId, u64, Arc<Radio>)> = shared.state.lock().unwrap().computers.iter().map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
-            for (station, epoch, radio) in &connections {
-                tell_for_phone(&shared, radio, station, *epoch);
-            }
-        });
+        self.want(|i| i.want_for_phone(on));
     }
 
     /// Where this device can be woken with a notification: the push service and the device's address there, as
     /// the system gave it. Every paired computer is told, now and whenever one is paired later. Call it each
     /// time the system gives the address; the same one again does nothing.
     pub fn set_push(&self, provider: PushService, token: String) {
-        let (changed, lost) = self.shared.state.lock().unwrap().intents.change(|i| i.want_push(PushTarget { provider, token }));
-        if let Some(lost) = lost {
-            self.shared.host.note(lost);
-        }
-        if !changed {
-            return;
-        }
-        let shared = self.shared.clone();
-        thread::spawn(move || {
-            let connections: Vec<(StationId, u64, Arc<Radio>)> = shared.state.lock().unwrap().computers.iter().map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
-            for (station, epoch, radio) in &connections {
-                tell_push(&shared, radio, station, *epoch);
-            }
-        });
+        self.want(|i| i.want_push(PushTarget { provider, token }));
     }
 }
 
 impl Desk {
     /// Every computer is to write his summaries this way: kept, and sent to each that can be reached now.
     fn want_brief(&self, his: Option<String>) {
-        let (changed, lost) = self.shared.state.lock().unwrap().intents.change(|i| i.want_brief(his));
-        if let Some(lost) = lost {
+        self.want(|i| i.want_brief(his));
+    }
+
+    /// Something every computer is to be told about this device has changed (`change` says whether it did):
+    /// it is kept, and whatever each computer that can be reached now is owed is sent to it.
+    fn want(&self, change: impl FnOnce(&mut Intents) -> bool) {
+        let (changed, save) = self.shared.state.lock().unwrap().intents.change(change);
+        if let Some(lost) = save.write() {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
@@ -96,7 +75,7 @@ impl Desk {
         thread::spawn(move || {
             let connections: Vec<(StationId, u64, Arc<Radio>)> = shared.state.lock().unwrap().computers.iter().map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
             for (station, epoch, radio) in &connections {
-                tell_brief(&shared, radio, station, *epoch);
+                tell_owed(&shared, radio, station, *epoch);
             }
         });
     }
@@ -144,12 +123,12 @@ pub(super) fn owed<T: Clone>(shared: &Shared, kind: IntentKind, station: &Statio
 /// Keep what that computer did with `rev` of what `slot` wants, and let it be sent again. An answer to an
 /// older one changes nothing.
 pub(super) fn settle<T, R>(shared: &Shared, kind: IntentKind, station: &StationId, rev: u64, slot: fn(&mut Intents) -> &mut Option<Intent<T>>, reach: &Reach<R>) {
-    let lost = {
+    let save = {
         let mut state = shared.state.lock().unwrap();
         state.telling.retain(|(k, s)| !(*k == kind && s == station));
         state.intents.change(|i| if let Some(now) = slot(i).as_mut().filter(|n| n.rev == rev) { now.record(station, reach) }).1
     };
-    if let Some(lost) = lost {
+    if let Some(lost) = save.write() {
         shared.host.note(lost);
     }
 }
@@ -168,9 +147,9 @@ pub(super) fn tell_tools(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
     let lost = {
         let mut state = shared.state.lock().unwrap();
         let same = state.intents.now.tools.as_ref().is_some_and(|i| i.wanted == tools);
-        if same { None } else { state.intents.change(|i| i.want_tools(tools)).1 }
+        (!same).then(|| state.intents.change(|i| i.want_tools(tools)).1)
     };
-    if let Some(lost) = lost {
+    if let Some(lost) = lost.and_then(crate::kept::Save::write) {
         shared.host.note(lost);
     }
     let Some((rev, tools)) = owed(shared, IntentKind::Tools, station, epoch, |i| &i.tools) else { return };

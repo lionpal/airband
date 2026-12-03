@@ -6,22 +6,21 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct Colours {
-    /// Where they are kept: nowhere for a desk that keeps nothing (a test).
-    keeper: airband_io::kept::Keeper,
+    /// `colours.json`: nowhere for a desk that keeps nothing (a test). Its `opened` is what he is to be told
+    /// about it when the desk opens: it could not be read.
+    pub(crate) file: crate::kept::File<ByTeam>,
     /// How many colours the host draws teams with ([`HostDevice::team_colours`]).
     count: u8,
     by_team: ByTeam,
     /// The rooms seen since the app opened: a new one is given the colour the fewest of these have. Rooms kept
     /// from before that are not seen again (a team gone, a computer paired again) count for nothing.
     seen: std::collections::BTreeSet<String>,
-    /// What he is to be told about the file when the desk opens: it could not be read.
-    pub(crate) opened: Option<String>,
 }
 
 /// What `colours.json` holds (`airband.kept.colours/1`): each room's colour. Version 0, from before versions, was
 /// the map alone.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-struct ByTeam {
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ByTeam {
     colours: BTreeMap<String, u8>,
 }
 impl airband_core::schema::Versioned for ByTeam {
@@ -35,14 +34,12 @@ impl airband_io::kept::Keepable for ByTeam {
 
 impl Colours {
     pub(crate) fn open(dir: &str, count: u8) -> Colours {
-        let (by_team, keeper, opened) = crate::kept::open(crate::kept::file(dir, "colours.json"), "Team colours");
-        Colours { keeper, count, by_team, seen: Default::default(), opened }
+        let (by_team, file) = crate::kept::File::open(dir, "colours.json", "Team colours", "Team colours may change when the app opens again.");
+        Colours { file, count, by_team, seen: Default::default() }
     }
     /// Teams seen in a computer's chat: one seen for the first time is given the colour the fewest teams on
-    /// his screen have, the lowest of those when several tie. The words to tell him when the colours could
-    /// not be kept.
-    #[must_use]
-    pub(crate) fn see(&mut self, teams: impl IntoIterator<Item = String>) -> Option<String> {
+    /// his screen have, the lowest of those when several tie. The save, when any was given one.
+    pub(crate) fn see(&mut self, teams: impl IntoIterator<Item = String>) -> Option<crate::kept::Save> {
         self.again();
         let mut changed = false;
         for team in teams {
@@ -59,26 +56,18 @@ impl Colours {
             self.by_team.colours.insert(team, next);
             changed = true;
         }
-        if !changed {
-            return None;
-        }
-        crate::kept::told(self.keeper.save(&self.by_team), "Team colours may change when the app opens again.")
+        changed.then(|| self.file.save(&self.by_team))
     }
     /// Let go of the colour of every room not in `rooms`: what every paired computer has now, once each has
-    /// answered, so the file holds only teams that are still there. The words to tell him when it could not be kept.
-    #[must_use]
-    pub(crate) fn keep_only(&mut self, rooms: &std::collections::BTreeSet<String>) -> Option<String> {
+    /// answered, so the file holds only teams that are still there. The save, when any was let go.
+    pub(crate) fn keep_only(&mut self, rooms: &std::collections::BTreeSet<String>) -> Option<crate::kept::Save> {
         self.again();
         let before = self.by_team.colours.len();
         self.by_team.colours.retain(|room, _| rooms.contains(room));
-        if self.by_team.colours.len() == before {
-            return None;
-        }
-        crate::kept::told(self.keeper.save(&self.by_team), "Team colours may change when the app opens again.")
+        (self.by_team.colours.len() != before).then(|| self.file.save(&self.by_team))
     }
-    /// Let go of the colours of these rooms. The words to tell him when it could not be kept.
-    #[must_use]
-    pub(crate) fn let_go(&mut self, rooms: &HashSet<String>) -> Option<String> {
+    /// Let go of the colours of these rooms. The save, when any was let go.
+    pub(crate) fn let_go(&mut self, rooms: &HashSet<String>) -> Option<crate::kept::Save> {
         let kept = self.by_team.colours.keys().filter(|r| !rooms.contains(*r)).cloned().collect();
         self.seen.retain(|r| !rooms.contains(r));
         self.keep_only(&kept)
@@ -86,7 +75,7 @@ impl Colours {
     /// The file could not be read when the app opened: once it can be, what it holds is taken
     /// ([`crate::kept::Rejoin`]).
     fn again(&mut self) {
-        crate::kept::again(&self.keeper, &mut self.by_team);
+        self.file.again(&mut self.by_team);
     }
     /// A room's colour: its place in the host's list of team colours. Nothing for one not seen yet.
     pub(crate) fn of(&self, room: &str) -> Option<u8> {

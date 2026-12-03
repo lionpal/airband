@@ -461,8 +461,8 @@ fn teams_on_two_computers_get_different_colours_that_last() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut colours = super::colours::Colours::open(dir.to_str().unwrap(), 6);
     // a team called shop on each of two computers: two rooms, by computer and team id, each its own colour
-    let _ = colours.see(["mini//w/shop".to_string(), "mini//w/shop".to_string()]);
-    let _ = colours.see(["laptop//w/shop".to_string()]);
+    let _ = colours.see(["mini//w/shop".to_string(), "mini//w/shop".to_string()]).map(crate::kept::Save::write);
+    let _ = colours.see(["laptop//w/shop".to_string()]).map(crate::kept::Save::write);
     assert_ne!(colours.of("mini//w/shop"), colours.of("laptop//w/shop"));
     // a room not seen yet has none
     assert_eq!(colours.of("laptop//w/garden"), None);
@@ -686,8 +686,8 @@ fn a_new_team_colour_counts_only_teams_on_his_screen() {
     let gone: std::collections::BTreeMap<String, u8> = (0..5u8).map(|c| (format!("old//w/{c}"), c)).collect();
     std::fs::write(dir.join("colours.json"), serde_json::to_string(&gone).unwrap()).unwrap();
     let mut colours = super::colours::Colours::open(dir.to_str().unwrap(), 6);
-    let _ = colours.see(["mini//w/shop".to_string()]);
-    let _ = colours.see(["mini//w/garden".to_string()]);
+    let _ = colours.see(["mini//w/shop".to_string()]).map(crate::kept::Save::write);
+    let _ = colours.see(["mini//w/garden".to_string()]).map(crate::kept::Save::write);
     // nothing on his screen has a colour yet: the first two are the first two colours
     assert_eq!((colours.of("mini//w/shop"), colours.of("mini//w/garden")), (Some(0), Some(1)));
     let _ = std::fs::remove_dir_all(&dir);

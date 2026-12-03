@@ -5,6 +5,7 @@
 //! is, and he is told so.
 use airband_io::kept::{Keepable, Keeper, Loaded, Saved};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 /// The file `name` in the host's folder `dir`: none when the host keeps nothing (a test).
 pub(crate) fn file(dir: &str, name: &str) -> Option<PathBuf> {
@@ -61,6 +62,114 @@ pub(crate) fn again_as<F: Keepable, T: Rejoin>(keeper: &Keeper, value: &mut T, r
         let since = std::mem::take(value);
         *value = read(found);
         value.rejoin(since);
+    }
+}
+
+/// A file the phone keeps one value in, kept again and again as the value changes (the chat, the team
+/// colours, what he has read). The value is held under a lock of its owner's; a save is taken as a copy under
+/// that lock ([`File::save`]) and written once the lock is let go ([`Save::write`]), so nothing waits on the
+/// disk while it holds the lock. Saves are written in the order they were taken: one older than the copy last
+/// written is not written over it.
+pub(crate) struct File<T> {
+    keeper: Arc<Keeper>,
+    /// What a save that failed costs him, in words for him.
+    lost: &'static str,
+    /// How many saves have been taken: each is numbered under the value's lock.
+    taken: std::sync::atomic::AtomicU64,
+    /// The number of the newest save written, held while one is written.
+    written: Arc<Mutex<u64>>,
+    /// What he is to be told about the file when it is first opened: it could not be read.
+    pub(crate) opened: Option<String>,
+    of: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> Default for File<T> {
+    /// One that keeps nothing (a test, a host with no folder).
+    fn default() -> Self {
+        File::of(Keeper::nowhere(), "", None)
+    }
+}
+
+impl<T> File<T> {
+    fn of(keeper: Keeper, lost: &'static str, opened: Option<String>) -> Self {
+        File { keeper: Arc::new(keeper), lost, taken: Default::default(), written: Arc::default(), opened, of: std::marker::PhantomData }
+    }
+    /// Where it is kept.
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.keeper.path()
+    }
+}
+
+impl<T: Keepable + Default> File<T> {
+    /// The file `name` in `dir`, with the value it holds, or the default. `what` names what it holds for him
+    /// when it could not be read; `lost` says what a save that failed costs him.
+    pub(crate) fn open(dir: &str, name: &str, what: &str, lost: &'static str) -> (T, File<T>) {
+        let (value, file, _) = File::opened(dir, name, what, lost);
+        (value, file)
+    }
+    /// The same, with what was found: for a value that starts otherwise when nothing was kept yet.
+    pub(crate) fn opened(dir: &str, name: &str, what: &str, lost: &'static str) -> (T, File<T>, Loaded) {
+        let (value, keeper, loaded, opened) = opened(file(dir, name), what);
+        (value, File::of(keeper, lost, opened), loaded)
+    }
+}
+
+impl<T: Keepable + Send + 'static> File<T> {
+    /// A save of `value` as it is now, to write once its lock is let go. Taken after every change.
+    pub(crate) fn save(&self, value: &T) -> Save
+    where
+        T: Clone,
+    {
+        self.save_as(value.clone())
+    }
+    /// A save of `value`, made under the lock of what it was made from.
+    pub(crate) fn save_as(&self, value: T) -> Save {
+        let number = self.taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let (keeper, written) = (self.keeper.clone(), self.written.clone());
+        let write = move || {
+            let mut written = written.lock().unwrap_or_else(|e| e.into_inner());
+            // a newer save of the same file has been written already, and holds this change too
+            if *written > number {
+                return Saved::Kept;
+            }
+            *written = number;
+            keeper.save(&value)
+        };
+        Save { write: Box::new(write), lost: self.lost }
+    }
+}
+
+impl<T: Keepable + Rejoin> File<T> {
+    /// Before a change: a file that could not be read when it was opened is read again, and what it holds is
+    /// taken with what changed meanwhile ([`again`]).
+    pub(crate) fn again(&self, value: &mut T) {
+        again(&self.keeper, value);
+    }
+}
+
+impl<T: Keepable> File<T> {
+    /// The same, for a value that is held otherwise than the file holds it ([`again_as`]).
+    pub(crate) fn again_as<H: Rejoin>(&self, value: &mut H, read: impl FnOnce(Option<T>) -> H) {
+        again_as(&self.keeper, value, read);
+    }
+}
+
+/// A copy of a kept value, taken under its lock, to write after ([`File::save`]).
+#[must_use = "a save is written once the lock is let go"]
+pub(crate) struct Save {
+    write: Box<dyn FnOnce() -> Saved + Send>,
+    lost: &'static str,
+}
+
+impl Save {
+    /// Write it, unless a newer save of the same file has been written already. What came of it.
+    pub(crate) fn saved(self) -> Saved {
+        (self.write)()
+    }
+    /// Write it: the words to tell him when this is the first save in a row that could not be kept.
+    pub(crate) fn write(self) -> Option<String> {
+        let lost = self.lost;
+        told(self.saved(), lost)
     }
 }
 
@@ -124,7 +233,7 @@ mod tests {
         }
         // readable again: the next change is made to what it holds, and it is saved
         store.change(|s| s.rev = 9);
-        let _ = paint.see(["garden".to_string()]);
+        let _ = paint.see(["garden".to_string()]).map(crate::kept::Save::write);
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&chat).unwrap()).unwrap();
         let painted = (paint.of("shop"), paint.of("garden").is_some());
         let _ = std::fs::remove_dir_all(&dir);
