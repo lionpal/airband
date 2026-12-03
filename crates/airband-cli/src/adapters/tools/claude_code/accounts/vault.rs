@@ -84,15 +84,19 @@ impl Vault for Keychain {
     fn write(&self, service: &str, account: &str, data: &str) -> Res<()> {
         let line = add_line(service, account, data, keychain_file().as_deref())?;
         // On standard input, so the login is never in the process list. `security -i` takes a line of about 4 KB
-        // at most. A longer one could only go as an argument, where any program on this computer can read it
-        // while the command runs, so it is not handed over at all.
-        if line.len() > 4032 {
-            return Err("This login is too long for airband to put in the keychain without other programs on this computer being able to see it for a moment, so nothing was changed.".into());
-        }
-        let status = {
+        // at most (the login goes as quoted text, half the size of hex). An item already past that is one Claude
+        // Code itself writes as an argument, where other programs he runs can see it for a moment, every time it
+        // refreshes it: that one is written the same way, and so is no more seen than it already is. Any other
+        // that would not fit is not handed over at all.
+        let status = if line.len() <= LONGEST_LINE {
             let mut child = security().arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?;
             child.stdin.take().expect("piped").write_all(line.as_bytes()).map_err(|e| e.to_string())?;
             child.wait().map_err(|e| e.to_string())?
+        } else if self.read(service, account)?.is_some_and(|now| add_line(service, account, &now, keychain_file().as_deref()).is_ok_and(|l| l.len() > LONGEST_LINE)) {
+            let hex = airband_core::encode::hex(data.as_bytes());
+            security().args(["add-generic-password", "-U", "-a", account, "-s", service, "-X", &hex]).args(keychain_file()).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| e.to_string())?
+        } else {
+            return Err("This login is too long for airband to put in the keychain without other programs on this computer being able to see it for a moment, so nothing was changed.".into());
         };
         if !status.success() {
             return Err(format!("the keychain would not keep {service} ({status})"));
@@ -202,14 +206,24 @@ impl Vault for Memory {
 /// The line that puts a login in the keychain, for `security -i` on standard input. The account and the service
 /// go inside quotes there, which nothing in them may end: one that holds a quote, a backslash or a control
 /// character is refused, never put on the line as it is (it could end the quotes and add words of its own).
+/// The longest line `security -i` reads whole: a longer one is cut, and what it would keep is not the login.
+const LONGEST_LINE: usize = 4032;
+
+/// The line that keeps `data` under `service` and `account`. The login goes as quoted text, its quotes and
+/// backslashes escaped as `security -i` reads them: half the length of hex, so a login as long as the ones
+/// Claude Code keeps fits. One with a control character in it (which a quoted string cannot carry) goes as hex.
 fn add_line(service: &str, account: &str, data: &str, on: Option<&str>) -> Result<String, String> {
     let quotable = |s: &str| !s.chars().any(|c| c == '"' || c == '\\' || c.is_control());
     if !quotable(account) || !quotable(service) || !on.is_none_or(quotable) {
         return Err("This account's name has a character the keychain's command line cannot take, so nothing was changed.".into());
     }
-    let hex = airband_core::encode::hex(data.as_bytes());
+    let secret = if data.chars().any(char::is_control) {
+        format!("-X \"{}\"", airband_core::encode::hex(data.as_bytes()))
+    } else {
+        format!("-w \"{}\"", data.replace('\\', "\\\\").replace('"', "\\\""))
+    };
     let on = on.map(|k| format!(" \"{k}\"")).unwrap_or_default();
-    Ok(format!("add-generic-password -U -a \"{account}\" -s \"{service}\" -X \"{hex}\"{on}\n"))
+    Ok(format!("add-generic-password -U -a \"{account}\" -s \"{service}\" {secret}{on}\n"))
 }
 
 #[cfg(test)]
@@ -225,6 +239,14 @@ mod line_tests {
         let line = super::add_line("svc", "me@example.com", "{}", Some("/tmp/run.keychain")).unwrap();
         assert!(line.ends_with(" \"/tmp/run.keychain\"\n"), "{line}");
         assert!(super::add_line("svc", "me@example.com", "{}", Some("/tmp/a\" -X \"00")).is_err());
+        // the login as quoted text, its quotes and backslashes escaped; one with a control character as hex
+        let line = super::add_line("svc", "me@example.com", r#"{"a":"b\\c"}"#, None).unwrap();
+        assert!(line.ends_with(r#" -w "{\"a\":\"b\\\\c\"}"
+"#), "{line}");
+        assert!(super::add_line("svc", "me@example.com", "{\n}", None).unwrap().contains(" -X \"7b0a7d\""));
+        // a login like the ones Claude Code keeps, with what airband adds to save it, fits on one line
+        let saved = serde_json::json!({ "claudeAiOauth": { "accessToken": "t".repeat(110), "refreshToken": "r".repeat(110) }, "mcpOAuth": { "server": "x".repeat(1800) }, "oauthAccount": { "organizationName": "o".repeat(700) } }).to_string();
+        assert!(super::add_line("airband", "me@example.com", &saved, None).unwrap().len() <= super::LONGEST_LINE);
     }
 }
 

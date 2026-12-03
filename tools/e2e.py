@@ -385,8 +385,11 @@ def accounts_check():
     server = ThreadingHTTPServer(("127.0.0.1", STAND_IN), StandIn)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     now = int(time.time() * 1000)
+    # other logins kept beside his own, so many that the item is past one keychain line: Claude Code writes it as
+    # an argument, and so does a switch (a saved login, short, still goes as a line)
+    others = {"some-server": "kept", "another": 'a "quoted" \\ value ' * 260}
     def sign_in(email, token, refresh, expires):
-        blob = {"claudeAiOauth": {"accessToken": token, "refreshToken": refresh, "expiresAt": expires, "scopes": ["user:inference", "user:profile"]}, "mcpOAuth": {"some-server": "kept"}}
+        blob = {"claudeAiOauth": {"accessToken": token, "refreshToken": refresh, "expiresAt": expires, "scopes": ["user:inference", "user:profile"]}, "mcpOAuth": others}
         keychain("add-generic-password", "-U", "-a", user, "-s", LIVE_ITEM, "-w", json.dumps(blob))
         json.dump({"oauthAccount": {"emailAddress": email, "accountUuid": "id-" + email[0]}, "somethingElse": "kept"}, open(os.path.join(home, ".claude.json"), "w"))
     def cli(*args):
@@ -415,7 +418,7 @@ def accounts_check():
         code, after = http("POST", "/v1/radio/accounts/use", {"harness": "claude-code", "id": "a@example.com"})
         live = live_now()
         check("switching puts the other account's newest login in use", code == 200 and live["claudeAiOauth"]["accessToken"] == "t-a-2" and live["claudeAiOauth"]["refreshToken"] == "r-a-2", after)
-        check("and leaves the other logins kept beside it alone", live.get("mcpOAuth") == {"some-server": "kept"})
+        check("and leaves the other logins kept beside it alone", live.get("mcpOAuth") == others)
         told = json.load(open(os.path.join(home, ".claude.json")))
         check("Claude Code is told which account it now is, in the record its profile gives, and the rest of its file is kept", told["oauthAccount"]["emailAddress"] == "a@example.com" and told["oauthAccount"].get("organizationUuid") == "org-a" and told["somethingElse"] == "kept", told)
         check("the answer shows the new state", {a["label"]: a["live"] for a in (after or {}).get("accounts", [])} == {"a@example.com": True, "b@example.com": False}, after)
@@ -454,7 +457,13 @@ try:
     subprocess.run([BIN, "report", "--id", "early", "--harness", "script", "signoff"], env=env)
 
     print("Six agents: two teams of two, two teams of one")
-    shot = os.path.join(ROOT, "docs", "assets", "app.png")
+    # a picture of the run's own, in the agent's folder: nothing in the repository has to stay for it
+    import struct, zlib
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    shot = os.path.join(projects, "catalog", "screenshot.png")
+    with open(shot, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\x00" + b"\xff\x00\x00" * 2 + b"\x00" + b"\x00\x00\xff" * 2)) + chunk(b"IEND", b""))
     report("page", "catalog", "catalog part page", "show", shot)
     report("page", "catalog", "catalog part page", "said", "Part page B is built and the tests pass. One screenshot attached.")
     report("import", "catalog", "catalog import", "said", "Imported 1,240 parts from the new supplier. All tests pass.")
