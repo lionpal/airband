@@ -223,6 +223,44 @@ fn agent_state(inner: &Inner, e: &Entry) -> Option<airband_core::radio::AgentSta
     Some(inner.state_of(s, &inner.open_ids()))
 }
 
+/// How many of the lines a notification was decided for are remembered: only what is recent can be new to them,
+/// and the oldest is let go first.
+const DECIDED_KEPT: usize = 4000;
+
+/// The lines a notification has been decided for, so each is decided once: the newest [`DECIDED_KEPT`], the oldest
+/// let go first. Never let go all at once, which would let a recent line be decided again.
+#[derive(Default)]
+pub(crate) struct Decided {
+    ids: HashSet<String>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl Decided {
+    /// Remember this line. False when it was already remembered.
+    pub(crate) fn insert(&mut self, id: &str) -> bool {
+        if !self.ids.insert(id.to_string()) {
+            return false;
+        }
+        self.order.push_back(id.to_string());
+        while self.order.len() > DECIDED_KEPT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.ids.remove(&oldest);
+            }
+        }
+        true
+    }
+    /// Forget this line: it may be decided again.
+    pub(crate) fn remove(&mut self, id: &str) {
+        if self.ids.remove(id) {
+            self.order.retain(|o| o != id);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.ids.contains(id)
+    }
+}
+
 /// A line's short version has just been made, or a card was put to him: wake whichever phones should know.
 /// Decided once: at once when no radio says it is showing the chat, else once each that does has asked for what
 /// follows the line or [`GRACE`] has gone by.
@@ -232,12 +270,8 @@ pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
     }
     let Some(e) = inner.log.iter().find(|e| e.id == id).filter(|e| deserves(e, now_ms())) else { return };
     let rev = e.rev;
-    if !inner.pushed.insert(id.to_string()) {
+    if !inner.pushed.insert(id) {
         return;
-    }
-    // only what is recent can be new to this set
-    if inner.pushed.len() > 4000 {
-        inner.pushed.clear();
     }
     let (app, id) = (app.clone(), id.to_string());
     app.clone().tasks.now("a notification", async move {
