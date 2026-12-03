@@ -105,6 +105,7 @@ struct SetupView: View {
                 }
                 Section {
                     Link("Privacy policy", destination: URL(string: "https://airband.dev/privacy")!)
+                    Link("Terms", destination: URL(string: "https://airband.dev/terms")!)
                     NavigationLink("Acknowledgments") {
                         List(acknowledgments(), id: \.self) { Text($0) }.navigationTitle("Acknowledgments").navigationBarTitleDisplayMode(.inline)
                     }
