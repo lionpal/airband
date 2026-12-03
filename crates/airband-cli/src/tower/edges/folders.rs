@@ -96,8 +96,10 @@ pub(in crate::tower) struct FakeFolders(pub(in crate::tower) Vec<String>);
 
 #[cfg(test)]
 impl Folders for FakeFolders {
+    /// Its folders are written as on any disk, `/work/shop`, and are read by their parts as this system reads a
+    /// path, so on Windows `\work\shop` is the same folder.
     fn exists(&self, folder: &str) -> bool {
-        self.0.iter().any(|f| f == folder)
+        self.0.iter().any(|f| self.real(f) == self.real(folder))
     }
     fn real(&self, folder: &str) -> String {
         Path::new(folder).components().collect::<std::path::PathBuf>().display().to_string()
