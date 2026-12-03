@@ -383,6 +383,14 @@ outcome arrives in the feed, so no request waits on a model. On the phone, every
 relay logs only its own failed calls, with no content and six characters of the channel. `docs/protocols.md`,
 "What is written down, and where it stays".
 
+Every JSON file of ours (the phone's, the shared folder's, the tower's and the relay's) is kept in one envelope,
+`{"schema": "airband.kept.<file>/<n>", …}` (`airband_io::kept`, on `airband_core::schema::Speaks`). A file with
+no `schema` is from before versions and reads as version 0, today's shape; one a newer build kept is left
+exactly as it is and never written over, and what the older build does instead is said where it is read. On the
+phone, his unsent words are in `outbox.json`, in types of the phone's own, apart from the chat in `radio.json`,
+so a line of chat the build cannot read never sets them aside. The catalogue document says its shape
+(`schema`, `catalog::SPEAKS`) apart from `rev`, which counts what is in it; the pairing link says its version too.
+
 ## Compatibility
 
 There is none with older versions: only the current release matters. The tower, its adapters (the same

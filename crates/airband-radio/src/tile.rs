@@ -117,6 +117,13 @@ pub(crate) struct TileKept {
     pub(crate) shows: TileView,
 }
 
+/// `tile.json` in the shared folder (`airband.kept.tile/1`; version 0, from before versions, has the same shape).
+/// The widget reads only `shows`, and ignores the rest.
+impl airband_core::schema::Versioned for TileKept {
+    const SPEAKS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.tile", oldest: 0, newest: 1 };
+}
+impl airband_io::kept::Keepable for TileKept {}
+
 impl TileFacts {
     /// What the tile shows of these.
     fn shows(&self) -> TileShows {
