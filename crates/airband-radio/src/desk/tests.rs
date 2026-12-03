@@ -1831,3 +1831,50 @@ fn the_host_is_given_only_the_parts_of_the_screens_that_changed() {
     let after = desk.update();
     assert!(after.view.is_none() && after.choices.is_none() && after.tile.is_none());
 }
+
+#[test]
+fn a_host_that_looks_at_the_desk_while_asked_whether_he_is_watching_does_not_hang_it() {
+    // the desk asked the host whether the chat was in front of him with its own lock held: a host that looked
+    // at the desk as it answered waited on that lock for ever
+    struct Looking(std::sync::OnceLock<std::sync::Weak<Shared>>);
+    impl DeskHost for Looking {
+        fn secret(&self, _: String) -> Option<String> {
+            None
+        }
+        fn keep_secret(&self, _: String, _: Option<String>) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn record_start(&self, _: u32) -> bool {
+            false
+        }
+        fn record_read(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn record_stop(&self) {}
+        fn changed(&self) {}
+        fn status(&self, _: RadioStatus) {}
+        fn note(&self, _: String) {}
+        fn hearing(&self, _: String) {}
+        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
+        fn watching(&self) -> bool {
+            if let Some(shared) = self.0.get().and_then(std::sync::Weak::upgrade) {
+                let _ = Desk { shared, data_dir: String::new() }.view();
+            }
+            true
+        }
+        fn device(&self) -> HostDevice {
+            HostDevice::default()
+        }
+        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
+            None
+        }
+    }
+    let host = Arc::new(Looking(std::sync::OnceLock::new()));
+    let desk = Desk::through("", host.clone(), |_| Arc::default());
+    host.0.set(Arc::downgrade(&desk.shared)).ok();
+    let (done, finished) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        desk.shown();
+        done.send(()).unwrap();
+    });
+    assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok(), "the desk hung");
+}

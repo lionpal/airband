@@ -30,6 +30,13 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         if got.is_ok() {
             tell_owed(&shared, &radio, &station, epoch);
         }
+        // kept on the phone once the desk's lock is let go: a file written is never waited on under it
+        if let Some(name) = round.renamed {
+            radio.store.change(|s| s.computer = name);
+        }
+        if let Some(model) = round.remodelled {
+            radio.store.change(|s| s.model = model);
+        }
         if let Some(lost) = round.colours_lost {
             shared.host.note(lost);
         }
@@ -85,16 +92,21 @@ struct Round {
     demo: bool,
     /// How many times in a row it has not answered.
     fails: u32,
+    /// What it now says it is called, and its model, to be kept with its chat once the lock is let go.
+    renamed: Option<String>,
+    remodelled: Option<String>,
 }
 
 /// What came back is taken into the computer, under the lock. Nothing when `epoch` is no longer its
 /// connection.
 fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &Result<ChatFeed, crate::link::LinkError>) -> Option<Round> {
+    // asked of the host before the lock is taken: a host may ask the desk anything while it answers
+    let watching = shared.host.watching();
     let mut state = shared.state.lock().unwrap();
     let calling = state.calling;
     let open: HashSet<String> = state.computers.iter().flat_map(|s| s.open.iter().cloned()).collect();
     let computer = state.live(station, epoch)?;
-    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours_lost: None, refused: false, demo: computer.is_demo(), fails: 0 };
+    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours_lost: None, refused: false, demo: computer.is_demo(), fails: 0, renamed: None, remodelled: None };
     match got {
         Ok(feed) => {
             computer.tried = true;
@@ -107,11 +119,11 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             computer.online = true;
             if !feed.station.is_empty() && computer.name != feed.station {
                 computer.name = feed.station.clone();
-                computer.radio.store.change(|s| s.computer = feed.station.clone());
+                round.renamed = Some(feed.station.clone());
             }
             if !feed.model.is_empty() && computer.model != feed.model {
                 computer.model = feed.model.clone();
-                computer.radio.store.change(|s| s.model = feed.model.clone());
+                round.remodelled = Some(feed.model.clone());
             }
             computer.reads = feed.reads.clone();
             // what reads there has stopped working: he is told once, when it stops, and each message comes as
@@ -128,7 +140,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             computer.settle_rooms();
             // a team or agent he was looking at that has gone is let go
             state.keep_focus();
-            if !calling && shared.host.watching() {
+            if !calling && watching {
                 round.seen = feed.messages.iter().filter(|m| !m.his && !m.needs_you).map(|m| m.id.clone()).collect();
             }
             state.name_everyone();

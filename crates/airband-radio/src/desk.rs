@@ -62,7 +62,9 @@ use uploads::*;
 use view::*;
 
 /// What a host provides to a desk. Sound calls arrive on a radio's own thread, one computer at a time, and may
-/// block; `changed`, `status` and `note` arrive on any thread and must return quickly.
+/// block; `changed`, `status` and `note` arrive on any thread and must return quickly. None of them may call
+/// back into the desk on the thread it was called on: the desk may be in the middle of something it would wait
+/// for. A host asks for what changed ([`Desk::update`]) on a turn of its own (the phone's main queue).
 #[uniffi::export(with_foreign)]
 pub trait DeskHost: Send + Sync {
     /// Play 16-bit little-endian mono PCM at `rate`, queued after anything already playing. Returns at once,

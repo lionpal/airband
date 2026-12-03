@@ -113,10 +113,12 @@ impl Desk {
     /// he is not looking at have said stays unread. Nothing while the chat is not in front of him. Call it
     /// before [`Desk::view`], each time the screen is drawn.
     pub fn shown(&self) {
+        // asked of the host before the lock is taken: a host may ask the desk anything while it answers
+        let watching = self.shared.host.watching();
         let lost = {
             let mut state = self.shared.state.lock().unwrap();
             state.keep_focus();
-            if !self.shared.host.watching() {
+            if !watching {
                 return;
             }
             let (room, agent) = (state.focus.room.clone(), state.focus.agent.clone());
