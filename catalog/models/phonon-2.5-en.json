@@ -1,6 +1,7 @@
 {
   "kind": "phonon-2.5-en",
   "name": "Fermion Phonon 2.5",
+  "short": "Phonon",
   "job": "ears",
   "engine": "phonon-coreml",
   "version": "1",

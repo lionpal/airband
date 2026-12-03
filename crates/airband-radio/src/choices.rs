@@ -104,6 +104,8 @@ pub enum ChoiceState {
 /// One thing he can choose for a job.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Choice {
+    /// What to call it where room is short: the model's short name, or the service's provider ("ElevenLabs").
+    pub short: String,
     /// What to pass back to [`Desk::choose_for`]. It says nothing by itself: what it stands for is `place`,
     /// `provider` and `offer`.
     pub id: String,
@@ -1033,7 +1035,7 @@ mod backup_tests {
         }
         desk.choose_backup(ChoiceJob::Ears, Some(service.id.clone())).unwrap();
         assert!(of(&desk, &service.id).backup && !of(&desk, &service.id).chosen);
-        assert_eq!(desk.chosen_label(ChoiceJob::Ears), format!("{} \u{b7} backup {}", model.title, service.title));
+        assert_eq!(desk.chosen_label(ChoiceJob::Ears), format!("{} \u{b7} backup {}", model.short, service.short));
         assert!(desk.shared.senses.ears.has_backup());
         // the service made what listens: it is no longer the backup, and is not one when the model is again
         desk.choose_for(ChoiceJob::Ears, service.id.clone(), None, HashMap::new(), false).unwrap();
@@ -1099,7 +1101,7 @@ mod ready_tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.bin"), "abc").unwrap();
         std::fs::write(folder.join(crate::models::WHOLE), "").unwrap();
-        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() }
+        Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() }
     }
 
     #[test]

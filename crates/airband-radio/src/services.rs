@@ -11,6 +11,8 @@ pub(crate) struct Service {
     pub offer: String,
     /// What to show him: the maker and the model.
     pub name: String,
+    /// Its provider's name, where room is short ("ElevenLabs").
+    pub provider_name: String,
     /// Not one of the few shown first: offered behind "More services".
     pub more: bool,
     /// It costs him nothing to use: say so.
@@ -66,6 +68,7 @@ pub(crate) fn services(job: airband_core::providers::Job) -> Vec<Service> {
             price: o.price.clone(),
             voices: o.voices.iter().map(|v| crate::models::VoiceChoice { name: v.id.clone(), label: v.name.clone(), about: v.about.clone(), preview: v.sample.clone() }).collect(),
             name: o.label.clone(),
+            provider_name: p.name.clone(),
             about: o.about.clone(),
             key: p.key,
             key_name: p.key_name.clone(),
@@ -84,6 +87,7 @@ impl From<&airband_core::radio::ReadsOffer> for Service {
             kind: r.provider.clone(),
             offer: r.offer.clone(),
             name: r.label.clone(),
+            provider_name: r.label.clone(),
             more: !r.preferred,
             free: r.free,
             login: r.login.clone(),

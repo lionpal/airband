@@ -271,6 +271,9 @@ pub struct PhoneModel {
     pub kind: String,
     /// Its maker and its name.
     pub name: String,
+    /// What to call it where room is short ("Phonon"): its name when there is none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub short: String,
     pub job: Job,
     /// The program that runs it, by name: one in the app's core or one its host has. A model is offered only
     /// where its engine is.

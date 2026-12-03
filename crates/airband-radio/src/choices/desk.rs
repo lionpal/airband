@@ -66,11 +66,12 @@ impl Desk {
     /// What is chosen for a job, in a few words, for a row of a settings list.
     pub(crate) fn chosen_label(&self, job: ChoiceJob) -> String {
         let all = self.choices(job);
-        let backup = all.iter().find(|c| c.backup).map(|c| c.title.clone());
+        let backup = all.iter().find(|c| c.backup).map(|c| c.short.clone());
         match all.into_iter().find(|c| c.chosen) {
             Some(c) if c.state == ChoiceState::Waiting => "Waiting for your computer".into(),
             Some(c) => match backup {
-                Some(backup) => format!("{} \u{b7} backup {backup}", c.title),
+                // both by their short names, so the row keeps to one line
+                Some(backup) => format!("{} \u{b7} backup {backup}", c.short),
                 None => c.title,
             },
             // what listens and what speaks are this device's: with none chosen, it says so

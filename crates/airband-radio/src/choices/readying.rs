@@ -140,7 +140,7 @@ mod tests {
 
     fn model(prepare: bool) -> Model {
         let with = if prepare { [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready")), (crate::models::field::DOWNLOAD_PART.name().to_string(), serde_json::json!(DOWNLOAD_PART))].into() } else { Default::default() };
-        Model { kind: "tiny".into(), name: "Tiny".into(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with }
+        Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with }
     }
 
     #[test]
