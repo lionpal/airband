@@ -2,9 +2,13 @@
 //! what a refusal or a delay is told as.
 use super::*;
 
-/// A computer that is never there: nothing listens on port 9. `n` makes each link its own computer.
+/// A computer that is never there: a port of this machine that was free when these tests began, bound and let
+/// go, so nothing listens on it. The same for every link, so a link made again after a relaunch is the same
+/// computer; `n` makes each link its own computer.
 fn nobody(n: u8) -> String {
-    format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t{n}&name=computer%20{n}")
+    static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    let port = *PORT.get_or_init(|| std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a free port").port());
+    format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t{n}&name=computer%20{n}")
 }
 fn opened(dir: &std::path::Path) -> Arc<Desk> {
     Desk::open(dir.display().to_string(), Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))))
@@ -155,6 +159,6 @@ fn a_computer_is_called_what_it_last_said_from_the_moment_the_app_opens() {
     let names: Vec<String> = looked(&desk, None, None).stations.into_iter().map(|c| c.name).collect();
     desk.stop();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(names[1], "Studio");
-    assert!(!names[0].starts_with("Computer"), "{names:?}");
+    // the one that never said a name is called what its link calls it
+    assert_eq!(names, ["computer 1", "Studio"]);
 }
