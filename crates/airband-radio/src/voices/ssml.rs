@@ -9,7 +9,7 @@ use std::time::Duration;
 pub(super) const VOICING: Voicing = Voicing { is: Interface { name: "ssml", can: &[], told: &[crate::models::field::URL, crate::models::field::LANGUAGE, crate::models::field::AUTH, crate::models::field::RATE] }, make };
 
 fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
-    let reach = Reach::of(voice, by, provider)?;
+    let reach = Reach::of(voice, by, provider, Duration::from_secs(30))?;
     Ok(Box::new(Ssml { language: by.text(crate::models::field::LANGUAGE).into(), voice: voice.get(Job::Voice, crate::models::field::VOICE), reach }))
 }
 
@@ -26,10 +26,10 @@ impl Synth for Ssml {
     fn service(&self) -> &super::Answering {
         &self.reach.service
     }
-    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
+    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
         let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;");
         let ssml = format!("<speak version='1.0' xml:lang='{}'><voice name='{}'>{escaped}</voice></speak>", self.language, self.voice);
-        let res = self.reach.sent(Duration::from_secs(30), self.reach.post().header("User-Agent", "airband").bytes("application/ssml+xml", ssml.into_bytes()))?;
-        super::pump(res.into_body().into_reader(), sink)
+        let res = self.reach.sent(self.reach.post().header("User-Agent", "airband").bytes("application/ssml+xml", ssml.into_bytes()))?;
+        super::pump(res.into_body().into_reader(), sink, stop)
     }
 }

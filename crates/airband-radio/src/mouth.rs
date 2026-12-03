@@ -35,6 +35,8 @@ pub(crate) struct Mouth {
     using: Mutex<Option<Own>>,
     /// Why what he chose did not speak the last time it was tried. Cleared when it next does.
     failed: Mutex<Option<String>>,
+    /// The voice service he chose, made ready once and kept while it is the one chosen, with its connection.
+    service: Mutex<Option<(airband_core::providers::Use, Arc<dyn crate::voices::Synth>)>>,
 }
 
 /// Why what is chosen makes no sound: for everything but a service or a model.
@@ -82,6 +84,20 @@ impl Mouth {
         self.failed.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// The voice service `with`, as it was made ready the last time it spoke: made again only when what he chose
+    /// changed.
+    fn synth(&self, with: &airband_core::providers::Use) -> Result<Arc<dyn crate::voices::Synth>, String> {
+        let mut kept = self.service.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((was, synth)) = kept.as_ref()
+            && was == with
+        {
+            return Ok(synth.clone());
+        }
+        let made: Arc<dyn crate::voices::Synth> = crate::voices::synth(with)?.into();
+        *kept = Some((with.clone(), made.clone()));
+        Ok(made)
+    }
+
     /// Has he chosen a voice? When the one he chose cannot speak, nothing is said in its place.
     pub(crate) fn ready(&self) -> bool {
         self.using().is_some()
@@ -92,7 +108,7 @@ impl Mouth {
 pub(crate) fn check(with: &airband_core::providers::Use) -> Result<(), String> {
     let synth = crate::voices::synth(with)?;
     let mut bytes = 0usize;
-    synth.speak("Ready.", &mut |pcm| bytes += pcm.len(), &mut |_, _| {})?;
+    synth.speak("Ready.", &mut |pcm| bytes += pcm.len(), &mut |_, _| {}, &|| false)?;
     if bytes == 0 { Err(synth.service().no_answer()) } else { Ok(()) }
 }
 
@@ -121,8 +137,8 @@ impl Mouth {
     /// in words for him.
     fn speak(&self, host: ByHost, text: &str, sink: &mut dyn FnMut(&[u8]), mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
         match self.using() {
-            // a service is read to its end; what comes after he says stop is dropped
-            Some(Own::Service(with)) => crate::voices::synth(&with)?.speak(text, &mut |pcm| if !stop() { sink(pcm) }, mark),
+            // a service's answer is read until he says stop, and let go of then
+            Some(Own::Service(with)) => self.synth(&with)?.speak(text, sink, mark, stop),
             Some(Own::Model { held, voice }) => held.run(|m| m.speak(host, &voice, text, sink, stop)).map_err(|fault| fault.told(&held.m.name)),
             other => Err(silent(other)),
         }
@@ -132,7 +148,7 @@ impl Mouth {
     /// none, in words for him.
     fn rate(&self) -> Result<u32, String> {
         match self.using() {
-            Some(Own::Service(with)) => crate::voices::synth(&with).map(|s| s.rate()),
+            Some(Own::Service(with)) => self.synth(&with).map(|s| s.rate()),
             // the same rule as a service's: a rate a voice can be played at, or why not
             Some(Own::Model { held, .. }) => held.m.told(crate::models::field::RATE).parse::<u64>().map_err(|_| format!("{} does not say what rate it speaks at.", held.m.name)).and_then(|r| crate::voices::rate_of(Some(r))),
             other => Err(silent(other)),

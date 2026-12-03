@@ -17,7 +17,7 @@ fn make(voice: &Use, by: &By, provider: &Provider) -> Made {
         "" => super::rate_of(None),
         r => r.parse::<u64>().map_err(|_| format!("\"{r}\" is not a rate a voice can be played at. It is a number like 24000.")).and_then(|r| super::rate_of(Some(r))),
     }?;
-    let reach = super::Reach { url: format!("{}/audio/speech", set(crate::models::field::URL).trim_end_matches('/')), auth: super::key_header(by, &voice.key)?, headers: Vec::new(), rate, service: super::Answering::of(provider) };
+    let reach = super::Reach::at(format!("{}/audio/speech", set(crate::models::field::URL).trim_end_matches('/')), voice, by, provider, rate, Duration::from_secs(30))?;
     Ok(Box::new(SpeechServer { reach, model: set(crate::models::field::MODEL), voice: set(crate::models::field::VOICE) }))
 }
 
@@ -38,9 +38,9 @@ impl Synth for SpeechServer {
     fn service(&self) -> &super::Answering {
         &self.reach.service
     }
-    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
+    fn speak(&self, text: &str, sink: &mut dyn FnMut(&[u8]), _mark: &mut dyn FnMut(u32, u32), stop: &dyn Fn() -> bool) -> Result<(), String> {
         let body = json!({ "model": self.model, "voice": self.voice, "input": text, "response_format": "pcm" });
-        let res = self.reach.sent(Duration::from_secs(30), self.reach.post().json(&body))?;
-        super::pump(res.into_body().into_reader(), sink)
+        let res = self.reach.sent(self.reach.post().json(&body))?;
+        super::pump(res.into_body().into_reader(), sink, stop)
     }
 }
