@@ -219,16 +219,11 @@ mod file {
                 format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
             }
             #[cfg(not(target_os = "macos"))]
-            if cfg!(windows) {
-                // the value alone, as PowerShell's Get-ItemPropertyValue gives it, not read out of a table
-                airband_io::child::command("powershell")
-                    .args(["-NoProfile", "-NonInteractive", "-Command", r"Get-ItemPropertyValue -Path 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid"])
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                    .unwrap_or_default()
-            } else {
+            {
+                // the machine's GUID, read from the registry by the system call for it: no program is run for it
+                #[cfg(windows)]
+                return crate::win::machine_guid().unwrap_or_default();
+                #[cfg(not(windows))]
                 ["/etc/machine-id", "/var/lib/dbus/machine-id"].iter().find_map(|p| airband_io::files::read_text(std::path::Path::new(p)).ok().flatten()).unwrap_or_default().trim().to_string()
             }
         })
