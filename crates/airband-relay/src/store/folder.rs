@@ -1,7 +1,7 @@
 //! The relay's records kept in a folder on its own disk: `channels.json`, `closed.json` (the channels their
-//! towers closed), `waitlist.json` (each address given, when, and its TestFlight invite once sent), `sessions.json`
-//! (the admin page's sign-ins by their hashes), and under `held/` one folder per channel with its kept messages and
-//! their list. For a relay run on a machine with a disk.
+//! towers closed, each with its radio's token hash), `waitlist.json` (each address given, when, and its
+//! TestFlight invite once sent), `sessions.json` (the admin page's sign-ins by their hashes), and under `held/`
+//! one folder per channel with its kept messages and their list. For a relay run on a machine with a disk.
 use super::*;
 use std::path::Path;
 
@@ -21,9 +21,23 @@ fn write_channels(dir: &Path, all: &HashMap<String, Saved>) -> Result<(), String
     let file = dir.join("channels.json");
     airband_io::kept::save(&file, all).map_err(|e| format!("cannot save {}: {e}", file.display()))
 }
+/// Every channel its tower closed, with the hash of its radio's token: none for one closed before that was kept.
+type Closed = std::collections::BTreeMap<String, Option<String>>;
+/// closed.json as written: a map from each closed channel to its radio's hash, or, as it was written before the
+/// hash was kept, a list of the names alone.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum ClosedFile {
+    Radios(Closed),
+    Names(std::collections::BTreeSet<String>),
+}
 /// closed.json: every channel its tower closed. Read the same way: unreadable is an error, never "none closed".
-fn read_closed(dir: &Path) -> Result<std::collections::BTreeSet<String>, String> {
-    airband_io::kept::read(&dir.join("closed.json")).map(Option::unwrap_or_default)
+fn read_closed(dir: &Path) -> Result<Closed, String> {
+    Ok(match airband_io::kept::read(&dir.join("closed.json"))? {
+        None => Closed::new(),
+        Some(ClosedFile::Radios(closed)) => closed,
+        Some(ClosedFile::Names(names)) => names.into_iter().map(|c| (c, None)).collect(),
+    })
 }
 
 /// What a channel's folder keeps, in the order it came: each by the number it is kept under and the id the
@@ -98,10 +112,11 @@ pub(super) fn held_keep(held: &Path, list: &HeldList) -> Result<(), String> {
     airband_io::kept::save(&held.join("list.json"), list).map_err(|e| e.to_string())
 }
 
-fn load(dir: &Path) -> Result<HashMap<String, Saved>, String> {
+fn load(dir: &Path) -> Result<OnRecord, String> {
     // one closed whose record could not then be forgotten is closed all the same
     let closed = read_closed(dir)?;
-    Ok(read_channels(dir)?.into_iter().filter(|(c, _)| !closed.contains(c)).collect())
+    let open = read_channels(dir)?.into_iter().filter(|(c, _)| !closed.contains_key(c)).collect();
+    Ok(OnRecord { open, ended: closed.into_iter().filter_map(|(c, radio)| Some((c, radio?))).collect() })
 }
 /// One address in waitlist.json.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -171,11 +186,12 @@ fn session_end(dir: &Path, hash: &str) -> Result<(), String> {
     }
     Ok(())
 }
-fn remove(dir: &Path, channel: &str) -> Result<(), String> {
+fn remove(dir: &Path, channel: &str, radio_hash: &str) -> Result<(), String> {
     let _one = LISTS.lock().unwrap();
     // closed on record first: a tower still pulling is refused from here on, even if the rest fails
     let mut closed = read_closed(dir)?;
-    if closed.insert(channel.to_string()) {
+    let radio = Some(radio_hash.to_string());
+    if closed.insert(channel.to_string(), radio.clone()) != Some(radio) {
         let file = dir.join("closed.json");
         airband_io::kept::save(&file, &closed).map_err(|e| format!("cannot save {}: {e}", file.display()))?;
     }
@@ -189,7 +205,7 @@ fn remove(dir: &Path, channel: &str) -> Result<(), String> {
 }
 fn add(dir: &Path, channel: &str, pull_hash: &str, radio_hash: &str) -> Result<Added, String> {
     let _one = LISTS.lock().unwrap();
-    if read_closed(dir)?.contains(channel) {
+    if read_closed(dir)?.contains_key(channel) {
         return Ok(Added::Closed);
     }
     let mut all = read_channels(dir)?;
@@ -202,7 +218,7 @@ fn add(dir: &Path, channel: &str, pull_hash: &str, radio_hash: &str) -> Result<A
 }
 fn hold(dir: &Path, channel: &str, id: &str, sealed: &[u8], most: usize) -> Result<Held, String> {
     let _one = HELD.lock().unwrap();
-    if read_closed(dir)?.contains(channel) {
+    if read_closed(dir)?.contains_key(channel) {
         return Ok(Held::Closed);
     }
     let held = held_dir(dir, channel);
@@ -283,7 +299,7 @@ impl ChannelStore for Folder {
     fn describe(&self) -> String {
         format!("the folder {}", self.dir.display())
     }
-    async fn load(&self) -> Result<HashMap<String, Saved>, String> {
+    async fn load(&self) -> Result<OnRecord, String> {
         load(&self.dir)
     }
     async fn join_waitlist(&self, email: &str) -> Result<(), String> {
@@ -304,8 +320,8 @@ impl ChannelStore for Folder {
     async fn session_end(&self, hash: &str) -> Result<(), String> {
         session_end(&self.dir, hash)
     }
-    async fn remove(&self, channel: &str) -> Result<(), String> {
-        remove(&self.dir, channel)
+    async fn remove(&self, channel: &str, radio_hash: &str) -> Result<(), String> {
+        remove(&self.dir, channel, radio_hash)
     }
     async fn add(&self, channel: &str, pull_hash: &str, radio_hash: &str) -> Result<Added, String> {
         add(&self.dir, channel, pull_hash, radio_hash)

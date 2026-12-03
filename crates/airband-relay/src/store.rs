@@ -10,7 +10,8 @@
 //! (infra/cdk.mjs makes them; the relay's role needs no right to make or change a table):
 //!
 //!   <prefix>-channels   key `channel`. One item per channel: pull_hash, radio_hash; a closed one is `closed` and
-//!                       nothing else, so its name is never opened again.
+//!                       its radio_hash and nothing else, so its name is never opened again and its radio is told
+//!                       its pairing was ended.
 //!   <prefix>-held       key `channel` + `k`; time to live on `expires`. Per channel:
 //!                         k = "n"              how many are kept (`held`), changed only inside a transaction;
 //!                                              its `expires` is put forward by each one kept
@@ -72,6 +73,17 @@ fn expires(at: u64) -> u64 {
 /// Is a message that expires at `expires` still within its time at `now`: the one rule every store keeps.
 fn in_time(expires: u64, now: u64) -> bool {
     expires > now
+}
+
+/// Every channel a store has on record: the open ones, and the ones their towers closed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OnRecord {
+    /// Each open channel and what is remembered about it.
+    pub(crate) open: HashMap<String, Saved>,
+    /// Each closed channel and the hash of the token its radio proved itself with, so that radio is told its
+    /// pairing was ended rather than refused as a stranger. A channel closed before its radio's hash was kept
+    /// with it is not here.
+    pub(crate) ended: HashMap<String, String>,
 }
 
 /// What a store has on record for a channel a tower asked to open.
@@ -142,8 +154,9 @@ pub(crate) enum Held {
 pub(crate) trait ChannelStore: Send + Sync {
     /// Where the records are, for the log.
     fn describe(&self) -> String;
-    /// Every channel and what is remembered about it. A store that needs its tables made makes them here.
-    async fn load(&self) -> Result<HashMap<String, Saved>, String>;
+    /// Every channel and what is remembered about it, open or closed. A store that needs its tables made makes
+    /// them here.
+    async fn load(&self) -> Result<OnRecord, String>;
     /// Put an address on the waiting list. Returns only once it is kept; an address already there is left as it is.
     async fn join_waitlist(&self, email: &str) -> Result<(), String>;
     /// Record that an address on the waiting list has had its TestFlight invite, at `at` (seconds since 1970).
@@ -157,9 +170,10 @@ pub(crate) trait ChannelStore: Send + Sync {
     async fn session_live(&self, hash: &str, now: u64) -> Result<bool, String>;
     /// Forget a sign-in. One not there is already forgotten.
     async fn session_end(&self, hash: &str) -> Result<(), String>;
-    /// Close a channel: it and everything kept for it are forgotten, and it is remembered as closed, so a tower
-    /// still running with that pairing cannot open it again.
-    async fn remove(&self, channel: &str) -> Result<(), String>;
+    /// Close a channel: it and everything kept for it are forgotten, and it is remembered as closed, with the
+    /// hash of its radio's token (`radio_hash`), so a tower still running with that pairing cannot open it again
+    /// and its radio is told the pairing was ended.
+    async fn remove(&self, channel: &str, radio_hash: &str) -> Result<(), String>;
     /// Remember a new channel, with its radio's token hash. Returns only once it is durable, with what is on
     /// record: a channel already there is left as it is and its record given back, so two towers opening one
     /// name at once (or on two relays) agree on whose it is.
@@ -236,15 +250,19 @@ mod tests {
         let first = Saved { pull_hash: "pull".into(), radio_hash: "radio".into() };
         assert_eq!(store.add(c, "pull", "radio").await, Ok(Added::Open(first.clone())));
         assert_eq!(store.add(c, "someone else's", "x").await, Ok(Added::Open(first.clone())));
-        assert_eq!(store.load().await.unwrap()[c], first);
-        // closed: the record and everything kept for it are gone, and the name is never opened or kept for again
-        store.remove(c).await.unwrap();
-        assert!(!store.load().await.unwrap().contains_key(c));
+        assert_eq!(store.load().await.unwrap().open[c], first);
+        assert!(!store.load().await.unwrap().ended.contains_key(c));
+        // closed: the record and everything kept for it are gone, and the name is never opened or kept for again;
+        // its radio's hash stays, so the radio is told its pairing was ended
+        store.remove(c, "radio").await.unwrap();
+        assert!(!store.load().await.unwrap().open.contains_key(c));
+        assert_eq!(store.load().await.unwrap().ended[c], "radio");
         assert_eq!(store.held_next(c).await, Ok(None));
         assert_eq!(store.add(c, "pull", "radio").await, Ok(Added::Closed));
         assert_eq!(store.hold(c, "dddddddd", b"four", 1).await, Ok(Held::Closed));
-        assert!(!store.load().await.unwrap().contains_key(c));
-        store.remove(c).await.unwrap();
+        assert!(!store.load().await.unwrap().open.contains_key(c));
+        store.remove(c, "radio").await.unwrap();
+        assert_eq!(store.load().await.unwrap().ended[c], "radio");
         assert_eq!(store.held_next(c).await, Ok(None));
         // an admin sign-in: kept until it runs out or is ended, and found by its hash alone
         let hash = airband_core::encode::random_hex(32);
@@ -283,6 +301,24 @@ mod tests {
     async fn the_dynamo_store_does_every_job_as_every_store_must() {
         let Ok(prefix) = std::env::var("AIRBAND_TEST_DYNAMO") else { return };
         conformance(&Dyn::new(std::env::var("AWS_REGION").expect("set AWS_REGION"), &prefix)).await;
+    }
+
+    #[tokio::test]
+    async fn a_folder_closed_before_radios_were_kept_with_closed_channels_still_keeps_them_closed() {
+        // closed.json was a list of names; read as it is, each stays closed, with no radio to tell
+        let dir = std::env::temp_dir().join(format!("airband-relay-closed-{}", airband_core::encode::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("closed.json"), br#"["old"]"#).unwrap();
+        let store = folder(dir.clone());
+        assert_eq!(store.load().await, Ok(OnRecord::default()));
+        assert_eq!(store.add("old", "p", "r").await, Ok(Added::Closed));
+        // one closed now keeps its radio's hash beside it, and the old one stays closed
+        store.add("new", "p", "r").await.unwrap();
+        store.remove("new", "r").await.unwrap();
+        assert_eq!(store.load().await.unwrap().ended, HashMap::from([("new".to_string(), "r".to_string())]));
+        assert_eq!(store.add("old", "p", "r").await, Ok(Added::Closed));
+        assert_eq!(store.hold("old", "aaaaaaaa", b"x", 1).await, Ok(Held::Closed));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -456,7 +492,7 @@ mod tests {
             std::thread::spawn(move || futures_lite_block(store.add(&format!("c{i}"), "p", "r")))
         }).collect();
         opens.into_iter().for_each(|t| { t.join().unwrap().unwrap(); });
-        assert_eq!(store.load().await.map(|c| c.len()), Ok(16));
+        assert_eq!(store.load().await.map(|c| c.open.len()), Ok(16));
         let _ = std::fs::remove_dir_all(&dir);
     }
     /// Run one future to its end on this thread: each test thread opens its channel truly at the same time.
@@ -470,14 +506,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store = folder(dir.clone());
         // not there yet: no channels, and one can be added
-        assert_eq!(store.load().await.map(|c| c.len()), Ok(0));
+        assert_eq!(store.load().await.map(|c| c.open.len()), Ok(0));
         store.add("c1", "p", "r").await.unwrap();
-        assert_eq!(store.load().await.map(|c| c.len()), Ok(1));
+        assert_eq!(store.load().await.map(|c| c.open.len()), Ok(1));
         // there but broken: loading says so, and neither adding nor removing writes over it
         std::fs::write(dir.join("channels.json"), b"{not json").unwrap();
         assert!(store.load().await.is_err());
         assert!(store.add("c2", "p", "r").await.is_err());
-        assert!(store.remove("c1").await.is_err());
+        assert!(store.remove("c1", "r").await.is_err());
         assert_eq!(std::fs::read(dir.join("channels.json")).unwrap(), b"{not json");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -529,9 +565,9 @@ mod tests {
         // a channel's record: made once, read back, removed
         store.add(channel, "pull", "radio").await.unwrap();
         store.add(channel, "someone else's", "x").await.unwrap();
-        assert_eq!(store.load().await.unwrap()[channel], Saved { pull_hash: "pull".into(), radio_hash: "radio".into() });
-        store.remove(channel).await.unwrap();
-        assert!(!store.load().await.unwrap().contains_key(channel));
+        assert_eq!(store.load().await.unwrap().open[channel], Saved { pull_hash: "pull".into(), radio_hash: "radio".into() });
+        store.remove(channel, "radio").await.unwrap();
+        assert!(!store.load().await.unwrap().open.contains_key(channel));
         // leave nothing: the one past its time goes when the line is counted
         d.recount(channel).await.unwrap();
         assert!(d.line(channel).await.unwrap().is_empty());
