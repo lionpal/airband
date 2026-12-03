@@ -69,8 +69,13 @@ fn reply(on: &mut impl Answers, u: &Utterance) -> Reply {
         Outcome::Taken => {}
         Outcome::Rejected { why } => panic!("{:?} is answered, not rejected: {why:?}", u.id),
     }
+    // Each ask after the first goes from the change count the last answer had, so it waits up to a second for
+    // something new as a radio's does. Asked from nothing every time, the feed answers at once with what is
+    // already in it, and fifty asks can be over before a slow disk has written the answer down.
+    let mut since = 0;
     for _ in 0..50 {
-        let feed = ask::<at::Feed>(on, None, wire::FeedQuery { since: Some(0), wait: 1, ..Default::default() }, &wire::Nothing {}).expect("the feed answers");
+        let feed = ask::<at::Feed>(on, None, wire::FeedQuery { since: Some(since), wait: 1, ..Default::default() }, &wire::Nothing {}).expect("the feed answers");
+        since = feed.rev;
         if let Some(Outcome::Answered { reply }) = feed.answers.into_iter().find(|s| s.id == u.id).map(|s| s.outcome) {
             return reply;
         }
