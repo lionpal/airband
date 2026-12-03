@@ -103,7 +103,7 @@ pub(super) async fn summarize_by(model: &dyn Model, cfg: &Config, item: &Item) -
         Ok(o) if !o.say.trim().is_empty() => Some(judged(item, o)),
         other => {
             if let Err(e) = other {
-                log(format!("no summary, giving him the message as written: {e}"));
+                log(format!("no summary, giving the message as written: {e}"));
             }
             None
         }
@@ -180,62 +180,68 @@ impl Shaped for Answer {
 /// attention, what to tell him, the choices he could answer with, and what to offer him to read whole.
 fn reading(cfg: &Config, item: &Item) -> String {
     format!(
-        "{name} runs several coding agents at once and is away from his desk. You are his dispatcher: you decide \
-         what reaches him and in how few words. Below is what one agent wrote when it stopped.\n\n\
-         First, how much it deserves his attention:\n\
-         - \"needs-you\": the agent is stopped and will not go on by itself: it is waiting for his answer or for \
-         something only he can do, or it was halted (a usage limit, an error, a missing login). Also when \
-         something broke, was lost or went wrong that he has to know now. It is a question to him or a stop, \
-         never a report that happens to mention something he will have to do somewhere else in his own time (pay a \
-         bill, create an account, try the new build): the agent that has answered him and gone on, or finished, \
-         is not waiting, and that is a \"report\" however much is left for him to do.\n\
-         - \"report\": it finished a piece of work, or found or decided something he would want to know: a result, \
-         a choice he might disagree with, something it left undone.\n\
+        "The user runs several coding agents at once and is often away from the computer. You are the user's \
+         dispatcher: you decide what reaches the user and in how few words. Below is what one agent wrote when it \
+         stopped.\n\n\
+         First, \"kind\": how much of the user's attention it deserves.\n\
+         - \"needs-you\": the agent has stopped and will not go on by itself: it is waiting for the user's answer \
+         or for something only the user can do, or it was halted (a usage limit, an error, a missing login). Also \
+         when something broke, was lost or went wrong that the user has to know now. It is a question to the user \
+         or a stop, never a report that happens to mention something the user will have to do elsewhere, later \
+         (pay a bill, create an account, try the new build): an agent that has answered and gone on, or finished, \
+         is not waiting, and that is a \"report\" however much is left for the user to do.\n\
+         - \"report\": it finished a piece of work, or found or decided something the user would want to know: a \
+         result, a choice the user might disagree with, something it left undone.\n\
          - \"stalled\": it has stopped part way. It says what it will do next (\"Next I will…\", \"I'll now…\"), \
          or that it is starting or carrying on, but this is where it stopped: the work is not finished and it \
-         asks him nothing. Remember that it wrote this as it stopped, so nothing it says it is about to do is \
-         being done. It needs a nudge to go on, not an answer. The exception is an agent waiting for something \
-         that will bring it back by itself (a build, a test run, a background task): that is \"fyi\".\n\
-         - \"fyi\": he would not miss it. A message whose whole content is that there is nothing to tell \
+         asks the user nothing. Remember that it wrote this as it stopped, so nothing it says it is about to do is being done. \
+         It needs a nudge to go on, not an answer. The exception is an agent waiting for something that will \
+         bring it back by itself (a build, a test run, a background task): that is \"fyi\".\n\
+         - \"fyi\": the user would not miss it. A message whose whole content is that there is nothing to tell \
          (\"nothing new\", \"no change since last check\", \"still waiting\") is always this, never \"stalled\" \
          or \"report\": an agent that checks on a timer and found nothing has not stopped short of anything. \
-         Also: progress chatter, an acknowledgement (\"OK, starting\"), a plan it is \
-         about to carry out anyway, a restatement of what he just told it, an interim note while work goes on.\n\
-         When unsure between two, pick the lower one, unless the agent is waiting on him or has stopped with \
+         Also: progress chatter, an acknowledgement (\"OK, starting\"), a plan it is about to carry out anyway, a \
+         restatement of what the user just told it, an interim note while work goes on. A message that only \
+         acknowledges what the user asked and says it is starting on it (\"Got it, starting on the copy now\") is \
+         \"fyi\", never \"stalled\": nothing was left part way.\n\
+         When unsure between two, pick the lower one, unless the agent is waiting on the user or has stopped with \
          work it said it would still do: a message that ends by saying what comes next (\"next up is the \
-         importer\", \"then I will wire the tests\") from an agent that has stopped is \"stalled\", however \
-         much it reports before that.\n\n\
+         importer\", \"then I will wire the tests\") from an agent that has stopped is \"stalled\", however much \
+         it reports before that.\n\n\
+         Then \"say\": what to tell the user.\n\
          {how}\n\n\
-         Last, only when it is \"needs-you\": the choices, as button labels, for the question the agent ends on \
-         (its actual ask, usually its last sentence). At most three, one to three words each, in the order the \
-         agent gave them. \"recommended\" is the position (0 for the first) of the choice the AGENT ITSELF said \
-         it recommends or would do; null if it expressed no preference. Never pick one yourself: he must be able \
-         to trust that a marked choice is the agent\'s advice. A question he can answer with a yes or a no \
-         (\"Should I…?\", \"Shall I…?\", \"Want me to…?\", \"Do you want me to…?\") always gets \
-         [\"Yes\",\"No\"], however much the message says before it. \
-         \"Rewrite them or leave them?\" gets [\"Rewrite\",\"Leave\"]. Other decisions the message lists or \
-         leaves open for later never take the buttons away from the question it ends on: they go in \"say\". \
-         Give none only when that question itself needs his own words (wording, names, a number, a choice among \
-         things it did not name), or when what it waits for is something he has to go and do.\n\n\
-         And \"read\": when the message itself contains something he asked to be shown, or would have to read \
-         whole before he could decide (the draft of an email, a plan, a list of what will change, the text of \
-         a page), name that thing in two or three words (\"the refund email\", \"the migration plan\"). He is \
-         then offered the whole message to read under that name. A line or two that says everything needs \
-         nothing to read: null.\n\n\
-         And \"own_session\": true only when the agent says it will not take the answer as a message passed on \
-         to it (relayed by another session, or sent from his phone) and that he must give it himself in the \
-         agent\'s own session or terminal. Then give no choices, and say in \"say\" what it is waiting to be \
-         told, without telling him to reply \"here\". Otherwise false.\n\n\
-         And \"as_written\": true only when the whole message is already one or two short plain sentences that \
-         can be shown to him exactly as the agent wrote them, with nothing lost and nothing to cut: no list, no \
-         code, no file path, no table. Then \"say\" is those words. Otherwise false.\n\n\
+         Then the other fields.\n\
+         \"options\", only when it is \"needs-you\": the choices, as button labels, for the question the agent \
+         ends on (its actual ask, usually its last sentence). At most three, one to three words each, in the \
+         order the agent gave them. A question the user can answer with a yes or a no (\"Should I…?\", \"Shall \
+         I…?\", \"Want me to…?\", \"Do you want me to…?\") always gets [\"Yes\",\"No\"], however much the message \
+         says before it. \"Rewrite them or leave them?\" gets [\"Rewrite\",\"Leave\"]. Other decisions the \
+         message lists or leaves open for later never take the buttons away from the question it ends on: they \
+         go in \"say\". Give none only when that question needs the user's own words (wording, names, a number, \
+         a choice among things it did not name), or when what it waits for is something the user has to go and \
+         do.\n\
+         \"recommended\": the position (0 for the first) of the choice the AGENT ITSELF said it recommends or \
+         would do; null if it expressed no preference. Never pick one yourself: the user must be able to trust \
+         that a marked choice is the agent\'s advice.\n\
+         \"read\": when the message contains something the user asked to see, or would have to read in full \
+         before deciding (the draft of an email, a plan, a list of what will change, the text of a page), name \
+         that thing in two or three words (\"the refund email\", \"the migration plan\"). The user is then \
+         offered the whole message to read under that name. A line or two that says everything needs nothing to \
+         read: null.\n\
+         \"own_session\": true only when the agent says it will not take the answer as a message passed on to \
+         it (relayed by another session, or sent from the user's phone), and the user must give it in the \
+         agent\'s own session or terminal. Then give no options, and say in \"say\" what it is waiting to be \
+         told, without telling the user to reply \"here\". Otherwise false.\n\
+         \"as_written\": true only when the whole message is already one or two short plain sentences that can \
+         be shown to the user exactly as the agent wrote them, with nothing lost and nothing to cut: no list, no \
+         code, no file path, no table. Then \"say\" is those words. Otherwise false.\n\
+         \"background\": true when it has stopped only to wait for work of its own that is still running and \
+         will bring it back by itself (a build, a test run, a background agent or task it started): it is still \
+         at work. Otherwise false.\n\n\
          {REPLY_WITH} \
-         {{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"own_session\":false,\"as_written\":false}}\n\
-         \"background\": true when it has stopped only to wait for work of its own that is still running and will \
-         bring it back by itself (a build, a test run, a background agent or task it started): it is still at work.\n\n\
+         {{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"own_session\":false,\"as_written\":false}}\n\n\
          {asked}<message>\n{msg}\n</message>",
-        asked = item.asked.as_deref().map(|a| format!("The last thing he told this agent was:\n<asked>\n{}\n</asked>\nIf the message below says that is done, or cannot be done, that is at least a report.\n\n", airband_core::prose::tail(a, 2000))).unwrap_or_default(),
-        name = cfg.name,
+        asked = item.asked.as_deref().map(|a| format!("The last thing the user told this agent:\n<asked>\n{}\n</asked>\nIf the message below says that is done, or cannot be done, it is at least a \"report\".\n\n", airband_core::prose::tail(a, 2000))).unwrap_or_default(),
         kinds = Verdict::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
         how = airband_core::summary::how(cfg.summary_brief.as_deref()),
         msg = airband_core::prose::tail(&item.full, 12000)
@@ -267,19 +273,19 @@ fn judged(item: &Item, o: Answer) -> Judged {
 /// An agent has been at work for a while without a word. From the labels of its steps: is there something he
 /// would want to know now, before it reports? One sentence if so. The labels say what it set out to do, not
 /// how it went, and the sentence must not claim more.
-pub(super) async fn progress(model: &dyn Model, name: &str, steps: &[String]) -> Option<String> {
+pub(super) async fn progress(model: &dyn Model, steps: &[String]) -> Option<String> {
     let prompt = format!(
-        "Below are the steps a coding agent has taken, in order, since it last said anything to {name}, who is away from its screen. \
+        "Below are the steps a coding agent has taken, in order, since it last said anything to the user, who is away from the screen. \
          Each line is the agent's own label for a step: what it set out to do, not whether it worked.\n\n\
-         Decide whether anything in them is something he would go and look for, or would want to know before the agent reports: \
+         Decide whether any of them is something the user would go and look for, or would want to know before the agent reports: \
          something sent outside the conversation or made to last (a push or commit, a build or release uploaded, a deploy, \
          a pull request or ticket, a message sent to someone, something installed or restarted on a machine, something deleted \
          or moved for good), or a sign the work has hit trouble (the same thing tried again and again, something undone, \
          a hunt for why something failed). Reading, searching, editing and running tests along the way are not.\n\n\
          {REPLY_WITH} {{\"tell\":true or false,\"say\":\"…\"}}\n\
-         \"tell\" is false when nothing in them is, and \"say\" is then empty. Otherwise \"say\" is one sentence of at most 24 words, \
-         in the first person as the agent, saying what it is doing or \
-         has set going, with any number or name from the labels that finds it (a build number, a commit id, where a deploy goes). \
+         \"tell\" is false when none of them is, and \"say\" is then empty. Otherwise \"say\" is one sentence of at most 24 words, \
+         in the first person as the agent, saying what it is doing or has set going, with any number or name from the labels \
+         that finds it (a build number, a commit id, where a deploy goes). \
          Do not say that anything succeeded, finished or failed: the labels do not tell. No file paths, no markdown.\n\n<steps>\n{steps}\n</steps>",
         steps = steps.join("\n")
     );
@@ -307,18 +313,18 @@ pub(super) async fn progress(model: &dyn Model, name: &str, steps: &[String]) ->
 /// told so: what "it" or "that" in them stands for is what was asked. It sees his words only. The request is
 /// text the asking agent wrote, and nothing an agent writes is put beside the one question whose answer lets a
 /// command run.
-pub(super) async fn consent(model: &dyn Model, name: &str, said: &str) -> Option<bool> {
+pub(super) async fn consent(model: &dyn Model, said: &str) -> Option<bool> {
     let prompt = format!(
-        "A coding agent asked {name} for permission to do one thing on his computer. He was shown exactly what, \
-         and answered it in his own words, in reply to that request itself: his words are said to it, and \
-         \"it\", \"that\" or \"this\" in them is what was asked.\n\nHis answer:\n<answer>\n{said}\n</answer>\n\n\
+        "A coding agent asked the user for permission to do one thing on the user's computer. The user was shown \
+         exactly what, and answered that request itself, in their own words: \"it\", \"that\" or \"this\" in the \
+         answer is what was asked.\n\nThe user's answer:\n<answer>\n{said}\n</answer>\n\n\
          {REPLY_WITH} {{\"verdict\": one of \"allow\", \"refuse\", \"unclear\"}}. Each means:\n\
-         - allow: he plainly says yes to exactly what was asked, with no condition and no change.\n\
-         - refuse: he says no, or tells it what to do instead or first, or attaches a condition or a change \
+         - allow: a plain yes to exactly what was asked, with no condition and no change.\n\
+         - refuse: a no, or an instruction to do something else or something first, or a condition or a change \
          (\"run it on staging first\", \"not that folder\", \"only the tests\", \"yes but skip the migration\"). An \
-         instruction of his own is a refusal of what was asked: it goes back to the agent as the reason.\n\
-         - unclear: only when his words give the agent nothing to go on: he hands the choice back (\"whatever you \
-         think\"), asks a question, or speaks of some other matter and not of what was asked.\n\
+         instruction of the user's own refuses what was asked: it goes back to the agent as the reason.\n\
+         - unclear: only when the answer gives the agent nothing to go on: it hands the choice back (\"whatever you \
+         think\"), asks a question, or is about something other than what was asked.\n\
          When in doubt between allow and anything else, it is not allow.",
         said = airband_core::prose::tail(said, 1000)
     );
@@ -347,12 +353,12 @@ pub(super) async fn consent(model: &dyn Model, name: &str, said: &str) -> Option
 }
 
 /// The fuller spoken version of one message, from `model`. Err says why there is none.
-pub(super) async fn detail(model: &dyn Model, name: &str, item: &Item) -> Result<String, String> {
+pub(super) async fn detail(model: &dyn Model, item: &Item) -> Result<String, String> {
     let prompt = format!(
-        "Below is a message a coding agent wrote to {name}, who is driving. He heard this short version: \"{say}\" and asked for more.\n\
-         Give the fuller spoken version: four to six sentences of plain spoken English covering what was done, what was found, and any open decision. \
-         Start with what he must decide or do, if anything; else with the result. Say what now works in concrete terms. Say something that failed as its cause, as sure as the agent is of it, and the fix only if the message gives one. \
-         Name five things at most. No opener and no closing line. No file paths, code, lists or markdown. Do not repeat the short version word for word. Say only what the message says. Output only the words to be spoken.\n\n<message>\n{msg}\n</message>",
+        "Below is a message a coding agent wrote to the user. The user was given this short version: \"{say}\" and asked for more.\n\
+         Write the fuller version, which may be read aloud: four to six sentences of plain spoken English covering what was done, what was found, and any open decision. \
+         Start with what the user must decide or do, if anything; otherwise with the result. Say what now works in concrete terms. Give a failure as its cause, as sure as the agent is of it, and its fix only if the message gives one. \
+         Name five things at most. No opener and no closing line. No file paths, code, lists or markdown. Do not repeat the short version word for word. Say only what the message says. Output only the words of the fuller version.\n\n<message>\n{msg}\n</message>",
         say = item.say.as_deref().unwrap_or(""),
         msg = airband_core::prose::tail(&item.full, 12000)
     );
@@ -372,8 +378,7 @@ pub(super) async fn detail_by(app: &Arc<App>, model: &dyn Model, id: &str) -> Op
         return Some(d);
     }
     let item = Item { notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None };
-    let name = app.cfg().name.clone();
-    match detail(model, &name, &item).await {
+    match detail(model, &item).await {
         Ok(d) => {
             let mut inner = app.change();
             if let Some(e) = inner.log.iter_mut().find(|e| e.id == id) {
@@ -413,17 +418,17 @@ mod detail_tests {
     async fn his_words_allow_a_request_only_on_a_plain_yes_from_the_model_and_nothing_else_settles_it() {
         for (answer, settles) in [(r#"{"verdict":"allow"}"#, Some(true)), (r#"{"verdict":"refuse"}"#, Some(false)), (r#"{"verdict":"unclear"}"#, None), (r#"{"verdict":"maybe"}"#, None), ("yes", None)] {
             let model = FakeModel::answers(Ok(answer));
-            assert_eq!(consent(&model, "Charles", "go ahead").await, settles, "{answer}");
+            assert_eq!(consent(&model, "go ahead").await, settles, "{answer}");
         }
-        assert_eq!(consent(&FakeModel::answers(Err("no answer")), "Charles", "go ahead").await, None);
+        assert_eq!(consent(&FakeModel::answers(Err("no answer")), "go ahead").await, None);
     }
 
     #[tokio::test]
     async fn progress_is_told_only_when_the_model_says_to_and_gives_a_sentence() {
         let told = FakeModel::answers(Ok(r#"{"tell":true,"say":"I pushed build 41."}"#));
-        assert_eq!(progress(&told, "Charles", &["push".into()]).await.as_deref(), Some("I pushed build 41."));
+        assert_eq!(progress(&told, &["push".into()]).await.as_deref(), Some("I pushed build 41."));
         for quiet in [r#"{"tell":false,"say":""}"#, r#"{"tell":true,"say":"  "}"#, "not json"] {
-            assert_eq!(progress(&FakeModel::answers(Ok(quiet)), "Charles", &["read".into()]).await, None, "{quiet}");
+            assert_eq!(progress(&FakeModel::answers(Ok(quiet)), &["read".into()]).await, None, "{quiet}");
         }
     }
 }

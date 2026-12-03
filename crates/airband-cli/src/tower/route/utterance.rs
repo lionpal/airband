@@ -145,7 +145,7 @@ async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::rad
         },
         // The model is given his words and nothing of the request, which the asking agent wrote. Leave is his to
         // give: handed back to the agent that asked for it, it is neither.
-        permit::Leave::Waiting => match if matches!(said.act, Some(Act::YourCall)) { None } else { judge::consent(&app.settings, &app.cfg().name, text).await } {
+        permit::Leave::Waiting => match if matches!(said.act, Some(Act::YourCall)) { None } else { judge::consent(&app.settings, text).await } {
             Some(true) => Some(true),
             // his own words, which are not a yes: they refuse it and go back to the agent as the reason
             Some(false) => None,
