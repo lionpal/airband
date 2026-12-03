@@ -16,7 +16,7 @@ import UIKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], pinned: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], pinned: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -331,6 +331,16 @@ import UIKit
         if let dev = Dev.text("devReadying") { return readyingShown(step: dev == "download" ? .downloading(got: 141_000_000, of: 345_000_000) : .preparing(done: 1, of: 3)) }
         #endif
         return view.micReadying
+    }
+
+    /// A tap on the shut microphone opens it, as the core says: false while the listening model gets ready and
+    /// no backup can hear him meanwhile.
+    var micOpens: Bool {
+        #if DEBUG
+        // development only: the readying screenshot shows the microphone shut, as with no backup
+        if Dev.text("devReadying") != nil { return false }
+        #endif
+        return view.micOpens
     }
 
     /// Open the microphone for him to talk, unless it is open already; with a question, about that question.

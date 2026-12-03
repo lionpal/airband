@@ -264,6 +264,9 @@ pub struct DeskView {
     /// The listening model he chose is getting ready, and how far it has got: the ring around the microphone
     /// and the line above it. Nothing once it is ready, or when what listens is not a model on this phone.
     pub mic_readying: Option<crate::choices::Readying>,
+    /// A tap on the shut microphone opens it, or says why it cannot. False while the listening model he chose
+    /// is getting ready and no backup can hear him meanwhile: the button shows how far, and opens nothing.
+    pub mic_opens: bool,
     /// What Settings and the first run show, while one of them is open ([`Desk::settings_open`]).
     pub settings: Option<DeskSettings>,
     /// What became of the tile's file in the shared folder, which the desk keeps ([`Desk::use_shared`]).

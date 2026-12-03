@@ -112,6 +112,10 @@ pub(crate) enum Own {
 #[derive(Default)]
 pub(crate) struct Chosen {
     using: Mutex<Option<Own>>,
+    /// What hears him while the model he chose is not ready yet (on the phone, minutes of Core ML getting it
+    /// ready after every update of the app): a service with a key of his, chosen as his backup. Nothing when
+    /// none is chosen, or it cannot be used as things are (its key is gone).
+    backup: Mutex<Option<Use>>,
     /// Why what he chose did not listen the last time it was tried. Cleared when it next does.
     failed: Mutex<Option<String>>,
     /// The names he is likely to say: his agents and their projects, as the chat last listed them, and the
@@ -139,6 +143,21 @@ impl Chosen {
         *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.turn.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         self.moved.notify_all();
+    }
+
+    /// What hears him while the model he chose is not ready yet, if anything does.
+    pub(crate) fn backup(&self) -> Option<Use> {
+        self.backup.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Hear him with this while the model he chose is not ready yet; nothing is nothing.
+    pub(crate) fn set_backup(&self, with: Option<Use>) {
+        *self.backup.lock().unwrap_or_else(|e| e.into_inner()) = with;
+    }
+
+    /// Something can hear him now, with the model he chose not ready: his backup.
+    pub(crate) fn has_backup(&self) -> bool {
+        self.backup.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
     /// Which choice this is: it changes each time he chooses again.
@@ -232,6 +251,10 @@ enum Mic {
     /// Live, as he speaks, in a dialect this build has. Its pass is asked for once the microphone is open, and
     /// whenever the connection needs a fresh one: [`Ears::pass`], worked out again each time.
     Live { with: &'static Listener, pass: crate::ears_stream::PassFor },
+    /// By his backup (one of the two ways above), while the model he chose (`model`, by name) is not ready.
+    /// Words it does not give are not taken for his silence: the recording is kept whole, and heard by the
+    /// model once it is ready.
+    Backup { model: String, mic: Box<Mic> },
 }
 
 /// The passes a live listening service gave, kept once on the device for every computer's radio: one pass
@@ -284,17 +307,28 @@ impl Ears {
     fn way(&self) -> Way {
         match self.chosen.ears.using() {
             None => Way::Nothing(nothing_chosen()),
+            // not ready yet: his backup hears him, when he chose one that can
+            Some(Own::Model(held)) if !held.ready() => match self.chosen.ears.backup().and_then(|with| self.service_mic(with)) {
+                Some(mic) => Way::Mic(Mic::Backup { model: held.m.name.clone(), mic: Box::new(mic) }),
+                None => Way::Mic(Mic::Model(held)),
+            },
             Some(Own::Model(held)) => Way::Mic(Mic::Model(held)),
             Some(Own::Cannot(why)) => Way::Nothing(why.told()),
             Some(Own::Host) => Way::Host,
-            Some(Own::Service(with)) => match with.offer(Job::Ears).map(|(_, o)| (live(&o), crate::hears::by_upload(&with))) {
-                Some((Some(l), _)) => {
-                    let ears = self.clone();
-                    Way::Mic(Mic::Live { with: l, pass: Arc::new(move || ears.pass()) })
-                }
-                Some((None, true)) => Way::Mic(Mic::OwnUpload { phrases: self.chosen.ears.phrases.lock().unwrap().clone(), with }),
-                _ => Way::Nothing(cannot_listen()),
-            },
+            Some(Own::Service(with)) => self.service_mic(with).map_or_else(|| Way::Nothing(cannot_listen()), Way::Mic),
+        }
+    }
+
+    /// How a service is listened with: live when this build speaks its dialect, else by upload. Nothing when
+    /// this build can do neither.
+    fn service_mic(&self, with: Use) -> Option<Mic> {
+        match with.offer(Job::Ears).map(|(_, o)| (live(&o), crate::hears::by_upload(&with))) {
+            Some((Some(l), _)) => {
+                let ears = self.clone();
+                Some(Mic::Live { with: l, pass: Arc::new(move || ears.pass_of(&with)) })
+            }
+            Some((None, true)) => Some(Mic::OwnUpload { phrases: self.chosen.ears.phrases.lock().unwrap_or_else(|e| e.into_inner()).clone(), with }),
+            _ => None,
         }
     }
 
@@ -302,6 +336,12 @@ impl Ears {
     /// asked for now. Err says why there is none.
     fn pass(&self) -> Result<Pass, Unheard> {
         let Some(Own::Service(with)) = self.chosen.ears.using() else { return Err(Unheard::Cannot { why: nothing_chosen() }) };
+        self.pass_of(&with)
+    }
+
+    /// The same, for this service (the one he chose, or his backup).
+    fn pass_of(&self, with: &Use) -> Result<Pass, Unheard> {
+        let with = with.clone();
         let phrases = self.chosen.ears.phrases.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let _asking = self.chosen.passes.asking.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pass) = self.kept(&with) {
@@ -432,16 +472,18 @@ impl Ears {
             host.told("This phone could not read that recording. Unlock it and try again.".into());
             return Listened::Cannot;
         };
-        // A live service is given the recording as fast as it was spoken, as it was given him, and is waited
-        // for to end its turn. One that also takes a whole recording is given it whole: no waiting at all.
-        let upload = match self.chosen.ears.using() {
-            Some(Own::Service(with)) if crate::hears::by_upload(&with) => Some(with),
-            _ => None,
-        };
-        let (mic, paced) = match (mic, upload) {
-            (Mic::Live { .. }, Some(with)) => (Mic::OwnUpload { phrases: self.chosen.ears.phrases.lock().unwrap_or_else(|e| e.into_inner()).clone(), with }, false),
-            (mic @ Mic::Live { .. }, None) => (mic, true),
-            (other, _) => (other, false),
+        let (mic, paced) = match mic {
+            Mic::Backup { model, mic } => {
+                let (mic, paced) = self.replayed(*mic, self.chosen.ears.backup());
+                (Mic::Backup { model, mic: Box::new(mic) }, paced)
+            }
+            mic => {
+                let using = match self.chosen.ears.using() {
+                    Some(Own::Service(with)) => Some(with),
+                    _ => None,
+                };
+                self.replayed(mic, using)
+            }
         };
         let got = self.by(&crate::takes::Replay::of(host, &pcm, paced), mic, true);
         let heard = takes.heard_again(id, got);
@@ -449,16 +491,34 @@ impl Ears {
         heard
     }
 
+    /// How a recording is given to `mic` to hear again, by the service `with` it listens with if any, and
+    /// whether it is given as fast as it was spoken. A live service is given it as fast as it was spoken, as it
+    /// was given him, and is waited for to end its turn. One that also takes a whole recording is given it
+    /// whole: no waiting at all.
+    fn replayed(&self, mic: Mic, with: Option<Use>) -> (Mic, bool) {
+        match (mic, with.filter(crate::hears::by_upload)) {
+            (Mic::Live { .. }, Some(with)) => (Mic::OwnUpload { phrases: self.chosen.ears.phrases.lock().unwrap_or_else(|e| e.into_inner()).clone(), with }, false),
+            (mic @ Mic::Live { .. }, None) => (mic, true),
+            (other, _) => (other, false),
+        }
+    }
+
     /// What one way of hearing made of the microphone `host` gives: the words, or why there are none. Whether
     /// it heard is kept for Settings to show; he is told of a recording that was not heard where it is shown.
     fn by(&self, host: &dyn RadioHost, mic: Mic, manual: bool) -> Got {
         let got = match mic {
             // Not ready yet: running it now could keep him waiting many minutes with nothing shown (Core ML
-            // compiles a model for the phone the first time it is loaded, on any part of it). The recording is
-            // kept whole, to hear once it is ready, and nothing else listens in its place.
+            // compiles a model for the phone the first time it is loaded, on any part of it). With no backup
+            // chosen the recording is kept whole, to hear once it is ready.
             Mic::Model(held) if !held.ready() => match record(host, manual) {
                 None => Got::Words(None),
                 Some(_) => Got::Failed(Unheard::NotReady { model: held.m.name.clone() }),
+            },
+            // his backup hears it, and its words go like any others. When it could not (no network, a key it
+            // no longer takes) or gave no words, the recording, kept whole, waits for the model to be ready.
+            Mic::Backup { model, mic } => match self.by(host, *mic, manual) {
+                Got::Words(Some(text)) if !text.trim().is_empty() => Got::Words(Some(text)),
+                _ => Got::Failed(Unheard::NotReady { model }),
             },
             Mic::Model(held) => {
                 let name = held.m.name.clone();

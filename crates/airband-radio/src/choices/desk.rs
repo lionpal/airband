@@ -65,9 +65,14 @@ impl Desk {
 
     /// What is chosen for a job, in a few words, for a row of a settings list.
     pub(crate) fn chosen_label(&self, job: ChoiceJob) -> String {
-        match self.choices(job).into_iter().find(|c| c.chosen) {
+        let all = self.choices(job);
+        let backup = all.iter().find(|c| c.backup).map(|c| c.title.clone());
+        match all.into_iter().find(|c| c.chosen) {
             Some(c) if c.state == ChoiceState::Waiting => "Waiting for your computer".into(),
-            Some(c) => c.title,
+            Some(c) => match backup {
+                Some(backup) => format!("{} \u{b7} backup {backup}", c.title),
+                None => c.title,
+            },
             // what listens and what speaks are this device's: with none chosen, it says so
             None if job != ChoiceJob::Reads => "Nothing chosen".into(),
             None => String::new(),
@@ -110,6 +115,34 @@ impl Desk {
     /// off the main thread.
     pub fn choose_for(&self, job: ChoiceJob, id: String, key: Option<String>, settings: HashMap<String, String>, later: bool) -> Result<(), RadioError> {
         self.choose_typed(job, id, key, settings, later).map_err(|why| why.told())
+    }
+
+    /// Hear him with `id` (one of [`Desk::choices`] whose [`Choice::can_back_up`] is set) while the listening
+    /// model he chose is not ready yet; nothing stops using a backup. Only listening has one, and it is never
+    /// what he chose to listen with. Its key is the one kept already: nothing is asked for or tested here.
+    pub fn choose_backup(&self, job: ChoiceJob, id: Option<String>) -> Result<(), RadioError> {
+        if job != ChoiceJob::Ears {
+            return Err(NotChosen::NotOffered.told());
+        }
+        let pick = match id {
+            None => None,
+            Some(id) => {
+                let c = self.choices(job).into_iter().find(|c| c.id == id).ok_or(NotChosen::NotOffered.told())?;
+                if !c.can_back_up && !c.backup {
+                    return Err(match c.chosen {
+                        true => told("That already listens."),
+                        false if c.key && !c.has_key => NotChosen::NoKey { key_name: c.key_name }.told(),
+                        false => NotChosen::NotOffered.told(),
+                    });
+                }
+                Some(Pick { place: ChoicePlace::Service, id: c.provider, offer: c.offer, set: BTreeMap::new(), voice: String::new() })
+            }
+        };
+        let chooser = &self.shared.chooser;
+        let went = chooser.change(|s| s.ears_backup = pick);
+        chooser.apply(&*self.shared.host, &self.shared.senses);
+        self.shared.host.changed();
+        went
     }
 
     /// A short clip of one of a voice model's voices, for him to hear before choosing it: fetched from where
@@ -511,7 +544,13 @@ impl Desk {
             }
         };
         let went = done(chooser.change(|s| match job {
-            ChoiceJob::Ears => s.ears = Some(pick),
+            ChoiceJob::Ears => {
+                // what listens is never its own backup
+                if s.ears_backup.as_ref().is_some_and(|b| b.place == pick.place && b.id == pick.id && b.offer == pick.offer) {
+                    s.ears_backup = None;
+                }
+                s.ears = Some(pick);
+            }
             _ => s.voice = Some(pick),
         }).map_err(NotChosen::from));
         if job == ChoiceJob::Ears {

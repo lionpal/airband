@@ -30,6 +30,11 @@ extension RadioModel {
         work(done) { try self.desk.chooseFor(job: job, id: id, key: key, settings: settings, later: later) }
     }
 
+    /// Hear him with this one while the listening model he chose gets ready; nil stops using a backup.
+    func chooseBackup(_ job: ChoiceJob, _ id: String?, done: @escaping (String?) -> Void = { _ in }) {
+        work(done) { try self.desk.chooseBackup(job: job, id: id) }
+    }
+
     /// Speak in this one of the chosen voice's voices.
     func chooseVoice(_ name: String, done: @escaping (String?) -> Void = { _ in }) {
         work(done) { try self.desk.chooseVoice(name: name) }

@@ -546,6 +546,82 @@ fn words_he_began_in_one_agents_chat_go_to_that_agent_wherever_he_is_looking_whe
     assert_eq!(out.to, vec![a], "his words went to whoever he was looking at when they were made out");
 }
 
+/// A listening service of the catalogue's that takes a whole recording, reached at a stand-in on this machine
+/// at `port` that answers each recording with "ship it": his backup.
+fn backup_at(port: u16) -> airband_core::providers::Use {
+    let (p, o) = airband_core::providers::in_order(airband_core::providers::Job::Ears).into_iter().find(|(p, o)| crate::hears::by_upload(&crate::services::service_of(&p.id, &o.id, "", HashMap::new()))).expect("a row that listens by upload");
+    // a key only for a row that says how it takes one
+    let key = if p.key { "k" } else { "" };
+    crate::services::service_of(&p.id, &o.id, key, HashMap::from([(crate::models::field::URL.name().to_string(), format!("http://127.0.0.1:{port}/v1"))]))
+}
+
+/// The stand-in: each request read whole, and answered with these words.
+fn uploads_heard(words: &'static str) -> u16 {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for tcp in listener.incoming() {
+            let Ok(tcp) = tcp else { return };
+            let mut r = std::io::BufReader::new(tcp);
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = r.read_exact(&mut body);
+            let answer = serde_json::json!({ "text": words }).to_string();
+            let _ = write!(r.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+        }
+    });
+    port
+}
+
+#[test]
+fn while_the_listening_model_gets_ready_his_backup_hears_him_and_his_words_go() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    listening_chosen(&desk);
+    desk.shared.senses.ears.set_backup(Some(backup_at(uploads_heard("ship it"))));
+    let a = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said was not sent");
+    let out = waiting(&desk).remove(0);
+    assert_eq!((out.text.as_str(), out.to.clone()), ("ship it", vec![a]));
+    // nothing of it is left waiting for the model to be ready
+    assert!(!desk.shared.senses.takes.all().iter().any(|t| matches!(t.stage, crate::takes::Stage::Unheard { .. })));
+}
+
+#[test]
+fn while_the_listening_model_gets_ready_a_backup_that_fails_leaves_what_he_said_for_the_model() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    listening_chosen(&desk);
+    // nothing answers where the backup is
+    desk.shared.senses.ears.set_backup(Some(backup_at(9)));
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+    assert!(within(|| desk.shared.senses.takes.all().iter().any(|t| matches!(&t.stage, crate::takes::Stage::Unheard { why: crate::takes::Unheard::NotReady { model } } if model == "Tiny"))), "not kept until the model is ready");
+    assert!(waiting(&desk).is_empty());
+}
+
 #[test]
 fn his_cancel_while_he_talks_sends_nothing() {
     let dir = crate::takes::tests::Folder::new();

@@ -339,6 +339,75 @@ fn a_model_not_ready_yet_is_not_run_and_what_he_said_waits_with_why() {
     assert_eq!(text, "ship it");
 }
 
+/// His backup, a live service on this machine that answers "ship it" once it has all he said; heard in the
+/// place of `held` while that is not ready.
+fn backup_for(held: &crate::engines::Held, port: u16) -> super::Mic {
+    super::Mic::Backup { model: held.m.name.clone(), mic: Box::new(by_stand_in(port)) }
+}
+
+#[test]
+fn a_model_not_ready_yet_with_a_backup_has_the_backup_hear_him_and_his_words_go() {
+    let port = stand_in(|ws| {
+        loop {
+            match ws.read() {
+                Ok(Message::Binary(_)) => {}
+                Ok(Message::Text(_)) => ws.send(Message::binary(b"ship it".to_vec())).unwrap(),
+                _ => return,
+            }
+        }
+    });
+    let dir = Folder::new();
+    let ears = ears_in(&dir);
+    let held = host_model();
+    let sound = speech(2);
+    let mic = Mic::of(&sound, Duration::ZERO);
+    *mic.model.lock().unwrap() = Some(b"not this".to_vec());
+    let Listened::Said { text, take: Some(take) } = ears.hear_way(&mic, backup_for(&held, port), true, Aim::default()) else { panic!("not heard by the backup") };
+    assert_eq!(text, "ship it");
+    // the model getting ready was never asked, and nothing waits for it
+    assert_eq!(*mic.asked.lock().unwrap(), 0);
+    assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Heard { text }), Some(sound.len())));
+    assert_eq!(*mic.told.lock().unwrap(), 0);
+}
+
+#[test]
+fn a_backup_that_cannot_hear_him_leaves_what_he_said_whole_for_the_model_once_it_is_ready() {
+    let dir = Folder::new();
+    let ears = ears_in(&dir);
+    let held = host_model();
+    let sound = speech(2);
+    let mic = Mic::of(&sound, Duration::ZERO);
+    *mic.model.lock().unwrap() = Some(b"ship it".to_vec());
+    // nothing answers where the backup is: no network, or a key it no longer takes
+    let Listened::Unheard { take, why } = ears.hear_way(&mic, backup_for(&held, 1), true, Aim::default()) else { panic!("not kept") };
+    assert_eq!(why, Unheard::NotReady { model: "Tiny".into() });
+    assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why: why.clone() }), Some(sound.len())));
+    // it waits quietly, as with no backup, and is heard by the model once it is ready
+    assert_eq!(*mic.told.lock().unwrap(), 0);
+    held.set_ready(true);
+    ears.takes().again(&take, false);
+    let got = ears.by(&crate::takes::Replay::of(&mic, &ears.takes().replay(&take).unwrap(), false), super::Mic::Model(held), true);
+    let Listened::Said { text, .. } = ears.takes().heard_again(&take, got) else { panic!("not heard once ready") };
+    assert_eq!(text, "ship it");
+}
+
+#[test]
+fn a_backup_is_heard_with_only_while_the_model_he_chose_is_not_ready() {
+    let ears = ears_in(&Folder::new());
+    let held = host_model();
+    ears.chosen.ears.set(Some(Own::Model(held.clone())));
+    // no backup: the model, which keeps what he says until it is ready
+    assert!(matches!(ears.way(), Way::Mic(super::Mic::Model(_))));
+    let (p, o) = airband_core::providers::in_order(Job::Ears).into_iter().find(|(_, o)| live(o).is_some()).expect("a row that listens live");
+    ears.chosen.ears.set_backup(Some(crate::services::service_of(&p.id, &o.id, "k", std::collections::HashMap::new())));
+    assert!(matches!(ears.way(), Way::Mic(super::Mic::Backup { ref model, .. }) if model == "Tiny"));
+    // nothing is asked of the backup until the microphone is open
+    assert!(ears.chosen.passes.pass.lock().unwrap().is_none());
+    // ready: the model it is
+    held.set_ready(true);
+    assert!(matches!(ears.way(), Way::Mic(super::Mic::Model(_))));
+}
+
 #[test]
 fn a_model_that_gives_back_nothing_leaves_what_he_said_unheard_and_says_so() {
     let dir = Folder::new();

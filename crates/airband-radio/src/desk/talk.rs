@@ -88,6 +88,14 @@ fn take_back(shared: &Arc<Shared>, take: &str) {
     shared.host.changed();
 }
 
+impl Shared {
+    /// The microphone stays shut: the listening model he chose is getting ready, and no backup can hear him
+    /// meanwhile ([`DeskView::mic_opens`]).
+    pub(crate) fn mic_waits(&self) -> bool {
+        self.chooser.mic_readying().is_some() && !self.senses.ears.has_backup()
+    }
+}
+
 /// What he is told when he opens the microphone with no computer paired.
 const NO_COMPUTER: &str = "Pair a computer first.";
 
@@ -202,6 +210,8 @@ impl Desk {
     /// of `room` or all of them. Open, this tap closes it and what he said goes. A host starts or stops its
     /// audio by what this returns, and nothing else.
     pub fn talk(&self, re: Option<String>, room: Option<String>, agent: Option<String>) -> MicTap {
+        // before the state is held: the chooser has locks of its own
+        let waits = self.shared.mic_waits();
         let (radio, n, re) = {
             let mut state = self.shared.state.lock().unwrap();
             match state.mic {
@@ -216,6 +226,11 @@ impl Desk {
                 // a call is listening for his reply: this tap ends it
                 Mic::Shut if state.listening => return MicTap::Closed,
                 Mic::Shut | Mic::Taken(_) | Mic::Heard(_) => {}
+            }
+            // the listening model is getting ready and nothing can hear him meanwhile: the button shows how far
+            // ([`DeskView::mic_opens`]), and it stays shut
+            if waits {
+                return MicTap::Nothing;
             }
             if state.computers.is_empty() {
                 drop(state);

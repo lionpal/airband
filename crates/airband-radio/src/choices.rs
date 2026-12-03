@@ -150,6 +150,11 @@ pub struct Choice {
     /// listens live). False for a service that has no live way to listen, which takes the recording once he
     /// stops, and for anything that is not listening.
     pub live: bool,
+    /// For listening: it is his backup, which hears him while the model he chose is not ready yet.
+    pub backup: bool,
+    /// For listening: it can be made his backup now (a service with a key of his, not the one chosen, while
+    /// what he chose is a model on this phone): [`Desk::choose_backup`].
+    pub can_back_up: bool,
 }
 
 /// Something being done about a choice right now.
@@ -325,6 +330,13 @@ impl Chooser {
                     Some(_) => crate::ears::Own::Cannot(Cannot::ServiceNotUsed(Sense::Listening)),
                 }
             }
+        }));
+        // his backup, while the model he chose is not ready: only a service whose key is here, so it never
+        // needs getting ready itself and is never tried without one
+        senses.ears.set_backup(saved.backup().filter(|b| b.place == ChoicePlace::Service).and_then(|b| {
+            let key = key(&b.id, Sense::Listening).ok()?;
+            let with = crate::services::service_of(&b.id, &b.offer, &key, b.set.clone().into_iter().collect());
+            with.offer(Job::Ears).filter(|(_, o)| crate::hears::listens(o)).map(|_| with)
         }));
         senses.mouth.set(saved.pick(ChoiceJob::Voice).map(|voice| match voice.place {
             ChoicePlace::Phone => match self.model(&voice.id).filter(|m| m.job == Job::Voice) {
@@ -979,6 +991,98 @@ mod tests {
         // opened again, it is all as he left it
         let again = Desk::alone(&dir.display().to_string(), host);
         assert_eq!(again.choices(ChoiceJob::Reads), desk.choices(ChoiceJob::Reads));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod backup_tests {
+    use super::tests::Host;
+    use super::*;
+
+    /// A desk on a phone whose listening is the model on it, with a key kept for a listening service.
+    fn with_model_and_a_key(dir: &std::path::Path) -> (Desk, Arc<Host>, Choice, Choice) {
+        let host = Arc::new(Host::default());
+        let desk = Desk::alone(&dir.display().to_string(), host.clone());
+        let model = desk.choices(ChoiceJob::Ears).into_iter().find(|c| c.place == ChoicePlace::Phone).expect("a listening model on the phone");
+        desk.choose_for(ChoiceJob::Ears, model.id.clone(), None, HashMap::new(), true).unwrap();
+        let service = desk.choices(ChoiceJob::Ears).into_iter().find(|c| c.place == ChoicePlace::Service && c.key).expect("a listening service with a key");
+        host.keep_secret(service.provider.clone(), Some("sk-test".into()));
+        let service = desk.choices(ChoiceJob::Ears).into_iter().find(|c| c.id == service.id).unwrap();
+        (desk, host, model, service)
+    }
+    fn of(desk: &Desk, id: &str) -> Choice {
+        desk.choices(ChoiceJob::Ears).into_iter().find(|c| c.id == id).unwrap()
+    }
+
+    #[test]
+    fn a_backup_is_a_service_with_his_key_and_never_what_listens() {
+        let dir = std::env::temp_dir().join(format!("airband-backup-{}", random_hex(4)));
+        let (desk, host, model, service) = with_model_and_a_key(&dir);
+        // none at first: the label is the model's alone
+        assert!(desk.choices(ChoiceJob::Ears).iter().all(|c| !c.backup));
+        assert_eq!(desk.chosen_label(ChoiceJob::Ears), model.title);
+        // the model that listens cannot be its own backup, nor anything else but listening have one
+        assert!(service.can_back_up && !of(&desk, &model.id).can_back_up);
+        assert!(desk.choose_backup(ChoiceJob::Ears, Some(model.id.clone())).is_err());
+        assert!(desk.choose_backup(ChoiceJob::Voice, Some(service.id.clone())).is_err());
+        // a service with no key kept is not offered, and nothing asks for one here
+        if let Some(keyless) = desk.choices(ChoiceJob::Ears).into_iter().find(|c| c.place == ChoicePlace::Service && c.key && c.provider != service.provider) {
+            assert!(!keyless.can_back_up);
+            assert!(desk.choose_backup(ChoiceJob::Ears, Some(keyless.id)).is_err());
+        }
+        desk.choose_backup(ChoiceJob::Ears, Some(service.id.clone())).unwrap();
+        assert!(of(&desk, &service.id).backup && !of(&desk, &service.id).chosen);
+        assert_eq!(desk.chosen_label(ChoiceJob::Ears), format!("{} \u{b7} backup {}", model.title, service.title));
+        assert!(desk.shared.senses.ears.has_backup());
+        // the service made what listens: it is no longer the backup, and is not one when the model is again
+        desk.choose_for(ChoiceJob::Ears, service.id.clone(), None, HashMap::new(), false).unwrap();
+        assert!(desk.choices(ChoiceJob::Ears).iter().all(|c| !c.backup));
+        desk.choose_for(ChoiceJob::Ears, model.id.clone(), None, HashMap::new(), true).unwrap();
+        assert!(desk.choices(ChoiceJob::Ears).iter().all(|c| !c.backup));
+        assert_eq!(desk.chosen_label(ChoiceJob::Ears), model.title);
+        // its key gone: it cannot hear him, and is never tried without one
+        desk.choose_backup(ChoiceJob::Ears, Some(service.id.clone())).unwrap();
+        host.keep_secret(service.provider.clone(), None);
+        desk.shared.chooser.apply(&*host, &desk.shared.senses);
+        assert!(!desk.shared.senses.ears.has_backup());
+        // and none again stops it
+        desk.choose_backup(ChoiceJob::Ears, None).unwrap();
+        assert!(desk.choices(ChoiceJob::Ears).iter().all(|c| !c.backup));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_backup_chosen_is_kept_across_a_restart_with_no_key_in_the_file() {
+        let dir = std::env::temp_dir().join(format!("airband-backup-{}", random_hex(4)));
+        let (desk, host, _, service) = with_model_and_a_key(&dir);
+        desk.choose_backup(ChoiceJob::Ears, Some(service.id.clone())).unwrap();
+        drop(desk);
+        let again = Desk::alone(&dir.display().to_string(), host);
+        again.shared.chooser.apply(&*again.shared.host, &again.shared.senses);
+        assert!(of(&again, &service.id).backup);
+        assert!(again.shared.senses.ears.has_backup());
+        assert!(!std::fs::read_to_string(dir.join("choices.json")).unwrap().contains("sk-test"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn while_the_listening_model_gets_ready_the_microphone_opens_only_with_a_backup() {
+        let dir = std::env::temp_dir().join(format!("airband-backup-{}", random_hex(4)));
+        let (desk, _, model, service) = with_model_and_a_key(&dir);
+        assert!(desk.view().mic_opens);
+        // getting it ready, with no backup: shut, and a tap opens nothing
+        desk.shared.chooser.work(ChoiceJob::Ears, &model.id, "Getting it ready", false);
+        assert!(desk.view().mic_readying.is_some());
+        assert!(!desk.view().mic_opens);
+        assert_eq!(desk.talk(None, None, None), crate::MicTap::Nothing);
+        // with a backup it opens (here, with no computer paired, a tap is told to pair one)
+        desk.choose_backup(ChoiceJob::Ears, Some(service.id.clone())).unwrap();
+        assert!(desk.view().mic_opens);
+        // ready: it opens, backup or not
+        desk.choose_backup(ChoiceJob::Ears, None).unwrap();
+        desk.shared.chooser.rest(ChoiceJob::Ears);
+        assert!(desk.view().mic_opens);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

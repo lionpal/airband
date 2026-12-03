@@ -17,6 +17,8 @@ struct ChoiceCard<Extra: View>: View {
     var open = false
     /// A small picture after the tick, by its name among the app's images: a coding tool's mark.
     var mark: String?
+    /// A small word after its name: "Backup" on the one that hears him while the listening model gets ready.
+    var tag: String?
     let tap: () -> Void
     @ViewBuilder var extra: () -> Extra
 
@@ -30,7 +32,13 @@ struct ChoiceCard<Extra: View>: View {
                         Image(mark).resizable().scaledToFit().frame(width: 24, height: 24).foregroundStyle(Palette.ink)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ink)
+                        HStack(spacing: 6) {
+                            Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ink)
+                            if let tag {
+                                Text(tag).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(Palette.ink)
+                                    .padding(.horizontal, 6).frame(minHeight: 18).background(Palette.raised, in: Capsule())
+                            }
+                        }
                         if !subtitle.isEmpty { Text(subtitle).font(.system(size: 14)).foregroundStyle(Palette.soft) }
                     }
                     Spacer(minLength: 0)
@@ -245,11 +253,16 @@ struct ChoicePicker: View {
     var body: some View {
         VStack(spacing: 10) {
             ForEach(all.filter { more || !$0.more || $0.chosen }, id: \.id) { c in
-                ChoiceCard(title: c.title, subtitle: c.line, chosen: c.chosen, open: open == c.id || c.isWorking) {
+                ChoiceCard(title: c.title, subtitle: c.line, chosen: c.chosen, open: open == c.id || c.isWorking, tag: c.backup ? "Backup" : nil) {
                     tapped(c)
                 } extra: {
                     extra(c)
                 }
+                // Settings: which one hears him while the listening model gets ready, picked from the same list
+                .modifier(BackupMenu(choice: c, shown: mode == .settings) { id in
+                    wrong = nil
+                    model.chooseBackup(job, id) { wrong = $0 }
+                })
                 .id(c.id)
             }
             MoreServices(shown: $more)
@@ -327,6 +340,23 @@ struct ChoicePicker: View {
                     if c.key && c.hasKey { Button("Change key") { open = c.id }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain) }
                 }
             }
+        }
+    }
+}
+
+/// On a listening card in Settings, the way to make it his backup, or stop: the core says which it can be.
+private struct BackupMenu: ViewModifier {
+    let choice: Choice
+    let shown: Bool
+    let pick: (String?) -> Void
+
+    func body(content: Content) -> some View {
+        if shown && choice.backup {
+            content.contextMenu { Button("Stop using as backup") { pick(nil) } }
+        } else if shown && choice.canBackUp {
+            content.contextMenu { Button("Use as backup") { pick(choice.id) } }
+        } else {
+            content
         }
     }
 }
