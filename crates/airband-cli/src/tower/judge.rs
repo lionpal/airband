@@ -9,6 +9,8 @@ mod asked;
 mod brief;
 #[cfg(test)]
 mod eval;
+#[cfg(test)]
+mod neutral;
 mod chosen;
 mod later;
 mod models;
