@@ -208,6 +208,13 @@ struct ContextView: View {
     private var before: [ChatMessage] { model.view.context ?? [] }
 
     var body: some View {
+        page
+            // away with the thumb: the half button on his edge, or a swipe in from it
+            .overlay { EdgeBack(label: "Close") { dismiss() } }
+            .swipeInToClose { dismiss() }
+    }
+
+    private var page: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(model.fromAndComputer(m)).font(.system(size: 20, weight: .bold))

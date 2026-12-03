@@ -411,16 +411,9 @@ extension FeedView {
             }
             // back with one tap of the thumb holding the phone: half a button hanging off the middle of the left
             // edge, see-through, so it covers almost nothing. It goes as a swipe back does
-            .overlay(alignment: .leading) {
+            .overlay {
                 if team != nil && backDrag == 0 {
-                    Button { goBack() } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 14, weight: .bold)).foregroundStyle(Palette.ink.opacity(0.85))
-                            .frame(width: 26, height: 60)
-                            .background(Palette.raised.opacity(0.55), in: UnevenRoundedRectangle(bottomTrailingRadius: 30, topTrailingRadius: 30))
-                            // a bigger place to tap than to see
-                            .frame(width: 44, height: 80, alignment: .leading).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("Back").transition(.opacity)
+                    EdgeBack(label: "Back") { goBack() }.transition(.opacity)
                 }
             }
             .onAppear { chatWidth = g.size.width }
