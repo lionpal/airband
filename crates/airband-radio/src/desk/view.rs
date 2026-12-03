@@ -433,8 +433,7 @@ pub(super) fn no_way_in(callsign: &str) -> String {
     format!("airband can\u{2019}t send messages to {callsign}.")
 }
 
-/// What is on its way: not yet sent, then sent and not yet back in the chat (for [`super::LANDING`] at most),
-/// and what was not delivered, which stays until he lets it go or sends it again and it is. Each is shown where
+/// What is on its way and needs saying: still being tried a while, and what was not delivered, which stays until he lets it go or sends it again and it is. Each is shown where
 /// he sent it from, and with any agent it was for: looking at everyone, all of it.
 /// Words sent to several computers at once (a tag on agents of each) are one line under one id: shown once,
 /// and not at all once the chat has them from one of those computers, unless a copy was not delivered, which
@@ -451,7 +450,9 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
         (Some(r), None) => o.sent_from.room.as_deref() == Some(r) || about(o).iter().any(|x| room_of(x).as_deref() == Some(r)),
     };
     let mut shown: Vec<(Outgoing, Vec<String>)> = Vec::new();
-    let waiting = state.computers.iter().flat_map(|s| s.radio.unsent().into_iter().chain(s.landing.iter().filter(|(_, at)| at.elapsed() < super::LANDING).map(|(o, _)| o.clone())));
+    // only what is still waiting: one that has gone (landing) is neither being tried nor undelivered, and its
+    // line in the chat stands for it until the chat has it
+    let waiting = state.computers.iter().flat_map(|s| s.radio.unsent());
     // one handed over is in the chat already, as his line, and shown there as held or not
     // one on its way is in the feed already, as it will be in the chat ([`on_its_way`]): here is only one that
     // was not delivered, with what he can do about it, and one whose tries have gone on a while, with how they
