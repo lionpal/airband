@@ -110,7 +110,7 @@ pub fn run(on: &mut impl Answers) {
     assert_eq!(asked, ["agent-a", "agent-b"]);
     // each by what it is called, as it is said
     let names: Vec<String> = who.ask.iter().map(|id| callsign(world.agents.iter().find(|a| a.id == id).expect("asked among its agents")).text()).collect();
-    assert_eq!((who.say.as_str(), who.listen, who.done, who.undelivered.as_deref()), (super::rules::who_for(&names).as_str(), true, false, None::<&Undelivered>));
+    assert_eq!((who.say.as_str(), who.listen, (who.came == crate::radio::Came::Done), who.undelivered.as_deref()), (super::rules::who_for(&names).as_str(), true, false, None::<&Undelivered>));
     // the same words again, by the same id: answered the same, and nothing done twice
     let again = reply(on, &said("u-1", "how is it going"));
     assert_eq!((again.say, again.ask), (who.say, who.ask));

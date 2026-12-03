@@ -22,10 +22,8 @@ fn full() -> Feed {
         recommended: Some(0),
         read: Some("the plan".into()),
         own_session: true,
-        queued: true,
+        delivery: crate::radio::Delivery::Queued,
         seen: Some(1),
-        cancelled: true,
-        held_there: true,
         permission: true,
         pictures: vec![Picture { id: "p1".into(), width: 1, height: 1, bytes: 1 }],
         agent: Some("a1".into()),
@@ -57,13 +55,12 @@ fn full() -> Feed {
     };
     let reply = Reply {
         say: "x".into(),
-        done: true,
+        came: crate::radio::Came::Done,
         listen: true,
         ask: vec!["a1".into()],
         elsewhere: Some("a2".into()),
         question: Some(QuestionId::new("q1")),
         undelivered: Some(Box::new(Undelivered::Missed { missed: vec![Missed { agent: "a1".into(), why: NotReachable::TurnedAway }] })),
-        request_over: true,
         pending: vec!["a1".into()],
         settles: Some(QuestionId::new("q0")),
     };
@@ -226,4 +223,40 @@ fn every_value_of_every_enum_in_a_feed_is_one_version_8_spells() {
     }
     let Rejected::TooOld = Rejected::TooOld.in_version(8);
     assert_eq!(in8(serde_json::to_value(Rejected::TooOld).unwrap()), "too_old");
+}
+
+/// What can only be one of several is one value in Rust, and on the wire still the flags a peer of before reads
+/// and writes: an answer done or over, a message queued, held there or cancelled, a push sent or not. Two at
+/// once is no state at all, and is refused as it is read.
+#[test]
+fn a_state_that_is_one_of_several_is_one_and_says_it_as_before() {
+    use crate::radio::{Came, Delivery};
+    use crate::relay::{NotPushed, PushAnswer};
+    let reply = |came| serde_json::to_value(Reply { came, ..Reply::default() }).unwrap();
+    assert_eq!((reply(Came::Done)["done"].clone(), reply(Came::Done).get("request_over")), (serde_json::json!(true), None));
+    assert_eq!((reply(Came::RequestOver)["request_over"].clone(), reply(Came::RequestOver).get("done")), (serde_json::json!(true), None));
+    assert!(reply(Came::Told).get("done").is_none() && reply(Came::Told).get("request_over").is_none());
+    for (json, came) in [(r#"{"say":"x"}"#, Came::Told), (r#"{"say":"x","done":true}"#, Came::Done), (r#"{"say":"x","request_over":true}"#, Came::RequestOver)] {
+        assert_eq!(serde_json::from_str::<Reply>(json).unwrap().came, came);
+    }
+    assert!(serde_json::from_str::<Reply>(r#"{"say":"x","done":true,"request_over":true}"#).is_err());
+    let message = |extra: serde_json::Value| {
+        let mut m = serde_json::to_value(full().messages[0].clone()).unwrap();
+        for k in ["queued", "held_there", "cancelled"] {
+            m.as_object_mut().unwrap().remove(k);
+        }
+        m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value::<Message>(m)
+    };
+    assert_eq!(message(serde_json::json!({})).unwrap().delivery, Delivery::Free);
+    assert_eq!(message(serde_json::json!({ "queued": true })).unwrap().delivery, Delivery::Queued);
+    assert_eq!(message(serde_json::json!({ "held_there": true })).unwrap().delivery, Delivery::HeldThere);
+    assert_eq!(message(serde_json::json!({ "cancelled": true })).unwrap().delivery, Delivery::Cancelled);
+    assert!(message(serde_json::json!({ "queued": true, "cancelled": true })).is_err());
+    let held = serde_json::to_value(Message { delivery: Delivery::HeldThere, ..full().messages[0].clone() }).unwrap();
+    assert!(held["held_there"] == true && held.get("queued").is_none() && held.get("cancelled").is_none());
+    assert_eq!(serde_json::to_value(PushAnswer::Sent).unwrap(), serde_json::json!({ "sent": true, "why": null }));
+    assert_eq!(serde_json::from_str::<PushAnswer>(r#"{"sent":false,"why":"gone"}"#).unwrap(), PushAnswer::NotSent(NotPushed::Gone));
+    assert_eq!(serde_json::from_str::<PushAnswer>(r#"{"sent":false}"#).unwrap(), PushAnswer::Unsaid);
+    assert!(serde_json::from_str::<PushAnswer>(r#"{"sent":true,"why":"gone"}"#).is_err());
 }

@@ -59,5 +59,5 @@ pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, r
     inner.record(Entry::his(line, std::slice::from_ref(&session), shown));
     inner.touch(&entry);
     // his answer was taken as he gave it, and is in the chat as his own line: the words only confirm it
-    say(&if question { Say::SentToIt } else { Say::Answered { allow } }.said()).map(|r| Reply { done: true, ..r })
+    say(&if question { Say::SentToIt } else { Say::Answered { allow } }.said()).map(|r| Reply { came: airband_core::radio::Came::Done, ..r })
 }

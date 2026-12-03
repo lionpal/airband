@@ -60,7 +60,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     let his = || app.read().log.iter().filter(|e| e.his).map(|e| (e.id.clone(), e.full.clone())).collect::<Vec<_>>();
     let card = card_of(&super::ask(&app, ask()).id);
     let reply = super::answer(&app, "radio", ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true)).expect("it answers the request");
-    assert!(reply.done);
+    assert!((reply.came == airband_core::radio::Came::Done));
     assert_eq!(his(), [("d0af0c1603f65c0760ed2abc".to_string(), ALLOW.to_string())]);
     // an id already in the chat is never taken twice: the line gets one of its own
     let card = card_of(&super::ask(&app, ask()).id);

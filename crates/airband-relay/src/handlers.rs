@@ -331,7 +331,7 @@ impl Drop for Waiting {
 /// address belongs to. Only the channel's own tower may ask, each channel only so often, and nothing of what
 /// is passed on can be read here. Neither the address nor the notification is logged or kept.
 pub(super) async fn wake_phone(State(relay): State<Arc<Relay>>, Path(channel): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    let not = |code: StatusCode, why: NotPushed| (code, axum::Json(PushAnswer::not_sent(why))).into_response();
+    let not = |code: StatusCode, why: NotPushed| (code, axum::Json(PushAnswer::NotSent(why))).into_response();
     if !held(&relay.limits).push_by_address.allow(&caller(&headers), Instant::now()) {
         return not(StatusCode::TOO_MANY_REQUESTS, NotPushed::TooManyFromAddress);
     }
@@ -346,7 +346,7 @@ pub(super) async fn wake_phone(State(relay): State<Arc<Relay>>, Path(channel): P
     }
     match relay.push.send(&ask).await {
         None => not(StatusCode::SERVICE_UNAVAILABLE, NotPushed::NoSuchService),
-        Some(push::Outcome::Sent) => (StatusCode::OK, axum::Json(PushAnswer { sent: true, ..PushAnswer::default() })).into_response(),
+        Some(push::Outcome::Sent) => (StatusCode::OK, axum::Json(PushAnswer::Sent)).into_response(),
         Some(push::Outcome::Gone) => not(StatusCode::GONE, NotPushed::Gone),
         Some(push::Outcome::Refused(said)) => {
             // the service's own words are for this log only; the tower is told the status, as a fact
@@ -1087,17 +1087,17 @@ mod tests {
                 let res = wake_phone(State(relay), Path(channel), headers, Bytes::from(body)).await;
                 let status = res.status().as_u16();
                 let answer: PushAnswer = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap_or_default();
-                (status, answer.sent, answer.why)
+                (status, answer)
             }
         };
         // not the channel's tower: nothing is sent
         assert_eq!(ask("someone-else", airband_core::relay::PushService::Apns, "aa11").await.0, 403);
         assert_eq!(seen.load(Ordering::SeqCst), 0);
-        assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "aa11").await, (200, true, None));
-        assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "bb22").await, (410, false, Some(NotPushed::Gone)));
-        assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "cc33").await, (410, false, Some(NotPushed::Gone)));
+        assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "aa11").await, (200, PushAnswer::Sent));
+        assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "bb22").await, (410, PushAnswer::NotSent(NotPushed::Gone)));
+        assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "cc33").await, (410, PushAnswer::NotSent(NotPushed::Gone)));
         // the service's own word for a refusal is never passed on: the tower is told its status
-        assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "dd44").await, (502, false, Some(NotPushed::Refused { status: 503 })));
+        assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "dd44").await, (502, PushAnswer::NotSent(NotPushed::Refused { status: 503 })));
         assert_eq!(seen.load(Ordering::SeqCst), 4);
         // an address that is not one
         assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "aa11/../x").await.0, 400);

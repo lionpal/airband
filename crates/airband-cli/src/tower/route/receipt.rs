@@ -122,7 +122,7 @@ pub(super) fn after_stopping(app: &App, handed: &store::Handed) -> Reply {
         .collect();
     let failed: Vec<String> = missed.iter().map(|(_, n)| n.clone()).collect();
     let undelivered = (!missed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: missed.into_iter().map(|(m, _)| m).collect() }));
-    Reply { done: undelivered.is_none(), undelivered, ..reply(Say::SentTo { sent: &sent, failed: &failed }.said(), false) }
+    Reply { came: if undelivered.is_none() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, ..reply(Say::SentTo { sent: &sent, failed: &failed }.said(), false) }
 }
 
 #[cfg(test)]

@@ -346,9 +346,12 @@ impl Inner {
             read: e.read.clone(),
             own_session: e.own_session,
             seen: e.seen,
-            queued: e.held == Some(Held::Queued),
-            cancelled: matches!(e.held, Some(Held::Cancelled | Held::TurnedAway)),
-            held_there: e.held == Some(Held::There),
+            delivery: match e.held {
+                None | Some(Held::Dismissed) => airband_core::radio::Delivery::Free,
+                Some(Held::Queued) => airband_core::radio::Delivery::Queued,
+                Some(Held::There) => airband_core::radio::Delivery::HeldThere,
+                Some(Held::Cancelled | Held::TurnedAway) => airband_core::radio::Delivery::Cancelled,
+            },
             // a question put through the same door is an ordinary question to him: any answer will do
             // only while the harness is still waiting on it
             permission: e.leave.is_some() && e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.decided.is_none())),

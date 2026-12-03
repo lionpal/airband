@@ -181,7 +181,7 @@ impl Chat {
 
 /// A line with nothing in it but its words and whose it is.
 fn line(id: String, at: u64, text: String) -> Message {
-    Message { seq: 0, id, at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, queued: false, seen: None, cancelled: false, held_there: false, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
+    Message { seq: 0, id, at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, read: None, own_session: false, delivery: airband_core::radio::Delivery::Free, seen: None, permission: false, pictures: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None }
 }
 
 impl DemoTower {
@@ -288,9 +288,9 @@ impl DemoTower {
             Some(Act::Verdict { allow }) => match waiting.map(|l| (l, &l.is)) {
                 Some((l, Is::Permission { allow: allowed, deny })) => {
                     self.answered(chat, l, u, if *allow { allowed } else { deny });
-                    Reply { say: rules::answered(*allow).into(), done: true, ..Reply::default() }
+                    Reply { say: rules::answered(*allow).into(), came: airband_core::radio::Came::Done, ..Reply::default() }
                 }
-                _ => Reply { say: rules::REQUEST_OVER.into(), request_over: true, ..Reply::default() },
+                _ => Reply { say: rules::REQUEST_OVER.into(), came: airband_core::radio::Came::RequestOver, ..Reply::default() },
             },
             Some(Act::Option { index }) => match waiting.map(|l| (l, &l.is)) {
                 Some((l, Is::Question { options })) if (*index as usize) < options.len() => self.answered(chat, l, u, &options[*index as usize].reply),
@@ -371,7 +371,7 @@ impl DemoTower {
             chat.add(said(a, id, now, reply.to_string()));
         }
         self.moved.notify_all();
-        Reply { say: rules::sent_to(&to.iter().map(|a| a.callsign().shown()).collect::<Vec<_>>(), &[] as &[String]), done: true, ..Reply::default() }
+        Reply { say: rules::sent_to(&to.iter().map(|a| a.callsign().shown()).collect::<Vec<_>>(), &[] as &[String]), came: airband_core::radio::Came::Done, ..Reply::default() }
     }
 
     /// A line whole, as it is shown or as it is read out.

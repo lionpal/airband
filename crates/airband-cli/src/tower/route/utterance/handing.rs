@@ -154,7 +154,7 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
     // it reached everyone it was for: the words only confirm that
     // the words he was asked "Who is that for?" about reached everyone: the radio lets go of them
     let settles = (failed.is_empty() && !sent.is_empty()).then(|| to.settles.clone()).flatten();
-    let reply = Reply { done: failed.is_empty() && !sent_names.is_empty(), undelivered, pending, settles, ..reply };
+    let reply = Reply { came: if failed.is_empty() && !sent_names.is_empty() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, pending, settles, ..reply };
     inner.due(said, radio, &reply);
     reply
 }

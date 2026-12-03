@@ -53,7 +53,7 @@ impl InVersion for Feed {
 
 impl InVersion for Message {
     fn in_version(self, version: u32) -> Self {
-        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, read, own_session, queued, seen, cancelled, held_there, permission, pictures, agent, rev, links, open, not_read, news, note } = self;
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, read, own_session, delivery, seen, permission, pictures, agent, rev, links, open, not_read, news, note } = self;
         Message {
             seq,
             id,
@@ -72,10 +72,8 @@ impl InVersion for Message {
             recommended,
             read,
             own_session,
-            queued,
+            delivery,
             seen,
-            cancelled,
-            held_there,
             permission,
             pictures,
             agent,
@@ -115,8 +113,8 @@ impl InVersion for Outcome {
 
 impl InVersion for Reply {
     fn in_version(self, version: u32) -> Self {
-        let Reply { say, done, listen, ask, elsewhere, question, undelivered, request_over, pending, settles } = self;
-        Reply { say, done, listen, ask, elsewhere, question, undelivered: undelivered.map(|u| Box::new(u.in_version(version))), request_over, pending, settles }
+        let Reply { say, came, listen, ask, elsewhere, question, undelivered, pending, settles } = self;
+        Reply { say, came, listen, ask, elsewhere, question, undelivered: undelivered.map(|u| Box::new(u.in_version(version))), pending, settles }
     }
 }
 

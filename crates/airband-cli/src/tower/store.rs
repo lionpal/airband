@@ -444,7 +444,7 @@ impl Store {
                 // what the reader said is for this computer's log; he is told it was answered
                 Err(e) => {
                     log(format!("database: the answer kept for utterance {id} could not be read ({e})"));
-                    Receipt::Done(Reply { say: "This was already answered; the answer could not be read.".into(), listen: false, done: true, ..Reply::default() })
+                    Receipt::Done(Reply { say: "This was already answered; the answer could not be read.".into(), listen: false, came: airband_core::radio::Came::Done, ..Reply::default() })
                 }
             },
             // A receipt with no answer: the tower stopped part way. If the words had already reached an agent,

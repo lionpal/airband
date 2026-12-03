@@ -297,17 +297,57 @@ pub fn quick_defaults() -> Vec<Quick> {
     .collect()
 }
 
+/// How an utterance came out, as far as what the tower says back goes. One of three, never two.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "CameOnTheWire", into = "CameOnTheWire")]
+pub enum Came {
+    /// Not as he asked, or not whole: `say` tells him what happened, and a radio with a screen shows it.
+    #[default]
+    Told,
+    /// What he asked was done, whole, and `say` only confirms it. A radio with a screen already shows it (his
+    /// words are in the chat), so it does not show `say`.
+    Done,
+    /// It answered a request for leave that had ended already: nothing was allowed or refused, and `say` says so.
+    RequestOver,
+}
+
+/// [`Came`] as the wire has always said it: two flags, at most one set.
+#[derive(Serialize, Deserialize)]
+struct CameOnTheWire {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    done: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    request_over: bool,
+}
+
+impl TryFrom<CameOnTheWire> for Came {
+    type Error = &'static str;
+    fn try_from(w: CameOnTheWire) -> Result<Came, &'static str> {
+        match (w.done, w.request_over) {
+            (false, false) => Ok(Came::Told),
+            (true, false) => Ok(Came::Done),
+            (false, true) => Ok(Came::RequestOver),
+            (true, true) => Err("an answer is not both done and over"),
+        }
+    }
+}
+
+impl From<Came> for CameOnTheWire {
+    fn from(c: Came) -> CameOnTheWire {
+        CameOnTheWire { done: c == Came::Done, request_over: c == Came::RequestOver }
+    }
+}
+
 /// The tower's answer to an utterance.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Reply {
     /// Words to speak back ("Sent to shop two."); empty for nothing.
     #[serde(default)]
     pub say: String,
-    /// What he asked was done, whole, and `say` only confirms it. A radio with a screen already shows it
-    /// (his words are in the chat), so it shows `say` only when this is false: then something did not go as
-    /// he asked and he has to see it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub done: bool,
+    /// How it came out, as far as `say` goes: done whole, a request for leave already over, or neither. On the
+    /// wire as `done` and `request_over`, never both.
+    #[serde(flatten)]
+    pub came: Came,
     /// Open the microphone again after speaking.
     #[serde(default)]
     pub listen: bool,
@@ -331,9 +371,6 @@ pub struct Reply {
     /// Boxed: most answers have none, and every answer is moved about whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undelivered: Option<Box<Undelivered>>,
-    /// It answered a request for leave that had ended already: nothing was allowed or refused, and `say` says so.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub request_over: bool,
     /// Agents whose tool took his words and has yet to say whether it lets them in: it may hold them at his
     /// computer for him to let in there, or turn them away. By id. The radio keeps the message until the tower
     /// answers the same utterance again with none of these left: then each is among `undelivered` or got it.

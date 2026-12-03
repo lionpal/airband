@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn in_the_car_words_his_computer_could_not_place_are_asked_about_aloud_and_his_answer_takes_them() {
         use airband_core::ids::QuestionId;
-        let tower = Arc::new(Answering { replies: Mutex::new(vec![Reply { say: "Sent to airband.".into(), done: true, settles: Some(QuestionId::new("q1")), ..Reply::default() }]), got: Mutex::default() });
+        let tower = Arc::new(Answering { replies: Mutex::new(vec![Reply { say: "Sent to airband.".into(), came: airband_core::radio::Came::Done, settles: Some(QuestionId::new("q1")), ..Reply::default() }]), got: Mutex::default() });
         let link = Link::through(tower.clone(), crate::link::Trail::open(None));
         let (session, store, wake) = (Session::default(), Store::open("", None), Wake::default());
         let line = CallLine { link: &link, session: &session, store: &store, wake: &wake };

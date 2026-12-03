@@ -133,7 +133,7 @@ fn button_words(act: Option<&Act>) -> Option<&'static str> {
 /// plain yes allows it; if his words do not settle it, nothing is decided. `None` when this was not about leave.
 async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
     let re = said.re.as_deref();
-    let over = || Reply { request_over: true, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
+    let over = || Reply { came: airband_core::radio::Came::RequestOver, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
     let verdict = match permit::asked_leave(app, re) {
         permit::Leave::No => None,
         // an answer to a request that is over answers nothing, and is not passed to the agent as if it did
@@ -485,12 +485,12 @@ mod tests {
         };
         let reply = after_stopping(&app, &handed);
         assert_eq!(reply.say, "Sent to shop one. Could not reach shop two and garden one.");
-        assert!(!reply.done);
+        assert!(reply.came != airband_core::radio::Came::Done);
         assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "b".into(), why: NotReachable::Failed }, Missed { agent: "c".into(), why: NotReachable::Untold }] }));
         // everyone it was for: it went
         let all = store::Handed { intended: Some(vec![("a".into(), "old a".into())]), reached: vec![(Some("a".into()), "old a".into())], failed: Vec::new() };
         let reply = after_stopping(&app, &all);
-        assert_eq!((reply.say.as_str(), reply.done, reply.undelivered), ("Sent to shop one.", true, None));
+        assert_eq!((reply.say.as_str(), (reply.came == airband_core::radio::Came::Done), reply.undelivered), ("Sent to shop one.", true, None));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -528,7 +528,7 @@ mod tests {
         let said = airband_core::radio::Utterance { text: "fifteen letters".into(), id: "u1".into(), to: vec!["c02ccdbf-1".into()], ..Default::default() };
         let reply = on_utterance(&app, "radio", "fifteen letters", &said).await;
         assert_eq!(reply.undelivered.as_deref(), Some(&Undelivered::Missed { missed: vec![Missed { agent: "c02ccdbf-1".into(), why: NotReachable::NoWayIn }] }));
-        assert!(!reply.done);
+        assert!(reply.came != airband_core::radio::Came::Done);
         let lines = crate::tower::logged::take();
         // no line reads as if it went: the one about it says it was not delivered, by id and kind
         assert!(lines.iter().all(|l| !l.contains("passed on") && !l.contains("None")), "{lines:?}");

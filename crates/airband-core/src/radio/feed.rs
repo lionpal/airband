@@ -224,21 +224,14 @@ pub struct Message {
     /// and offers to take the agent over, after which his words reach it as his own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_session: bool,
-    /// Something he said that is waiting its turn: the agent is in the middle of something, and the tower
-    /// holds this until it stops. He can still take it back (`POST unsend`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub queued: bool,
+    /// For something he said: whether it is waiting, held at his computer, or did not go. On the wire as
+    /// `queued`, `held_there` and `cancelled`, at most one of them.
+    #[serde(flatten)]
+    pub delivery: Delivery,
     /// For something he said: when the agent it went to took it in, in milliseconds since 1970, once that is
     /// known. An agent in the middle of something may not read a message for a long while after it is delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
-    /// It did not go: he took it back before it was delivered, or the tool of every agent it was for turned it
-    /// away. A radio stops showing it (one turned away is kept in its outbox as not delivered).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cancelled: bool,
-    /// Something he said that the agent's tool holds at his computer until he lets it in there.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub held_there: bool,
     /// This is a request for permission to do one thing, and its answer lets that thing happen on his computer.
     /// The only answers are the two given (allow, deny) or his own words, which refuse it and are passed on as
     /// the reason. A client must not offer a "do what you think best" answer on it.
@@ -427,4 +420,51 @@ pub struct Feed {
     /// utterance's id. One may be told more than once; a radio that has dealt with an id ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Settled>,
+}
+
+/// Where something he said stands on its way to the agents it is for. One of four, never two.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "DeliveryOnTheWire", into = "DeliveryOnTheWire")]
+pub enum Delivery {
+    /// Nothing holds it: it went, or it is not something he said.
+    #[default]
+    Free,
+    /// Waiting its turn: the agent is in the middle of something, and the tower holds this until it stops. He
+    /// can still take it back (`POST unsend`).
+    Queued,
+    /// The agent's tool holds it at his computer until he lets it in there.
+    HeldThere,
+    /// It did not go: he took it back before it was delivered, or the tool of every agent it was for turned it
+    /// away. A radio stops showing it (one turned away is kept in its outbox as not delivered).
+    Cancelled,
+}
+
+/// [`Delivery`] as the wire has always said it: three flags, at most one set.
+#[derive(Serialize, Deserialize)]
+struct DeliveryOnTheWire {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    queued: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    held_there: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cancelled: bool,
+}
+
+impl TryFrom<DeliveryOnTheWire> for Delivery {
+    type Error = &'static str;
+    fn try_from(w: DeliveryOnTheWire) -> Result<Delivery, &'static str> {
+        match (w.queued, w.held_there, w.cancelled) {
+            (false, false, false) => Ok(Delivery::Free),
+            (true, false, false) => Ok(Delivery::Queued),
+            (false, true, false) => Ok(Delivery::HeldThere),
+            (false, false, true) => Ok(Delivery::Cancelled),
+            _ => Err("a message is in one place on its way, not two"),
+        }
+    }
+}
+
+impl From<Delivery> for DeliveryOnTheWire {
+    fn from(d: Delivery) -> DeliveryOnTheWire {
+        DeliveryOnTheWire { queued: d == Delivery::Queued, held_there: d == Delivery::HeldThere, cancelled: d == Delivery::Cancelled }
+    }
 }
