@@ -192,6 +192,19 @@ pub struct Picture {
     pub height: u32,
     /// How large the copy is, so a client can decide when to fetch it.
     pub bytes: u32,
+    /// The picture is a video's first frame: the video itself, which `video/<id>` has. Nothing for a picture.
+    /// New in `airband.radio/9`; left out by an older tower.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<PictureVideo>,
+}
+
+/// The video a picture is the first frame of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureVideo {
+    /// Its id on the tower: `video/<id>` has it, in parts.
+    pub id: String,
+    /// How large it is.
+    pub bytes: u64,
 }
 
 /// `GET picture/<id>?from=<byte>`: the next part of a picture's file. The radio asks again from `next` until

@@ -269,6 +269,7 @@ impl Desk {
             agents_open: state.agents_open,
             listed,
             whole,
+            videos: state.videos.clone(),
             working,
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
             tools: used,

@@ -239,6 +239,8 @@ pub struct DeskView {
     pub agents_open: bool,
     /// For each long message in the feed he opened: all of what it wrote, or how fetching it stands.
     pub whole: HashMap<String, DeskWhole>,
+    /// Each video he played, by its id on his computer ([`ChatVideo::id`]): the file, or how fetching it stands.
+    pub videos: HashMap<String, DeskVideo>,
     /// Who is at work now in what he is looking at, each with its team's colour: shown at the foot of the chat,
     /// where a chat shows who is typing.
     pub working: Vec<DeskWorker>,
@@ -279,6 +281,19 @@ pub struct DeskLook {
     pub height: u32,
     /// For a video: how long it is, in seconds.
     pub seconds: Option<f64>,
+    /// It is a video: the file is kept on this phone once he sends it, to play.
+    pub video: bool,
+}
+
+/// A video he plays, as the viewer shows it ([`Desk::open_video`]).
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum DeskVideo {
+    /// Being fetched from his computer: how much of it has come, from 0 to 1.
+    Loading { got: f64 },
+    /// The video, as a file on this phone.
+    Here { path: String },
+    /// It could not be had: why, in his computer's words or the phone's. He can ask again.
+    Failed { why: String },
 }
 
 /// All of what an agent wrote, for a long message he opened ([`Desk::open_whole`]).

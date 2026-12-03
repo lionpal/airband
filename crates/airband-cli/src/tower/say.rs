@@ -36,6 +36,8 @@ pub(super) enum Say<'a> {
     FolderUnopened,
     /// A picture could not be read, and why.
     PictureUnread,
+    /// A video he attached could not be read.
+    VideoUnread,
     /// Who his words reached, and who they did not, by name.
     SentTo { sent: &'a [String], failed: &'a [String] },
     /// What to say to start an agent with work to do: in this project, or with none named.
@@ -95,6 +97,7 @@ impl Say<'_> {
             },
             Say::FolderUnopened => "That folder cannot be opened from here.".into(),
             Say::PictureUnread => "airband could not read that picture.".into(),
+            Say::VideoUnread => "airband could not read that video.".into(),
             Say::SentTo { sent, failed } => airband_core::radio::rules::sent_to(sent, failed),
             Say::HowToLaunch(Some(project)) => format!("What should it do? Say launch {project}, then the task."),
             Say::HowToLaunch(None) => "What should it do? Say launch, then the task.".into(),

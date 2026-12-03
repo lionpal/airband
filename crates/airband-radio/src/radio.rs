@@ -3,6 +3,7 @@ use super::*;
 use airband_core::radio::wire::{self, Nothing, at};
 mod asks;
 mod picture;
+mod video;
 mod upload;
 mod wake;
 pub(crate) use upload::UploadEnd;

@@ -201,6 +201,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Utterance, _, _>(r, utterance);
     let r = serve::<at::Feed, _, _>(r, feed);
     let r = serve::<at::Picture, _, _>(r, picture_part);
+    let r = serve::<at::Video, _, _>(r, video_part);
     let r = serve::<at::ReadsOffered, _, _>(r, reads_offered);
     let r = serve::<at::Reads, _, _>(r, feed::reads);
     let r = serve::<at::Message, _, _>(r, message);
