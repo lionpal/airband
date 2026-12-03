@@ -62,12 +62,12 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
             let doc = bytes_of(words.first().ok_or(USAGE)?)?;
             let text = std::str::from_utf8(&doc).map_err(|e| e.to_string())?;
             if let Some(sig) = words.get(1) {
-                catalog::signed(&doc, &text_of(sig)?)?;
+                catalog::signed(&doc, &text_of(sig)?).map_err(|e| e.to_string())?;
             }
             // every row of it is one this source can use: summaries by this program, listening and speaking by
             // the phone's core. What it would leave out is a mistake in a row, or an interface nobody has
             // written yet
-            let c = catalog::inspect(text)?;
+            let c = catalog::inspect(text).map_err(|e| e.to_string())?;
             let usable = |o: &airband_core::providers::Offer| match o.job {
                 airband_core::providers::Job::Summary => crate::providers::speaks(o),
                 airband_core::providers::Job::Voice | airband_core::providers::Job::Ears => airband_radio::can_use(o),
@@ -78,7 +78,7 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
             }
             if let Some(before) = read.flag("against") {
                 let before = text_of(before)?;
-                catalog::would_take(text, &before)?;
+                catalog::would_take(text, &before).map_err(|e| e.to_string())?;
                 println!("This build, holding the copy published before, would take it in its place.");
             }
             println!("Number {}: {} providers and {} models for the phone, and this version of airband can use every one.", c.rev, c.providers.len(), c.models.len());

@@ -77,7 +77,7 @@ pub(super) struct Inner {
     /// (`push::withdraw_ended`).
     pub(super) ended: Vec<super::push::Ending>,
     /// Ids of things he said that this tower is working out an answer to right now.
-    pub(super) answering: HashSet<String>,
+    pub(super) answering: Answering,
     /// What he said that has just been answered, by its id, with the answer: written by the saver with the
     /// chat lines that came of it, in one go, so an answer is never on record while its line is not.
     pub(super) answered: Vec<Answered>,
@@ -101,6 +101,44 @@ pub(super) struct Offering {
 }
 
 /// Something he said that has been answered, by the id it came with, and the answer: written to its receipt.
+/// What he said that the tower is working out an answer to right now, by id, and whether it was asked after
+/// again meanwhile: a radio that asks again every moment is said in the log once, not each time.
+#[derive(Debug, Default)]
+pub(in crate::tower) struct Answering(HashMap<String, bool>);
+
+/// What came of taking an id to answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::tower) enum Taking {
+    /// It was not being answered: the one asking now answers it.
+    First,
+    /// It is being answered already; `first_time` the first time it was asked after meanwhile.
+    Again { first_time: bool },
+}
+
+impl Answering {
+    /// Take this id to answer, unless it is being answered already.
+    pub(in crate::tower) fn take(&mut self, id: &str) -> Taking {
+        match self.0.get_mut(id) {
+            None => {
+                self.0.insert(id.to_string(), false);
+                Taking::First
+            }
+            Some(asked_after) => Taking::Again { first_time: !std::mem::replace(asked_after, true) },
+        }
+    }
+    /// It is no longer being answered.
+    pub(in crate::tower) fn done(&mut self, id: &str) {
+        self.0.remove(id);
+    }
+    #[cfg(test)]
+    pub(in crate::tower) fn has(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+    pub(in crate::tower) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(in crate::tower) struct Answered {
     pub(in crate::tower) id: String,

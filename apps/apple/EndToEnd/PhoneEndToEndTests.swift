@@ -355,9 +355,8 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(read.id, message)
         XCTAssertFalse(handed.contains { $0.id == reportLine }, "nothing superseded is read")
         XCTAssertEqual(read.agent, line.agent, "read as the agent's")
-        // the callsign is the agent's name as it is said ("shop five" for "shop 5"); the words after it are the chat's
-        // typed: waits for the words of a transmission apart from who said them (Transmission has only `say`)
-        XCTAssertEqual(read.say, read.callsign.prefix(1).uppercased() + read.callsign.dropFirst() + ". " + asked.body)
+        // the callsign is the agent's name as it is said ("shop five" for "shop 5"); the words read are the chat's
+        XCTAssertEqual(read.words, asked.body, "read in the notification's words")
 
         // a question asked while reading aloud is on, heard and not answered: its notification, its line in the
         // chat, the reminder it is read again as, and the reading of it before he answers all say the same
@@ -373,11 +372,11 @@ final class PhonePushTests: XCTestCase {
         let remindLine = try XCTUnwrap(remindView.feed.first { $0.id == reminded.first.id })
         XCTAssertEqual(remindLine.text, remindShown.body, "the chat says what the notification said")
         XCTAssertEqual(remindShown.body, try tower.words("remind-question"))
-        // typed: waits for the words of a transmission apart from who said them (Transmission has only `say`)
-        let callsign = reminded.first.callsign.prefix(1).uppercased() + reminded.first.callsign.dropFirst() + ". "
-        XCTAssertEqual(reminded.first.say, callsign + remindShown.body)
+        XCTAssertEqual(reminded.first.words, remindShown.body, "read in the notification's words")
         XCTAssertEqual(reminded.again.say, reminded.first.say, "the reminder in the very same words")
-        XCTAssertEqual(reminded.asked, reminded.first.say, "read before he answers it in the very same words")
+        XCTAssertEqual(reminded.asked.asked.words, reminded.first.words, "read before he answers it in the very same words")
+        XCTAssertEqual(reminded.asked.asked.from, reminded.first.callsign, "by the same name")
+        XCTAssertEqual(reminded.asked.text, reminded.first.say, "and read out whole the same")
     }
 
     /// Each registered set of buttons, by its name: the ids of its buttons in order.

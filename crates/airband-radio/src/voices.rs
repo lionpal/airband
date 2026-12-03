@@ -171,7 +171,7 @@ fn pump(mut sound: impl std::io::Read, sink: &mut dyn FnMut(&[u8]), stop: &dyn F
 impl Reach {
     /// A service reached as its row says, given `timeout` to answer each sentence.
     fn of(voice: &Use, by: &By, provider: &Provider, timeout: std::time::Duration) -> Result<Reach, Unsaid> {
-        let url = airband_core::providers::fill(by.text(crate::models::field::URL), &|field| voice.get(Job::Voice, field)).map_err(|why| Unsaid::Setting { why: why.said() })?;
+        let url = airband_core::providers::fill(by.text(crate::models::field::URL), &|field| voice.get(Job::Voice, field)).map_err(|why| Unsaid::Setting { why: why.to_string() })?;
         let rate = rate_in(by.said(crate::models::field::RATE))?;
         Reach::at(url, voice, by, provider, rate, timeout)
     }

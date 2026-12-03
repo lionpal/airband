@@ -916,7 +916,7 @@ mod tests {
                         serde_json::to_value(airband_core::radio::Outcome::Taken)
                     } else if call.path.starts_with("/v1/radio/message/") {
                         // one message whole: which form, and how it came, in its words
-                        serde_json::to_value(wire::MessageText { text: format!("{station}: {}", call.path) })
+                        serde_json::to_value(wire::MessageText { text: format!("{station}: {}", call.path), asked: None })
                     } else {
                         serde_json::to_value(airband_core::radio::Feed { station: station.into(), ..Default::default() })
                     };

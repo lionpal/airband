@@ -72,7 +72,11 @@ fn a_refusal_says_what_it_is_and_one_this_build_does_not_have_is_not_read() {
 
 #[test]
 fn answers_round_trip() {
-    assert_eq!(round(&MessageText { text: "hi".into() }), MessageText { text: "hi".into() });
+    assert_eq!(round(&MessageText { text: "hi".into(), asked: None }), MessageText { text: "hi".into(), asked: None });
+    let asked = MessageText { text: "Shop one. Ship it?".into(), asked: Some(Asked { from: "shop one".into(), words: "Ship it?".into() }) };
+    assert_eq!(round(&asked), asked);
+    // from a tower older than the parts: the text alone
+    assert_eq!(serde_json::from_str::<MessageText>(r#"{"text":"hi"}"#).unwrap(), MessageText { text: "hi".into(), asked: None });
     assert_eq!(round(&AttachmentNext { next: 7 }), AttachmentNext { next: 7 });
     assert_eq!(round(&ReadsSet { reads: "r".into() }), ReadsSet { reads: "r".into() });
     assert_eq!(round(&ReadyAnswer { waiting: 2 }), ReadyAnswer { waiting: 2 });

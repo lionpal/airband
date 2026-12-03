@@ -48,7 +48,7 @@ pub struct Check {
 pub enum KeyCheck {
     /// A setting the address is built from is not set, or is not something it can be: nothing was sent. `why`
     /// says which ([`fill`]).
-    BadSetting { why: Unfilled },
+    BadSetting { why: NotFilled },
     /// The service took it. `paid`: the request was one it charges for.
     Good { paid: bool },
     /// The service does not know this key.
@@ -77,7 +77,7 @@ impl KeyCheck {
     /// for one that did.
     pub fn said(&self, service: &str) -> Option<String> {
         match self {
-            KeyCheck::BadSetting { why } => Some(format!("{} The key was not kept.", why.said())),
+            KeyCheck::BadSetting { why } => Some(format!("{why} The key was not kept.")),
             other => other.trouble().map(|t| t.said_of_key(service)),
         }
     }
@@ -85,26 +85,34 @@ impl KeyCheck {
 
 /// Why an address could not be made from a row and his settings ([`fill`]).
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Unfilled {
-    /// The row's address is not well formed.
-    Malformed,
-    /// A setting the address starts with is not the whole address of a service: which, and what it is.
+pub enum NotFilled {
+    /// The address in the row is not well formed: a brace left open.
+    Unclosed,
+    /// The setting the address starts with is not the whole address of a service (it is `value`; empty when
+    /// it is not set).
     NotAnAddress { field: String, value: String },
-    /// A setting inside the address is not letters and digits: which, and what it is.
+    /// A setting inside the address is not letters and digits (it is `value`; empty when it is not set).
     NotAPart { field: String, value: String },
-    /// The address made names no place that can be reached, as it was made.
-    NoPlace { address: String },
+    /// The address it was filled in to (`url`) does not name a place to reach.
+    Nowhere { url: String },
 }
 
-impl Unfilled {
-    /// In words for him.
-    pub fn said(&self) -> String {
+/// In words for him.
+impl std::fmt::Display for NotFilled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unfilled::Malformed => "An address in the catalog is not well formed.".into(),
-            Unfilled::NotAnAddress { field, value } => format!("\"{value}\" is not something the setting {field} can be. It is the address of a service, like the usual one."),
-            Unfilled::NotAPart { field, value } => format!("\"{value}\" is not something the setting {field} can be. It is letters and digits, like the usual one."),
-            Unfilled::NoPlace { address } => format!("\u{201c}{address}\u{201d} is not an address. Check the settings for this service."),
+            NotFilled::Unclosed => f.write_str("An address in the catalog is not well formed."),
+            NotFilled::NotAnAddress { field, value } => write!(f, "\"{value}\" is not something the setting {field} can be. It is the address of a service, like the usual one."),
+            NotFilled::NotAPart { field, value } => write!(f, "\"{value}\" is not something the setting {field} can be. It is letters and digits, like the usual one."),
+            NotFilled::Nowhere { url } => write!(f, "“{url}” is not an address. Check the settings for this service."),
         }
+    }
+}
+
+/// Said as it is to him, where what fails is passed on as words.
+impl From<NotFilled> for String {
+    fn from(not: NotFilled) -> String {
+        not.to_string()
     }
 }
 
@@ -118,14 +126,14 @@ impl Unfilled {
 ///   `https://` address with a host and a path and nothing else, no login, question mark or fragment.
 ///
 /// Err says which setting is not that.
-pub fn fill(template: &str, setting: &dyn Fn(&str) -> String) -> Result<String, Unfilled> {
+pub fn fill(template: &str, setting: &dyn Fn(&str) -> String) -> Result<String, NotFilled> {
     use crate::template::Piece;
     let part = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':');
     let mut out = String::new();
     for (i, piece) in crate::template::pieces(template).enumerate() {
         match piece {
             Piece::Text(text) => out.push_str(text),
-            Piece::Unclosed(_) => return Err(Unfilled::Malformed),
+            Piece::Unclosed(_) => return Err(NotFilled::Unclosed),
             Piece::Place(field) => {
                 let value = setting(field).trim().to_string();
                 if i == 0 {
@@ -134,12 +142,12 @@ pub fn fill(template: &str, setting: &dyn Fn(&str) -> String) -> Result<String, 
                     let whole = crate::links::web(value).filter(|u| u.username().is_empty() && u.password().is_none() && u.query().is_none() && u.fragment().is_none());
                     let plain = value.bytes().all(|b| part(b) || matches!(b, b'/' | b'[' | b']'));
                     if whole.is_none() || !plain {
-                        return Err(Unfilled::NotAnAddress { field: field.into(), value: value.into() });
+                        return Err(NotFilled::NotAnAddress { field: field.to_string(), value: value.to_string() });
                     }
                     out.push_str(value);
                 } else {
                     if value.is_empty() || !value.bytes().all(part) {
-                        return Err(Unfilled::NotAPart { field: field.into(), value });
+                        return Err(NotFilled::NotAPart { field: field.to_string(), value });
                     }
                     out.push_str(&value);
                 }

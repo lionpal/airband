@@ -42,6 +42,11 @@ impl IntoResponse for No {
     }
 }
 
+/// A refusal, sent as one.
+pub(super) fn refused(refusal: Refusal) -> Response {
+    No(refusal).into_response()
+}
+
 /// Why it could not be done, in words for him.
 pub(super) fn no(why: impl std::fmt::Display) -> No {
     No(Refusal::told(why.to_string()))
@@ -270,7 +275,7 @@ pub(super) mod tests {
             let cwd = format!("/w/{}", WORLD.project);
             for a in WORLD.agents {
                 inner.check_in(&airband_core::agent::Agent { cwd: Some(cwd.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(a.id, "test") }).unwrap();
-                inner.held.push(held::Kept { id: a.id.into(), cwd: cwd.clone(), launcher: "held".into(), model: None, effort: None, session: None });
+                inner.held.push(held::Kept { id: a.id.into(), cwd: cwd.clone(), launcher: "held".into(), model: None, effort: None, session: None, mode: None });
                 inner.session(a.id).unwrap().waiting = !a.working;
             }
             for l in WORLD.lines {

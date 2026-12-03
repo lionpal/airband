@@ -2,6 +2,29 @@
   "id": "claude-code",
   "name": "Claude Code",
   "maker": "Anthropic",
+  "every_launcher": {
+    "models": {
+      "fable": "fable",
+      "opus": "opus",
+      "sonnet": "sonnet",
+      "haiku": "haiku"
+    },
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "with_model": [
+      "--model",
+      "{model}"
+    ],
+    "with_effort": [
+      "--effort",
+      "{effort}"
+    ]
+  },
   "launchers": [
     {
       "name": "claude-held",
@@ -15,27 +38,29 @@
         "--verbose",
         "{options}"
       ],
-      "models": {
-        "fable": "fable",
-        "opus": "opus",
-        "sonnet": "sonnet",
-        "haiku": "haiku"
+      "with_mode": {
+        "default": [],
+        "acceptEdits": [
+          "--permission-mode",
+          "acceptEdits"
+        ],
+        "auto": [
+          "--permission-mode",
+          "auto"
+        ],
+        "bypassPermissions": [
+          "--permission-mode",
+          "bypassPermissions"
+        ],
+        "dontAsk": [
+          "--permission-mode",
+          "dontAsk"
+        ],
+        "plan": [
+          "--permission-mode",
+          "plan"
+        ]
       },
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "with_model": [
-        "--model",
-        "{model}"
-      ],
-      "with_effort": [
-        "--effort",
-        "{effort}"
-      ],
       "held": {
         "by": "lines",
         "fresh": [
@@ -63,27 +88,6 @@
         "claude",
         "{options}",
         "{task}"
-      ],
-      "models": {
-        "fable": "fable",
-        "opus": "opus",
-        "sonnet": "sonnet",
-        "haiku": "haiku"
-      },
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "with_model": [
-        "--model",
-        "{model}"
-      ],
-      "with_effort": [
-        "--effort",
-        "{effort}"
       ]
     }
   ],
@@ -227,6 +231,14 @@
       }
     },
     "server_tool": "__",
+    "hooks_since": {
+      "Interrupt": "2.1.335",
+      "StopFailure": "2.1.335"
+    },
+    "helper_tasks": [
+      "subagent",
+      "workflow"
+    ],
     "account_id": [
       {
         "place": {

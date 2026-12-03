@@ -26,8 +26,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const NAME: &str = "antigravity-cli";
-/// The name its entry in the hooks file goes under.
-const ENTRY: &str = "airband";
 
 /// Its folder (`home`), and its own files in it (`state`), as its row has them.
 fn home() -> PathBuf {
@@ -115,11 +113,11 @@ fn events(hook: &Value) -> Vec<AgentEvent> {
 /// What a stopped turn came to: its error in its own words, nothing for one he stopped, else its last answer.
 fn ended(hook: &Hook) -> Event {
     match hook.termination_reason {
-        Some(Stopped::Error) => Event::Stopped { why: hook.error.clone().filter(|e| !e.trim().is_empty()) },
-        Some(Stopped::UserCanceled) => Event::Stopped { why: None },
+        Some(Stopped::Error) => Event::Stopped { why: hook.error.clone().filter(|e| !e.trim().is_empty()), ended: Some(airband_core::agent::TurnEnded::Failed) },
+        Some(Stopped::UserCanceled) => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) },
         Some(Stopped::NoToolCall | Stopped::Other) | None => match hook.transcript_path.as_deref().and_then(last_answer) {
             Some(text) => Event::Said { text, kind: None, turn: None },
-            None => Event::Stopped { why: None },
+            None => Event::Stopped { why: None, ended: None },
         },
     }
 }
@@ -360,7 +358,7 @@ fn acp_leave(request: &Value, agent: &Agent) -> Option<Box<PermissionAsk>> {
     let input = &call["rawInput"];
     let tool = call["name"].as_str().filter(|t| !t.is_empty())?;
     let what = crate::adapters::leave::what(NAME, tool, input, Some(crate::adapters::leave::as_given(tool, input)))?;
-    crate::adapters::leave::ask(agent.clone(), tool, what, input, "", None).map(Box::new)
+    crate::adapters::leave::ask(agent.clone(), tool, what, input, crate::adapters::leave::Rest::Unsaid, None).map(Box::new)
 }
 
 /// What it runs on, as its hooks say.
@@ -391,7 +389,9 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
 
 /// Its hooks file, only once it has been run on this computer: its own folder is there.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
-    state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Named(ENTRY), shell: crate::adapters::hooks::Shell::Own })
+    // ours go in the hooks file under the name its row gives them (`hooks_entry`)
+    let entry = crate::adapters::tool_row(NAME).map(|t| t.told(crate::adapters::tools::antigravity_cli::Row::HooksEntry)).filter(|e| !e.is_empty())?;
+    state().is_dir().then(|| crate::adapters::hooks::File { name: NAME, path: home().join(crate::adapters::row_says(NAME, crate::adapters::tools::antigravity_cli::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Named(entry), shell: crate::adapters::hooks::Shell::Own })
 }
 
 #[cfg(test)]
@@ -420,13 +420,13 @@ mod tests {
         std::fs::write(&t, include_str!("fixtures/transcript.jsonl")).unwrap();
         let stop = |reason: &str, error: &str| events(&hook("Stop", json!({ "terminationReason": reason, "error": error, "transcriptPath": t, "fullyIdle": true })))[0].event.clone();
         assert_eq!(stop("NO_TOOL_CALL", ""), Event::Said { text: "finished".into(), kind: None, turn: None });
-        assert_eq!(stop("ERROR", "The model could not be reached."), Event::Stopped { why: Some("The model could not be reached.".into()) });
-        assert_eq!(stop("USER_CANCELED", ""), Event::Stopped { why: None });
+        assert_eq!(stop("ERROR", "The model could not be reached."), Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed) });
+        assert_eq!(stop("USER_CANCELED", ""), Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) });
         assert_eq!(stop("MAX_INVOCATIONS", ""), Event::Said { text: "finished".into(), kind: None, turn: None });
         assert!(waiting(&t));
         // his next prompt is in, and nothing has been answered since: it has nothing to say for that turn
         std::fs::write(&t, format!("{}{}\n", include_str!("fixtures/transcript.jsonl"), json!({ "step_index": 9, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "more" }))).unwrap();
-        assert_eq!(stop("NO_TOOL_CALL", ""), Event::Stopped { why: None });
+        assert_eq!(stop("NO_TOOL_CALL", ""), Event::Stopped { why: None, ended: None });
         assert!(!waiting(&t));
         // an event it has that is not read here, and one that names no conversation, say nothing
         assert!(events(&hook("PostToolUse", json!({}))).is_empty());

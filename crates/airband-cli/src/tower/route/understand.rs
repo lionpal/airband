@@ -495,7 +495,7 @@ mod tests {
         let named = Callsign { project: "companies airband".into(), number: "airband".into(), named: true };
         let numbered = Callsign { project: "companies airband".into(), number: "two".into(), named: false };
         let names = airband_core::routing::Names::new(&[named.clone(), numbered.clone()]);
-        assert_eq!(known_by(&named, &names.called(&named)), "whole callsign companies airband airband; letters CA; its own name airband");
+        assert_eq!(known_by(&named, &names.called(&named)), "whole callsign companies airband airband; letters A; its own name airband");
         assert_eq!(known_by(&numbered, &names.called(&numbered)), "letters C2");
     }
 
@@ -515,7 +515,7 @@ mod tests {
         };
         let (_, lines) = listing(&scene, &[], now);
         assert_eq!(lines, [
-            "1. airband (whole callsign companies airband airband; letters CA; its own name airband; working now; has said nothing yet)",
+            "1. airband (whole callsign companies airband airband; letters A; its own name airband; working now; has said nothing yet)",
             "2. companies airband two (letters C2; last active 72 hours ago; has said nothing yet)",
             "3. companies airband three (letters C3; not active since the tower started; has said nothing yet)",
         ]);

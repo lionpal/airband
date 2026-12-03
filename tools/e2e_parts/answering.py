@@ -47,8 +47,10 @@ def answering(e):
                 e.http("GET", f"{voice}/speech/x")[0] == 404 and e.http("GET", f"{voice}/ears")[0] == 404 and e.http("POST", f"{voice}/hear", {"clip": "c", "data": "", "samples": 0, "last": True})[0] in (404, 405) and "listens" not in e.feed())
         asked = e.http("GET", f"{wire.path('Message', id=q['id'])}?form=spoken&part=asked")[1] or {}
         now = e.message(q["id"]) or {}
-        # typed: waits for the spoken form to give who asks apart from the line (it is one text now)
-        s.check("a question read out before he answers is its chat line with only who asks in front, as a call reads it", asked.get("text") == "Refunds. " + now.get("text", "?"), (asked, now.get("text")))
+        # read by its typed parts: who asks (said as the chat names it: "refunds" is the same either way) and the line
+        parts = asked.get("asked") or {}
+        s.check("a question read out before he answers is its chat line with only who asks in front, as a call reads it",
+                parts.get("words") == now.get("text", "?") and parts.get("from") == now.get("from", "?"), (asked, now.get("from"), now.get("text")))
         s.check("a tag for a team reaches every agent in it", sent_to(e.said("@catalog commit what you have")) == ["import", "page"])
         told = e.said("Send me a picture of the result.", label="Screenshot", re=p["id"])
         s.check("a quick message sends the whole instruction and shows its label", sent_to(told) == ["page"] and last("page")[-1:] == ["Send me a picture of the result."] and e.his("Screenshot"), (told, last("page")))

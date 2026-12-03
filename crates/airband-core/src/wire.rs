@@ -74,7 +74,8 @@ pub enum Refusal {
     TooBig,
     /// What it names is not there (any more).
     Gone,
-    /// Only a radio may ask this, or only the tower's own reporters.
+    /// Only a radio may ask this, or only the tower's own reporters; or it was asked at an address that serves
+    /// only a paired radio's sealed requests (every address of the tower's but the computer's own).
     NotAllowed,
     /// The token opens nothing on this computer: the pairing is wrong or was undone, and the phone must be paired
     /// again. Not the same as a route this phone may not use.

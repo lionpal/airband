@@ -36,6 +36,12 @@ pub struct Launcher {
     /// The arguments that choose an effort, with `{effort}` filled in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub with_effort: Vec<String>,
+    /// The permission modes an agent of its tool can be carried on in, by the tool's own name for each, with
+    /// the arguments that set it (none for the one it starts in by itself). One he took over is carried on in
+    /// the mode it ran in, and never one this picks; with this set, a session in a mode not listed here is not
+    /// carried on by it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub with_mode: BTreeMap<String, Vec<String>>,
     /// When set, the tower does not hand the agent off: it keeps the process in a holder of its own
     /// (`airband hold`) and gives it his words as his own turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -46,6 +52,12 @@ impl Launcher {
     /// The command to run: `fill` gives each word of `argv` its values, and the arguments for the model and
     /// effort, as the row writes them, go where `{options}` stands.
     pub fn command(&self, model: Option<&str>, effort: Option<&str>, mut fill: impl FnMut(&String) -> String) -> Vec<String> {
+        self.command_in(model, effort, &[], &mut fill)
+    }
+
+    /// The command to run, as [`Launcher::command`], with the arguments for a permission mode (`mode`, from
+    /// [`Launcher::in_mode`]) after those for the model and effort.
+    pub fn command_in(&self, model: Option<&str>, effort: Option<&str>, mode: &[String], mut fill: impl FnMut(&String) -> String) -> Vec<String> {
         let mut options: Vec<String> = Vec::new();
         if let Some(m) = model {
             options.extend(self.with_model.iter().map(|a| crate::template::filled(a, &[("model", m)])));
@@ -53,7 +65,14 @@ impl Launcher {
         if let Some(e) = effort {
             options.extend(self.with_effort.iter().map(|a| crate::template::filled(a, &[("effort", e)])));
         }
+        options.extend(mode.iter().cloned());
         self.argv.iter().flat_map(|a| if a == "{options}" { options.clone() } else { vec![fill(a)] }).collect()
+    }
+
+    /// The arguments that carry an agent on in the permission mode `mode`, as its tool calls it. `Err` for a
+    /// mode it does not list: never carried on in another.
+    pub fn in_mode(&self, mode: &str) -> Result<&[String], UnknownMode> {
+        self.with_mode.get(mode).map(Vec::as_slice).ok_or_else(|| UnknownMode(mode.to_string()))
     }
 
     /// Its agents say for themselves what they can be set to (they speak the Agent Client Protocol): what one
@@ -70,6 +89,10 @@ impl Launcher {
         }
     }
 }
+
+/// A permission mode a launcher does not carry an agent on in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownMode(pub String);
 
 /// One thing a new agent can be set to: a model, or an effort.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -145,5 +168,14 @@ mod tests {
     fn a_rows_models_are_offered_by_name_with_the_tools_own_id() {
         let row = Launcher { models: [("big".to_string(), "model-big".to_string())].into(), efforts: vec!["high".into()], ..Launcher::default() };
         assert_eq!(row.offers(), Offers { models: vec![Choice { id: "model-big".into(), name: "big".into() }], efforts: vec![Choice { id: "high".into(), name: "high".into() }] });
+    }
+
+    #[test]
+    fn an_agent_is_carried_on_in_a_mode_its_launcher_lists_and_never_another() {
+        let row = Launcher { argv: vec!["tool".into(), "{options}".into()], with_mode: [("usual".to_string(), vec![]), ("free".to_string(), vec!["--mode".into(), "free".into()])].into(), ..Launcher::default() };
+        let run = |mode: &str| row.in_mode(mode).map(|m| row.command_in(None, None, m, |a| a.clone()));
+        assert_eq!(run("free"), Ok(vec!["tool".to_string(), "--mode".into(), "free".into()]));
+        assert_eq!(run("usual"), Ok(vec!["tool".to_string()]));
+        assert_eq!(run("other"), Err(UnknownMode("other".into())));
     }
 }

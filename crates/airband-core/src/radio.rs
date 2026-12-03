@@ -100,6 +100,10 @@ pub struct Transmission {
     pub kind: Kind,
     /// The words to speak, callsign first.
     pub say: String,
+    /// The line in `say` without who said it in front: the chat's very words. Empty from a tower older than this
+    /// field.
+    #[serde(default)]
+    pub words: String,
     /// How many more are waiting behind this one.
     #[serde(default)]
     pub waiting: u32,
@@ -536,6 +540,9 @@ pub enum TakeOverFailed {
     Busy,
     /// No team could hold it, so it was left running in its terminal.
     NoTeam,
+    /// It runs in a permission mode its launcher here cannot carry, or one its tool did not say: left running
+    /// in its terminal, and why.
+    NotInMode { why: String },
     /// Its terminal session did not end.
     DidNotEnd,
     /// Its terminal session ended, but it could not be carried on, with what went wrong.
@@ -556,6 +563,7 @@ impl TakeOverFailed {
             TakeOverFailed::NoProcess => "airband cannot find it running on this computer. Close it in its terminal, then start it from here.".into(),
             TakeOverFailed::Busy => "It is in the middle of something. Take it over when it has stopped.".into(),
             TakeOverFailed::NoTeam => "It has no team airband can put it in, so it was left running in its terminal.".into(),
+            TakeOverFailed::NotInMode { why } => why.clone(),
             TakeOverFailed::DidNotEnd => "Its terminal session did not end. Close it there, then try again.".into(),
             TakeOverFailed::NotCarriedOn { why } => format!("Its terminal session ended, but airband could not carry it on: {why}"),
             TakeOverFailed::Stopped => "It has no team airband can put it in, so it was stopped.".into(),

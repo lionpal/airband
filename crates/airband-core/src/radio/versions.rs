@@ -132,8 +132,8 @@ impl InVersion for Undelivered {
 
 impl InVersion for Transmission {
     fn in_version(self, version: u32) -> Self {
-        let Transmission { id, agent, callsign, kind, say, waiting } = self;
-        Transmission { id, agent, callsign, kind: kind.in_version(version), say, waiting }
+        let Transmission { id, agent, callsign, kind, say, words, waiting } = self;
+        Transmission { id, agent, callsign, kind: kind.in_version(version), say, words, waiting }
     }
 }
 

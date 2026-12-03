@@ -115,11 +115,14 @@ impl Answer {
     }
     /// Why a holder that answered `OtherVersion` did nothing, for the log.
     pub(crate) fn why_other_version(speaks: Range, older: Older) -> String {
-        let who = match older {
+        format!("its holder speaks airband.hold/{} to {} and this tower {HOLD}: {}", speaks.oldest, speaks.newest, Answer::whose_older(older))
+    }
+    /// Which of the two is older, for the log: the tower asks, its holder answers.
+    pub(crate) fn whose_older(older: Older) -> &'static str {
+        match older {
             Older::Asker => "this tower is older than its holder",
             Older::Answerer => "its holder is older than this tower",
-        };
-        format!("its holder speaks airband.hold/{} to {} and this tower {HOLD}: {who}", speaks.oldest, speaks.newest)
+        }
     }
 }
 
@@ -192,6 +195,9 @@ pub(crate) enum NotStarted {
     Told(String),
     /// The program or its holder failed: why, which can be the program's own words, for the log alone.
     Failed(String),
+    /// Its holder and the tower speak no version of `airband.hold` in common: which side is the older, and so
+    /// is to be updated (the tower asks; its holder answers).
+    OtherVersion(Older),
 }
 
 impl From<String> for NotStarted {
@@ -209,6 +215,7 @@ impl std::fmt::Display for NotStarted {
         match self {
             NotStarted::NoSuch(no) => f.write_str(&no.said()),
             NotStarted::Told(why) | NotStarted::Failed(why) => f.write_str(why),
+            NotStarted::OtherVersion(older) => f.write_str(Answer::whose_older(*older)),
         }
     }
 }

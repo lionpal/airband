@@ -4,9 +4,13 @@ Kept true as things change. A claim on this page was run, not only compiled.
 
 ## Every push
 
-CI builds and tests on Linux, Windows and macOS, builds the radio core for Android, compiles the iPhone app,
-and runs every end-to-end suite that needs no model, as listed in `tools/suites.py` with what each needs. The ones
-that need a model, Claude Code, a simulator or a Gemini key run on the computer: `scripts/check.sh --full`.
+CI builds and tests on Linux, Windows and macOS, builds the radio core for Android, compiles the iPhone app and
+runs its Swift tests in a simulator, and runs every end-to-end suite that needs no model: those for Linux and a Mac
+on Linux, and the Windows one on Windows. Which suites there are, and what each needs, is the table in
+`tools/suites.py`. The ones that need a model, Claude Code, a simulator or a Gemini key run on the computer:
+`scripts/check.sh --full`. The First run workflow puts the build on a fresh Linux and Mac machine, pairs a phone
+and takes it out again (`tools/e2e-first-run.sh`). `tools/e2e-reopen.py` (how soon the app shows what was said
+while it was away) and `tools/soak.py` are measurements, run by hand.
 
 ## The tower
 
@@ -45,8 +49,13 @@ turn's start) says so, read again each time its folder changes, and what the tur
 seen: "/" typed in the box (the list above the keyboard, there at once, narrowed by "/gr") and the + panel's
 "Skills" entry.
 
-The tower has not been run on Linux (it builds and its tests pass there), nor on Windows. For Windows, written
-from Windows' own documentation and from Claude Code's Windows build, and not yet run on a Windows computer:
+On Linux the tower runs in CI under every end-to-end suite that needs no model, with stand-in agents; it has not
+been used day to day there, nor with a real coding tool. On Windows CI runs the built tower under
+`tools/e2e-windows.py`, with a stand-in agent it holds and a stand-in Claude Code session: the holder's named pipe
+and the tower finding it again after a restart, his words reaching the session's inbox pipe token first, a
+session record's start time, the session saying back on the tower's own pipe that it holds his words, and
+`airband install` and `uninstall` through the task scheduler. The rest was written from Windows' own
+documentation and from Claude Code's Windows build, and not yet run on a Windows computer with a real tool:
 
 - `site/install.ps1` (`irm https://airband.dev/install.ps1 | iex`) downloads the release's zip, checks it, puts
   `%USERPROFILE%\.airband\bin` on his PATH and runs `airband start`.

@@ -222,15 +222,15 @@ mod tests {
         app.store.hold().execute_batch("PRAGMA query_only = ON").unwrap();
         {
             let mut inner = app.change();
-            inner.answering.insert("u1".into());
+            inner.answering.take("u1");
             inner.answered.push(crate::tower::state::Answered { id: "u1".into(), reply: Reply::default() });
         }
         assert!(!app.saver.flush(), "not written yet");
-        assert!(app.read().answering.contains("u1"), "kept as being answered while it is not written");
+        assert!(app.read().answering.has("u1"), "kept as being answered while it is not written");
         app.store.hold().execute_batch("PRAGMA query_only = OFF").unwrap();
         // written by the saver's own retry, with nobody in the utterance's task waiting on it
         assert!(app.saver.flush());
-        assert!(!app.change().answering.contains("u1"), "written: no longer being answered, so a resend is given the answer");
+        assert!(!app.change().answering.has("u1"), "written: no longer being answered, so a resend is given the answer");
     }
 
     #[tokio::test]

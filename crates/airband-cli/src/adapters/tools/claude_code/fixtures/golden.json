@@ -352,6 +352,121 @@
             "cwd": "/x/shop",
             "title": "shop 2",
             "meta": {
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
+            }
+          },
+          "event": {
+            "type": "said",
+            "text": "Two helpers are on it."
+          }
+        },
+        {
+          "schema": "airband.agent/1",
+          "via": "hook",
+          "agent": {
+            "id": "s1",
+            "harness": "claude-code",
+            "cwd": "/x/shop",
+            "title": "shop 2",
+            "meta": {
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
+            }
+          },
+          "event": {
+            "type": "helpers",
+            "running": 2
+          }
+        }
+      ],
+      "ask": null,
+      "answers": null
+    },
+    {
+      "events": [
+        {
+          "schema": "airband.agent/1",
+          "via": "hook",
+          "agent": {
+            "id": "s1",
+            "harness": "claude-code",
+            "cwd": "/x/shop",
+            "title": "shop 2",
+            "meta": {
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
+            }
+          },
+          "event": {
+            "type": "helpers",
+            "running": 1
+          }
+        }
+      ],
+      "ask": null,
+      "answers": null
+    },
+    {
+      "events": [
+        {
+          "schema": "airband.agent/1",
+          "via": "hook",
+          "agent": {
+            "id": "s1",
+            "harness": "claude-code",
+            "cwd": "/x/shop",
+            "title": "shop 2",
+            "meta": {
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
+            }
+          },
+          "event": {
+            "type": "stopped",
+            "why": "Too many requests.",
+            "ended": "failed"
+          }
+        }
+      ],
+      "ask": null,
+      "answers": null
+    },
+    {
+      "events": [
+        {
+          "schema": "airband.agent/1",
+          "via": "hook",
+          "agent": {
+            "id": "s1",
+            "harness": "claude-code",
+            "cwd": "/x/shop",
+            "title": "shop 2",
+            "meta": {
+              "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl",
+              "permission_mode": "default"
+            }
+          },
+          "event": {
+            "type": "stopped",
+            "ended": "interrupted"
+          }
+        }
+      ],
+      "ask": null,
+      "answers": null
+    },
+    {
+      "events": [
+        {
+          "schema": "airband.agent/1",
+          "via": "hook",
+          "agent": {
+            "id": "s1",
+            "harness": "claude-code",
+            "cwd": "/x/shop",
+            "title": "shop 2",
+            "meta": {
               "transcript": "<tmp>/home/.claude/projects/-x-shop/s1.jsonl"
             }
           },
@@ -988,6 +1103,39 @@
           }
         ],
         "SessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/x/airband\" hook claude-code --put-there-by-airband",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "StopFailure": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/x/airband\" hook claude-code --put-there-by-airband",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "Interrupt": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/x/airband\" hook claude-code --put-there-by-airband",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
+        "SubagentStop": [
           {
             "hooks": [
               {

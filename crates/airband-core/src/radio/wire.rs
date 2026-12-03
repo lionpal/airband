@@ -110,6 +110,19 @@ pub struct MessageQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageText {
     pub text: String,
+    /// With `part=asked`: who asks, as `text` names them in front, and the line after it, the chat's very words.
+    /// Left out otherwise, and by a tower older than these fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Asked>,
+}
+
+/// A line as a call reads it, in its two parts ([`crate::radio::rules::aloud`] puts them together).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    /// Who says it, as it is spoken.
+    pub from: String,
+    /// The line, in the very words the chat shows.
+    pub words: String,
 }
 
 /// `GET picture/{id}`: the part starting at this byte.

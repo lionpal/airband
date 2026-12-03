@@ -123,8 +123,9 @@ struct Tower {
 
     /// One transmission the reading-aloud queue handed a radio.
     struct Transmitted: Decodable {
-        /// The line's id, and the agent that said it, by id.
-        let id, agent, callsign, say: String
+        /// The line's id, the agent that said it, by id, and who said it as it is spoken; `say` is the whole
+        /// line read out, `words` the line alone, without who said it.
+        let id, agent, callsign, say, words: String
     }
     /// Turn reading aloud on, on a radio of the computer's own, and take what it reads out in order until this
     /// line, each heard; then off again. What was handed, in order.
@@ -137,7 +138,14 @@ struct Tower {
     /// before he answers it.
     struct Reminded: Decodable {
         let first, again: Transmitted
-        let asked: String
+        let asked: Asked
+    }
+    /// The question as it is read to him before he answers it (`part=asked`): the whole reading, and its two
+    /// parts apart.
+    struct Asked: Decodable {
+        let text: String
+        let asked: Parts
+        struct Parts: Decodable { let from, words: String }
     }
     func reminded(_ kind: String) throws -> Reminded {
         try JSONDecoder().decode(Reminded.self, from: call("reminded", ["kind": kind]))

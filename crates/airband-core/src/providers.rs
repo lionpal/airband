@@ -263,7 +263,7 @@ mod tests {
         assert!(check("{url}/models").address(&BTreeMap::from([("url".to_string(), "https://api.example@evil.example".to_string())])).is_err());
         // one not set says which, and is never taken for a service that could not be reached
         let unset = check("{url}/models").address(&BTreeMap::new()).unwrap_err();
-        assert!(matches!(&unset, KeyCheck::BadSetting { why: Unfilled::NotAnAddress { field, .. } } if field == "url"), "{unset:?}");
+        assert_eq!(unset, KeyCheck::BadSetting { why: NotFilled::NotAnAddress { field: "url".into(), value: String::new() } });
         assert_ne!(unset.trouble(), Some(Trouble::Unreachable));
     }
 

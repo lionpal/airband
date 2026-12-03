@@ -1,0 +1,4 @@
+{"type":"user","uuid":"u1","sessionId":"s1","timestamp":"2026-12-02T10:00:00.000Z","origin":{"kind":"human"},"message":{"role":"user","content":"tidy the cart"}}
+{"type":"assistant","uuid":"at1","sessionId":"s1","isSidechain":false,"timestamp":"2026-12-02T10:00:05.000Z","message":{"model":"claude-opus-4-7","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"type":"assistant","uuid":"h1","sessionId":"s1","isSidechain":true,"timestamp":"2026-12-02T10:00:40.000Z","message":{"model":"claude-opus-4-7","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}
+{"type":"bridge-session","sessionId":"s1","bridgeSessionId":"","timestamp":"2026-12-02T10:01:00.000Z"}

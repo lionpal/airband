@@ -40,16 +40,20 @@ The compiler keeps some of them, so they cannot drift:
 - `clippy::let_underscore_must_use` is on in every crate that is ours (not `uniffi-bindgen`, which only runs the
   library's generator): a result is used or let go with `.ok()` in plain sight, never dropped with `let _ =`.
 - CI fails if `airband-core` depends on an HTTP client or touches files.
+- The docs are held to the code (`crates/airband-cli/tests/docs.rs`, run with the unit tests): a test fails when
+  one names a file or folder the repository does not have, a route under `/v1/radio/` or `/v1/agent/` the core
+  does not have, or a protocol version newer than the build speaks, and when `docs/protocols.md` leaves out a
+  route of the radio or agent protocol.
 
 ## What each part owns
 
 | Part | Where | Owns | Must not |
 |---|---|---|---|
 | Protocols and rules | `crates/airband-core` | The three protocols' types; callsigns; who a tag means; the acts a radio's buttons send; what can be said aloud; masking credentials (`redact`); pairing links; the relay's sealing | Do any I/O. It has no HTTP client and reads no file. Everything here is tested directly. |
-| Edges | `crates/airband-io` | Files written whole (`files`); a file of ours kept and what happens when it is damaged, decided once (`kept`: set aside, or left as it is with every save refused); another tool's file, never set aside or written over when unreadable (`foreign`); the HTTP client and reading a service's status (`http`); the catalogue fetched and kept (`catalog`) | Hold a rule of the product |
-| The tower | `crates/airband-cli/src/tower/` | What is remembered and the rules about it (`state`), events in (`intake`), importance and wording (`judge`), recipients and controls (`route`), permission (`permit`), reaching agents (`deliver`) and what a tool that took his words says later of them: held at his computer, let in, turned away (`handed`), starting new ones (`launch`), running them itself (`held`), which team one belongs in (`place`), call mode's queue (`pump`), copies of pictures (`pictures`), files he attaches (`attachments`), accounts (`accounts`), the database (`store`), routes (`http`), the relay connection and sealed requests (`relay_link`), waking his phone (`push`) | Have a rule that depends on which harness an agent runs in or which client is asking |
+| Edges | `crates/airband-io` | Files written whole (`files`); a file of ours kept and what happens when it is damaged, decided once (`kept`: set aside, or left as it is with every save refused); another tool's file, never set aside or written over when unreadable (`foreign`); the HTTP client and reading a service's status (`http`); the catalogue fetched and kept (`catalog`); every program a process starts, given its standard input, output and error and nothing else it has open (`child`) | Hold a rule of the product |
+| The tower | `crates/airband-cli/src/tower/` | What is remembered and the rules about it (`state`), events in (`intake`), importance and wording (`judge`), recipients and controls (`route`), permission (`permit`), reaching agents (`deliver`) and what a tool that took his words says later of them: held at his computer, let in, turned away (`handed`), starting new ones (`launch`), running them itself (`held`), which team one belongs in (`place`), call mode's queue (`pump`), the routes (`http`, each handler thin), what it reaches outside itself through, each a trait (`edges`), the relay connection and sealed requests (`relay_link`), waking his phone (`push`), and the jobs it keeps doing, each by name (`tasks`). The list of every module, with what each holds, is at the top of `tower/mod.rs` | Have a rule that depends on which harness an agent runs in or which client is asking |
 | Adapters | `crates/airband-cli/src/adapters/` | Turning one harness's notifications into `airband.agent/1` events, and setting that harness up to send them (`airband install` asks each adapter) | Hold a harness up, or decide anything |
-| The radio | `crates/airband-radio` | The whole client side. `desk`: every paired computer as one, what is waiting and done, where his messages go, who has the floor on a call. Under it, per computer: reaching the tower (`link`), the call loop (`call`), sending over bad connections (`outbox`), what is kept on the device (`store`), sound in and out (`voice`, `ears`), and what he says kept from first sample to last until his computer has it (`takes`). What the tile outside the app shows (Home Screen, lock screen, a car's dashboard), from the chat and from each notification as it opens, kept in the folder the app shares with its extensions (`tile`) | Draw, make sound or capture it |
+| The radio | `crates/airband-radio` | The whole client side. `desk`: every paired computer as one, what is waiting and done, where his messages go, who has the floor on a call. Under it, per computer: reaching the tower (`link`), the call loop (`call`), sending over bad connections (`outbox`), what is kept on the device (`store`), sound in and out (`voice`, `ears`), and what he says kept from first sample to last until his computer has it (`takes`). His own line is in the chat from the moment he sends it, under the id his computer's chat will give it, with his files as they look on the phone; a take-over or a poke says how it went on the screen until it is done (`desk/takeover.rs`, `desk/poke.rs`). What the tile outside the app shows (Home Screen, lock screen, a car's dashboard), from the chat and from each notification as it opens, kept in the folder the app shares with its extensions (`tile`) | Draw, make sound or capture it |
 | Hosts | `apps/apple`, `crates/airband-cli/src/terminal.rs` | Drawing the view the desk gives, playing and capturing audio, keeping pairing links and a speech key of his own safe | Decide order, routing, retries, or what counts as waiting or done |
 | The relay | `crates/airband-relay` | Passing sealed bytes between a radio and its tower; remembering which channels exist; handing a sealed notification to a push service. Behind its `admin` feature (on by default): the admin page, the waiting list it reads and the TestFlight invites it sends | Hold a pairing key or read a message |
 | Deployment | `infra/`, `.github/workflows/` | Running the relay: one small server in us-west-2 with DynamoDB behind it (`AirbandRelayUs` in `infra/cdk.mjs`, what runs on the server in `infra/host/`), deployed by `deploy-relay.yml` on a push when what changed since the last deploy that answered (the `relay-deployed` tag, moved only by a deploy) touches what the relay is built from, as cargo says (`scripts/relay-sources.py`) | |
@@ -59,23 +63,23 @@ The compiler keeps some of them, so they cannot drift:
 | You want to add | Do this | Touches |
 |---|---|---|
 | Another agent tool (a CI bot, anything that does work and stops) | No code: call `airband report` from whatever it can run. | Nothing |
-| Another coding tool with an adapter of its own | Its row (one file in `catalog/tools/`), one folder `adapters/tools/<tool>/` holding everything of that tool's (a `mod.rs` whose `ADAPTER` is a `Harness` made of the parts the tool has, its account code, its tests and fixtures, a `golden.rs` holding it to what it made of real-shaped fixtures), and one line registering it in `adapters/tools/mod.rs`. Nothing outside its folder and its row names it: shared code and shared tests use made-up tool ids. It says only what the tool has: its hook events (the shared installer in `adapters/hooks.rs` puts them in the tool's file), or how to watch its server, and how his words get into one of its sessions. A request for leave is worded by `leave::what` (the row's words for the call, filled, or nothing; with none, the tool's own) and put by `leave::ask`, which owns the length rules for every tool. A tool whose sessions take his words on a socket gives its own `socket::SocketWay` (the lines written and what is read back); the tower opens and listens, and knows no tool's lines. Its row in `catalog/tools/` says what it is called and how it is started. | `adapters/`, one row |
+| Another coding tool with an adapter of its own | Its row (one file in `catalog/tools/`), one folder `adapters/tools/<tool>/` holding everything of that tool's (a `mod.rs` whose `ADAPTER` is a `Harness` made of the parts the tool has, its account code, its tests and fixtures, a `golden.rs` holding it to what it made of real-shaped fixtures), and two lines registering it in `adapters/tools/mod.rs` (its `mod` and its entry in `HARNESSES`). Nothing outside its folder and its row names it: shared code and shared tests use made-up tool ids. It says only what the tool has: its hook events (the shared installer in `adapters/hooks.rs` puts them in the tool's file), or how to watch its server, and how his words get into one of its sessions. A request for leave is worded by `leave::what` (the row's words for the call, filled, or nothing; with none, the tool's own) and put by `leave::ask`, which owns the length rules for every tool. A tool whose sessions take his words on a socket gives its own `socket::SocketWay` (the lines written and what is read back); the tower opens and listens, and knows no tool's lines. Its row in `catalog/tools/` says what it is called and how it is started. | `adapters/`, one row |
 | A coding tool that speaks the Agent Client Protocol, started from the phone | One row in `catalog/tools/`: `{ id, name, maker, launchers: [{ name, held: { by: "acp", program: […] } }] }`. No code: the holder's ACP driver (`acp.rs`) runs it and reports for it. The rows are compiled in; a catalogue fetched later can rename a tool and never change or add a program. | One row |
 | A launcher of his own (another way to start a tool, or a tool airband has no row for) | An entry in `launchers` in `~/.airband/config.json`, under a name of its own: the `harness` it starts, and either a command (`argv`, with `{cwd}`, `{task}`, `{project}`, `{session}` filled in) or `held` (`by: lines` with the line templates, or `by: acp` with the program). The file holds only his own; the ones that come with airband are never written there. | Config only |
 | The models and efforts he can ask a new agent for ("with fable high, …") | For a program started with arguments: `models`, `efforts`, `with_model` and `with_effort` on the launcher, and one he names that the row does not list is refused in words. The routing model names the model he heard, never a launcher; which launcher starts it is a rule (`launch::starter`): the tool he named if it offers it, else his usual launcher if it does, else the one launcher that does, else he is asked which, by the tool's name, and his answer starts it. An agent that speaks the Agent Client Protocol lists its own when a session opens (its settings of the protocol's kinds `model` and `thought_level`): its holder passes the two lists to the tower, which offers what the tool last listed (nothing until one of its agents has been started on this computer), and sets what he asked for before the agent is said to be there. One the agent does not have starts nothing, and he is told. | The row, or nothing |
 | A computer model the phone does not draw by its shape | Its model identifier, exactly as its system gives it (`hw.model`), in the row of `catalog/machines/` for its shape. A later copy of the catalogue can add one with no new build; one this build lists keeps its shape. | One row |
-| Another way to drive a held program | A kind of `Held` in `airband-core/src/tools.rs` and its driver in `hold.rs`. The tower says the same typed lines to every holder (`hold::Tell`) and asks it where it has got to (`hold::State`). | Two files |
+| Another way to drive a held program | A kind of `Held` in `airband-core/src/tools.rs`; its `By` in `hold.rs` and its driver beside the two there are (lines in `hold/holder.rs`, the Agent Client Protocol in `acp.rs`); and how the tower starts a holder for it (`tower/held/starting.rs`). The tower says the same typed lines to every holder (`hold::Tell`) and asks it where it has got to (`hold::State`). | Four files |
 | Another way to reach an agent (an HTTP callback, a queue) | A variant of `Deliver` in `airband-core/src/agent.rs`; its arm in `tower/edges/deliver.rs`. A tool that takes his words in a way of its own needs neither: `Deliver::Harness` and the adapter's `deliver`. | Two files |
 | Something else an agent can report (a file, a cost) | A variant of `Event`. | `agent.rs`, `tower/intake.rs` |
-| Permission prompts from another agent tool | No code: `airband report … permission "<what>"` and act on its exit code (0 allowed, 1 refused, 2 not answered, 3 it could not ask). Or two functions in its adapter: its prompt to a `PermissionAsk`, and yes or no to whatever the tool reads back. | `adapters/` only |
+| Permission prompts from another agent tool | No code: `airband report … permission "<what>"` and act on its exit code (0 allowed, 1 refused, 2 not answered, 3 it could not ask). Or, for a tool with hooks, its `Hooked::permission`: one function from its notification to a `PermissionAsk` (worded by `leave::what`, put by `leave::ask`) and, for a tool that also settles the prompt itself, a watch on the record it writes of how the call came out (`settled`). What the hook prints back is shared (`hooks::decision`). An agent held through the Agent Client Protocol needs none of it (`acp.rs`). | `adapters/` only |
 | The commands and skills of another coding tool, for the list the phone offers after "/" | One function in its adapter (`Harness::commands`, in `adapters/tools/<tool>/commands.rs`): the list the tool itself gives for the agent's folder (what an ACP agent lists in `available_commands_update`, which its holder passes on; or the tool asked directly, as Claude Code's `initialize` is), each given its kind and where it comes from by the files the tool reads them from (`adapters/commands.rs` reads frontmatter and folders), and the files and folders whose change means it must be asked again. Its row's `commands` block says what the tool calls them (the list's heading, and each kind). Whether one runs from the phone is how the agent is reached, never the tool's: only a held agent takes his words as a turn of his own with nothing in front (`commands::runs_by`). The tower keeps each answer until a watched file changes (`tower/commands.rs`); the phone core filters it as he types (`desk/slash.rs`). Spoken words to one agent are read by the model against its runnable list (`tower/route/command.rs`). | `adapters/`, one row |
 | Accounts for another agent tool (several logins, switched while sessions run) | Five functions in its adapter (`AccountBook`: list with allowances, switch, save, add, forget), in the tool's own folder (`adapters/tools/<tool>/accounts/`). | `adapters/` only |
 | What an agent is doing right now, and its model and effort | No code: `airband report … doing "<text>"` and `… model "<name>" [effort]`. Or one function in its adapter (`glance`). | `adapters/` only |
 | Progress notes, what he types at an agent's own keyboard, and which team it belongs in, for another agent tool | One adapter function each: `steps` (the labels of its steps since a moment), `told` (his prompts, with any pictures he pasted), `touched` (the files and commands of its latest steps, from which a model says which project the work is part of, in `tower/place.rs`). | `adapters/` only |
 | Another model, or no model | `airband setup`, or `summarizer` in the config. When it does not answer he is told on his phone why (`providers::Trouble`, `Feed.reads_failed`) and gets each message as written; no second model is asked. A new service is a row in `catalog/providers/`; a new way of asking one is an interface in `airband-core/src/providers/` and its arm in `tower/judge/models.rs`. | Config, a row, or two files |
-| A better judgement of what is worth showing | `tower/judge.rs`. Try it with `airband triage < message.txt` on real messages first. | One file |
-| A better guess at who a reply is for | `tower/route.rs` for the model's reading; `airband-core/src/routing/` for tags | One of two files |
-| Something else a button can tell the tower (mute, today) | A `Control` in `airband-core/src/routing/tags.rs` and its arm in `tower/route.rs`. A radio's button sends it as `Act::Control`, never as words. | Two files |
+| A better judgement of what is worth showing | `tower/judge.rs`. Try it with `airband triage < message.txt` on real messages first, then measure it against the build before with the summary eval (`tools/evals/run.py`, scored against `tools/evals/rubric.md`). | One file |
+| A better guess at who a reply is for | `tower/route/understand.rs` for the model's reading; `airband-core/src/routing/` for tags | One of two files |
+| Something else a button can tell the tower (mute, today) | A `Control` in `airband-core/src/routing/tags.rs` and its arm in `tower/route/utterance.rs` (`controlled`). A radio's button sends it as `Act::Control`, never as words. | Two files |
 | Another client (Android, Windows, a watch, a car) | A host: implement `DeskHost` (fourteen calls: four for raw audio, `changed`, `status`, `note`, `hearing`, `words`, `watching`, `device`, `run_model`, `secret`, `keep_secret`) over the bindings `crates/uniffi-bindgen` generates, draw `Desk.view()`, and keep the links. The Swift one is `apps/apple/Sources/RadioModel.swift`. `terminal.rs` is a single-computer host on `RadioHost`. | A new folder under `apps/` |
 | Another transport to the tower (a local socket) | A variant of `Route` in `airband-radio/src/link.rs` | One file |
 | What happens in the demo (the pretend computer someone with none paired can try) | Its lines, in `airband-radio/src/demo/script.json`. What it answers to each request of the radio protocol is `demo.rs`, which decides and says what the tower does by the same rules (`airband-core/src/radio/rules.rs`); when it is in his list of computers is `desk/demo.rs`. The desk treats it as any computer but one capability, `Origin::his` (it is told nothing about this device). `airband-core/src/radio/contract.rs` is one script both the tower and the demo must answer the same; what the demo does not do as the tower does is listed at the top of `demo.rs`. | One file |
@@ -84,8 +88,8 @@ The compiler keeps some of them, so they cannot drift:
 | Another place to keep relay data | A type that implements `ChannelStore` in `airband-relay/src/store/` (beside `folder.rs`, `postgres.rs`, `dynamo_store.rs`), chosen in `airband-relay/src/store.rs`; `Store` is a `Box<dyn ChannelStore>` | Two files |
 
 If a change does not fit a row, it is probably a new protocol field. Add the field as optional, with its absence
-meaning "not said", and old peers keep working; one an old peer would misread is a new version
-(`docs/protocols.md`, "Compatibility").
+meaning "not said", and peers of the same version keep working; one a peer of that version would misread is a
+new version, which the tower answers in each version's own shape (`docs/protocols.md`, "Compatibility").
 
 ## Settings and keys
 
@@ -112,12 +116,14 @@ file: it opens nothing from outside, and a shell over SSH cannot read the keycha
 
 The tower can only leave an agent he started in a terminal a message from outside. One started through a
 launcher with `held` is a process whose input the tower holds, so his words are its own turns, it can be
-stopped, and what he says while it works waits until it stops (`tower/held.rs`). Each runs under
+stopped, and what he says while it works waits until it stops (`tower/held/`). Each runs under
 `airband hold`, a process apart from the tower, so it goes on while the tower restarts.
 
 `POST takeover` ends a terminal session and carries it on as a held one, with a held launcher of the agent's own
-harness. A held agent's hooks are told its id in `AIRBAND_HELD_ID`; `airband hook` puts that id and the `held`
-delivery on every event (`adapters/mod.rs`), unless the launcher already starts the harness under that id.
+harness. A holder tells the program it runs that it is held (`AIRBAND_HELD`) and, when the program is not
+started under the id the tower gave it, that id (`AIRBAND_HELD_ID`) (`tower/held/starting.rs`; each name once,
+in `vars.rs`). `airband hook` then puts the `held` delivery on every event, drops a title the tool made up, and
+reports under that id (`adapters/mod.rs`, `as_held`).
 
 ## Sound
 
@@ -201,7 +207,7 @@ A copy is taken only when all of these hold (`catalog::accept`):
   another way;
 - nothing that starts a program on his computer is added or changed. Those offers (`command`,
   `on-this-computer`) are honoured only as compiled in, and the tower checks that again where the program is
-  started (`tower/judge.rs`). The program fetched to run a local model (`catalog/servers/`) is always the
+  started (`tower/judge/models.rs`). The program fetched to run a local model (`catalog/servers/`) is always the
   compiled-in row;
 - a version of a model this build knows keeps its files. New files are a new version, kept in a folder of
   its own (`models/<kind>/<version>`); the version already on the phone stays in use until the new one is
@@ -267,10 +273,18 @@ serves a provider's voice and its listening.
 ## Reaching the tower
 
 A phone paired through a relay sends every request sealed with the pairing's key. The tower's feed lists the
-addresses it can be reached at on the local network (`direct`), and the radio posts the same sealed request
-straight to `/v1/sealed/<channel>` there (`link.rs` `straight`, `relay_link.rs` `sealed_router`). When no
-address answers it uses the relay. On local network addresses the tower serves only that one route.
-`airband lan off` turns it off.
+addresses it can be reached at without the relay (`direct`): its private network's (Tailscale, 100.64.0.0/10)
+and, with `airband lan`, its local network's. The radio posts the same sealed request straight to
+`/v1/sealed/<channel>` there (`link.rs` `straight`, `relay_link/sealed.rs`). When no address answers it uses the
+relay. `airband lan off` takes the local network's addresses away.
+
+What each address serves:
+
+| Address | Serves |
+|---|---|
+| 127.0.0.1 | Every route, each opened by a token (the tower's own, or a radio's for `/v1/radio/`), and the sealed route |
+| Private network (100.64.0.0/10) | The sealed route alone. Anything else, a request with a token included, is refused `not_allowed` |
+| Local network (with `airband lan`) | The same as the private network |
 
 ## Several computers
 
@@ -319,14 +333,14 @@ offer. All of it is worked out in the core, so every host shows the same thing.
 - Quick messages are data the tower serves (`quick_defaults` in `radio.rs`, and `quick` in its configuration).
 - Subagents are counted from what an adapter reports. What each team is doing comes with the roster
   (`DeskRoom.doing`, and per agent in `DeskRoom.members`), never in the feed.
-- Permission. A harness's permission prompt arrives as a question with Allow and Deny (`tower/permit.rs`).
+- Permission. A harness's permission prompt arrives as a question with Allow and Deny (`tower/permit/`).
   The buttons send `airband_core::radio::ALLOW` and `DENY`. Words of his own said in reply to the request are
   read by a model (`judge::consent`), and only a plain yes allows it. A "yes" not said in reply answers none.
   The tower never answers one itself.
 
 ## Notifications
 
-What deserves a notification is the tower's decision (`tower/push.rs`): a question, a report, a message no model read (`unjudged`), a permission card,
+What deserves a notification is the tower's decision (`tower/push/`): a question, a report, a message no model read (`unjudged`), a permission card,
 when the phone is neither on a call nor showing the chat, and only while the line is news. The tower seals it and
 the relay hands it to the push service, so neither can read it. One line, one notification, in the chat's words,
 kept under the line's tag: when the line stops being news (its place in the reading queue ends for any reason, the
@@ -352,7 +366,9 @@ cannot be said. `tower/accounts.rs` keeps the list for five minutes and looks at
 so none lapses.
 
 For Claude Code (`adapters/tools/claude_code/accounts/`): saved logins are keychain items of airband's own, and a switch
-swaps the one Claude Code reads; running sessions pick it up within 30 seconds. macOS only so far. A login's
+swaps the one Claude Code reads; running sessions pick it up within 30 seconds. On Linux and Windows Claude Code keeps its login in a file
+(`.credentials.json`), which a switch swaps the same way, with saved logins sealed in one file in airband's
+folder; where Claude Code on Windows keeps it in the system's credential store, a switch is refused. A login's
 refresh token changes each time it is used, so airband has to be the only keeper of saved logins on a computer.
 
 ## The homepage
@@ -426,7 +442,8 @@ in the same folder. Rooms and callsigns make themselves from where agents run an
 - The tower has no `if harness == …` anywhere, and starts no tool's watcher by name: it starts every adapter's (`adapters::watch_all`). Keep it that way.
 - Messages from agents are untrusted input to the model that judges them. That model is given no tools.
 - CI runs on every push to main that changes code: build and tests on Linux, Windows and macOS, the radio core
-  for Android, the iPhone app, and every end-to-end suite that needs no model. The suites, and what each needs (a
+  for Android, the iPhone app and its Swift tests, and every end-to-end suite that needs no model (on Linux,
+  and the Windows one on Windows). The suites, and what each needs (a
   model, Claude Code, a simulator, a Gemini key, Windows), are listed once, in `tools/suites.py`: CI and
   `scripts/check.sh --full` both run from it, each what it can. Run `--full` before a release.
 - A suite is built from `tools/harness.py` (its checks, throwaway homes, a tower and a relay of the build) and

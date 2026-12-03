@@ -43,12 +43,18 @@ pub(super) async fn pump(app: &Arc<App>) {
 /// notification says. Nothing else is added and nothing is said in their place. A line read again as a
 /// reminder, and a question read to him before he answers it, are read in these words too.
 pub(super) fn aloud_line(inner: &Inner, e: &Entry) -> String {
-    airband_core::radio::rules::aloud(&inner.sender_name(e), &e.line())
+    let asked = aloud_parts(inner, e);
+    airband_core::radio::rules::aloud(&asked.from, &asked.words)
+}
+
+/// The two parts [`aloud_line`] puts together: who said the line, and the line.
+pub(super) fn aloud_parts(inner: &Inner, e: &Entry) -> airband_core::radio::wire::Asked {
+    airband_core::radio::wire::Asked { from: inner.sender_name(e), words: e.line() }
 }
 
 /// A line as a radio is handed it to read out: in its [`aloud_line`] words, whether it is news or a reminder.
 pub(super) fn transmission(inner: &Inner, e: &Entry, kind: Kind, waiting: u32) -> Transmission {
-    Transmission { id: e.id.as_str().into(), agent: said_by(e).into(), callsign: inner.sender_name(e), kind, say: aloud_line(inner, e), waiting }
+    Transmission { id: e.id.as_str().into(), agent: said_by(e).into(), callsign: inner.sender_name(e), kind, say: aloud_line(inner, e), words: e.line(), waiting }
 }
 
 /// Who said a line, as a transmission names it: the agent's id, or the empty id the radio protocol gives

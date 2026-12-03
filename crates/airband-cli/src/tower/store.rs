@@ -5,7 +5,8 @@
 //! - `events`: every `airband.agent/1` event as it arrived, understood or not (minus any delivery token), for good.
 //!   This is the raw record: what the judge is tested against, and what an adapter's tests should replay.
 //! - `receipts`: every utterance id the tower has taken, with the answer it gave. A retry of the same id gets the
-//!   same answer and is never delivered twice, across restarts.
+//!   same answer and is never delivered twice, across restarts. With it (`trail`), how it came and how long it
+//!   took to answer: what `/v1/status` lists of what was answered lately, across restarts too.
 //! - `deliveries`: each attempt to hand his words to an agent, and how it went, by the agent's id (and what it was
 //!   called then, for reading the record).
 //! - `replays`: the id of every sealed request a radio sent the tower, with when, for as long as one counts as
@@ -210,7 +211,8 @@ impl Store {
         ))
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         // a file an older build made has the columns added since
-        for (table, column) in [("receipts", "intended"), ("deliveries", "agent")] {
+        // (an added column keeps the version: an older build reads past it)
+        for (table, column) in [("receipts", "intended"), ("deliveries", "agent"), ("receipts", "trail")] {
             Store::add_column(&db, table, column).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // made now, or from before the version was kept (which has this shape): stamped with the shape it has
@@ -401,7 +403,7 @@ impl Store {
     /// deliveries after a month, the ids of what he said after a month (the relay holds a message for a week at
     /// most, so none can come again later than that), and all but the newest 5,000 messages.
     pub(super) fn prune(&self) {
-        let before = now_ms().saturating_sub(30 * 24 * 3600 * 1000) as i64;
+        let before = now_ms().saturating_sub(KEPT_FOR.as_millis() as u64) as i64;
         let db = crate::lock::held(&self.db);
         for table in ["events", "deliveries", "receipts"] {
             Self::warn("dropping old records", db.execute(&format!("delete from {table} where at < ?1"), params![before]));
@@ -472,6 +474,30 @@ impl Store {
             Ok(_) => Receipt::Begun,
             Err(e) => Receipt::Unknown(e.to_string()),
         }
+    }
+
+    /// How something he said came and how long it took to answer, written to its receipt: kept and let go with it.
+    pub(super) fn note_answered(&self, answered: &status::Answered) -> Result<(), String> {
+        let text = serde_json::to_string(answered).map_err(|e| e.to_string())?;
+        let db = crate::lock::held(&self.db);
+        db.execute("update receipts set trail = ?2 where id = ?1", params![answered.id, text]).map(drop).map_err(|e| e.to_string())
+    }
+
+    /// The last `n` things he said that were answered, in the order they were taken, oldest first. One whose record
+    /// does not read is left out, and said in the log.
+    pub(super) fn answered_lately(&self, n: usize) -> Result<VecDeque<status::Answered>, String> {
+        let db = crate::lock::held(&self.db);
+        let mut asked = db.prepare("select id, trail from receipts where trail is not null order by at desc, rowid desc limit ?1").map_err(|e| e.to_string())?;
+        let rows = asked.query_map(params![n as i64], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
+        let mut lately = VecDeque::new();
+        for row in rows {
+            let (id, text) = row.map_err(|e| e.to_string())?;
+            match serde_json::from_str(&text) {
+                Ok(one) => lately.push_front(one),
+                Err(e) => log(format!("database: what is kept of how utterance {id} was answered could not be read ({})", unread(&e))),
+            }
+        }
+        Ok(lately)
     }
 
     /// Is this the first time a sealed request of this id has come? Ids are kept for `keep_ms` after they came,
@@ -667,6 +693,29 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// What `/v1/status` lists of what was answered lately is kept with the receipts: across a restart, and let go
+    /// when they are.
+    #[test]
+    fn how_his_words_were_answered_is_kept_across_restarts_and_goes_with_its_receipt() {
+        let (s, path) = store("answered-lately");
+        let one = |id: &str| status::Answered { id: id.into(), radio: "r".into(), via: Some(status::Via::Relay), took_ms: 7 };
+        for id in ["u1", "u2", "u3"] {
+            assert!(matches!(s.begin_receipt(id), Receipt::Begun));
+        }
+        s.note_answered(&one("u1")).unwrap();
+        s.note_answered(&one("u2")).unwrap();
+        assert_eq!(s.answered_lately(5).unwrap(), [one("u1"), one("u2")], "only what was answered, oldest first");
+        assert_eq!(s.answered_lately(1).unwrap(), [one("u2")], "the newest, when fewer are asked for");
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.answered_lately(5).unwrap(), [one("u1"), one("u2")], "the tower started again and still has them");
+        // a receipt old enough to go takes its record with it
+        s.hold().execute("update receipts set at = 0 where id = 'u1'", []).unwrap();
+        s.prune();
+        assert_eq!(s.answered_lately(5).unwrap(), [one("u2")]);
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn the_tower_pulls_under_one_id_kept_across_restarts() {
         let (s, path) = store("tower-id");
@@ -786,7 +835,7 @@ mod tests {
         let s_a = inner.session("a").unwrap();
         (s_a.waiting, s_a.last_heard, s_a.subagents, s_a.model, s_a.effort, s_a.reports, s_a.told_upto) = (true, Some("m1".into()), 2, Some("Opus 5.5".into()), Some("high".into()), 3, 77);
         (s_a.queue, s_a.listed, s_a.hooked, s_a.turn) = (vec![Queued { line: "m2".into(), words: "and the tests".into() }], true, true, Some("turn-9".into()));
-        inner.held.push(held::Kept { id: "h1".into(), cwd: "/x/shop".into(), launcher: "some-launcher".into(), model: Some("haiku".into()), effort: Some("low".into()), session: Some("tool-session".into()) });
+        inner.held.push(held::Kept { id: "h1".into(), cwd: "/x/shop".into(), launcher: "some-launcher".into(), model: Some("haiku".into()), effort: Some("low".into()), session: Some("tool-session".into()), mode: Some("bypassPermissions".into()) });
         inner.tools = vec!["some-tool".into()];
         inner.links.made("a", "https://example.com/preview/7", Some("A preview".into()), Some("artifact".into()));
         inner.links.said("a", "m3", "The preview is up.");
@@ -805,6 +854,8 @@ mod tests {
             let back = read.tables.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str());
             assert_eq!(back, Some(text.as_str()), "the kept {key} reads back as it was written");
         }
+        // a tower that starts again carries a session he took over on in the mode it ran in
+        assert_eq!(again.held[0].mode.as_deref(), Some("bypassPermissions"));
         let aside: i64 = crate::lock::held(&s.db).query_row("select count(*) from state where key like '%.unreadable'", [], |r| r.get(0)).unwrap();
         assert_eq!(aside, 0, "nothing this build wrote is set aside as unreadable");
         let _ = std::fs::remove_file(path);

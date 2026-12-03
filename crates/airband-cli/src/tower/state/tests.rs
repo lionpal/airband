@@ -400,7 +400,7 @@ fn each_radio_has_its_own_call() {
     assert_eq!(inner.free_radio().as_deref(), Some("phone"));
     joins(&mut inner, &agent("a", "/x/shop", None));
     let t = queued(&mut inner, "a", Kind::NeedsYou, "Ship it?");
-    inner.call("phone").outbox = Some(Transmission { id: t.as_str().into(), agent: Default::default(), callsign: "shop one".into(), kind: Kind::NeedsYou, say: String::new(), waiting: 0 });
+    inner.call("phone").outbox = Some(Transmission { id: t.as_str().into(), agent: Default::default(), callsign: "shop one".into(), kind: Kind::NeedsYou, say: String::new(), words: String::new(), waiting: 0 });
     inner.call("phone").ready = false;
     // the agent goes back to work: what the phone was about to say is withdrawn, and only there
     inner.no_longer_waiting("a");
@@ -540,7 +540,7 @@ fn what_a_radio_took_and_did_not_hear_goes_back_in_the_queue() {
     joins(&mut inner, &agent("a", "/x/shop", None));
     let report = queued(&mut inner, "a", Kind::Report, "Shipped.");
     inner.set_aloud(&report, Aloud::Handed { radio: "phone".into(), at: 1 });
-    inner.call("phone").handed = Some(Transmission { id: report.as_str().into(), agent: Default::default(), callsign: "shop one".into(), kind: Kind::Report, say: String::new(), waiting: 0 });
+    inner.call("phone").handed = Some(Transmission { id: report.as_str().into(), agent: Default::default(), callsign: "shop one".into(), kind: Kind::Report, say: String::new(), words: String::new(), waiting: 0 });
     assert_eq!(inner.unheard().count(), 1);
     inner.give_back("phone");
     assert_eq!(aloud(&inner, &report), Aloud::Waiting);

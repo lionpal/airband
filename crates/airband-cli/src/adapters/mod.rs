@@ -8,7 +8,8 @@
 //!   starts one (a tool the tower holds through the Agent Client Protocol needs nothing more for that), and the
 //!   facts its code asks of it (`with`: its folder, its program, its files). Its folder, `tools/<tool>/`, holds
 //!   everything of that tool's: a `mod.rs` that says what it can do (its [`Harness`]), its account code, its tests and their
-//!   fixtures; a line in the list in `tools/mod.rs` registers it. Nothing outside the tool's
+//!   fixtures; two lines in `tools/mod.rs` register it (its `mod`, and its entry in
+//!   `HARNESSES`). Nothing outside the tool's
 //!   folder and its row names it. A tool says only what it has: one that reports through hooks says which
 //!   (`hooks.rs` puts them in its file and reads the parts every such tool shares), one that is a server to
 //!   watch says how (`watch`), and either says how his words get into a session of its own (`reach`, or
@@ -154,6 +155,23 @@ pub(crate) struct Record {
     /// The steps an agent has taken since a moment (milliseconds since 1970), oldest first, each as the few
     /// words the tool has for it: what it set out to do, not how it went.
     pub(crate) steps: fn(&Agent, u64) -> Vec<String>,
+    /// Where its latest turn stands, by what the tool's record says last: for a turn whose end the tool sent no
+    /// word of. Read only of one thought at work that has written nothing for a while.
+    pub(crate) turn: fn(&Agent) -> Turn,
+    /// The permission mode its session runs in, by the tool's own name for it, when the tool says: what a
+    /// take-over carries it on in.
+    pub(crate) mode: fn(&Agent) -> Option<String>,
+}
+
+/// Where an agent's latest turn stands, by its tool's record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// Still going: a tool call it made has no result yet, or the model has yet to answer.
+    Going,
+    /// Over, and how.
+    Ended(airband_core::agent::TurnEnded),
+    /// The record does not say: none, or it ends part way through a line.
+    Unsaid,
 }
 
 /// What a tool held through the Agent Client Protocol reads in a way of its own.
@@ -374,6 +392,16 @@ pub(crate) fn touched(agent: &Agent) -> Vec<String> {
 /// The steps this agent has taken since `since`, if its harness's adapter can tell.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.steps)(agent, since)).unwrap_or_default()
+}
+
+/// The permission mode this agent's session runs in, if its harness's adapter can tell.
+pub(crate) fn mode(agent: &Agent) -> Option<String> {
+    harness(&agent.harness).and_then(|h| h.record).and_then(|r| (r.mode)(agent))
+}
+
+/// Where this agent's latest turn stands, if its harness's adapter can tell.
+pub(crate) fn turn(agent: &Agent) -> Turn {
+    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.turn)(agent)).unwrap_or(Turn::Unsaid)
 }
 
 /// What he has typed to this agent at its keyboard since `from`, if its harness's adapter can tell.

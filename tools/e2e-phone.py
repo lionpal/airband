@@ -185,7 +185,7 @@ with Suite("phone") as s:
             # read again once the reminder is due: the tower holds the request open until then
             again = until_handed(line)
             heard_and_ready(line)
-            spoken = radio("GET", wire.path("Message", id=line) + "?form=spoken&part=asked", presence=ON)["text"]
+            spoken = radio("GET", wire.path("Message", id=line) + "?form=spoken&part=asked", presence=ON)
         finally:
             radio("POST", wire.path("Presence"), {"on_call": False, "showing_chat": False})
         return {"first": first, "again": again, "asked": spoken}

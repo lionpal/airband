@@ -190,7 +190,9 @@ pub enum Leave {
     /// His answer.
     Allow,
     Deny,
-    /// No radio is there to ask, so the harness should ask in its own way at once.
+    /// It was not put to him, so the harness should ask in its own way at once: putting requests to him is
+    /// turned off, no radio is there and no phone can be woken, the agent could not be put on the radio, or the
+    /// time its tool gave was over before it came.
     Nobody,
     /// The tower no longer knows this request.
     #[default]
@@ -210,6 +212,20 @@ pub struct PermissionState {
     /// With `pending`: how many seconds in all the harness should keep waiting before asking in its own way.
     #[serde(default)]
     pub wait_seconds: u64,
+}
+
+/// How a turn ended that ended with nothing said ([`Event::Stopped`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnEnded {
+    /// An error ended it: the model's service refused or failed.
+    Failed,
+    /// He stopped it part way (Esc), or something acting for him did.
+    Interrupted,
+    /// The session was taken from under it: ended or moved on another device, or signed in to another account.
+    Disconnected,
+    /// Its record shows it ended, and its tool sent no word of that.
+    Unsaid,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,6 +282,10 @@ pub enum Event {
         #[serde(default)]
         what: String,
     },
+    /// How much work it set going in the background is still running, of the kinds that end by themselves (a
+    /// helper agent): sent as a turn ends, and again as each finishes. While any is running it is at work, though
+    /// its turn has ended; it goes back to waiting when the last one is done.
+    Helpers { running: u32 },
     /// What it is doing right now, in a few words ("Running the tests"). Shown while it works and never kept:
     /// it is not something it said. A harness that cannot be asked sends these as it goes.
     Activity {
@@ -286,6 +306,10 @@ pub enum Event {
     Stopped {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// How it ended, when the harness knows: failed, stopped part way, taken away. Nothing from a harness
+        /// that does not say, or from one older than this field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended: Option<TurnEnded>,
     },
     /// The commands and skills its tool says this session takes, in the tool's own words: sent by a tool that
     /// lists them for a session (one held through the Agent Client Protocol), when it opens and again when the

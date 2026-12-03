@@ -52,8 +52,9 @@ fn agent_of(hook: &Value) -> Option<Agent> {
         pid: row_env(crate::adapters::tools::claude_code::Row::PidEnv).and_then(|p| p.parse().ok()),
         // one the tower started and holds is reached through the input it holds, and no other way (`crate::adapters::as_held`)
         deliver: row_env(crate::adapters::tools::claude_code::Row::InboxEnv).and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::InboxScheme).as_str()).map(|path| inbox(path.to_string(), row_env(crate::adapters::tools::claude_code::Row::InboxTokenEnv), &claude_home()))),
-        // where its transcript is, so the tower can ask what it is doing without a hook on every step
-        meta: text(hook, "transcript_path").map(|t| serde_json::Map::from_iter([("transcript".to_string(), Value::String(t))])).unwrap_or_default(),
+        // where its transcript is, so the tower can ask what it is doing without a hook on every step; and the
+        // permission mode it runs in, which every hook but SessionStart says, for a take-over to carry on in
+        meta: [("transcript", text(hook, "transcript_path")), (MODE, text(hook, "permission_mode"))].into_iter().filter_map(|(k, v)| Some((k.to_string(), Value::String(v?)))).collect(),
         ..crate::adapters::agent_with(text(hook, "session_id")?, HARNESS)
     })
 }
@@ -78,7 +79,7 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     })
     .filter(|q| !q.text.is_empty());
     // one too long to put in front of him whole is not asked on the phone: Claude Code asks at its keyboard
-    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::AT_KEYBOARD, question)?;
+    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question)?;
     // where the prompt is seen settled at the keyboard, or by Claude Code itself
     Some(PermissionAsk { settled_in: call_record(hook), ..ask })
 }
@@ -253,6 +254,15 @@ fn files_sent(hook: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Where an agent's permission mode is kept among what it reports (`Agent::meta`), as its last hook said it.
+const MODE: &str = "permission_mode";
+
+/// The permission mode a session runs in: as its last hook said, or, before any hook has said, as its
+/// transcript last wrote it down (a `permission-mode` record).
+fn mode(agent: &Agent) -> Option<String> {
+    agent.meta.get(MODE).and_then(Value::as_str).map(str::to_string).or_else(|| transcript::mode_written(agent))
+}
+
 /// What one of Claude Code's hooks (`HOOKS`) reports.
 pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
     if headless() {
@@ -275,11 +285,32 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
         Some(Hook::PostToolUse) if role(hook).as_deref() == Some("artifact") => made_artifact(hook).into_iter().collect(),
         // its task list changed
         Some(Hook::PostToolUse) => tasks(hook).map(|change| Event::Tasks { change }).into_iter().collect(),
+        // a turn an error ended sends this and no Stop; what went wrong, in Claude Code's own words, is his to know
+        Some(Hook::StopFailure) => vec![Event::Stopped { why: text(hook, "error_details"), ended: Some(airband_core::agent::TurnEnded::Failed) }],
+        // a turn stopped part way sends this and no Stop
+        Some(Hook::Interrupt) => vec![Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) }],
+        // a helper finished: how many are still running in the background, the one that finished left out
+        Some(Hook::SubagentStop) => helpers(hook, hook["agent_id"].as_str()).map(|running| Event::Helpers { running }).into_iter().collect(),
         _ => Vec::new(),
     });
+    // a turn that ends with helpers of its own still running in the background is still at work
+    let events = match kind {
+        Some(Hook::Stop) => events.into_iter().chain(helpers(hook, None).map(|running| Event::Helpers { running })).collect(),
+        _ => events,
+    };
     // what its turn made that Claude Code wrote down itself comes first, so it goes with what the turn said
     let made = if matches!(kind, Some(Hook::Stop | Hook::SessionStart)) { pull_requests(hook) } else { Vec::new() };
     crate::adapters::hooks::from_agent(agent_of(hook), made.into_iter().chain(events).collect())
+}
+
+/// How many of the session's helpers are still running in the background, of the kinds its row says end by
+/// themselves (`helper_tasks`: a helper agent, a workflow; never a shell or a watcher, which can run for as long as
+/// the session): from the hook's `background_tasks`, the one named `finished` left out. Nothing from a Claude Code
+/// that does not say.
+fn helpers(hook: &Value, finished: Option<&str>) -> Option<u32> {
+    let kinds = crate::adapters::tool_row(HARNESS).and_then(|t| t.said(crate::adapters::tools::claude_code::Row::HelperTasks)).and_then(Value::as_array).cloned().unwrap_or_default();
+    let running = hook["background_tasks"].as_array()?.iter().filter(|t| kinds.contains(&t["type"]) && (finished.is_none() || t["id"].as_str() != finished)).count();
+    Some(u32::try_from(running).unwrap_or(u32::MAX))
 }
 
 /// Where a task stands, in Claude Code's own words for it.
@@ -418,6 +449,9 @@ static HOOKS: &[(Hook, On)] = &[
     (Hook::Notification, on("Notification", 5)),
     (Hook::UserPromptSubmit, on("UserPromptSubmit", 5)),
     (Hook::SessionEnd, on("SessionEnd", 5)),
+    (Hook::StopFailure, on("StopFailure", 5)),
+    (Hook::Interrupt, on("Interrupt", 5)),
+    (Hook::SubagentStop, on("SubagentStop", 5)),
     (Hook::PostToolUse, On { event: "PostToolUse", timeout: 5, only: Some(after_tools) }),
     (Hook::PreToolUse, On { event: "PreToolUse", timeout: 5, only: Some(before_tools) }),
     (Hook::PermissionRequest, on("PermissionRequest", 900)),
@@ -434,6 +468,12 @@ enum Hook {
     PostToolUse,
     PreToolUse,
     PermissionRequest,
+    /// A turn an error ended (in place of `Stop`): `error` says which kind, `error_details` in its own words.
+    StopFailure,
+    /// A turn he, or something acting for him, stopped part way (Esc): no `Stop` follows.
+    Interrupt,
+    /// One of its helpers finished, one running in the background among them.
+    SubagentStop,
 }
 
 impl crate::adapters::hooks::Kind for Hook {
@@ -445,7 +485,7 @@ impl crate::adapters::hooks::Kind for Hook {
             Hook::Stop => Some(Common::Stop),
             Hook::SessionEnd => Some(Common::End),
             Hook::PermissionRequest => Some(Common::Permission),
-            Hook::Notification | Hook::PostToolUse | Hook::PreToolUse => None,
+            Hook::Notification | Hook::PostToolUse | Hook::PreToolUse | Hook::StopFailure | Hook::Interrupt | Hook::SubagentStop => None,
         }
     }
 }
@@ -460,7 +500,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
-    record: Some(&crate::adapters::Record { touched, told, steps }),
+    record: Some(&crate::adapters::Record { touched, told, steps, turn, mode }),
     accounts: Some(&ACCOUNTS),
     commands: Some(|agent, _listed| commands::commands(agent)),
     row: <Row as airband_core::catalog::Key>::NAMES,
@@ -476,14 +516,114 @@ fn context(hook: &Value, words: &str) -> Option<String> {
     crate::adapters::hooks::start_context(HOOKS, hook, words)
 }
 
-/// Its hooks, in its own settings file.
+/// A version as Claude Code writes it ("2.1.335"), its numbers in order; nothing for anything else. Only the
+/// first word is read: it writes its name after (`2.1.335 (Claude Code)`).
+fn version(said: &str) -> Option<Vec<u32>> {
+    said.split_whitespace().next()?.split('.').map(|n| n.parse().ok()).collect()
+}
+
+/// Where a test says which Claude Code is here.
+#[cfg(test)]
+const TEST_VERSION: &str = "AIRBAND_TEST_CLAUDE_CODE_VERSION";
+
+/// The version of the Claude Code here, as it says it (`--version`), asked once.
+fn installed() -> Option<Vec<u32>> {
+    #[cfg(test)]
+    return crate::adapters::env(TEST_VERSION).and_then(|v| version(&v));
+    #[cfg(not(test))]
+    {
+        static HERE: std::sync::OnceLock<Option<Vec<u32>>> = std::sync::OnceLock::new();
+        HERE.get_or_init(|| {
+            let program = crate::adapters::row_says(HARNESS, airband_core::catalog::ToolKey::Program);
+            let out = airband_io::child::command(&program).arg("--version").env(crate::vars::INTERNAL, "1").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())?;
+            version(&String::from_utf8_lossy(&out.stdout))
+        })
+        .clone()
+    }
+}
+
+/// Its hooks, in its own settings file: those its row says came in a later Claude Code (`hooks_since`) only
+/// when the one here is that version or newer. An older one may not take a settings file naming a hook it
+/// does not know, and one whose version cannot be read is taken to be older.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
-    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)), events: crate::adapters::hooks::wanted(HOOKS), shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
+    let since = crate::adapters::tool_row(HARNESS).and_then(|t| t.said(crate::adapters::tools::claude_code::Row::HooksSince)).and_then(Value::as_object);
+    let here = installed();
+    let known = |on: &&crate::adapters::hooks::On| match since.and_then(|s| s.get(on.event)).and_then(Value::as_str) {
+        None => true,
+        Some(first) => version(first).zip(here.as_ref()).is_some_and(|(first, here)| *here >= first),
+    };
+    let events = crate::adapters::hooks::wanted(HOOKS).into_iter().filter(known).collect();
+    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)), events, shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A turn an error or he ended, as Claude Code 2.1.335 sends its hooks for them in place of `Stop`.
+    #[test]
+    fn a_turn_an_error_or_he_ended_is_over_and_says_how() {
+        use airband_core::agent::TurnEnded;
+        crate::adapters::test_env::clear();
+        let hook = |more: Value| {
+            let mut h = json!({ "session_id": "s1", "cwd": "/x/shop", "transcript_path": "/x/s1.jsonl", "permission_mode": "default" });
+            h.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            events(&h).into_iter().map(|e| e.event).collect::<Vec<_>>()
+        };
+        let failed = hook(json!({ "hook_event_name": "StopFailure", "error": "rate_limit", "error_details": "Too many requests." }));
+        assert_eq!(failed, vec![Event::Stopped { why: Some("Too many requests.".into()), ended: Some(TurnEnded::Failed) }]);
+        // with nothing said of it, it failed all the same
+        assert_eq!(hook(json!({ "hook_event_name": "StopFailure", "error": "unknown" })), vec![Event::Stopped { why: None, ended: Some(TurnEnded::Failed) }]);
+        let stopped = hook(json!({ "hook_event_name": "Interrupt", "source": "user", "reason": "stop", "via": "terminal" }));
+        assert_eq!(stopped, vec![Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted) }]);
+        // both are installed
+        let installed: Vec<&str> = HOOKS.iter().map(|(_, on)| on.event).collect();
+        assert!(installed.contains(&"StopFailure") && installed.contains(&"Interrupt") && installed.contains(&"SubagentStop"), "{installed:?}");
+    }
+
+    /// The hooks a later Claude Code brought are put in its settings only when the one here is that new: an older
+    /// one may refuse a settings file that names a hook it does not know.
+    #[test]
+    fn hooks_newer_than_the_claude_code_here_are_not_put_in_its_settings() {
+        let with = |v: Option<&str>| {
+            crate::adapters::test_env::clear();
+            if let Some(v) = v {
+                crate::adapters::test_env::set(TEST_VERSION, v);
+            }
+            hooks_file().unwrap().events.iter().map(|on| on.event).collect::<Vec<_>>()
+        };
+        let newer = ["StopFailure", "Interrupt"];
+        for (here, has) in [(Some("2.1.335 (Claude Code)"), true), (Some("2.2.0"), true), (Some("2.1.334 (Claude Code)"), false), (Some("1.9.999"), false), (Some("unknown"), false), (None, false)] {
+            let events = with(here);
+            assert!(events.contains(&"Stop") && events.contains(&"SubagentStop"), "{here:?}: {events:?}");
+            assert_eq!(newer.iter().all(|e| events.contains(e)), has, "{here:?}: {events:?}");
+            assert_eq!(newer.iter().any(|e| events.contains(e)), has, "{here:?}: {events:?}");
+        }
+        assert_eq!(version("2.1.335 (Claude Code)"), Some(vec![2, 1, 335]));
+        assert_eq!(version("v2"), None);
+    }
+
+    /// Helpers it set going in the background, as Claude Code 2.1.335 lists them in `background_tasks`: a turn
+    /// that ends with some running tells how many, and each that finishes tells how many are left. A command or a
+    /// watcher left running is not one: it can run as long as the session.
+    #[test]
+    fn helpers_still_running_as_a_turn_ends_are_counted_until_the_last_finishes() {
+        crate::adapters::test_env::clear();
+        let task = |id: &str, kind: &str| json!({ "id": id, "type": kind, "status": "running", "description": "x" });
+        let hook = |more: Value| {
+            let mut h = json!({ "session_id": "s1", "cwd": "/x/shop", "transcript_path": "/x/s1.jsonl" });
+            h.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            events(&h).into_iter().map(|e| e.event).filter(|e| matches!(e, Event::Helpers { .. })).collect::<Vec<_>>()
+        };
+        let two = json!([task("a1", "subagent"), task("a2", "subagent"), task("b1", "shell"), task("m1", "monitor")]);
+        assert_eq!(hook(json!({ "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Two helpers are on it.", "background_tasks": two })), vec![Event::Helpers { running: 2 }]);
+        // the one that finished may still be listed: it is not counted
+        let one_left = json!([task("a1", "subagent"), task("a2", "subagent")]);
+        assert_eq!(hook(json!({ "hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": "general-purpose", "agent_transcript_path": "", "stop_hook_active": false, "background_tasks": one_left })), vec![Event::Helpers { running: 1 }]);
+        assert_eq!(hook(json!({ "hook_event_name": "SubagentStop", "agent_id": "a2", "agent_type": "general-purpose", "agent_transcript_path": "", "stop_hook_active": false, "background_tasks": [task("a2", "subagent")] })), vec![Event::Helpers { running: 0 }]);
+        // an older Claude Code that does not list them says nothing of them
+        assert_eq!(hook(json!({ "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Done." })), vec![]);
+    }
 
     /// Its task tools' PostToolUse hooks, as Claude Code 2.1 sends them (inputs and answers as it gave them):
     /// what each says of the list.

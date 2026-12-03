@@ -27,7 +27,27 @@ pub(crate) fn said_no(reason: &str) -> String {
 }
 
 /// Where the rest of a request too long to show is: at the tool's own keyboard.
-pub(crate) const AT_KEYBOARD: &str = " The rest is at the keyboard.";
+/// Where the rest of a request cut short can be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rest<'a> {
+    /// Nowhere it can be pointed to.
+    Unsaid,
+    /// At the agent's own keyboard.
+    AtKeyboard,
+    /// On the screen of the tool named.
+    OnScreenOf(&'a str),
+}
+
+/// Said after how much of it is shown.
+impl std::fmt::Display for Rest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Rest::Unsaid => Ok(()),
+            Rest::AtKeyboard => f.write_str(" The rest is at the keyboard."),
+            Rest::OnScreenOf(tool) => write!(f, " The rest is on the screen of {tool} itself."),
+        }
+    }
+}
 
 /// The longest thing he is asked to allow from the phone. It is shown whole or not asked there at all.
 pub(crate) const SHOWN_WHOLE: usize = 4000;
@@ -38,14 +58,14 @@ const DETAIL: usize = 6000;
 /// the thing itself (the command, the file, the address), whole and never cut, because what he reads is what
 /// will run: one too long to put in front of him whole on a phone is not asked there at all (nothing comes
 /// back), and the tool asks in its own way. `input` is everything the tool said about the request; a long one
-/// is cut, and says so, with `elsewhere` saying where the rest can be read.
-pub(crate) fn ask(agent: Agent, tool: &str, what: String, input: &Value, elsewhere: &str, question: Option<airband_core::agent::Asked>) -> Option<PermissionAsk> {
+/// is cut, and says so, with `rest` saying where the rest can be read.
+pub(crate) fn ask(agent: Agent, tool: &str, what: String, input: &Value, rest: Rest, question: Option<airband_core::agent::Asked>) -> Option<PermissionAsk> {
     if what.chars().count() > SHOWN_WHOLE {
         return None;
     }
     let whole = serde_json::to_string_pretty(input).unwrap_or_default();
     let detail = match whole.chars().count() {
-        n if n > DETAIL => format!("{}\n\n(The first 6,000 of {n} characters.{elsewhere})", whole.chars().take(DETAIL).collect::<String>()),
+        n if n > DETAIL => format!("{}\n\n(The first 6,000 of {n} characters.{rest})", whole.chars().take(DETAIL).collect::<String>()),
         _ => whole,
     };
     // none of these tools says how long it waits on a request: it waits as long as he takes
@@ -60,8 +80,8 @@ mod tests {
     #[test]
     fn a_request_is_put_whole_or_not_at_all_and_a_long_input_says_it_was_cut() {
         let agent = || crate::adapters::agent_with("a", "x");
-        assert!(ask(agent(), "Bash", "x".repeat(SHOWN_WHOLE + 1), &json!({}), "", None).is_none());
-        let long = ask(agent(), "Bash", "run `x`".into(), &json!({ "command": "y".repeat(7000) }), AT_KEYBOARD, None).unwrap();
+        assert!(ask(agent(), "Bash", "x".repeat(SHOWN_WHOLE + 1), &json!({}), Rest::Unsaid, None).is_none());
+        let long = ask(agent(), "Bash", "run `x`".into(), &json!({ "command": "y".repeat(7000) }), Rest::AtKeyboard, None).unwrap();
         assert!(long.detail.starts_with("Bash\n") && long.detail.ends_with("characters. The rest is at the keyboard.)"));
     }
 
