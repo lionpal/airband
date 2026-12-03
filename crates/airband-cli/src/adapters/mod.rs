@@ -484,7 +484,10 @@ pub(crate) fn find_all(tower: Tower) {
 fn look(name: &str, listing: Option<Listing>, tower: &Tower, told: &mut std::collections::HashMap<String, Value>) {
     let Some(Listing { open, whole }) = listing else { return };
     // the ones the tower runs itself are reported by their own driver
-    let open: Vec<Open> = open.into_iter().filter(|o| !(tower.holds)(&o.agent.id)).collect();
+    // and one session is one session: listed twice in a look, it is taken as the tool first listed it, or the
+    // two would be handed over by turns on every look, renaming it each time
+    let mut seen = std::collections::HashSet::new();
+    let open: Vec<Open> = open.into_iter().filter(|o| !(tower.holds)(&o.agent.id) && seen.insert(o.agent.id.clone())).collect();
     let listed = (tower.listed)(name);
     for o in &open {
         let now = serde_json::to_value(&o.agent).expect("an agent writes");
@@ -863,6 +866,32 @@ mod finding {
         *tool.0.lock().unwrap() = None;
         look("lists", tool.open(), &tower, &mut told);
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn one_session_listed_twice_with_two_names_is_handed_over_once_and_then_left_alone() {
+        let found: Arc<Mutex<Vec<Option<String>>>> = Default::default();
+        let listed: Arc<Mutex<Vec<String>>> = Default::default();
+        let tower = {
+            let (found, marks, listed) = (found.clone(), listed.clone(), listed.clone());
+            Tower {
+                event: Box::new(|_| true),
+                holds: Box::new(|_| false),
+                hooked: Box::new(|_| false),
+                found: Box::new(move |agent, _idle| {
+                    found.lock().unwrap().push(agent.title.clone());
+                    marks.lock().unwrap().push(agent.id);
+                    true
+                }),
+                listed: Box::new(move |_| listed.lock().unwrap().clone()),
+            }
+        };
+        let named = |title: &str| Open { agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), title: Some(title.into()), ..crate::adapters::agent_with("a", "lists") }, idle: true };
+        let mut told = Default::default();
+        for _ in 0..5 {
+            look("lists", Some(Listing::whole(vec![named("shop"), named("(again) shop")])), &tower, &mut told);
+        }
+        assert_eq!(*found.lock().unwrap(), [Some("shop".to_string())]);
     }
 
     #[test]

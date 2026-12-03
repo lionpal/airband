@@ -299,8 +299,9 @@ impl Inner {
         self.put(id, team, by);
         Some((was, to))
     }
-    /// Call a session something else. Its messages are found by its id, so nothing has to be carried over;
-    /// they are marked changed so every radio shows the new name.
+    /// Call a session something else. Its messages are found by its id, and a radio shows each by what its agent
+    /// is called in the roster now, so nothing is carried over and no message is sent again: the roster's change
+    /// carries the new name.
     pub(super) fn rename(&mut self, id: &str, to: Callsign) {
         let Some(s) = self.session(id) else { return };
         if s.callsign == to {
@@ -308,13 +309,9 @@ impl Inner {
         }
         log(format!("{} has a new name", short_id(id)));
         s.callsign = to;
-        let touched: Vec<String> = self.log.iter().filter(|e| e.agent.as_deref() == Some(id) || e.to_agents.iter().any(|a| a == id)).map(|e| e.id.clone()).collect();
-        for entry in touched {
-            self.touch(&entry);
-        }
     }
     /// An agent carried on in a new process keeps the name it had, when nobody has taken it meanwhile. Renamed
-    /// the way every rename is: written in the log, and every line of it sent to the radios again.
+    /// the way every rename is.
     pub(super) fn keep_name(&mut self, id: &str, name: Callsign) -> bool {
         if !self.callsign_free(&name, Some(id)) {
             return false;
@@ -342,5 +339,34 @@ mod tests {
         assert_eq!(inner.placed.len(), PLACED_KEEP);
         assert!(!inner.placed.contains_key(&AgentId::new(format!("agent-{PLACED_KEEP:04}"))), "the first one placed is let go");
         assert!(inner.placed.contains_key(&AgentId::new("agent-0000")), "the last one placed is kept, though its id sorts first");
+    }
+
+    #[test]
+    fn a_rename_changes_the_roster_and_sends_no_message_again() {
+        let mut inner = Inner::default();
+        let a = Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+        inner.check_in(&a).unwrap();
+        let s = inner.find("a").unwrap().clone();
+        inner.record(Entry::said("line".into(), &s, None, "done".into()));
+        inner.record(Entry::his("his".into(), std::slice::from_ref(&s), "thanks".into()));
+        let revs = |inner: &Inner| inner.log.iter().map(|e| e.rev).collect::<Vec<_>>();
+        let (lines, roster) = (revs(&inner), inner.roster_rev(&Default::default()));
+        inner.rename("a", Callsign::titled("shop", "/x/shop", "refunds").unwrap());
+        assert_ne!(inner.roster_rev(&Default::default()), roster, "the roster carries the new name");
+        assert_eq!(revs(&inner), lines, "no line of it is sent again");
+    }
+
+    #[test]
+    fn two_sessions_named_alike_settle_once_and_check_in_by_turns_without_a_rename() {
+        let mut inner = Inner::default();
+        let agent = |id: &str, title: &str| Agent { cwd: Some("/x/shop".into()), title: Some(title.into()), ..crate::adapters::agent_with(id, "test") };
+        let (a, b) = (agent("a", "shop removals"), agent("b", "removals"));
+        let first = (inner.check_in(&a).unwrap(), inner.check_in(&b).unwrap());
+        // the one that had the name first keeps it; the other takes a number
+        assert!(first.0.named && !first.1.named, "{first:?}");
+        for _ in 0..5 {
+            assert_eq!((inner.check_in(&a).unwrap(), inner.check_in(&b).unwrap()), first);
+            assert_eq!((inner.check_in(&b).unwrap(), inner.check_in(&a).unwrap()), (first.1.clone(), first.0.clone()));
+        }
     }
 }

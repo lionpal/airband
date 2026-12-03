@@ -4,7 +4,7 @@ use super::*;
 
 /// When a session's process started, as Claude Code writes it in the session's record and in its key file:
 /// what tells that process from a later one given the same number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Began {
     /// `procStart` in the form `ps -o lstart=` gives, in English at UTC, read as seconds since 1970 (a Mac,
     /// Linux).
@@ -165,7 +165,7 @@ pub(super) fn open_in(claude: &std::path::Path, running: &Running) -> Option<cra
             .map(|k| k.peer_token)
             .filter(|t| !t.is_empty());
         let transcript = transcript_of(claude, &id);
-        open.push(crate::adapters::Open {
+        open.push((began, crate::adapters::Open {
             agent: Agent {
                 harness: HARNESS.into(),
                 cwd: field("cwd"),
@@ -177,8 +177,13 @@ pub(super) fn open_in(claude: &std::path::Path, running: &Running) -> Option<cra
                 id,
             },
             idle: v["status"] == "idle",
-        });
+        }));
     }
+    // A session resumed in a second process while the first still runs has a record in each, each with its own
+    // name and way in. It is listed once, as the process started last, so every look says the same of it.
+    open.sort_by_key(|(began, o)| std::cmp::Reverse((*began, o.agent.pid)));
+    let mut listed = std::collections::HashSet::new();
+    let open = open.into_iter().filter(|(_, o)| listed.insert(o.agent.id.clone())).map(|(_, o)| o).collect();
     Some(crate::adapters::Listing { open, whole })
 }
 

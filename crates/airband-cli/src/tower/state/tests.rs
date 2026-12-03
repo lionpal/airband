@@ -120,10 +120,12 @@ fn an_agent_taken_over_keeps_its_name_and_the_radios_are_told() {
     inner.record(Entry::said("m1".into(), &s, None, "done".into()));
     // back from a new process under another number, as checking in again can give it
     inner.session("a").unwrap().callsign.number = "two".into();
-    let rev = inner.rev();
+    let (rev, roster) = (inner.rev(), inner.roster_rev(&Default::default()));
     assert!(inner.keep_name("a", first.clone()));
     assert_eq!(inner.find("a").unwrap().callsign, first);
-    assert!(inner.rev() > rev && inner.log.iter().find(|e| e.id == "m1").unwrap().rev > rev);
+    // the radios are told by the roster; its lines are not sent again
+    assert_ne!(inner.roster_rev(&Default::default()), roster);
+    assert!(inner.log.iter().find(|e| e.id == "m1").unwrap().rev <= rev);
     // a name someone else has taken meanwhile is not taken from them
     joins(&mut inner, &agent("b", "/x/shop", None));
     let b = inner.find("b").unwrap().callsign.clone();
@@ -319,14 +321,15 @@ fn a_question_stays_open_through_a_rename_and_follows_the_agent() {
     let mut inner = Inner::default();
     joins(&mut inner, &agent("a", "/x/backoffice", None));
     let q = says(&mut inner, "a", Kind::NeedsYou, "Ship it?");
-    let before = inner.rev();
+    let (before, roster) = (inner.rev(), inner.roster_rev(&Default::default()));
     joins(&mut inner, &agent("a", "/x/backoffice", Some("backoffice login fix")));
     assert!(inner.open_ids().contains(&q));
     let m = inner.message(&inner.log[0]);
     // the room is the project, however many words the name has; the agent goes by the name he gave it alone
     assert_eq!((m.from.as_str(), m.group.as_str()), ("login fix", "backoffice"));
-    // and radios are told the line changed
-    assert!(inner.log[0].rev > before);
+    // and radios are told by the roster, without the line being sent again
+    assert_ne!(inner.roster_rev(&Default::default()), roster);
+    assert!(inner.log[0].rev <= before);
 }
 
 #[test]
