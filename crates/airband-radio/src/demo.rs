@@ -135,6 +135,8 @@ struct Chat {
     to_read: VecDeque<Transmission>,
     /// What his radio was handed and is not yet done with.
     handed: Option<Transmission>,
+    /// He has reading aloud on, as his radio last said.
+    on_call: bool,
     /// He left the demo.
     left: bool,
 }
@@ -163,9 +165,12 @@ impl Chat {
         let seq = self.lines.len() as u64 + 1;
         self.lines.push(Message { seq, rev, ..line });
     }
-    /// These lines are on screen in front of him: what is read by being seen ([`rules::seen_is_read`]) is not
+    /// These lines are on screen in front of him: off a call, what is read by being seen ([`rules::seen_is_read`]) is not
     /// read out to him.
     fn seen(&mut self, ids: &[String]) {
+        if !rules::on_screen_counts(self.on_call) {
+            return;
+        }
         let read: Vec<&String> = ids.iter().filter(|id| self.lines.iter().any(|m| m.id == **id && rules::seen_is_read(m.kind))).collect();
         self.to_read.retain(|t| !read.iter().any(|r| r.as_str() == t.id.as_str()));
     }
@@ -472,7 +477,7 @@ impl Transport for DemoTower {
                 self.moved.notify_all();
                 Ok(wire::ReadyAnswer { waiting: u32::try_from(chat.to_read.len()).unwrap_or(u32::MAX) })
             }))
-            .or_else(|| on::<at::Presence>(&asked, |_, _| Ok(Done {})))
+            .or_else(|| on::<at::Presence>(&asked, |_, presence| self.change(|c| c.on_call = presence.on_call)))
             .or_else(|| on::<at::Seen>(&asked, |_, seen| self.change(|c| c.seen(&seen.ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()))))
             .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.dismiss(&gone.message)))
             .or_else(|| on::<at::Stop>(&asked, |_, stop| self.stop(&stop.agent)))
@@ -515,6 +520,11 @@ mod tests {
         }
         // the question goes first, as the tower reads it out
         assert_eq!(chat.to_hand(None).map(|t| t.id.as_str()), Some("q"));
+        // on a call, what he sees is still read out to him, as the tower does
+        chat.on_call = true;
+        chat.seen(&["r".into(), "q".into()]);
+        assert_eq!(chat.to_read.len(), 2);
+        chat.on_call = false;
         chat.seen(&["r".into(), "q".into()]);
         assert_eq!(chat.to_read.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["q"]);
     }

@@ -58,6 +58,12 @@ pub fn seen_is_read(kind: Option<Kind>) -> bool {
     kind != Some(Kind::NeedsYou)
 }
 
+/// Whether what a radio has on screen counts as seen at all: not while it is on a call, where what he sees is
+/// still read out to him.
+pub fn on_screen_counts(on_call: bool) -> bool {
+    !on_call
+}
+
 /// Why what an agent is doing cannot be stopped from a radio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CannotStop {
