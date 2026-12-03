@@ -856,6 +856,25 @@ fn a_question_he_opens_the_microphone_for_still_waits_until_his_words_go() {
     assert!(!desk.shared.state.lock().unwrap().answered.contains("q1"));
 }
 
+#[test]
+fn a_question_whose_answer_was_put_back_where_he_typed_it_still_waits_on_him() {
+    let mut state = two();
+    // a file still on its way, and words already waiting for it: what he types now goes back where he typed it
+    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None }, station: state.computers[0].id(), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into() });
+    state.after_files = Some(AfterFiles { text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
+    let desk = desk_of(state);
+    assert_eq!(desk.send("yes".into(), Some("q1".into()), None, None).as_deref(), Some("yes"));
+    assert!(desk.shared.state.lock().unwrap().is_open("q1"), "an answer that never went hid the question");
+}
+
+#[test]
+fn a_question_his_computer_did_not_let_go_still_waits_on_him() {
+    let desk = desk_of(two());
+    // the test computers answer nothing: the question is not let go there
+    assert!(desk.dismiss("q1".into()).is_err());
+    assert!(desk.shared.state.lock().unwrap().is_open("q1"), "a question still open on his computer was hidden");
+}
+
 /// A computer on this machine that answers every request with `status` and `body`. Its port.
 fn tower_saying(status: u16, body: &'static str) -> u16 {
     use std::io::Write;

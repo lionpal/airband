@@ -141,13 +141,19 @@ impl Desk {
         let radio = self.agent_radio(&agent)?;
         radio.end_agent(agent)
     }
-    /// Let a question go without answering it: it stops waiting on him, here at once and on its computer.
-    /// Blocks: call it off the main thread.
+    /// Let a question go without answering it: it stops waiting on him, here at once and on its computer. When
+    /// its computer does not let it go, it waits on him here again. Blocks: call it off the main thread.
     pub fn dismiss(&self, message_id: String) -> Result<(), RadioError> {
         let radio = self.radio_of(&message_id).ok_or_else(|| RadioError::gone("message"))?;
-        self.shared.state.lock().unwrap().answered.insert(message_id.clone());
+        let hid = self.shared.state.lock().unwrap().answered.insert(message_id.clone());
         self.shared.host.changed();
-        radio.dismiss(message_id)
+        let done = radio.dismiss(message_id.clone());
+        // his computer did not let it go: it still waits on him, and is shown again
+        if done.is_err() && hid {
+            self.shared.state.lock().unwrap().answered.remove(&message_id);
+            self.shared.host.changed();
+        }
+        done
     }
     /// Have its computer take over an agent he started in a terminal. Blocks: call it off the main thread.
     pub fn take_over(&self, agent: String) -> Result<(), RadioError> {
