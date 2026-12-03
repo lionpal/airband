@@ -42,8 +42,11 @@ fn service() -> Option<(String, String)> {
     Some((v["url"].as_str()?.trim_end_matches('/').to_string(), v["password"].as_str()?.to_string()))
 }
 
+/// How long OpenCode's server on this computer has to answer.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(4);
+
 fn client() -> airband_io::http::Client {
-    airband_io::http::Client::new(Duration::from_secs(4))
+    airband_io::http::Client::new(ANSWERS_WITHIN)
 }
 
 /// The newest sessions the server lists (`PAGE` of them).

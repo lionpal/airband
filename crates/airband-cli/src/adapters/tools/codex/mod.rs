@@ -141,6 +141,22 @@ type Stream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
 type Stream = uds_windows::UnixStream;
 
+/// How long Codex's server has to take or give one message.
+const SOCKET_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+/// How many messages the server sends of its own accord are passed over while an answer is waited for, and
+/// while a thread's pending request is looked for: it cannot go on for ever.
+const PASSED_OVER_MOST: usize = 400;
+const PENDING_LOOKED_AT_MOST: usize = 200;
+/// The most pages of loaded threads asked for.
+const PAGES_MOST: usize = 20;
+/// The id the request to follow a thread goes under: far above the ids `Server::ask` counts up from one.
+const RESUME_ID: u64 = 1_000_000;
+/// While a request waits on him, how long one read of what the server says may take: the tool is asked every few
+/// seconds whether it still waits, and a read never holds that up.
+const HEARD_WITHIN: std::time::Duration = std::time::Duration::from_millis(200);
+/// How many of the newest session files are read for the folder each was in.
+const FILES_READ: usize = 300;
+
 /// A conversation with Codex's own server on this computer: one request and its answer at a time.
 struct Server {
     socket: tungstenite::WebSocket<Stream>,
@@ -151,8 +167,8 @@ impl Server {
     /// Nothing when the server is not running: it is Codex that starts it, never the tower.
     fn connect() -> Option<Server> {
         let stream = Stream::connect(control_socket()).ok()?;
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
-        stream.set_write_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
+        stream.set_read_timeout(Some(SOCKET_WITHIN)).ok()?;
+        stream.set_write_timeout(Some(SOCKET_WITHIN)).ok()?;
         let (socket, _) = tungstenite::client("ws://localhost/", stream).ok()?;
         let mut server = Server { socket, asked: 0 };
         server.ask("initialize", serde_json::json!({ "clientInfo": { "name": "airband", "title": "airband", "version": env!("CARGO_PKG_VERSION") } }))?;
@@ -164,7 +180,7 @@ impl Server {
         self.asked += 1;
         self.socket.send(tungstenite::Message::text(serde_json::json!({ "jsonrpc": "2.0", "id": self.asked, "method": method, "params": params }).to_string())).ok()?;
         // what it says meanwhile of its own accord is passed over; it cannot go on for ever
-        for _ in 0..400 {
+        for _ in 0..PASSED_OVER_MOST {
             let tungstenite::Message::Text(text) = self.socket.read().ok()? else { continue };
             let said: Value = serde_json::from_str(text.as_str()).ok()?;
             if said["id"].as_u64() == Some(self.asked) {
@@ -179,7 +195,7 @@ impl Server {
 /// not be read just now: one that cannot be read is not one that has gone.
 fn threads(server: &mut Server) -> Option<Vec<Value>> {
     let (mut threads, mut cursor) = (Vec::new(), Value::Null);
-    for _ in 0..20 {
+    for _ in 0..PAGES_MOST {
         let page = server.ask("thread/loaded/list", serde_json::json!({ "cursor": cursor }))?;
         for id in page["data"].as_array()?.iter().filter_map(Value::as_str) {
             threads.push(server.ask("thread/read", serde_json::json!({ "threadId": id }))?["thread"].clone());
@@ -287,12 +303,12 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
     let outcome = (|| {
         let mut server = Server::connect()?;
         // following the thread is what makes the server send its pending request here too
-        server.socket.send(tungstenite::Message::text(serde_json::json!({ "jsonrpc": "2.0", "id": 1_000_000, "method": "thread/resume", "params": { "threadId": thread, "excludeTurns": true } }).to_string())).ok()?;
+        server.socket.send(tungstenite::Message::text(serde_json::json!({ "jsonrpc": "2.0", "id": RESUME_ID, "method": "thread/resume", "params": { "threadId": thread, "excludeTurns": true } }).to_string())).ok()?;
         let mut request = None;
-        for _ in 0..200 {
+        for _ in 0..PENDING_LOOKED_AT_MOST {
             let tungstenite::Message::Text(text) = server.socket.read().ok()? else { continue };
             let said: Value = serde_json::from_str(text.as_str()).ok()?;
-            if said["id"] == 1_000_000 && said.get("error").is_some() {
+            if said["id"] == RESUME_ID && said.get("error").is_some() {
                 return None;
             }
             // one of this thread's requests that was not answered or left already
@@ -304,7 +320,7 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
         let request = request?;
         key = request_key(&request, &thread);
         let Some(ask) = leave_of(agent.clone(), &request) else { return Some(crate::adapters::Answer::Unanswered) };
-        server.socket.get_ref().set_read_timeout(Some(std::time::Duration::from_millis(200))).ok();
+        server.socket.get_ref().set_read_timeout(Some(HEARD_WITHIN)).ok();
         let (server, heard) = (RefCell::new(server), Cell::new(Still::Waiting));
         // read what the server has said since: it says so when the request was answered somewhere else
         let still = || {
@@ -436,7 +452,7 @@ fn worked_in(codex: &std::path::Path) -> Vec<crate::adapters::Worked> {
     // session's file is known by its first line (`session_meta`), never by its name's ending
     let mut files: Vec<(u64, PathBuf)> = inside(inside(inside(inside(vec![codex.join(crate::adapters::row_says(NAME, crate::adapters::tools::codex::Row::Sessions))])))).into_iter().filter_map(|p| Some((crate::adapters::written(&p)?, p))).collect();
     files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    let found = files.iter().take(300).filter_map(|(at, file)| {
+    let found = files.iter().take(FILES_READ).filter_map(|(at, file)| {
         let first = airband_io::files::first_lines(file, 1).ok()?.into_iter().next()?;
         let line: Value = serde_json::from_str(&first).ok()?;
         let folder = line["payload"]["cwd"].as_str().filter(|c| !c.is_empty() && line["type"] == "session_meta")?.to_string();

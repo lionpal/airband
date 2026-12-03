@@ -447,6 +447,8 @@ pub(crate) fn watch_all(tower: impl Fn() -> Tower) {
 /// and lists no longer is signed off. One way for every tool; a tool that cannot say what is open is left
 /// to its own reports. Blocks: run it on a thread of its own.
 pub(crate) fn find_all(tower: Tower) {
+    /// How often every tool is asked what is open.
+    const FIND_ALL_EVERY: Duration = Duration::from_secs(3);
     // what was last handed to the tower of each session, so that only news is handed over
     let mut told: std::collections::HashMap<String, Value> = Default::default();
     loop {
@@ -455,7 +457,7 @@ pub(crate) fn find_all(tower: Tower) {
                 look(h.name, (sessions.open)(&(tower.listed)(h.name)), &tower, &mut told);
             }
         }
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(FIND_ALL_EVERY);
     }
 }
 

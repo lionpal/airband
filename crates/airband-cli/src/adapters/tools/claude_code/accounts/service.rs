@@ -9,8 +9,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// How long the account service has to answer one question.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(20);
+
 fn http() -> airband_io::http::Client {
-    airband_io::http::Client::new(Duration::from_secs(20))
+    airband_io::http::Client::new(ANSWERS_WITHIN)
 }
 
 /// One question to the account service with a login's token: its status and its answer's text.

@@ -15,6 +15,31 @@ pub(super) fn remote_control_name(transcript: &str, session: &str) -> Option<Str
     kept.name
 }
 
+/// A line of the transcript longer than this, in bytes, is not Claude Code's record of a pull request: such a
+/// record is a short line, and the long ones (a request, a tool's output) are not read at all.
+const RECORD_LONGEST: usize = 4096;
+/// The longest name given to `/remote-control` that is taken, in characters as he typed them.
+const NAME_LONGEST: usize = 60;
+/// How much of the end of a transcript a glance reads, in bytes: quick however long the session.
+const GLANCE_READ: u64 = 96 * 1024;
+/// How much of a transcript is gone through the first time what he typed is read, from its end, in bytes: a
+/// line with a pasted picture in it runs to hundreds of kilobytes.
+const TOLD_FIRST_READ: u64 = 24 * 1024 * 1024;
+/// How many of the pictures he pasted in with one thing he typed are taken.
+const PICTURES_TOLD: usize = 4;
+/// How much of the end of a transcript is read, in bytes, for what a session has lately touched and where its
+/// turn stands.
+const LATELY_READ: u64 = 256 * 1024;
+/// How much of the end of a transcript is read, in bytes, for its permission mode and its steps, which reach
+/// further back.
+const LONGER_READ: u64 = 1024 * 1024;
+/// How many things a session touched are given, and how long each may be in characters.
+const TOUCHED_MOST: usize = 14;
+const TOUCHED_LONGEST: usize = 160;
+/// How many of its latest steps are given, and how long each may be in characters.
+const STEPS_MOST: usize = 80;
+const STEP_LONGEST: usize = 64;
+
 /// The kind of link (`catalog/links`) a pull request is.
 pub(super) const PULL_KIND: &str = "pull-request";
 
@@ -109,7 +134,7 @@ pub(super) fn new_lines(transcript: &str, session: &str, note: &str, first: Firs
 /// The pull request one transcript line records, when the line is Claude Code's own record of one. Such a
 /// record is a short line; the long ones (a request, a tool's output) are not read at all.
 pub(super) fn pull_request_line(line: &[u8]) -> Option<Event> {
-    if line.len() > 4096 {
+    if line.len() > RECORD_LONGEST {
         return None;
     }
     let entry: Value = serde_json::from_slice(line).ok()?;
@@ -135,8 +160,8 @@ pub(super) fn remote_control_line(line: &[u8]) -> Option<String> {
         return None;
     }
     let args = entry["commandRun"]["args"].as_str()?.trim();
-    // sixty characters, as he typed them: counted as characters, never as bytes
-    (!args.is_empty() && args.chars().count() <= 60).then(|| args.to_string())
+    // counted as characters, never as bytes
+    (!args.is_empty() && args.chars().count() <= NAME_LONGEST).then(|| args.to_string())
 }
 
 /// A look at a session, from the end of its transcript: what it is doing right now, in its own words for its
@@ -144,7 +169,7 @@ pub(super) fn remote_control_line(line: &[u8]) -> Option<String> {
 /// description Claude wrote for it ("Run the payments tests"); for the rest, a few plain words. Reads at most
 /// the last 96 KB of the file, so it is quick however long the session.
 pub(crate) fn glance(agent: &Agent) -> crate::adapters::Glance {
-    let Some(tail) = tail_of(agent, 96 * 1024) else { return crate::adapters::Glance::default() };
+    let Some(tail) = tail_of(agent, GLANCE_READ) else { return crate::adapters::Glance::default() };
     let (model, effort) = engine_in(&tail).unzip();
     crate::adapters::Glance { doing: step_in(&tail), model, effort: effort.flatten() }
 }
@@ -168,8 +193,8 @@ pub(crate) fn told(agent: &Agent, from: u64) -> (Vec<crate::adapters::Told>, u64
         let size = airband_io::files::metadata(path).ok()?.len();
         // the transcript was replaced by a shorter one: start over; what was already taken is known by its id
         let from = if from > size { 0 } else { from };
-        let fresh = from == 0 && size > 24 * 1024 * 1024;
-        let start = if fresh { size - 24 * 1024 * 1024 } else { from };
+        let fresh = from == 0 && size > TOLD_FIRST_READ;
+        let start = if fresh { size - TOLD_FIRST_READ } else { from };
         let mut told = Vec::new();
         // started in the middle of the file: what is left of the line it landed in is not a line
         let at = whole_lines(path, start, u64::MAX, if fresh { From::Anywhere } else { From::LineStart }, |line| {
@@ -213,7 +238,7 @@ pub(super) fn told_in(piece: &str) -> Vec<crate::adapters::Told> {
             let images: Vec<Vec<u8>> = entry["message"]["content"]
                 .as_array()
                 .map(|parts| {
-                    parts.iter().filter(|p| p["type"] == "image" && p["source"]["type"] == "base64").filter_map(|p| airband_core::encode::unbase64(p["source"]["data"].as_str()?)).take(4).collect()
+                    parts.iter().filter(|p| p["type"] == "image" && p["source"]["type"] == "base64").filter_map(|p| airband_core::encode::unbase64(p["source"]["data"].as_str()?)).take(PICTURES_TOLD).collect()
                 })
                 .unwrap_or_default();
             let (from, id, text) = match entry["type"].as_str()? {
@@ -239,7 +264,7 @@ pub(super) fn told_in(piece: &str) -> Vec<crate::adapters::Told> {
 /// The files a session has lately read or changed and the commands it has run, newest first, as its tool's row
 /// says each of its tools names what it touches (`touches`).
 pub(crate) fn touched(agent: &Agent) -> Vec<String> {
-    tail_of(agent, 256 * 1024).map(|tail| touched_in(&tail)).unwrap_or_default()
+    tail_of(agent, LATELY_READ).map(|tail| touched_in(&tail)).unwrap_or_default()
 }
 
 /// Every tool call in a piece of a transcript, oldest first: when its line was written, the tool's name and
@@ -267,11 +292,11 @@ pub(super) fn touched_in(tail: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for (_, name, input) in tool_uses(tail).iter().rev() {
         // what each of its tools touches is the row's to say: one it says nothing of touches nothing
-        let what = crate::adapters::words::fill(&crate::adapters::words::tool_use(HARNESS, name)["touches"], input).map(|t| airband_core::prose::clip(t.trim(), 160));
+        let what = crate::adapters::words::fill(&crate::adapters::words::tool_use(HARNESS, name)["touches"], input).map(|t| airband_core::prose::clip(t.trim(), TOUCHED_LONGEST));
         if let Some(what) = what.filter(|w| !w.is_empty() && !found.contains(w)) {
             found.push(what);
         }
-        if found.len() >= 14 {
+        if found.len() >= TOUCHED_MOST {
             break;
         }
     }
@@ -328,7 +353,7 @@ pub(super) fn step_in(tail: &str) -> Option<String> {
 
 /// Where a session's latest turn stands, by the last records of its transcript that say: its last 256 KB.
 pub(crate) fn turn(agent: &Agent) -> crate::adapters::Turn {
-    tail_of(agent, 256 * 1024).map(|tail| turn_in(&tail)).unwrap_or(crate::adapters::Turn::Unsaid)
+    tail_of(agent, LATELY_READ).map(|tail| turn_in(&tail)).unwrap_or(crate::adapters::Turn::Unsaid)
 }
 
 /// Where the latest turn stands, by the newest record in `tail` that says, its helpers' records left out:
@@ -371,7 +396,7 @@ pub(super) fn turn_in(tail: &str) -> crate::adapters::Turn {
 
 /// The permission mode a session's transcript last wrote down (`permission-mode`), from its last 1 MB.
 pub(super) fn mode_written(agent: &Agent) -> Option<String> {
-    tail_of(agent, 1024 * 1024).and_then(|tail| mode_in(&tail))
+    tail_of(agent, LONGER_READ).and_then(|tail| mode_in(&tail))
 }
 
 pub(super) fn mode_in(tail: &str) -> Option<String> {
@@ -381,7 +406,7 @@ pub(super) fn mode_in(tail: &str) -> Option<String> {
 /// Every step a session has taken since `since`, oldest first. From the end of its transcript only: a turn
 /// longer than that reaches back is told by its later steps.
 pub(crate) fn steps(agent: &Agent, since: u64) -> Vec<String> {
-    tail_of(agent, 1024 * 1024).map(|tail| steps_in(&tail, since)).unwrap_or_default()
+    tail_of(agent, LONGER_READ).map(|tail| steps_in(&tail, since)).unwrap_or_default()
 }
 
 pub(super) fn steps_in(tail: &str, since: u64) -> Vec<String> {
@@ -394,8 +419,7 @@ pub(super) fn steps_in(tail: &str, since: u64) -> Vec<String> {
             }
         }
     }
-    let most = 80;
-    if found.len() > most { found.split_off(found.len() - most) } else { found }
+    if found.len() > STEPS_MOST { found.split_off(found.len() - STEPS_MOST) } else { found }
 }
 
 pub(super) fn step(tool: &str, input: &Value) -> Option<String> {
@@ -417,7 +441,7 @@ pub(super) fn step(tool: &str, input: &Value) -> Option<String> {
         own.replace(['_', '-'], " ")
     };
     let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(airband_core::prose::clip(&said, 64)).filter(|s| !s.is_empty())
+    Some(airband_core::prose::clip(&said, STEP_LONGEST)).filter(|s| !s.is_empty())
 }
 
 #[cfg(test)]
