@@ -27,7 +27,7 @@ A relay and a tower in a throwaway folder, each on a port nothing else is on, wi
 made for this run alone and deleted at the end, so no pairing of his is ever on it. Prints a table of the times,
 and with --json the numbers. --max-ms <n> fails the run when the slowest median is over n.
 """
-import argparse, asyncio, json, os, shutil, socket, statistics, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, asyncio, json, os, shutil, signal, socket, statistics, subprocess, sys, tempfile, threading, time, urllib.request
 from datetime import datetime
 import wire
 
@@ -225,7 +225,7 @@ def launched(done):
 def suspend(stop):
     """Suspend the app as iOS does a moment after it goes to the background (nothing of it runs; its connections stay
     as they were), or let it run again."""
-    os.kill(running["pid"], 19 if stop else 18)  # SIGSTOP, SIGCONT
+    os.kill(running["pid"], signal.SIGSTOP if stop else signal.SIGCONT)
 
 
 sim, results, code = None, [], 1
@@ -275,9 +275,12 @@ try:
                 else:
                     # another app in front: this one goes to the background, and is suspended a moment later
                     simctl("launch", sim, "com.apple.Preferences")
-                    time.sleep(1)
+                    # the system lets it run again while it takes it to the background, the first time slowly
+                    time.sleep(3)
                     suspend(True)
                 time.sleep(2)
+                if kind != "launched":
+                    suspend(True)
                 said = time.time()
                 newest = computer.news(3)
                 if kind != "launched":
