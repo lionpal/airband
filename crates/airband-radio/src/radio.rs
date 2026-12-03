@@ -74,6 +74,50 @@ impl Radio {
     pub fn queue(&self, text: String, re: Option<String>, scope: Option<String>, label: Option<String>) -> String {
         self.queue_as(Outgoing { re, scope, label, ..Outgoing::of(text) }, Carry::Answer)
     }
+
+    /// Put what he typed in the outbox, as [`Radio::queue`] does, and wait until there is nothing more to wait
+    /// for: his computer has dealt with it, the relay keeps it for his computer, which is away, or it is not
+    /// delivered. The outbox gets it through whenever it can, for as long as it takes; what came of it comes by
+    /// the feed, which this follows meanwhile. For a host that has nothing else to do while it waits (a
+    /// terminal).
+    pub fn deliver_and_wait(self: &Arc<Self>, text: String, re: Option<String>) -> Waited {
+        let id = self.queue(text, re, None, None);
+        let waiting = Arc::new(AtomicBool::new(true));
+        {
+            let (radio, waiting) = (self.clone(), waiting.clone());
+            thread::spawn(move || {
+                while waiting.load(Ordering::SeqCst) && !radio.stop.load(Ordering::SeqCst) {
+                    if radio.followed(airband_core::radio::wire::FeedQuery::WAIT_MOST).is_err() {
+                        thread::sleep(crate::retry::FOLLOW_AGAIN);
+                    }
+                }
+            });
+        }
+        let mut saved = self.store.saved.lock().unwrap();
+        let came = loop {
+            match saved.outbox.iter().find(|o| o.id == id) {
+                None => break Waited::Delivered,
+                Some(o) if o.undelivered.is_some() => break Waited::NotDelivered { message: Box::new(o.clone()) },
+                Some(o) if o.stage == Stage::Left => break Waited::KeptByRelay,
+                Some(_) => saved = self.store.moved.wait(saved).unwrap(),
+            }
+        };
+        waiting.store(false, Ordering::SeqCst);
+        came
+    }
+}
+
+/// What came of something sent and waited for ([`Radio::deliver_and_wait`]).
+#[derive(Debug)]
+pub enum Waited {
+    /// His computer has dealt with it.
+    Delivered,
+    /// The relay keeps it for his computer, which is away: it goes when that computer is back. He has been
+    /// told so.
+    KeptByRelay,
+    /// It is not delivered: why is with it ([`Outgoing::why_not_delivered`]). It stays kept for him to send
+    /// again or let go.
+    NotDelivered { message: Box<Outgoing> },
 }
 
 /// What a message in the outbox takes with it from what he has armed.

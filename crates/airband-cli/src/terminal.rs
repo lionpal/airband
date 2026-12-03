@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use airband_core::pairing::Pairing;
 use airband_core::routing::{self, Found, Listed};
-use airband_radio::{Engine, Microphone, Outgoing, Radio, RadioStatus, Screen, Speaker, Typed};
+use airband_radio::{Engine, Microphone, Outgoing, Radio, RadioStatus, Screen, Speaker, Typed, Waited};
 
 struct Terminal {
     lines: Mutex<Receiver<String>>,
@@ -260,29 +260,16 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
         let host = Arc::new(Silent::default());
         let radio = Radio::start(link_from(cfg, read.flag("link"))?, dir.display().to_string(), host.clone()).map_err(|e| e.to_string())?;
         host.known.are(roster(&radio).unwrap_or_default());
-        // the tower says what came of it in the feed, which the radio follows as the app does
-        {
-            let radio = radio.clone();
-            std::thread::spawn(move || loop {
-                if radio.follow(airband_core::radio::wire::FeedQuery::WAIT_MOST).is_err() {
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            });
-        }
-        let id = radio.queue(words.join(" "), None, None, None);
-        // until there is nothing more for this command to wait for: his computer has dealt with it, the relay
-        // is keeping it for a computer that is away (he has been told), or it was given up on
-        loop {
-            match radio.unsent().into_iter().find(|o| o.id == id) {
-                None => {
-                    println!("Delivered.");
-                    return Ok(());
-                }
-                Some(o) if o.undelivered.is_some() => return Err(format!("Not delivered. {}", o.why_not_delivered().unwrap_or_default())),
-                Some(o) if o.stage == airband_radio::Stage::Left => return Ok(()),
-                Some(_) => std::thread::sleep(Duration::from_millis(200)),
+        // until the radio says there is nothing more to wait for; the relay keeping it for a computer that is
+        // away has been told already
+        return match radio.deliver_and_wait(words.join(" "), None) {
+            Waited::Delivered => {
+                println!("Delivered.");
+                Ok(())
             }
-        }
+            Waited::KeptByRelay => Ok(()),
+            Waited::NotDelivered { message } => Err(format!("Not delivered. {}", message.why_not_delivered().unwrap_or_default())),
+        };
     }
     let host = Arc::new(Silent::default());
     let radio = Radio::start(link_from(cfg, read.flag("link"))?, String::new(), host.clone()).map_err(|e| e.to_string())?;
