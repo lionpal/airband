@@ -556,6 +556,17 @@ impl Shared {
         Shared { kept_shared: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default() }
     }
 }
+/// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how
+/// each stood with what every computer is to be told. The saves, to write once the lock is let go.
+fn forget_unpaired(state: &mut State, paired: &HashSet<StationId>) -> Vec<crate::kept::Save> {
+    let marks = &mut state.read.marks;
+    let had = marks.pictures.len();
+    marks.pictures.retain(|id, _| paired.contains(&StationId::new(id.as_str())));
+    let read = (marks.pictures.len() < had).then(|| state.read.keep());
+    let (let_go, save) = state.intents.change(|i| i.paired_only(paired));
+    let intents = let_go.then_some(save);
+    read.into_iter().chain(intents).collect()
+}
 /// A stand-in for the network to a computer, by its pairing link ([`Shared::dial`]).
 pub(crate) type Dial = Arc<dyn Fn(&str) -> Arc<dyn crate::link::Transport> + Send + Sync>;
 /// Every computer he is paired with, as one. A host may call it from any thread. It must not call it from inside
@@ -671,7 +682,7 @@ impl Desk {
             made.push(Computer::new(origin, epoch, radio, name, model));
         }
         let started: Vec<(StationId, u64, Arc<Radio>)> = made.iter().map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
-        let (taken, gone) = {
+        let (taken, gone, forgotten) = {
             let mut state = self.shared.state.lock().unwrap();
             state.changed();
             let mut was = std::mem::take(&mut state.computers);
@@ -702,8 +713,13 @@ impl Desk {
                 state.asking = None;
             }
             state.computers = kept;
-            (taken, was)
+            // what is kept about a computer he is no longer paired with goes, once his links say which he has
+            let forgotten = if taken.is_empty() { Vec::new() } else { forget_unpaired(&mut state, &paired) };
+            (taken, was, forgotten)
         };
+        for lost in forgotten.into_iter().filter_map(crate::kept::Save::write) {
+            self.shared.host.note(lost);
+        }
         if !taken.is_empty() {
             self.demo_over(gone.iter().find(|s| s.is_demo()));
         }

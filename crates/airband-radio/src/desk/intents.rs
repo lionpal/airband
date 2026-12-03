@@ -134,6 +134,17 @@ impl Intents {
     pub(crate) fn want_for_phone(&mut self, on: bool) -> bool {
         Self::want(&mut self.for_phone, on)
     }
+    /// Let go of how computers not in `paired` stood with each: they are no longer his. True when any was.
+    pub(crate) fn paired_only(&mut self, paired: &std::collections::HashSet<StationId>) -> bool {
+        fn slot<T>(intent: &mut Option<Intent<T>>, paired: &std::collections::HashSet<StationId>) -> bool {
+            let Some(intent) = intent else { return false };
+            let had = intent.per.len();
+            intent.per.retain(|c, _| paired.contains(c));
+            intent.per.len() < had
+        }
+        // each slot is let go of, whichever had any
+        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.for_phone, paired)].contains(&true)
+    }
 }
 
 impl crate::kept::Rejoin for Intents {

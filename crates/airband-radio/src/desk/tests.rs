@@ -2240,3 +2240,34 @@ fn the_host_told_once_the_desk_is_let_go_is_told() {
     drop(desk.shared.state.wait_while(&desk.shared.moved, held, |_| false));
     desk.shared.host.changed();
 }
+
+#[test]
+fn where_he_read_up_to_is_let_go_only_for_agents_no_computer_has_once_all_have_answered() {
+    let mut state = two();
+    state.read.marks.upto = HashMap::from([("shop two".into(), 5), ("gone".into(), 7), (String::new(), 9)]);
+    // a computer has not answered yet: an agent may be on it
+    assert!(super::follow::read_agents(&mut state).is_none());
+    state.computers_mut().for_each(|c| c.answered_at = Some(std::time::Instant::now()));
+    assert!(super::follow::read_agents(&mut state).is_some());
+    let mut kept: Vec<&str> = state.read.marks.upto.keys().map(String::as_str).collect();
+    kept.sort();
+    assert_eq!(kept, ["", "shop two"]);
+    // nothing more to let go: nothing to save
+    assert!(super::follow::read_agents(&mut state).is_none());
+}
+
+#[test]
+fn what_is_kept_about_a_computer_he_unpaired_goes() {
+    let mut state = two();
+    let (mini, macbook) = (state.computers[0].id(), state.computers[1].id());
+    state.read.marks.pictures.insert(mini.to_string(), ComputerPicture::Laptop);
+    state.read.marks.pictures.insert(macbook.to_string(), ComputerPicture::Laptop);
+    let _ = state.intents.change(|i| i.want_for_phone(true));
+    state.intents.now.for_phone.as_mut().unwrap().per.extend([(mini.clone(), Delivery::Done), (macbook.clone(), Delivery::Done)]);
+    let saves = super::forget_unpaired(&mut state, &HashSet::from([mini.clone()]));
+    assert_eq!(saves.len(), 2);
+    assert_eq!(state.read.marks.pictures.keys().cloned().collect::<Vec<_>>(), [mini.to_string()]);
+    assert_eq!(state.intents.now.for_phone.as_ref().unwrap().per.keys().collect::<Vec<_>>(), [&mini]);
+    // the same again lets go of nothing
+    assert!(super::forget_unpaired(&mut state, &HashSet::from([mini])).is_empty());
+}

@@ -72,6 +72,14 @@ impl ReadMarks {
         self.file.again_as(&mut self.marks, |found| found.unwrap_or_else(Marks::begun));
         self.file.save(&self.marks)
     }
+    /// Let go of where he read up to for agents not in `agents`: no computer has them, nor anything they said.
+    /// The save, when any was let go.
+    pub(super) fn keep_only(&mut self, agents: &HashSet<String>) -> Option<crate::kept::Save> {
+        let had = self.marks.upto.len();
+        // his own lines and those of no agent are read up to under no agent's id, which always stays
+        self.marks.upto.retain(|agent, _| agent.is_empty() || agents.contains(agent));
+        (self.marks.upto.len() < had).then(|| self.keep())
+    }
     pub(super) fn unread(&self, m: &ChatMessage) -> bool {
         !m.his && !m.fyi && m.at > self.marks.upto.get(m.agent.as_deref().unwrap_or_default()).copied().unwrap_or(self.marks.since)
     }
