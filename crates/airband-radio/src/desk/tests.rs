@@ -634,6 +634,54 @@ fn a_summary_service_whose_key_his_computer_keeps_is_chosen_with_no_key_on_the_p
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A computer on this machine that answers every request with 200 and `body` after `after`, keeping the first
+/// line of each request it was asked.
+fn tower_answering_after(body: &'static str, after: Duration) -> (u16, Arc<Mutex<Vec<String>>>) {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let kept = kept.clone();
+            thread::spawn(move || {
+                let Some(line) = whole_request(&mut stream) else { return };
+                kept.lock().unwrap().push(line);
+                thread::sleep(after);
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            });
+        }
+    });
+    (port, asked)
+}
+
+#[test]
+fn a_summary_choice_he_makes_as_his_computer_is_reached_is_sent_to_it_once() {
+    let dir = temp_dir("reads-once");
+    // a computer that takes a moment over each request, as one trying a choice with a real call does
+    let (port, asked) = tower_answering_after(r#"{"reads":"Fixture reader","offers":[{"provider":"fixture-reader","offer":"fixture-offer","label":"Fixture reader","key":true,"has_key":true}]}"#, Duration::from_millis(300));
+    let mini = station("mini", port, &[], vec![]);
+    let (mini_id, epoch) = (mini.id(), mini.epoch);
+    // the same choice was made before, while it was away: it is still owed it
+    let desk = Arc::new(desk_choosing(&dir, vec![mini], serde_json::json!({ "rev": 1, "wanted": { "id": "fixture-reader", "offer": "fixture-offer", "his": true } })));
+    let id = desk.choices(ChoiceJob::Reads).into_iter().find(|c| c.provider == "fixture-reader").map(|c| c.id).unwrap();
+    let choosing = desk.clone();
+    let chose = thread::spawn(move || choosing.choose_for(ChoiceJob::Reads, id, None, HashMap::new(), false));
+    thread::sleep(Duration::from_millis(100));
+    // the computer is reached meanwhile, as following it finds it there again
+    crate::choices::tell_reads(&desk.shared, &mini_id, epoch, true);
+    assert!(chose.join().unwrap().is_ok());
+    let sets = asked.lock().unwrap().iter().filter(|l| l.starts_with("POST /v1/radio/reads")).count();
+    assert_eq!(sets, 1, "{:?}", asked.lock().unwrap());
+    // and it is kept as taken there: not sent again on the next round
+    assert_eq!(kept_reads(&dir)["per"][mini_id.as_str()], serde_json::json!({ "state": "done" }));
+    crate::choices::tell_reads(&desk.shared, &mini_id, epoch, false);
+    assert_eq!(asked.lock().unwrap().iter().filter(|l| l.starts_with("POST /v1/radio/reads")).count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_new_team_colour_counts_only_teams_on_his_screen() {
     let dir = temp_dir("colours");
@@ -893,7 +941,8 @@ fn tower_saying(status: u16, body: &'static str) -> u16 {
 /// The request on this connection read to its end: its head, then as many bytes of body as its
 /// `content-length` says. A connection closed with some of a request still unread is reset, and on Windows the
 /// reset throws away the answer written before it, so the answer is only written once all of it is read.
-fn whole_request(stream: &mut std::net::TcpStream) {
+/// Its first line ("POST /v1/radio/reads HTTP/1.1"), or nothing when it was not read whole.
+fn whole_request(stream: &mut std::net::TcpStream) -> Option<String> {
     use std::io::Read;
     let mut got = Vec::new();
     let mut buf = [0u8; 65536];
@@ -903,7 +952,7 @@ fn whole_request(stream: &mut std::net::TcpStream) {
         }
         match stream.read(&mut buf) {
             Ok(n @ 1..) => got.extend_from_slice(&buf[..n]),
-            _ => return,
+            _ => return None,
         }
     };
     let head = String::from_utf8_lossy(&got[..head_end]).into_owned();
@@ -911,9 +960,10 @@ fn whole_request(stream: &mut std::net::TcpStream) {
     while got.len() < head_end + length {
         match stream.read(&mut buf) {
             Ok(n @ 1..) => got.extend_from_slice(&buf[..n]),
-            _ => return,
+            _ => return None,
         }
     }
+    head.lines().next().map(String::from)
 }
 fn radio_at(port: u16) -> Arc<Radio> {
     let radio = Radio::start(format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac"), String::new(), Arc::new(Quiet)).unwrap();
