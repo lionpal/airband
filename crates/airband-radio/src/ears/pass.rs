@@ -50,11 +50,10 @@ impl Pass {
     }
 
     /// Where the live connection is made, as the row says (`stream`, with his settings filled in where it
-    /// names them), and the host in it.
-    pub(crate) fn stream(&self) -> Result<(String, String), ()> {
+    /// names them): a WebSocket address with a host.
+    pub(crate) fn stream(&self) -> Result<url::Url, ()> {
         let url = airband_core::providers::fill(self.by.text(crate::models::field::STREAM), &|field| self.get(field).to_string()).map_err(|_| ())?;
-        let host = Some(airband_core::links::site(&url)).filter(|h| !h.is_empty()).ok_or(())?;
-        Ok((url, host))
+        url::Url::parse(&url).ok().filter(|u| matches!(u.scheme(), "wss" | "ws") && u.host_str().is_some()).ok_or(())
     }
 }
 

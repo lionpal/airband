@@ -5,14 +5,13 @@
 //! key is presented are its row's to say (`stream`, `pass`, `auth`).
 #![expect(clippy::disallowed_macros, reason = "a listening service's own messages")]
 use super::*;
-use crate::ears_stream::{Socket, Wire, dial, read_briefly};
+use crate::ears_stream::{Opening, Piece, Ready, Wire, json};
 use serde_json::json;
 use tungstenite::Message;
-use tungstenite::client::IntoClientRequest;
 
 pub(super) const LISTENER: Listener = Listener { is: Interface { name: "chunks", can: &[], told: &[crate::models::field::STREAM.name(), crate::models::field::PASS.name(), crate::models::field::AUTH.name()] }, wire: &WIRE, pass, once: true };
 
-const WIRE: Wire = Wire { connect, audio: |_, bytes| chunk(bytes, false), end: |_| chunk(&[0u8; 3200], true), read, header: false, reopens: false };
+const WIRE: Wire = Wire { opening, audio: |_, bytes| chunk(bytes, false), end: |_| chunk(&[0u8; 3200], true), read, header: false, reopens: false };
 
 /// The service's token: asked for with nothing in the request, good for a quarter of an hour and for one
 /// connection.
@@ -27,54 +26,50 @@ fn primary_subtag(tag: &str) -> Option<&str> {
     (primary.len() >= 2 && primary.chars().all(|c| c.is_ascii_alphabetic())).then_some(primary)
 }
 
-/// The pass goes in the address, with the model, the language and the names he is likely to say.
-fn connect(grant: &Pass, _request: &str) -> Result<Socket, ()> {
-    let (stream, host) = grant.stream()?;
-    let model = grant.get(crate::models::field::MODEL.name());
-    let format = format!("pcm_{}", crate::ears::RATE);
-    let mut query: Vec<(&str, &str)> = vec![("model_id", model), ("audio_format", &format), ("commit_strategy", "manual"), ("token", &grant.token)];
+/// The pass goes in the address, with the model, the language and the names he is likely to say; it says when
+/// the session has started, or that it will not.
+fn opening(grant: &Pass, _request: &str) -> Opening {
+    let mut query = vec![("model_id", grant.get(crate::models::field::MODEL.name()).to_string()), ("audio_format", format!("pcm_{}", crate::ears::RATE)), ("commit_strategy", "manual".to_string()), ("token", grant.token.clone())];
     // its language codes are the primary subtag ("en") of the tag a setting gives ("en-US")
     if let Some(language) = primary_subtag(grant.get(crate::models::field::LANGUAGE.name())) {
-        query.push(("language_code", language));
+        query.push(("language_code", language.to_string()));
     }
     // the names he is likely to say, so "shop two" is not heard as something else
-    query.extend(grant.phrases.iter().take(50).map(|term| ("keyterms", term.as_str())));
-    let url = super::with_query(&stream, &query);
-    let mut socket = dial(&host, url.into_client_request().map_err(|_| ())?)?;
-    // it says when the session has started, or why it will not
-    loop {
-        let m = socket.read().map_err(|_| ())?;
-        if m.is_close() {
-            return Err(());
-        }
-        match serde_json::from_slice::<Value>(&m.into_data()).ok().and_then(|v| v["message_type"].as_str().map(String::from)).as_deref() {
-            Some("session_started") => break,
-            Some(_) => return Err(()),
-            None => {}
-        }
-    }
-    read_briefly(&socket);
-    Ok(socket)
+    query.extend(grant.phrases.iter().take(50).map(|term| ("keyterms", term.clone())));
+    let ready = |v: &Value| match v["message_type"].as_str() {
+        Some("session_started") => Ready::Yes,
+        Some(_) => Ready::Refused,
+        None => Ready::NotYet,
+    };
+    Opening { query, ready: Some(ready), ..Opening::default() }
 }
 
 fn chunk(bytes: &[u8], commit: bool) -> Message {
     Message::text(json!({ "message_type": "input_audio_chunk", "audio_base_64": airband_core::encode::base64(bytes), "commit": commit, "sample_rate": crate::ears::RATE }).to_string())
 }
 
-/// A partial replaces the one before it; a committed stretch is final, and the next partial starts from nothing.
-fn read(m: &Message, kept: &mut Vec<String>, ended: &mut bool, _: &str) -> Option<String> {
-    let v: Value = serde_json::from_slice(&m.clone().into_data()).ok()?;
-    match v["message_type"].as_str()? {
-        // one without its text says nothing about what was heard, and is passed over
-        "partial_transcript" => Some(v["text"].as_str()?.trim().to_string()),
-        "committed_transcript" => {
-            let done = v["text"].as_str()?.trim();
-            if !done.is_empty() {
-                kept.push(done.to_string());
-            }
-            *ended = true;
-            Some(String::new())
-        }
-        _ => None,
+/// A partial replaces the one before it; a committed stretch is final and ends its turn, and the next partial
+/// starts from nothing. One without its text says nothing about what was heard, and is passed over.
+fn read(m: &Message) -> Vec<Piece> {
+    let Some(v) = json(m) else { return Vec::new() };
+    let Some(text) = v["text"].as_str() else { return Vec::new() };
+    match v["message_type"].as_str() {
+        Some("partial_transcript") => vec![Piece::SoFar(text.into())],
+        Some("committed_transcript") => vec![Piece::Finished(text.into()), Piece::TurnEnded],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_partial_replaces_the_last_and_a_committed_stretch_ends_its_turn() {
+        let m = |v: Value| Message::text(v.to_string());
+        assert_eq!(read(&m(json!({ "message_type": "partial_transcript", "text": "ship" }))), [Piece::SoFar("ship".into())]);
+        assert_eq!(read(&m(json!({ "message_type": "committed_transcript", "text": "Ship it." }))), [Piece::Finished("Ship it.".into()), Piece::TurnEnded]);
+        // one without its text says nothing
+        assert!(read(&m(json!({ "message_type": "partial_transcript" }))).is_empty());
     }
 }
