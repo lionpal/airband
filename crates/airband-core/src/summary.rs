@@ -22,7 +22,7 @@ The same longer form is for a message that leaves him several things to decide o
 a count. Never say that there are some number of things (\"four decisions needed\", \"three issues found\") \
 without saying what each one is, in a few words each: \"Before going public: delete the old logs, pick a \
 commit email, decide on the account code.\" If naming them takes more than one sentence, take the room. \
-Name five at most, the most important first, then how many more.
+Name five at most, most important first; past five, say \"and two more\".
 - Keep only: the result; anything left undone or gone wrong; the one thing he must decide.
 - Always keep anything the work is waiting on that only he can do (a request he has to file, an approval, \
 a payment, a sign-in, a setting only his account can change, a choice he has not made), whether or not \
@@ -42,8 +42,8 @@ last. Each finished thing is news of its own: \
 \"the bug is fixed, and the refunds are ready to send\" keeps both, and does not shrink to the one the \
 question is about. Take the longer form for it.
 - Say concretely what works now: \"Sign-in with a magic link works\", not \"I made changes\".
-- A failure is its cause and, if the message gives one, its fix (\"The upload fails because the token expired; \
-sign in again.\"), never \"there was an issue\".
+- A failure is its cause, as sure as the agent is of it (a guess stays a guess), and its fix if the message \
+gives one; never \"there was an issue\".
 - When something he must do depends on something else, say the condition first: \"If the build fails, \
 delete the cache\", never the other way round.
 - One idea to a sentence, in the active voice.
