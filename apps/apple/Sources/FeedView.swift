@@ -24,6 +24,8 @@ struct FeedView: View {
     /// shows it (`WorkingFoot`): each letter redraws that line, not the whole chat and the box he types in.
     @State var ticker = Ticker()
     @State var showQuick = false
+    /// The live panel is up: what the agents say and do as it comes in, slid up from the line of who is at work.
+    @State var liveOpen = false
     /// How far his finger has pulled the + panel down, on its way to closing it.
     @State var panelPull: CGFloat = 0
     #if DEBUG
@@ -65,6 +67,7 @@ struct FeedView: View {
             column.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
         }
         .overlay { if !wide && model.paired { drawer } }
+        .overlay { live }
         .background(Palette.ground.ignoresSafeArea())
         .foregroundStyle(Palette.ink)
         .sheet(isPresented: $showSetup) { SetupView().environmentObject(model) }
@@ -81,6 +84,26 @@ struct FeedView: View {
         .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model) }
         .stopAlert()
         .task { await ticker.run { model.view.working } }
+    }
+
+    /// The live panel over everything, and the chat dimmed behind it: a tap there, or a pull down, closes it.
+    @ViewBuilder private var live: some View {
+        ZStack {
+            if liveOpen {
+                Color.black.opacity(0.4).ignoresSafeArea().onTapGesture { showLive(false) }
+                    .accessibilityLabel("Close").accessibilityAddTraits(.isButton)
+                    .transition(.opacity)
+                LivePanel(close: { showLive(false) }).environmentObject(model)
+                    .transition(.move(edge: .bottom))
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: liveOpen)
+    }
+
+    /// The core keeps the panel's lines only while it is up.
+    func showLive(_ open: Bool) {
+        model.showLive(open)
+        liveOpen = open
     }
 
     /// The box he types in; in the chat of an agent he put away, the way to bring it back instead.
@@ -162,6 +185,8 @@ struct FeedView: View {
             if Dev.flag("devProse") { showProse = true }
             // `-airband.devNewAgent YES` opens the sheet that starts a new agent, for a screenshot
             if Dev.text("devNewAgent") != nil { showNewAgent = true }
+            // `-airband.devLive YES` slides up the live panel a moment after launch (`devLiveFlood` fills it)
+            if Dev.flag("devLive") || Dev.flag("devLiveFlood") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showLive(true) } }
         }
         // `-airband.devSlash typed` or `plus`: once an agent is there, look at it and open its commands, by
         // typing "/" and the start of a name, or from the + panel, for a screenshot of each way in
@@ -200,7 +225,7 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker).scrollTargetLayout()
+                FeedRows(ticker: ticker, openLive: { showLive(true) }).scrollTargetLayout()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
@@ -413,6 +438,8 @@ struct BarHeight: PreferenceKey {
 private struct FeedRows: View {
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
+    /// A tap on the line of who is at work slides up the live panel.
+    let openLive: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -441,10 +468,7 @@ private struct FeedRows: View {
             ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t).transition(.opacity) }
             // who is at work, where a chat shows who is typing. Its room is kept when nobody is, so the chat
             // above it never moves as agents start and stop
-            ZStack(alignment: .topLeading) {
-                if !model.view.working.isEmpty { WorkingFoot(workers: model.view.working, ticker: ticker).transition(.opacity) }
-            }
-            .frame(height: WorkingFoot.height, alignment: .topLeading)
+            working
             Color.clear.frame(height: 1).id("end")
         }
         .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
@@ -454,5 +478,19 @@ private struct FeedRows: View {
         .animation(.snappy(duration: 0.3), value: model.view.sending.map(\.id))
         .animation(.snappy(duration: 0.3), value: model.view.takes.map(\.id))
         .animation(.snappy(duration: 0.3), value: model.view.working.map(\.id))
+    }
+
+    /// Who is at work, where a chat shows who is typing; a tap slides up the live panel. Its room is kept when
+    /// nobody is, so the chat above it never moves as agents start and stop.
+    private var working: some View {
+        ZStack(alignment: .topLeading) {
+            if !model.view.working.isEmpty {
+                WorkingFoot(workers: model.view.working, ticker: ticker)
+                    .contentShape(Rectangle()).onTapGesture(perform: openLive)
+                    .accessibilityAddTraits(.isButton).accessibilityAction { openLive() }
+                    .transition(.opacity)
+            }
+        }
+        .frame(height: WorkingFoot.height, alignment: .topLeading)
     }
 }

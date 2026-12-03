@@ -16,7 +16,7 @@ import UIKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], working: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: ""), micReadying: nil, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -236,6 +236,11 @@ import UIKit
     /// in view. The desk keeps what he is looking at, and lets go of a team that has gone.
     func look(room: String? = nil, agent: String? = nil) {
         desk.look(room: room, agent: agent)
+        refresh()
+    }
+    /// Open or close the live panel: the core keeps what it shows only while it is open.
+    func showLive(_ open: Bool) {
+        desk.showLive(open: open)
         refresh()
     }
     /// A team he has just made: the desk already shows it, empty, until its first agent comes.
