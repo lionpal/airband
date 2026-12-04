@@ -2352,6 +2352,7 @@ fn several_answers_he_marked_go_together_by_their_places_with_their_words_shown(
     let utterance = desk.shared.state.lock().unwrap().computers[0].radio.unsent()[0].utterance();
     assert_eq!((utterance.picks, utterance.re.map(|r| r.into_string())), (vec![0, 2], Some("q1".to_string())));
     assert_eq!(desk.pick_several("gone".into(), vec![0]), Err(RadioError::gone("message")));
+}
 
 /// A message between agents on two computers is on both under one id: it shows once, in the chat of the agent
 /// on each that asked or was asked, and nowhere as an agent's own answer its chat already has. Other notes on

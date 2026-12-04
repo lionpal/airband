@@ -132,10 +132,12 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
         return Err(NotAsked::NoAgent);
     }
     let agent_id = ask.agent.id.clone();
-    let session = {
+    // what it sent him to look at goes with what it asks, as with anything it says: "which of these?"
+    let (session, pictures) = {
         let Some(s) = inner.session(&agent_id) else { return Err(NotAsked::NoAgent) };
         s.waiting = true;
-        s.clone()
+        let pictures = crate::tower::pictures::for_message(std::mem::take(&mut s.pictures), Vec::new());
+        (s.clone(), pictures)
     };
     // one request at a time from each agent: an earlier one it has moved on from is withdrawn
     let earlier: Vec<String> = inner.permits.iter().filter(|(_, p)| p.agent_id == agent_id && p.decided.is_none()).map(|(id, _)| id.clone()).collect();
@@ -179,7 +181,10 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
         }
     };
     // on a call it is read out like any other question
-    inner.record(Entry { short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request::waiting(what)), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
+    if !pictures.is_empty() {
+        log(format!("{}: {} with what it asks", short_id(&agent_id), if pictures.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", pictures.len()) }));
+    }
+    inner.record(Entry { pictures, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request::waiting(what)), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
     inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), multiple, until: ask.until, asker: None });
     // he had the chat open a moment ago and may have put the phone down since: it is woken if so
     push::consider(app, &mut inner, &entry_id);

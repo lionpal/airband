@@ -284,3 +284,27 @@ async fn several_answers_he_picks_go_back_to_the_harness_as_a_list() {
     let state = super::state(&app, &one.id, 0).await;
     assert_eq!((state.message.as_str(), state.picked.len()), ("Kafka", 0));
 }
+
+/// "Which of these?": the pictures an agent sent him just before it asks go with its question, as they go with
+/// anything it says, and are not kept back for a message that may never come.
+#[tokio::test]
+async fn the_pictures_an_agent_sent_go_with_the_question_it_asks() {
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let channel = push::channel_of(&phone).unwrap();
+    let app = super::super::http::tests::app_with("permit-pictures", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
+    push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") };
+    crate::tower::intake::take(&app, airband_core::agent::AgentEvent::new(agent.clone(), airband_core::agent::Event::Checkin)).unwrap();
+    let picture = |id: &str| airband_core::radio::Picture { id: id.into(), width: 4, height: 3, bytes: 10, video: None };
+    app.change().session("a1").unwrap().pictures.extend([
+        crate::tower::pictures::Seen { picture: picture("p1"), shown: true },
+        crate::tower::pictures::Seen { picture: picture("p2"), shown: true },
+        crate::tower::pictures::Seen { picture: picture("scrap"), shown: false },
+    ]);
+    let question = airband_core::agent::Asked { text: "Which picture?".into(), choices: vec!["One".into(), "Two".into()], multiple: false };
+    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what: "ask you something".into(), detail: String::new(), question: Some(question), until: None, settled_in: None });
+    let inner = app.read();
+    let card = inner.log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).unwrap();
+    assert_eq!(card.pictures.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["p1", "p2"]);
+    assert!(inner.find("a1").unwrap().pictures.is_empty(), "sent once, with the question");
+}
