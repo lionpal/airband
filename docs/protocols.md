@@ -195,6 +195,26 @@ the sender's (see `airband.peer/1`).
 | `GET /v1/agent/task/{id}?wait=<s>` | → `TaskView` | Held open up to `wait` seconds (25 at most) until the task changes. A task whose end was read here is not also delivered to the asking agent. |
 | `DELETE /v1/agent/task/{id}` | → `TaskView` | `CancelTask` on the other computer. |
 
+### Sending him files
+
+An agent sends him a file on purpose with `send_to_user`, a tool of `airband mcp`, which airband puts in every
+coding tool it is set up for (below, under `airband.peer/1`, for where); an agent driven over the Agent Client
+Protocol does it by the protocol's own content blocks (`image`, `resource_link` to a `file://` address,
+`resource`) in an `agent_message_chunk`, which its holder sends the same way. The sender is named as for
+`/v1/agent/send`. A file is named by a whole path, or one from the agent's folder.
+
+| Route | Body → answer | |
+|---|---|---|
+| `POST /v1/agent/share` | `{ from, files: [path], caption? }` → `{ said: "taken", files: [outcome], goes }` or `{ said: "unknown_sender" }` | Each outcome, in order: `{ as: "picture" }`, `{ as: "video" }`, `{ as: "file" }`, or `{ as: "refused", why }` with `why` one of `not_there`, `private`, `too_large`, `too_many` (8 at most), `unreadable`. `goes`: `now` (a caption was given: a line of its own with those words), `with_next_message` (with the next thing the agent says or asks; alone, by the files' names, if it says nothing for 60 seconds or ends its turn with nothing said), `nothing`. |
+
+What may be sent is one rule: a file, by its real path (links and `..` followed), that is not where his keys
+live. Never a dotfile (a name starting with `.`, as `.env` or `.netrc`, by the name given or the file it really
+is), anything inside a hidden folder of his home folder (`~/.ssh`, `~/.aws`, `~/.config`, `~/.airband`), his
+`~/Library` or `~/AppData` (the system's temporary folder is not, where it sits in one), or airband's own folder.
+A picture is kept as a picture is (a small JPEG); a video and any other file are copied into the tower's
+attachments folder under a new id, so what he is shown is what was sent; a video is shown by its first frame. The
+tower's log has how many and how large, never a name or a path.
+
 ### Putting another harness on the radio
 
 - No code: `airband report --id "$SESSION" --harness codex --terminal tmux --pane "$TMUX_PANE" said "$LAST_MESSAGE"`, from
@@ -293,6 +313,7 @@ Chat mode and the rest:
 | `GET /v1/radio/message/{id}?form=detail\|full\|spoken` | `{ text }` | The fuller spoken version, exactly what the agent wrote, or (`spoken`) the whole message as it is read aloud, for the radio to say in the voice he chose on it. `part=asked`: its line as a call reads it, who said it in front of the chat's words and nothing after; the answer also carries the two parts apart, `asked: { from, words }` (left out by an older tower). |
 | `GET /v1/radio/picture/{id}?from=<byte>` | `{ data, next, done }` | One part (120 KB at most, base64) of a picture's kept copy. |
 | `GET /v1/radio/video/{id}?from=<byte>` | `{ data, next, done }`, or a refusal | One part (120 KB at most, base64) of a video he attached, by the id in its picture's `video`; `gone` once it was cleared away. New in `airband.radio/9`. |
+| `GET /v1/radio/file/{id}?from=<byte>` | `{ data, next, done }`, or a refusal | One part of a file an agent sent him, by its `id` in a message's `files`, as a video's parts go; `gone` once it was cleared away. New within `airband.radio/9`. |
 | `POST /v1/radio/attachment` | `{ id, name, from, data, total }` → `{ next }`, or a refusal | One part of a file he is attaching, of any kind, 120 KB at most. `total` is how long the whole file is, 600 MB at most (`radio::rules::ATTACHMENT_MOST`); the parts may come in any order, several at once, and `next` says how much of the file is whole from its start. |
 | `POST /v1/radio/dismiss` | `{ message }` → `Done`, or a refusal | He does not mean to answer this question. It stops being open. The agent is told nothing. |
 | `POST /v1/radio/unsend` | `{ message }` → `Done`, or a refusal | Take back something he said that is still `queued`. |
@@ -379,9 +400,11 @@ multiple, read, own_session, queued, seen, cancelled, held_there, permission, pi
 - `pictures`: up to four of `{ id, width, height, bytes }`. A copy is a JPEG, 1600 pixels at most on its long
   side. Nothing is sent until a client asks for it. A picture that is the first frame of a video he attached
   also has `video: { id, bytes }`, the video itself (new in `airband.radio/9`).
-- `files`: for something he said, the files he attached that have no picture (a PDF, a zip), each `{ name, bytes }`
-  by the name the tower keeps it under, made safe, which is the name the agent is given. A client shows each as
-  a chip. Added within `airband.radio/9`; never sent to a radio of 8.
+- `files`: the files with no picture (a PDF, a zip) that went with it, each `{ name, bytes, id? }` by the name the
+  tower keeps it under, made safe: for something he said, the ones he attached (the name the agent is given); for
+  an agent's message, the ones it sent him (`POST /v1/agent/share`), which carry `id` for `GET file/{id}`. A
+  client shows each as a chip, and opens one with an `id` once fetched. Added within `airband.radio/9`; never
+  sent to a radio of 8.
 - `open`: it needs him and nothing has answered it. A question stays open until he says something to the agent
   that asked, he dismisses it, the agent asks a newer one or speaks past it three times, or six hours pass. A
   permission request is open while its harness waits.
@@ -718,12 +741,14 @@ The rules, all the receiving tower's:
   (`not_started`). Only his radio answers it. With **agents starting agents** on (`starts`, or `airband peers
   start on`; off until he turns it on) the card is skipped: one is started at once the same way, after the hop
   and pair limits, and a quiet line in his chat says "Started an agent in <team> for <callsign> on <computer>".
-- **His coding tools know.** While messages between computers are on, the tower puts `airband mcp` in each coding
-  tool's own user-level list of MCP servers (Claude Code `~/.claude.json` `mcpServers`, Codex `~/.codex/config.toml`
+- **His coding tools know.** The tower, as `airband install` does, puts `airband mcp` in each coding tool's own
+  user-level list of MCP servers (Claude Code `~/.claude.json` `mcpServers`, Codex `~/.codex/config.toml`
   `[mcp_servers.airband]`, OpenCode `opencode.json` `mcp.servers`, Antigravity CLI `~/.gemini/config/mcp_config.json`
-  `mcpServers`; the shape is each tool's row,
-  `with.mcp_servers`), carrying airband's mark (`--put-there-by-airband`) as its hooks do; off, and on `airband
-  uninstall`, it takes out exactly that entry. A server of that name without the mark is his and left alone.
+  `mcpServers`; the shape is each tool's row, `with.mcp_servers`), carrying airband's mark
+  (`--put-there-by-airband`) as its hooks do; `airband uninstall` takes out exactly that entry. A server of that
+  name without the mark is his and left alone. It is there whether or not messages between computers are on, so
+  every agent can send him files (`send_to_user`); it lists the tools that reach other computers only while they
+  are on.
 - **No words in logs.** The tower's log has ids, sizes, hops, states and timings. The chat keeps each message as
   a quiet line ("<computer> · <callsign> → <computer> · <callsign>") under the A2A `messageId`, masked as every
   line is, carrying its conversation (`peer`); his phone opens the whole of it from there (`GET

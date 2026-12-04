@@ -189,7 +189,7 @@ pub(super) fn files_of(state: &State, id: &str) -> Option<Vec<ChatFile>> {
         .get(id)?
         .iter()
         .filter_map(|g| match &g.shown {
-            Shown::File { name, bytes } => Some(ChatFile { name: name.clone(), bytes: *bytes, sent: sent_of(state, &g.upload) }),
+            Shown::File { name, bytes } => Some(ChatFile { name: name.clone(), bytes: *bytes, sent: sent_of(state, &g.upload), id: None }),
             Shown::Look { .. } => None,
         })
         .collect();

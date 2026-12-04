@@ -1,6 +1,7 @@
-//! airband's MCP server (`airband mcp`) in each coding tool's own user-level settings, so its agents know they
-//! can ask agents on his other computers. Put there while messages between computers are on for this computer,
-//! taken out when they are off, and by `airband uninstall`. The same rules as hooks (`hooks.rs`): his file is
+//! airband's MCP server (`airband mcp`) in each coding tool's own user-level settings, so its agents can send him
+//! files and, while messages between computers are on, ask agents on his other computers (the server lists
+//! those tools only then). Put there by `airband install` and as the tower starts, taken out by `airband
+//! uninstall`. The same rules as hooks (`hooks.rs`): his file is
 //! read before it is written and never written over when it cannot be read (`airband_io::foreign`), only an
 //! entry carrying airband's mark is ever changed or taken out, and everything else in the file stays as it was.
 //!
@@ -301,8 +302,8 @@ fn set_in(on: bool, exe: &Path, files: Vec<(&'static str, File)>) -> Set {
         let called = super::called(tool).0;
         let done = if on { file.register(exe) } else { file.unregister() };
         match done {
-            Ok(Done::Changed) if on => said.push(format!("{called}\u{2019}s agents can message agents on your other computers (set in {}).", file.path.display())),
-            Ok(Done::Changed) => said.push(format!("{called}\u{2019}s agents no longer message agents on your other computers (taken out of {}).", file.path.display())),
+            Ok(Done::Changed) if on => said.push(format!("{called}\u{2019}s agents can send files to your phone (set in {}).", file.path.display())),
+            Ok(Done::Changed) => said.push(format!("{called}\u{2019}s agents no longer have airband\u{2019}s tools (taken out of {}).", file.path.display())),
             Ok(Done::AsItWas) => {}
             Ok(Done::HisOwn) => said.push(format!("{} already has an MCP server called \u{201c}{NAME}\u{201d} that airband did not put there, so it was left as it is.", file.path.display())),
             Err(why) => {

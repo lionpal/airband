@@ -339,6 +339,9 @@ pub(crate) struct State {
     thread: Option<DeskThread>,
     /// Videos he played, by their id on his computer: the file, or how fetching it stands ([`Desk::open_video`]).
     videos: HashMap<String, DeskVideo>,
+    /// Files agents sent him that he opened, by their id on his computer: the file, or how fetching it stands, as
+    /// for a video ([`Desk::open_file`]).
+    files: HashMap<String, DeskVideo>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
     fetched: agent_menu::Fetched,
     /// The live panel's lines, while it is open ([`Desk::show_live`]). Nothing while it is shut.

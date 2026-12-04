@@ -655,7 +655,7 @@ mod tests {
         let picture = |id: &str| airband_core::radio::Picture { id: id.into(), width: 1, height: 1, bytes: 1, video: None };
         s.put_messages(&[Entry { seq: 1, id: "a".into(), to: vec!["Ada".into(), "Bo".into()], to_agents: vec!["ada".into(), "bo".into()], pictures: vec![picture("p1")], agent: Some("ada".into()), ..Entry::default() }]);
         // an agent turned his words away: it is no longer among those they went to, and the line is touched
-        let changed = Entry { seq: 1, id: "a".into(), to: vec!["Bo".into()], to_agents: vec!["bo".into()], pictures: vec![picture("p2")], files: vec![airband_core::radio::SentFile { name: "report.pdf".into(), bytes: 3 }], agent: Some("bo".into()), note: Some(airband_core::radio::Note::TurnFailed), notice: true, his: true, rev: 2, ..Entry::default() };
+        let changed = Entry { seq: 1, id: "a".into(), to: vec!["Bo".into()], to_agents: vec!["bo".into()], pictures: vec![picture("p2")], files: vec![airband_core::radio::SentFile { name: "report.pdf".into(), bytes: 3, id: Some("ab".repeat(8)) }], agent: Some("bo".into()), note: Some(airband_core::radio::Note::TurnFailed), notice: true, his: true, rev: 2, ..Entry::default() };
         s.put_messages(std::slice::from_ref(&changed));
         drop(s);
         let kept = Store::open(&path).unwrap().load(10).unwrap().1.remove(0);

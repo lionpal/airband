@@ -257,34 +257,12 @@ fn own_folders(path: &Path, ids: &[&str]) -> std::collections::BTreeMap<String, 
         let Ok(uris) = q.query_row([id], |r| r.get::<_, String>(0)) else { continue };
         let Ok(uris) = serde_json::from_str::<Vec<String>>(&uris) else { continue };
         if let [one] = uris.as_slice()
-            && let Some(folder) = file_path(one)
+            && let Some(folder) = crate::adapters::file_path(one)
         {
             found.insert((*id).to_string(), folder);
         }
     }
     found
-}
-
-/// The path a `file://` address names (RFC 8089, on this computer: no host, or `localhost`), its escapes undone.
-/// Nothing for any other address, or one whose path is not text.
-fn file_path(uri: &str) -> Option<String> {
-    let rest = uri.strip_prefix("file://")?;
-    let path = rest.strip_prefix("localhost").unwrap_or(rest);
-    path.starts_with('/').then_some(())?;
-    let bytes = path.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok().filter(|p| p.len() > 1)
 }
 
 fn transcript_of(id: &str) -> PathBuf {
@@ -497,8 +475,8 @@ mod tests {
         let found = own_folders(&path, &["c1", "c2", "c3", "c4", "c5"]);
         // one folder: that one; several, none, another kind of address, or no record: no one folder
         assert_eq!(found.into_iter().collect::<Vec<_>>(), [("c1".to_string(), "/x/my shop".to_string())]);
-        assert_eq!(file_path("file://localhost/x/shop").as_deref(), Some("/x/shop"));
-        assert_eq!(file_path("file:///"), None);
+        assert_eq!(crate::adapters::file_path("file://localhost/x/shop").as_deref(), Some("/x/shop"));
+        assert_eq!(crate::adapters::file_path("file:///"), None);
         assert!(own_folders(&dir.join("none.db"), &["c1"]).is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -314,8 +314,9 @@ change a setting, start, take over or switch anything. An agent sends with `airb
 The tower keeps the hop limit, per-pair limits and his off switch (`airband peers off`) from its own records. A
 team with no agent running gets a card on his phone first, naming who asked, unless he lets agents start agents
 (a second switch under the first, or `airband peers start on`): then it starts at once and his chat says so.
-While the feature is on, the tower puts `airband mcp` in each coding tool's own settings
-(`adapters/mcp_servers.rs`, by the shape each tool's row gives), so agents know they can ask; off, it takes it out.
+The tower puts `airband mcp` in each coding tool's own settings (`adapters/mcp_servers.rs`, by the shape each
+tool's row gives) whether or not the feature is on; the server lists the tools that ask other computers only
+while it is on, so agents know they can ask.
 
 ## Pictures
 
@@ -323,7 +324,15 @@ The tower copies only a picture an agent sent him (`picture` with `shown`), or o
 lies in its own folder or a temporary one. One the agent only looked at is never opened. A picture he pastes
 into Claude Code comes through with his typed message. The tower (`tower/pictures.rs`) keeps a small JPEG copy
 in `~/.airband/pictures` for 30 days and attaches up to four to a message. The radio core fetches a copy when
-the screen needs it (`Radio.picture`), in parts, and keeps the file for 14 days. There is no video.
+the screen needs it (`Radio.picture`), in parts, and keeps the file for 14 days.
+
+An agent sends him files on purpose with `send_to_user` (`airband mcp`, in every coding tool), or, over the Agent
+Client Protocol, with `image`, `resource_link` and `resource` blocks in what it says (`acp.rs`). Both reach
+`POST /v1/agent/share` (`tower/sent.rs`), which refuses anything where his keys live (dotfiles, hidden folders of
+his home, `~/Library`, `~/AppData`, airband's own folder) and keeps the rest: a picture as above, a video or any
+other file copied into the attachments folder (`tower/attachments.rs`). They go with the agent's next message or
+question, at once with a caption, or alone after a minute of silence. The phone fetches a file only when he opens
+it (`GET file/{id}`, in parts, sealed like everything else).
 
 ## Who is who
 

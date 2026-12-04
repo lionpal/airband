@@ -89,9 +89,9 @@ pub(crate) fn install() -> Result<(), String> {
     for line in crate::adapters::install(&exe)? {
         println!("{line}");
     }
-    // airband's MCP server in each tool's own settings while messages between computers are on here, so its agents
-    // know they can ask agents on his other computers; out of them while they are off
-    for line in crate::adapters::mcp_servers::set_all(cfg.peers_on, &exe).said {
+    // airband's MCP server in each tool's own settings, so its agents can send him files (and, while messages
+    // between computers are on, ask agents on his other computers: the server lists those tools only then)
+    for line in crate::adapters::mcp_servers::set_all(true, &exe).said {
         println!("{line}");
     }
     start_at_login(&Start { exe, path })

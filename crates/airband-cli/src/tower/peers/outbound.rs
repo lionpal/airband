@@ -60,7 +60,7 @@ async fn rpc<T: serde::de::DeserializeOwned>(app: &App, to: &config::Peer, reque
 
 /// Which agent here is asking: the id a holder gave it, the id its delivery command runs with, or a session whose
 /// process it runs under. One known by none of them is not named.
-fn sender(inner: &Inner, from: &Sender) -> Option<(String, String, TeamId)> {
+pub(in crate::tower) fn sender(inner: &Inner, from: &Sender) -> Option<(String, String, TeamId)> {
     let by_id = |id: &str| inner.find(id).map(|s| (s.agent.id.clone(), s.callsign.text(), s.team.clone()));
     from.held.as_deref().and_then(by_id).or_else(|| from.agent.as_deref().and_then(by_id)).or_else(|| from.ancestors.iter().find_map(|pid| inner.sessions.iter().find(|s| s.agent.pid == Some(*pid)).map(|s| (s.agent.id.clone(), s.callsign.text(), s.team.clone()))))
 }

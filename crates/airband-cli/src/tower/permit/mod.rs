@@ -133,11 +133,15 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     }
     let agent_id = ask.agent.id.clone();
     // what it sent him to look at goes with what it asks, as with anything it says: "which of these?"
-    let (session, pictures) = {
+    let (session, pictures, files) = {
         let Some(s) = inner.session(&agent_id) else { return Err(NotAsked::NoAgent) };
         s.waiting = true;
-        let pictures = crate::tower::pictures::for_message(std::mem::take(&mut s.pictures), Vec::new());
-        (s.clone(), pictures)
+        let seen = std::mem::take(&mut s.pictures);
+        // and so does what it sent him by name, first
+        let sent = crate::tower::sent::take_waiting(&mut inner, &agent_id);
+        let pictures = crate::tower::pictures::for_message(seen, sent.pictures, Vec::new());
+        let Some(s) = inner.session(&agent_id) else { return Err(NotAsked::NoAgent) };
+        (s.clone(), pictures, sent.files)
     };
     // one request at a time from each agent: an earlier one it has moved on from is withdrawn
     let earlier: Vec<String> = inner.permits.iter().filter(|(_, p)| p.agent_id == agent_id && p.decided.is_none()).map(|(id, _)| id.clone()).collect();
@@ -184,7 +188,7 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     if !pictures.is_empty() {
         log(format!("{}: {} with what it asks", short_id(&agent_id), if pictures.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", pictures.len()) }));
     }
-    inner.record(Entry { pictures, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request::waiting(what)), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
+    inner.record(Entry { pictures, files, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request::waiting(what)), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
     inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), multiple, until: ask.until, asker: None });
     // he had the chat open a moment ago and may have put the phone down since: it is woken if so
     push::consider(app, &mut inner, &entry_id);

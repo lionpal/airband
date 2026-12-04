@@ -86,6 +86,7 @@ struct Report: View {
                 }
             }
             if !m.pictures.isEmpty { PictureStrip(m: m, height: 150).padding(.top, 3) }
+            if !m.files.isEmpty { AgentFiles(m: m).padding(.top, 3) }
             if !m.links.isEmpty { LinkRow(m: m).padding(.top, 3) }
         }
         .padding(.horizontal, 6)
@@ -185,6 +186,7 @@ struct Question: View {
                 .buttonStyle(.plain)
             }
             if !m.pictures.isEmpty { PictureStrip(m: m, height: m.open ? 150 : 96) }
+            if !m.files.isEmpty { AgentFiles(m: m) }
             if !m.links.isEmpty { LinkRow(m: m) }
             if m.open { Answers(m: m) }
         }

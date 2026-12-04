@@ -1,5 +1,6 @@
 // The tray of what he attached, above the composer.
 import AVFoundation
+import QuickLook
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -202,5 +203,68 @@ struct SentFiles: View {
                 .accessibilityIdentifier("file")
             }
         }
+    }
+}
+
+/// The files an agent sent him that have no picture (a PDF, a zip, a log), each a chip by its name and size. A tap
+/// fetches it from his computer, with a ring while it comes, and opens it on the phone; once fetched it opens at
+/// once.
+struct AgentFiles: View {
+    @EnvironmentObject var model: RadioModel
+    let m: ChatMessage
+    /// The file he tapped, while it is fetched: opened once the core has it on the phone.
+    @State private var opening: String?
+    @State private var shown: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(m.files.enumerated()), id: \.offset) { _, file in
+                let picked = Picked(name: file.name, bytes: file.bytes)
+                let fetching = file.id.flatMap { model.view.files[$0] }
+                Button { open(file) } label: {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            Image(systemName: "doc.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.soft)
+                            if case .loading(let got) = fetching {
+                                Circle().trim(from: 0, to: max(0.04, got)).stroke(Palette.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                    .frame(width: 22, height: 22).rotationEffect(.degrees(-90)).animation(.linear(duration: 0.25), value: got)
+                            }
+                        }
+                        .frame(width: 26)
+                        VStack(alignment: .leading, spacing: 2) {
+                            FileLabel(file: picked)
+                            if case .failed(let why) = fetching {
+                                Text(why).font(.system(size: 13)).foregroundStyle(Palette.ask).lineLimit(2)
+                            }
+                        }
+                    }
+                    .padding(.leading, 12).padding(.trailing, 16).frame(maxWidth: 260, minHeight: 56, alignment: .leading)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(file.id == nil)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("File, \(picked.name), \(picked.size)")
+                .accessibilityHint("Opens it")
+                .accessibilityIdentifier("file")
+            }
+        }
+        .onChange(of: model.view.files) { _, now in
+            guard let id = opening, case .here(let path) = now[id] else { return }
+            opening = nil
+            shown = URL(fileURLWithPath: path)
+        }
+        .quickLookPreview($shown)
+    }
+
+    private func open(_ file: ChatFile) {
+        guard let id = file.id else { return }
+        if case .here(let path) = model.view.files[id] {
+            shown = URL(fileURLWithPath: path)
+            return
+        }
+        opening = id
+        model.openFile(m, file)
     }
 }

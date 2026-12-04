@@ -212,6 +212,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Feed, _, _>(r, feed);
     let r = serve::<at::Picture, _, _>(r, picture_part);
     let r = serve::<at::Video, _, _>(r, video_part);
+    let r = serve::<at::File, _, _>(r, file_part);
     let r = serve::<at::ReadsOffered, _, _>(r, reads_offered);
     let r = serve::<at::Reads, _, _>(r, feed::reads);
     let r = serve::<at::Message, _, _>(r, message);
@@ -245,6 +246,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
     let r = serve::<agent::at::Task, _, _>(r, agent_task);
     let r = serve::<agent::at::Cancel, _, _>(r, agent_cancel);
+    let r = serve::<agent::at::Share, _, _>(r, agent_share);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(app.clone(), presence_said))

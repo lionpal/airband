@@ -19,7 +19,7 @@ mod cards;
 pub(super) mod inbound;
 mod outbound;
 mod thread;
-pub(super) use outbound::{cancel, list, send, view};
+pub(super) use outbound::{cancel, list, send, sender, view};
 pub(super) use thread::thread;
 
 /// What the log calls another computer: the start of the pair's name, never the computer's.
@@ -413,12 +413,12 @@ pub(super) fn turned_off(app: &Arc<App>) {
     }
 }
 
-/// Keep his coding tools told of his other computers: while messages between computers are on here, airband's
-/// MCP server is in each tool's own settings (by `adapters::mcp_servers`, the one way they are written), so
-/// their agents know they can ask agents there; off, it is taken out. Looked at with the settings, and done
-/// only when the switch is not as it was last done (`told`), and once as the tower starts.
-pub(in crate::tower) fn tell_tools(app: &App, told: &mut ToolsTold) {
-    let on = app.cfg().peers_on;
+/// Keep airband's MCP server in each of his coding tools' own settings (by `adapters::mcp_servers`, the one way
+/// they are written), so their agents can send him files, and while messages between computers are on, ask agents
+/// there: the server itself lists those tools only while they are on (`mcp.rs`), so his switch needs nothing
+/// written. Done once as the tower starts, and tried again while a file could not be written.
+pub(in crate::tower) fn tell_tools(_app: &App, told: &mut ToolsTold) {
+    let on = true;
     if told.done == Some(on) {
         return;
     }
@@ -440,7 +440,7 @@ pub(in crate::tower) fn tell_tools(app: &App, told: &mut ToolsTold) {
     told.said = set.said;
 }
 
-/// What [`tell_tools`] last did: the switch it carried out, and what it said.
+/// What [`tell_tools`] last did: whether it was done, and what it said.
 #[derive(Default)]
 pub(in crate::tower) struct ToolsTold {
     done: Option<bool>,

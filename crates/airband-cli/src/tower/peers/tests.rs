@@ -305,7 +305,7 @@ async fn radio_post(router: axum::Router, body: serde_json::Value) -> u16 {
 }
 
 #[test]
-fn his_coding_tools_are_given_airbands_server_while_messages_between_computers_are_on_and_lose_it_when_off() {
+fn his_coding_tools_are_given_airbands_server_and_keep_it_while_messages_between_computers_are_off() {
     let home = std::env::temp_dir().join(format!("airband-peer-tools-{}", config::random_hex(4)));
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude.json"), "{\"numStartups\":1}").unwrap();
@@ -316,10 +316,11 @@ fn his_coding_tools_are_given_airbands_server_while_messages_between_computers_a
     tell_tools(&app, &mut was);
     assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
     assert_eq!(server()["command"].as_str().map(std::path::PathBuf::from), std::env::current_exe().ok());
+    // his switch for other computers changes what the server lists, not whether it is there: sending him files stays
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     tell_tools(&app, &mut was);
-    assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{\n  \"numStartups\": 1\n}");
-    // nothing more is done while the switch stays as it is
+    assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
+    // nothing more is done once it is there
     std::fs::write(home.join(".claude.json"), "{}").unwrap();
     tell_tools(&app, &mut was);
     assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{}");

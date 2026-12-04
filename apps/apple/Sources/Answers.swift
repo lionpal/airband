@@ -289,6 +289,7 @@ struct ContextView: View {
                             }
                         }
                         if !m.pictures.isEmpty { PictureStrip(m: m, height: 200) }
+                        if !m.files.isEmpty { AgentFiles(m: m) }
                         if !m.links.isEmpty { LinkRow(m: m) }
                         Prose(text: model.whole(m), size: 17, colour: Palette.ink).textSelection(.enabled)
                             .padding(16).background(Palette.card, in: RoundedRectangle(cornerRadius: 22)).id("question")
