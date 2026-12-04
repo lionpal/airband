@@ -72,7 +72,7 @@ final class Voice: NSObject, @unchecked Sendable {
     /// recognition is never used, so it is never asked for.
     func authorize() async -> String? {
         let mic = await withCheckedContinuation { c in AVAudioApplication.requestRecordPermission { c.resume(returning: $0) } }
-        return mic ? nil : "airband needs the microphone to hear you. Turn it on in Settings."
+        return mic ? nil : "airband needs the microphone to hear you. Tap to turn it on in Settings."
     }
 
     /// On a call: hold the audio session open, quietly, so iOS keeps the app running with the screen off and other

@@ -24,7 +24,10 @@ extension FeedView {
     var bar: some View {
         VStack(spacing: 10) {
             if let problem = model.problem {
-                Button { model.problem = nil } label: { Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 7).frosted(RoundedRectangle(cornerRadius: 12)) }
+                Button {
+                    if model.problemOpensSettings, let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    model.problem = nil
+                } label: { Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 7).frosted(RoundedRectangle(cornerRadius: 12)) }
                     .buttonStyle(.plain).padding(.horizontal, 8)
             }
             if let ask = model.view.asking { AskCard(ask: ask) }

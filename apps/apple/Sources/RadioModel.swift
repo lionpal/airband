@@ -31,10 +31,16 @@ import UIKit
     /// Something he must be told. It goes by itself after a few seconds; a tap takes it away sooner.
     @Published var problem: String? {
         didSet {
-            guard let shown = problem else { return }
+            guard let shown = problem else { settingsProblem = nil; return }
+            // one he must act on in Settings stays until he taps it, which takes him there
+            if problemOpensSettings { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in if self?.problem == shown { self?.problem = nil } }
         }
     }
+    /// A problem that is a leave the phone's Settings gives (the microphone): while it is the one shown, a tap
+    /// opens them. Set before it.
+    var settingsProblem: String?
+    var problemOpensSettings: Bool { problem != nil && problem == settingsProblem }
     // call mode
     /// He is on a call, as the core says: what arrives is read aloud.
     var calling: Bool { view.calling }

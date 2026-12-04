@@ -343,7 +343,7 @@ extension RadioModel {
     @MainActor func setCalling(_ on: Bool, tell: Bool = true) async {
         if on {
             if let missing = await voice.authorize() {
-                if tell { problem = missing }
+                if tell { settingsProblem = missing; problem = missing }
                 return
             }
             voice.goOnDuty()
@@ -377,6 +377,7 @@ extension RadioModel {
     /// time. When it is not given he is told, and nothing opens.
     @MainActor func micAllowed() async -> Bool {
         guard AVAudioApplication.shared.recordPermission != .granted, let missing = await voice.authorize() else { return true }
+        settingsProblem = missing
         problem = missing
         return false
     }
