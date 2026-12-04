@@ -116,6 +116,9 @@ fn leave(request: &Value, cwd: Option<&str>) -> Option<PermissionAsk> {
 
 /// A request waiting for him: its session, the request, and the session's folder.
 type Due = (String, Value, Option<String>);
+/// Questions waiting for his answers: their session, how its OpenCode lists them and what it listed, and the
+/// session's folder.
+type DueQuestions = (String, (Asks, Value), Option<String>);
 
 /// Put one of a session's requests to him and send his answer back. Runs for as long as he takes.
 fn put_to_him(session: String, request: Value, cwd: Option<String>, asked: Arc<Mutex<crate::adapters::Asking>>) {
@@ -184,23 +187,71 @@ fn form_reply(form: &Value, answers: &[String]) -> Value {
     json!({ "answer": answer })
 }
 
-/// Put the questions of a form a session waits on to him, one at a time, and send his answers back. One he leaves
-/// unanswered, or answers on OpenCode's own screen meanwhile, is left there. Runs for as long as he takes.
-fn put_form_to_him(session: String, form: Value, cwd: Option<String>, asked: Arc<Mutex<crate::adapters::Asking>>) {
-    let Some(id) = form["id"].as_str().map(String::from) else { return };
-    let questions = questions_of(&form);
-    let Some(ask) = crate::adapters::leave::asking(agent(&session, cwd.as_deref()), "question", &form, &questions, crate::adapters::leave::Rest::OnScreenOf(&tool())) else {
+/// What its agent asks him in one of the question requests OpenCode 1.x lists (`GET …/question`): each question
+/// with the answers it offered (`label`). None when any asks nothing he could answer.
+fn questions_of_request(request: &Value) -> Vec<airband_core::agent::Asked> {
+    let asked = request["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let questions: Vec<airband_core::agent::Asked> = asked
+        .iter()
+        .filter_map(|q| {
+            let text = [&q["question"], &q["header"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|t| !t.is_empty())?.to_string();
+            let choices = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            Some(airband_core::agent::Asked { text, choices })
+        })
+        .collect();
+    if questions.len() == asked.len() { questions } else { Vec::new() }
+}
+
+/// What it waits on for his answers to its agent's questions, by the way its OpenCode lists them: a 1.x question
+/// request, or a 2.x form. Each is listed, answered and known to be over its own way.
+#[derive(Clone, Copy)]
+enum Asks {
+    Request,
+    Form,
+}
+impl Asks {
+    fn listed(self, session: &str) -> String {
+        match self {
+            Asks::Request => format!("/api/session/{session}/question"),
+            Asks::Form => format!("/api/session/{session}/form"),
+        }
+    }
+    fn questions(self, what: &Value) -> Vec<airband_core::agent::Asked> {
+        match self {
+            Asks::Request => questions_of_request(what),
+            Asks::Form => questions_of(what),
+        }
+    }
+    fn reply(self, session: &str, id: &str, what: &Value, answers: &[String]) -> (String, Value) {
+        match self {
+            // one list of answers for each question, in its order: his own words where he gave them
+            Asks::Request => (format!("/api/session/{session}/question/{id}/reply"), json!({ "answers": answers.iter().map(|a| vec![a]).collect::<Vec<_>>() })),
+            Asks::Form => (format!("/api/session/{session}/form/{id}/reply"), form_reply(what, answers)),
+        }
+    }
+}
+
+/// Put the questions a session waits on him for (a 1.x question request or a 2.x form, `asks`) to him, one at a
+/// time, and send his answers back. One he leaves unanswered, or answers on OpenCode's own screen meanwhile, is
+/// left there. Runs for as long as he takes.
+fn put_questions_to_him(session: String, (asks, what): (Asks, Value), cwd: Option<String>, asked: Arc<Mutex<crate::adapters::Asking>>) {
+    let Some(id) = what["id"].as_str().map(String::from) else { return };
+    let questions = asks.questions(&what);
+    let Some(ask) = crate::adapters::leave::asking(agent(&session, cwd.as_deref()), "question", &what, &questions, crate::adapters::leave::Rest::OnScreenOf(&tool())) else {
         crate::lock::held(&asked).over(&id, &id, Some(&crate::adapters::Answer::Unanswered));
         return;
     };
-    // a form answered on OpenCode's screen is no longer listed: the question is taken back from the phone
+    // one answered on OpenCode's screen is no longer listed: the question is taken back from the phone
     let still = || {
-        let waits = get(&format!("/api/session/{session}/form")).is_none_or(|list| list["data"].as_array().is_some_and(|l| l.iter().any(|f| f["id"] == id.as_str())));
+        let waits = get(&asks.listed(&session)).is_none_or(|list| list["data"].as_array().is_some_and(|l| l.iter().any(|f| f["id"] == id.as_str())));
         if waits { crate::adapters::Still::Waiting } else { crate::adapters::Still::Settled }
     };
     let (answer, given) = match crate::adapters::ask_each_while(&ask, &questions, Some(&still)) {
         // his answers count once OpenCode has taken them; ones it did not take are put to him again
-        Ok(answers) => (crate::adapters::Answer::Said(true, String::new()), post(&format!("/api/session/{session}/form/{id}/reply"), form_reply(&form, &answers)).is_some_and(|status| (200..300).contains(&status))),
+        Ok(answers) => {
+            let (at, body) = asks.reply(&session, &id, &what, &answers);
+            (crate::adapters::Answer::Said(true, String::new()), post(&at, body).is_some_and(|status| (200..300).contains(&status)))
+        }
         Err(not) => (not, true),
     };
     if !given {
@@ -315,11 +366,14 @@ fn watch(tower: Tower) {
                 waiting.extend(requests.iter().map(|(request_id, _)| request_id.clone()));
                 let due: Vec<(String, Due)> = requests.into_iter().filter(|(request_id, _)| !crate::lock::held(&asked).done(request_id)).map(|(request_id, r)| (request_id, (id.to_string(), r, cwd.map(String::from)))).collect();
                 crate::adapters::put_each(&asked, due, |(session, request, cwd), asked| put_to_him(session, request, cwd, asked));
-                // or for his answers to its agent's questions
-                let forms: Vec<(String, Value)> = get(&format!("/api/session/{id}/form")).and_then(|l| l["data"].as_array().cloned()).unwrap_or_default().into_iter().filter(|f| !questions_of(f).is_empty()).filter_map(|f| Some((f["id"].as_str()?.to_string(), f))).collect();
-                waiting.extend(forms.iter().map(|(form_id, _)| form_id.clone()));
-                let due: Vec<(String, Due)> = forms.into_iter().filter(|(form_id, _)| !crate::lock::held(&asked).done(form_id)).map(|(form_id, f)| (form_id, (id.to_string(), f, cwd.map(String::from)))).collect();
-                crate::adapters::put_each(&asked, due, |(session, form, cwd), asked| put_form_to_him(session, form, cwd, asked));
+                // or for his answers to its agent's questions, listed as its OpenCode lists them (a server lists
+                // only one of the two kinds; the other answers nothing)
+                for asks in [Asks::Request, Asks::Form] {
+                    let listed: Vec<(String, Value)> = get(&asks.listed(id)).and_then(|l| l["data"].as_array().cloned()).unwrap_or_default().into_iter().filter(|w| !asks.questions(w).is_empty()).filter_map(|w| Some((w["id"].as_str()?.to_string(), w))).collect();
+                    waiting.extend(listed.iter().map(|(asked_id, _)| asked_id.clone()));
+                    let due: Vec<(String, DueQuestions)> = listed.into_iter().filter(|(asked_id, _)| !crate::lock::held(&asked).done(asked_id)).map(|(asked_id, w)| (asked_id, (id.to_string(), (asks, w), cwd.map(String::from)))).collect();
+                    crate::adapters::put_each(&asked, due, |(session, what, cwd), asked| put_questions_to_him(session, what, cwd, asked));
+                }
             }
         }
         // one that is no longer listed is forgotten here; that it has left is said by the look every tool has
@@ -420,6 +474,22 @@ mod tests {
         blank["fields"][1]["description"] = json!("");
         blank["fields"][1]["title"] = json!(" ");
         assert!(questions_of(&blank).is_empty());
+    }
+
+    #[test]
+    fn its_1x_question_requests_are_asked_too_and_answered_a_list_for_each_question() {
+        // as OpenCode 1.19 lists one (`GET /api/session/<id>/question`)
+        let request = json!({ "id": "que_1", "sessionID": "ses_1", "questions": [
+            { "question": "Which database?", "header": "Database", "options": [{ "label": "Postgres", "description": "…" }, { "label": "SQLite" }], "multiple": false, "custom": true },
+            { "question": "", "header": "Extras", "options": [{ "label": "Redis" }], "multiple": true }
+        ], "tool": { "messageID": "msg_1", "id": "call_1" } });
+        assert_eq!(Asks::Request.questions(&request), [
+            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()] },
+            airband_core::agent::Asked { text: "Extras".into(), choices: vec!["Redis".into()] },
+        ]);
+        let (at, body) = Asks::Request.reply("ses_1", "que_1", &request, &["Postgres".into(), "Memcached".into()]);
+        assert_eq!((at.as_str(), body), ("/api/session/ses_1/question/que_1/reply", json!({ "answers": [["Postgres"], ["Memcached"]] })));
+        assert_eq!(Asks::Request.listed("ses_1"), "/api/session/ses_1/question");
     }
 
     #[test]

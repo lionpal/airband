@@ -111,7 +111,9 @@ read from its own source in December 2026; only Claude Code's has been seen work
   Codex offers the tool in Plan mode (and Default with a feature on).
 - OpenCode: since 2.0 its question tool waits on a form (`GET /api/session/<id>/form`, `metadata.kind`
   "question", a field for each question) answered at `POST …/form/<id>/reply` (`answer` by field key, a list for
-  a multiselect field). OpenCode 1.19's `…/question` routes are not read.
+  a multiselect field). OpenCode 1.19 (the version npm installs) lists its question tool's requests at
+  `GET /api/session/<id>/question` instead (seen answering on a real 1.19.6 server, with an empty list), answered at
+  `POST …/question/<id>/reply` with a list of answers for each question; both are read.
 - Antigravity CLI: its `ask_question` tool. No hook answers it (as none answers its requests for leave), so in a
   terminal of his it stays at its keyboard. Held, `agy acp` asks it as an ACP form (`elicitation/create`, form
   mode), as `opencode acp` and codex-acp do theirs: the ACP client says it fills forms, puts each field to him as
