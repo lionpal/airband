@@ -367,6 +367,9 @@ import AppKit
             if let shape = Dev.text("devPicture"), now.demo { now.feed = now.feed.map { Self.pictured($0, shape) } }
             #endif
             view = now
+            #if os(macOS)
+            noticeNewQuestions()
+            #endif
         }
         letGoOfSent()
         let behindNow = desk.listeningBehind()
