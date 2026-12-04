@@ -111,6 +111,10 @@ pub(crate) struct Hooked {
     /// that, for this notification and these words, or nothing when the notification is not a session's start
     /// (or one that is no session of his, such as a script's). A tool with no such way has nothing here.
     pub(crate) context: Option<fn(&Value, &str) -> Option<String>>,
+    /// For a tool with a setting of his own that keeps what he says from the phone from reaching its sessions:
+    /// what to tell him to set, and where, while it is not set. Said by `airband install` after the tool's own
+    /// line. Nothing when all is set, or for a tool with no such setting.
+    pub(crate) advice: Option<fn() -> Option<String>>,
 }
 
 /// How a tool's permission prompt is put to him through its hook.
@@ -418,9 +422,15 @@ pub(crate) fn installed(name: &str, hooked: &Hooked, file: &hooks::File, changed
     }
 }
 
-/// `airband install`: set up every harness that can be. One line to say for each.
+/// `airband install`: set up every harness that can be. One line to say for each, then what each still needs
+/// him to set (`Hooked::advice`).
 pub(crate) fn install(exe: &std::path::Path) -> Result<Vec<String>, String> {
-    HARNESSES.iter().filter_map(|h| h.hooks.and_then(|hooked| Some((h.name, hooked, (hooked.file)()?)))).map(|(name, hooked, file)| file.install(exe).map(|changed| installed(name, hooked, &file, changed))).collect()
+    let mut said = Vec::new();
+    for (name, hooked, file) in HARNESSES.iter().filter_map(|h| h.hooks.and_then(|hooked| Some((h.name, hooked, (hooked.file)()?)))) {
+        said.push(installed(name, hooked, &file, file.install(exe)?));
+        said.extend(hooked.advice.and_then(|advice| advice()));
+    }
+    Ok(said)
 }
 pub(crate) fn uninstall() -> Result<(), String> {
     HARNESSES.iter().filter_map(|h| (h.hooks?.file)()).try_for_each(|file| file.uninstall())

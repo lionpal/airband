@@ -529,7 +529,7 @@ static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { l
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, and
 /// switch between logins.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }), context: Some(context) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }), context: Some(context), advice: Some(advice) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
@@ -588,6 +588,33 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
     };
     let events = crate::adapters::hooks::wanted(HOOKS).into_iter().filter(known).collect();
     Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)), events, shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
+}
+
+/// The setting in its settings file that lets messages from outside a session in (`"accept"`), and the first
+/// Claude Code that holds them otherwise.
+const INBOUND: &str = "crossSessionInbound";
+const INBOUND_HELD_SINCE: [u32; 3] = [2, 1, 331];
+
+/// What he is told to set, while his settings file does not let messages from outside a session in.
+fn advice() -> Option<String> {
+    let path = claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile));
+    let settings: Value = airband_io::files::read_text(&path).ok().flatten().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    inbound_advice(&settings, installed().as_deref(), &path)
+}
+
+/// The same, from his settings and the Claude Code here (`None` when its version cannot be read, which is
+/// taken to be a new one). Since 2.1.331 a session that runs without permission prompts holds a message from
+/// outside it, his words from the phone among them, until he approves it at the computer, and drops it after
+/// five minutes; `"crossSessionInbound": "accept"` lets them in. It also lets any session message another without
+/// asking, so it is his to set, never set for him.
+fn inbound_advice(settings: &Value, here: Option<&[u32]>, path: &std::path::Path) -> Option<String> {
+    if settings[INBOUND] == "accept" || here.is_some_and(|v| v < INBOUND_HELD_SINCE.as_slice()) {
+        return None;
+    }
+    Some(format!(
+        "  Claude Code sessions that run without permission prompts hold what you say from your phone until you approve it at the computer. To let it through, add \"{INBOUND}\": \"accept\" to {}. It also lets any Claude Code session here message another without asking you. More: https://airband.dev/help",
+        path.display()
+    ))
 }
 
 #[cfg(test)]
@@ -827,6 +854,21 @@ mod tests {
         worked.sort();
         assert_eq!(worked, ["/x/garden", "/x/shop"]);
         let _ = std::fs::remove_dir_all(&claude);
+    }
+
+    #[test]
+    fn he_is_told_to_let_messages_in_only_while_his_settings_hold_them() {
+        let path = std::path::Path::new("/home/me/.claude/settings.json");
+        let held = inbound_advice(&json!({ "model": "opus" }), Some(&[2, 1, 335]), path).unwrap();
+        assert!(held.contains("\"crossSessionInbound\": \"accept\"") && held.contains("settings.json"), "{held}");
+        // set: nothing to say
+        assert_eq!(inbound_advice(&json!({ "crossSessionInbound": "accept" }), Some(&[2, 1, 335]), path), None);
+        // set to anything else is not letting them in
+        assert!(inbound_advice(&json!({ "crossSessionInbound": "ask" }), Some(&[2, 1, 335]), path).is_some());
+        // a Claude Code older than the hold: nothing is held
+        assert_eq!(inbound_advice(&json!({}), Some(&[2, 1, 330]), path), None);
+        // one whose version cannot be read is taken to be new
+        assert!(inbound_advice(&Value::Null, None, path).is_some());
     }
 
     #[test]

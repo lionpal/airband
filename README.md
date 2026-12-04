@@ -78,6 +78,10 @@ message leaves it. Run `airband setup` again to change it.
 
 Then start your coding agent the way you always do. Each session shows up in the app under its project.
 In Codex, type `/hooks` once and trust airband's hooks.
+In Claude Code, if your sessions run without permission prompts, add `"crossSessionInbound": "accept"` to
+`~/.claude/settings.json`. Without it, what you say from the app waits at the computer for you to approve it
+(Claude Code 2.1.331 and later). It also lets any Claude Code session there message another without asking you.
+`airband start` says so when it is missing.
 
 ```sh
 airband pair [name]     # pair another phone
