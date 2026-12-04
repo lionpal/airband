@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 const DOCS: &[&str] = &["README.md", "ARCHITECTURE.md", "docs/protocols.md", "docs/state.md", "docs/what-tools-record.md", "site/architecture.html"];
 
 /// Names written like paths that are not the repository's: files airband keeps on his computer, or another tool's.
-const NOT_OURS: &[&str] = &["claude-code/logins.sealed", "dist/", "lionpal/homebrew-airband"];
+// and the names of other tools' protocol methods, written with a slash (Codex's app-server, ACP)
+const NOT_OURS: &[&str] = &["claude-code/logins.sealed", "dist/", "lionpal/homebrew-airband", "item/tool/requestUserInput", "elicitation/create"];
 
 /// Folders no doc points into: what builds and tools leave.
 const SKIPPED: &[&str] = &["target", ".git", ".build", "node_modules", "DerivedData", ".claude"];
