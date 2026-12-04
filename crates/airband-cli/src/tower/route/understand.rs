@@ -160,11 +160,8 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     let can_start = any_launcher;
     // with agents of another computer on his screen there is always more than one it could be for
     let more_than_these = can_start || !others.is_empty();
-    match scene.all.as_slice() {
-        [] if !more_than_these => return Routed::Ask(Vec::new()),
-        // only one agent it could be, and nothing else it could mean
-        [only] if !more_than_these => return Routed::Sure(vec![only.clone()]),
-        _ => {}
+    if let Some(settled) = settled_without_a_model(&scene.all, room.is_some(), more_than_these) {
+        return settled;
     }
     // More than one agent could be meant. His words decide, read against what each has been saying: "ship the
     // login fix" goes to whoever is working on the login fix, whoever spoke last.
@@ -404,6 +401,20 @@ fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: b
     )
 }
 
+/// What his words are for when no model is needed to read them: none here and nothing else they could mean, or
+/// one agent they can only be for. `in_group`: he is in a group, where what he says is for its agents.
+fn settled_without_a_model(all: &[Session], in_group: bool, more_than_these: bool) -> Option<Routed> {
+    match all {
+        [] if !more_than_these => Some(Routed::Ask(Vec::new())),
+        // only one agent it could be, and nothing else it could mean
+        [only] if !more_than_these => Some(Routed::Sure(vec![only.clone()])),
+        // in a group with one agent, what he says there is for it: a new agent is started from New agent, or
+        // from the chat of everyone
+        [only] if in_group => Some(Routed::Sure(vec![only.clone()])),
+        _ => None,
+    }
+}
+
 /// No model answered. Nothing is read into his words. With one agent here there is only one thing they can be
 /// for, unless they could also be for an agent on another of his computers (`elsewhere`), or could have started
 /// a new one: that takes a model to read them, so it is so only where one is set up to read and did not answer.
@@ -519,6 +530,18 @@ mod tests {
         assert!(serde_json::from_str::<Out>(r#"{"to":"catalog","all":false,"sure":true,"new":null}"#).is_err());
     }
     use airband_core::tools::{Choice, Offers};
+
+    #[test]
+    fn in_a_group_with_one_agent_what_he_says_goes_to_it_without_asking_a_model() {
+        let one = vec![Session::new(airband_core::agent::Agent { id: "a".into(), ..crate::adapters::agent_with("", "t") }, Callsign { project: "shop".into(), number: "one".into(), named: false }, TeamId::new("/x/shop"))];
+        let sure = |r: Option<Routed>| matches!(r, Some(Routed::Sure(to)) if to.len() == 1 && to[0].agent.id.as_str() == "a");
+        // a computer that can start agents: in the group his words are for its one agent
+        assert!(sure(settled_without_a_model(&one, true, true)));
+        // in the chat of everyone they could be for a new agent: a model reads them
+        assert!(settled_without_a_model(&one, false, true).is_none());
+        // with nothing else they could mean, the one agent anywhere
+        assert!(sure(settled_without_a_model(&one, false, false)));
+    }
 
     #[tokio::test]
     async fn the_menus_are_read_without_holding_the_state_twice() {
