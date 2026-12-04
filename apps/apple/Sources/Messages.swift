@@ -9,7 +9,7 @@ private struct Speaker: View {
     let m: ChatMessage
 
     var body: some View {
-        Button { model.look(agent: m.agent) } label: {
+        Button { if m.peer != nil { model.openThread(m) } else { model.look(agent: m.agent) } } label: {
             HStack(spacing: 7) {
                 if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 20) }
                 Text(model.fromAndComputer(m)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet)
@@ -20,7 +20,7 @@ private struct Speaker: View {
                 }
             }
         }
-        .buttonStyle(.plain).accessibilityLabel("\(m.from). Show only this agent.")
+        .buttonStyle(.plain).accessibilityLabel(m.peer != nil ? "\(m.from). See the whole conversation." : "\(m.from). Show only this agent.")
     }
 }
 /// Something an agent reported: who, one line, and any pictures and links that came with it. Tap it to answer
@@ -48,14 +48,15 @@ struct Report: View {
             // a tap picks it as the message he is answering, and nothing else: it does not change size under his
             // finger. Seeing all of what it wrote is the small button beside it.
             HStack(alignment: .bottom, spacing: 6) {
-                Button { model.pick(picked ? nil : m.id) } label: {
+                // a message between agents on two of his computers opens their whole conversation instead
+                Button { if m.peer != nil { model.openThread(m) } else { model.pick(picked ? nil : m.id) } } label: {
                     // words are laid out once for their width and never moved by an animation: a change to them
                     // (opened, closed, made shorter) is drawn at once, never word by word across the line
                     Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
                         .lineLimit(cut ? 5 : nil)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
+                .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
                 if m.long || unshortened {
                     Button {
                         expanded.toggle()

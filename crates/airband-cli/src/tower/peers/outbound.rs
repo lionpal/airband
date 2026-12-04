@@ -79,7 +79,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
     let refused = |refused: Refused| -> TaskView {
         let id = airband_core::encode::uuid_v4();
         log(format!("a message for another computer was not sent ({refused:?}, hop {hop})"));
-        let t = Outbound { pair: to.as_ref().map(|p| p.pair()).unwrap_or_default(), to: ask.to.clone(), thread: thread.clone(), asker: asker.as_ref().map(|a| a.0.clone()).unwrap_or_default(), state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, rev: 0 };
+        let t = Outbound { pair: to.as_ref().map(|p| p.pair()).unwrap_or_default(), to: ask.to.clone(), thread: thread.clone(), asker: asker.as_ref().map(|a| a.0.clone()).unwrap_or_default(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, rev: 0 };
         let view = view_of(&id, &t);
         app.peers.with(|st| st.outbound.insert(id, t));
         view
@@ -114,11 +114,11 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
     };
     {
         let mut inner = app.change();
-        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", to_peer.name, ask.to.agent), Some(team), &ask.text);
+        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", to_peer.name, ask.to.agent), Some(team), &ask.text, peer_line(&thread, Some(&asker_id), false));
     }
     let note = task.said_by::<Note>(peer::TEAMMATE).unwrap_or(Note { hop, ..Note::default() });
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}): {:?}", tag(&to_peer.pair()), short_id(&asker_id), short_id(&task.id), ask.text.chars().count(), task.status.state));
-    let t = Outbound { pair: to_peer.pair(), to: ask.to.clone(), thread, asker: asker_id, state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 };
+    let t = Outbound { pair: to_peer.pair(), to: ask.to.clone(), thread, asker: asker_id, line: Some(message_id), state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 };
     let view = view_of(&task.id, &t);
     let ended = t.state.ended();
     app.peers.with(|st| st.outbound.insert(task.id.clone(), t));
@@ -185,7 +185,7 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
     if let (Some(reply), Some(reply_line)) = (&reply, &reply_line) {
         let mut inner = app.change();
         let (name, team) = (here_name(&inner, &asker).unwrap_or_default(), inner.find(&asker).map(|s| s.team.clone()));
-        line(&mut inner, reply_line, format!("{} · {} → {station} · {name}", to.computer, to.agent), team, reply);
+        line(&mut inner, reply_line, format!("{} · {} → {station} · {name}", to.computer, to.agent), team, reply, peer_line(&turn.thread, Some(&asker), false));
     }
     if told {
         return;

@@ -99,6 +99,10 @@ pub(super) struct Entry {
     /// What airband says about the agent around the tool's words (`full`), when it says something.
     #[serde(default)]
     pub(super) note: Option<airband_core::radio::Note>,
+    /// It is a message between agents on two of his computers: its conversation and the agent here it is about.
+    /// Kept only while the tower runs, as the conversations themselves are (`peers::State`).
+    #[serde(default, skip)]
+    pub(super) peer: Option<airband_core::radio::PeerLine>,
 }
 /// Where a line stands, as the `waiting` column keeps it.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -411,6 +415,7 @@ impl Inner {
             not_read: e.aloud.not_read(),
             note: e.note,
             news: super::push::news(e),
+            peer: e.peer.clone(),
         }
     }
     /// Does this line belong in one team's view (`team`), or one agent's (`agent`, its id)? With neither, every

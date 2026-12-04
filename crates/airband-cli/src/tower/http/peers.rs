@@ -63,3 +63,8 @@ pub(super) async fn agent_task(State(app): State<Arc<App>>, Path(id): Path<Strin
 pub(super) async fn agent_cancel(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answer<agent::at::Cancel> {
     super::super::peers::cancel(&app, &id).await.map(Json).ok_or(No(Refusal::Gone))
 }
+
+/// A conversation between agents on his computers, whole, for his phone: gone when this computer has none of it.
+pub(super) async fn peer_thread(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answer<at::Thread> {
+    super::super::peers::thread(&app, &id).filter(|t| !t.turns.is_empty()).map(Json).ok_or(No(Refusal::Gone))
+}

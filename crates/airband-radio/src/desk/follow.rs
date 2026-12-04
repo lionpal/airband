@@ -53,6 +53,9 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         if !round.seen.is_empty() {
             radio.seen(&round.seen);
         }
+        if let Some(id) = round.thread {
+            Desk::on(shared.clone()).fetch_thread(id);
+        }
         // It refused this phone for good: asking again gets the same no. Nothing more is asked of it on this
         // connection; a new one is made when something changes that can change the answer: he pairs again,
         // asks for it afresh, or brings the app forward. A newer app is a new launch.
@@ -105,6 +108,9 @@ struct Round {
     /// Agents its roster now says were taken over, with what was to go to each once they were.
     taken_over: Vec<(String, Vec<super::takeover::Then>)>,
     remodelled: Option<String>,
+    /// The conversation between agents open on his screen, when this round brought a message of it: asked
+    /// for again.
+    thread: Option<String>,
 }
 
 /// What came back is taken into the computer, under the lock. Nothing when `epoch` is no longer its
@@ -115,7 +121,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
     let mut state = shared.state.lock().unwrap();
     let open: HashSet<String> = state.computers.iter().flat_map(|s| s.open.iter().cloned()).collect();
     let computer = state.live(station, epoch)?;
-    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours: None, read: None, refused: false, his: computer.his(), fails: 0, renamed: None, remodelled: None, taken_over: Vec::new() };
+    let mut round = Round { seen: Vec::new(), reached: false, reads_trouble: None, colours: None, read: None, refused: false, his: computer.his(), fails: 0, renamed: None, remodelled: None, taken_over: Vec::new(), thread: None };
     match got {
         Ok(followed) => {
             let feed = &followed.chat;
@@ -157,6 +163,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             if watching {
                 round.seen = feed.messages.clone();
             }
+            round.thread = state.thread.as_ref().map(|t| t.id.clone()).filter(|id| feed.messages.iter().any(|m| m.peer.as_ref().is_some_and(|p| p.thread == *id)));
             state.name_everyone();
             // what came in, for the live panel while it is open
             state.live_take();

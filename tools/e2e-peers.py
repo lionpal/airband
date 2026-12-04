@@ -216,6 +216,16 @@ with Suite("peers-e2e") as s:
         s.check("the other computer has the same task, with the hop", (on_win or {}).get("inbound") is True and on_win["note"]["hop"] == 1, on_win)
         lines = {m["id"] for m in mac.messages()} & {m["id"] for m in win.messages()}
         s.check("the message and its answer are a line in each computer's chat, under one id", {on_win["line"], on_win["reply_line"]} <= lines, (on_win, lines))
+        asked_line = next((m for m in mac.messages() if m["id"] == on_win["line"]), {})
+        s.check("the line says which conversation it is, and which agent here asked", asked_line.get("peer", {}).get("thread") == on_win["thread"] and asked_line["peer"].get("agent") == "m1", asked_line)
+        answer_line = next((m for m in win.messages() if m["id"] == on_win["reply_line"]), {})
+        s.check("the answer there is the agent's own, which its chat already has", answer_line.get("peer", {}).get("own_answer") is True, answer_line)
+        for tower in (mac, win):
+            code, body = tower.http("GET", wire.path("Thread", id=on_win["thread"]))
+            said = [(t["from"]["computer"], t["to"]["computer"], t.get("answer", False), t["text"], t["state"]) for t in (body or {}).get("turns", [])] if code == 200 else body
+            s.check(f"his phone reads the whole conversation from {tower.name}: who asked whom, in order, and done", said == [("mac", "win", False, WORDS, "done"), ("win", "mac", True, answer_of(WORDS), "done")], (code, said))
+        code, body = mac.http("GET", wire.path("Thread", id="no-such-conversation"))
+        s.check("one neither computer has is gone", wire.refusal(body) == "gone", (code, body))
 
         again = send(mac, "m1", "win/site", "Tag the release")
         s.must("a second is sent", again.get("id"), again)

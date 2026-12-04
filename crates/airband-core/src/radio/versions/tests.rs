@@ -34,6 +34,7 @@ fn full() -> Feed {
         not_read: Some(NotRead::Routine),
         news: true,
         note: Some(Note::Moved),
+        peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true }),
     };
     let roster = RosterEntry {
         id: "a1".into(),
@@ -143,7 +144,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].renames", "roster[].takes_over"] {
+    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].renames", "roster[].takes_over", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }

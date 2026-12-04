@@ -48,7 +48,7 @@ impl ChatAgent {
 }
 
 pub(crate) fn chat(m: airband_core::radio::Message) -> ChatMessage {
-    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false }
+    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer) }
 }
 
 pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
@@ -154,6 +154,23 @@ pub struct ChatMessage {
     /// His, on its way: his computer's chat does not have it yet. It is drawn as it will be once it does,
     /// under the same id, so nothing moves when it arrives. A [`Desk`] fills this in; false otherwise.
     pub sending: bool,
+    /// It is a message between agents on two of his computers: tapping it opens their whole conversation
+    /// ([`Desk::open_thread`]). Nothing for any other line.
+    pub peer: Option<ChatPeer>,
+}
+
+/// What a line that is a message between agents on two computers says of it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatPeer {
+    /// The conversation it is part of.
+    pub thread: String,
+    /// The agents whose chat it shows in, by id: the one on each computer that asked or was asked. None when it
+    /// is an agent's own answer, which its chat already has as its own line.
+    pub agents: Vec<String>,
+}
+
+pub(crate) fn chat_peer(p: airband_core::radio::PeerLine) -> ChatPeer {
+    ChatPeer { thread: p.thread, agents: p.agent.filter(|_| !p.own_answer).map(|a| a.into_string()).into_iter().collect() }
 }
 
 /// Something at a web address that goes with a message. One whose maker's tool said what it is has a `kind`

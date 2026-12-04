@@ -287,6 +287,41 @@ pub struct DeskView {
     pub context: Option<Vec<ChatMessage>>,
     /// How each computer was last reached, while the connection page is open ([`Desk::connection_open`]).
     pub reach: Option<Vec<DeskReach>>,
+    /// The conversation between agents on his computers he opened from one of its messages, while it is open
+    /// ([`Desk::open_thread`]).
+    pub thread: Option<DeskThread>,
+}
+/// A conversation between agents on two of his computers, open on his screen ([`Desk::open_thread`]).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DeskThread {
+    pub id: String,
+    pub state: DeskThreadState,
+}
+/// How a conversation he opened stands on his screen.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum DeskThreadState {
+    /// Being fetched from his computers.
+    Loading,
+    /// Each message, oldest first.
+    Here { turns: Vec<ThreadTurn> },
+    /// It could not be had: why. He can ask again.
+    Failed { why: String },
+}
+/// One message of a conversation between agents: one asking another, or its answer.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ThreadTurn {
+    pub id: String,
+    /// Milliseconds since 1970.
+    pub at: u64,
+    pub from: airband_core::radio::PeerParty,
+    pub to: airband_core::radio::PeerParty,
+    /// It answers what was asked before it.
+    pub answer: bool,
+    /// Its words, whole.
+    pub text: String,
+    /// Where its task stands, under the last message of a task that has no answer: still waiting or at work,
+    /// or ended without one. Nothing under the rest.
+    pub state: Option<airband_core::radio::PeerState>,
 }
 /// How a file he attaches looks, as the phone made it ready: what the chat shows of it from the moment he sends
 /// it, at its own shape.

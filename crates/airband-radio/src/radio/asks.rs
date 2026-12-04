@@ -15,6 +15,12 @@ impl Radio {
         Ok(self.link.call::<at::Message>(Some(&id), &wire::MessageQuery { form, part: None }, &Nothing {})?.text)
     }
 
+    /// A conversation between agents on his computers, as much of it as this computer was part of. Blocks:
+    /// call it off the main thread.
+    pub(crate) fn thread(&self, id: &str) -> Result<airband_core::radio::PeerThread, RadioError> {
+        Ok(self.link.call::<at::Thread>(Some(id), &Nothing {}, &Nothing {})?)
+    }
+
     /// The accounts the agents on this computer can run under, and how much of each is used. `fresh` asks the
     /// tower to check again now. Blocks: call it off the main thread.
     pub(crate) fn accounts(&self, fresh: bool) -> Result<airband_core::radio::Accounts, RadioError> {

@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None }
 }
 fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -2331,4 +2331,33 @@ fn what_is_kept_about_a_computer_he_unpaired_goes() {
     assert_eq!(state.intents.now.peers.as_ref().unwrap().per.keys().collect::<Vec<_>>(), [&mini]);
     // the same again lets go of nothing
     assert!(super::forget_unpaired(&mut state, &HashSet::from([mini])).is_empty());
+}
+
+/// A message between agents on two computers is on both under one id: it shows once, in the chat of the agent
+/// on each that asked or was asked, and nowhere as an agent's own answer its chat already has. Other notes on
+/// the way stay out of the chat.
+#[test]
+fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conversation() {
+    let peer = |agents: &[&str]| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect() });
+    let line = |id: &str, seq: u64, agents: &[&str]| ChatMessage { agent: None, fyi: true, peer: peer(agents), ..msg(id, seq, "mini · shop one → win · web one", "shop", false) };
+    let note = ChatMessage { fyi: true, ..msg("f1", 4, "shop one", "shop", false) };
+    let state = State {
+        computers: vec![
+            station("mini", 1, &[("shop one", "shop")], vec![line("ask", 1, &["shop one"]), note]),
+            station("win", 2, &[("web one", "web")], vec![line("ask", 1, &["web one"]), ChatMessage { group: "web".into(), team: "web".into(), ..line("own", 2, &[]) }]),
+        ],
+        ..State::default()
+    };
+    let desk = desk_of(state);
+    let ids = |v: &DeskView| v.feed.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&looked(&desk, None, Some("shop one".into()))), ["ask"]);
+    assert_eq!(ids(&looked(&desk, None, Some("web one".into()))), ["ask"]);
+    let everyone = looked(&desk, None, None);
+    assert_eq!(ids(&everyone), ["ask"]);
+    assert_eq!(everyone.feed[0].peer.as_ref().map(|p| p.thread.as_str()), Some("th"));
+    // he taps it: the conversation is on its way, and closed it is let go
+    desk.open_thread("th".into());
+    assert_eq!(desk.view().thread.map(|t| t.id), Some("th".into()));
+    desk.close_thread();
+    assert_eq!(desk.view().thread, None);
 }

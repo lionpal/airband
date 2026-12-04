@@ -169,7 +169,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th2".into(), asker: "a1".into(), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     turned_off(&app);
     assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
@@ -324,4 +324,69 @@ fn his_coding_tools_are_given_airbands_server_while_messages_between_computers_a
     tell_tools(&app, &mut was);
     assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{}");
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// A radio's `GET` of one of the tower's routes: its status and body.
+async fn radio_get(router: axum::Router, path: &str) -> (u16, Value) {
+    use ::tower::ServiceExt;
+    let ask = axum::http::Request::builder()
+        .method("GET")
+        .uri(path)
+        .header("authorization", "Bearer radio")
+        .header(airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA)
+        .extension(crate::tower::http::RadioId("phone".into()))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let answer = router.oneshot(ask).await.unwrap();
+    let status = answer.status().as_u16();
+    let bytes = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_tasks_state() {
+    use airband_core::radio::{PeerParty, PeerState, PeerThread};
+    let (app, ways) = tower("peer-thread");
+    agent(&app, "a1", "/w/shop");
+    logged::take();
+    // the other computer asks the agent here, and it answers
+    let t = sent_task(&app, send("shop", 1, WORDS, "th1")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(3)).await;
+    turn_ended(&app, "a1", TurnEnd::Said("Shipped 0.9.19".into()));
+    tokio::time::sleep(Duration::from_millis(3)).await;
+    // then it asks back in the same conversation, and is still waiting on the answer
+    {
+        let mut inner = app.change();
+        line(&mut inner, "m-out", "mac · shop → windows · airband".into(), None, "Did the build pass?", peer_line("th1", Some("a1"), false));
+    }
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    // and a conversation of its own, which is not in it
+    sent_task(&app, send("shop", 1, "elsewhere", "th2")).await;
+
+    let router = crate::tower::http::router(app.clone());
+    let (status, body) = radio_get(router.clone(), "/v1/radio/thread/th1").await;
+    assert_eq!(status, 200, "{body}");
+    let thread: PeerThread = serde_json::from_value(body).unwrap();
+    let here = PeerParty { computer: "mac".into(), agent: here_name(&app.read(), "a1").unwrap() };
+    let there = PeerParty { computer: "windows".into(), agent: "airband one".into() };
+    let windows = PeerParty { computer: "windows".into(), agent: "airband".into() };
+    let said: Vec<(&str, &PeerParty, &PeerParty, bool, PeerState)> = thread.turns.iter().map(|t| (t.text.as_str(), &t.from, &t.to, t.answer, t.state)).collect();
+    assert_eq!(said, vec![(WORDS, &there, &here, false, PeerState::Done), ("Shipped 0.9.19", &here, &there, true, PeerState::Done), ("Did the build pass?", &here, &windows, false, PeerState::Working)]);
+    assert_eq!(thread.turns[0].task, t.id);
+    // each of its lines in the chat says which conversation it is, and which agent here; the answer is that
+    // agent's own, which its chat already has
+    let peer_of = |id: &str| {
+        let inner = app.read();
+        inner.entry(id).and_then(|e| inner.message(e).peer)
+    };
+    let asked = peer_of(thread.turns[0].id.as_str()).unwrap();
+    assert_eq!((asked.thread.as_str(), asked.agent.as_ref().map(|a| a.as_str()), asked.own_answer), ("th1", Some("a1"), false));
+    assert!(peer_of(thread.turns[1].id.as_str()).unwrap().own_answer);
+    // one this computer has none of is gone
+    let (status, _) = radio_get(router, "/v1/radio/thread/nothing").await;
+    assert_eq!(status, Refusal::Gone.status());
+    // and the log never has the words
+    let log = logged::take();
+    assert!(!log.iter().any(|l| l.contains("secret-plan") || l.contains("Shipped") || l.contains("build pass")), "{log:?}");
 }

@@ -13,11 +13,14 @@
 use super::*;
 use airband_core::peer::{self, Limits, Note, Refused, Teammate, Waiting, a2a};
 use a2a::TaskState;
+use airband_core::radio::PeerLine;
 
 mod cards;
 pub(super) mod inbound;
 mod outbound;
+mod thread;
 pub(super) use outbound::{cancel, list, send, view};
+pub(super) use thread::thread;
 
 /// What the log calls another computer: the start of the pair's name, never the computer's.
 pub(super) fn tag(pair: &str) -> String {
@@ -53,6 +56,9 @@ pub(super) struct Outbound {
     thread: String,
     /// The agent here that sent it.
     asker: String,
+    /// The chat's line for what it sent (its A2A `messageId`, the same on the other computer). Nothing for one
+    /// that never went.
+    line: Option<String>,
     state: TaskState,
     note: Note,
     reply: Option<String>,
@@ -167,13 +173,18 @@ fn here_name(inner: &Inner, agent: &str) -> Option<String> {
 }
 
 /// A quiet line in the chat for a message between computers: under its A2A id, in the team it is about, read by
-/// nobody aloud and waking nobody.
-fn line(inner: &mut access::Changing<'_>, id: &str, from: String, team: Option<TeamId>, words: &str) {
+/// nobody aloud and waking nobody, and carrying its conversation, so his phone opens all of it from there.
+fn line(inner: &mut access::Changing<'_>, id: &str, from: String, team: Option<TeamId>, words: &str, peer: PeerLine) {
     if inner.entry(id).is_some() {
         return;
     }
-    inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), ..Entry::default() });
+    inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), peer: Some(peer), ..Entry::default() });
     inner.tell();
+}
+
+/// What a line of a conversation carries: the conversation, and the agent here it is about.
+fn peer_line(thread: &str, agent: Option<&str>, own_answer: bool) -> PeerLine {
+    PeerLine { thread: thread.into(), agent: agent.map(Into::into), own_answer }
 }
 
 /// How a delivery to an agent here went.
@@ -332,14 +343,14 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
         };
         t.state = state;
         t.reply = words.map(|w| a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() });
-        Some((id.clone(), state, t.reply.clone(), t.from.clone()))
+        Some((id.clone(), state, t.reply.clone(), t.from.clone(), t.thread.clone()))
     });
-    if let Some((id, state, reply, from)) = answered {
+    if let Some((id, state, reply, from, thread)) = answered {
         log(format!("{}: task {} {state:?}{}", short_id(agent), short_id(&id), reply.as_ref().map(|r| format!(", answered in {} characters", r.words().chars().count())).unwrap_or_default()));
         if let Some(reply) = reply {
             let mut inner = app.change();
             let (name, team) = (here_name(&inner, agent).unwrap_or_default(), inner.find(agent).map(|s| s.team.clone()));
-            line(&mut inner, &reply.message_id, format!("{station} · {name} → {} · {}", from.computer, from.callsign), team, &reply.words());
+            line(&mut inner, &reply.message_id, format!("{station} · {name} → {} · {}", from.computer, from.callsign), team, &reply.words(), peer_line(&thread, Some(agent), true));
         }
     }
     let next = app.peers.with(|st| st.waiting.iter().position(|p| p.agent == agent).map(|at| st.waiting.remove(at)));
