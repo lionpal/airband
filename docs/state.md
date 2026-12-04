@@ -54,7 +54,14 @@ been used day to day there, nor with a real coding tool. On Windows CI runs the 
 `tools/e2e-windows.py`, with a stand-in agent it holds and a stand-in Claude Code session: the holder's named pipe
 and the tower finding it again after a restart, his words reaching the session's inbox pipe token first, a
 session record's start time, the session saying back on the tower's own pipe that it holds his words, and
-`airband install` and `uninstall` through the task scheduler. The rest was written from Windows' own
+`airband install` and `uninstall` through the task scheduler.
+
+On a real Windows 11 computer (0.9.18, built there from source), `airband start` set up Claude Code's hooks,
+registered the sign-in task and started the tower from it with no window (14 MB), paired a phone through the
+relay, and a real Claude Code session checked in. It found the computer's name only after 0.9.18: before, it
+asked `/bin/hostname -s`, which Windows does not have, so pairing stopped with "this computer has no name a phone
+could call it by". The summaries run on the computer itself (`local.rs`) still start their server under `/bin/sh`
+and unpack it with `/usr/bin/tar`, so they do not work on Windows yet. The rest was written from Windows' own
 documentation and from Claude Code's Windows build, and not yet run on a Windows computer with a real tool:
 
 - `site/install.ps1` (`irm https://airband.dev/install.ps1 | iex`) downloads the release's zip, checks it, puts

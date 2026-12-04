@@ -324,3 +324,19 @@ pub(crate) fn machine_guid() -> Option<String> {
     let text = String::from_utf16_lossy(&text[..chars]);
     Some(text.trim_end_matches('\0').trim().to_string()).filter(|t| !t.is_empty())
 }
+
+/// This computer's host name as he set it in Windows' settings (the DNS host name, in the case he gave it, not
+/// the upper-cased NetBIOS one), by the system call for it. Nothing when Windows gives none.
+pub(crate) fn host_name() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW};
+    // a DNS host name is at most 63 characters; room for that and its ending
+    let mut text = [0u16; 256];
+    let mut len = text.len() as u32;
+    // SAFETY: `text` holds `len` wide characters, which the call writes no more than (with its NUL), and it says
+    // in `len` how many it wrote, without the NUL.
+    if unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, text.as_mut_ptr(), &mut len) } == 0 {
+        return None;
+    }
+    let name = String::from_utf16_lossy(&text[..(len as usize).min(text.len())]);
+    Some(name.trim().to_string()).filter(|n| !n.is_empty())
+}

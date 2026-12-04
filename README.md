@@ -46,7 +46,7 @@ It is one Rust program and uses about 15 MB of memory.
 
 ## Install
 
-You need a Mac or Linux computer with Claude Code, Codex, OpenCode or Antigravity CLI, and an iPhone. On macOS or Linux:
+You need a Mac, Linux or Windows computer with Claude Code, Codex, OpenCode or Antigravity CLI, and an iPhone. On macOS or Linux:
 
 ```sh
 curl -fsSL https://airband.dev/install.sh | sh
@@ -54,11 +54,17 @@ curl -fsSL https://airband.dev/install.sh | sh
 
 Or with [Homebrew](https://brew.sh): `brew install lionpal/airband/airband && airband start`.
 
-On Windows 10 or 11, in PowerShell (not yet tried on a real Windows computer):
+On Windows 10 or 11, in PowerShell (no administrator needed):
 
 ```powershell
 irm https://airband.dev/install.ps1 | iex
 ```
+
+It puts airband in `%USERPROFILE%\.airband\bin`, adds that folder to your PATH (open a new window for `airband`
+to work by name), starts it each time you sign in to Windows through the task scheduler (a task named `airband`,
+run as you, with no window) and shows the QR code. Its log is `%USERPROFILE%\.airband\airband.log`. It starts at
+sign-in, not at power-on: with no one signed in, it is not running. Running the summaries on the computer itself
+(Qwen, below) does not work on Windows yet.
 
 `airband start` connects the coding tools it finds, starts airband at login (macOS, Linux with systemd, and Windows through its task scheduler) and shows a QR code for your phone's
 camera. What writes the summaries, what speaks and what listens are chosen in the app, on first run and later
@@ -92,6 +98,18 @@ git clone https://github.com/lionpal/airband.git && cd airband
 cargo build --release -p airband-cli
 target/release/airband setup     # copies the binary to ~/.airband/bin first
 ```
+
+On Windows you need [Rust](https://rustup.rs) and Visual Studio's C++ build tools (the "Desktop development
+with C++" workload, which rustup offers to install). Then, in PowerShell:
+
+```powershell
+git clone https://github.com/lionpal/airband.git; cd airband
+cargo build --release -p airband-cli
+.\target\release\airband.exe start   # copies airband.exe and airbandw.exe to %USERPROFILE%\.airband\bin
+```
+
+`airband start` does not change your PATH (the install script does): add `%USERPROFILE%\.airband\bin` to it
+yourself to run `airband` by name.
 
 The iPhone and iPad app is [on the App Store](https://apps.apple.com/app/id6836560813). You can also build it
 yourself with `scripts/build-apple.sh` and Xcode.

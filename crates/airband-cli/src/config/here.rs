@@ -62,12 +62,20 @@ pub(crate) fn station(cfg: &Config) -> String {
     // gave it has that asked for; elsewhere the system's own short host name (`hostname -s`). Each is used as
     // the system gives it: nothing is cut out of it here.
     static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(host_name).clone()
+}
+
+#[cfg(not(windows))]
+fn host_name() -> String {
     let said = |program: &str, args: &[&str]| airband_io::child::command(program).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|name| !name.is_empty());
-    HOST.get_or_init(|| {
-        let given = if cfg!(target_os = "macos") { said(crate::platform::SCUTIL, &["--get", "ComputerName"]) } else { None };
-        given.or_else(|| said(crate::platform::HOSTNAME, &["-s"])).unwrap_or_default()
-    })
-    .clone()
+    let given = if cfg!(target_os = "macos") { said(crate::platform::SCUTIL, &["--get", "ComputerName"]) } else { None };
+    given.or_else(|| said(crate::platform::HOSTNAME, &["-s"])).unwrap_or_default()
+}
+
+/// Windows has no `/bin/hostname -s`: its host name is asked of it by the system call for it.
+#[cfg(windows)]
+fn host_name() -> String {
+    crate::win::host_name().unwrap_or_default()
 }
 
 /// The identifier of this computer's model as its system gives it (`hw.model`, "Mac16,10"): the phone shows the

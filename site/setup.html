@@ -53,8 +53,9 @@ code { font: 15px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); 
   <h2><b>1</b>Install airband on your computer</h2>
   <p>On your Mac or Linux computer, in a terminal:</p>
   <pre>curl -fsSL https://airband.dev/install.sh | sh</pre>
-  <p>On Windows, in PowerShell:</p>
+  <p>On Windows 10 or 11, in PowerShell (no administrator needed):</p>
   <pre>irm https://airband.dev/install.ps1 | iex</pre>
+  <p>On Windows, airband starts each time you sign in, with no window. Open a new PowerShell window to run <code>airband</code> by name.</p>
   <p>Or with Homebrew: <code>brew install lionpal/airband/airband &amp;&amp; airband start</code></p>
   <p class="seen">a code to scan. Run <code>airband pair</code> to show it again.</p>
   <figure class="term"><img src="/shots/terminal.svg" width="625" height="663" loading="lazy" alt="A terminal after the install command: airband says it is running, then shows a QR code to point the phone's camera at, and waits for your phone."></figure>

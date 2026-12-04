@@ -19,8 +19,10 @@ pub(crate) const TAR: &str = "/usr/bin/tar";
 /// Runs one command line.
 pub(crate) const SH: &str = "/bin/sh";
 /// The computer's name as he set it (macOS).
+#[cfg(unix)]
 pub(crate) const SCUTIL: &str = "/usr/sbin/scutil";
 /// The computer's short host name.
+#[cfg(unix)]
 pub(crate) const HOSTNAME: &str = "/bin/hostname";
 /// The login keychain (macOS).
 pub(crate) const SECURITY: &str = "/usr/bin/security";
