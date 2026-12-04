@@ -351,6 +351,11 @@ final class Voice: NSObject, @unchecked Sendable {
     /// He has just tapped, and the microphone is on its way open.
     private var opening = false
     private var captured = Data()
+    /// Which capture is running: one more each time the microphone starts. On the audio queue.
+    private var capture = 0
+    /// The capture the core took with recordStart, so its recordStop ends that one and never a newer one he
+    /// opened since. On the audio queue.
+    private var coreHas: Int?
     private let recLock = NSCondition()
     private static let micRate: Double = 16000
 
@@ -406,7 +411,9 @@ final class Voice: NSObject, @unchecked Sendable {
             held = false
             recLock.unlock()
             // not opened by his press: a call listening for his reply, hands free
-            return mine ? true : start(handsFree: true, pressed: DispatchTime.now())
+            let ok = mine ? true : start(handsFree: true, pressed: DispatchTime.now())
+            coreHas = ok ? capture : nil
+            return ok
         }
     }
 
@@ -415,6 +422,7 @@ final class Voice: NSObject, @unchecked Sendable {
 
     private func start(handsFree: Bool, pressed: DispatchTime) -> Bool {
         halt()
+        capture += 1
         recLock.lock(); captured.removeAll(); recLock.unlock()
         set(.listening(handsFree: handsFree))
         let input = recEngine.inputNode
@@ -527,7 +535,12 @@ final class Voice: NSObject, @unchecked Sendable {
 
     /// The core has finished with the microphone.
     func recordStop() {
-        audio.sync { forget() }
+        audio.sync {
+            // a turn the core has finished with, after he opened the microphone again: his new capture stays
+            let newer = coreHas.map { $0 != capture } ?? false
+            coreHas = nil
+            if !newer { forget() }
+        }
     }
 
     /// Stop capturing and let go of what was caught. On the audio queue.
