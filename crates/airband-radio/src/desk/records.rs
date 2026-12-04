@@ -86,6 +86,9 @@ pub struct DeskMember {
     /// The teams it can be moved to, by their [`DeskRoom::id`], in the order they are shown: the others on its
     /// computer.
     pub move_to: Vec<String>,
+    /// Why it cannot move to any team shown, in one sentence, when that is so: every other team is on another
+    /// computer, and an agent joins only a team of its own computer's. Empty otherwise.
+    pub cannot_move: String,
     /// How many things it has said that he has not had in front of him.
     pub unread: u32,
     /// What it is waiting on him for: the short form of its newest question still open. Empty when it is

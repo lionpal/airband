@@ -785,3 +785,81 @@ fn of_two_free_radios_the_one_he_showed_was_there_last_takes_it_never_the_first_
     inner.call("zed");
     assert_eq!(inner.free_radio().as_deref(), Some("zed"));
 }
+
+/// What the model reading a line made of it, as nothing worth his attention.
+fn routine(say: &str) -> judge::Judged {
+    judge::Judged { kind: Kind::Fyi, say: say.into(), cut: false, options: Vec::new(), recommended: None, read: None, background: true, own_session: false }
+}
+/// He said something to this agent from a radio, and it went.
+fn he_says(inner: &mut Inner, agent_id: &str, text: &str) -> String {
+    let s = inner.find(agent_id).unwrap().clone();
+    let id = format!("h{}", inner.seq() + 1);
+    inner.record(Entry::his(id.clone(), std::slice::from_ref(&s), text.into()));
+    id
+}
+fn kind_of(inner: &Inner, id: &str) -> Option<Kind> {
+    inner.log.iter().find(|e| e.id == id).unwrap().kind
+}
+
+#[test]
+fn what_an_agent_says_back_to_him_is_never_left_out_as_routine() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/x/shop", None));
+    // on its own, a line the model calls routine is left out of the chat and not read out
+    let chatter = queued(&mut inner, "a", Kind::Report, "Still going.");
+    inner.fill(&chatter, &routine("Still going."));
+    assert_eq!((kind_of(&inner, &chatter), aloud(&inner, &chatter)), (Some(Kind::Fyi), dropped(Dropped::Routine)));
+    // he asks it something: the first thing it says next is its answer, shown and read to him as a report
+    he_says(&mut inner, "a", "are you still working?");
+    let answer = queued(&mut inner, "a", Kind::Report, "Yes, still on the importer.");
+    assert!(inner.answers_him(&answer));
+    // the judge is told so, with his words beside it
+    let item = inner.item(inner.entry(&answer).unwrap());
+    assert!(item.answers && item.asked.as_deref() == Some("are you still working?"));
+    inner.fill(&answer, &routine("Still on the importer."));
+    assert_eq!((kind_of(&inner, &answer), aloud(&inner, &answer)), (Some(Kind::Report), Aloud::Waiting));
+    assert!(!card(&inner, &answer).kind.is_some_and(|k| k == Kind::Fyi), "the radio is not told it is routine");
+    // what it says after that, unasked, is judged as it is
+    let later = queued(&mut inner, "a", Kind::Report, "Still going.");
+    assert!(!inner.answers_him(&later));
+    inner.fill(&later, &routine("Still going."));
+    assert_eq!(kind_of(&inner, &later), Some(Kind::Fyi));
+}
+
+#[test]
+fn a_request_for_leave_or_airbands_own_note_between_his_words_and_the_answer_does_not_hide_it() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/x/shop", None));
+    he_says(&mut inner, "a", "are you still working?");
+    // its tool asks leave for a command at the same moment, and airband notes what it is doing
+    asks_leave(&mut inner, "a", "p1", "run `make`");
+    let s = inner.find("a").unwrap().clone();
+    inner.record(Entry { short: Some("Running the build.".into()), ..Entry::said("note".into(), &s, Some(Kind::Fyi), "Running the build.".into()) });
+    let notice = queued(&mut inner, "a", Kind::NeedsYou, "It needs your permission.");
+    inner.log.iter_mut().find(|e| e.id == notice).unwrap().notice = true;
+    let answer = queued(&mut inner, "a", Kind::Report, "Yes, building now.");
+    inner.fill(&answer, &routine("Building now."));
+    assert_eq!((kind_of(&inner, &answer), aloud(&inner, &answer)), (Some(Kind::Report), Aloud::Waiting));
+    // the request is still there for him to answer, as it was
+    let card = inner.entry(&inner.permits["p1"].entry).unwrap();
+    assert!(card.kind == Some(Kind::NeedsYou) && inner.permits["p1"].decided.is_none());
+}
+
+#[test]
+fn words_of_his_that_have_not_reached_the_agent_are_not_what_it_answers() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/x/shop", None));
+    for held in [Held::Queued, Held::There, Held::Cancelled, Held::TurnedAway] {
+        let his = he_says(&mut inner, "a", "and the tests?");
+        inner.log.iter_mut().find(|e| e.id == his).unwrap().held = Some(held);
+        let line = queued(&mut inner, "a", Kind::Report, "Still going.");
+        assert!(!inner.answers_him(&line), "{held:?}");
+        inner.fill(&line, &routine("Still going."));
+        assert_eq!(kind_of(&inner, &line), Some(Kind::Fyi), "{held:?}");
+    }
+    // words to another agent are not this one's to answer
+    joins(&mut inner, &agent("b", "/x/backoffice", None));
+    he_says(&mut inner, "b", "are you still working?");
+    let line = queued(&mut inner, "a", Kind::Report, "Still going.");
+    assert!(!inner.answers_him(&line));
+}

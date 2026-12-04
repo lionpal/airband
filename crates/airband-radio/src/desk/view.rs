@@ -388,7 +388,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     // what an agent is waiting on him for: its newest question still open
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
-        let member = DeskMember { pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, move_to: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None } };
+        let member = DeskMember { pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, move_to: Vec::new(), cannot_move: String::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None } };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -416,9 +416,21 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
         let id = r.id.clone();
         for m in r.members.iter_mut() {
             m.move_to = on.iter().filter(|(other, stations)| *other != id && stations.contains(&m.station)).map(|(other, _)| other.clone()).collect();
+            // other teams are shown and none is on its computer: he is told why it goes to none of them
+            if m.move_to.is_empty() && on.len() > 1
+                && let Some(computer) = m.station.as_deref()
+            {
+                m.cannot_move = moves_only_on(&m.callsign, &state.computer_name(&StationId::new(computer)));
+            }
         }
     }
     rooms
+}
+
+/// Why an agent does not move to a team on another computer: its session runs on its own, and a team is one
+/// computer's.
+pub(super) fn moves_only_on(callsign: &str, computer: &str) -> String {
+    format!("{callsign} can only join a team on {computer}.")
 }
 
 /// A banner's line for an agent that asked nothing it can show.

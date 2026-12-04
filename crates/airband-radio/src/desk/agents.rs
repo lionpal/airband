@@ -95,7 +95,9 @@ impl Desk {
                 // the same computer, by its id
                 let here = state.with_agent(&agent).map(|s| s.id());
                 if here.is_none() || here != state.room_computer(&room) {
-                    return Err(crate::choices::told("An agent can only move to a team on its own computer."));
+                    let callsign = state.everyone().into_iter().find(|a| a.id == agent).map(|a| a.callsign.clone()).unwrap_or_default();
+                    let computer = here.map(|c| state.computer_name(&c)).unwrap_or_default();
+                    return Err(crate::choices::told(super::view::moves_only_on(&callsign, &computer)));
                 }
                 airband_core::radio::TeamPick::Team { id: airband_core::ids::TeamId::new(team) }
             }

@@ -261,11 +261,23 @@ fn reading(cfg: &Config, item: &Item) -> String {
          {REPLY_WITH} \
          {{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"own_session\":false,\"as_written\":false}}\n\n\
          {asked}<message>\n{msg}\n</message>",
-        asked = item.asked.as_deref().map(|a| format!("The last thing the user told this agent:\n<asked>\n{}\n</asked>\nIf the message below says that is done, or cannot be done, it is at least a \"report\".\n\n", airband_core::prose::tail(a, ASKED_READ))).unwrap_or_default(),
+        asked = item.asked.as_deref().map(|a| asked_block(a, item.answers)).unwrap_or_default(),
         kinds = Verdict::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
         how = airband_core::summary::how(cfg.summary_brief.as_deref()),
         msg = airband_core::prose::tail(&item.full, MESSAGE_READ)
     )
+}
+
+/// What the model is shown of the last thing he told the agent. When the message is the agent's first word
+/// since (`answers`, told from the log's order), it is its answer to him: the line he is given answers what he
+/// asked, and is never routine. One sentence more in the prompt, and no other call.
+fn asked_block(asked: &str, answers: bool) -> String {
+    let asked = airband_core::prose::tail(asked, ASKED_READ);
+    if answers {
+        format!("The user just said this to the agent, and the message below is its reply:\n<asked>\n{asked}\n</asked>\nSo \"say\" gives the user the agent's answer to that, and \"kind\" is never \"fyi\": the user is waiting for it.\n\n")
+    } else {
+        format!("The last thing the user told this agent:\n<asked>\n{asked}\n</asked>\nIf the message below says that is done, or cannot be done, it is at least a \"report\".\n\n")
+    }
 }
 
 /// The model's answer, as what he is shown.
@@ -278,6 +290,8 @@ fn judged(item: &Item, o: Answer) -> Judged {
     let say = if o.as_written { spoken(&item.full) } else { spoken(&o.say) };
     // a harness that knows its agent is blocked outranks the judge
     let kind = item.kind.unwrap_or(judged);
+    // its answer to him is never routine, whatever the model called it
+    let kind = if kind == Kind::Fyi && item.answers { Kind::Report } else { kind };
     let own_session = o.own_session && kind == Kind::NeedsYou;
     // each kept answer with where the model had it, so the one it recommended is the one marked, whatever was dropped before it
     let kept: Vec<(usize, String)> = if kind == Kind::NeedsYou && !own_session { o.options.iter().map(|c| c.trim().to_string()).enumerate().filter(|(_, c)| !c.is_empty() && c.chars().count() <= OPTION_LONGEST).take(OPTIONS).collect() } else { Vec::new() };
@@ -397,7 +411,7 @@ pub(super) async fn detail_by(app: &Arc<App>, model: &dyn Model, id: &str) -> Op
     if let Some(d) = entry.detail {
         return Some(d);
     }
-    let item = Item { notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None };
+    let item = Item { notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None, answers: false };
     match detail(model, &item).await {
         Ok(d) => {
             let mut inner = app.change();
@@ -460,7 +474,7 @@ mod tests {
 
     #[tokio::test]
     async fn his_own_words_reach_the_model_and_the_answer_is_read_as_before() {
-        let item = Item { notice: false, full: "I fixed the bug and pushed 4f2a1c.".into(), kind: None, say: None, asked: None };
+        let item = Item { notice: false, full: "I fixed the bug and pushed 4f2a1c.".into(), kind: None, say: None, asked: None, answers: false };
         let answer = r#"{"say":"Sir, the bug is fixed and pushed.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":false}"#;
         let usual = crate::tower::http::tests::app("brief-usual").cfg().as_ref().clone();
         let his = Config { summary_brief: Some("Always call me sir. One sentence.".into()), ..usual.clone() };
@@ -483,7 +497,7 @@ mod tests {
     /// what is read back. "unjudged" says no model read it, so no model may answer with it.
     #[tokio::test]
     async fn a_model_that_calls_a_message_unjudged_gave_no_verdict() {
-        let item = Item { notice: false, full: "Done.".into(), kind: None, say: None, asked: None };
+        let item = Item { notice: false, full: "Done.".into(), kind: None, say: None, asked: None, answers: false };
         let cfg = crate::tower::http::tests::app("unjudged").cfg().as_ref().clone();
         let answer = |kind: &str| format!(r#"{{"say":"Done.","kind":"{kind}","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":true}}"#);
         assert!(summarize_by(&FakeModel::answers(Ok(&answer("unjudged"))), &cfg, &item).await.is_none());
@@ -492,9 +506,30 @@ mod tests {
         assert!(reading(&cfg, &item).contains(r#"{"kind":"needs-you" or "report" or "stalled" or "fyi","say""#));
     }
 
+    /// His question and its answer: the model is shown what he asked and told the message replies to it, in a
+    /// prompt hardly longer than before, and a reply it calls routine is still a report.
+    #[tokio::test]
+    async fn an_agents_reply_to_him_is_read_as_its_answer_and_is_never_routine() {
+        let cfg = crate::tower::http::tests::app("answers").cfg().as_ref().clone();
+        let asked = Item { notice: false, full: "Yes, still on the importer: two of five tables done.".into(), kind: None, say: None, asked: Some("are you still working?".into()), answers: false };
+        let reply = Item { answers: true, ..asked.clone() };
+        let (before, after) = (reading(&cfg, &asked), reading(&cfg, &reply));
+        assert!(after.contains("<asked>\nare you still working?\n</asked>") && after.contains("is its reply"));
+        assert!(!before.contains("is its reply"));
+        // one sentence more, and no other call: the time a summary takes is not changed by it
+        assert!(after.len() < before.len() + 200, "{} then {} characters", before.len(), after.len());
+        let fyi = r#"{"say":"Still on the importer.","kind":"fyi","options":[],"recommended":null,"read":null,"background":true,"own_session":false,"as_written":false}"#;
+        let model = FakeModel::answers(Ok(fyi));
+        let j = summarize_by(&model, &cfg, &reply).await.unwrap();
+        assert_eq!(crate::lock::held(&model.heard).len(), 1, "one call to the model");
+        assert_eq!((j.kind, j.say.as_str()), (Kind::Report, "Still on the importer."));
+        // the same words, not a reply to him, are judged as the model says
+        assert_eq!(summarize_by(&FakeModel::answers(Ok(fyi)), &cfg, &asked).await.map(|j| j.kind), Some(Kind::Fyi));
+    }
+
     #[test]
     fn the_answer_the_model_recommended_stays_marked_when_an_answer_before_it_is_dropped() {
-        let item = Item { notice: false, full: "Which?".into(), kind: Some(Kind::NeedsYou), say: None, asked: None };
+        let item = Item { notice: false, full: "Which?".into(), kind: Some(Kind::NeedsYou), say: None, asked: None, answers: false };
         let answer = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["".into(), "Ship it".into(), "Wait".into()], recommended: Some(2), read: None, background: false, own_session: false, as_written: false };
         let j = judged(&item, answer);
         assert_eq!(j.options, vec!["Ship it".to_string(), "Wait".to_string()]);

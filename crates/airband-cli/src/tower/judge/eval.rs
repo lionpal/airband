@@ -100,7 +100,7 @@ async fn judge_eval() {
             let (settings, at_once) = (settings.clone(), at_once.clone());
             asked.spawn(async move {
                 let _turn = at_once.acquire().await.unwrap();
-                let item = Item { notice: false, full: CASES[at].message.into(), kind: None, say: None, asked: CASES[at].asked.map(String::from) };
+                let item = Item { notice: false, full: CASES[at].message.into(), kind: None, say: None, asked: CASES[at].asked.map(String::from), answers: false };
                 let j = prepare(&settings, &item).await;
                 (at, (wrong(&CASES[at], &j), j.say))
             });
