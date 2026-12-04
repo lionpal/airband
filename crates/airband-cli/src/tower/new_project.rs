@@ -333,7 +333,10 @@ mod tests {
         tests_git::GIT.with(|g| *g.borrow_mut() = None);
         assert_eq!(start("not a repo").await.say, "That doesn't look like a repo address. Say it like github.com/owner/name.");
         let lines = crate::tower::logged::take();
-        assert!(lines.iter().all(|l| !l.contains("ghost") && !l.contains("locked") && !l.contains("127.0.0.1") && !l.contains("file:")), "{lines:?}");
+        // other tests log at the same time: what is looked for is only what this one said (its throwaway home is
+        // in every address it gave, and its names)
+        let home = h.home.to_string_lossy().to_string();
+        assert!(lines.iter().all(|l| !l.contains(&home) && !l.contains("ghost") && !l.contains("orchard")), "{lines:?}");
         assert_eq!(started_in(&h), None);
     }
 
