@@ -258,6 +258,7 @@ mod tests {
         {
             let mut inner = app.change();
             inner.check_in(&agent("a")).unwrap();
+            inner.rename_agent("a", "invoices").unwrap();
             inner.tools = vec!["other-tool".into()];
         }
         app.flush();
@@ -265,5 +266,8 @@ mod tests {
         assert_eq!(saved.sessions.len(), 1);
         assert_eq!(saved.tools, ["other-tool"]);
         assert_eq!(saved.teams.len(), 1, "the agent's folder's team");
+        // the name he gave it from a radio, on the session and kept apart for when it comes back
+        assert_eq!(saved.sessions[0].callsign.number, "invoices");
+        assert_eq!(saved.given.get(&AgentId::new("a")).map(|g| g.name.as_str()), Some("invoices"));
     }
 }

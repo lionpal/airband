@@ -208,6 +208,8 @@ pub mod at {
         Archive: Post "/v1/radio/archive", Nothing, ArchiveAgent => Done;
         /// New in `airband.radio/9`: introduce this computer to another of his, or end that ([`crate::peer`]).
         Peer: Post "/v1/radio/peer", Nothing, crate::peer::Change => Done;
+        /// New in `airband.radio/9`: give an agent a name of its own.
+        RenameAgent: Post "/v1/radio/agent/rename", Nothing, crate::radio::RenameAgent => AgentRenamed;
     }
 }
 

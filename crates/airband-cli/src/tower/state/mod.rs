@@ -58,6 +58,9 @@ pub(super) struct Inner {
     /// that goes away and comes back (the computer restarted, he resumed it) is put back there, not in its
     /// folder's team again.
     pub(super) placed: BTreeMap<AgentId, Placed>,
+    /// The names he gave agents from a radio, by the agent's id ([`sessions::Given`]): one that goes away and
+    /// comes back is called it again.
+    pub(super) given: BTreeMap<AgentId, sessions::Given>,
     /// The agents he put away, each as it was when he did: one that has since ended is still listed for him
     /// to find, until he brings it back.
     pub(super) archived: Vec<sessions::Archived>,
