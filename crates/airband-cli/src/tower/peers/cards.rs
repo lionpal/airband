@@ -34,7 +34,7 @@ pub(super) fn start_for(app: &Arc<App>, task: &str, wanted: Start, from: &Teamma
                 let what = format!("start an agent in {} for {} on {}", place.name, from.callsign, from.computer);
                 let request = permit::Request::waiting(&what);
                 inner.record(Entry { id: entry.clone(), from: asker.clone(), team: Some(team), kind: Some(Kind::NeedsYou), short: request.line(), more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full: framed.clone(), ..Entry::default() });
-                inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, until: None, asker: Some(asker) });
+                inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: Some(asker) });
                 push::consider(app, &mut inner, &entry);
             }
             // a quiet line: nothing waits on him

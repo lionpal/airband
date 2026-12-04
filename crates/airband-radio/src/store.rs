@@ -301,6 +301,7 @@ mod tests {
         o.undelivered = Some(NotDelivered::Agents { why: Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::TurnedAway }] } });
         o.to = vec!["a".into()];
         o.taken_at = Some(9);
+        o.picks = vec![0, 2];
         let kept = Outbox::of(std::slice::from_ref(&o));
         assert_eq!(serde_json::to_value(&kept.outbox[0]).unwrap(), serde_json::to_value(&o).unwrap());
         let back = kept.into_outgoing().remove(0);

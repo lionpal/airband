@@ -79,7 +79,7 @@ pub(crate) fn together(questions: &[airband_core::agent::Asked]) -> Option<airba
     match questions {
         [] => None,
         [one] => Some(one.clone()),
-        several => Some(airband_core::agent::Asked { text: several.iter().map(|q| q.text.trim()).collect::<Vec<_>>().join("\n\n"), choices: Vec::new() }),
+        several => Some(airband_core::agent::Asked { text: several.iter().map(|q| q.text.trim()).collect::<Vec<_>>().join("\n\n"), choices: Vec::new(), multiple: false }),
     }
 }
 

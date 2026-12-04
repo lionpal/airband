@@ -56,6 +56,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
    | `who_for` on a pushed `Notice` (added within 9) | ignored: it shows `text`, which asks the same in words, and a reply typed under it is words of their own | not said: he is not woken to say who his words are for |
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
+   | `multiple` on a message, `picks` on an utterance (added within 9) | not sent: he picks one answer | not said: he picks one answer; `picks` sent to it are passed over, and `text` says them all |
    | `POST peer` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: it cannot be introduced |
 
 4. A radio speaks to each tower the newest version both read (`Link::speaks`). It starts at its own newest;
@@ -156,17 +157,17 @@ the question to him on the radio.
 
 | Call | Body → answer | Meaning |
 |---|---|---|
-| `POST /v1/agent/permission` | `{ schema, agent, what, detail, question, until, settled_in }` → `PermissionState` | `what` finishes the words "wants to …" and is shown to him exactly as given: "run \`npm run deploy\`". `detail` is the whole request, for the more-info page. `question`, `{ text, choices }`, is set when the agent is asking him something through its harness's own asking tool: it is shown as that question with its choices, and whatever he answers is the reply. `until` is when the tool stops waiting and settles the request itself, in seconds since 1970, for a tool that says (`airband report --within <s>`); the tower's wait never runs past it, one that comes after it is not put to him, and an answer after it does nothing. `settled_in`, `{ record, tool, input }`, is where a tool that also shows its own prompt writes down how the call came out (Claude Code: the transcript of the agent that made the call); the tower watches it while the request is open, so one settled at the tool (answered at its keyboard, or refused by the tool itself) is closed on the phone however the hook that asked ended, and says which. |
+| `POST /v1/agent/permission` | `{ schema, agent, what, detail, question, until, settled_in }` → `PermissionState` | `what` finishes the words "wants to …" and is shown to him exactly as given: "run \`npm run deploy\`". `detail` is the whole request, for the more-info page. `question`, `{ text, choices, multiple }`, is set when the agent is asking him something through its harness's own asking tool: it is shown as that question with its choices, and whatever he answers is the reply. `multiple: true` lets him pick several of the choices (Claude Code's `multiSelect`, OpenCode's `multiple` or `multiselect`, an ACP form field of `type: "array"`). `until` is when the tool stops waiting and settles the request itself, in seconds since 1970, for a tool that says (`airband report --within <s>`); the tower's wait never runs past it, one that comes after it is not put to him, and an answer after it does nothing. `settled_in`, `{ record, tool, input }`, is where a tool that also shows its own prompt writes down how the call came out (Claude Code: the transcript of the agent that made the call); the tower watches it while the request is open, so one settled at the tool (answered at its keyboard, or refused by the tool itself) is closed on the phone however the hook that asked ended, and says which. |
 | `GET /v1/agent/permission/{id}?wait=<s>` | → `PermissionState` | Held open up to `wait` seconds (25 at most) or until he answers. |
 | `DELETE /v1/agent/permission/{id}?why=<unanswered\|settled-there\|ran-out\|refused-by-tool\|tool-lost>` | | The harness has stopped waiting: no answer came in time and it asks at its keyboard (`unanswered`, the default), the tool says the request was settled there (`settled-there`), the time the tool gave it (`until`) ran out (`ran-out`), the tool refused it itself by its own rules, with nobody's answer (`refused-by-tool`), or the tool could no longer be heard while the request was on his phone, so whether it still waits is not known (`tool-lost`). The card closes and says which, and the notification a phone was woken with for it is taken down. |
 
-`PermissionState` is `{ id, state, message, wait_seconds }`:
+`PermissionState` is `{ id, state, message, wait_seconds, picked }`:
 
 | `state` | The harness should |
 |---|---|
 | `pending` | Ask again, for `wait_seconds` in all, then withdraw the request and ask in its own way. |
 | `allow` | Go ahead. |
-| `deny` | Refuse. `message` is his own words if he gave any; pass them to the agent. |
+| `deny` | Refuse. `message` is his own words if he gave any; pass them to the agent. For a `question` with `multiple`, `picked` lists the choices he picked, in the order they were offered (`message` says them comma-separated); left out when he answered in words. |
 | `nobody` | Ask in its own way now: it was not put to him, because putting requests to him is turned off (`permission_wait` is 0), no radio is there (one unheard from for 60 seconds is gone) and no phone can be woken, the agent could not be put on the radio, or the time its tool gave (`until`) was over before it came. |
 | `gone` | The same: the tower no longer knows the request. |
 
@@ -251,7 +252,7 @@ retry: the tower takes each id once. `re` is the message he is answering, when h
 room he was in (the team's id). `label` is the button's words when it is a quick message. `attachments` are
 ids of files sent with `POST attachment`. `others` are the agents on his screen that another of his computers
 has, each `{ id, callsign, group, team, badge, said, ago }`. `to` is the agents he picked on his screen, by id;
-`act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are.
+`act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `picks`, added within `airband.radio/9`, are the positions of the answers he marked of a message with `multiple`; `text` is then their words, comma-separated, which is what the chat shows and what a tower that does not read `picks` passes on. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are.
 
 A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over, pending, settles, effect, stale_answer }`.
 `done` and `request_over` are one state (`Came`): at most one is set. `done` says that what he asked was done whole and
@@ -340,7 +341,7 @@ A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, stat
 - `answers`: what came of things this radio said (see "What he says").
 
 A message is `{ seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended,
-read, own_session, queued, seen, cancelled, held_there, permission, pictures, files, agent, rev, links, open, not_read, note, news }`.
+multiple, read, own_session, queued, seen, cancelled, held_there, permission, pictures, files, agent, rev, links, open, not_read, note, news }`.
 
 - `agent` is the id of the agent that said it, the same as `id` in the roster; `from` is only what it is called
   now. A message with `his` set is something he said: through a radio, or typed to an agent at its own keyboard
@@ -354,7 +355,10 @@ read, own_session, queued, seen, cancelled, held_there, permission, pictures, fi
   shipped keeps its number. A note on the way from an agent long at work is an `fyi` message. Keys and tokens
   are masked. `long`: `message/<id>` has more.
 - `options` are answers he can tap, up to three from the judge or four from a harness's own question.
-  `recommended` is the position of the one the agent itself recommended, never a default.
+  `recommended` is the position of the one the agent itself recommended, never a default. `multiple`, added
+  within `airband.radio/9`, says he may pick several of them (a harness's question that takes several, while it
+  still waits on him): a client lets him mark any of them and sends all he marked in one utterance, `re` this
+  message and `picks` their positions. Left out for a radio of 8, which offers them one at a time.
 - `read`: two or three words for something in the message he should be able to read whole ("the refund
   email"). A client offers the full message under that name.
 - `own_session`: the agent said it takes this answer only from him in its own session, and not from a message

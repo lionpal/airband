@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
 }
 fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -2352,4 +2352,25 @@ fn what_is_kept_about_a_computer_he_unpaired_goes() {
     assert_eq!(state.intents.now.for_phone.as_ref().unwrap().per.keys().collect::<Vec<_>>(), [&mini]);
     // the same again lets go of nothing
     assert!(super::forget_unpaired(&mut state, &HashSet::from([mini])).is_empty());
+}
+
+#[test]
+fn several_answers_he_marked_go_together_by_their_places_with_their_words_shown() {
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let mut state = two();
+    state.computers[0].messages[0].options = vec!["Redis".into(), "Kafka".into(), "S3".into()];
+    state.computers[0].messages[0].multiple = true;
+    let desk = Desk { shared: Arc::new(Shared::new(state, host, crate::choices::Chooser::open("", HostDevice::default()), Arc::default(), crate::keys::pretend, None)), data_dir: String::new() };
+    let sent = |desk: &Desk| desk.shared.state.lock().unwrap().computers[0].radio.unsent().into_iter().map(|o| (o.text, o.re, o.act, o.picks)).collect::<Vec<_>>();
+    // none marked, or one it did not offer: nothing goes
+    desk.pick_several("q1".into(), Vec::new()).unwrap();
+    desk.pick_several("q1".into(), vec![0, 9]).unwrap();
+    assert!(sent(&desk).is_empty());
+    // marked in any order, one twice: in the question's order, each once, their words what the chat shows
+    desk.pick_several("q1".into(), vec![2, 0, 2]).unwrap();
+    assert_eq!(sent(&desk), [("Redis, S3".to_string(), Some("q1".to_string()), None, vec![0, 2])]);
+    // and the tower is sent their places
+    let utterance = desk.shared.state.lock().unwrap().computers[0].radio.unsent()[0].utterance();
+    assert_eq!((utterance.picks, utterance.re.map(|r| r.into_string())), (vec![0, 2], Some("q1".to_string())));
+    assert_eq!(desk.pick_several("gone".into(), vec![0]), Err(RadioError::gone("message")));
 }

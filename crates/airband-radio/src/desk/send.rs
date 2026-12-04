@@ -63,6 +63,23 @@ impl Desk {
         self.shared.host.changed();
         Ok(())
     }
+    /// He marked several of the answers a question that takes several offered ([`ChatMessage::multiple`]) and
+    /// sent them: they go together, by their places, with their words as what the chat shows. Nothing is sent
+    /// when none is marked, or one is not an answer the message offered. Err when no computer has the message now.
+    pub fn pick_several(&self, message_id: String, picks: Vec<u32>) -> Result<(), RadioError> {
+        let radio = self.owner(&message_id)?;
+        let text = {
+            let mut state = self.shared.state.lock().unwrap();
+            state.unpick(&message_id);
+            state.message(&message_id).and_then(|(_, m)| several_words(&m.options, &picks))
+        };
+        if let Some((text, picks)) = text {
+            radio.queue_as(Outgoing { re: Some(message_id.clone()), picks, ..Outgoing::of(text) }, Carry::Nothing);
+            self.shared.state.lock().unwrap().answered.insert(message_id);
+        }
+        self.shared.host.changed();
+        Ok(())
+    }
     /// Words of his own sent as the answer to that message. Err when no computer has the message now.
     pub fn answer(&self, message_id: String, text: String) -> Result<(), RadioError> {
         let radio = self.owner(&message_id)?;
@@ -495,4 +512,15 @@ impl Desk {
     pub(super) fn owner(&self, message_id: &str) -> Result<Arc<Radio>, RadioError> {
         self.radio_of(message_id).ok_or_else(|| RadioError::gone("message"))
     }
+}
+
+/// The answers he marked of those a question offered, as they go: their words together, comma-separated, in the
+/// order it offered them, and their places in that order, each once. Nothing when none is marked or one is not
+/// an answer it offered.
+pub(crate) fn several_words(offered: &[String], picks: &[u32]) -> Option<(String, Vec<u32>)> {
+    let mut places = picks.to_vec();
+    places.sort_unstable();
+    places.dedup();
+    let words: Vec<&str> = places.iter().map(|&at| offered.get(at as usize).map(String::as_str)).collect::<Option<_>>()?;
+    (!words.is_empty()).then(|| (words.join(", "), places))
 }

@@ -20,6 +20,7 @@ fn full() -> Feed {
         long: true,
         options: vec!["yes".into()],
         recommended: Some(0),
+        multiple: true,
         read: Some("the plan".into()),
         own_session: true,
         delivery: crate::radio::Delivery::Queued,
@@ -143,7 +144,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].renames", "roster[].takes_over"] {
+    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].renames", "roster[].takes_over", "messages[].multiple"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }

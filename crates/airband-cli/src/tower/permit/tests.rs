@@ -59,7 +59,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let his = || app.read().log.iter().filter(|e| e.his).map(|e| (e.id.clone(), e.full.clone())).collect::<Vec<_>>();
     let card = card_of(&super::ask(&app, ask()).id);
-    let reply = super::answer(&app, "radio", ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true)).expect("it answers the request");
+    let reply = super::answer(&app, "radio", ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true), &[]).expect("it answers the request");
     assert!((reply.came == airband_core::radio::Came::Done));
     assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: true }), "what came of it, as data");
     // and the tower's page has it as data: what it asked to do, and that he allowed it
@@ -69,7 +69,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     assert_eq!(his(), [("d0af0c1603f65c0760ed2abc".to_string(), ALLOW.to_string())]);
     // an id already in the chat is never taken twice: the line gets one of its own
     let card = card_of(&super::ask(&app, ask()).id);
-    let reply = super::answer(&app, "radio", DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false)).expect("it answers the request");
+    let reply = super::answer(&app, "radio", DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false), &[]).expect("it answers the request");
     assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: false }));
     let lines = his();
     assert_eq!(lines.len(), 2);
@@ -232,7 +232,7 @@ async fn a_nudge_and_its_request_make_one_card_in_whichever_order_they_come() {
     assert!(app.read().pushed.contains(&after[0].0), "the card is sent as a notification of its own");
     super::withdraw(&app, &asked.id, airband_core::agent::LeaveWithdrawn::SettledThere);
     // a question of the agent's, then the tool's nudge for it: the question is all he sees
-    let which = || ask(Some(airband_core::agent::Asked { text: "Which one?".into(), choices: Vec::new() }));
+    let which = || ask(Some(airband_core::agent::Asked { text: "Which one?".into(), choices: Vec::new(), multiple: false }));
     let question = super::ask(&app, which());
     let lines = app.read().log.len();
     super::super::intake::on_event(&app, nudge()).unwrap();
@@ -244,4 +244,43 @@ async fn a_nudge_and_its_request_make_one_card_in_whichever_order_they_come() {
     let nudged = from_agent(&app).last().unwrap().0.clone();
     super::ask(&app, which());
     assert_eq!(from_agent(&app).last().unwrap(), &(nudged, true), "the question takes the nudge's line");
+}
+
+/// A question that takes several answers: its line says so while its tool waits, the notification offers none
+/// to tap alone, and the several he picks go back to the harness as a list, in the order it offered them.
+#[tokio::test(flavor = "multi_thread")]
+async fn several_answers_he_picks_go_back_to_the_harness_as_a_list() {
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let channel = push::channel_of(&phone).unwrap();
+    let app = super::super::http::tests::app_with("permit-several", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
+    push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    let question = airband_core::agent::Asked { text: "Which extras?".into(), choices: vec!["Redis".into(), "Kafka".into(), "S3".into()], multiple: true };
+    let ask = |q: airband_core::agent::Asked| PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "ask you something".into(), detail: String::new(), question: Some(q), until: None, settled_in: None };
+    let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
+    let message_of = |card: &str| {
+        let inner = app.read();
+        inner.message(inner.log.iter().find(|e| e.id == card).unwrap())
+    };
+    let asked = super::ask(&app, ask(question.clone()));
+    let card = card_of(&asked.id);
+    let message = message_of(&card);
+    assert!(message.multiple && message.options.len() == 3, "the phone is told it takes several");
+    let notice = {
+        let inner = app.read();
+        push::notice(&inner, inner.log.iter().find(|e| e.id == card).unwrap(), "mini")
+    };
+    assert!(notice.options.is_empty(), "no single answer to tap from the lock screen");
+    // picked out of order, one twice: the list is in the question's order, each once
+    super::answer(&app, "radio", "S3, Redis", "u1", Some(&card), None, &[2, 0, 2]).expect("it answers the question");
+    let state = super::state(&app, &asked.id, 0).await;
+    assert_eq!((state.state, state.picked), (agent::Leave::Deny, vec!["Redis".to_string(), "S3".to_string()]));
+    // a place it did not offer: his words are the answer, as for anything else he says
+    assert_eq!(super::answer::picked(&question.choices, &[0, 7]), Vec::<String>::new());
+    // a question that takes one answer never gives a list, whatever is sent
+    let one = super::ask(&app, ask(airband_core::agent::Asked { multiple: false, ..question }));
+    let card = card_of(&one.id);
+    assert!(!message_of(&card).multiple);
+    super::answer(&app, "radio", "Kafka", "u2", Some(&card), None, &[1]).expect("it answers the question");
+    let state = super::state(&app, &one.id, 0).await;
+    assert_eq!((state.message.as_str(), state.picked.len()), ("Kafka", 0));
 }

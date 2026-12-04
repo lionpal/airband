@@ -85,7 +85,7 @@ fn a_long_request_for_leave_is_still_one_with_no_allow_from_the_lock_screen() {
     let s = inner.sessions[0].clone();
     let what = format!("cd /x && {}", "echo step; ".repeat(40));
     let request = permit::Request::waiting(&what);
-    inner.permits.insert("p".into(), permit::Permit { agent_id: s.agent.id.clone(), entry: "c".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, until: None, asker: None });
+    inner.permits.insert("p".into(), permit::Permit { agent_id: s.agent.id.clone(), entry: "c".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
     inner.record(Entry { short: request.line(), options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some("p".into()), leave: Some(request), ..Entry::said("c".into(), &s, Some(Kind::NeedsYou), what) });
     let n = notice(&inner, inner.log.last().unwrap(), "mini");
     assert!(n.permission && n.cut, "{n:?}");
@@ -98,7 +98,7 @@ fn a_long_request_for_leave_is_still_one_with_no_allow_from_the_lock_screen() {
     assert!(n.holding && n.until.is_none(), "{n:?}");
     inner.permits.get_mut("p").unwrap().until = Some(4_000_000_000);
     assert_eq!(notice(&inner, inner.log.last().unwrap(), "mini").until, Some(4_000_000_000));
-    inner.permits.get_mut("p").unwrap().decided = Some(permit::Decided { allow: true, reason: String::new() });
+    inner.permits.get_mut("p").unwrap().decided = Some(permit::Decided { allow: true, reason: String::new(), picked: Vec::new() });
     let n = notice(&inner, inner.log.last().unwrap(), "mini");
     assert!(!n.holding && n.until.is_none(), "{n:?}");
 }
@@ -259,7 +259,7 @@ fn a_question_its_answers_and_its_reminder_say_the_chats_words() {
     // a request for leave: the notification, the chat and the reading say the same, and its answers are
     // the notification's own buttons, never words read out
     let request = permit::Request::waiting("run `ls`");
-    inner.permits.insert("p".into(), permit::Permit { agent_id: s.agent.id.clone(), entry: "c".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, until: None, asker: None });
+    inner.permits.insert("p".into(), permit::Permit { agent_id: s.agent.id.clone(), entry: "c".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
     inner.record(Entry { short: request.line(), options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some("p".into()), leave: Some(request), aloud: Aloud::Waiting, ..Entry::said("c".into(), &s, Some(Kind::NeedsYou), "run `ls`".into()) });
     let c = inner.log.last().unwrap().clone();
     let (note, chat) = (notice(&inner, &c, "mini"), inner.message(&c));

@@ -76,7 +76,7 @@ async fn a_peer_never_settles_a_card_even_naming_it() {
     agent(&app, "a1", "/w/shop");
     // a card open on his phone, as a tool's request puts it there
     let permit = "p1".to_string();
-    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, until: None, asker: None });
+    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
     // what a radio would send to answer it, sent by a peer
     let body = serde_json::json!({ "text": "allow", "re": permit });
     for (_, method, path) in radio_at::ALL {
@@ -214,7 +214,7 @@ async fn a_message_for_a_team_with_no_agent_puts_a_card_to_him_that_names_who_as
     let permit = card.permit.clone().unwrap();
     assert_eq!(app.read().permits.get(&permit).and_then(|p| p.asker.clone()).as_deref(), Some("windows · airband one"));
     // he says no: the task ends rejected, and nothing was delivered or started
-    app.change().close_permit(&permit, permit::Ended::Answered { allow: false, reason: String::new(), radio: "phone".into() });
+    app.change().close_permit(&permit, permit::Ended::Answered { allow: false, reason: String::new(), picked: Vec::new(), radio: "phone".into() });
     let rejected = || app.peers.look(|st| st.inbound.get(&t.id).map(|t| (t.state, t.note.refused.clone())));
     until(|| rejected() == Some((TaskState::Rejected, Some(Refused::NotStarted)))).await;
     assert!(crate::lock::held(&ways.0).is_empty());

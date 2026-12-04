@@ -269,6 +269,11 @@ pub struct Message {
     /// make one answer look preferred just because it is listed first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<u32>,
+    /// He may pick several of `options`, not just one: a question its tool put that takes several answers, while
+    /// it still waits on him. A client lets him mark any of them and sends all he marked at once, as an utterance
+    /// with `re` set to this message and `picks` their places. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
     /// The message holds something he asked to see or has to read whole before he can decide (a draft email, a
     /// plan, a list): what it is, in two or three words ("the refund email"). A client offers the whole message
     /// to read under that name. Nothing when a line is enough.
