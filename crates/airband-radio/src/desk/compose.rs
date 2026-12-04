@@ -72,8 +72,11 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], a
             None => "say anything".into(),
         },
     };
-    let open = state.mic_shown() == MicState::Open;
+    let shown = state.mic_shown();
+    let open = shown == MicState::Open;
     let line = match (open, picked.is_some(), &to) {
+        // the listening stopped and the microphone records on: he is shown it is, and that a tap ends it
+        _ if state.recording.unheard && matches!(shown, MicState::Open | MicState::Reply) => Some("still recording \u{b7} tap to send".into()),
         (true, _, Some(to)) => Some(format!("to {to} \u{b7} tap to send")),
         (true, _, None) => Some("listening \u{b7} tap to send".into()),
         // a tap on the line lets go of the message he picked

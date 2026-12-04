@@ -188,6 +188,10 @@ pub trait Screen: Send + Sync {
     /// it yet, once that is enough to see (the line is slow, or not up yet), so what is shown is catching up.
     /// Nothing once it has caught up, and when he is done. All of it is recorded on the phone either way.
     fn behind(&self, _seconds: Option<u32>) {}
+    /// The listening stopped before he did (the service failed, or his backup could not), and the microphone
+    /// records on to his end all the same: true while it does, then false. What he says meanwhile is kept and
+    /// heard later; a screen says it is still recording, and no words come as he speaks.
+    fn hearing_stopped(&self, _recording: bool) {}
 }
 
 /// The engines the host runs models with. A host with none runs nothing.
@@ -257,6 +261,9 @@ impl Screen for Over<'_> {
     }
     fn behind(&self, seconds: Option<u32>) {
         self.host.behind(seconds);
+    }
+    fn hearing_stopped(&self, recording: bool) {
+        self.host.hearing_stopped(recording);
     }
 }
 impl Engine for Over<'_> {

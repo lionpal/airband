@@ -186,6 +186,10 @@ impl Screen for Side {
     fn status(&self, _: RadioStatus) {}
     fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
     fn hearing(&self, _: String) {}
+    // a turn heard here after its connection went is still on his microphone ([`super::talk`])
+    fn hearing_stopped(&self, recording: bool) {
+        self.shared.hearing_stopped(recording);
+    }
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
 }
 impl Engine for Side {

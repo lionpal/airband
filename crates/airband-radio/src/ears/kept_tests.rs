@@ -51,10 +51,12 @@ struct Mic {
     behind: Mutex<Vec<Option<u32>>>,
     /// What he was told.
     said: Mutex<Vec<String>>,
+    /// Each time the screen was told the listening stopped before he did, and when that was over.
+    hearing_stopped: Mutex<Vec<bool>>,
 }
 impl Mic {
     fn of(sound: &[u8], pause: Duration) -> Mic {
-        Mic { left: Mutex::new(sound.chunks(3200).map(<[u8]>::to_vec).collect()), pause, stopped: Mutex::new(false), told: Mutex::new(0), model: Mutex::new(None), asked: Mutex::new(0), shown: Mutex::new(Vec::new()), behind: Mutex::new(Vec::new()), said: Mutex::new(Vec::new()) }
+        Mic { left: Mutex::new(sound.chunks(3200).map(<[u8]>::to_vec).collect()), pause, stopped: Mutex::new(false), told: Mutex::new(0), model: Mutex::new(None), asked: Mutex::new(0), shown: Mutex::new(Vec::new()), behind: Mutex::new(Vec::new()), said: Mutex::new(Vec::new()), hearing_stopped: Mutex::new(Vec::new()) }
     }
 }
 impl Microphone for Mic {
@@ -83,6 +85,9 @@ impl Screen for Mic {
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
     fn hearing(&self, text: String) {
         self.shown.lock().unwrap().push(text);
+    }
+    fn hearing_stopped(&self, recording: bool) {
+        self.hearing_stopped.lock().unwrap().push(recording);
     }
 }
 impl Engine for Mic {
@@ -390,6 +395,34 @@ fn a_backup_that_cannot_hear_him_leaves_what_he_said_whole_for_the_model_once_it
     let got = ears.by(&crate::takes::Replay::of(&mic, &ears.takes().replay(&take).unwrap(), false), super::Mic::Model(held), true);
     let Listened::Said { text, .. } = ears.takes().heard_again(&take, got) else { panic!("not heard once ready") };
     assert_eq!(text, "ship it");
+}
+
+#[test]
+fn a_backup_that_fails_at_once_says_it_is_still_recording_until_he_stops_and_keeps_it_all() {
+    let dir = Folder::new();
+    let ears = ears_in(&dir);
+    let held = host_model();
+    let sound = speech(3);
+    // he talks on for a while after the backup has failed
+    let mic = Mic::of(&sound, Duration::from_millis(15));
+    let Listened::Unheard { take, why } = ears.hear_way(&mic, backup_for(&held, 1), true, Aim::default()) else { panic!("not kept") };
+    assert!(matches!(&why, Unheard::NotReady { backup: Some(_), .. }), "{why:?}");
+    // the screen was told once, while it still recorded, and told it was over once it stopped
+    assert_eq!(*mic.hearing_stopped.lock().unwrap(), vec![true, false]);
+    assert_eq!(mic.shown.lock().unwrap().last().map(String::as_str), Some(""));
+    assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why }), Some(sound.len())));
+}
+
+#[test]
+fn a_listening_that_fails_after_he_stopped_says_nothing_of_still_recording() {
+    // the upload, say, could not be made: he had already stopped, and nothing is still recording
+    let dir = Folder::new();
+    let ears = ears_in(&dir);
+    let sound = speech(2);
+    let mic = Mic::of(&sound, Duration::ZERO);
+    let with = crate::services::service_of("openai", &airband_core::providers::provider("openai").unwrap().offers.iter().find(|o| o.job == Job::Ears).unwrap().id, "k", std::collections::HashMap::from([(crate::models::field::URL.name().to_string(), "http://127.0.0.1:1/v1".to_string())]));
+    let Listened::Unheard { .. } = ears.hear_way(&mic, super::Mic::OwnUpload { with, phrases: Vec::new() }, true, Aim::default()) else { panic!("not kept") };
+    assert!(mic.hearing_stopped.lock().unwrap().is_empty());
 }
 
 #[test]

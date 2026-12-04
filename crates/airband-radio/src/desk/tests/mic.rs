@@ -13,6 +13,8 @@ struct Phone {
     moved: Condvar,
     starts: Mutex<u32>,
     stops: Mutex<u32>,
+    /// How much sound it has given, in bytes.
+    given: Mutex<usize>,
     notes: Mutex<Vec<String>>,
     /// Its listening model hears "ship it" in anything.
     hears: bool,
@@ -51,6 +53,7 @@ impl DeskHost for Phone {
         // a tenth of a second of him talking
         let (open, _) = self.moved.wait_timeout_while(open, Duration::from_millis(100), |open| *open).unwrap();
         drop(open);
+        *self.given.lock().unwrap() += 3200;
         crate::takes::tests::speech(1)[..3200].to_vec()
     }
     fn record_stop(&self) {
@@ -259,19 +262,67 @@ fn his_cancel_lets_go_of_what_he_was_saying_even_a_calls_reply() {
 }
 
 #[test]
-fn a_call_listening_for_his_reply_is_drawn_so_and_his_tap_ends_it_without_opening_another() {
+fn a_call_listening_for_his_reply_is_drawn_so_while_it_records_and_his_tap_ends_it_without_opening_another() {
+    // The other way the microphone opens: a call opens it for his reply, through the radio's host. What is
+    // drawn comes from the microphone recording, as for his own turn, and not from the radio saying it listens.
     let phone = Arc::new(Phone::default());
     let desk = Desk::through("", phone.clone(), |_| Arc::new(FakeTower::default()));
     listening_chosen(&desk);
     desk.set_links(vec![LINK.into()]);
     let id = desk.shared.state.lock().unwrap().computers[0].id();
     let host = ComputerHost { shared: desk.shared.clone(), station: id };
+    // saying it listens draws nothing: the microphone is not recording
     host.status(RadioStatus::Listening);
-    assert_eq!(desk.view().mic, MicState::Reply);
-    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
-    host.status(RadioStatus::Idle);
     assert_eq!(desk.view().mic, MicState::Shut);
-    assert_eq!(*phone.starts.lock().unwrap(), 0);
+    let capture = desk.shared.senses.takes.capture(crate::takes::Aim::default());
+    thread::scope(|s| {
+        // as a call records his reply ([`crate::ears::Ears::hear`])
+        s.spawn(|| capture.record(&desk.shared.senses.takes, &host));
+        phone.wait_open();
+        let watch = Watch::start(&desk, &phone);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(watch.stop(), Vec::<MicState>::new(), "it recorded while drawn as something else");
+        assert_eq!(desk.view().mic, MicState::Reply);
+        // his tap ends it, and opens nothing of his own
+        assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+        phone.close();
+    });
+    // stopped: shut, though the radio has not said it stopped listening
+    assert_eq!(desk.view().mic, MicState::Shut);
+    host.status(RadioStatus::Idle);
+    assert_eq!(*phone.starts.lock().unwrap(), 1);
+}
+
+/// Watches what the screens draw of the microphone while the host's is recording, until stopped: anything
+/// but open or a call's reply while it records is noted.
+struct Watch {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    seen: thread::JoinHandle<Vec<MicState>>,
+}
+impl Watch {
+    fn start(desk: &Desk, phone: &Arc<Phone>) -> Watch {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (shared, phone, until) = (desk.shared.clone(), phone.clone(), stop.clone());
+        let desk = Desk { shared, data_dir: String::new() };
+        let seen = thread::spawn(move || {
+            let mut wrong = Vec::new();
+            while !until.load(std::sync::atomic::Ordering::SeqCst) {
+                let recording = *phone.open.lock().unwrap();
+                let mic = desk.view().mic;
+                if recording && !matches!(mic, MicState::Open | MicState::Reply) {
+                    wrong.push(mic);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            wrong
+        });
+        Watch { stop, seen }
+    }
+    /// What was drawn wrong while it recorded.
+    fn stop(self) -> Vec<MicState> {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.seen.join().unwrap()
+    }
 }
 
 #[test]
@@ -720,4 +771,100 @@ fn words_for_an_agent_go_to_him_even_when_his_computers_list_is_still_being_had_
     phone.made_out.notify_all();
     assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
     assert_eq!(waiting(&desk).remove(0).to, vec![a], "his words went to nobody in particular");
+}
+
+/// A listening service of the catalogue's heard live, whose pass is asked for at `port` on this machine, where
+/// nothing answers: a backup that fails the moment it is tried.
+fn live_backup_at(port: u16) -> airband_core::providers::Use {
+    let (p, o) = airband_core::providers::in_order(airband_core::providers::Job::Ears).into_iter().find(|(p, o)| p.id == "openai" && crate::ears::live(o).is_some()).expect("a row heard live whose pass is asked for where its url says");
+    crate::services::service_of(&p.id, &o.id, "k", HashMap::from([(crate::models::field::URL.name().to_string(), format!("http://127.0.0.1:{port}/v1"))]))
+}
+
+/// He holds the microphone open while the listening model gets ready and his live backup fails at once: it is
+/// drawn open, and said to be still recording, all the while it records, until he closes it. What he said is
+/// kept whole, to be heard by the model once it is ready.
+fn backup_fails_at_once_while_he_talks(desk: &Desk, phone: &Arc<Phone>) {
+    phone.wait_open();
+    let watch = Watch::start(desk, phone);
+    // long enough for the backup to have failed, and well past it
+    assert!(within(|| desk.view().composer.line.as_deref() == Some("still recording \u{b7} tap to send")), "not said to be still recording: {:?}", desk.view().composer.line);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(desk.view().mic, MicState::Open);
+    assert_eq!(*phone.stops.lock().unwrap(), 0, "the core stopped the microphone before he did");
+    assert_eq!(watch.stop(), Vec::<MicState>::new(), "it recorded while drawn as something else");
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert_eq!(until(desk, MicState::Shut), MicState::Shut);
+    assert!(within(|| desk.shared.senses.takes.all().iter().any(|t| matches!(t.stage, crate::takes::Stage::Unheard { .. }))), "not kept");
+    let kept = desk.shared.senses.takes.all();
+    let crate::takes::Stage::Unheard { why: crate::takes::Unheard::NotReady { model, backup: Some(_) } } = &kept[0].stage else { panic!("not kept for the model: {:?}", kept[0].stage) };
+    assert_eq!(model, "Tiny");
+    // whole: every sample the microphone gave
+    assert_eq!(desk.shared.senses.takes.replay(&kept[0].id).map(|pcm| pcm.len()), Some(*phone.given.lock().unwrap()));
+    assert_eq!(desk.view().composer.line, None);
+    assert!(waiting(desk).is_empty());
+}
+
+#[test]
+fn a_backup_that_fails_at_once_leaves_the_microphone_drawn_open_until_he_closes_it_and_keeps_all_he_said() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    listening_chosen(&desk);
+    desk.shared.senses.ears.set_backup(Some(live_backup_at(9)));
+    talk_in_chat_of_a(&desk);
+    backup_fails_at_once_while_he_talks(&desk, &phone);
+}
+
+#[test]
+fn responding_to_a_message_with_a_backup_that_fails_at_once_is_drawn_the_same_as_any_turn() {
+    // Respond on a card picks the message and opens the ordinary microphone, as the app does
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    listening_chosen(&desk);
+    desk.shared.senses.ears.set_backup(Some(live_backup_at(9)));
+    desk.pick(Some("q1".into()));
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    backup_fails_at_once_while_he_talks(&desk, &phone);
+    assert_eq!(desk.shared.senses.takes.all()[0].aim.re.as_deref(), Some("q1"));
+}
+
+#[test]
+fn a_turn_dealt_with_while_its_microphone_still_records_is_drawn_open_and_his_tap_stops_it() {
+    // whatever became of the listening, a recording microphone is never drawn shut: he can see it, and stop it
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    let n = desk.shared.state.lock().unwrap().turns;
+    within(|| desk.shared.state.lock().unwrap().recording.turn == Some(n));
+    // the turn is let go of while the host still records
+    desk.shared.state.lock().unwrap().mic = Mic::Shut;
+    assert_eq!(desk.view().mic, MicState::Open);
+    // his tap stops it, and opens no other
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+    assert_eq!(*phone.starts.lock().unwrap(), 1);
+}
+
+#[test]
+fn an_earlier_turns_microphone_stopping_late_leaves_the_turn_he_is_on_drawn_open() {
+    // the microphone of one turn stopping marked whatever turn was open as taken: one he had just opened was
+    // drawn closing while it recorded
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    let n = desk.shared.state.lock().unwrap().turns;
+    assert!(within(|| desk.shared.state.lock().unwrap().recording.turn == Some(n)));
+    // the turn before this one: its microphone is stopped only now
+    crate::Microphone::record_stop(&super::talk::DeskMic { shared: desk.shared.clone(), n: n - 1 });
+    assert_eq!(desk.view().mic, MicState::Open);
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
 }

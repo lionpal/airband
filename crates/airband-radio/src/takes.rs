@@ -748,6 +748,10 @@ impl Tape<'_> {
     pub(crate) fn rest(&self, manual: bool) {
         drop(self.capture.wait(|h| h.rec.ended || (!manual && h.rec.finished)));
     }
+    /// The host's microphone gave its last, or was stopped from here: nothing more is recorded.
+    pub(crate) fn ended(&self) -> bool {
+        self.capture.stopped.load(Ordering::SeqCst) || self.capture.held().rec.ended
+    }
 }
 
 impl Microphone for Tape<'_> {

@@ -42,31 +42,38 @@ pub(crate) enum Mic {
     Closing(u64),
     /// Everything he said has been taken off it: a tap opens it again. The words may still be being heard.
     Taken(u64),
-    /// What he said has been dealt with: shut once the radio says it is no longer listening.
-    Heard(u64),
+}
+
+/// Whether the host's microphone is recording, as the core knows it: from the moment its `record_start` said
+/// it opened until the core stopped it. There are two ways it is opened: for his own turn (his tap, a picked
+/// message's Respond, a picture: all [`Desk::talk`]), and by a call, for his reply to what was just read. Each
+/// is counted where the host's microphone is reached that way ([`DeskMic`], and the radio's host,
+/// `station_host.rs`), so what the screens draw can never say it is shut while it records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Recording {
+    /// For this turn of his.
+    pub(super) turn: Option<u64>,
+    /// For a call's reply.
+    pub(super) reply: bool,
+    /// The listening stopped before he did, and the microphone records on to his end: what he says is kept,
+    /// and heard later ([`crate::Screen::hearing_stopped`]).
+    pub(super) unheard: bool,
 }
 
 impl State {
-    /// The microphone as the screens draw it: his own turn, or else a call listening for his reply.
+    /// The microphone as the screens draw it, from whether the host's microphone is recording: open while it
+    /// records for him, whatever became of the listening; closing once he closed it and what he said is still
+    /// being taken off it. Only a turn he closed is drawn closing while it records.
     pub(super) fn mic_shown(&self) -> MicState {
-        match self.mic {
-            Mic::Open(_) => MicState::Open,
-            Mic::Closing(_) | Mic::Taken(_) | Mic::Heard(_) => MicState::Closing,
-            Mic::Shut if self.listening => MicState::Reply,
-            Mic::Shut => MicState::Shut,
-        }
-    }
-    /// The host's microphone was stopped by the core: all he said is off it, and a tap may open it again.
-    pub(super) fn mic_stopped(&mut self) {
-        if let Mic::Open(n) | Mic::Closing(n) = self.mic {
-            self.mic = Mic::Taken(n);
-        }
-    }
-    /// What the radio is doing now, as it is shown: the end of listening ends a turn that has been dealt with.
-    pub(super) fn mic_status(&mut self, status: &RadioStatus) {
-        self.listening = matches!(status, RadioStatus::Listening);
-        if !self.listening && matches!(self.mic, Mic::Heard(_)) {
-            self.mic = Mic::Shut;
+        match (self.mic, self.recording.turn) {
+            // he opened it: the host is recording, or starting to
+            (Mic::Open(_), _) => MicState::Open,
+            (_, _) if self.recording.reply => MicState::Reply,
+            (Mic::Closing(n), Some(r)) if n == r => MicState::Closing,
+            // recording for a turn already dealt with: drawn open, so he sees it and a tap stops it
+            (_, Some(_)) => MicState::Open,
+            (Mic::Closing(_) | Mic::Taken(_), None) => MicState::Closing,
+            (Mic::Shut, None) => MicState::Shut,
         }
     }
 }
@@ -89,6 +96,12 @@ fn take_back(shared: &Arc<Shared>, take: &str) {
 }
 
 impl Shared {
+    /// The listening stopped before he did and the microphone records on to his end (`recording`), or that
+    /// is over ([`crate::Screen::hearing_stopped`]).
+    pub(super) fn hearing_stopped(&self, recording: bool) {
+        self.state.lock().unwrap().recording.unheard = recording;
+        self.host.changed();
+    }
     /// The microphone stays shut: the listening model he chose is getting ready, and no backup can hear him
     /// meanwhile ([`DeskView::mic_opens`]).
     pub(crate) fn mic_waits(&self) -> bool {
@@ -99,21 +112,36 @@ impl Shared {
 /// What he is told when he opens the microphone with no computer paired.
 const NO_COMPUTER: &str = "Pair a computer first.";
 
-/// The host's microphone as the desk opens it for his own turn: stopping it means all he said is off it, and
-/// a tap may open it again.
-struct DeskMic {
-    shared: Arc<Shared>,
+/// The host's microphone as the desk opens it for his turn `n`: recording from when it says it opened, and
+/// stopping it means all he said is off it, and a tap may open it again.
+pub(super) struct DeskMic {
+    pub(super) shared: Arc<Shared>,
+    pub(super) n: u64,
 }
 impl crate::Microphone for DeskMic {
     fn record_start(&self, rate: u32) -> bool {
-        self.shared.host.record_start(rate)
+        let opened = self.shared.host.record_start(rate);
+        if opened {
+            self.shared.state.lock().unwrap().recording.turn = Some(self.n);
+            self.shared.host.changed();
+        }
+        opened
     }
     fn record_read(&self) -> Vec<u8> {
         self.shared.host.record_read()
     }
     fn record_stop(&self) {
         self.shared.host.record_stop();
-        self.shared.state.lock().unwrap().mic_stopped();
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            if state.recording.turn == Some(self.n) {
+                state.recording.turn = None;
+            }
+            match state.mic {
+                Mic::Open(n) | Mic::Closing(n) if n == self.n => state.mic = Mic::Taken(n),
+                _ => {}
+            }
+        }
         self.shared.host.changed();
     }
 }
@@ -173,9 +201,9 @@ impl Turn {
         {
             let mut state = self.shared.state.lock().unwrap();
             match state.mic {
-                Mic::Taken(n) if n == self.n => state.mic = if state.listening { Mic::Heard(n) } else { Mic::Shut },
-                // the microphone never opened: nothing is left of the turn
-                Mic::Open(n) | Mic::Closing(n) if n == self.n => state.mic = Mic::Shut,
+                // the microphone never opened, or what he said is all off it: nothing is left of the turn. One
+                // still recording is drawn open from that, until it stops ([`State::mic_shown`])
+                Mic::Taken(n) | Mic::Open(n) | Mic::Closing(n) if n == self.n => state.mic = Mic::Shut,
                 _ => {}
             }
         }
@@ -223,9 +251,10 @@ impl Desk {
                 }
                 // closed already, and what he said is still being taken off it: nothing of it is let go
                 Mic::Closing(_) => return MicTap::Closed,
-                // a call is listening for his reply: this tap ends it
-                Mic::Shut if state.listening => return MicTap::Closed,
-                Mic::Shut | Mic::Taken(_) | Mic::Heard(_) => {}
+                // the host's microphone is recording all the same: a call's reply, or a turn already dealt
+                // with. This tap ends it, and opens nothing
+                _ if matches!(state.mic_shown(), MicState::Open | MicState::Reply) => return MicTap::Closed,
+                Mic::Shut | Mic::Taken(_) => {}
             }
             // the listening model is getting ready and nothing can hear him meanwhile: the button shows how far
             // ([`DeskView::mic_opens`]), and it stays shut
@@ -255,6 +284,7 @@ impl Desk {
             state.turns += 1;
             let n = state.turns;
             state.mic = Mic::Open(n);
+            state.recording.unheard = false;
             (radio, n, re)
         };
         self.shared.host.changed();
@@ -270,7 +300,7 @@ impl Desk {
         if cancelled {
             self.shared.senses.takes.let_go_of(&capture.id);
         }
-        let mic: Arc<dyn crate::Microphone> = Arc::new(DeskMic { shared: self.shared.clone() });
+        let mic: Arc<dyn crate::Microphone> = Arc::new(DeskMic { shared: self.shared.clone(), n });
         {
             let (capture, mic, senses) = (capture.clone(), mic.clone(), self.shared.senses.clone());
             thread::spawn(move || capture.record(&senses.takes, &*mic));
@@ -342,9 +372,9 @@ impl Desk {
                     state.mic = Mic::Closing(n);
                     Some(n)
                 }
-                Mic::Closing(n) | Mic::Taken(n) | Mic::Heard(n) => Some(n),
+                Mic::Closing(n) | Mic::Taken(n) => Some(n),
                 // a call listening for his reply: that reply
-                Mic::Shut if state.listening => None,
+                Mic::Shut if state.recording.reply => None,
                 // his turn was dealt with a moment before his cancel reached here: its words, if they still wait
                 Mic::Shut => state.turn_take.as_ref().map(|(n, _)| *n),
             };
