@@ -16,12 +16,17 @@ pub(super) struct Idea {
     pub(super) model: Option<Pick>,
     pub(super) effort: Option<Pick>,
     pub(super) task: String,
+    /// A repo he asked it to work on, as the routing model heard its address: cloned into the projects folder
+    /// and started in (`new_project::cloned`).
+    pub(super) repo: Option<String>,
+    /// The name of a new project he asked for: its folder is made in the projects folder and started in.
+    pub(super) name: Option<String>,
 }
 
-/// The task is his words: never in a Debug form, its length only.
+/// The task, a repo's address and a project's name are his: never in a Debug form, their lengths only.
 impl std::fmt::Debug for Idea {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Idea").field("tool", &self.tool).field("project", &self.project).field("model", &self.model).field("effort", &self.effort).field("task", &crate::unshown(&self.task)).finish()
+        f.debug_struct("Idea").field("tool", &self.tool).field("project", &self.project).field("model", &self.model).field("effort", &self.effort).field("task", &crate::unshown(&self.task)).field("repo", &self.repo.as_deref().map(crate::unshown)).field("name", &self.name.as_deref().map(crate::unshown)).finish()
     }
 }
 

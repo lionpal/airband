@@ -148,6 +148,13 @@ pub struct Folders {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Recent {
     pub folders: Vec<RecentFolder>,
+    /// The folder new projects are made and cloned in, whole, to pass back as the folder a new one is made
+    /// inside. Empty from a computer whose airband is older than this.
+    #[serde(default)]
+    pub projects: String,
+    /// The same as he would read it: "~/airband".
+    #[serde(default)]
+    pub projects_shown: String,
 }
 
 /// One of them.

@@ -19,10 +19,14 @@ pub(super) async fn folders(State(app): State<Arc<App>>, Sent(ask): Sent<at::Fol
     walk::folders_under(&app, ask.under).await.map(Json).map_err(|why| no(why.said()))
 }
 
-/// The folders his coding tools have had sessions in, newest first, then his teams no tool has a record of.
+/// The folders his coding tools have had sessions in, newest first, then his teams no tool has a record of, and
+/// the folder new projects are made in.
 pub(super) async fn recent(State(app): State<Arc<App>>) -> Answer<at::Recent> {
     let worked = app.worked();
-    Ok(Json(airband_core::radio::Recent { folders: app.read().recent(&worked) }))
+    // the projects folder is offered whether or not it is there yet: it is made when first used
+    let projects = crate::projects::folder(&app.cfg());
+    let projects_shown = app.read().disk.shown(&projects);
+    Ok(Json(airband_core::radio::Recent { folders: app.read().recent(&worked), projects: projects.display().to_string(), projects_shown }))
 }
 
 /// He made a new team from a radio, or asked for another agent in one ([`walk::new_team`]).

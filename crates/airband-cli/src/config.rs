@@ -70,6 +70,10 @@ pub(crate) struct Config {
     /// in. Name to folder.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) projects: BTreeMap<String, String>,
+    /// The folder new projects are made and cloned in (`projects::folder`): `~/airband` when he has set none.
+    /// Set with `airband projects <folder>`, once it is made and the tower can write in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) projects_folder: Option<String>,
     /// How long, in seconds, a harness waits for him to allow or refuse something from the phone before it asks at
     /// the keyboard instead. 0: never ask the phone. Nothing is ever allowed by waiting: no answer is no answer.
     #[serde(default = "default_permission_wait", deserialize_with = "permission_wait_kept", skip_serializing_if = "is_default_permission_wait")]

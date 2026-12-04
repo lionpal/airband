@@ -11,6 +11,9 @@ struct NewAgentSheet: View {
     @State private var computer = ""
     @State private var tool = ""
     @State private var recent: [DeskRecent] = []
+    /// The folder new projects are made in on that computer, whole and as he reads it; empty from an older one.
+    @State private var projects = ""
+    @State private var projectsShown = ""
     @State private var loading = false
     @State private var place: Place?
     @State private var name = ""
@@ -38,7 +41,10 @@ struct NewAgentSheet: View {
     /// Every choice made: a folder and a name, and the computer and the coding agent when there is more than one.
     private var ready: Bool { place != nil && !team.isEmpty && !starting && (model.onlyComputer != nil || !computer.isEmpty) && (model.onlyTool != nil || !tool.isEmpty) }
     /// A folder he walked to, when it is none of the recent ones: shown with them, chosen.
-    private var walked: Place? { place.flatMap { p in recent.contains { $0.folder == p.folder } && !p.make ? nil : p } }
+    private var walked: Place? { place.flatMap { p in (recent.contains { $0.folder == p.folder } && !p.make) || inProjects(p) ? nil : p } }
+    /// A new folder in the projects folder: the first row.
+    private func inProjects(_ p: Place) -> Bool { p.make && !projects.isEmpty && p.folder == projects }
+    private var newInProjects: Place { Place(folder: projects, shown: projectsShown, make: true) }
 
     var body: some View {
         NavigationStack {
@@ -55,6 +61,12 @@ struct NewAgentSheet: View {
                     label("Recent folders")
                     VStack(spacing: 8) {
                         if loading && recent.isEmpty { ProgressView().tint(Palette.quiet).frame(maxWidth: .infinity, minHeight: 52) }
+                        if !projects.isEmpty {
+                            row("New folder in \(projectsShown)", "", "", chosen: place.map(inProjects) ?? false) {
+                                place = newInProjects
+                                name = ""
+                            }
+                        }
                         ForEach(recent.prefix(Self.recentShown), id: \.folder) { r in
                             row(r.name.isEmpty ? r.shown : r.name, r.shown, meta(r), chosen: place?.folder == r.folder && place?.make == false) {
                                 place = Place(folder: r.folder, shown: r.shown, team: r.team)
@@ -64,7 +76,7 @@ struct NewAgentSheet: View {
                         if let walked {
                             row(walked.make ? "New folder" : (walked.called ?? walked.shown), walked.make ? "Inside \(walked.shown)" : walked.shown, "", chosen: true) {}
                         }
-                        if !loading && recent.isEmpty && walked == nil {
+                        if !loading && recent.isEmpty && walked == nil && projects.isEmpty {
                             Text(computer.isEmpty ? "Pick a computer to see its folders." : "No coding agent has worked in a folder here yet.").font(.system(size: 15)).foregroundStyle(Palette.quiet)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
                         }
@@ -168,7 +180,7 @@ struct NewAgentSheet: View {
                 Image(systemName: "folder").font(.system(size: 18)).foregroundStyle(chosen ? Palette.ink : Palette.quiet).frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                    Text(path).font(.system(size: 13)).foregroundStyle(Palette.quiet).lineLimit(1).truncationMode(.head)
+                    if !path.isEmpty { Text(path).font(.system(size: 13)).foregroundStyle(Palette.quiet).lineLimit(1).truncationMode(.head) }
                 }
                 Spacer(minLength: 8)
                 if !meta.isEmpty { Text(meta).font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing).fixedSize() }
@@ -191,13 +203,19 @@ struct NewAgentSheet: View {
 
     private func load() {
         // with no computer picked there is nowhere to list folders from yet
-        guard !computer.isEmpty else { (recent, loading, wrong) = ([], false, nil); return }
+        guard !computer.isEmpty else { (recent, projects, projectsShown, loading, wrong) = ([], "", "", false, nil); return }
         (loading, wrong) = (true, nil)
         let asked = computer
         model.recentFolders(on: computer) { found, problem in
             guard asked == computer else { return }
             loading = false
-            if let found { recent = found } else { (recent, wrong) = ([], problem) }
+            if let found {
+                (recent, projects, projectsShown) = (found.folders, found.projects, found.projectsShown)
+                // nowhere he has worked yet: a new folder in the projects folder is chosen for him, and he names it
+                if found.folders.isEmpty && !found.projects.isEmpty && place == nil { (place, name) = (newInProjects, "") }
+            } else {
+                (recent, projects, projectsShown, wrong) = ([], "", "", problem)
+            }
             #if DEBUG
             // development only: `-airband.devNewAgent pick` chooses the first folder, `walk` opens the walk to
             // another, `start` chooses the first and starts an agent there. For a screenshot.

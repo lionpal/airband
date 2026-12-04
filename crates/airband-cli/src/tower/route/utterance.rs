@@ -189,6 +189,27 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
             }
         }
     }
+    // the answer to "What should I call the new project?", the same way: the project is made with the name it
+    // gives, and the agent started there
+    let unnamed = (said.act.is_none() && said.to.is_empty()).then(|| app.change().call(radio).unnamed_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str))).flatten();
+    if let Some(Unplaced { question, idea }) = unnamed {
+        match named_new_project(app, &idea.task, text).await {
+            Ok(Some(name)) => {
+                let reply = start(app, radio, text, Idea { name: Some(name), ..idea }, projects).await;
+                // let go once something came of it; a folder that could not be made leaves it waiting
+                if reply.effect.is_some() || reply.question.is_some() {
+                    app.change().call(radio).resolve_unnamed(&question);
+                    return Some(reply);
+                }
+                return Some(Reply { listen: true, question: Some(question.clone()), ..reply });
+            }
+            Ok(None) => app.change().call(radio).resolve_unnamed(&question),
+            Err(why) => {
+                log(format!("the name he gave could not be read: {why}"));
+                return Some(Reply { say: Say::Unread(Waiting::Name).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
+            }
+        }
+    }
     // the answer to "Which should start it?", the same way
     let unstarted = (said.act.is_none() && said.to.is_empty()).then(|| app.change().call(radio).unstarted_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str))).flatten();
     if let Some(Unstarted { question, asked, place, idea, among }) = unstarted {
@@ -219,7 +240,7 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
     let Some(place) = app.read().team_place(&new.team) else {
         return Some(Reply { undelivered: Some(Box::new(Undelivered::TeamGone)), ..say(Say::TeamOrFolderGone.said()) });
     };
-    let idea = Idea { tool: new.tool.clone(), project: Some(place), model: new.model.clone().map(Pick::Id), effort: new.effort.clone().map(Pick::Id), task: format!("{}{files}", new.task) };
+    let idea = Idea { tool: new.tool.clone(), project: Some(place), model: new.model.clone().map(Pick::Id), effort: new.effort.clone().map(Pick::Id), task: format!("{}{files}", new.task), ..Idea::default() };
     Some(start(app, radio, text, idea, projects).await)
 }
 

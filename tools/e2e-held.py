@@ -387,6 +387,37 @@ with Suite("held") as s:
         # which refusal it is waits for typed errors (M18): told, with words for him, and nothing renamed
         s.check("a name another team has is refused, and nothing is renamed", wire.refusal(taken) == "told" and wire.reason(taken) and groups() == before, (taken, groups()))
 
+    with s.section("A new project in the projects folder: made from the phone, or a repo he names cloned for it"):
+        projects = os.path.join(home, "airband")
+        recent = tower.http("GET", wire.path("Recent"), radio="held")[1] or {}
+        s.must("the folders a new agent can start in come with the projects folder, there or not", recent.get("projects") == os.path.join(os.path.realpath(home), "airband") or recent.get("projects") == projects, recent)
+        s.check("as he reads it", recent.get("projects_shown") == "~/airband", recent)
+        made = call("Project", {"name": "attic", "folder": recent["projects"], "make": True})[1]
+        s.check("a new folder in it is made from the phone, the projects folder first, and its team gets an agent", made and made.get("team") == "attic" and os.path.isdir(os.path.join(projects, "attic")) and until(lambda: groups_of("attic")), (made, feed()["roster"]))
+        # a repo of one commit, served from a bare copy on this disk: no network
+        work_repo, bare = s.folder("repos", "orchard-work"), os.path.join(s.folder("repos"), "orchard.git")
+        for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "first"]):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=work_repo, check=True)
+        subprocess.run(["git", "clone", "-q", "--bare", work_repo, bare], check=True)
+        # what reads his words, stood in for: its typed answer for "clone <repo> and say hello", the repo and the task after "and"
+        new = {"tool": None, "tool_said": None, "project": None, "project_said": None, "model": [], "model_said": None, "effort": [], "effort_said": None, "task": "say hello", "repo": "file://" + bare, "name": None}
+        reads = json.dumps({"to": [], "all": False, "sure": True, "new": new})
+        tower.write_config(summarizer={"kind": "command", "offer": "own", "argv": [sys.executable, "-c", "import sys; sys.stdin.read(); print(sys.argv[1])", reads]})
+        clone = os.path.join(projects, "orchard")
+        # asked until the tower has read its new settings: before that nothing reads his words, and nothing starts
+        told = until(lambda: (lambda r: r if (r.get("effect") or {}).get("effect") == "launching" else None)(say("clone the orchard and say hello")[1]), 20) or {}
+        s.check("a repo he names is cloned into the projects folder by the tower, and an agent starts inside it with the work he said",
+                told.get("effect") == launching("orchard", True) and os.path.isdir(os.path.join(clone, ".git")) and until(lambda: len(groups_of("orchard")) == 1), (told, [a["callsign"] for a in feed()["roster"]]))
+        s.check("its team is the clone's folder", until(lambda: any(a.get("team") == os.path.realpath(clone) for a in groups_of("orchard"))), groups_of("orchard"))
+        new["repo"] = "file://" + os.path.join(home, "no-such-repo.git")
+        tower.write_config(summarizer={"kind": "command", "offer": "own", "argv": [sys.executable, "-c", "import sys; sys.stdin.read(); print(sys.argv[1])", json.dumps({"to": [], "all": False, "sure": True, "new": new})]})
+        told = until(lambda: (lambda r: r if "couldn't clone" in r.get("say", "") else None)(say("clone that and say hello")[1]), 20) or {}
+        s.check("one that cannot be cloned is told in a sentence, nothing is left of it, and nothing starts",
+                told.get("say") == "I couldn't clone no-such-repo. Check the address, and that this computer can sign in to it." and not os.path.exists(os.path.join(projects, "no-such-repo")) and not groups_of("no such repo"), told)
+        tower.write_config(summarizer={"kind": "none"})
+        for a in [a for a in feed()["roster"] if a.get("held") and a["group"] in ("attic", "orchard")]:
+            call("End", {"agent": a["id"]})
+
     with s.section("An agent that speaks the Agent Client Protocol"):
         noted = lambda: open(acp_notes).read().split("\n")[:-1] if os.path.exists(acp_notes) else []
         one = lambda: next((a for a in feed()["roster"] if a.get("harness") == "stand-acp"), None)

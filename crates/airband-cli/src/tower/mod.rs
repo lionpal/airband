@@ -36,7 +36,8 @@
 //!   his computer, let in, turned away)
 //! - `edges`: what the tower reaches outside itself through (the model, processes, folders, the ways to an
 //!   agent), each a trait
-//! - `launch` and `held`: starting a new agent, and the ones the tower runs itself
+//! - `launch` and `held`: starting a new agent, and the ones the tower runs itself; `new_project`: a repo cloned,
+//!   or a folder made, in the projects folder for one to start in
 //! - `pump`: call mode's one-at-a-time queue
 //! - `http`: the routes
 //! - `permit`: permission an agent's tool asks for, put to him and answered from the phone
@@ -74,6 +75,7 @@ mod intake;
 pub(crate) mod judge;
 mod launch;
 mod local;
+mod new_project;
 mod permit;
 mod place;
 mod links;
