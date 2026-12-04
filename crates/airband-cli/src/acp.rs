@@ -168,7 +168,7 @@ impl Opening<'_> {
     /// answered on opening it.
     fn open(&mut self, session: Option<String>, mode: Option<&str>) -> Result<(String, Value), String> {
         let held = self.held;
-        send(held, json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": 1, "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false }, "clientInfo": { "name": "airband", "version": env!("CARGO_PKG_VERSION") } } }));
+        send(held, json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": 1, "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false, "elicitation": { "form": {} } }, "clientInfo": { "name": "airband", "version": env!("CARGO_PKG_VERSION") } } }));
         let about = self.answer_to(1)?;
         let (session, made) = match session {
             // carried on, or not at all: a new session under an old agent's name would be a different agent
@@ -393,6 +393,8 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     }
                     // it asks leave to do something: he is asked, and his answer picks one of the choices it gave
                     (Some("session/request_permission"), request) if !request.is_null() => ask_leave(held, v["params"].clone(), request, me.clone()),
+                    // it asks him questions (a form): each is put to him on its own, and his answers go back together
+                    (Some("elicitation/create"), request) if !request.is_null() => ask_form(held, v["params"].clone(), request, me.clone()),
                     // anything else it asks of its client is something this one said it does not do
                     (Some(_), request) if !request.is_null() => send(held, json!({ "jsonrpc": "2.0", "id": request, "error": { "code": -32601, "message": "not supported by this client" } })),
                     // the prompt has ended. What it wrote in that turn is what it said; with nothing written
@@ -547,6 +549,122 @@ fn leave(params: &Value, agent: Agent) -> Option<airband_core::agent::Permission
     adapters::leave::ask(agent, tool, what, input, adapters::leave::Rest::Unsaid, None)
 }
 
+/// One field of a form the agent asks him to fill (`elicitation/create`, form mode): its key, what kind of value
+/// it takes, and the question he is asked for it.
+struct Field {
+    key: String,
+    takes: Takes,
+    asked: airband_core::agent::Asked,
+}
+
+/// What kind of value a field takes, as the protocol's schema for it says.
+enum Takes {
+    /// Words: his own.
+    Words,
+    /// One of these, each as he reads it and as it is sent back.
+    One(Vec<(String, String)>),
+    /// Some of these (he gives one from the phone).
+    Several(Vec<(String, String)>),
+    /// Yes or no.
+    YesNo,
+    /// A number; a whole one when `whole`.
+    Number { whole: bool },
+}
+
+/// The answers a schema of choices offers, each as he reads it and as it is sent back: `enum` (each as itself) or
+/// `oneOf`/`anyOf` (each `const`, read by its `title`).
+fn offered(schema: &Value) -> Option<Vec<(String, String)>> {
+    if let Some(each) = schema["enum"].as_array() {
+        return Some(each.iter().filter_map(Value::as_str).map(|v| (v.to_string(), v.to_string())).collect());
+    }
+    let each = schema["oneOf"].as_array().or(schema["anyOf"].as_array())?;
+    Some(each.iter().filter_map(|c| { let value = c["const"].as_str()?; Some((c["title"].as_str().unwrap_or(value).to_string(), value.to_string())) }).collect())
+}
+
+/// The fields of a form the agent asks him to fill, in its order: each property of its flat schema, asked by its
+/// description or title (the form's own message, when it has one field). Nothing for a form this client does not
+/// fill: another mode than `form`, or a field of a kind the protocol does not have.
+fn form_fields(params: &Value) -> Option<Vec<Field>> {
+    if params["mode"] != "form" {
+        return None;
+    }
+    let message = params["message"].as_str().map(str::trim).filter(|m| !m.is_empty());
+    let properties = params["requestedSchema"]["properties"].as_object()?;
+    let one = properties.len() == 1;
+    properties
+        .iter()
+        .map(|(key, schema)| {
+            let own = [&schema["description"], &schema["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|t| !t.is_empty());
+            let text = if one { message.or(own) } else { own.or(message) }.unwrap_or(key).to_string();
+            let takes = match schema["type"].as_str()? {
+                "string" => offered(schema).map_or(Takes::Words, Takes::One),
+                "array" => Takes::Several(offered(&schema["items"])?),
+                "boolean" => Takes::YesNo,
+                "number" => Takes::Number { whole: false },
+                "integer" => Takes::Number { whole: true },
+                _ => return None,
+            };
+            let choices = match &takes {
+                Takes::One(each) | Takes::Several(each) => each.iter().map(|(label, _)| label.clone()).collect(),
+                Takes::YesNo => vec!["Yes".to_string(), "No".to_string()],
+                Takes::Words | Takes::Number { .. } => Vec::new(),
+            };
+            Some(Field { key: key.clone(), takes, asked: airband_core::agent::Asked { text, choices } })
+        })
+        .collect()
+}
+
+/// His answers as the form's content: each by its field's key, of the kind the field takes. A choice he made is
+/// its value; his own words go as they are where the field takes words. Nothing when an answer is not of the
+/// kind its field takes (words for a number, a yes or no, or a choice): the form is then not filled.
+fn form_content(fields: &[Field], answers: &[String]) -> Option<serde_json::Map<String, Value>> {
+    let chosen = |each: &[(String, String)], said: &str| each.iter().find(|(label, value)| label == said || value == said).map(|(_, value)| value.clone());
+    fields
+        .iter()
+        .zip(answers)
+        .map(|(f, said)| {
+            let value = match &f.takes {
+                Takes::Words => json!(said),
+                Takes::One(each) => json!(chosen(each, said)?),
+                Takes::Several(each) => json!([chosen(each, said)?]),
+                Takes::YesNo => match said.to_lowercase().as_str() {
+                    "yes" | "true" => json!(true),
+                    "no" | "false" => json!(false),
+                    _ => return None,
+                },
+                Takes::Number { whole: true } => json!(said.parse::<i64>().ok()?),
+                Takes::Number { whole: false } => json!(said.parse::<f64>().ok()?),
+            };
+            Some((f.key.clone(), value))
+        })
+        .collect()
+}
+
+/// Put a form the agent asks him to fill to him, a question for each field, and give it his answers. No answer
+/// fills nothing: the form is cancelled, never filled with answers made up for him. A form this client does not
+/// fill is refused as the protocol says (`-32602`).
+fn ask_form(held: &Held, params: Value, request: Value, me: Agent) {
+    let to_program = held.to_program.clone();
+    std::thread::spawn(move || {
+        let answer = match form_fields(&params) {
+            None => json!({ "jsonrpc": "2.0", "id": request, "error": { "code": -32602, "message": "only forms of the protocol's own kinds are filled by this client" } }),
+            Some(fields) => {
+                let questions: Vec<airband_core::agent::Asked> = fields.iter().map(|f| f.asked.clone()).collect();
+                let content = adapters::leave::asking(me, "elicitation", &params, &questions, adapters::leave::Rest::Unsaid).and_then(|ask| adapters::ask_each(&ask, &questions)).and_then(|answers| form_content(&fields, &answers));
+                let result = match content {
+                    Some(content) => json!({ "action": "accept", "content": content }),
+                    None => json!({ "action": "cancel" }),
+                };
+                json!({ "jsonrpc": "2.0", "id": request, "result": result })
+            }
+        };
+        if let Some(to) = crate::lock::held(&to_program).as_mut() {
+            use std::io::Write;
+            writeln!(to, "{answer}").and_then(|()| to.flush()).ok();
+        }
+    });
+}
+
 /// The one of the agent's own choices that is his answer: this once, never for always.
 fn option(params: &Value, allow: bool) -> Option<String> {
     let kind = if allow { "allow_once" } else { "reject_once" };
@@ -556,6 +674,46 @@ fn option(params: &Value, allow: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A form as the protocol's elicitation page has one (agentclientprotocol.com/protocol/v1/elicitation).
+    fn form() -> Value {
+        json!({ "sessionId": "sess_1", "mode": "form", "message": "A few things before I start", "requestedSchema": { "type": "object", "properties": {
+            "db": { "type": "string", "title": "Database", "description": "Which database?", "oneOf": [{ "const": "pg", "title": "Postgres" }, { "const": "sqlite", "title": "SQLite" }] },
+            "extras": { "type": "array", "description": "Any extras?", "items": { "anyOf": [{ "const": "redis", "title": "Redis" }] } },
+            "migrate": { "type": "boolean", "title": "Migrate now?" },
+            "workers": { "type": "integer", "title": "How many workers?" },
+            "name": { "type": "string", "title": "Its name" }
+        }, "required": ["db"] } })
+    }
+
+    #[test]
+    fn a_form_is_a_question_for_each_field_with_the_answers_it_offers() {
+        let fields = form_fields(&form()).unwrap();
+        let asked: Vec<(&str, &str, Vec<&str>)> = fields.iter().map(|f| (f.key.as_str(), f.asked.text.as_str(), f.asked.choices.iter().map(String::as_str).collect())).collect();
+        assert_eq!(asked, [
+            ("db", "Which database?", vec!["Postgres", "SQLite"]),
+            ("extras", "Any extras?", vec!["Redis"]),
+            ("migrate", "Migrate now?", vec!["Yes", "No"]),
+            ("workers", "How many workers?", vec![]),
+            ("name", "Its name", vec![]),
+        ]);
+        // its answers go back as the form takes them: a choice as its value, a yes as true, a number as one
+        let content = form_content(&fields, &["Postgres".into(), "Redis".into(), "Yes".into(), "4".into(), "shop".into()]).unwrap();
+        assert_eq!(Value::Object(content), json!({ "db": "pg", "extras": ["redis"], "migrate": true, "workers": 4, "name": "shop" }));
+        // words where it takes a choice or a number fill nothing
+        assert!(form_content(&fields, &["MySQL".into(), "Redis".into(), "Yes".into(), "4".into(), "shop".into()]).is_none());
+        assert!(form_content(&fields, &["Postgres".into(), "Redis".into(), "Yes".into(), "four".into(), "shop".into()]).is_none());
+    }
+
+    #[test]
+    fn a_form_of_one_field_is_asked_in_its_own_message_and_one_it_does_not_fill_is_refused() {
+        let one = json!({ "mode": "form", "message": "Which database?", "requestedSchema": { "type": "object", "properties": { "db": { "type": "string", "title": "Database", "enum": ["Postgres", "SQLite"] } } } });
+        let fields = form_fields(&one).unwrap();
+        assert_eq!((fields[0].asked.text.as_str(), fields[0].asked.choices.len()), ("Which database?", 2));
+        // a link to open is not a form it fills, nor a field of a kind the protocol does not have
+        assert!(form_fields(&json!({ "mode": "url", "message": "Sign in", "url": "https://example.com" })).is_none());
+        assert!(form_fields(&json!({ "mode": "form", "message": "x", "requestedSchema": { "type": "object", "properties": { "f": { "type": "object" } } } })).is_none());
+    }
 
     #[test]
     fn the_commands_a_session_lists_are_read_as_the_protocol_has_them() {

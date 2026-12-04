@@ -72,6 +72,25 @@ pub(crate) fn ask(agent: Agent, tool: &str, what: String, input: &Value, rest: R
     Some(PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what, detail: format!("{tool}\n{detail}"), question, until: None, settled_in: None })
 }
 
+/// The questions an agent asks him in one prompt, as one: a single one as it is, with the answers it offered;
+/// several all together, with none to tap (each is then put to him on its own, `adapters::ask_each`). Nothing when
+/// there is no question.
+pub(crate) fn together(questions: &[airband_core::agent::Asked]) -> Option<airband_core::agent::Asked> {
+    match questions {
+        [] => None,
+        [one] => Some(one.clone()),
+        several => Some(airband_core::agent::Asked { text: several.iter().map(|q| q.text.trim()).collect::<Vec<_>>().join("\n\n"), choices: Vec::new() }),
+    }
+}
+
+/// A request that asks him questions, whatever tool it came from: what it asks is the questions themselves, and
+/// `call` and `input` the tool's call that asks them, for the whole of it. Nothing when there is no question, or
+/// when they are too long to put in front of him (then they stay at the tool, `rest`).
+pub(crate) fn asking(agent: Agent, call: &str, input: &Value, questions: &[airband_core::agent::Asked], rest: Rest) -> Option<PermissionAsk> {
+    let whole = together(questions)?;
+    ask(agent, call, whole.text.clone(), input, rest, Some(whole))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

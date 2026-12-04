@@ -97,21 +97,25 @@ that the task registers for a Microsoft account, that no console window flashes,
 lets an unsigned airband.exe run, that a real Claude Code session's "held" notice arrives, that open Codex
 sessions are found, and that an account switch reaches a running Claude Code session.
 
-An agent's questions to him, by tool (looked up in December 2026, from each tool's own documentation; none but
-Claude Code's tried here). Every one of the four lets its agent ask several multiple-choice questions at once;
-only Claude Code's reach the phone:
-- Claude Code: `AskUserQuestion` through the `PermissionRequest` hook. Several are put one at a time and his
-  answers go back as one reply (`adapters::ask_each`, `one_reply`).
-- Codex: the `request_user_input` tool, which its app-server sends as the request `item/tool/requestUserInput`
-  (questions with an `id`, `header`, `options`, and `isOther`/`isSecret`), answered by id. It is experimental
-  (a client asks for `experimentalApi`) and, by reports, offered only in Plan mode. The watcher answers only
-  command and file-change approvals, so these stay at Codex's screen.
-- OpenCode: its `question` tool, listed by its server (`GET /api/session/<id>/question`) and answered there
-  (`POST …/question/<request>/reply`, `answers`: one list of labels for each question). The watcher reads only
-  `…/permission`, so these stay at OpenCode's screen.
-- Antigravity CLI: its `ask_question` tool (`questions`, each with `question`, `options`, `is_multi_select`).
-  No hook answers it, as none answers its requests for leave. A held agent talks ACP, whose `elicitation/create`
-  (form mode) is the way such a question would come; airband's ACP client does not offer it.
+An agent's questions to him, by tool. Every one of the four lets its agent ask several multiple-choice questions
+at once. Each question is put to him on its own, with its answers as buttons, by the shared `adapters::ask_each`
+(`ask_each_while` where the tool's own screen can answer meanwhile), and his answers go back in the shape the
+tool takes. Each tool's adapter only reads its questions and writes his answers back. What each tool sends was
+read from its own source in December 2026; only Claude Code's has been seen working with the real tool:
+- Claude Code: `AskUserQuestion` through the `PermissionRequest` hook; his answers go back as one reply
+  (`one_reply`). Seen on Windows.
+- Codex: its app-server's request `item/tool/requestUserInput` (questions with an `id`, `question`, `options`,
+  `isOther`, `isSecret`), while the thread is flagged `waitingOnUserInput`; answered by question id (`answers`,
+  his own words as `user_note: …`, as Codex's screen gives them). Put from the watcher even for a session whose
+  hooks report, as no hook carries it. A question that asks for a secret leaves all of them at Codex's keyboard.
+  Codex offers the tool in Plan mode (and Default with a feature on).
+- OpenCode: since 2.0 its question tool waits on a form (`GET /api/session/<id>/form`, `metadata.kind`
+  "question", a field for each question) answered at `POST …/form/<id>/reply` (`answer` by field key, a list for
+  a multiselect field). OpenCode 1.19's `…/question` routes are not read.
+- Antigravity CLI: its `ask_question` tool. No hook answers it (as none answers its requests for leave), so in a
+  terminal of his it stays at its keyboard. Held, `agy acp` asks it as an ACP form (`elicitation/create`, form
+  mode), as `opencode acp` and codex-acp do theirs: the ACP client says it fills forms, puts each field to him as
+  a question, and answers `accept` with his answers, or `cancel` when he gives none.
 
 ## The relay
 

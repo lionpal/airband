@@ -11,6 +11,9 @@
 //! - Its requests for leave are listed by the same server (`GET …/permission`) and answered there
 //!   (`POST …/permission/<id>/reply`). Each is put to him, and his answer is the one that is sent: once, or
 //!   refused with his reason. One nobody answered from a phone stays where it was, on OpenCode's own screen.
+//! - Its agent's questions (its `question` tool) come as forms the same server lists (`GET …/form`, since
+//!   OpenCode 2.0) and takes answers to (`POST …/form/<id>/reply`). Each question is put to him on its own, and
+//!   his answers are sent together. One he leaves unanswered stays on OpenCode's own screen, as do other forms.
 //!
 //! An agent the tower holds runs `opencode acp`. Its protocol server ends a turn that runs a command as it hands
 //! the command on, before it has run, and sends nothing of it after; so a held agent's turns are over when
@@ -143,6 +146,69 @@ fn put_to_him(session: String, request: Value, cwd: Option<String>, asked: Arc<M
     crate::lock::held(&asked).over(&id, &id, given.then_some(&answer));
 }
 
+/// What its agent asks him, from one of the forms a session waits on (`GET …/form`): its question tool's form
+/// (`metadata.kind` "question") has a field for each question, the question in its `description` (its short
+/// heading in `title`), and the answers it offered as `options`. None for any other form, which stays on
+/// OpenCode's own screen.
+fn questions_of(form: &Value) -> Vec<airband_core::agent::Asked> {
+    if form["metadata"]["kind"] != "question" {
+        return Vec::new();
+    }
+    let fields = form["fields"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let asked: Vec<airband_core::agent::Asked> = fields
+        .iter()
+        .filter_map(|f| {
+            let text = [&f["description"], &f["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|t| !t.is_empty())?.to_string();
+            let choices = f["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str().or(o["value"].as_str())).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            Some(airband_core::agent::Asked { text, choices })
+        })
+        .collect();
+    // a field that asks nothing he could answer leaves the whole form on OpenCode's screen
+    if asked.len() == fields.len() { asked } else { Vec::new() }
+}
+
+/// His answers as OpenCode takes a form's back (`POST …/form/<id>/reply`): by each field's key, an answer it offered
+/// as that answer's value, anything else as his own words (its question fields take them); a field that takes
+/// several answers as a list.
+fn form_reply(form: &Value, answers: &[String]) -> Value {
+    let fields = form["fields"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let answer: serde_json::Map<String, Value> = fields
+        .iter()
+        .zip(answers)
+        .filter_map(|(f, said)| {
+            let offered = f["options"].as_array().into_iter().flatten().find(|o| o["label"].as_str().or(o["value"].as_str()).is_some_and(|l| l.trim() == said.as_str()));
+            let value = offered.and_then(|o| o["value"].as_str()).unwrap_or(said).to_string();
+            Some((f["key"].as_str()?.to_string(), if f["type"] == "multiselect" { json!([value]) } else { json!(value) }))
+        })
+        .collect();
+    json!({ "answer": answer })
+}
+
+/// Put the questions of a form a session waits on to him, one at a time, and send his answers back. One he leaves
+/// unanswered, or answers on OpenCode's own screen meanwhile, is left there. Runs for as long as he takes.
+fn put_form_to_him(session: String, form: Value, cwd: Option<String>, asked: Arc<Mutex<crate::adapters::Asking>>) {
+    let Some(id) = form["id"].as_str().map(String::from) else { return };
+    let questions = questions_of(&form);
+    let Some(ask) = crate::adapters::leave::asking(agent(&session, cwd.as_deref()), "question", &form, &questions, crate::adapters::leave::Rest::OnScreenOf(&tool())) else {
+        crate::lock::held(&asked).over(&id, &id, Some(&crate::adapters::Answer::Unanswered));
+        return;
+    };
+    // a form answered on OpenCode's screen is no longer listed: the question is taken back from the phone
+    let still = || {
+        let waits = get(&format!("/api/session/{session}/form")).is_none_or(|list| list["data"].as_array().is_some_and(|l| l.iter().any(|f| f["id"] == id.as_str())));
+        if waits { crate::adapters::Still::Waiting } else { crate::adapters::Still::Settled }
+    };
+    let (answer, given) = match crate::adapters::ask_each_while(&ask, &questions, Some(&still)) {
+        // his answers count once OpenCode has taken them; ones it did not take are put to him again
+        Ok(answers) => (crate::adapters::Answer::Said(true, String::new()), post(&format!("/api/session/{session}/form/{id}/reply"), form_reply(&form, &answers)).is_some_and(|status| (200..300).contains(&status))),
+        Err(not) => (not, true),
+    };
+    if !given {
+        eprintln!("airband: {} did not take the answers to its questions; they are asked again", tool());
+    }
+    crate::lock::held(&asked).over(&id, &id, given.then_some(&answer));
+}
+
 /// Whether OpenCode has put a session away (a one-off run, a summary being made, or one he put away).
 fn put_away_already(s: &Value) -> bool {
     s["time"]["archived"].as_u64().is_some_and(|at| at > 0) || s["time"]["archived"] == true
@@ -249,6 +315,11 @@ fn watch(tower: Tower) {
                 waiting.extend(requests.iter().map(|(request_id, _)| request_id.clone()));
                 let due: Vec<(String, Due)> = requests.into_iter().filter(|(request_id, _)| !crate::lock::held(&asked).done(request_id)).map(|(request_id, r)| (request_id, (id.to_string(), r, cwd.map(String::from)))).collect();
                 crate::adapters::put_each(&asked, due, |(session, request, cwd), asked| put_to_him(session, request, cwd, asked));
+                // or for his answers to its agent's questions
+                let forms: Vec<(String, Value)> = get(&format!("/api/session/{id}/form")).and_then(|l| l["data"].as_array().cloned()).unwrap_or_default().into_iter().filter(|f| !questions_of(f).is_empty()).filter_map(|f| Some((f["id"].as_str()?.to_string(), f))).collect();
+                waiting.extend(forms.iter().map(|(form_id, _)| form_id.clone()));
+                let due: Vec<(String, Due)> = forms.into_iter().filter(|(form_id, _)| !crate::lock::held(&asked).done(form_id)).map(|(form_id, f)| (form_id, (id.to_string(), f, cwd.map(String::from)))).collect();
+                crate::adapters::put_each(&asked, due, |(session, form, cwd), asked| put_form_to_him(session, form, cwd, asked));
             }
         }
         // one that is no longer listed is forgotten here; that it has left is said by the look every tool has
@@ -324,6 +395,39 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A form its question tool waits on, in the shape OpenCode 2.x's server lists it (`packages/core/src/tool/plugin/question.ts`).
+    fn question_form() -> Value {
+        json!({ "id": "frm_1", "sessionID": "ses_1", "title": "Questions", "metadata": { "kind": "question", "tool": { "messageID": "msg_1", "id": "call_1" } }, "fields": [
+            { "key": "q0", "title": "Database", "description": "Which database?", "type": "string", "custom": true, "options": [{ "value": "pg", "label": "Postgres", "description": "…" }, { "value": "SQLite", "label": "SQLite" }] },
+            { "key": "q1", "title": "Extras", "description": "Which extras?", "type": "multiselect", "custom": true, "options": [{ "value": "Redis", "label": "Redis" }] }
+        ] })
+    }
+
+    #[test]
+    fn its_agents_questions_come_from_its_question_forms_each_with_its_answers() {
+        let asked = questions_of(&question_form());
+        assert_eq!(asked, [
+            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()] },
+            airband_core::agent::Asked { text: "Which extras?".into(), choices: vec!["Redis".into()] },
+        ]);
+        // any other form stays on OpenCode's screen
+        let mut other = question_form();
+        other["metadata"]["kind"] = json!("mcp");
+        assert!(questions_of(&other).is_empty());
+        // as does one with a field that asks nothing
+        let mut blank = question_form();
+        blank["fields"][1]["description"] = json!("");
+        blank["fields"][1]["title"] = json!(" ");
+        assert!(questions_of(&blank).is_empty());
+    }
+
+    #[test]
+    fn his_answers_go_back_by_field_as_the_value_offered_or_his_own_words() {
+        // an answer it offered goes back as its value; his own words as they are; a multiselect field takes a list
+        assert_eq!(form_reply(&question_form(), &["Postgres".into(), "Memcached please".into()]), json!({ "answer": { "q0": "pg", "q1": ["Memcached please"] } }));
+        assert_eq!(form_reply(&question_form(), &["SQLite".into(), "Redis".into()]), json!({ "answer": { "q0": "SQLite", "q1": ["Redis"] } }));
+    }
 
     /// What an OpenCode session runs with is what its server keeps with it (a real answer of `GET
     /// /api/session/<id>` from OpenCode 2.3.2 in a throwaway home): its model, its variant (none set when it

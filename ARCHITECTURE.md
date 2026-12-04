@@ -343,9 +343,11 @@ offer. All of it is worked out in the core, so every host shows the same thing.
   The buttons send `airband_core::radio::ALLOW` and `DENY`. Words of his own said in reply to the request are
   read by a model (`judge::consent`), and only a plain yes allows it. A "yes" not said in reply answers none.
   The tower never answers one itself. An agent's question through its harness's own asking tool comes the same
-  way, with the answers it offered as buttons. Several in one prompt are put one at a time by the hook, each
-  with its own buttons, and his answers go back together (`adapters::ask_each`, for any adapter that gives
-  `Permission::questions`); the tower and the radio see only single questions.
+  way, with the answers it offered as buttons. Several in one prompt are put one at a time, each with its own
+  buttons, and his answers go back together in the shape the tool takes. The putting is shared
+  (`adapters::ask_each`, `ask_each_while`, `leave::asking`); an adapter only reads its tool's questions (a hook's
+  `Permission::questions`, a watcher's server requests) and writes his answers back, and the ACP client fills
+  an agent's forms (`elicitation/create`) the same way. The tower and the radio see only single questions.
 
 ## Notifications
 

@@ -258,9 +258,59 @@ fn turn_event(turn: &Value) -> Option<Event> {
     })
 }
 
-/// Is this thread stopped at a request for leave, as the server describes it?
-fn waits_for_leave(thread: &Value) -> bool {
-    thread["status"]["activeFlags"].as_array().is_some_and(|flags| flags.iter().any(|f| f == "waitingOnApproval"))
+/// What a thread is stopped at, as the server describes it, or what of it is put to him from here: a request for
+/// leave, its agent's questions to him (`request_user_input`), or both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Waits {
+    leave: bool,
+    questions: bool,
+}
+impl Waits {
+    fn any(self) -> bool {
+        self.leave || self.questions
+    }
+}
+fn waits_on(thread: &Value) -> Waits {
+    let flagged = |flag: &str| thread["status"]["activeFlags"].as_array().is_some_and(|flags| flags.iter().any(|f| f == flag));
+    Waits { leave: flagged("waitingOnApproval"), questions: flagged("waitingOnUserInput") }
+}
+
+/// The request Codex's server sends when its agent asks him questions (its `request_user_input` tool).
+const USER_INPUT: &str = "item/tool/requestUserInput";
+
+/// What its agent asks him in a `request_user_input` request: each question with the answers it offered. None
+/// when any asks for a secret, which is never put on the phone: then all of them stay at Codex's keyboard.
+fn questions_of(request: &Value) -> Vec<airband_core::agent::Asked> {
+    let asked: Vec<&Value> = request["params"]["questions"].as_array().into_iter().flatten().collect();
+    if asked.iter().any(|q| q["isSecret"] == true) {
+        return Vec::new();
+    }
+    let questions: Vec<airband_core::agent::Asked> = asked
+        .iter()
+        .filter_map(|q| {
+            let text = q["question"].as_str().map(str::trim).filter(|t| !t.is_empty())?.to_string();
+            let choices = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            Some(airband_core::agent::Asked { text, choices })
+        })
+        .collect();
+    // one that asks nothing he could answer leaves all of them at the keyboard
+    if questions.len() == asked.len() { questions } else { Vec::new() }
+}
+
+/// His answers as Codex's server takes them: by each question's id, a list of answers. One it offered is that
+/// label; his own words go as Codex's own screen gives them, a note after the label (here with no label).
+fn answers_reply(request: &Value, answers: &[String]) -> Value {
+    let asked = request["params"]["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let by_id: serde_json::Map<String, Value> = asked
+        .iter()
+        .zip(answers)
+        .filter_map(|(q, said)| {
+            let offered = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).any(|l| l.trim() == said.as_str());
+            let answer = if offered { said.clone() } else { format!("user_note: {said}") };
+            Some((q["id"].as_str()?.to_string(), serde_json::json!({ "answers": [answer] })))
+        })
+        .collect();
+    serde_json::json!({ "answers": by_id })
 }
 
 /// What Codex calls its tool that runs a command, as its row has it.
@@ -292,13 +342,14 @@ fn leave_of(agent: Agent, request: &Value) -> Option<PermissionAsk> {
     crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::Rest::AtKeyboard, None)
 }
 
-/// Put a session's pending request for leave to him and give Codex his answer. The server sends a request to
-/// every client that follows the thread and takes the first answer, so the keyboard can still answer it
-/// meanwhile: then the server says it is settled and the question is taken back from the phone. Nothing is
-/// answered unless he answered. Runs for as long as he takes.
-fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapters::Asking>>) {
+/// Put a session's pending request to him, of the kinds `wanted` (leave, its agent's questions), and give Codex his
+/// answer. The server sends a request to every client that follows the thread and takes the first answer, so the
+/// keyboard can still answer it meanwhile: then the server says it is settled and the question is taken back from
+/// the phone. Nothing is answered unless he answered. Runs for as long as he takes.
+fn put_to_him((agent, wanted): (Agent, Waits), asking: std::sync::Arc<std::sync::Mutex<crate::adapters::Asking>>) {
     use std::cell::{Cell, RefCell};
     let thread = agent.id.clone();
+    let wants = |method: &str| (wanted.leave && APPROVALS.contains(&method)) || (wanted.questions && method == USER_INPUT);
     let mut key = thread.clone();
     let outcome = (|| {
         let mut server = Server::connect()?;
@@ -312,14 +363,19 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
                 return None;
             }
             // one of this thread's requests that was not answered or left already
-            if said["params"]["threadId"] == thread.as_str() && !said["id"].is_null() && said["method"].as_str().is_some_and(|m| APPROVALS.contains(&m)) && !crate::lock::held(&asking).done(&request_key(&said, &thread)) {
+            if said["params"]["threadId"] == thread.as_str() && !said["id"].is_null() && said["method"].as_str().is_some_and(wants) && !crate::lock::held(&asking).done(&request_key(&said, &thread)) {
                 request = Some(said);
                 break;
             }
         }
         let request = request?;
         key = request_key(&request, &thread);
-        let Some(ask) = leave_of(agent.clone(), &request) else { return Some(crate::adapters::Answer::Unanswered) };
+        let questions = if request["method"] == USER_INPUT { questions_of(&request) } else { Vec::new() };
+        let ask = match request["method"] == USER_INPUT {
+            true => crate::adapters::leave::asking(agent.clone(), "request_user_input", &request["params"], &questions, crate::adapters::leave::Rest::AtKeyboard),
+            false => leave_of(agent.clone(), &request),
+        };
+        let Some(ask) = ask else { return Some(crate::adapters::Answer::Unanswered) };
         server.socket.get_ref().set_read_timeout(Some(HEARD_WITHIN)).ok();
         let (server, heard) = (RefCell::new(server), Cell::new(Still::Waiting));
         // read what the server has said since: it says so when the request was answered somewhere else
@@ -329,6 +385,22 @@ fn put_to_him(agent: Agent, asking: std::sync::Arc<std::sync::Mutex<crate::adapt
             }
             heard.get()
         };
+        // its agent's questions: each put to him on its own, and his answers sent together, by question
+        if !questions.is_empty() {
+            let answer = match crate::adapters::ask_each_while(&ask, &questions, Some(&still)) {
+                Ok(answers) if heard.get() == Still::Waiting => {
+                    let mut server = server.borrow_mut();
+                    let reply = serde_json::json!({ "jsonrpc": "2.0", "id": request["id"], "result": answers_reply(&request, &answers) }).to_string();
+                    server.socket.send(tungstenite::Message::text(reply)).ok()?;
+                    server.socket.flush().ok()?;
+                    crate::adapters::Answer::Said(true, String::new())
+                }
+                // answered at the keyboard after his last answer here
+                Ok(_) => crate::adapters::Answer::Unanswered,
+                Err(not) => not,
+            };
+            return Some(answer);
+        }
         let answer = crate::adapters::ask_him_while(&ask, Some(&still));
         if let crate::adapters::Answer::Said(allow, _) = &answer
             && heard.get() == Still::Waiting
@@ -387,12 +459,13 @@ fn watch(tower: crate::adapters::Tower) {
         *crate::lock::held(&LAST_LOOK) = looked.as_ref().map(|(_, threads)| threads.iter().filter_map(open_of).collect());
         let Some((mut server, threads)) = looked else { return false };
         // not the ones the tower runs itself: their driver reports for them
-        let found: Vec<(Agent, bool)> = threads.iter().filter_map(|t| Some((open_of(t)?.agent, waits_for_leave(t)))).filter(|(a, _)| !(tower.holds)(&a.id)).collect();
+        let found: Vec<(Agent, Waits)> = threads.iter().filter_map(|t| Some((open_of(t)?.agent, waits_on(t)))).filter(|(a, _)| !(tower.holds)(&a.id)).collect();
         // A request for leave of a session whose hooks do not report (they were not trusted, or it was open
         // before they were written) is put to him from here. One whose hooks report asks by its hook, and is
-        // not asked a second time this way.
-        crate::lock::held(&asking).keep_only(|id| found.iter().any(|(a, waits)| a.id == id && *waits));
-        crate::adapters::put_each(&asking, found.iter().filter(|(a, waits)| *waits && !(tower.hooked)(&a.id)).map(|(a, _)| (a.id.clone(), a.clone())), put_to_him);
+        // not asked a second time this way. Its agent's questions come by no hook: they are put from here always.
+        crate::lock::held(&asking).keep_only(|id| found.iter().any(|(a, waits)| a.id == id && waits.any()));
+        let put = found.iter().map(|(a, waits)| (a, Waits { leave: waits.leave && !(tower.hooked)(&a.id), questions: waits.questions })).filter(|(_, put)| put.any());
+        crate::adapters::put_each(&asking, put.map(|(a, put)| (a.id.clone(), (a.clone(), put))).collect::<Vec<_>>(), put_to_him);
         let here: Vec<Agent> = found.into_iter().map(|(a, _)| a).collect();
         for agent in &here {
             let Some(page) = server.ask("thread/turns/list", serde_json::json!({ "threadId": agent.id, "limit": 1, "itemsView": "full" })) else { continue };
@@ -687,11 +760,35 @@ mod tests {
         assert!(permission(&json!({ "session_id": "t1", "hook_event_name": "Stop" })).is_none());
     }
 
+    /// Its agent's questions, as Codex's server sends them (`item/tool/requestUserInput`,
+    /// app-server-protocol/src/protocol/v2/item.rs).
+    fn user_input() -> Value {
+        json!({ "jsonrpc": "2.0", "id": 7, "method": "item/tool/requestUserInput", "params": { "threadId": "01a1", "turnId": "t1", "itemId": "call_9", "isBlocking": true, "questions": [
+            { "id": "db", "header": "Database", "question": "Which database?", "isOther": true, "isSecret": false, "options": [{ "label": "Postgres", "description": "…" }, { "label": "SQLite", "description": "…" }] },
+            { "id": "when", "header": "Timing", "question": "Migrate now?", "isOther": true, "isSecret": false, "options": [{ "label": "Yes", "description": "" }, { "label": "Later", "description": "" }] }
+        ] } })
+    }
+
+    #[test]
+    fn its_agents_questions_are_each_put_to_him_and_his_answers_go_back_by_question() {
+        assert_eq!(waits_on(&json!({ "status": { "type": "active", "activeFlags": ["waitingOnUserInput"] } })), Waits { leave: false, questions: true });
+        assert_eq!(questions_of(&user_input()), [
+            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()] },
+            airband_core::agent::Asked { text: "Migrate now?".into(), choices: vec!["Yes".into(), "Later".into()] },
+        ]);
+        // an answer it offered goes back as its label; his own words as Codex's screen gives them, a note
+        assert_eq!(answers_reply(&user_input(), &["Postgres".into(), "after lunch".into()]), json!({ "answers": { "db": { "answers": ["Postgres"] }, "when": { "answers": ["user_note: after lunch"] } } }));
+        // a secret is never asked on the phone: all of them stay at the keyboard
+        let mut secret = user_input();
+        secret["params"]["questions"][1]["isSecret"] = json!(true);
+        assert!(questions_of(&secret).is_empty());
+    }
+
     #[test]
     fn a_request_to_run_a_command_from_codexs_server_is_put_to_him_whole_and_no_other_kind_is() {
         let agent = open_of(&json!({ "id": "01a1", "parentThreadId": null, "ephemeral": false, "status": { "type": "active", "activeFlags": ["waitingOnApproval"] }, "cwd": "/x/shop" })).unwrap().agent;
-        assert!(waits_for_leave(&json!({ "status": { "type": "active", "activeFlags": ["waitingOnApproval"] } })));
-        assert!(!waits_for_leave(&json!({ "status": { "type": "active", "activeFlags": [] } })) && !waits_for_leave(&json!({ "status": { "type": "idle" } })));
+        assert_eq!(waits_on(&json!({ "status": { "type": "active", "activeFlags": ["waitingOnApproval"] } })), Waits { leave: true, questions: false });
+        assert!(!waits_on(&json!({ "status": { "type": "active", "activeFlags": [] } })).any() && !waits_on(&json!({ "status": { "type": "idle" } })).any());
         // as Codex 0.171 sends one
         let request = json!({ "method": "item/commandExecution/requestApproval", "id": 0, "params": { "kind": "command", "threadId": "01a1", "turnId": "t1", "itemId": "call_1", "reason": "It needs to write a file.", "command": "/bin/zsh -lc 'touch made.txt'", "cwd": "/x/shop" } });
         let ask = leave_of(agent.clone(), &request).unwrap();

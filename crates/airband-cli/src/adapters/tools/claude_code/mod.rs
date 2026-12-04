@@ -69,11 +69,7 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     // Its tool for asking him something is not a thing to allow: it is a question, put to him as one. One
     // question comes with the answers it offered. Several are this request all together; each is then put to him
     // on its own with its own answers (`questions`, `adapters::ask_each`).
-    let question = (row["role"].as_str() == Some("question")).then(|| match asked(input).as_slice() {
-        [one] => one.clone(),
-        several => airband_core::agent::Asked { text: several.iter().map(|q| q.text.as_str()).collect::<Vec<_>>().join("\n\n"), choices: Vec::new() },
-    })
-    .filter(|q| !q.text.is_empty());
+    let question = (row["role"].as_str() == Some("question")).then(|| crate::adapters::leave::together(&asked(input))).flatten();
     // one too long to put in front of him whole is not asked on the phone: Claude Code asks at its keyboard
     let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question)?;
     // where the prompt is seen settled at the keyboard, or by Claude Code itself

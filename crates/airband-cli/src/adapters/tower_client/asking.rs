@@ -132,22 +132,32 @@ pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
 /// unanswered, and then the tool asks all of them at its keyboard as it always has. For any tool whose adapter
 /// gives its questions.
 pub(crate) fn ask_each(request: &PermissionAsk, questions: &[airband_core::agent::Asked]) -> Option<Vec<String>> {
-    ask_each_with(request, questions, ask_him)
+    ask_each_while(request, questions, None).ok()
+}
+
+/// The same, for questions that can also be answered somewhere else meanwhile (at the tool's own screen), as
+/// `ask_him_while`: `still` is asked whether the tool still waits. Why it stopped when it did not get all his
+/// answers (never `Answer::Said`): nobody there, unanswered or settled elsewhere, or the tool no longer heard.
+pub(crate) fn ask_each_while(request: &PermissionAsk, questions: &[airband_core::agent::Asked], still: Option<&dyn Fn() -> Still>) -> Result<Vec<String>, Answer> {
+    ask_each_with(request, questions, |one| ask_him_while(one, still))
 }
 
 /// The same, with the way one question is put to him given: the tower, or a stand-in in a test.
-fn ask_each_with(request: &PermissionAsk, questions: &[airband_core::agent::Asked], mut ask: impl FnMut(&PermissionAsk) -> Option<(bool, String)>) -> Option<Vec<String>> {
+fn ask_each_with(request: &PermissionAsk, questions: &[airband_core::agent::Asked], mut ask: impl FnMut(&PermissionAsk) -> Answer) -> Result<Vec<String>, Answer> {
     (0..questions.len())
-        // a question's answer comes back as his words, whichever way he gave them
-        .map(|at| ask(&one_of(request, questions, at)).map(|(_, said)| said.trim().to_string()))
+        .map(|at| match ask(&one_of(request, questions, at)) {
+            // a question's answer comes back as his words, whichever way he gave them
+            Answer::Said(_, said) => Ok(said.trim().to_string()),
+            not => Err(not),
+        })
         .collect()
 }
 
-/// The request as it is put to him for one of several questions: that question alone, with its own answers, and
-/// where it stands among them.
+/// The request as it is put to him for one of the questions: that question alone, with its own answers, and,
+/// when there are several, where it stands among them.
 fn one_of(request: &PermissionAsk, questions: &[airband_core::agent::Asked], at: usize) -> PermissionAsk {
     let q = &questions[at];
-    let text = format!("{} of {}: {}", at + 1, questions.len(), q.text.trim());
+    let text = if questions.len() > 1 { format!("{} of {}: {}", at + 1, questions.len(), q.text.trim()) } else { q.text.trim().to_string() };
     PermissionAsk { question: Some(airband_core::agent::Asked { text, choices: q.choices.clone() }), ..request.clone() }
 }
 
@@ -238,12 +248,12 @@ mod tests {
             // the rest of the request is as the tool gave it
             assert_eq!((one.agent.id.as_str(), one.what.as_str()), ("a1", "ask you something"));
             put.push(one.question.clone().unwrap());
-            Some((false, replies[put.len() - 1].to_string()))
+            Answer::Said(false, replies[put.len() - 1].to_string())
         });
         // each on its own card, saying where it stands, with the answers it offered to tap
         assert_eq!(put.iter().map(|q| (q.text.as_str(), q.choices.len())).collect::<Vec<_>>(), [("1 of 2: Which disk?", 2), ("2 of 2: How often?", 2)]);
         // an answer for each, in order; and as one reply, for a tool that takes one, each with its question
-        let answers = reply.unwrap();
+        let Ok(answers) = reply else { panic!("not every question was answered") };
         assert_eq!(answers, ["The NAS", "said out loud: every Sunday"]);
         assert_eq!(one_reply(&questions, &answers), "\"Which disk?\": The NAS\n\"How often?\": said out loud: every Sunday");
     }
@@ -254,9 +264,9 @@ mod tests {
         let mut asked = 0;
         let reply = ask_each_with(&request, &questions, |_| {
             asked += 1;
-            (asked == 1).then(|| (false, "The NAS".to_string()))
+            if asked == 1 { Answer::Said(false, "The NAS".to_string()) } else { Answer::Unanswered }
         });
-        assert_eq!(reply, None);
+        assert!(matches!(reply, Err(Answer::Unanswered)));
         assert_eq!(asked, 2, "nothing is asked after the one that went unanswered");
     }
 }
