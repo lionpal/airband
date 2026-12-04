@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "airband-cli"
-version = "0.9.22"
+version = "0.9.23"
 dependencies = [
  "airband-core",
  "airband-io",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "airband-core"
-version = "0.9.22"
+version = "0.9.23"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "airband-io"
-version = "0.9.22"
+version = "0.9.23"
 dependencies = [
  "airband-core",
  "libc",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "airband-radio"
-version = "0.9.22"
+version = "0.9.23"
 dependencies = [
  "airband-core",
  "airband-io",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "airband-relay"
-version = "0.9.22"
+version = "0.9.23"
 dependencies = [
  "airband-core",
  "airband-io",
@@ -3546,7 +3546,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.9.22"
+version = "0.9.23"
 dependencies = [
  "uniffi",
 ]
