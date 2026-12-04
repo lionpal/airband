@@ -64,7 +64,13 @@ extension RadioModel {
     // MARK: DeskHost: called by the core, on its own threads
 
     nonisolated func play(rate: UInt32, pcm: Data, last: Bool) { voice.play(rate: rate, pcm: pcm, last: last) }
-    nonisolated func recordStart(rate: UInt32) -> Bool { voice.recordStart(rate: rate) }
+    nonisolated func recordStart(rate: UInt32) -> Bool {
+        #if os(macOS)
+        // a call listening for his reply opens the microphone without his press: the model loads as he starts
+        ownListening.warm()
+        #endif
+        return voice.recordStart(rate: rate)
+    }
     nonisolated func recordRead() -> Data { voice.recordRead() }
     nonisolated func recordStop() { voice.recordStop() }
     nonisolated func changed() { DispatchQueue.main.async { self.refresh() } }

@@ -43,8 +43,15 @@ final class NeuralEngineListening: @unchecked Sendable {
     /// known how many there are, then as each is done. The app tells the core; a tool on a Mac, nobody.
     private let steps: (String, Int, Int) -> Void
 
-    init(options: Transcriber.Options, steps: @escaping (_ folder: String, _ done: Int, _ of: Int) -> Void) {
+    /// How long a model stays loaded after it last heard him, or nil to keep it for as long as the app runs. The
+    /// phone keeps it: iOS takes the memory back from an app in the background itself. A Mac app is never made
+    /// to, and a loaded model is most of its memory, so on a Mac it is let go after a quiet while and loaded again
+    /// as the microphone next opens ([`warm`]).
+    private let keepFor: TimeInterval?
+
+    init(options: Transcriber.Options, keepFor: TimeInterval? = nil, steps: @escaping (_ folder: String, _ done: Int, _ of: Int) -> Void) {
         self.options = options
+        self.keepFor = keepFor
         self.steps = steps
     }
 
@@ -52,6 +59,8 @@ final class NeuralEngineListening: @unchecked Sendable {
     private final class Slot {
         let lock = NSLock()
         var model: Transcriber?
+        /// One more each time it is used: a release planned before a later use is not carried out.
+        var uses = 0
     }
     /// By the folder each model is in, each with a lock of its own.
     private var slots: [String: Slot] = [:]
@@ -69,12 +78,49 @@ final class NeuralEngineListening: @unchecked Sendable {
         do {
             let model = try slot.model ?? load(folder)
             slot.model = model
+            defer { releaseLater(slot, folder) }
             let samples: [Float] = pcm.withUnsafeBytes { raw in raw.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
-            return Data(try model.transcribe(samples).text.utf8)
+            // what Core ML hands back for the run goes as the run ends: the core's thread has no pool of its own to
+            // let go of it, and holds it while he goes on talking
+            return try autoreleasepool { Data(try model.transcribe(samples).text.utf8) }
         } catch {
             let e = error as NSError
             NSLog("airband: the listening model failed: \(e.domain) \(e.code)")
             return nil
+        }
+    }
+
+    /// Load again, off the caller's thread, each model that was let go after a quiet while: the microphone is
+    /// opening, and his first words then wait for no load. Nothing for one that is loaded, or never was.
+    func warm() {
+        guard keepFor != nil else { return }
+        lock.lock()
+        let all = slots
+        lock.unlock()
+        for (folder, slot) in all {
+            DispatchQueue.global(qos: .userInitiated).async {
+                slot.lock.lock()
+                defer { slot.lock.unlock() }
+                guard slot.model == nil else { return }
+                slot.model = try? self.load(folder)
+                self.releaseLater(slot, folder)
+            }
+        }
+    }
+
+    /// Let the model go once it has gone unused for `keepFor`. Under the slot's lock.
+    private func releaseLater(_ slot: Slot, _ folder: String) {
+        guard let keepFor else { return }
+        slot.uses += 1
+        let use = slot.uses
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + keepFor) {
+            slot.lock.lock()
+            defer { slot.lock.unlock() }
+            guard slot.uses == use, slot.model != nil else { return }
+            slot.model = nil
+            // what it held is given back to the system now, not when the system next runs short
+            malloc_zone_pressure_relief(nil, 0)
+            NSLog("airband: the listening model was let go after %d s unused", Int(keepFor))
         }
     }
 

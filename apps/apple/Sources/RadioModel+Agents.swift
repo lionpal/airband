@@ -396,6 +396,8 @@ extension RadioModel {
             #else
             // the Mac in front of him: its own microphone, as the phone in his hand
             voice.openMic(onScreen: NSApplication.shared.isActive)
+            // the listening model, let go after a quiet while, is loading again as he starts to speak
+            ownListening.warm()
             #endif
             stopReading()
         case .closed:

@@ -478,8 +478,12 @@ import AppKit
     /// Set once in `init`, before the core is opened and can ask from its own threads.
     nonisolated(unsafe) private(set) var engines: [String: (String, ChoiceJob, Data) -> Data?] = [:]
 
-    /// The listening model this app runs itself.
+    /// The listening model this app runs itself. On a Mac it is let go after two minutes unused.
+    #if os(macOS)
+    let ownListening = NeuralEngineListening(options: NeuralEngineListening.onPhone, keepFor: Dev.number("devKeepFor") > 0 ? TimeInterval(Dev.number("devKeepFor")) : 120) { folder, done, of in modelSteps(folder: folder, done: UInt32(done), of: UInt32(of)) }
+    #else
     let ownListening = NeuralEngineListening(options: NeuralEngineListening.onPhone) { folder, done, of in modelSteps(folder: folder, done: UInt32(done), of: UInt32(of)) }
+    #endif
 
 }
 
