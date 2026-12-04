@@ -156,6 +156,10 @@ pub struct DeskView {
     /// None has answered yet and at least one is still being tried for the first time: show that it is
     /// loading, not that the computer cannot be reached.
     pub connecting: bool,
+    /// Every computer has answered or failed at least once, one of them answers, and none runs an agent he has
+    /// not put away: the chat of everyone shows how to start one. False while a computer has not been heard
+    /// from yet, so it never shows on the way to agents that are there.
+    pub no_agents: bool,
     /// Every computer that can be reached is being reached straight, on its own network: he is at home with
     /// them, and nothing is going by the relay.
     pub near: bool,

@@ -194,6 +194,10 @@ impl DemoTower {
     pub(crate) fn open() -> Arc<DemoTower> {
         DemoTower::of(script())
     }
+    /// The demo's computer with no agents and nothing said ([`crate::Desk::open_empty_demo`]).
+    pub(crate) fn open_empty() -> Arc<DemoTower> {
+        DemoTower::of(Script { agents: Vec::new(), lines: Vec::new(), ..script() })
+    }
     fn of(script: Script) -> Arc<DemoTower> {
         let mut chat = Chat::default();
         let now = now_ms();

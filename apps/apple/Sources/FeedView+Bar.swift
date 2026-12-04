@@ -205,6 +205,8 @@ extension FeedView {
                 .padding(.horizontal, 14).padding(.vertical, 5)
                 .frosted(RoundedRectangle(cornerRadius: 16), strength: 0.8).padding(.horizontal, 8).frame(maxWidth: .infinity)
         } else if model.hearing.isEmpty {
+            // talking to nobody in particular, before his first words: how to reach one agent, or start one
+            if micOpenForHint, let hint = model.view.composer.hint, Hints.micHintDue { micHint(hint) }
             HStack(spacing: 6) {
                 // whoever it will go to, with its badge, when that is settled
                 if model.view.composer.showsTo, let agent = aimedAgent, let badge = model.badge(of: agent) {
@@ -251,6 +253,43 @@ extension FeedView {
         }
     }
 
+    /// The microphone is open, as far as the hint is concerned. `-airband.devMicHint YES` draws it as if it were,
+    /// for a UI test, which cannot talk.
+    private var micOpenForHint: Bool {
+        #if DEBUG
+        if Dev.flag("devMicHint") { return true }
+        #endif
+        return model.micOpen
+    }
+
+    /// Where his words will show, quieter than they will be: name an agent, with one of his as the example; or,
+    /// with none to name, say what to work on.
+    private func micHint(_ hint: DeskMicHint) -> some View {
+        let example = hint.example.map(Hints.example) ?? Hints.startExample
+        return VStack(spacing: 3) {
+            Text(hint.example == nil ? Hints.startOne : Hints.nameAnAgent)
+            if let example { Text(example) }
+        }
+        .font(.system(size: 15).italic()).foregroundStyle(Palette.ink.opacity(0.45))
+        .multilineTextAlignment(.center).padding(.horizontal, 24).frame(maxWidth: .infinity)
+        .transition(.opacity)
+        .accessibilityElement(children: .combine).accessibilityIdentifier("mic-hint")
+        // his first words take its place: he has used it once more
+        .onDisappear { if !model.hearing.isEmpty { Hints.spokeWithMicHint() } }
+    }
+
+    /// From the speaker button, once: what it does. A tap on it, or on the button, puts it away.
+    private var speakerPop: some View {
+        Button { withAnimation(.easeOut(duration: 0.2)) { speakerHint = false } } label: {
+            Text(Hints.speaker).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.ink)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .frosted(RoundedRectangle(cornerRadius: 14), strength: 0.95)
+        }
+        .buttonStyle(.plain).frame(width: 250)
+        .accessibilityIdentifier("speaker-hint")
+    }
+
     /// The buttons: attach or quick messages, reading aloud, talking, typing.
     private var buttonRow: some View {
         HStack {
@@ -288,6 +327,13 @@ extension FeedView {
             .buttonStyle(.plain).disabled(model.listening).opacity(model.listening ? 0.35 : 1)
             .accessibilityLabel(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud))
             .accessibilityAddTraits(model.calling ? .isSelected : [])
+            // what it does, once, over it
+            .overlay(alignment: .top) {
+                if speakerHint && !model.listening {
+                    speakerPop.fixedSize(horizontal: true, vertical: true).alignmentGuide(.top) { $0[.bottom] + 2 }
+                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
+                }
+            }
             Spacer(minLength: 0)
             Button { showQuick = false; Task { await model.talk() } } label: {
                 ZStack {
@@ -306,7 +352,7 @@ extension FeedView {
                 .frame(width: 96, height: 112)
             }
             // not ready yet: it shows how far, and opens nothing
-            .buttonStyle(.plain).disabled(waitingForEars).accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
+            .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
                                 Spacer(minLength: 0)
             HStack(spacing: 8) {

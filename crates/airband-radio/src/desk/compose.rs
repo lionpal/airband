@@ -28,6 +28,18 @@ pub struct DeskComposer {
     pub pasted: Option<DeskPasted>,
     /// The clipboard holds text he has not pasted or put aside: the way to paste is shown, by the attach button.
     pub paste: bool,
+    /// What a hint where his words will show says while the microphone is open and he has said nothing yet,
+    /// when his words go to nobody in particular. Nothing when they are for someone already: a message he
+    /// picked or answers, the agent he is looking at, or a picture's.
+    pub hint: Option<DeskMicHint>,
+}
+
+/// The hint while he talks to nobody in particular ([`DeskComposer::hint`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskMicHint {
+    /// An agent's name to give as the example of naming one, as it is said and shown: the one active last in
+    /// what he is looking at. Nothing when no agent is there to name: then what he says can start one.
+    pub example: Option<String>,
 }
 
 #[uniffi::export]
@@ -54,8 +66,8 @@ impl State {
 }
 
 /// The place he types and talks, from what he picked, what he is looking at and the microphone. `all` is every
-/// message, `rooms` every team.
-pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], agents: &[&ChatAgent]) -> DeskComposer {
+/// message, `rooms` every team, `listed` the same teams as the list of agents orders them.
+pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], listed: &[DeskRoom], agents: &[&ChatAgent]) -> DeskComposer {
     // a message he picked that is no longer in the chat is not picked
     let picked = state.picked.as_ref().and_then(|id| all.iter().find(|m| m.id == *id));
     let looking = state.focus.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id));
@@ -84,5 +96,9 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], a
         _ => None,
     };
     let commands_title = agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map_or_else(|| super::slash::title_for(None), |a| super::slash::title_for(Some(&a.harness)));
-    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered() }
+    // for someone already: what he picked, the agent he is looking at, or the turn he is taking (an answer, a
+    // picture's agent)
+    let aimed = picked.is_some() || looking.is_some() || (state.turn_aimed && shown != MicState::Shut);
+    let hint = (!aimed).then(|| DeskMicHint { example: listed.iter().filter(|r| state.focus.room.as_ref().is_none_or(|x| r.id == *x)).flat_map(|r| r.members.first()).next().map(|m| m.callsign.clone()) });
+    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered(), hint }
 }

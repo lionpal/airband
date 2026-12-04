@@ -16,7 +16,7 @@ import UIKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, near: false, away: [], feed: [], rooms: [], pinned: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, away: [], feed: [], rooms: [], pinned: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -81,6 +81,8 @@ import UIKit
 
     init() {
         Timings.mark("init")
+        // when this run began, fixed now: a reply to his messages since then brings the speaker's hint
+        _ = Hints.since
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("radio")
         voiceDir = dir.path
         engines = [NeuralEngineListening.name: { [ownListening] folder, job, input in job == .ears ? ownListening.hear(folder: folder, pcm: input) : nil }]
@@ -105,8 +107,12 @@ import UIKit
         #endif
         #if DEBUG
         // development only: `-airband.devDemo YES` opens the demo, as its button would, for a screenshot (the car's)
-        if Dev.flag("devDemo") {
+        if Dev.flag("devDemo") && !Dev.flag("devEmptyDemo") {
             if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.tryDemo() } }
+        }
+        // `-airband.devEmptyDemo YES` opens the demo with no agents and nothing said: a paired computer with no agents
+        if Dev.flag("devEmptyDemo") {
+            if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.desk.openEmptyDemo(); self.refresh() } }
         }
         #endif
         #if DEBUG

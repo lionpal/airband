@@ -33,7 +33,7 @@ pub(super) async fn start(app: &Arc<App>, radio: &str, text: &str, idea: Idea, p
     let place = match (&idea.project, projects) {
         (Some(place), _) => place.clone(),
         (None, _) if idea.task.is_empty() => return say(launch::what_to_do(None), true),
-        (None, []) => return say("There is no project to start it in yet. Run an agent in one first.".into(), false),
+        (None, []) => return say("There\u{2019}s no folder to start it in yet. Choose one with New agent in the app.".into(), false),
         (None, [only]) => only.clone(),
         (None, _) => {
             let question = new_question();

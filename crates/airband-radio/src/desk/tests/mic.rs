@@ -868,3 +868,71 @@ fn an_earlier_turns_microphone_stopping_late_leaves_the_turn_he_is_on_drawn_open
     phone.close();
     assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
 }
+
+/// A desk on these computers, as `agents_desk` makes one.
+fn desk_of(state: State, dir: &str) -> Desk {
+    let phone = Arc::new(Phone::default());
+    let (takes, _) = crate::takes::Takes::open(dir);
+    let chooser = crate::choices::Chooser::open(dir, phone.device());
+    Desk { shared: Arc::new(Shared::new(state, phone, chooser, Arc::new(Senses { takes, ..Senses::default() }), crate::keys::pretend, None)), data_dir: dir.into() }
+}
+
+#[test]
+fn no_agents_is_said_only_once_every_computer_has_been_heard_from_and_none_runs_one() {
+    let dir = crate::takes::tests::Folder::new();
+    let answered = || station("mini", 1, &[], Vec::new());
+    let mut untried = station("macbook", 2, &[], Vec::new());
+    (untried.online, untried.tried) = (false, false);
+    // one computer answered with no agents, the other not heard from yet: its agents may be on their way
+    let desk = desk_of(State { computers: vec![answered(), untried], ..State::default() }, &dir.path());
+    assert!(!desk.view().no_agents, "said no agents before every computer was heard from");
+    // that one failed: the one that answered says it all
+    desk.shared.state.lock().unwrap().computers[1].tried = true;
+    assert!(desk.view().no_agents, "not said with every computer heard from and no agents");
+    // none answering: nothing is known of their agents
+    desk.shared.state.lock().unwrap().computers[0].online = false;
+    assert!(!desk.view().no_agents, "said no agents with no computer answering");
+    // a computer with an agent
+    let desk = desk_of(State { computers: vec![station("mini", 1, &[("shop two", "shop")], Vec::new())], ..State::default() }, &dir.path());
+    assert!(!desk.view().no_agents, "said no agents with one running");
+}
+
+#[test]
+fn the_hint_names_one_of_his_agents_only_while_his_words_are_for_nobody_in_particular() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let names = ["shop two", "backoffice login fix", "ff one"];
+    // at home: one of his agents, by its name
+    let example = looked(&desk, None, None).composer.hint.and_then(|h| h.example);
+    assert!(example.as_deref().is_some_and(|e| names.contains(&e)), "the hint's example is not one of his agents: {example:?}");
+    // in a team: one of that team's
+    let shop = room(&desk.shared.state.lock().unwrap(), "shop");
+    assert_eq!(looked(&desk, Some(shop.clone()), None).composer.hint, Some(DeskMicHint { example: Some("shop two".into()) }));
+    // in an agent's chat: his words are for that agent
+    let agent = desk.shared.state.lock().unwrap().computers[0].agents[0].id.clone();
+    assert_eq!(looked(&desk, Some(shop), Some(agent)).composer.hint, None, "a hint in an agent's own chat");
+    looked(&desk, None, None);
+    // a question he picked, and the turn that answers it once the microphone opens (a card's Respond)
+    desk.pick(Some("q1".into()));
+    assert_eq!(desk.view().composer.hint, None, "a hint with a question picked");
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    assert_eq!(desk.view().composer.hint, None, "a hint while he answers the question he picked");
+    over(&desk, &phone);
+    // a turn about one message (a picture's agent)
+    assert_eq!(desk.talk(Some("d1".into()), None, None), MicTap::Opened);
+    assert_eq!(desk.view().composer.hint, None, "a hint while he talks about a picture");
+    over(&desk, &phone);
+    // and a turn for nobody in particular
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    assert!(desk.view().composer.hint.is_some(), "no hint while his words are for nobody in particular");
+    over(&desk, &phone);
+}
+
+/// He takes back what he was saying, and the microphone is shut again.
+fn over(desk: &Desk, phone: &Phone) {
+    phone.wait_open();
+    desk.cancel_talk();
+    phone.close();
+    assert_eq!(until(desk, MicState::Shut), MicState::Shut);
+}

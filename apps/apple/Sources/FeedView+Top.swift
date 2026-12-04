@@ -177,6 +177,26 @@ extension FeedView {
         .padding(32)
     }
 
+    /// Paired, every computer heard from, and no agent anywhere, on the chat of everyone: the way to start one.
+    /// Not while what he sent or said is still to be dealt with, or a notification he opened is being found.
+    var noAgents: Bool {
+        model.view.noAgents && model.room == nil && model.only == nil && model.view.sending.isEmpty && model.view.takes.isEmpty && model.view.opening == nil
+    }
+
+    /// One line and the button that starts an agent. The microphone below stays: what he says can start one too.
+    private var zeroAgents: some View {
+        VStack(spacing: 18) {
+            Image("Mark").resizable().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 15))
+                .accessibilityHidden(true)
+            Text(Hints.noAgents).font(.system(size: 19, weight: .semibold)).multilineTextAlignment(.center)
+            Button { showNewAgent = true } label: {
+                Label(Hints.newAgent, systemImage: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ground)
+                    .padding(.horizontal, 24).frame(minHeight: 52).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(PressedStyle()).accessibilityIdentifier("zero-new-agent")
+        }
+    }
+
     /// Nothing to show, said in the middle of where it would be: the computer cannot be reached and what to try,
     /// or simply that nobody has reported yet.
     var blank: some View {
@@ -186,18 +206,12 @@ extension FeedView {
                 ProgressView().controlSize(.large).tint(Palette.quiet).padding(.bottom, 4)
                 Text(Words.connecting).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.quiet)
             } else if model.online {
-                if model.view.rooms.isEmpty {
-                    // paired, and no agent has been heard from: say what makes one appear
-                    // his tool by name when he uses one; otherwise none is singled out
-                    let tool = model.onlyTool?.name ?? "your coding agent"
-                    Text("You\u{2019}re connected").font(.system(size: 19, weight: .semibold))
-                    Text("Start \(tool) on your computer, or start one here.")
-                        .font(.system(size: 16)).foregroundStyle(Palette.quiet).multilineTextAlignment(.center).lineSpacing(3)
-                    Button { showNewAgent = true } label: {
-                        Text("Start an agent").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ground)
-                            .padding(.horizontal, 22).frame(minHeight: 50).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
-                    }
-                    .buttonStyle(.plain).padding(.top, 14)
+                if noAgents {
+                    zeroAgents
+                } else if model.view.rooms.isEmpty && !model.view.noAgents {
+                    // a computer has answered and another not yet: its agents may be on their way, so nothing is
+                    // said until every one has
+                    ProgressView().controlSize(.large).tint(Palette.quiet)
                 } else {
                     Text("No messages yet").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.quiet)
                 }
