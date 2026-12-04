@@ -8,11 +8,15 @@ enum Dev {
     static func text(_ name: String) -> String? { UserDefaults.standard.string(forKey: "airband." + name) }
     static func number(_ name: String) -> Int { UserDefaults.standard.integer(forKey: "airband." + name) }
     static func list(_ name: String) -> [String]? { UserDefaults.standard.stringArray(forKey: "airband." + name) }
+    /// His lines keep their parts apart for a UI test to find (`-airband.devPicture`), where VoiceOver reads each
+    /// as one.
+    static let apart = text("devPicture") != nil
     #else
     static func flag(_ name: String) -> Bool { false }
     static func text(_ name: String) -> String? { nil }
     static func number(_ name: String) -> Int { 0 }
     static func list(_ name: String) -> [String]? { nil }
+    static let apart = false
     #endif
 }
 

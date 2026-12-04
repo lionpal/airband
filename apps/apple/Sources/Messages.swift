@@ -276,9 +276,9 @@ struct Mine: View {
             // own. Anything else he attached sits over his words, its left edge on theirs.
             let beside = m.pictures.count == 1 && m.pictures[0].height > m.pictures[0].width
             HStack(alignment: .top, spacing: 8) {
-            if beside { PictureStrip(m: m, height: 104, still: true) }
+            if beside { PictureStrip(m: m, height: 104, still: true).accessibilityIdentifier("picture") }
             VStack(alignment: .leading, spacing: 6) {
-            if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: true) }
+            if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: true).accessibilityIdentifier("picture") }
             VStack(alignment: .trailing, spacing: 4) {
                 Text(whole ? model.whole(m) : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                     .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
@@ -298,6 +298,7 @@ struct Mine: View {
             .background(Palette.ink, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
             .opacity(m.queued || m.heldThere ? 0.6 : 1)
             .contentShape(Rectangle())
+            .accessibilityIdentifier("words")
             // hold it: copy it, or send the same words to someone else
             .contextMenu {
                 Button { UIPasteboard.general.string = model.whole(m) } label: { Label("Copy", systemImage: "doc.on.doc") }
@@ -334,7 +335,7 @@ struct Mine: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 50)
-        .accessibilityElement(children: .combine).accessibilityLabel("You, to \(m.to.joined(separator: ", ")): \(m.text)")
+        .accessibilityElement(children: Dev.apart ? .contain : .combine).accessibilityLabel("You, to \(m.to.joined(separator: ", ")): \(m.text)")
         .accessibilityAddTraits(long ? .isButton : [])
     }
 }
