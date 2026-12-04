@@ -4,7 +4,9 @@ import SwiftUI
 // One screen: a feed. Everything his agents report or ask arrives in one stream, newest at the bottom, with what
 // he said back. Above it, his teams and what each is doing. Below it, the talk button, with quick messages to its
 // left and the keyboard to its right. The design is the one on airband.dev.
+// The Mac app's start is its own (Mac/MacApp.swift), with the same screen in a window.
 
+#if os(iOS)
 @main
 struct AirbandApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -29,6 +31,7 @@ struct AirbandApp: App {
         }
     }
 }
+#endif
 /// "Hey Siri, talk to Airband", the Action button, or a Shortcut: open the microphone.
 struct TalkIntent: AppIntent {
     static var title: LocalizedStringResource = "Talk to airband"

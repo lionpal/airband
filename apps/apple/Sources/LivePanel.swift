@@ -200,7 +200,11 @@ extension LivePanel {
 
     override init() {
         super.init()
+        #if os(iOS)
         link = CADisplayLink(target: self, selector: #selector(tick))
+        #else
+        link = NSScreen.main?.displayLink(target: self, selector: #selector(tick))
+        #endif
         link?.add(to: .main, forMode: .common)
     }
 

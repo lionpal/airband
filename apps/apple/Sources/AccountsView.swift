@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// The accounts his agents run under, by computer and in it by coding tool: how much of each is used, and a tap to move every
 /// session on that computer to another one. Signing in to a new account is done at the computer.

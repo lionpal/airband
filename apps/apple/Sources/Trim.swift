@@ -3,8 +3,11 @@ import AVFoundation
 import Photos
 import PhotosUI
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
+#if os(iOS)
 /// A video layer and nothing else: no controls of the system's.
 private struct PlayerSurface: UIViewRepresentable {
     let player: AVPlayer
@@ -19,6 +22,10 @@ private struct PlayerSurface: UIViewRepresentable {
     }
     func updateUIView(_ view: Layered, context: Context) {}
 }
+#else
+/// On a Mac: the same, an AppKit view with the player's layer (Mac/Kit.swift).
+private typealias PlayerSurface = VideoSurface
+#endif
 
 /// Watch a video he attached and keep only part of it: a strip of its frames with a handle at each end, and a
 /// play button that starts at the first handle and stops at the second. Only the kept part is sent.

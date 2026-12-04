@@ -49,7 +49,11 @@ struct DoingBubble: View {
             bubble
             if !right { Spacer(minLength: 0) }
         }
+        #if os(iOS)
         .frame(width: min(300, UIScreen.main.bounds.width - 44))
+        #else
+        .frame(width: 300)
+        #endif
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

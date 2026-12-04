@@ -84,12 +84,19 @@ struct SetupView: View {
                             }
                         }
                     }
+                    #if os(iOS)
                     Button { scanning = true } label: { Label(Words.scanCode, systemImage: "qrcode.viewfinder").font(.body.weight(.semibold)) }
                     // the other way in, for a link sent to the phone: smaller, under the scan
                     Button(Words.pasteLink) {
                         if model.pairPasted() == nil { dismiss() }
                     }
                     .font(.footnote).foregroundStyle(.secondary)
+                    #else
+                    // a Mac has no camera to scan with: the link is the one way in
+                    Button {
+                        if model.pairPasted() == nil { dismiss() }
+                    } label: { Label(Words.pasteLink, systemImage: "doc.on.clipboard").font(.body.weight(.semibold)) }
+                    #endif
                     if model.view.demo {
                         Button("Leave the demo", role: .destructive) { model.leaveDemo() }
                     }
@@ -112,7 +119,7 @@ struct SetupView: View {
                         NavigationLink("Connection") { ConnectionPage().environmentObject(model) }
                         NavigationLink("Accounts") { AccountsView().environmentObject(model) }
                         if push.denied {
-                            Button("Turn on notifications") { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) }
+                            Button("Turn on notifications") { SystemSettings.open(.notifications) }
                         }
                     }
                 }
@@ -127,6 +134,10 @@ struct SetupView: View {
                     }
                 }
             }
+            #if os(macOS)
+            // in sections, as on the phone
+            .formStyle(.grouped)
+            #endif
             .fullScreenCover(isPresented: $scanning) { ScanSheet().environmentObject(model) }
             // development only: a page opened at launch for a screenshot
             .navigationDestination(isPresented: Binding(get: { devJob != nil }, set: { if !$0 { devPage = nil } })) {
@@ -139,6 +150,10 @@ struct SetupView: View {
         }
         // while Settings is open the core says what its choices show. On the stack, not its list: a page pushed
         // over the list (Listening, Speaking) makes the list disappear, and the core would empty that page
+        #if os(macOS)
+        // a sheet over the window: as big as a Mac's settings, which it would otherwise squeeze to its content
+        .frame(minWidth: 540, idealWidth: 600, minHeight: 620, idealHeight: 720)
+        #endif
         .onAppear { if !opened { opened = true; model.settingsShown(true) } }
         .onDisappear { if !scanning { opened = false; model.settingsShown(false) } }
     }

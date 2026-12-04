@@ -3,7 +3,9 @@
 import AVFoundation
 import Foundation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 extension RadioModel {
     /// Where the core keeps the keys he has given this phone: the Keychain group only the app can read, on this
@@ -11,7 +13,19 @@ extension RadioModel {
     nonisolated func vault() -> Vault { KeychainVault.shared }
 
     nonisolated func device() -> HostDevice {
-        HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count))
+        HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: Self.systemVersion, osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count))
+    }
+
+    /// The system's major version, as the catalogue's rows count it: by the phone's. A Mac runs what the phone of
+    /// its year runs (Core ML's models and their engines come to both together), so macOS 15 counts as iOS 18,
+    /// and from 26, when Apple gave both one number, as itself.
+    nonisolated static var systemVersion: UInt32 {
+        let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        #if os(macOS)
+        return UInt32(major >= 26 ? major : major + 3)
+        #else
+        return UInt32(major)
+        #endif
     }
 
     /// The core asks for a model to be run by one of the engines above.
@@ -28,7 +42,13 @@ extension RadioModel {
     // MARK: DeskHost: called by the core, on its own threads
 
     nonisolated func play(rate: UInt32, pcm: Data, last: Bool) { voice.play(rate: rate, pcm: pcm, last: last) }
-    nonisolated func recordStart(rate: UInt32) -> Bool { voice.recordStart(rate: rate) }
+    nonisolated func recordStart(rate: UInt32) -> Bool {
+        #if os(macOS)
+        // a call listening for his reply opens the microphone without his press: the model loads as he starts
+        ownListening.warm()
+        #endif
+        return voice.recordStart(rate: rate)
+    }
     nonisolated func recordRead() -> Data { voice.recordRead() }
     nonisolated func recordStop() { voice.recordStop() }
     nonisolated func changed() { DispatchQueue.main.async { self.refresh() } }

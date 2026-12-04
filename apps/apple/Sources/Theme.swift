@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 // How the app looks: its colours, the frosted back of what sits over the chat, and the small pieces of look
 // and behaviour that several screens share.
@@ -71,5 +74,29 @@ struct PressedStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.94 : 1).opacity(configuration.isPressed ? 0.8 : 1)
             .animation(.snappy(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// The light tap he feels as something he did takes: on the phone. A Mac has nothing to feel it with.
+enum Haptics {
+    static func tap() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+    }
+}
+
+/// Where he gives the app a leave it was refused: the app's page of the phone's Settings, or its notifications.
+/// On a Mac, the page of System Settings for each: the microphone's, and notifications'.
+enum SystemSettings {
+    enum Page { case microphone, notifications }
+    static func open(_ page: Page) {
+        #if os(iOS)
+        let address = page == .microphone ? UIApplication.openSettingsURLString : UIApplication.openNotificationSettingsURLString
+        if let url = URL(string: address) { UIApplication.shared.open(url) }
+        #else
+        let address = page == .microphone ? "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" : "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+        #endif
     }
 }

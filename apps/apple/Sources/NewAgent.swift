@@ -117,7 +117,9 @@ struct NewAgentSheet: View {
             }
             .navigationTitle("New agent").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) } }
+            #if os(iOS)
             .toolbarBackground(Palette.ground, for: .navigationBar)
+            #endif
             .navigationDestination(isPresented: $walking) {
                 FolderWalk(computer: computer) { chosen in
                     place = chosen
@@ -309,7 +311,9 @@ struct FolderWalk: View {
             .buttonStyle(.plain).disabled(here == nil).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(Palette.ground)
         }
         .navigationTitle("Choose a folder").navigationBarTitleDisplayMode(.inline)
+        #if os(iOS)
         .toolbarBackground(Palette.ground, for: .navigationBar)
+        #endif
         .onAppear { if here == nil { open("") } }
     }
 

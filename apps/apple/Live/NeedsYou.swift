@@ -1,5 +1,6 @@
-import ActivityKit
 import Foundation
+#if os(iOS)
+import ActivityKit
 
 /// An agent is waiting on him. Shown as a Live Activity, which iOS also puts on a car's screen when another
 /// app is in front. It says who is waiting and what it asked, in the short form he would see in the chat.
@@ -15,6 +16,7 @@ struct NeedsYouAttributes: ActivityAttributes {
     var callsign: String
     var badge: String
 }
+#endif
 
 /// The addresses a tile or a banner opens the app with.
 enum OpenWith {

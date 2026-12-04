@@ -20,7 +20,11 @@ struct SummaryBriefPage: View {
         .darkPage()
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(text == kept) }
+            #if os(iOS)
             ToolbarItem(placement: .bottomBar) { Button("Reset") { resetting = true } }
+            #else
+            ToolbarItem(placement: .destructiveAction) { Button("Reset") { resetting = true } }
+            #endif
         }
         .confirmationDialog("Go back to the usual instructions?", isPresented: $resetting, titleVisibility: .visible) {
             Button("Reset", role: .destructive) {

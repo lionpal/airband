@@ -2,8 +2,10 @@
 // and the buttons a notification can carry in the folder they share. Nothing here decides anything.
 import Foundation
 import Security
-import UIKit
 import UserNotifications
+#if os(iOS)
+import UIKit
+#endif
 
 /// What a Keychain read found. A read that failed (the phone still locked since it started, or any other error)
 /// is never taken as "nothing kept": what is kept is then never written over.
@@ -30,11 +32,39 @@ enum Keychain {
         return name.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    #if os(macOS)
+    /// A Mac build signed with no group (one made here, to try) keeps what it is given for as long as it runs,
+    /// and nothing after: the login keychain would ask him for his password each time the build changed, and a
+    /// file would be readable by anything he runs. Paired again at its next start. A signed build keeps all of it
+    /// in its groups, as the phone does.
+    private static var held: [String: Data] = [:]
+    private static let heldLock = NSLock()
+    private static func heldKey(_ key: String, _ place: Place) -> String { (place == .shared ? "shared." : "app.") + key }
+    #endif
+
+    /// Where an item is looked for: nil with no group.
+    private static func query(_ key: String, in place: Place) -> [String: Any]? {
+        guard let name = named(place) else { return nil }
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrAccessGroup as String: name]
+        #if os(macOS)
+        // a group, as on the phone, is the data protection keychain's
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
+    }
+
     /// Keeps `bytes` under `key`: the item is changed in place, so a failed write never leaves nothing kept.
     /// Returns whether it was kept.
     static func write(_ key: String, _ bytes: Data, in place: Place) -> Bool {
-        guard let name = named(place) else { return false }
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrAccessGroup as String: name]
+        #if os(macOS)
+        if named(place) == nil {
+            heldLock.lock()
+            defer { heldLock.unlock() }
+            held[heldKey(key, place)] = bytes
+            return true
+        }
+        #endif
+        guard let query = query(key, in: place) else { return false }
         let fields: [String: Any] = [
             kSecValueData as String: bytes,
             // readable with the screen locked, while driving; on this phone only
@@ -46,8 +76,15 @@ enum Keychain {
         return SecItemAdd(query.merging(fields) { $1 } as CFDictionary, nil) == errSecSuccess
     }
     static func read(_ key: String, in place: Place) -> KeychainRead<Data> {
-        guard let name = named(place) else { return .failed(errSecMissingEntitlement) }
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecReturnData as String: true, kSecAttrAccessGroup as String: name]
+        #if os(macOS)
+        if named(place) == nil {
+            heldLock.lock()
+            defer { heldLock.unlock() }
+            return held[heldKey(key, place)].map { .found($0) } ?? .none
+        }
+        #endif
+        guard var query = query(key, in: place) else { return .failed(errSecMissingEntitlement) }
+        query[kSecReturnData as String] = true
         var out: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &out)
         if status == errSecItemNotFound { return .none }
@@ -55,8 +92,15 @@ enum Keychain {
         return .found(data)
     }
     static func delete(_ key: String, in place: Place) -> Bool {
-        guard let name = named(place) else { return false }
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrAccessGroup as String: name]
+        #if os(macOS)
+        if named(place) == nil {
+            heldLock.lock()
+            defer { heldLock.unlock() }
+            held[heldKey(key, place)] = nil
+            return true
+        }
+        #endif
+        guard let query = query(key, in: place) else { return false }
         let status = SecItemDelete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }
@@ -98,9 +142,16 @@ final class KeychainVault: Vault {
 /// group, or is not signed with it: then no colours are shown and a question carries only its reply box.
 enum Together {
     static let folder: SharedFolder? = {
+        #if os(macOS)
+        // a Mac app has no extensions to share with: the folder is one of its own, beside the core's
+        let dir = RadioModel.ownFolder.appendingPathComponent("shared")
+        guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { return nil }
+        return SharedFolder(dir: dir.path)
+        #else
         guard let group = Bundle.main.object(forInfoDictionaryKey: "AirbandAppGroup") as? String, !group.isEmpty,
               let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
         return SharedFolder(dir: dir.path)
+        #endif
     }()
     /// Each team's colour as the phone chose it, for the extension to show the same.
     static func teamColours() -> [String: UInt8] {

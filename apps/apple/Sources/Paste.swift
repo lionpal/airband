@@ -3,8 +3,12 @@
 // shows and joins what he pasted to his words; this reads the clipboard only when he taps the system's own paste
 // button, so iOS never asks to allow pasting.
 import SwiftUI
-import UIKit
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 extension RadioModel {
     /// Tell the core what the clipboard holds, without reading it: its change count, and whether it holds text or
@@ -29,6 +33,8 @@ struct PasteOffer: View {
 
     var body: some View {
         // text, or a link copied on its own (some apps put only the link on the clipboard)
+        Group {
+        #if os(iOS)
         RoundPaste(side: 40, background: UIColor(Palette.raised), glyph: UIColor(Palette.ink)) { providers in
             Task { @MainActor in
                 var parts: [String] = []
@@ -39,6 +45,19 @@ struct PasteOffer: View {
             }
         }
         .frame(width: 40, height: 40)
+        #else
+        // a Mac asks nothing of a click that reads the clipboard: a round button of the same look
+        Button {
+            let board = NSPasteboard.general
+            if let text = board.string(forType: .string) ?? board.string(forType: .URL), !text.isEmpty { model.paste(text) }
+        } label: {
+            Image(systemName: "doc.on.clipboard").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink)
+                .frame(width: 40, height: 40).background(Palette.raised, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Paste")
+        #endif
+        }
         .contextMenu { Button("Hide", systemImage: "eye.slash") { model.putPasteAside() } }
         .accessibilityHint("Adds what you copied to your next message")
     }
@@ -95,6 +114,7 @@ extension PasteOffer {
     }
 }
 
+#if os(iOS)
 /// The system's own paste control, round: UIKit's, which takes a corner style, colours and any size (SwiftUI's
 /// paste button is a pill at any size it allows). Reading the clipboard through it asks nothing.
 struct RoundPaste: UIViewRepresentable {
@@ -132,3 +152,4 @@ struct RoundPaste: UIViewRepresentable {
         override func paste(itemProviders: [NSItemProvider]) { pasted(itemProviders) }
     }
 }
+#endif

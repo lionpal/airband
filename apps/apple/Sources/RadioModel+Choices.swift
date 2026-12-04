@@ -3,7 +3,9 @@
 import AVFoundation
 import Foundation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 extension RadioModel {
     /// A screen that chooses things (Settings, the first run) opened or closed. While one is open the core says

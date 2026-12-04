@@ -2,7 +2,9 @@
 // in milliseconds, where the handles of a trim may go, and taking a pairing link from the clipboard. Each is
 // written once, here, and tested (Tests/).
 import Foundation
+#if os(iOS)
 import UIKit
+#endif
 
 extension String {
     /// The words without the spaces and line breaks around them: the one way the phone trims what he typed.

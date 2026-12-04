@@ -5,7 +5,9 @@
 import AVFoundation
 import ImageIO
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 enum PictureLoader {
     private static let cache: NSCache<NSString, UIImage> = {
@@ -137,20 +139,31 @@ struct PictureViewer: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(1 - 0.75 * away).ignoresSafeArea()
+            #if os(iOS)
             TabView(selection: $start) {
                 ForEach(m.pictures, id: \.id) { p in
-                    Group {
-                        if let video = p.video {
-                            VideoPage(m: m, p: p, video: video, current: start == p.id, pull: $pull, close: { dismiss() })
-                        } else {
-                            Zoomable(m: m, p: p, pull: $pull, close: { dismiss() })
-                        }
-                    }
-                    .tag(p.id)
+                    page(p).tag(p.id)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: m.pictures.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
+            #else
+            // a Mac has no pages to swipe: the one he opened, and the arrows to the ones beside it
+            if let p = m.pictures.first(where: { $0.id == start }) ?? m.pictures.first {
+                page(p).id(p.id)
+            }
+            if m.pictures.count > 1 {
+                HStack {
+                    Button { step(-1) } label: { Image(systemName: "chevron.left") }.keyboardShortcut(.leftArrow, modifiers: [])
+                        .accessibilityLabel("Previous")
+                    Spacer()
+                    Button { step(1) } label: { Image(systemName: "chevron.right") }.keyboardShortcut(.rightArrow, modifiers: [])
+                        .accessibilityLabel("Next")
+                }
+                .buttonStyle(.plain).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+                .padding(.horizontal, 18).frame(maxHeight: .infinity)
+            }
+            #endif
             Button { dismiss() } label: {
                 Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle())
@@ -175,6 +188,23 @@ struct PictureViewer: View {
         .presentationBackground(.clear)
         .preferredColorScheme(.dark)
     }
+
+    /// One picture or video, as big as the screen.
+    @ViewBuilder private func page(_ p: ChatPicture) -> some View {
+        if let video = p.video {
+            VideoPage(m: m, p: p, video: video, current: start == p.id, pull: $pull, close: { dismiss() })
+        } else {
+            Zoomable(m: m, p: p, pull: $pull, close: { dismiss() })
+        }
+    }
+
+    #if os(macOS)
+    /// The picture `by` along from the one shown, round from the last to the first.
+    private func step(_ by: Int) {
+        guard let i = m.pictures.firstIndex(where: { $0.id == start }) else { return }
+        start = m.pictures[(i + by + m.pictures.count) % m.pictures.count].id
+    }
+    #endif
 }
 
 private struct Zoomable: View {
@@ -364,6 +394,7 @@ private struct VideoPage: View {
     }
 }
 
+#if os(iOS)
 /// The picture a player draws, filling its space at the video's own shape.
 private struct PlayerSurface: UIViewRepresentable {
     let player: AVPlayer
@@ -379,6 +410,10 @@ private struct PlayerSurface: UIViewRepresentable {
     }
     func updateUIView(_ view: Surface, context: Context) { view.playerLayer?.player = player }
 }
+#else
+/// On a Mac: the same, an AppKit view with the player's layer (Mac/Kit.swift).
+private typealias PlayerSurface = VideoSurface
+#endif
 
 /// The web addresses that go with a message. One whose maker's tool said what it is (a pull request, a
 /// published page) is a card: what it is called and what kind of thing it is. Any other is a small button

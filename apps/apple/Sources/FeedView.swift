@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 struct FeedView: View {
     @EnvironmentObject var model: RadioModel
@@ -62,9 +64,14 @@ struct FeedView: View {
     /// The hint from the speaker button is up ([`Hints.speaker`]); and it has been shown this run.
     @State var speakerHint = false
     @State var speakerHinted = false
+    #if os(iOS)
     @Environment(\.horizontalSizeClass) var width
     /// A wide window (an iPad, a Mac): the teams and agents stay open down the left, and the chat has the rest.
     var wide: Bool { width == .regular && model.paired }
+    #else
+    /// A Mac's window is always wide: the teams and agents stay open down the left, and the chat has the rest.
+    var wide: Bool { model.paired }
+    #endif
 
     var body: some View {
         HStack(spacing: 0) {
@@ -91,6 +98,10 @@ struct FeedView: View {
         }
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
         .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model) }
+        #if os(macOS)
+        // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
+        .focusedSceneValue(\.feedActions, FeedActions(newAgent: { showNewAgent = true }, settings: { showSetup = true }))
+        #endif
         .stopAlert()
         .task { await ticker.run { model.view.working } }
         // he has the speaker on, however he turned it on: the hint for it goes, and is due again only once he
@@ -347,6 +358,7 @@ struct FeedView: View {
             // the keyboard opening, or the box he types in growing a line: at the end, the end stays just above it.
             // Whether it is at the end is read as the keyboard comes up, before it covers the end: on first coming
             // into a chat it may not have been marked yet
+            #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 if endShown { atEnd = true }
             }
@@ -355,6 +367,7 @@ struct FeedView: View {
                     withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
                 }
             }
+            #endif
             .onChange(of: barHeight) { was, now in
                 if atEnd, now > was { proxy.scrollTo("end", anchor: .bottom) }
             }

@@ -3,7 +3,9 @@ import AVFoundation
 import ImageIO
 import PhotosUI
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// A photo or video he has attached and not yet sent: its small picture for the tray, and the id it travels
 /// under once the phone has made it ready to send.

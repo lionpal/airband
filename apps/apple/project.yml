@@ -4,6 +4,8 @@ options:
   deploymentTarget:
     # 18: the listening model that runs on the phone needs it
     iOS: "18.0"
+    # and 15 on a Mac, for the same model
+    macOS: "15.0"
 packages:
   # Fermion Research's code that runs its Phonon listening model on the Neural Engine (Apache 2.0)
   PhononCoreML:
@@ -25,6 +27,8 @@ settings:
     AIRBAND_RUST_TARGET: $(PROJECT_DIR)/../../target
     AIRBAND_CORE[sdk=iphoneos*]: $(AIRBAND_RUST_TARGET)/aarch64-apple-ios/release/libairband_radio.a
     AIRBAND_CORE[sdk=iphonesimulator*]: $(AIRBAND_RUST_TARGET)/aarch64-apple-ios-sim/release/libairband_radio.a
+    # the Mac's: Apple silicon only (scripts/build-apple.sh --mac)
+    AIRBAND_CORE[sdk=macosx*]: $(AIRBAND_RUST_TARGET)/aarch64-apple-darwin/release/libairband_radio.a
     OTHER_LDFLAGS: $(AIRBAND_CORE)
     # The Keychain group the app and the extension share: the pairing links are kept there.
     AIRBAND_KEYCHAIN_GROUP: $(AppIdentifierPrefix)dev.airband.shared
@@ -114,6 +118,71 @@ targets:
         AirbandAppGroup: $(AIRBAND_APP_GROUP)
         # a notification shown as a message from the agent, with its badge as the sender's picture
         NSUserActivityTypes: [INSendMessageIntent]
+  # The Mac app: the same screens and the same core as the phone's, laid out as on an iPad, with what only a
+  # phone has (the car, the lock screen's banners, the camera, background time) left out, and the Mac's own way
+  # in their place where one is needed (apps/apple/Mac). Not the tower: that is airband-cli, apart from this.
+  # scripts/build-apple.sh --mac
+  AirbandMac:
+    type: application
+    platform: macOS
+    scheme: {}
+    sources:
+      - path: Sources
+        excludes:
+          # the car's screen, the camera's scanner, background time, the phone's app delegate and its message
+          # sheet: a phone's only. Mac/ has what stands in for those the screens use
+          - CarPlay.swift
+          - Scanner.swift
+          - Preparing.swift
+          - AppDelegate.swift
+          - Contact.swift
+          - RadioModel+Banners.swift
+      - Shared
+      # the lock screen's banners are a phone's (NeedsYou.swift keeps them to iOS); the addresses the app opens with are both's
+      - Live
+      - Common
+      - Resources
+      - path: Mac
+        excludes: ["Info.plist", "*.entitlements"]
+      - path: Generated/airband_radio.swift
+      - path: Generated/airband_core.swift
+    dependencies:
+      - package: PhononCoreML
+        product: PhononCoreML
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.airband.mac
+        # Apple silicon only: the listening model's package uses Float16, which an Intel Mac has not
+        ARCHS: arm64
+        PRODUCT_NAME: Airband
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        # not in a sandbox yet, and so with no Keychain group or App Group of the phone's: the pairing links are
+        # kept only once the Mac app is signed with them (Shared.swift says why nothing is kept until then)
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_ENTITLEMENTS: Mac/Airband.entitlements
+        AIRBAND_KEYCHAIN_GROUP: ""
+        AIRBAND_KEYCHAIN_PRIVATE: ""
+        AIRBAND_APP_GROUP: ""
+        DEAD_CODE_STRIPPING: YES
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleDisplayName: airband
+        CFBundleIconName: AppIcon
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSMicrophoneUsageDescription: airband listens when you press Talk, and for your reply after an agent speaks.
+        NSLocalNetworkUsageDescription: airband reaches your computer directly when they are on the same network.
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.airband.pair
+            CFBundleURLSchemes: [airband]
+        AirbandKeychainGroup: $(AIRBAND_KEYCHAIN_GROUP)
+        AirbandKeychainPrivate: $(AIRBAND_KEYCHAIN_PRIVATE)
+        AirbandAppGroup: $(AIRBAND_APP_GROUP)
   # The tile that says what his agents are doing and opens into listening, and the banner for an agent that is
   # waiting. Plain SwiftUI: none of the Rust core is in it. The tile reads what the core kept in the shared folder.
   Widgets:

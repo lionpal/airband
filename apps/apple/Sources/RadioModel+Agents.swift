@@ -3,7 +3,9 @@
 import AVFoundation
 import Foundation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 extension RadioModel {
     /// The folders inside one of his on a computer. Calls back with them, or with what is wrong.
@@ -114,12 +116,12 @@ extension RadioModel {
     /// Take over the agent a message did not reach, then send it there once. The agent shows it is being
     /// taken over at once; the core sends the message when it has been.
     func takeOverAndSend(_ o: DeskOutgoing) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
         tell("It was not taken over.") { try self.desk.takeOverAndSend(id: o.id) }
     }
     /// Take over the agent that asked, then give it the answer he tapped.
     func takeOverAndAnswer(_ m: ChatMessage, _ tapped: Tapped) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
         tell("It was not taken over.") { try self.desk.takeOverAndAnswer(messageId: m.id, tapped: tapped) }
     }
     /// Let go of a message that was not sent. Its words come back, for a screen that puts them back where he
@@ -135,7 +137,7 @@ extension RadioModel {
 
     /// Have its computer take over an agent he started in a terminal, so his words reach it as his own.
     func takeOver(_ agent: DeskMember) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
         tell("It was not taken over.") { try self.desk.takeOver(agent: agent.id) }
     }
 
@@ -246,7 +248,7 @@ extension RadioModel {
 
     /// Set going again everyone who has stopped without finishing: in the team he is looking at, or everywhere.
     func poke() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
         desk.poke(room: room)
     }
 
@@ -394,7 +396,14 @@ extension RadioModel {
             // capturing at once, on its own queue: the screen does not wait for it. With the app in front of him
             // the phone is in his hand, and its own microphone is the one used
             hearing = ""
+            #if os(iOS)
             voice.openMic(onScreen: UIApplication.shared.applicationState == .active)
+            #else
+            // the Mac in front of him: its own microphone, as the phone in his hand
+            voice.openMic(onScreen: NSApplication.shared.isActive)
+            // the listening model, let go after a quiet while, is loading again as he starts to speak
+            ownListening.warm()
+            #endif
             stopReading()
         case .closed:
             voice.closeMic()

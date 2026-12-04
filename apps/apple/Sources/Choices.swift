@@ -121,9 +121,11 @@ struct ServiceEntry: View {
             if let wrong { Text(wrong).font(.system(size: 13)).foregroundStyle(.red) }
         }
         // once the keyboard has taken its room, as the system says
+        #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
             if typing { reveal(choice.id) }
         }
+        #endif
         // what came of trying the key is under the button: bring it into view once it is laid out
         .onChange(of: wrong) { _, now in
             if now != nil { DispatchQueue.main.async { reveal(choice.id) } }

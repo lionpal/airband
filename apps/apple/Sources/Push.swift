@@ -2,7 +2,11 @@
 // and sending an answer he gives on a notification. What deserves a notification is the tower's decision, and
 // what it says is opened by the notification extension (Notify/); nothing is decided here.
 import SwiftUI
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 import UserNotifications
 
 final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
@@ -13,7 +17,12 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     override init() {
         super.init()
         // he is looking at the chat: what the notifications said is in front of him
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+        #if os(iOS)
+        let active = UIApplication.didBecomeActiveNotification
+        #else
+        let active = NSApplication.didBecomeActiveNotification
+        #endif
+        NotificationCenter.default.addObserver(forName: active, object: nil, queue: .main) { _ in
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         }
     }
@@ -34,17 +43,25 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
                 center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
                     DispatchQueue.main.async {
                         self.denied = !granted
-                        if granted { UIApplication.shared.registerForRemoteNotifications() }
+                        if granted { Self.askAddress() }
                     }
                 }
             case .denied: DispatchQueue.main.async { self.denied = true }
             default:
                 DispatchQueue.main.async {
                     self.denied = false
-                    UIApplication.shared.registerForRemoteNotifications()
+                    Self.askAddress()
                 }
             }
         }
+    }
+
+    /// Ask Apple for the address the phone is woken at. A Mac app is not woken: it is running, or he opened it
+    /// and it reads what is new then, so it asks for none, and is shown what it is told while it runs.
+    private static func askAddress() {
+        #if os(iOS)
+        UIApplication.shared.registerForRemoteNotifications()
+        #endif
     }
 
     /// With the app in front the chat already shows it: the core says which are worth a banner there.
@@ -94,6 +111,7 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         // the system allows some seconds for this with the app behind the lock screen. When they run out
         // before the core has an answer, he is told it is still on its way, and the work is let go
         let finish = Once()
+        #if os(iOS)
         var task = UIBackgroundTaskIdentifier.invalid
         let end = {
             finish.run {
@@ -106,6 +124,10 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
             Self.say(notice, answerNotice(outcome: nil, callsign: called, text: text), room: room, agent: agent)
             end()
         }
+        #else
+        // a Mac app is not stopped behind a lock screen: it waits as long as the core takes
+        let end = { finish.run { done() } }
+        #endif
         DispatchQueue.global(qos: .userInitiated).async {
             // what became of it, with the words he is told, comes from the core
             let outcome = send()
