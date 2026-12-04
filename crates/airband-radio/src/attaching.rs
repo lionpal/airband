@@ -1,6 +1,6 @@
 //! What he attaches, as the host makes it ready to send: how large a photo or a video is made, what each is
-//! called, how many he can pick at once, and where the handles of a trim may go. The host does the making with
-//! its system; the sizes, counts and kinds are here.
+//! called, how many he can pick at once, and where the handles of a trim may go. A photo is shrunk in `shrink`; a
+//! video the host makes with its system, to the size here.
 
 /// How many pixels a photo is made on its long side, at most: an agent can read it, and it does not take long
 /// on a phone connection.
