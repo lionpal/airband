@@ -1,0 +1,222 @@
+//! What an agent runs to ask an agent on another of his computers (`airband.peer/1`): `airband send
+//! <computer>/<agent> "..."`, `airband task`, `airband cancel`, `airband peers`. Each asks the tower on this
+//! computer with its own token, as `airband report` does, and names the agent asking by what its command can tell
+//! ([`sender`]); the tower refuses one it does not know. `airband peers off|on` is his switch for this computer.
+use crate::config::Config;
+use airband_core::agent::at;
+use airband_core::peer::{self, Address, Refused, a2a::TaskState, local};
+use airband_io::http::Said;
+use std::time::Duration;
+
+/// How long a held request may take: longer than the tower holds one.
+const HELD_WITHIN: Duration = Duration::from_secs(40);
+/// How long the tower has to answer one that is not held (a send, which reaches the other computer first).
+const ASK_WITHIN: Duration = Duration::from_secs(60);
+
+/// Which agent is asking, as this command can tell: the id its holder gave it, the id its delivery command runs
+/// with, and the processes it runs under.
+pub(crate) fn sender() -> local::Sender {
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    local::Sender { held: var(crate::vars::HELD_ID), agent: var(crate::vars::AGENT_ID), ancestors: crate::platform::ancestors() }
+}
+
+/// Whether `airband send`'s words are a message for another computer's agent rather than his own words from
+/// this terminal: two words of which the first is `<computer>/<agent>`, or a task to wait on.
+pub(crate) fn is_for_another_computer(args: &[String]) -> bool {
+    let plain: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    args.iter().any(|a| a == "--wait" || a == "--thread") || (plain.len() == 2 && Address::parse(plain[0]).is_some())
+}
+
+fn tower(cfg: &Config, within: Duration) -> crate::adapters::TowerHere {
+    crate::adapters::TowerHere::here(cfg, within)
+}
+
+/// What a route answered, or why it said nothing that can be read.
+fn read<A>(said: Result<Said<A>, airband_io::http::Error>) -> Result<A, String> {
+    match said {
+        Ok(Said::Took(a)) => Ok(a),
+        Ok(Said::No(no)) => Err(no.reason().map(String::from).unwrap_or_else(|| format!("the tower refused it ({})", no.status()))),
+        // a route this tower does not have: it is older than this command
+        Ok(Said::Trouble(404)) => Err("airband on this computer is older than this command: restart it (airband install)".into()),
+        Ok(Said::Trouble(status)) => Err(format!("the tower answered {status}")),
+        Err(e) => Err(format!("airband is not running here ({e})")),
+    }
+}
+
+/// A send: answered at once with the task.
+pub(crate) fn send_message(cfg: &Config, to: Address, text: String, thread: Option<String>) -> Result<local::TaskView, String> {
+    let ask = local::Send { from: sender(), to, text, thread };
+    read(tower(cfg, ASK_WITHIN).call::<at::Send>(None, &Default::default(), Some(&ask)))
+}
+
+/// A task as it stands, or as it next changes within `wait` seconds.
+pub(crate) fn task(cfg: &Config, id: &str, wait: u64) -> Result<local::TaskView, String> {
+    read(tower(cfg, HELD_WITHIN).call::<at::Task>(Some(id), &local::TaskQuery { wait }, None))
+}
+
+/// A task once it has ended.
+pub(crate) fn wait_for(cfg: &Config, id: &str) -> Result<local::TaskView, String> {
+    loop {
+        let t = task(cfg, id, 25)?;
+        if t.state.ended() {
+            return Ok(t);
+        }
+    }
+}
+
+pub(crate) fn cancel_task(cfg: &Config, id: &str) -> Result<local::TaskView, String> {
+    read(tower(cfg, ASK_WITHIN).call::<at::Cancel>(Some(id), &Default::default(), None))
+}
+
+pub(crate) fn peers_list(cfg: &Config) -> Result<local::Peers, String> {
+    read(tower(cfg, ASK_WITHIN).call::<at::Peers>(None, &Default::default(), None))
+}
+
+/// A task's state in a word.
+fn state_word(state: TaskState) -> &'static str {
+    match state {
+        TaskState::Submitted => "submitted",
+        TaskState::Working => "working",
+        TaskState::InputRequired => "waiting for the user",
+        TaskState::AuthRequired => "waiting for the user's permission",
+        TaskState::Completed => "completed",
+        TaskState::Failed => "failed",
+        TaskState::Canceled => "canceled",
+        TaskState::Rejected => "rejected",
+    }
+}
+
+/// Why it was refused, in words for an agent.
+fn refused_words(r: &Refused) -> String {
+    match r {
+        Refused::Off => "messages between these computers are turned off".into(),
+        Refused::HopLimit { hop } => format!("it would be hop {hop}, past the limit of {}", peer::HOP_MOST),
+        Refused::Paused { why: peer::Paused::Thread } => format!("this thread has carried {} messages", peer::THREAD_MOST),
+        Refused::Paused { why: peer::Paused::Hour } => format!("these computers carried {} messages in the last hour", peer::HOUR_MOST),
+        Refused::NoSuchAgent { names } => format!("no agent there has that name (there: {})", list(names)),
+        Refused::Several { names } => format!("several agents have that name: {}", list(names)),
+        Refused::UnknownSender => "airband here does not know which of its agents is asking".into(),
+        Refused::Stopped => "the user stopped this thread".into(),
+        Refused::NoSuchComputer { names } => format!("no computer of that name is linked (linked: {})", list(names)),
+        Refused::Unreachable => "the other computer could not be reached".into(),
+        Refused::OtherVersion => "the other computer's airband does not speak this".into(),
+        Refused::NotStarted => "the user did not start an agent there".into(),
+        Refused::TurnedAway => "the agent's tool turned it away".into(),
+    }
+}
+
+fn list(names: &[String]) -> String {
+    if names.is_empty() { "none".into() } else { names.join(", ") }
+}
+
+fn print_task(t: &local::TaskView, json: bool) {
+    if json {
+        println!("{}", serde_json::to_string(t).expect("a task writes as JSON"));
+        return;
+    }
+    let waiting = match t.note.waiting {
+        Some(peer::Waiting::AtKeyboard) => " (held at the keyboard for the user)",
+        Some(peer::Waiting::Queued) => " (waiting for the agent's turn to end)",
+        Some(peer::Waiting::StartCard) => " (asking the user to start an agent there)",
+        None => "",
+    };
+    println!("task {} to {}: {}{waiting}", t.id, t.to, state_word(t.state));
+    if let Some(r) = &t.note.refused {
+        println!("{}", refused_words(r));
+    }
+    if let Some(reply) = &t.reply {
+        println!("\n{reply}");
+    }
+}
+
+/// `airband send <computer>/<agent> "..." [--thread <id>] [--wait] [--json]`, or `airband send --wait <task>`.
+pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
+    let w = crate::words("send", args, &["--thread"], &["--wait", "--json"])?;
+    let json = w.is_on("json");
+    let t = match w.rest.as_slice() {
+        [task] if w.is_on("wait") => wait_for(cfg, task)?,
+        [to, text] => {
+            let to = Address::parse(to).ok_or("name the agent as <computer>/<agent>, as airband peers lists them")?;
+            let t = send_message(cfg, to, text.clone(), w.flag("thread").map(String::from))?;
+            if w.is_on("wait") && !t.state.ended() { wait_for(cfg, &t.id)? } else { t }
+        }
+        _ => return Err("airband send <computer>/<agent> \"...\" [--wait], or airband send --wait <task>".into()),
+    };
+    print_task(&t, json);
+    Ok(())
+}
+
+/// `airband task <id> [--wait] [--json]`.
+pub(crate) fn task_command(cfg: &Config, args: &[String]) -> Result<(), String> {
+    let w = crate::words("task", args, &[], &["--wait", "--json"])?;
+    let [id] = w.rest.as_slice() else { return Err("airband task <task>".into()) };
+    let t = if w.is_on("wait") { wait_for(cfg, id)? } else { task(cfg, id, 0)? };
+    print_task(&t, w.is_on("json"));
+    Ok(())
+}
+
+/// `airband cancel <id>`.
+pub(crate) fn cancel(cfg: &Config, args: &[String]) -> Result<(), String> {
+    let w = crate::words("cancel", args, &[], &["--json"])?;
+    let [id] = w.rest.as_slice() else { return Err("airband cancel <task>".into()) };
+    print_task(&cancel_task(cfg, id)?, w.is_on("json"));
+    Ok(())
+}
+
+/// `airband peers [off | on] [--json]`: his other computers and their agents, or his switch for this one.
+pub(crate) fn peers(cfg: Config, args: &[String]) -> Result<(), String> {
+    let w = crate::words("peers", args, &[], &["--json"])?;
+    match w.rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [switch @ ("off" | "on")] => {
+            let off = *switch == "off";
+            crate::config::change(|c| {
+                c.peers_off = off;
+                Ok(())
+            })?;
+            println!("{}", if off { "Messages between this computer and your others are off. airband peers on turns them back on." } else { "Messages between this computer and your others are on." });
+            Ok(())
+        }
+        [] => {
+            let list = peers_list(&cfg)?;
+            if w.is_on("json") {
+                println!("{}", serde_json::to_string(&list).expect("the list writes as JSON"));
+                return Ok(());
+            }
+            if list.off {
+                println!("Messages between this computer and your others are off (airband peers on).");
+            }
+            if list.computers.is_empty() {
+                println!("No other computer is linked. Your phone links them.");
+            }
+            for c in &list.computers {
+                match &c.agents {
+                    None => println!("{}: not answering", c.name),
+                    Some(agents) if agents.is_empty() => println!("{}: no agents", c.name),
+                    Some(agents) => {
+                        println!("{}:", c.name);
+                        for a in agents {
+                            println!("  {}/{:<24} {:<10} {}", c.name, a.callsign, if a.working { "working" } else { "waiting" }, a.team);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        _ => Err("airband peers [off | on]".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_message_for_another_computer_is_told_from_his_own_words_by_its_form() {
+        let a = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(super::is_for_another_computer(&a(&["mac/airband", "Package 0.9.19"])));
+        assert!(super::is_for_another_computer(&a(&["--wait", "t-1"])));
+        assert!(super::is_for_another_computer(&a(&["mac/airband", "hi", "--wait"])));
+        // his own words from this terminal, as before
+        assert!(!super::is_for_another_computer(&a(&["@shop2 ship it"])));
+        assert!(!super::is_for_another_computer(&a(&["@shop2 ship it", "--keep-trying", "--json"])));
+        assert!(!super::is_for_another_computer(&a(&["one/two"])));
+    }
+}

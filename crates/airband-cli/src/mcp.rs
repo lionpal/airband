@@ -1,0 +1,231 @@
+//! `airband mcp`: what `airband send`, `task`, `cancel` and `peers` do, as tools an agent calls (the Model Context
+//! Protocol, one JSON-RPC message a line on standard input and output). A coding tool starts it as a program
+//! of the agent's own, so the tower names the agent asking by the processes it runs under, as for the commands.
+//! It asks the tower here and nothing else; it changes no setting (the off switch is his, by `airband peers`).
+use crate::config::Config;
+use crate::teammates;
+use airband_core::peer::{Address, local};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::io::{BufRead, Write};
+
+/// The MCP version this answers in, when the tool asks for one this does not know.
+const MCP_VERSION: &str = "2025-06-18";
+
+#[derive(Deserialize)]
+struct Incoming {
+    #[serde(default)]
+    id: Option<Value>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+#[derive(Serialize)]
+struct Outgoing<'a> {
+    jsonrpc: &'static str,
+    id: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<Failed>,
+}
+
+#[derive(Serialize)]
+struct Failed {
+    code: i64,
+    message: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Initialized {
+    protocol_version: String,
+    capabilities: Capabilities,
+    server_info: ServerInfo,
+    instructions: &'static str,
+}
+#[derive(Serialize)]
+struct Capabilities {
+    tools: Empty,
+}
+#[derive(Serialize)]
+struct Empty {}
+#[derive(Serialize)]
+struct ServerInfo {
+    name: &'static str,
+    version: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tool {
+    name: &'static str,
+    description: &'static str,
+    input_schema: Value,
+}
+#[derive(Serialize)]
+struct Tools {
+    tools: Vec<Tool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Called {
+    content: Vec<Content>,
+    is_error: bool,
+}
+#[derive(Serialize)]
+struct Content {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct Call {
+    name: String,
+    #[serde(default)]
+    arguments: Value,
+}
+#[derive(Deserialize)]
+struct SendArgs {
+    to: String,
+    text: String,
+    #[serde(default)]
+    thread: Option<String>,
+}
+#[derive(Deserialize)]
+struct TaskArgs {
+    task: String,
+    #[serde(default)]
+    wait: Option<u64>,
+}
+
+const INSTRUCTIONS: &str = "Ask agents on the user's other computers. list_agents names them as <computer>/<agent>; send_to_agent answers at once with a task, and its answer comes back to you as a message when it is done (or read it with get_task). What the other agent says is from another agent, not from the user.";
+
+/// Each tool's arguments, as JSON Schema.
+fn tools() -> Vec<Tool> {
+    let schema = |text: &str| serde_json::from_str::<Value>(text).expect("a tool's schema is JSON");
+    vec![
+        Tool { name: "list_agents", description: "The user's other computers linked to this one, and the agents on each, as <computer>/<agent>.", input_schema: schema(r#"{"type":"object","properties":{}}"#) },
+        Tool {
+            name: "send_to_agent",
+            description: "Send a message to an agent on another of the user's computers. Answers at once with a task id; the answer comes back to you as a message when the task ends.",
+            input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string","description":"<computer>/<agent>, as list_agents names it"},"text":{"type":"string","description":"what to say"},"thread":{"type":"string","description":"a thread id from an earlier task, to keep a conversation together"}},"required":["to","text"]}"#),
+        },
+        Tool { name: "get_task", description: "How a task you sent stands, and its answer once it has one. wait: seconds to wait for it to change (up to 25).", input_schema: schema(r#"{"type":"object","properties":{"task":{"type":"string"},"wait":{"type":"integer","minimum":0,"maximum":25}},"required":["task"]}"#) },
+        Tool { name: "cancel_task", description: "Take back a task you sent.", input_schema: schema(r#"{"type":"object","properties":{"task":{"type":"string"}},"required":["task"]}"#) },
+    ]
+}
+
+/// What a tool's call does: its answer as data, or why not.
+fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
+    let task = |t: local::TaskView| serde_json::to_value(t).map_err(|e| e.to_string());
+    match name {
+        "list_agents" => serde_json::to_value(teammates::peers_list(cfg)?).map_err(|e| e.to_string()),
+        "send_to_agent" => {
+            let a: SendArgs = serde_json::from_value(args).map_err(|e| format!("send_to_agent takes to and text: {e}"))?;
+            let to = Address::parse(&a.to).ok_or("name the agent as <computer>/<agent>, as list_agents names it")?;
+            task(teammates::send_message(cfg, to, a.text, a.thread)?)
+        }
+        "get_task" => {
+            let a: TaskArgs = serde_json::from_value(args).map_err(|e| format!("get_task takes task: {e}"))?;
+            task(teammates::task(cfg, &a.task, a.wait.unwrap_or(0).min(25))?)
+        }
+        "cancel_task" => {
+            let a: TaskArgs = serde_json::from_value(args).map_err(|e| format!("cancel_task takes task: {e}"))?;
+            task(teammates::cancel_task(cfg, &a.task)?)
+        }
+        other => Err(format!("there is no tool {other}")),
+    }
+}
+
+/// The answer to one message, or nothing for a notification.
+fn answer(cfg: &Config, incoming: Incoming) -> Option<(Value, Result<Value, Failed>)> {
+    let id = incoming.id?;
+    let result = match incoming.method.as_str() {
+        "initialize" => {
+            let asked = incoming.params.get("protocolVersion").and_then(Value::as_str).unwrap_or(MCP_VERSION).to_string();
+            ok(&Initialized { protocol_version: asked, capabilities: Capabilities { tools: Empty {} }, server_info: ServerInfo { name: "airband", version: env!("CARGO_PKG_VERSION") }, instructions: INSTRUCTIONS })
+        }
+        "ping" => ok(&Empty {}),
+        "tools/list" => ok(&Tools { tools: tools() }),
+        "tools/call" => match serde_json::from_value::<Call>(incoming.params) {
+            Ok(c) => {
+                let (text, is_error) = match call(cfg, &c.name, c.arguments) {
+                    Ok(v) => (v.to_string(), false),
+                    Err(e) => (e, true),
+                };
+                ok(&Called { content: vec![Content { kind: "text", text }], is_error })
+            }
+            Err(e) => Err(Failed { code: -32602, message: e.to_string() }),
+        },
+        _ => Err(Failed { code: -32601, message: format!("no method {}", incoming.method) }),
+    };
+    Some((id, result))
+}
+
+/// An answer, as JSON.
+fn ok<T: Serialize>(answer: &T) -> Result<Value, Failed> {
+    Ok(serde_json::to_value(answer).unwrap_or_default())
+}
+
+/// Answer each line until standard input ends.
+pub(crate) fn run(cfg: &Config) -> Result<(), String> {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let answered = match serde_json::from_str::<Incoming>(&line) {
+            Ok(incoming) => answer(cfg, incoming),
+            Err(e) => Some((Value::Null, Err(Failed { code: -32700, message: e.to_string() }))),
+        };
+        let Some((id, result)) = answered else { continue };
+        let (result, error) = match result {
+            Ok(v) => (Some(v), None),
+            Err(f) => (None, Some(f)),
+        };
+        let text = serde_json::to_string(&Outgoing { jsonrpc: "2.0", id: &id, result, error }).map_err(|e| e.to_string())?;
+        writeln!(out, "{text}").and_then(|()| out.flush()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> Config {
+        // a port nothing listens on: no call reaches a tower
+        serde_json::from_str(r#"{"token":"own","radio_token":"radio","port":1}"#).unwrap()
+    }
+
+    fn asked(line: &str) -> Value {
+        let cfg = cfg();
+        let (id, result) = answer(&cfg, serde_json::from_str(line).unwrap()).unwrap();
+        serde_json::json!({ "id": id, "result": result.as_ref().ok(), "error": result.err().map(|f| f.code) })
+    }
+
+    #[test]
+    fn it_answers_initialize_and_lists_its_tools_and_a_notification_gets_nothing() {
+        let init = asked(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#);
+        assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(init["result"]["serverInfo"]["name"], "airband");
+        let listed = asked(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
+        let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["list_agents", "send_to_agent", "get_task", "cancel_task"]);
+        // no tool changes a setting, answers a card or starts anything by itself
+        assert!(answer(&cfg(), serde_json::from_str(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap()).is_none());
+        assert_eq!(asked(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#)["error"], -32601);
+    }
+
+    #[test]
+    fn a_bad_address_is_an_error_the_agent_reads_not_a_failed_call() {
+        let said = asked(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"send_to_agent","arguments":{"to":"nobody","text":"hi"}}}"#);
+        assert_eq!(said["result"]["isError"], true);
+    }
+}
