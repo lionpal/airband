@@ -191,6 +191,13 @@ struct FeedView: View {
                 }
             }
         }
+        // the microphone recording, however it was opened (a card's Respond, say): the bar is the microphone's,
+        // so he sees it listening, and not a text box waiting for him to type
+        .onChange(of: model.listening) { _, now in
+            guard now, typingOpen else { return }
+            typing = false
+            typingOpen = false
+        }
         // a question's keyboard button: open the text box, for that question
         .onChange(of: model.typeNow) { _, now in
             guard now else { return }
