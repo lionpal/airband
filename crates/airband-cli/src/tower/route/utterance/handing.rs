@@ -61,6 +61,10 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
             let (message, uid, agent, called, how) = (message_id.to_string(), uid.to_string(), t.agent.id.clone(), t.callsign.text(), outcome.clone().map(|_| ()).map_err(|(_, e)| e));
             app.db(move |store| store.delivery(&message, Some(&uid), &agent, &called, &how)).await;
         }
+        // his own words start its next turn: that turn is not another computer's
+        if outcome.is_ok() {
+            crate::tower::peers::his_turn(app, &t.agent.id);
+        }
         match outcome {
             Ok(Took::Has) => sent.push(t.clone()),
             Ok(Took::Saying(receipt)) => saying.push((t.clone(), receipt)),

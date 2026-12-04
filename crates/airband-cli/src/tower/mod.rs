@@ -44,7 +44,9 @@
 //! - `pictures` and `attachments`: copies of the pictures agents look at, and the files he sends
 //! - `store`: the database: the chat log, the raw event record, receipts, delivery attempts, the kept tables
 //! - `saver`: the one writer of the state to the database, off the lock
-//! - `relay_link`: the outbound connection to the relay, one per paired radio
+//! - `relay_link`: the outbound connection to the relay, one per paired radio, and one per other computer of his
+//!   it was introduced to
+//! - `peers`: agents on his other computers asking agents here, and agents here asking them (`airband.peer/1`)
 //! - `push`: waking his phone with a sealed notification when a message deserves it and he is not looking
 //! - `tasks`: everything the tower keeps doing while it runs, each job by name and how often, started and
 //!   stopped in one place
@@ -76,6 +78,7 @@ pub(crate) mod judge;
 mod launch;
 mod local;
 mod new_project;
+mod peers;
 mod permit;
 mod place;
 mod links;
@@ -250,6 +253,8 @@ pub(crate) struct App {
     /// The sockets of its own on which sessions say what came of the messages they took
     /// ([`edges::replies::Replies`]).
     replies: edges::replies::Replies,
+    /// What his other computers asked of agents here, and what agents here asked of them ([`peers::Peers`]).
+    peers: peers::Peers,
 }
 
 impl App {

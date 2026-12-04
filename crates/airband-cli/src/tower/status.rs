@@ -49,6 +49,15 @@ pub(crate) struct Status {
     /// whenever it is needed until it is found.
     #[serde(default)]
     pub(crate) unfound: Vec<crate::programs::Program>,
+    /// His other computers this one was introduced to, and how each is served.
+    #[serde(default)]
+    pub(crate) peers: Vec<super::peers::StatusPeer>,
+    /// Messages between his computers turned off here.
+    #[serde(default)]
+    pub(crate) peers_off: bool,
+    /// The tasks between his computers, both ways: ids, states and hops, never words.
+    #[serde(default)]
+    pub(crate) peer_tasks: Vec<super::peers::StatusTask>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -309,6 +318,7 @@ impl Status {
             tokio::task::spawn_blocking(move || crate::programs::unfound(&cfg, &crate::programs::own_path())).await.unwrap_or_default()
         };
         let worked = app.worked();
+        let (peers, peer_tasks) = { let links = app.trail.lately().links.clone(); super::peers::status(app, &links) };
         let inner = app.read();
         let open = inner.open_ids();
         let lately = app.trail.lately();
@@ -341,6 +351,9 @@ impl Status {
             pushes: lately.pushes.clone(),
             local_model: lately.local_model,
             unfound,
+            peers,
+            peers_off: cfg.peers_off,
+            peer_tasks,
         }
     }
 }

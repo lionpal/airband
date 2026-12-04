@@ -48,6 +48,17 @@ impl Inner {
         self.handed.insert(receipt.to_string(), Handed { agent: agent.to_string(), from, lines: lines.to_vec(), said: None, held: false, ended: None });
     }
 
+    /// Whether the message under `receipt` still waits on its tool to say what came of it, and if so whether the
+    /// tool holds it at his computer. Nothing once the tool has said the last of it, or for one never handed so.
+    pub(super) fn handing(&self, receipt: &str) -> Option<bool> {
+        self.handed.get(receipt).filter(|h| h.ended.is_none()).map(|h| h.held)
+    }
+
+    /// How the tool settled the message under `receipt` while nothing waited on its answer: kept until asked.
+    pub(super) fn settled(&self, receipt: &str) -> Option<Result<(), TurnedAway>> {
+        self.handed.get(receipt).and_then(|h| h.ended)
+    }
+
     /// It never went: nothing will be said about it.
     pub(super) fn unhand(&mut self, receipt: &str) {
         self.handed.remove(receipt);

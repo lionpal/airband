@@ -48,15 +48,21 @@ pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, r
         Some(allow) => (allow, String::new()),
         None => (false, text.trim().to_string()),
     };
-    let (agent_id, entry) = (inner.permits[&id].agent_id.clone(), inner.permits[&id].entry.clone());
+    let (agent_id, entry, asker) = (inner.permits[&id].agent_id.clone(), inner.permits[&id].entry.clone(), inner.permits[&id].asker.clone());
     inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), radio: radio.to_string() });
-    let Some(session) = inner.find(&agent_id).cloned() else { return say("That agent has gone.") };
-    log(format!("← radio: {} characters → {} is {} {}", text.chars().count(), short_id(&session.agent.id), if question { "answered" } else if allow { "allowed" } else { "refused" }, if reason.is_empty() || question { String::new() } else { "with a reason".into() }));
+    // a request to start an agent for another computer's has no agent here yet: his answer is to the request
+    let session = inner.find(&agent_id).cloned();
+    if session.is_none() && asker.is_none() {
+        return say("That agent has gone.");
+    }
+    let to: Vec<Session> = session.into_iter().collect();
+    let about = to.first().map_or_else(|| format!("start request {}", short_id(&id)), |s| short_id(&s.agent.id).to_string());
+    log(format!("← radio: {} characters → {about} is {} {}", text.chars().count(), if question { "answered" } else if allow { "allowed" } else { "refused" }, if reason.is_empty() || question { String::new() } else { "with a reason".into() }));
     let shown = if allow { ALLOW.to_string() } else if reason.is_empty() { DENY.into() } else { reason };
     // under the id the radio sent it with, as any line of his: the radio shows it as on its way until the chat
     // has that id, and would otherwise show his answer twice
     let line = inner.his_line_id(said);
-    inner.record(Entry::his(line, std::slice::from_ref(&session), shown));
+    inner.record(Entry::his(line, &to, shown));
     inner.touch(&entry);
     // his answer was taken as he gave it, and is in the chat as his own line: the words only confirm it
     let effect = if question { Effect::Answered } else { Effect::Leave { allow } };

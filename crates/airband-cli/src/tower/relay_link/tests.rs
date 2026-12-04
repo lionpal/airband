@@ -9,7 +9,7 @@ async fn a_pairing_undone_is_never_opened_on_the_relay_again() {
     let phone = crate::config::PairedRadio { name: "phone".into(), secret: "11".repeat(32).into() };
     app.settings.change(|c| c.pairings.push(phone.clone())).unwrap();
     // a relay nothing listens on: were it asked, the link would wait on it, not end
-    let serve = Serve::new(&app, Some("http://127.0.0.1:9".into()), &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
+    let serve = Serve::new(&app, Some("http://127.0.0.1:9".into()), &super::Wanted::Radio(phone.clone()), crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
     assert!(serve.still_paired());
     app.settings.change(|c| c.pairings.clear()).unwrap();
     assert!(!serve.still_paired());
@@ -43,7 +43,7 @@ async fn a_channel_the_relay_keeps_closed_is_opened_once_and_never_again() {
         c.relay = Some(relay.clone());
     })
     .unwrap();
-    let serve = Serve::new(&app, Some(relay), &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
+    let serve = Serve::new(&app, Some(relay), &super::Wanted::Radio(phone.clone()), crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
     let ended = tokio::time::timeout(Duration::from_secs(5), tokio::task::spawn_blocking(move || serve.run())).await.unwrap().unwrap();
     assert_eq!(ended, Ended::Closed);
     assert_eq!(opens.load(Ordering::SeqCst), 1);
@@ -96,7 +96,7 @@ fn serving(app: &Arc<App>, relay: &str, secret: &str) -> Serve {
         c.relay = Some(relay.to_string());
     })
     .unwrap();
-    Serve::new(app, Some(relay.into()), &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap()
+    Serve::new(app, Some(relay.into()), &super::Wanted::Radio(phone.clone()), crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap()
 }
 
 const CLOSE: &str = "content-length: 0\r\nconnection: close\r\n\r\n";
@@ -270,7 +270,7 @@ async fn a_link_started_again_pulls_under_the_same_tower_id() {
     let app = crate::tower::http::tests::app("tower-id");
     let phone = crate::config::PairedRadio { name: "phone".into(), secret: "77".repeat(32).into() };
     let tower = |relay: &str| {
-        let serve = Serve::new(&app, Some(relay.into()), &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
+        let serve = Serve::new(&app, Some(relay.into()), &super::Wanted::Radio(phone.clone()), crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
         let said = crate::lock::held(&serve.pulling).headers();
         said.into_iter().find(|(k, _)| *k == TOWER_HEADER).map(|(_, v)| v)
     };
@@ -323,7 +323,7 @@ async fn an_address_on_a_network_serves_only_sealed_requests_and_this_computers_
     let app = crate::tower::http::tests::app("what-each-address-serves");
     let phone = crate::config::PairedRadio { name: "phone".into(), secret: "33".repeat(32).into() };
     app.settings.change(|c| c.pairings.push(phone.clone())).unwrap();
-    let serve = Serve::new(&app, None, &phone, crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
+    let serve = Serve::new(&app, None, &super::Wanted::Radio(phone.clone()), crate::tower::http::router(app.clone()), tokio::runtime::Handle::current()).unwrap();
     app.served.insert(serve.keys.channel.clone(), serve.clone());
     let with_token = |path: &str, token: &str| {
         let req = axum::http::Request::builder().method("POST").uri(path).header("authorization", format!("Bearer {token}")).header(airband_core::radio::RADIO_HEADER, "phone").header(airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA).header("content-type", "application/json");

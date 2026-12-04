@@ -1,0 +1,221 @@
+//! What another of his computers asks of this one, opened with the pair's key by the relay link: A2A's methods on
+//! `POST /v1/peer/a2a`, and the agents' cards on `GET /v1/peer/cards`. Nothing else. Every other path, every
+//! radio route among them, is refused `not_allowed`, so a peer can never send an utterance, answer a permission
+//! card, change a setting, start an agent by itself, take one over or switch an account. The rule is which key
+//! opened the request, never what it says.
+use super::*;
+use airband_core::radio::wire::{Endpoint, Refusal};
+use airband_core::relay::Call;
+use a2a::{ErrorCode, Response, RpcError};
+
+/// The answer to a request another computer sent on the channel toward this one: its status and body.
+pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) -> (u16, Value) {
+    let refused = |no: Refusal| {
+        log(format!("refused a request from {} ({} {}, {})", tag(pair), call.method, call.path.split('?').next().unwrap_or_default(), no.status()));
+        (no.status(), serde_json::to_value(&no).unwrap_or_default())
+    };
+    let route = (call.method, call.path.as_str());
+    let a2a_route = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
+    let cards_route = (<peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH);
+    if route != a2a_route && route != cards_route {
+        return refused(Refusal::NotAllowed);
+    }
+    if !matches!(peer::SPEAKS.read(&call.schema), airband_core::schema::Said::Speaks(_)) {
+        return refused(Refusal::other_version(&call.schema));
+    }
+    if route == cards_route {
+        if app.cfg().peers_off {
+            return refused(Refusal::NotAllowed);
+        }
+        return (200, serde_json::to_value(cards(app)).unwrap_or_default());
+    }
+    let Ok(request) = serde_json::from_value::<a2a::Request>(call.body.clone()) else {
+        // an id it carries is answered under; one with none is answered as JSON-RPC answers that
+        let id = call.body.get("id").cloned().unwrap_or(Value::Null);
+        let known = call.body.get("method").and_then(Value::as_str).is_some_and(|m| ["SendMessage", "GetTask", "CancelTask", "SubscribeToTask"].contains(&m));
+        let error = if known { RpcError::new(ErrorCode::InvalidParams, "its params are not that method's") } else { RpcError::new(ErrorCode::MethodNotFound, "this computer answers SendMessage, GetTask, CancelTask and SubscribeToTask") };
+        return (200, serde_json::to_value(Response::failed(id, error)).unwrap_or_default());
+    };
+    let id = request.id.clone();
+    let answered = match request.call {
+        a2a::Call::SendMessage(sent) => sent_message(app, pair, sent.message).await.map(|t| Response::ok(id.clone(), &a2a::SendMessageResponse::Task(t))),
+        a2a::Call::GetTask(get) => task(app, pair, &get.id).map(|t| Response::ok(id.clone(), &t)),
+        a2a::Call::CancelTask(c) => canceled(app, pair, &c.id).map(|t| Response::ok(id.clone(), &t)),
+        a2a::Call::SubscribeToTask(s) => subscribed(app, pair, &s.id).await.map(|t| Response::ok(id.clone(), &a2a::StreamResponse::Task(t))),
+    };
+    let answer = answered.unwrap_or_else(|e| Response::failed(id, e));
+    (200, serde_json::to_value(answer).unwrap_or_default())
+}
+
+/// One card for each agent here.
+fn cards(app: &App) -> peer::Cards {
+    let tower = app.store.tower_id(&crate::vault::machine_digest()).unwrap_or_default();
+    let inner = app.read();
+    let agents = inner.sessions.iter().map(|s| peer::Card { agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }.a2a(&tower)).collect();
+    peer::Cards { computer: config::station(&app.cfg()), agents }
+}
+
+/// Who a name finds here: the one agent it names, or the one agent of the team it names, or a team to start one
+/// in. By typed lookup of callsigns and team names, never guessed.
+pub(super) enum Found {
+    Agent(String),
+    Start(Place, TeamId),
+    Refused(Refused),
+}
+
+pub(super) fn find(inner: &Inner, named: &str) -> Found {
+    use airband_core::routing::{self, Listed};
+    let named = named.trim().to_lowercase();
+    let listed: Vec<Listed> = inner.sessions.iter().map(|s| Listed { id: s.agent.id.clone(), team: s.team.as_str().to_string(), shown: inner.called(s).shown, callsign: s.callsign.clone() }).collect();
+    let names = |ids: &[&Listed]| ids.iter().map(|l| l.shown.clone()).collect::<Vec<_>>();
+    match routing::agent_called(&listed, &named) {
+        routing::Found::One(id) => return Found::Agent(id),
+        routing::Found::Several => return Found::Refused(Refused::Several { names: names(&listed.iter().filter(|l| l.shown == named || l.callsign.text() == named).collect::<Vec<_>>()) }),
+        routing::Found::Nobody => {}
+    }
+    // the team whose name it is: by its agents' callsigns, or by the team's own name
+    let team = match routing::team_called(&listed, &named) {
+        routing::Found::One(team) => Some(TeamId::new(&team)),
+        routing::Found::Several => return Found::Refused(Refused::Several { names: names(&listed.iter().filter(|l| l.callsign.project == named).collect::<Vec<_>>()) }),
+        routing::Found::Nobody => inner.teams.iter().find(|(_, t)| t.name.as_str() == named).map(|(id, _)| id.clone()),
+    };
+    let Some(team) = team else { return Found::Refused(Refused::NoSuchAgent { names: names(&listed.iter().collect::<Vec<_>>()) }) };
+    let in_team: Vec<&Listed> = listed.iter().filter(|l| l.team == team.as_str()).collect();
+    match in_team.as_slice() {
+        [one] => Found::Agent(one.id.clone()),
+        [] => match inner.teams.get(&team).and_then(|t| Some(Place { name: t.name.as_str().to_string(), folder: t.live_folder(&inner.missing)? })) {
+            Some(place) => Found::Start(place, team),
+            None => Found::Refused(Refused::NoSuchAgent { names: names(&listed.iter().collect::<Vec<_>>()) }),
+        },
+        several => Found::Refused(Refused::Several { names: names(several) }),
+    }
+}
+
+/// `SendMessage`: answered at once with the task; it is delivered on a task of its own.
+async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Result<a2a::Task, RpcError> {
+    let Some(from) = message.said_by::<Teammate>(peer::TEAMMATE) else {
+        return Err(RpcError::new(ErrorCode::InvalidParams, "a message between the user's computers says who sent it (the teammate extension)"));
+    };
+    let to = from.to.clone().unwrap_or_default();
+    let thread = message.context_id.clone().unwrap_or_else(airband_core::encode::uuid_v4);
+    // the same message sent again is the same task
+    if let Some(id) = app.peers.look(|st| st.inbound.iter().find(|(_, t)| t.pair == pair && t.message == message.message_id).map(|(id, _)| id.clone())) {
+        return task(app, pair, &id);
+    }
+    let id = airband_core::encode::uuid_v4();
+    let words = message.words();
+    let rejected = |refused: Refused| {
+        log(format!("{}: a message from another computer was refused ({refused:?}, hop {})", tag(pair), from.hop));
+        let note = Note { refused: Some(refused), hop: from.hop, ..Note::default() };
+        let t = task_of(&id, &thread, TaskState::Rejected, None, &note);
+        app.peers.with(|st| {
+            let rev = st.next_rev();
+            st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: String::new(), message: message.message_id.clone(), agent: None, state: TaskState::Rejected, note, reply: None, receipt: None, permit: None, rev });
+        });
+        Ok(t)
+    };
+    if app.cfg().peers_off {
+        return rejected(Refused::Off);
+    }
+    if !peer::hop_allowed(from.hop) {
+        return rejected(Refused::HopLimit { hop: from.hop });
+    }
+    if app.peers.look(|st| st.stopped.contains(&thread)) {
+        return rejected(Refused::Stopped);
+    }
+    if let Err(why) = app.peers.with(|st| st.limits_in.entry(pair.to_string()).or_default().admit(&thread, now_ms())) {
+        return rejected(Refused::Paused { why });
+    }
+    let found = find(&app.read(), &to);
+    let (agent, start) = match found {
+        Found::Refused(no) => return rejected(no),
+        Found::Agent(agent) => (Some(agent), None),
+        Found::Start(place, team) => (None, Some((place, team))),
+    };
+    let station = config::station(&app.cfg());
+    {
+        let mut inner = app.change();
+        let (name, team) = match (&agent, &start) {
+            (Some(a), _) => (here_name(&inner, a).unwrap_or_default(), inner.find(a).map(|s| s.team.clone())),
+            (None, Some((place, team))) => (format!("a new agent in {}", place.name), Some(team.clone())),
+            (None, None) => (String::new(), None),
+        };
+        line(&mut inner, &message.message_id, format!("{} · {} → {station} · {name}", from.computer, from.callsign), team, &words);
+    }
+    let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
+    let note = Note { hop: from.hop, agent: callsign, waiting: start.as_ref().map(|_| Waiting::StartCard), ..Note::default() };
+    log(format!("{}: a message from another computer, task {} ({} characters, hop {})", tag(pair), short_id(&id), words.chars().count(), from.hop));
+    let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
+    app.peers.with(|st| {
+        let rev = st.next_rev();
+        st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: words.clone(), message: message.message_id.clone(), agent: agent.clone(), state: TaskState::Submitted, note, reply: None, receipt: None, permit: None, rev });
+    });
+    let framed = deliver::from_teammate(&from.callsign, &from.computer, &words);
+    match (agent, start) {
+        (Some(agent), _) => {
+            let (app2, id2) = (app.clone(), id.clone());
+            app.tasks.now("a message from another computer", async move {
+                let how = hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), hop: from.hop, task: Some(id2.clone()) }).await;
+                handed(&app2, &id2, how);
+            });
+        }
+        (None, Some((place, team))) => cards::ask_to_start(app, &id, place, team, &from, framed, message.message_id.clone()),
+        (None, None) => {}
+    }
+    Ok(t)
+}
+
+/// `GetTask`: a task of this pair's.
+fn task(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
+    settle_receipts(app);
+    app.peers.look(|st| st.inbound.get(id).filter(|t| t.pair == pair).map(|t| task_of(id, &t.thread, t.state, t.reply.clone(), &t.note))).ok_or_else(|| RpcError::new(ErrorCode::TaskNotFound, "no such task"))
+}
+
+/// `CancelTask`: one still waiting is taken back; one at work is marked canceled (what the agent has, it has).
+fn canceled(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
+    let permit = app.peers.with(|st| {
+        let rev = st.next_rev();
+        let t = st.inbound.get_mut(id).filter(|t| t.pair == pair).ok_or_else(|| RpcError::new(ErrorCode::TaskNotFound, "no such task"))?;
+        if t.state.ended() {
+            return Err(RpcError::new(ErrorCode::TaskNotCancelable, "it has ended"));
+        }
+        t.state = TaskState::Canceled;
+        t.note.waiting = None;
+        t.rev = rev;
+        let message = t.message.clone();
+        st.waiting.retain(|p| p.line != message);
+        Ok(st.inbound.get(id).and_then(|t| t.permit.clone()))
+    })?;
+    if let Some(permit) = permit {
+        app.change().close_permit(&permit, permit::Ended::Gone);
+    }
+    log(format!("{}: task {} canceled", tag(pair), short_id(id)));
+    task(app, pair, id)
+}
+
+/// `SubscribeToTask`: held open until the task changes, or [`airband_core::HOLD`].
+async fn subscribed(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
+    let rev = |app: &App| app.peers.look(|st| st.inbound.get(id).filter(|t| t.pair == pair).map(|t| t.rev));
+    let Some(was) = rev(app) else { return Err(RpcError::new(ErrorCode::TaskNotFound, "no such task")) };
+    let until = tokio::time::Instant::now() + airband_core::HOLD;
+    let mut changes = app.peers.watch();
+    // what a tool says of a message comes to the tower's own records, which are looked at each time
+    let mut tower = app.watch_changes();
+    loop {
+        settle_receipts(app);
+        if rev(app) != Some(was) {
+            break;
+        }
+        let woke = tokio::time::timeout_at(until, async {
+            tokio::select! {
+                _ = changes.changed() => {}
+                _ = tower.changed() => {}
+            }
+        })
+        .await;
+        if woke.is_err() {
+            break;
+        }
+    }
+    task(app, pair, id)
+}

@@ -85,6 +85,14 @@ pub(crate) struct Config {
     /// One per paired radio. Removing an entry cuts that radio off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) pairings: Vec<PairedRadio>,
+    /// His other computers this one was introduced to by his phone, one per pair ([`airband_core::peer`]): what
+    /// lets an agent here ask an agent there. Each pair's secret is kept as every secret is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) peers: Vec<Peer>,
+    /// Messages between his computers turned off on this one (`airband peers off`): it neither calls nor
+    /// answers another computer until `airband peers on`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) peers_off: bool,
     /// Settings this build does not know, as the file has them (a newer build's, of the same version of the
     /// file): written back as they were, so a change made here never takes them away. A secret among them stays
     /// kept too (`file::render`).
@@ -180,6 +188,33 @@ pub(crate) struct PairedRadio {
     pub(crate) secret: Secret,
 }
 
+/// Another of his computers, as his phone introduced it to this one.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub(crate) struct Peer {
+    /// What the other computer is called (its station), as the phone said it.
+    pub(crate) name: String,
+    /// Which side of the pair this computer is: it pulls the channel toward this side, and calls the other.
+    pub(crate) side: airband_core::peer::Side,
+    /// The pair's 32 random bytes as hex, which the phone made for these two computers alone.
+    pub(crate) secret: Secret,
+    /// The relay the other computer pulls at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) relay: Option<String>,
+}
+
+impl Peer {
+    /// What both computers call the pair ([`airband_core::peer::pair_of`]).
+    pub(crate) fn pair(&self) -> String {
+        airband_core::peer::pair_of(&self.secret).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for Peer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Peer").field("name", &self.name).field("side", &self.side).field("relay", &self.relay).finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 impl PairedRadio {
     /// It as a settings file written by hand has it, secret and all: for a test's settings.
@@ -190,7 +225,7 @@ impl PairedRadio {
 
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Config").field("port", &self.port).field("station", &self.station).field("relay", &self.relay).field("pairings", &self.pairings).finish_non_exhaustive()
+        f.debug_struct("Config").field("port", &self.port).field("station", &self.station).field("relay", &self.relay).field("pairings", &self.pairings).field("peers", &self.peers).field("peers_off", &self.peers_off).finish_non_exhaustive()
     }
 }
 impl std::fmt::Debug for StoredKey {

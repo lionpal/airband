@@ -121,6 +121,10 @@ impl Serve {
     /// A request the relay kept while the tower was away.
     async fn kept(&self, call: &Call, now: u64) -> (u16, Value) {
         let via = Via::RelayKept;
+        // another computer calls and waits for its answer: it never leaves a request for later
+        if self.who != super::Who::Radio {
+            return self.refused(call, via, Refusal::NotAllowed);
+        }
         // something he said, read as what it is: its id, as the tower takes it
         let said: Option<String> = (call.method == airband_core::radio::wire::Method::Post && call.path == <airband_core::radio::wire::at::Utterance as airband_core::radio::wire::Endpoint>::PATH).then(|| serde_json::from_value::<airband_core::radio::Utterance>(call.body.clone()).ok()).flatten().map(|u| u.id.into_string()).filter(|id| !id.is_empty());
         if said.is_some() && now.saturating_sub(call.t) <= airband_core::relay::HELD_FOR_MS {
@@ -194,6 +198,10 @@ impl Serve {
     /// `now`: the request was made just now, so where its radio said it stands is where it stands. One the relay
     /// kept says where the radio stood when he said it, which is not news.
     async fn dispatch(&self, call: &Call, via: Via, now: bool) -> (u16, Value) {
+        // opened with a pair's key: the peer routes alone, by which key opened it, and never this router
+        if let super::Who::Peer(pair) = &self.who {
+            return super::super::peers::inbound::answer(&self.app, pair, call).await;
+        }
         if !call.path.starts_with(airband_core::radio::PATH) || !matches!(call.method, airband_core::radio::wire::Method::Get | airband_core::radio::wire::Method::Post) {
             return self.refused(call, via, Refusal::NotAllowed);
         }
