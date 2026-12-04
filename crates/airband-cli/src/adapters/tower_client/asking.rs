@@ -125,6 +125,38 @@ pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
     }
 }
 
+/// Several questions an agent asks him in one prompt, put to him one at a time, each as a question of its own
+/// with the answers it offered (one card with all of them could offer none to tap). His answers, together, as the
+/// one reply the tool takes; nothing when any of them goes unanswered, and then the tool asks all of them at its
+/// keyboard as it always has. True of any tool whose adapter gives its questions (`Permission::questions`).
+pub(crate) fn ask_each(request: &PermissionAsk, questions: &[airband_core::agent::Asked]) -> Option<String> {
+    ask_each_with(request, questions, ask_him)
+}
+
+/// The same, with the way one question is put to him given: the tower, or a stand-in in a test.
+fn ask_each_with(request: &PermissionAsk, questions: &[airband_core::agent::Asked], mut ask: impl FnMut(&PermissionAsk) -> Option<(bool, String)>) -> Option<String> {
+    let mut answers = Vec::with_capacity(questions.len());
+    for at in 0..questions.len() {
+        // a question's answer comes back as his words, whichever way he gave them
+        let (_, said) = ask(&one_of(request, questions, at))?;
+        answers.push(said);
+    }
+    Some(answered(questions, &answers))
+}
+
+/// The request as it is put to him for one of several questions: that question alone, with its own answers, and
+/// where it stands among them.
+fn one_of(request: &PermissionAsk, questions: &[airband_core::agent::Asked], at: usize) -> PermissionAsk {
+    let q = &questions[at];
+    let text = format!("{} of {}: {}", at + 1, questions.len(), q.text.trim());
+    PermissionAsk { question: Some(airband_core::agent::Asked { text, choices: q.choices.clone() }), ..request.clone() }
+}
+
+/// His answers to several questions as one reply: each question, then what he said to it.
+fn answered(questions: &[airband_core::agent::Asked], answers: &[String]) -> String {
+    questions.iter().zip(answers).map(|(q, a)| format!("\"{}\": {}", q.text.trim(), a.trim())).collect::<Vec<_>>().join("\n")
+}
+
 /// The same, for a request that can also be answered somewhere else meanwhile (at the tool's own screen):
 /// `still` is asked every few seconds whether the tool is still waiting, and when it is not the question is
 /// taken back. When the tool could no longer be heard the answer is [`Answer::Lost`], never a settled request.
@@ -189,5 +221,41 @@ mod tests {
         asking.over("thread", "call_1", Some(&Answer::Lost));
         assert!(!asking.done("call_1"), "put to him again");
         assert!(asking.again.contains_key("thread"));
+    }
+
+    fn several() -> (PermissionAsk, Vec<airband_core::agent::Asked>) {
+        let asked = |text: &str, choices: &[&str]| airband_core::agent::Asked { text: text.into(), choices: choices.iter().map(|c| c.to_string()).collect() };
+        let questions = vec![asked("Which disk?", &["The NAS", "The internal disk"]), asked("How often?", &["Daily", "Weekly"])];
+        let request = PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: crate::adapters::agent_with("a1", "test"), what: "ask you something".into(), detail: String::new(), question: Some(asked("Which disk?\n\nHow often?", &[])), until: None, settled_in: None };
+        (request, questions)
+    }
+
+    #[test]
+    fn several_questions_are_put_one_at_a_time_with_their_own_answers_and_go_back_together() {
+        let (request, questions) = several();
+        let mut put = Vec::new();
+        let replies = ["The NAS", "said out loud: every Sunday"];
+        let reply = ask_each_with(&request, &questions, |one| {
+            // the rest of the request is as the tool gave it
+            assert_eq!((one.agent.id.as_str(), one.what.as_str()), ("a1", "ask you something"));
+            put.push(one.question.clone().unwrap());
+            Some((false, replies[put.len() - 1].to_string()))
+        });
+        // each on its own card, saying where it stands, with the answers it offered to tap
+        assert_eq!(put.iter().map(|q| (q.text.as_str(), q.choices.len())).collect::<Vec<_>>(), [("1 of 2: Which disk?", 2), ("2 of 2: How often?", 2)]);
+        // his answers go back together, each with its question
+        assert_eq!(reply.as_deref(), Some("\"Which disk?\": The NAS\n\"How often?\": said out loud: every Sunday"));
+    }
+
+    #[test]
+    fn a_question_left_unanswered_leaves_all_of_them_to_the_keyboard() {
+        let (request, questions) = several();
+        let mut asked = 0;
+        let reply = ask_each_with(&request, &questions, |_| {
+            asked += 1;
+            (asked == 1).then(|| (false, "The NAS".to_string()))
+        });
+        assert_eq!(reply, None);
+        assert_eq!(asked, 2, "nothing is asked after the one that went unanswered");
     }
 }

@@ -67,21 +67,42 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     let row = crate::adapters::words::tool_use(HARNESS, tool);
     let what = crate::adapters::leave::what(HARNESS, tool, input, Some(crate::adapters::leave::as_given(tool, input)))?;
     // Its tool for asking him something is not a thing to allow: it is a question, put to him as one. One
-    // question comes with the answers it offered; several are put together, for him to answer in his own words.
-    let question = (row["role"].as_str() == Some("question")).then(|| {
-        let asked: Vec<&Value> = input["questions"].as_array().into_iter().flatten().collect();
-        let text = asked.iter().filter_map(|q| q["question"].as_str()).map(str::trim).collect::<Vec<_>>().join("\n\n");
-        let choices = match asked.as_slice() {
-            [one] => one["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
-            _ => Vec::new(),
-        };
-        airband_core::agent::Asked { text, choices }
+    // question comes with the answers it offered. Several are this request all together; each is then put to him
+    // on its own with its own answers (`questions`, `adapters::ask_each`).
+    let question = (row["role"].as_str() == Some("question")).then(|| match asked(input).as_slice() {
+        [one] => one.clone(),
+        several => airband_core::agent::Asked { text: several.iter().map(|q| q.text.as_str()).collect::<Vec<_>>().join("\n\n"), choices: Vec::new() },
     })
     .filter(|q| !q.text.is_empty());
     // one too long to put in front of him whole is not asked on the phone: Claude Code asks at its keyboard
     let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question)?;
     // where the prompt is seen settled at the keyboard, or by Claude Code itself
     Some(PermissionAsk { settled_in: call_record(hook), ..ask })
+}
+
+/// The questions its agent asks him in one prompt (`AskUserQuestion`), each with the answers it offered: what
+/// `adapters::ask_each` puts to him one at a time. None for any other request.
+pub(crate) fn questions(hook: &Value) -> Vec<airband_core::agent::Asked> {
+    let Some((tool, input)) = crate::adapters::hooks::permission_hook(HOOKS, hook) else { return Vec::new() };
+    if crate::adapters::words::tool_use(HARNESS, tool)["role"].as_str() != Some("question") {
+        return Vec::new();
+    }
+    asked(input)
+}
+
+/// The questions in its tool's input for asking him something, in its order: each one's words, and the labels of
+/// the answers it offered. One with no words is no question.
+fn asked(input: &Value) -> Vec<airband_core::agent::Asked> {
+    input["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|q| {
+            let text = q["question"].as_str().map(str::trim).filter(|t| !t.is_empty())?.to_string();
+            let choices = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            Some(airband_core::agent::Asked { text, choices })
+        })
+        .collect()
 }
 
 /// Where Claude Code writes down how the call a PermissionRequest hook is for comes out: the transcript of the
@@ -508,7 +529,7 @@ static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { l
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, and
 /// switch between logins.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, settled: Some(settled) }), context: Some(context) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }), context: Some(context) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
@@ -971,6 +992,24 @@ mod tests {
         let no: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "use staging", plain.question.is_some())).unwrap();
         assert_eq!(no["hookSpecificOutput"]["decision"]["behavior"], "deny");
         assert!(no["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().ends_with("use staging"));
+    }
+    #[test]
+    fn several_questions_in_one_prompt_are_each_given_with_their_own_answers() {
+        let hook = json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": { "questions": [
+            { "question": "How should the Mac changes be checked?", "header": "Mac checks", "options": [{ "label": "macOS CI on PRs" }, { "label": "I'll check on my Mac" }] },
+            { "question": " How should the changes land? ", "header": "Merging", "options": [{ "label": "Small PRs, you merge" }, { "label": "Straight to main" }] },
+            { "question": "", "options": [{ "label": "a question with no words is none" }] }
+        ] } });
+        let questions = super::questions(&hook);
+        assert_eq!(questions, [
+            airband_core::agent::Asked { text: "How should the Mac changes be checked?".into(), choices: vec!["macOS CI on PRs".into(), "I'll check on my Mac".into()] },
+            airband_core::agent::Asked { text: "How should the changes land?".into(), choices: vec!["Small PRs, you merge".into(), "Straight to main".into()] },
+        ]);
+        // the request as a whole is all of them together; the hook puts each on its own
+        let whole = permission(&hook).unwrap().question.unwrap();
+        assert_eq!((whole.text.as_str(), whole.choices.len()), ("How should the Mac changes be checked?\n\nHow should the changes land?", 0));
+        // a request for leave has no questions
+        assert!(super::questions(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "ls" } })).is_empty());
     }
     #[test]
     fn subagents_starting_and_finishing_are_reported() {

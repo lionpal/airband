@@ -342,7 +342,10 @@ offer. All of it is worked out in the core, so every host shows the same thing.
 - Permission. A harness's permission prompt arrives as a question with Allow and Deny (`tower/permit/`).
   The buttons send `airband_core::radio::ALLOW` and `DENY`. Words of his own said in reply to the request are
   read by a model (`judge::consent`), and only a plain yes allows it. A "yes" not said in reply answers none.
-  The tower never answers one itself.
+  The tower never answers one itself. An agent's question through its harness's own asking tool comes the same
+  way, with the answers it offered as buttons. Several in one prompt are put one at a time by the hook, each
+  with its own buttons, and his answers go back together (`adapters::ask_each`, for any adapter that gives
+  `Permission::questions`); the tower and the radio see only single questions.
 
 ## Notifications
 
