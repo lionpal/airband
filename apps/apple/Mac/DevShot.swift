@@ -10,7 +10,7 @@ enum DevShot {
     private static var source: DispatchSourceSignal?
     private static var taken = 0
 
-    static func listen() {
+    @MainActor static func listen() {
         if let model = Dev.text("devListen") { hearOnce(model) }
         guard let folder = Dev.text("devShot") else { return }
         signal(SIGUSR1, SIG_IGN)
@@ -33,7 +33,7 @@ enum DevShot {
         NSLog("airband dev: shot %d, footprint %.1f MB", taken, footprint())
     }
 
-    private static func hearOnce(_ folder: String) {
+    @MainActor private static func hearOnce(_ folder: String) {
         let ears = RadioModel.shared.ownListening
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 5) {
             NSLog("airband dev: loading the listening model, footprint %.1f MB", footprint())

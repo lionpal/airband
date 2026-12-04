@@ -2,8 +2,8 @@
 # Build the radio core for iPhone, generate its Swift module, and generate the Xcode project.
 # Then: open apps/apple/Airband.xcodeproj and run it on a phone, or  scripts/build-apple.sh --device  to
 # compile the app for a device from here (unsigned, as a check), or  --simulator  for the simulator.
-# --mac  builds the core for the Mac instead (Apple silicon and Intel, as one library) and compiles the Mac app
-# (unsigned, into apps/apple/build), the same screens over the same core.
+# --mac  builds the core for the Mac instead (Apple silicon) and compiles the Mac app (unsigned, into
+# apps/apple/build), the same screens over the same core.
 set -e
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -16,11 +16,8 @@ case "$rust" in /*) ;; *) rust="$PWD/$rust" ;; esac
 if [ "$1" = "--mac" ]; then
   # the oldest macOS the Mac app runs on: the listening model needs 15, as on the phone it needs iOS 18
   export MACOSX_DEPLOYMENT_TARGET=15.0
+  # Apple silicon only: the listening model's package (PhononCoreML) uses Float16, which an Intel Mac has not
   cargo build --release -p airband-radio --target aarch64-apple-darwin
-  cargo build --release -p airband-radio --target x86_64-apple-darwin
-  # one library for both, where the project looks for it (project.yml, AIRBAND_CORE)
-  mkdir -p "$rust/universal-apple-darwin/release"
-  lipo -create "$rust/aarch64-apple-darwin/release/libairband_radio.a" "$rust/x86_64-apple-darwin/release/libairband_radio.a" -output "$rust/universal-apple-darwin/release/libairband_radio.a"
 else
   cargo build --release -p airband-radio --target aarch64-apple-ios
   # and for the simulator, which the project links when it builds for one. For the end-to-end suites
@@ -45,7 +42,7 @@ if [ "$1" = "--device" ]; then
   # by SDK, not by destination: this works on a Mac that has the iOS SDK but not the device platform download
   (cd apps/apple && xcodebuild -project Airband.xcodeproj -target Airband -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" build)
 elif [ "$1" = "--mac" ]; then
-  (cd apps/apple && xcodebuild -project Airband.xcodeproj -target AirbandMac -configuration "${AIRBAND_MAC_CONFIGURATION:-Debug}" -sdk macosx CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" build)
+  (cd apps/apple && xcodebuild -project Airband.xcodeproj -target AirbandMac -configuration "${AIRBAND_MAC_CONFIGURATION:-Debug}" -sdk macosx ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" build)
 elif [ "$1" = "--simulator" ]; then
   (cd apps/apple && xcodebuild -project Airband.xcodeproj -target Airband -configuration Debug -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" build)
 fi

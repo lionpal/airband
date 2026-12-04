@@ -51,7 +51,7 @@ func badgePicture(_ text: String, fill: UIColor, side: CGFloat, corner: CGFloat 
         fill.setFill()
         UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: side * corner).fill()
         let base = UIFont.systemFont(ofSize: side * letters, weight: .bold)
-        let font = base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: base.pointSize) } ?? base
+        let font = base.fontDescriptor.withDesign(.rounded).flatMap { UIFont(descriptor: $0, size: base.pointSize) } ?? base
         let words = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: UIColor(Colours.ground)])
         let size = words.size()
         words.draw(at: CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2))
