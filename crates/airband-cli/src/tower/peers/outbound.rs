@@ -99,7 +99,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
         return refused(Refused::Paused { why });
     }
     let station = config::station(&cfg);
-    let teammate = Teammate { computer: station.clone(), agent: asker_id.clone(), callsign: callsign.clone(), hop, to: Some(ask.to.agent.clone()) };
+    let teammate = Teammate { computer: station.clone(), agent: asker_id.clone(), callsign: callsign.clone(), hop, to: Some(ask.to.agent.clone()), start: ask.start };
     let message = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(thread.clone()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(ask.text.clone())], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &teammate);
     let message_id = message.message_id.clone();
     let sent = rpc::<a2a::SendMessageResponse>(app, &to_peer, a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None }))).await;
