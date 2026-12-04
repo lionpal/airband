@@ -193,9 +193,8 @@ import UIKit
     /// through headphones or a car. From the phone's own speaker it stops.
     private func wentAway() {
         Preparing.whileAway()
-        // where the sound goes now is the system's to say; whether the call goes on is the core's
-        let onPhone: [AVAudioSession.Port] = [.builtInSpeaker, .builtInReceiver]
-        let handsFree = AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { !onPhone.contains($0.portType) })
+        // where the sound goes now is the system's to say; whether that is hands free, and whether the call goes on, the core's
+        let handsFree = handsFreeRoute(outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.soundOutput))
         if desk.putAway(handsFree: handsFree) {
             voice.goOffDuty()
             refresh()

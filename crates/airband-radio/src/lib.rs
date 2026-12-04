@@ -9,6 +9,7 @@
 //! - `desk`: every paired computer as one: the merged chat, what is waiting, where his messages go
 //!   (`desk::fanout`: asking every computer the same thing at once)
 //! - `call`: the call-mode loop
+//! - `audio_policy`: how the host sets its sound up (which microphone, voice processing, the tones)
 //! - `voice`: outbound, words said aloud by the voice he chose on this device
 //! - `ears`: inbound, his speech to text, by the model or the service he chose on this device
 //! - `demo`: the pretend computer he can try the app with, its script in `demo/script.json`
@@ -46,6 +47,8 @@ use airband_core::relay::{Call, Direction, Keys};
 mod call;
 mod attaching;
 pub use attaching::*;
+mod audio_policy;
+pub use audio_policy::*;
 mod choices;
 mod demo;
 mod desk;
