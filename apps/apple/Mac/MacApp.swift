@@ -82,6 +82,11 @@ final class MacDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = Push.shared
     }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        DevShot.listen()
+        #endif
+    }
     /// The window closed is the app put away, as on the phone: it goes on, and the Dock brings the window back.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
