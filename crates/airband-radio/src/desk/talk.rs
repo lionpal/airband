@@ -131,7 +131,12 @@ impl crate::Microphone for DeskMic {
         self.shared.host.record_read()
     }
     fn record_stop(&self) {
-        self.shared.host.record_stop();
+        // only a turn the host is not recording a later one for stops it: an earlier one finishing late leaves
+        // the one he has open recording
+        let later = self.shared.state.lock().unwrap().recording.turn.is_some_and(|n| n > self.n);
+        if !later {
+            self.shared.host.record_stop();
+        }
         {
             let mut state = self.shared.state.lock().unwrap();
             if state.recording.turn == Some(self.n) {
