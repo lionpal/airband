@@ -86,24 +86,45 @@ impl Desk {
     /// Put an agent in another team: a room on screen with that agent's computer ([`DeskRoom::id`]), or a new
     /// team of the name he gave. `agent` is its id. The list shows it there at once. Blocks: call it off the
     /// main thread.
+    /// Wherever it goes, every agent opened in its folder, on every computer of his, goes there too, now and
+    /// later, unless he placed it himself: his computers are told as they are told his other choices. One whose
+    /// computer is older than that moves only there.
     pub fn move_agent(&self, agent: String, to: DeskTeamPick) -> Result<(), RadioError> {
         let radio = self.agent_radio(&agent)?;
+        let id = airband_core::ids::AgentId::new(agent.as_str());
         let pick = match to {
             DeskTeamPick::Room { room } => {
                 let state = self.shared.state.lock().unwrap();
-                let (_, team, _) = state.room(&room).ok_or(crate::choices::told(NO_TEAM))?;
-                // the same computer, by its id
-                let here = state.with_agent(&agent).map(|s| s.id());
-                if here.is_none() || here != state.room_computer(&room) {
-                    let callsign = state.everyone().into_iter().find(|a| a.id == agent).map(|a| a.callsign.clone()).unwrap_or_default();
-                    let computer = here.map(|c| state.computer_name(&c)).unwrap_or_default();
-                    return Err(crate::choices::told(super::view::moves_only_on(&callsign, &computer)));
+                state.room(&room).ok_or(crate::choices::told(NO_TEAM))?;
+                let computer = state.with_agent(&agent);
+                // the room's team on the agent's own computer, by its id there
+                let here = computer.and_then(|c| c.agents.iter().find(|a| a.room == room)).map(|a| a.team.clone());
+                let room_key = state.computers.iter().flat_map(|c| c.agents.iter()).find(|a| a.room == room).and_then(|a| a.team_key.clone());
+                let folder_key = state.everyone().into_iter().find(|a| a.id == agent).and_then(|a| a.folder_key.clone());
+                match (here, room_key, folder_key) {
+                    (Some(team), _, _) => airband_core::radio::TeamPick::Team { id: airband_core::ids::TeamId::new(team) },
+                    // a team of a project only his other computers have yet: its own computer makes it, told with
+                    // his other choices, now or when it is reached
+                    (None, Some(to), Some(from)) => {
+                        drop(state);
+                        self.want(|i| i.want_team_move(from, to, Some(id)));
+                        return Ok(());
+                    }
+                    (None, ..) => {
+                        let callsign = state.everyone().into_iter().find(|a| a.id == agent).map(|a| a.callsign.clone()).unwrap_or_default();
+                        let computer = computer.map(|c| state.computer_name(&c.id())).unwrap_or_default();
+                        return Err(crate::choices::told(super::view::moves_only_on(&callsign, &computer)));
+                    }
                 }
-                airband_core::radio::TeamPick::Team { id: airband_core::ids::TeamId::new(team) }
             }
             DeskTeamPick::New { name } => airband_core::radio::TeamPick::New { name },
         };
+        let folder_key = self.shared.state.lock().unwrap().everyone().into_iter().find(|a| a.id == agent).and_then(|a| a.folder_key.clone());
         let now = radio.move_agent(agent.clone(), pick)?;
+        // where it went, for every agent opened in its folder on every computer
+        if let (Some(from), Some(to)) = (folder_key, now.team_key.clone()) {
+            self.want(|i| i.want_team_move(from, to, Some(id)));
+        }
         {
             // shown as the tower now has it, without waiting for the next look at the feed
             let mut state = self.shared.state.lock().unwrap();
@@ -111,6 +132,9 @@ impl Desk {
                 for a in s.agents.iter_mut().filter(|a| a.id == agent) {
                     a.call(now.callsign.clone());
                     a.team = now.team.to_string();
+                    if now.team_key.is_some() {
+                        a.team_key = now.team_key.clone();
+                    }
                 }
                 s.settle_rooms();
             }
@@ -122,9 +146,19 @@ impl Desk {
     /// Rename one of his teams: `room` is its room on his screen ([`DeskRoom::id`]). Only what it is called
     /// changes: its agents, its room and its colour stay. Answers with the name it now has. Blocks: call it
     /// off the main thread.
+    /// A team of a project his other computers have too is called that on every one of them: they are told as
+    /// they are told his other choices, now or when each is reached.
     pub fn rename_team(&self, room: String, to: String) -> Result<String, RadioError> {
-        let (radio, team, _) = self.shared.state.lock().unwrap().room(&room).ok_or(crate::choices::told(NO_TEAM))?;
+        let ((radio, team, _), key) = {
+            let state = self.shared.state.lock().unwrap();
+            let key = state.computers.iter().flat_map(|c| c.agents.iter()).find(|a| a.room == room).and_then(|a| a.team_key.clone());
+            (state.room(&room).ok_or(crate::choices::told(NO_TEAM))?, key)
+        };
         let now = radio.rename_team(team, to)?;
+        if let Some(key) = key {
+            let name = now.clone();
+            self.want(|i| i.want_team_name(key, name));
+        }
         {
             // shown as the tower now has it, without waiting for the next look at the feed
             let mut state = self.shared.state.lock().unwrap();

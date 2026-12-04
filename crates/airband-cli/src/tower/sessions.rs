@@ -184,7 +184,13 @@ impl Inner {
                 Err(_) => log(format!("{} of {} was started under a team name that cannot be used", short_id(&agent.id), agent.harness)),
             }
         }
-        self.folder_team(agent.cwd.as_deref()?)
+        // where he put the agents opened in its folder, on any of his computers
+        let folder = agent.cwd.as_deref()?;
+        if let Some(team) = self.chosen_for_folder(folder) {
+            self.put(&agent.id, &team, Mover::Him);
+            return Some(team);
+        }
+        self.folder_team(folder)
     }
     /// Write down which team an agent was put in, by whom. Only the latest few hundred are remembered: the one
     /// placed longest ago is let go first.
@@ -451,7 +457,7 @@ mod tests {
         // a team he named himself keeps its name though another computer has a team of it
         let team = inner.team_at("/x/shop").unwrap();
         inner.rename_team(&team, "shop").unwrap();
-        inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "orders".into(), named: true }]);
+        inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "orders".into(), named: true }], &[]);
         assert!(inner.rename_agent("a", "orders").is_err(), "a name on another of his computers is taken too");
         assert_eq!(inner.rename_agent("a", "!!"), Err("An agent\u{2019}s name is letters and numbers, 32 at most.".to_string()));
         assert_eq!(inner.rename_agent("gone", "x"), Err(Say::NotRunning.said()));

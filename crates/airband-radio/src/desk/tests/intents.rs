@@ -301,6 +301,7 @@ fn reached_without_rounds(desk: &Desk, link: &str) -> (StationId, u64) {
         landing: Vec::new(),
         quick: Vec::new(),
         origin: Origin::Paired(link.to_string()),
+        team_keys: HashMap::new(),
     };
     let id = computer.id();
     state.computers.push(computer);

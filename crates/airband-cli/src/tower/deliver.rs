@@ -47,7 +47,7 @@ mod seam_tests {
 
     #[test]
     fn a_teams_folder_is_looked_for_on_the_disk_the_state_was_given() {
-        let team = Team { name: TeamName::new("shop").unwrap(), folder: Some("/work/shop".into()), named: false };
+        let team = Team { name: TeamName::new("shop").unwrap(), folder: Some("/work/shop".into()), named: false, key: None };
         assert_eq!(team.live_folder(&BTreeSet::new()), Some("/work/shop".into()));
         assert_eq!(team.live_folder(&BTreeSet::from(["/work/shop".to_string()])), None);
     }

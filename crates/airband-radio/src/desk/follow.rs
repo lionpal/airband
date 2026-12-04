@@ -8,7 +8,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
     let mut first = true;
     // what writes his summaries is being sent on a thread of its own: one at a time
     let reads_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut told_taken: Option<Vec<airband_core::routing::Callsign>> = None;
+    let mut told_taken: Option<Taken> = None;
     loop {
         // the tower is told whether the chat is in front of him: only then does having it count as seeing it
         radio.set_away(!shared.host.watching());
@@ -206,11 +206,16 @@ fn colour_teams(state: &mut State, station: &StationId) -> Option<crate::kept::S
     state.changed();
     let computer = state.computer(station)?;
     let rooms: Vec<String> = computer.agents.iter().map(|a| a.room.clone()).chain(computer.messages.iter().map(|m| m.room.clone())).collect();
-    let lost = state.colours.see(rooms);
+    // a project's room keeps the colour its team had on this computer before teams were keyed, and that id keeps
+    // the room's colour, for a notification that names it
+    let was = |c: &Computer| c.agents.iter().filter(|a| a.team_key.is_some()).map(|a| (a.room.clone(), c.own_room(&a.team))).collect::<Vec<_>>();
+    let aliases = was(computer);
+    let kept = state.colours.alias(&aliases);
+    let lost = state.colours.see(rooms).or(kept);
     if !state.computers.iter().all(|c| c.answered_at.is_some()) {
         return lost;
     }
-    let all: std::collections::BTreeSet<String> = state.computers.iter().flat_map(|c| c.agents.iter().map(|a| a.room.clone()).chain(c.messages.iter().map(|m| m.room.clone()))).filter(|r| !r.is_empty()).collect();
+    let all: std::collections::BTreeSet<String> = state.computers.iter().flat_map(|c| c.agents.iter().map(|a| a.room.clone()).chain(c.messages.iter().map(|m| m.room.clone())).chain(was(c).into_iter().map(|(_, own)| own))).filter(|r| !r.is_empty()).collect();
     // the later save holds both changes
     state.colours.keep_only(&all).or(lost)
 }
@@ -225,18 +230,25 @@ pub(super) fn read_agents(state: &mut State) -> Option<crate::kept::Save> {
     state.read.keep_only(&agents)
 }
 
+/// What a computer was told of the names its earlier ones use: their agents' callsigns, and their teams with
+/// which project each is.
+type Taken = (Vec<airband_core::routing::Callsign>, Vec<airband_core::radio::KeyedTeam>);
+
 /// Two computers number their agents without knowing of each other. The later one in his list is told the
-/// names the earlier ones use, whenever those change, and keeps off them. `told` is what it was told last.
-fn tell_taken(shared: &Shared, radio: &Radio, station: &StationId, told: &mut Option<Vec<airband_core::routing::Callsign>>) {
-    let (earliest, elsewhere): (bool, Vec<airband_core::routing::Callsign>) = {
+/// names the earlier ones use, whenever those change, and keeps off them, but for the names of teams of the
+/// same project as one of its own, which are the same team. `told` is what it was told last.
+fn tell_taken(shared: &Shared, radio: &Radio, station: &StationId, told: &mut Option<Taken>) {
+    let (earliest, elsewhere): (bool, Taken) = {
         let state = shared.state.lock().unwrap();
         let mut names: Vec<airband_core::routing::Callsign> = Vec::new();
+        let mut teams: Vec<airband_core::radio::KeyedTeam> = Vec::new();
         // the computers before this one in his list, as it is now
         let before: Vec<&Computer> = state.computers.iter().take_while(|s| s.id() != *station).collect();
         before.iter().flat_map(|s| s.agents.iter().map(|a| a.parts())).for_each(|c| if !names.contains(&c) { names.push(c) });
-        (before.is_empty(), names)
+        before.iter().flat_map(|s| s.agents.iter()).filter_map(|a| Some(airband_core::radio::KeyedTeam { name: a.group.clone(), key: a.team_key.clone()? })).for_each(|t| if !teams.contains(&t) { teams.push(t) });
+        (before.is_empty(), (names, teams))
     };
-    if !earliest && told.as_ref() != Some(&elsewhere) && radio.taken(&elsewhere) {
+    if !earliest && told.as_ref() != Some(&elsewhere) && radio.taken(&elsewhere.0, &elsewhere.1) {
         *told = Some(elsewhere);
     }
 }

@@ -172,6 +172,9 @@ pub(crate) struct Computer {
     quick: Vec<QuickMessage>,
     /// This computer's recent chat, oldest first.
     messages: Vec<ChatMessage>,
+    /// Which project each of its teams is, by the team's id, as its roster has said since the app opened: a
+    /// line of a team no agent of it is in now is still in that project's room.
+    team_keys: HashMap<String, airband_core::routing::TeamKey>,
 }
 /// What he is told when what he acted on is on a computer he is no longer paired with.
 pub(super) const UNPAIRED: &str = "That computer is no longer paired.";
@@ -214,6 +217,7 @@ impl Computer {
             open: HashSet::new(),
             landing: Vec::new(),
             quick: Vec::new(),
+            team_keys: HashMap::new(),
         };
         // the lines kept on the phone are in their rooms before any computer answers
         computer.settle_rooms();
@@ -231,15 +235,28 @@ impl Computer {
     pub(crate) fn his(&self) -> bool {
         self.origin.his()
     }
-    /// Each of its agents and messages is put in its room on his screen: this computer and its team, as one id.
+    /// Each of its agents and messages is put in its room on his screen: its team's project, the same room as
+    /// that project's team on his other computers, or, from a computer older than keys, this computer and its
+    /// team as one id.
     pub(crate) fn settle_rooms(&mut self) {
         let sid = self.id();
+        for a in &self.agents {
+            if let Some(key) = &a.team_key {
+                self.team_keys.insert(a.team.clone(), key.clone());
+            }
+        }
+        let keys = &self.team_keys;
         for a in &mut self.agents {
-            a.room = room_id(&sid, &a.team);
+            a.room = room_of(&sid, &a.team, keys);
         }
         for m in &mut self.messages {
-            m.room = room_id(&sid, &m.team);
+            m.room = room_of(&sid, &m.team, keys);
         }
+    }
+    /// The room a team of this computer was in before teams were keyed: this computer and the team, as one id.
+    /// What a notification names it by, and what its colour was kept under.
+    pub(crate) fn own_room(&self, team: &str) -> String {
+        room_id(&self.id(), team)
     }
 }
 /// Words of his that no tower could place, with who the asked tower thought they might be for.
@@ -359,6 +376,12 @@ impl State {
     /// Keep what he is looking at valid. A team he has just made stays open until its first agent shows; any
     /// other team or agent that is no longer there is let go, once a computer can be reached to say so.
     fn keep_focus(&mut self) {
+        // a room he made or looked at by the id it had before its team was keyed is the room it is in now
+        for room in [self.focus.made.as_mut(), self.focus.room.as_mut()].into_iter().flatten() {
+            if let Some(now) = Self::room_now_in(&self.computers, room) {
+                *room = now;
+            }
+        }
         let rooms: HashSet<String> = self.computers.iter().flat_map(|s| s.agents.iter().map(|a| a.room.clone())).collect();
         if self.focus.made.as_ref().is_some_and(|m| rooms.contains(m)) {
             self.focus.made = None;
@@ -476,9 +499,17 @@ impl State {
         self.uploads_mut().retain(|u| !(u.station == *computer && u.shown.state == UploadState::Ready && !still.contains(&u.shown.id)));
         self.uploads.len() != before
     }
-    /// Which computer a room on his screen is on, by its id.
-    fn room_computer(&self, room: &str) -> Option<StationId> {
-        self.computers.iter().find(|s| s.agents.iter().any(|a| a.room == room)).map(|s| s.id())
+    /// The room on his screen a room id means now: itself, or, for the id a room had before teams were keyed
+    /// (a notification's, a team just made), the room its team is in now. Nothing for a room no agent is in.
+    pub(crate) fn room_now(&self, room: &str) -> Option<String> {
+        Self::room_now_in(&self.computers, room)
+    }
+    fn room_now_in(computers: &[Computer], room: &str) -> Option<String> {
+        let all = || computers.iter().flat_map(|s| s.agents.iter().map(move |a| (s, a)));
+        if all().any(|(_, a)| a.room == room) {
+            return Some(room.to_string());
+        }
+        all().find(|(s, a)| s.own_room(&a.team) == room).map(|(_, a)| a.room.clone())
     }
     /// The computer a message is in.
     fn owner(&self, message: &str) -> Option<&Computer> {

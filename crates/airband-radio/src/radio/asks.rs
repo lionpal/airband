@@ -48,8 +48,14 @@ impl Radio {
         self.done::<at::End>(&airband_core::radio::EndAgent { agent: agent.into() })
     }
     /// Tell this computer which names his other computers' agents go by. Blocks.
-    pub(crate) fn taken(&self, callsigns: &[airband_core::routing::Callsign]) -> bool {
-        self.done::<at::Taken>(&airband_core::radio::Taken { callsigns: callsigns.to_vec() }).is_ok()
+    pub(crate) fn taken(&self, callsigns: &[airband_core::routing::Callsign], teams: &[airband_core::radio::KeyedTeam]) -> bool {
+        self.done::<at::Taken>(&airband_core::radio::Taken { callsigns: callsigns.to_vec(), teams: teams.to_vec() }).is_ok()
+    }
+
+    /// Tell the tower his choices about his teams, whole (`POST /v1/radio/teams`). A computer too old to have the
+    /// route says so (not found), and is not asked again until they change.
+    pub(crate) fn team_choices(&self, choices: &airband_core::radio::TeamChoices) -> Result<(), RadioError> {
+        self.done::<at::Teams>(choices)
     }
     /// Let a question go without answering it. Blocks: call it off the main thread.
     pub(crate) fn dismiss(&self, message: String) -> Result<(), RadioError> {

@@ -459,7 +459,9 @@ against the one compiled into the build being released (`scripts/publish-catalog
 
 The tower is the daemon on your computer. A radio is a client. An agent is anything that does work on your
 behalf and reports when it stops; the code also calls one a session. A room is one project: every agent working
-in the same folder. Rooms and callsigns make themselves from where agents run and what he named their sessions.
+in it, on any of his computers, by the project's team key (its git remote, else its folder under his home;
+`routing::TeamKey`). Rooms and callsigns make themselves from where agents run and what he named their sessions;
+what he renames or moves is kept on the phone and told to every computer (`POST teams`).
 
 ## For contributors
 

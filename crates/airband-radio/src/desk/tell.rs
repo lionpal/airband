@@ -90,6 +90,14 @@ pub(super) fn tell_owed(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Stat
     tell_tools(shared, radio, station, epoch);
     tell_brief(shared, radio, station, epoch);
     super::peers::tell_peers(shared, radio, station, epoch);
+    tell_teams(shared, radio, station, epoch);
+}
+
+/// Tell one computer his choices about his teams, whole, if it has not taken them yet.
+pub(super) fn tell_teams(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &StationId, epoch: u64) {
+    let Some((rev, choices)) = owed(shared, IntentKind::Teams, station, epoch, |i| &i.teams) else { return };
+    let reach = Reach::of(radio.team_choices(&choices));
+    settle(shared, IntentKind::Teams, station, rev, |i| &mut i.teams, &reach);
 }
 
 /// What `slot` wants, when that computer is still owed it on this connection and is not being sent it now: its
