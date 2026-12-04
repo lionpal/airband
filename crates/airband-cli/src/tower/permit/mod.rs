@@ -30,6 +30,8 @@ pub(super) struct Permit {
     pub(super) polled: Instant,
     /// It is a question of the agent's, not a request for leave: whatever he says is the answer.
     pub(super) question: bool,
+    /// A question of the agent's that takes several of the answers its line offers: he may pick any of them.
+    pub(super) multiple: bool,
     /// When the tool stops waiting on it, in seconds since 1970, if the tool said.
     pub(super) until: Option<u64>,
     /// For a request to start an agent here that an agent on another of his computers asked for: which computer
@@ -42,6 +44,8 @@ pub(super) struct Decided {
     pub(super) allow: bool,
     /// His reason, if he refused with one.
     pub(super) reason: String,
+    /// The answers he picked of a question that takes several, in the order it offered them. Empty otherwise.
+    pub(super) picked: Vec<String>,
 }
 
 /// A request nobody has settled is over this long after it was asked, however its tool still asks after it.
@@ -152,6 +156,8 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     let (id, entry_id) = (config::random_hex(8), nudge.unwrap_or_else(|| config::random_hex(8)));
     let what = ask.what.trim();
     // a question of the agent's is put as the question it is, with its own answers; anything else as "may I"
+    // several of its answers can be picked only where he has them to tap
+    let mut multiple = false;
     let (line, options, detail, more) = match &ask.question {
         Some(q) => {
             log(format!("{}: asks him a question", short_id(&session.agent.id)));
@@ -160,7 +166,9 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
             // a long question is shown by its opening; all of it is one tap away, as for any message
             let line = airband_core::prose::clip(&q.text, QUESTION_SHOWN);
             let more = !q.choices.is_empty() || q.text.chars().count() > QUESTION_SHOWN;
-            (line, if choices.len() == q.choices.len() { choices } else { Vec::new() }, all, more)
+            let options = if choices.len() == q.choices.len() { choices } else { Vec::new() };
+            multiple = q.multiple && !options.is_empty();
+            (line, options, all, more)
         }
         None => {
             log(format!("{}: asks permission ({} characters)", short_id(&session.agent.id), what.chars().count()));
@@ -172,14 +180,14 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     };
     // on a call it is read out like any other question
     inner.record(Entry { short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request::waiting(what)), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
-    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), until: ask.until, asker: None });
+    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), multiple, until: ask.until, asker: None });
     // he had the chat open a moment ago and may have put the phone down since: it is woken if so
     push::consider(app, &mut inner, &entry_id);
     inner.tell();
     if let Some(watch) = watch {
         watch_settled(app.clone(), id.clone(), entry_id.clone(), watch);
     }
-    Ok(PermissionState { id, state: agent::Leave::Pending, message: String::new(), wait_seconds: wait_for(app.cfg().permission_wait, ask.until) })
+    Ok(PermissionState { id, state: agent::Leave::Pending, wait_seconds: wait_for(app.cfg().permission_wait, ask.until), ..PermissionState::default() })
 }
 
 /// How long the harness is to wait on him now: his setting, and never past the tool's own time for it.
@@ -203,15 +211,15 @@ pub(super) async fn state(app: &Arc<App>, id: &str, wait: u64) -> PermissionStat
             None => return PermissionState { id: id.into(), state: agent::Leave::Gone, ..PermissionState::default() },
             Some(permit) => (permit.decided.clone(), permit.until),
         };
-        if let Some(Decided { allow, reason }) = decided {
+        if let Some(Decided { allow, reason, picked }) = decided {
             // handed over: the harness has its answer
             app.change().permits.remove(id);
-            return PermissionState { id: id.into(), state: if allow { agent::Leave::Allow } else { agent::Leave::Deny }, message: reason, wait_seconds: 0 };
+            return PermissionState { id: id.into(), state: if allow { agent::Leave::Allow } else { agent::Leave::Deny }, message: reason, wait_seconds: 0, picked };
         }
         // woken when the state changes, and only then looked at again
         if tokio::time::timeout_at(until, changes.changed()).await.is_err() {
             polled(app);
-            return PermissionState { id: id.into(), state: agent::Leave::Pending, message: String::new(), wait_seconds: wait_for(app.cfg().permission_wait, tool_until) };
+            return PermissionState { id: id.into(), state: agent::Leave::Pending, wait_seconds: wait_for(app.cfg().permission_wait, tool_until), ..PermissionState::default() };
         }
     }
 }
@@ -243,8 +251,9 @@ pub(super) fn withdraw(app: &App, id: &str, why: airband_core::agent::LeaveWithd
 
 /// How a request ended (`Inner::close_permit`).
 pub(super) enum Ended {
-    /// He answered: yes or no, his reason with a no, and the radio he answered from.
-    Answered { allow: bool, reason: String, radio: String },
+    /// He answered: yes or no, his reason with a no, the several he picked of a question that takes several, and
+    /// the radio he answered from.
+    Answered { allow: bool, reason: String, picked: Vec<String>, radio: String },
     /// The harness stopped waiting for the phone and is asking at its keyboard.
     AtKeyboard,
     /// The tool says it was settled at its keyboard: answered there, or refused by the tool itself.
@@ -342,9 +351,9 @@ impl Inner {
         let ended_before = self.ended.len();
         let (agent_id, entry) = match &ended {
             // his answer waits here for the harness to collect it
-            permit::Ended::Answered { allow, reason, .. } => {
+            permit::Ended::Answered { allow, reason, picked, .. } => {
                 let Some(permit) = self.permits.get_mut(id) else { return };
-                permit.decided = Some(permit::Decided { allow: *allow, reason: reason.clone() });
+                permit.decided = Some(permit::Decided { allow: *allow, reason: reason.clone(), picked: picked.clone() });
                 (permit.agent_id.clone(), permit.entry.clone())
             }
             _ => {

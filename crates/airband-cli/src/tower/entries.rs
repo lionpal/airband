@@ -390,6 +390,8 @@ impl Inner {
             text,
             options: e.options.clone(),
             recommended: e.recommended,
+            // several of its answers can be picked while its tool still waits on him
+            multiple: e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.multiple && p.decided.is_none())),
             read: e.read.clone(),
             own_session: e.own_session,
             seen: e.seen,

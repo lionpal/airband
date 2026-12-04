@@ -36,6 +36,10 @@ extension RadioModel {
     func tap(_ m: ChatMessage, _ tapped: Tapped) {
         tell("It was not sent.") { try self.desk.tap(messageId: m.id, tapped: tapped) }
     }
+    /// The answers he marked of a question that takes several, sent together, by their places.
+    func pickSeveral(_ m: ChatMessage, _ picks: [UInt32]) {
+        tell("It was not sent.") { try self.desk.pickSeveral(messageId: m.id, picks: picks) }
+    }
     /// Words sent as the answer to that message.
     func answer(_ m: ChatMessage, _ words: String) {
         tell("It was not sent.") { try self.desk.answer(messageId: m.id, text: words) }

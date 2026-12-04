@@ -173,6 +173,11 @@ pub struct Utterance {
     /// with `/`, and are passed on as they are.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spoken: bool,
+    /// The answers he picked of a message that takes several (`Message::multiple`), each by its place in the
+    /// message's `options`; `re` names the message. `text` is their words together, which is what the chat
+    /// shows and what a tower that does not read this passes on. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<u32>,
 }
 
 /// His words, and the label of the button he tapped, are left out of its debug form: their length only.
@@ -191,6 +196,7 @@ impl std::fmt::Debug for Utterance {
             .field("act", &self.act)
             .field("answers", &self.answers)
             .field("spoken", &self.spoken)
+            .field("picks", &self.picks)
             .finish()
     }
 }

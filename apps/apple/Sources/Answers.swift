@@ -76,6 +76,57 @@ struct Answers: View {
         .accessibilityLabel(marked ? "\(text), recommended" : text)
     }
 
+    /// The answers he has marked so far, of a question that takes several, by their places.
+    @State private var marked: Set<UInt32> = []
+
+    /// One answer of a question that takes several: a tap marks it or takes the mark off. Nothing goes yet. The
+    /// answers are the question's options in order, so the nth is the option at place n.
+    private func toggle(_ i: Int) -> some View {
+        let button = buttons[i]
+        let index = UInt32(i)
+        let on = marked.contains(index)
+        return Button {
+            if on { marked.remove(index) } else { marked.insert(index) }
+            Haptics.tap()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(on ? Palette.signal : Palette.quiet)
+                Text(button.words).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading).foregroundStyle(Palette.ink)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(button.recommended ? "\(button.words), recommended" : button.words)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// A question that takes several answers: each toggles a mark, and Send sends all he marked at once. His own
+    /// words, and handing it back, still answer it.
+    private var several: some View {
+        VStack(spacing: 10) {
+            ForEach(buttons.indices, id: \.self) { i in toggle(i) }
+            HStack(spacing: 10) {
+                Button {
+                    model.pickSeveral(m, marked.sorted())
+                    marked = []
+                    after()
+                } label: {
+                    Text("Send").font(.system(size: 16, weight: .bold))
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(marked.isEmpty ? Palette.raised : Palette.signal, in: RoundedRectangle(cornerRadius: 16))
+                        .foregroundStyle(marked.isEmpty ? Palette.quiet : Palette.ground)
+                }
+                .buttonStyle(.plain).disabled(marked.isEmpty)
+                if let back = handBack { respond(wide: false); yourCall(back) }
+            }
+        }
+    }
+
     private func yourCall(_ button: AnswerButton) -> some View {
         Button { model.tap(m, button.tapped); after() } label: {
             Text(button.stacked ?? button.words).font(.system(size: 13, weight: .heavy, design: .rounded)).tracking(1).lineSpacing(-2)
@@ -180,6 +231,8 @@ struct Answers: View {
             takeOver(agent)
         } else if m.permission, let allow = row.first(where: { $0.tapped == .allow }), let deny = row.first(where: { $0.tapped == .deny }) {
             leave(allow: allow, deny: deny)
+        } else if m.multiple && !buttons.isEmpty {
+            several
         } else if stacked {
             VStack(spacing: 10) {
                 ForEach(buttons.indices.dropLast(), id: \.self) { i in choice(i) }

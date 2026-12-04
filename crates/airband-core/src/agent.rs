@@ -179,6 +179,9 @@ pub struct Asked {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    /// He may pick several of `choices`, not just one: all he picks go back as his answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
 }
 
 /// Where a request for leave stands, for the harness that asked.
@@ -212,6 +215,11 @@ pub struct PermissionState {
     /// With `pending`: how many seconds in all the harness should keep waiting before asking in its own way.
     #[serde(default)]
     pub wait_seconds: u64,
+    /// With `deny`, for a question that takes several answers ([`Asked::multiple`]): the answers he picked, in
+    /// the order the question offered them. `message` then says them together, for a harness that takes words.
+    /// Empty when he answered in his own words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picked: Vec<String>,
 }
 
 /// How a turn ended that ended with nothing said ([`Event::Stopped`]).

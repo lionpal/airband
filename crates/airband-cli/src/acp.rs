@@ -567,7 +567,7 @@ enum Takes {
     Words,
     /// One of these, each as he reads it and as it is sent back.
     One(Vec<(String, String)>),
-    /// Some of these (he gives one from the phone).
+    /// Some of these: he picks any of them from the phone.
     Several(Vec<(String, String)>),
     /// Yes or no.
     YesNo,
@@ -614,7 +614,8 @@ fn form_fields(params: &Value) -> Option<Vec<Field>> {
                 Takes::YesNo => vec!["Yes".to_string(), "No".to_string()],
                 Takes::Words | Takes::Number { .. } => Vec::new(),
             };
-            Some(Field { key: key.clone(), takes, asked: airband_core::agent::Asked { text, choices }, note: None })
+            let multiple = matches!(takes, Takes::Several(_));
+            Some(Field { key: key.clone(), takes, asked: airband_core::agent::Asked { text, choices, multiple }, note: None })
         })
         .collect::<Option<_>>()?;
     // an optional field for words right after a field of choices is that choice's note: where his own words go
@@ -634,12 +635,20 @@ fn form_fields(params: &Value) -> Option<Vec<Field>> {
 /// its value; his own words go as they are where the field takes words, and, in place of a choice, into that
 /// choice's note (the choice itself then left unsaid). Nothing when an answer is not of the kind its field takes
 /// (words for a number, a yes or no, or a choice that has no note): the form is then not filled.
-fn form_content(fields: &[Field], answers: &[String]) -> Option<serde_json::Map<String, Value>> {
+fn form_content(fields: &[Field], answers: &[adapters::Answered]) -> Option<serde_json::Map<String, Value>> {
     let chosen = |each: &[(String, String)], said: &str| each.iter().find(|(label, value)| label == said || value == said).map(|(_, value)| value.clone());
     fields
         .iter()
         .zip(answers)
-        .map(|(f, said)| {
+        .map(|(f, answered)| {
+            let said = match answered {
+                // the several he picked of a field that takes several: each as its value
+                adapters::Answered::Picked(picked) => match &f.takes {
+                    Takes::Several(each) => return Some((f.key.clone(), json!(picked.iter().map(|p| chosen(each, p)).collect::<Option<Vec<_>>>()?))),
+                    _ => return None,
+                },
+                adapters::Answered::Words(said) => said,
+            };
             let value = match &f.takes {
                 Takes::Words => json!(said),
                 Takes::One(each) | Takes::Several(each) if chosen(each, said).is_none() => return Some((f.note.clone()?, json!(said))),
@@ -721,6 +730,27 @@ mod tests {
         // words where it takes a choice or a number fill nothing
         assert!(form_content(&fields, &["MySQL".into(), "Redis".into(), "Yes".into(), "4".into(), "shop".into()]).is_none());
         assert!(form_content(&fields, &["Postgres".into(), "Redis".into(), "Yes".into(), "four".into(), "shop".into()]).is_none());
+    }
+
+    #[test]
+    fn a_field_that_takes_several_is_a_question_that_takes_several_and_gets_all_he_picked() {
+        // an array of choices, as the protocol's elicitation schema has a multi-select (`items` with `enum` or `anyOf`)
+        let form = json!({ "mode": "form", "message": "Pick extras", "requestedSchema": { "type": "object", "properties": {
+            "extras": { "type": "array", "title": "Which extras?", "items": { "anyOf": [{ "const": "redis", "title": "Redis" }, { "const": "kafka", "title": "Kafka" }, { "const": "s3", "title": "S3" }] } },
+            "tags": { "type": "array", "title": "Which tags?", "items": { "type": "string", "enum": ["a", "b"] } },
+            "db": { "type": "string", "title": "Which database?", "enum": ["pg", "sqlite"] }
+        } } });
+        let fields = form_fields(&form).unwrap();
+        assert_eq!(fields.iter().map(|f| f.asked.multiple).collect::<Vec<_>>(), [true, true, false]);
+        let picked = |p: &[&str]| adapters::Answered::Picked(p.iter().map(|s| s.to_string()).collect());
+        let content = form_content(&fields, &[picked(&["Redis", "S3"]), picked(&["a", "b"]), "pg".into()]).unwrap();
+        assert_eq!(Value::Object(content), json!({ "extras": ["redis", "s3"], "tags": ["a", "b"], "db": "pg" }));
+        // one he tapped alone is still a list of one
+        let content = form_content(&fields, &["Kafka".into(), "a".into(), "sqlite".into()]).unwrap();
+        assert_eq!(Value::Object(content), json!({ "extras": ["kafka"], "tags": ["a"], "db": "sqlite" }));
+        // several for a field that takes one, or one it did not offer, fill nothing
+        assert!(form_content(&fields, &[picked(&["Redis"]), picked(&["a"]), picked(&["pg", "sqlite"])]).is_none());
+        assert!(form_content(&fields, &[picked(&["Redis", "Memcached"]), picked(&["a"]), "pg".into()]).is_none());
     }
 
     #[test]

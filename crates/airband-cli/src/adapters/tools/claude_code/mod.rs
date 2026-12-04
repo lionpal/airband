@@ -96,7 +96,8 @@ fn asked(input: &Value) -> Vec<airband_core::agent::Asked> {
         .filter_map(|q| {
             let text = q["question"].as_str().map(str::trim).filter(|t| !t.is_empty())?.to_string();
             let choices = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-            Some(airband_core::agent::Asked { text, choices })
+            // `multiSelect: true` lets him pick several (its own screen gives them back comma-separated)
+            Some(airband_core::agent::Asked { text, choices, multiple: q["multiSelect"].as_bool() == Some(true) })
         })
         .collect()
 }
@@ -1023,7 +1024,7 @@ mod tests {
         let plain = permission(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "ls" } })).unwrap();
         // its asking tool is a question to him, with the answers it offered, and his answer goes back in the tool's place
         let asked = permission(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": { "questions": [{ "question": "Free space on which disk?", "options": [{ "label": "The NAS" }, { "label": "The internal disk" }] }] } })).unwrap();
-        assert_eq!(asked.question, Some(airband_core::agent::Asked { text: "Free space on which disk?".into(), choices: vec!["The NAS".into(), "The internal disk".into()] }));
+        assert_eq!(asked.question, Some(airband_core::agent::Asked { text: "Free space on which disk?".into(), choices: vec!["The NAS".into(), "The internal disk".into()], multiple: false }));
         let answered: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "The NAS", asked.question.is_some())).unwrap();
         assert_eq!(answered["hookSpecificOutput"]["decision"]["behavior"], "deny");
         assert!(answered["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().contains("from the phone: The NAS"));
@@ -1042,14 +1043,36 @@ mod tests {
         ] } });
         let questions = super::questions(&hook);
         assert_eq!(questions, [
-            airband_core::agent::Asked { text: "How should the Mac changes be checked?".into(), choices: vec!["macOS CI on PRs".into(), "I'll check on my Mac".into()] },
-            airband_core::agent::Asked { text: "How should the changes land?".into(), choices: vec!["Small PRs, you merge".into(), "Straight to main".into()] },
+            airband_core::agent::Asked { text: "How should the Mac changes be checked?".into(), choices: vec!["macOS CI on PRs".into(), "I'll check on my Mac".into()], multiple: false },
+            airband_core::agent::Asked { text: "How should the changes land?".into(), choices: vec!["Small PRs, you merge".into(), "Straight to main".into()], multiple: false },
         ]);
         // the request as a whole is all of them together; the hook puts each on its own
         let whole = permission(&hook).unwrap().question.unwrap();
         assert_eq!((whole.text.as_str(), whole.choices.len()), ("How should the Mac changes be checked?\n\nHow should the changes land?", 0));
         // a request for leave has no questions
         assert!(super::questions(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "ls" } })).is_empty());
+    }
+    #[test]
+    fn a_question_that_takes_several_answers_is_put_as_one_and_answered_with_all_he_picked() {
+        // `AskUserQuestion` with `multiSelect: true`, as its input schema has it (sdk-tools.d.ts)
+        let hook = json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": { "questions": [
+            { "question": "Which features do you want to enable?", "header": "Features", "options": [{ "label": "Dark mode" }, { "label": "Offline" }, { "label": "Sync" }], "multiSelect": true }
+        ] } });
+        let asked = permission(&hook).unwrap().question.unwrap();
+        assert_eq!(asked, airband_core::agent::Asked { text: "Which features do you want to enable?".into(), choices: vec!["Dark mode".into(), "Offline".into(), "Sync".into()], multiple: true });
+        // `multiSelect: false`, or none, takes one
+        let mut one = hook.clone();
+        one["tool_input"]["questions"][0]["multiSelect"] = json!(false);
+        assert!(!permission(&one).unwrap().question.unwrap().multiple);
+        one["tool_input"]["questions"][0].as_object_mut().unwrap().remove("multiSelect");
+        assert!(!permission(&one).unwrap().question.unwrap().multiple);
+        // all he picked go back as Claude Code's own screen gives them: comma-separated
+        let picked = crate::adapters::Answered::Picked(vec!["Dark mode".into(), "Sync".into()]);
+        let answered: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, &picked.said(), true)).unwrap();
+        assert!(answered["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().contains("from the phone: Dark mode, Sync\n"));
+        // and among several questions, each with its own
+        let questions = super::questions(&hook);
+        assert_eq!(crate::adapters::one_reply(&questions, &[picked]), "\"Which features do you want to enable?\": Dark mode, Sync");
     }
     #[test]
     fn subagents_starting_and_finishing_are_reported() {
