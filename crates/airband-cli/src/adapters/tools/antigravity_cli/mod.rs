@@ -381,9 +381,10 @@ static HOOKS: &[(HookEvent, On)] = &[
     (HookEvent::Stop, crate::adapters::hooks::on("Stop", 5)),
 ];
 
-/// What Antigravity CLI can do: report through hooks, list its open conversations, and read a request for leave
-/// of one held through the Agent Client Protocol in its own way. Its hooks read what is printed as JSON, and
-/// take an empty object as nothing to say.
+/// What Antigravity CLI can do: report through hooks, list its open conversations, read a request for leave
+/// of one held through the Agent Client Protocol in its own way, and list airband's MCP server in its own
+/// user-level `config/mcp_config.json`. Its hooks read what is printed as JSON, and take an empty object as
+/// nothing to say.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None, advice: None }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
@@ -391,9 +392,17 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     glance: Some(glance),
     ran: Some(ran),
     commands: Some(commands::commands),
+    mcp: Some(mcp_folder),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };
+
+/// The folder its user-level list of MCP servers is under (`~/.gemini`, the row's `mcp_servers.file` in it),
+/// only once it has been run on this computer: its own folder is there, as for its hooks. `~/.gemini` alone is
+/// not enough, since Gemini CLI keeps its things there too.
+fn mcp_folder() -> Option<PathBuf> {
+    state().is_dir().then(home)
+}
 
 /// Its hooks file, only once it has been run on this computer: its own folder is there.
 fn hooks_file() -> Option<crate::adapters::hooks::File> {
