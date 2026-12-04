@@ -1,25 +1,66 @@
 import PhotosUI
+import UniformTypeIdentifiers
 import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
 
-/// The tile in the + panel that opens his photos.
-struct AttachTile: View {
+/// The two tiles in the + panel, side by side: his photos, and any file (Files on a phone, an open panel on a Mac).
+struct AttachTiles: View {
     let done: () -> Void
 
     var body: some View {
-        AttachPicker(done: done) {
-            HStack(spacing: 10) {
-                Image(systemName: "photo.on.rectangle.angled").font(.system(size: 18, weight: .semibold))
-                Text("Photo or video").font(.system(size: 16, weight: .semibold))
-                Spacer()
-                Image(systemName: "plus").font(.system(size: 14, weight: .bold)).foregroundStyle(Palette.quiet)
+        HStack(spacing: 8) {
+            AttachPicker(done: done) {
+                // the whole name where it fits, the short one on a narrow phone
+                AttachTileLabel(symbol: "photo.on.rectangle.angled") {
+                    ViewThatFits(in: .horizontal) { Text("Photo or video"); Text("Photos") }
+                }
             }
-            .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 54)
-            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.read.opacity(0.55), lineWidth: 1))
+            .accessibilityLabel("Photo or video")
+            FilePicker(done: done) {
+                AttachTileLabel(symbol: "doc") { Text("File") }
+            }
+            .accessibilityLabel("File")
         }
+    }
+}
+
+/// How a tile in the + panel looks: its symbol and its name, half the panel wide.
+private struct AttachTileLabel<Name: View>: View {
+    let symbol: String
+    @ViewBuilder var name: () -> Name
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
+            name().font(.system(size: 16, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 54)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.read.opacity(0.55), lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// Opens the system's file picker from whatever it is given to look like (Files on a phone, an open panel on a
+/// Mac), for any kind of file, as many at once as the photo picker takes, and adds what he picks to what he is
+/// about to say. `done` runs once something has been added.
+struct FilePicker<Label: View>: View {
+    @EnvironmentObject var model: RadioModel
+    @State private var picking = false
+    var done: () -> Void = {}
+    @ViewBuilder var label: () -> Label
+
+    var body: some View {
+        Button(action: { picking = true }, label: label)
+            .buttonStyle(.plain)
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: Prepare.rules.mostAtOnce > 1) { result in
+                guard case .success(let urls) = result, !urls.isEmpty else { return }
+                model.attach(files: urls)
+                done()
+            }
     }
 }
 
