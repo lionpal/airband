@@ -37,7 +37,9 @@ final class Voice: NSObject, @unchecked Sendable {
     #endif
     private var keepAlive: AVAudioPlayer?
     private var tone: AVAudioPlayer?
-    private enum Mode { case idle, speaking, listening(handsFree: Bool) }
+    /// `pressed`: he opened the microphone himself. Only then is his music paused; listening for his reply after
+    /// something was read to him only turns it down.
+    private enum Mode { case idle, speaking, listening(handsFree: Bool, pressed: Bool) }
     /// How long the microphone takes to open, from his press to the first sound caught: debug level, never
     /// what he said.
     private let micLog = Logger(subsystem: "dev.airband", category: "mic")
@@ -59,6 +61,9 @@ final class Voice: NSObject, @unchecked Sendable {
         super.init()
         #if os(iOS)
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        // from the start, anything of ours that sounds mixes with his music: the system's own way, until
+        // something is set, stops other apps' sound the moment we play or record anything
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         #endif
         NotificationCenter.default.addObserver(self, selector: #selector(reconfigured(_:)), name: .AVAudioEngineConfigurationChange, object: recEngine)
     }
@@ -154,7 +159,13 @@ final class Voice: NSObject, @unchecked Sendable {
                 pausedOthers = false
                 audio.asyncAfter(deadline: .now() + 0.7) { [weak self] in
                     guard let self, case .idle = self.now, !self.isRecording else { return }
-                    try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
+                    // nothing of ours may be playing as it is let go, the silent keep-alive included: with any
+                    // sound running iOS refuses to let it go, and the music app is never told to play again
+                    self.keepAlive?.stop()
+                    self.tone?.stop()
+                    if (try? self.session.setActive(false, options: .notifyOthersOnDeactivation)) == nil {
+                        NSLog("airband: the audio could not be let go for the music to play again")
+                    }
                     try? self.session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
                     try? self.session.setActive(true)
                     if self.keepAlive?.isPlaying == false { self.keepAlive?.play() }
@@ -164,11 +175,15 @@ final class Voice: NSObject, @unchecked Sendable {
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             case .speaking:
                 try session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
-            // listening pauses his music, so he is not talking over it; it plays again when he is done (above)
-            case .listening(handsFree: true):
+            // listening for his reply, not opened by him: his music is turned down, not paused
+            case .listening(handsFree: true, pressed: false):
+                try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker, .duckOthers])
+            // the microphone he opened pauses his music, so he is not talking over it; it plays again when he is
+            // done (above)
+            case .listening(handsFree: true, pressed: true):
                 pausedOthers = true
                 try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
-            case .listening(handsFree: false):
+            case .listening(handsFree: false, _):
                 // with no Bluetooth microphone allowed, the input is the phone's own (or a wired headset's), and
                 // headphones keep playing over A2DP. Not `.voiceChat`, which turns the Bluetooth call microphone on
                 pausedOthers = true
@@ -403,7 +418,7 @@ final class Voice: NSObject, @unchecked Sendable {
             self.recLock.lock()
             let capturing = self.recording
             self.recLock.unlock()
-            let started = capturing ? false : self.start(handsFree: !onScreen, pressed: pressed)
+            let started = capturing ? false : self.start(handsFree: !onScreen, pressed: pressed, his: true)
             self.recLock.lock(); self.held = started; self.opening = false; self.recLock.unlock()
         }
     }
@@ -435,7 +450,7 @@ final class Voice: NSObject, @unchecked Sendable {
             held = false
             recLock.unlock()
             // not opened by his press: a call listening for his reply, hands free
-            let ok = mine ? true : start(handsFree: true, pressed: DispatchTime.now())
+            let ok = mine ? true : start(handsFree: true, pressed: DispatchTime.now(), his: false)
             coreHas = ok ? capture : nil
             return ok
         }
@@ -444,11 +459,11 @@ final class Voice: NSObject, @unchecked Sendable {
     /// Milliseconds since `t`.
     private static func ms(since t: DispatchTime) -> UInt64 { (DispatchTime.now().uptimeNanoseconds - t.uptimeNanoseconds) / 1_000_000 }
 
-    private func start(handsFree: Bool, pressed: DispatchTime) -> Bool {
+    private func start(handsFree: Bool, pressed: DispatchTime, his: Bool) -> Bool {
         halt()
         capture += 1
         recLock.lock(); captured.removeAll(); recLock.unlock()
-        set(.listening(handsFree: handsFree))
+        set(.listening(handsFree: handsFree, pressed: his))
         let input = recEngine.inputNode
         #if os(iOS)
         micLog.debug("session ready \(Voice.ms(since: pressed), privacy: .public) ms after the press, input \(self.session.currentRoute.inputs.first?.portType.rawValue ?? "none", privacy: .public)")
@@ -467,7 +482,7 @@ final class Voice: NSObject, @unchecked Sendable {
             #endif
             recEngine.stop()
             recEngine.reset()
-            set(.listening(handsFree: handsFree))
+            set(.listening(handsFree: handsFree, pressed: his))
             from = recEngine.inputNode.outputFormat(forBus: 0)
         }
         guard from.sampleRate > 0, from.channelCount > 0,
