@@ -51,6 +51,17 @@
     "command": "command"
   },
   "with": {
+    "mcp_servers": {
+      "file": "config/mcp_config.json",
+      "grammar": "json",
+      "at": [
+        "mcpServers"
+      ],
+      "command": "split",
+      "with": {
+        "disabled": false
+      }
+    },
     "program": "agy",
     "home": ".gemini",
     "state": "antigravity-cli",

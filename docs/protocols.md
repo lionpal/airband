@@ -707,7 +707,8 @@ The rules, all the receiving tower's:
   and pair limits, and a quiet line in his chat says "Started an agent in <team> for <callsign> on <computer>".
 - **His coding tools know.** While messages between computers are on, the tower puts `airband mcp` in each coding
   tool's own user-level list of MCP servers (Claude Code `~/.claude.json` `mcpServers`, Codex `~/.codex/config.toml`
-  `[mcp_servers.airband]`, OpenCode `opencode.json` `mcp.servers`; the shape is each tool's row,
+  `[mcp_servers.airband]`, OpenCode `opencode.json` `mcp.servers`, Antigravity CLI `~/.gemini/config/mcp_config.json`
+  `mcpServers`; the shape is each tool's row,
   `with.mcp_servers`), carrying airband's mark (`--put-there-by-airband`) as its hooks do; off, and on `airband
   uninstall`, it takes out exactly that entry. A server of that name without the mark is his and left alone.
 - **No words in logs.** The tower's log has ids, sizes, hops, states and timings. The chat keeps each message as

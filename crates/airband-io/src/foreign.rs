@@ -1,6 +1,7 @@
 //! A JSON file of another tool's (its settings, where airband's hooks go). It is his, and may hold far more than
 //! airband's part, so it is never set aside, never taken for empty when it cannot be read, and never written over
-//! then: only a file that is not there starts empty. It can be written only once it has been read, which the
+//! then: only a file that is not there, or that holds nothing but blanks (Antigravity CLI leaves its
+//! `mcp_config.json` with no bytes in it), starts empty. It can be written only once it has been read, which the
 //! type makes sure of. A write keeps the permissions it had; a new one can be read only by its owner.
 use crate::files::{write_keeping, write_new_keeping};
 use serde::{Serialize, de::DeserializeOwned};
@@ -17,11 +18,12 @@ pub struct Foreign<T> {
 
 impl<T: Serialize + DeserializeOwned + Default> Foreign<T> {
     /// Read it. Err, saying why, when it is there and cannot be read or is not JSON of that shape: then there is
-    /// nothing to write it with.
+    /// nothing to write it with. One that is there with nothing but blanks in it has nothing to lose: empty.
     pub fn open(path: &Path) -> Result<Foreign<T>, String> {
         let read = now(path)?;
         let value = match &read {
             None => T::default(),
+            Some(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => T::default(),
             Some(bytes) => serde_json::from_slice(bytes).map_err(|e| format!("{} is not valid JSON; fix it first ({e})", path.display()))?,
         };
         Ok(Foreign { path: path.to_path_buf(), read, value })
@@ -128,6 +130,15 @@ mod tests {
         good.value = json!({"a": 1});
         good.write().unwrap();
         assert_eq!(Foreign::<Value>::open(&dir.join("good.json")).unwrap().value, json!({"a": 1}));
+        // one that is there with nothing in it starts empty, and is still not written over once changed meanwhile
+        let blank = dir.join("blank.json");
+        std::fs::write(&blank, "").unwrap();
+        let mut empty = Foreign::<Value>::open(&blank).unwrap();
+        assert_eq!(empty.value, Value::Null);
+        std::fs::write(&blank, r#"{"his":1}"#).unwrap();
+        empty.value = json!({"ours": 1});
+        assert!(empty.write().is_err());
+        assert_eq!(std::fs::read_to_string(&blank).unwrap(), r#"{"his":1}"#);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

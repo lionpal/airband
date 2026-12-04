@@ -409,14 +409,51 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_cli_gets_a_server_in_its_own_mcp_config_as_agy_mcp_add_writes_one() {
+        let dir = folder();
+        let f = file("antigravity-cli", &dir);
+        assert_eq!(f.path, dir.join("config/mcp_config.json"));
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        // as `agy mcp add his npx his-server` (1.5.15) writes it: keys in order, two spaces, a line break at the end
+        let his = "{\n  \"mcpServers\": {\n    \"his\": {\n      \"args\": [\n        \"his-server\"\n      ],\n      \"command\": \"npx\",\n      \"disabled\": false\n    }\n  }\n}\n";
+        std::fs::write(&f.path, his).unwrap();
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::Changed);
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::AsItWas);
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&f.path).unwrap()).unwrap();
+        // the shape `agy mcp add airband -- <program> mcp --put-there-by-airband` writes
+        assert_eq!(now["mcpServers"]["airband"], json!({ "command": EXE, "args": ["mcp", OURS], "disabled": false }));
+        assert_eq!(now["mcpServers"]["his"]["command"], "npx");
+        assert_eq!(f.unregister().unwrap(), Done::Changed);
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), his, "taken out, the file is as it was");
+        // the file agy leaves before any server is added is empty: on makes the list, off takes it away again
+        std::fs::write(&f.path, "").unwrap();
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::Changed);
+        assert_eq!(f.unregister().unwrap(), Done::Changed);
+        let left: Value = serde_json::from_str(&std::fs::read_to_string(&f.path).unwrap()).unwrap();
+        assert_eq!(left, json!({}));
+        // one written by agy itself, with airband's mark, is taken as airband's: nothing to change
+        std::fs::write(&f.path, format!("{{\n  \"mcpServers\": {{\n    \"airband\": {{\n      \"args\": [\n        \"mcp\",\n        \"{OURS}\"\n      ],\n      \"command\": \"{EXE}\",\n      \"disabled\": false\n    }}\n  }}\n}}\n")).unwrap();
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::AsItWas);
+        // agy reads comments and trailing commas in its file; a file with them is not read here, so never written
+        let commented = "{\n  // his note\n  \"mcpServers\": {},\n}\n";
+        std::fs::write(&f.path, commented).unwrap();
+        assert!(f.register(Path::new(EXE)).is_err());
+        assert!(f.unregister().is_err());
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), commented);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_server_of_his_called_airband_is_never_replaced_or_taken_out() {
         let dir = folder();
         for (tool, his) in [
             ("claude-code", "{\"mcpServers\":{\"airband\":{\"type\":\"stdio\",\"command\":\"his-own\",\"args\":[]}}}"),
             ("codex", "[mcp_servers.airband]\ncommand = \"his-own\"\n"),
             ("opencode", "{\"mcp\":{\"servers\":{\"airband\":{\"type\":\"local\",\"command\":[\"his-own\",\"mcp\"]}}}}"),
+            ("antigravity-cli", "{\"mcpServers\":{\"airband\":{\"command\":\"his-own\",\"args\":[\"mcp\"],\"disabled\":false}}}"),
         ] {
             let f = file(tool, &dir);
+            std::fs::create_dir_all(f.path.parent().unwrap()).unwrap();
             std::fs::write(&f.path, his).unwrap();
             assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::HisOwn, "{tool}");
             assert_eq!(f.unregister().unwrap(), Done::HisOwn, "{tool}");
@@ -428,8 +465,9 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_is_never_written_over() {
         let dir = folder();
-        for tool in ["claude-code", "codex", "opencode"] {
+        for tool in ["claude-code", "codex", "opencode", "antigravity-cli"] {
             let f = file(tool, &dir);
+            std::fs::create_dir_all(f.path.parent().unwrap()).unwrap();
             std::fs::write(&f.path, "{ his, half [").unwrap();
             assert!(f.register(Path::new(EXE)).is_err(), "{tool}");
             assert!(f.unregister().is_err(), "{tool}");
