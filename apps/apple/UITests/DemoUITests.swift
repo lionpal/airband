@@ -204,6 +204,25 @@ final class ComposerUITests: DemoTestCase {
         XCTAssert(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "airband.dev")).firstMatch.waitForExistence(timeout: 5), "tapping the paste button pasted nothing")
     }
 
+    /// The + opens his photos and any file, side by side as two tiles of one height; File opens the system's
+    /// file picker.
+    func testPlusOffersPhotosAndAFileSideBySide() {
+        launch()
+        let plus = app.buttons["Attach"]
+        XCTAssert(plus.waitForExistence(timeout: 10), "no + button")
+        plus.tap()
+        let photos = app.buttons["Photo or video"], file = app.buttons["File"]
+        XCTAssert(file.waitForExistence(timeout: 5), "the + panel has no File")
+        XCTAssert(photos.exists, "the + panel has no Photo or video")
+        XCTAssertEqual(photos.frame.midY, file.frame.midY, accuracy: 1, "the two are not in one row: \(photos.frame) \(file.frame)")
+        XCTAssertEqual(photos.frame.height, file.frame.height, accuracy: 1)
+        XCTAssertEqual(photos.frame.width, file.frame.width, accuracy: 2, "the two are not half the panel each")
+        XCTAssertLessThan(photos.frame.maxX, file.frame.minX, "Photo or video is not left of File")
+        file.tap()
+        // the system's document picker, which runs apart from the app: its Cancel button is in the app's tree
+        XCTAssert(app.buttons["Cancel"].waitForExistence(timeout: 10), "File did not open the file picker")
+    }
+
     /// The demo's Settings list has no Accounts row (it is for a paired computer): the page is opened as that row
     /// would open it, by its development switch.
     func testAccountsOffersTheCommandToAdd() throws {

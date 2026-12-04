@@ -123,6 +123,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         recommended: None,
         permission: false,
         pictures: Vec::new(),
+        files: Vec::new(),
         links: Vec::new(),
         agent: Some(o.agent.clone()).filter(|a| !a.is_empty()),
         station: several.then(|| o.station.to_string()),

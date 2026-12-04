@@ -273,6 +273,45 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     let _ = std::fs::remove_file(&kept);
 }
 
+// A file with no picture (a PDF) shows in his line as a chip, by the name he picked it under and its size, with
+// how far it has got, from the moment he sends it; once the phone lets go of it, by the name his computer's chat
+// gives it.
+#[test]
+fn a_file_with_no_picture_shows_in_his_line_by_name_and_size() {
+    let desk = desk_with(vec![(link(1), Arc::default())]);
+    desk.set_links(vec![link(1)]);
+    let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
+    let up = airband_core::encode::random_hex(12);
+    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "Q3 report.pdf".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "Q3 report.pdf".into(), look: None });
+    assert_eq!(desk.send("see the report".into(), None, None, None), None);
+    let line = desk.view().feed.into_iter().find(|m| m.sending).expect("his line is not shown");
+    assert!(line.pictures.is_empty(), "a file with no picture is shown with none");
+    assert_eq!(line.files, [ChatFile { name: "Q3 report.pdf".into(), bytes: 12, sent: Some(0.25) }]);
+    // his computer's chat has the line, the file by the name it keeps it under; the phone still holds its own
+    let id = line.id.clone();
+    let theirs = ChatFile { name: "Q3-report.pdf".into(), bytes: 12, sent: None };
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { his: true, files: vec![theirs.clone()], ..msg(&id, 50, "you", "", false) });
+    assert_eq!(desk.view().feed.into_iter().find(|m| m.id == id).unwrap().files[0].name, "Q3 report.pdf");
+    // let go of by the phone: as his computer has it
+    desk.shared.state.lock().unwrap().changing().looks_mut().clear();
+    assert_eq!(desk.view().feed.into_iter().find(|m| m.id == id).unwrap().files, [theirs]);
+    desk.stop();
+}
+
+#[test]
+fn a_file_larger_than_his_computer_takes_is_refused_before_any_of_it_goes() {
+    let desk = desk_with(vec![(link(1), Arc::default())]);
+    desk.set_links(vec![link(1)]);
+    let big = std::env::temp_dir().join(format!("airband-big-{}.zip", airband_core::encode::random_hex(6)));
+    // sparse: as large as it says, with nothing written
+    std::fs::File::create(&big).unwrap().set_len(airband_core::radio::rules::ATTACHMENT_MOST + 1).unwrap();
+    let refused = desk.attach(big.display().to_string(), "big.zip".into(), None, None, None, None).unwrap_err();
+    assert_eq!(refused.said(), "This file is over 600 MB, too big to send.");
+    assert!(desk.view().uploads.is_empty(), "nothing of it was shown as on its way");
+    desk.stop();
+    let _ = std::fs::remove_file(&big);
+}
+
 /// Wait until the view says the video `id` is no longer on its way.
 fn video_settled(desk: &Desk, id: &str) -> Option<DeskVideo> {
     for _ in 0..300 {

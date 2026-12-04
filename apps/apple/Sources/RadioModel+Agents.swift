@@ -237,6 +237,7 @@ extension RadioModel {
     func detach(_ item: TrayItem) {
         if let id = item.attachment { desk.detach(id: id) }
         if let source = item.source { try? FileManager.default.removeItem(at: source) }
+        if let copy = item.copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
         tray.removeAll { $0.id == item.id }
     }
 

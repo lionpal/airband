@@ -51,12 +51,22 @@ pub struct AttachRules {
     /// larger than `frame_side`.
     pub thumb_side: u32,
     pub frame_side: u32,
+    /// The most one file may be, in bytes: one larger is refused before any of it is sent
+    /// ([`attach_refusal`]).
+    pub most_bytes: u64,
 }
 
 /// How what he attaches is made ready to send.
 #[uniffi::export]
 pub fn attach_rules() -> AttachRules {
-    AttachRules { kinds: vec![AttachKind::Photo, AttachKind::Video], photo_long_side: PHOTO_LONG_SIDE, photo_quality: PHOTO_QUALITY, video_size: VideoSize::Qhd960x540, most_at_once: MOST_AT_ONCE, recent_at_once: RECENT_AT_ONCE, thumb_side: THUMB_SIDE, frame_side: FRAME_SIDE }
+    AttachRules { kinds: vec![AttachKind::Photo, AttachKind::Video], photo_long_side: PHOTO_LONG_SIDE, photo_quality: PHOTO_QUALITY, video_size: VideoSize::Qhd960x540, most_at_once: MOST_AT_ONCE, recent_at_once: RECENT_AT_ONCE, thumb_side: THUMB_SIDE, frame_side: FRAME_SIDE, most_bytes: airband_core::radio::rules::ATTACHMENT_MOST }
+}
+
+/// Why a file of `bytes` cannot be attached, in words for him: it is larger than his computer takes. Nothing when
+/// it can. The host asks before it copies a file he picked; [`crate::Desk::attach`] keeps to it as well.
+#[uniffi::export]
+pub fn attach_refusal(bytes: u64) -> Option<String> {
+    airband_core::radio::rules::too_large(bytes)
 }
 
 /// What the `number`th thing he attached is called when it is sent: its ending says what it is.
@@ -127,5 +137,13 @@ mod tests {
         assert_eq!(rules.kinds, [AttachKind::Photo, AttachKind::Video]);
         assert!(rules.photo_quality > 0.0 && rules.photo_quality <= 1.0);
         assert!(rules.recent_at_once <= rules.most_at_once && rules.thumb_side <= rules.frame_side);
+    }
+
+    #[test]
+    fn a_file_larger_than_his_computer_takes_is_refused_before_it_is_sent() {
+        let most = attach_rules().most_bytes;
+        assert_eq!(attach_refusal(most), None);
+        assert_eq!(attach_refusal(12_000), None);
+        assert_eq!(attach_refusal(most + 1).as_deref(), Some("This file is over 600 MB, too big to send."));
     }
 }

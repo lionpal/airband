@@ -279,6 +279,7 @@ struct Mine: View {
             if beside { PictureStrip(m: m, height: 104, still: true).accessibilityIdentifier("picture") }
             VStack(alignment: .leading, spacing: 6) {
             if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: true).accessibilityIdentifier("picture") }
+            if !m.files.isEmpty { SentFiles(files: m.files) }
             VStack(alignment: .trailing, spacing: 4) {
                 Text(whole ? model.whole(m) : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                     .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }

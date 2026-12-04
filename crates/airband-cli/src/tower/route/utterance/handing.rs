@@ -108,7 +108,7 @@ fn answering(app: &App, re: Option<&str>) -> impl Fn(&str) -> String {
 /// What reached its agents is kept in the chat as his, they are no longer waiting on him, and he is told who it
 /// reached.
 #[expect(clippy::too_many_arguments, reason = "who it was for, what he said, and what came of sending it, kept together")]
-pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, Reached { mut sent, mut failed, queued, saying }: Reached, shown: Option<String>, shown_files: Vec<airband_core::radio::Picture>) -> Reply {
+pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_id: String, Reached { mut sent, mut failed, queued, saying }: Reached, shown: Option<String>, shown_files: crate::tower::attachments::Described) -> Reply {
     let mut inner = app.change();
     // a tool that has already said what came of its message has settled it; the others are waited on, and his
     // line shows as held while one holds it
@@ -142,7 +142,7 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
         // what he sees of his own message is his words, without the list of file paths that the agent got
         let entry = Entry::his(message_id, &sent, to.rest.clone());
         let held = if !queued.is_empty() { Some(Held::Queued) } else { held_there.then_some(Held::There) };
-        inner.record(Entry { short: shown.or(entry.short.clone()), pictures: shown_files, held, ..entry });
+        inner.record(Entry { short: shown.or(entry.short.clone()), pictures: shown_files.pictures, files: shown_files.files, held, ..entry });
     }
     let sent_names: Vec<String> = sent.iter().map(|s| inner.called(s).said).collect();
     let failed_names: Vec<String> = failed.iter().map(|(s, _)| inner.called(s).said).collect();

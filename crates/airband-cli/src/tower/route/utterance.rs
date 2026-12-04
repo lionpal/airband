@@ -50,7 +50,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     // files that came with his words: where each is on this computer, for whoever the words go to, and the
     // pictures to show beside them in the chat
     let (files, shown_files) = match app.attachments.describe(&said.attachments).await {
-        Ok(described) => described,
+        Ok(mut described) => (std::mem::take(&mut described.told), described),
         Err(why) => return Reply { undelivered: Some(Box::new(Undelivered::Files)), ..say(why) },
     };
     // starting a new agent comes next: it is addressed to the tower, not to anyone on the radio
