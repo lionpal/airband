@@ -62,6 +62,10 @@ struct SetupView: View {
                     Section {
                         // off until he turns it on; on, his computers are introduced to each other
                         Toggle("Agents on your computers can message each other", isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() }))
+                        // off until he turns it on; on, an agent there is started without a card (his chat still says so)
+                        if model.settings?.peers == true {
+                            Toggle("Agents can start agents", isOn: Binding(get: { model.settings?.peersStart == true }, set: { model.desk.setPeersStart(on: $0); model.refresh() }))
+                        }
                     } header: {
                         Text("Experimental")
                     }

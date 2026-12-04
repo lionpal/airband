@@ -48,6 +48,9 @@ pub struct DeskSettings {
     pub for_phone: bool,
     /// Agents on his computers can message each other: experimental, off until he turns it on.
     pub peers: bool,
+    /// Agents can start agents on his other computers without asking him first: experimental, off until he turns
+    /// it on, and shown only while the one above is on.
+    pub peers_start: bool,
     /// The first run, while he is going through it.
     pub first_run: Option<FirstRun>,
 }
@@ -230,6 +233,7 @@ impl Desk {
             brief: self.summary_brief(),
             for_phone: self.for_phone(),
             peers: self.peers_on(),
+            peers_start: self.peers_start_on(),
         })
     }
 }
