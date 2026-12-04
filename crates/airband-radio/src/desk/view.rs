@@ -210,7 +210,7 @@ impl Desk {
             if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) } else { !from_archived && room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
         };
         // a question his answer to is on its way is answered: the card and his answer change together, once
-        let answering: HashSet<String> = state.computers.iter().flat_map(|s| s.radio.unsent()).filter(|o| o.undelivered.is_none()).filter_map(|o| o.re).collect();
+        let answering = state.answering();
         // a message between agents on two computers: in the chat of each agent it is about, and their teams'
         let shown = |m: &ChatMessage| match &m.peer {
             Some(p) => !p.agents.is_empty() && agent.as_ref().is_none_or(|a| p.agents.contains(a)) && room.as_ref().is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && p.agents.contains(&x.id))),

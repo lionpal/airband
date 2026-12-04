@@ -38,6 +38,7 @@ mod pins;
 mod pairing;
 pub use pairing::{KeptLinks, LinksNow};
 mod reading;
+mod recent;
 mod records;
 mod rules;
 mod send;
