@@ -17,7 +17,8 @@ A relay and a tower in a throwaway folder (tools/harness.py), with a stand-in ag
 ever on it. The checks themselves are XCTests in the app (apps/apple/EndToEnd), run with `xcodebuild test`: it
 pairs from a fresh link, sees the computer's name and picture, types to the agent and gets its answer in the chat,
 sees two agents started meanwhile in a new team (one of them renamed) in its list at once, and with the relay gone
-has what it typed wait and go once the relay is back. What only the computer's side can do (a new pairing link,
+has what it typed wait and go once the relay is back. A file of any kind (a PDF) goes through the relay in parts and with
+his words: the agent is told it is a file, by its safe name, and his line shows it by name and size. What only the computer's side can do (a new pairing link,
 the relay stopped and started, what the agent was given) the test asks of this script over a small local HTTP
 server: its routes are written once, in apps/apple/EndToEnd/control.json, which this script serves and the tests
 read. What each test came to is read from xcodebuild's result bundle, as data.
