@@ -59,6 +59,15 @@ extension View {
     func darkPage() -> some View {
         background(Palette.ground.ignoresSafeArea()).foregroundStyle(Palette.ink).preferredColorScheme(.dark)
     }
+    /// A sheet's buttons drawn as the window draws them on a Mac: their words, with no grey bezel. A sheet does
+    /// not take the window's button style (`MacApp`), so each sets it again. The phone's are as they were.
+    @ViewBuilder func windowButtons() -> some View {
+        #if os(macOS)
+        buttonStyle(.borderless)
+        #else
+        self
+        #endif
+    }
 }
 extension Binding {
     /// Whether an optional holds something, for an alert or a sheet shown while it does. Set to false, it
