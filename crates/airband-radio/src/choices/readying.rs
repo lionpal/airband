@@ -51,7 +51,8 @@ pub struct Readying {
 }
 
 impl Readying {
-    pub(super) fn of(step: ReadyStep, m: &Model) -> Readying {
+    /// `on`: the kind of device it is got ready on, as he is told it.
+    pub(super) fn of(step: ReadyStep, m: &Model, on: DeviceKind) -> Readying {
         let (download, engine_at) = parts(m);
         let engine = 1.0 - engine_at;
         let (done, step_ends) = match step {
@@ -79,21 +80,22 @@ impl Readying {
             ReadyStep::WaitingNetwork => format!("{what} waits for the network"),
             _ => format!("Getting {getting} ready \u{b7} {percent}%"),
         };
+        let this = on.this();
         let talking = match m.job {
-            Job::Voice => format!("The voice on this phone is getting ready ({percent}%)."),
-            Job::Summary => format!("Summaries on this phone are getting ready ({percent}%)."),
-            Job::Ears => format!("Listening on this phone is getting ready ({percent}%). Your words will show up when it\u{2019}s done."),
+            Job::Voice => format!("The voice on {this} is getting ready ({percent}%)."),
+            Job::Summary => format!("Summaries on {this} are getting ready ({percent}%)."),
+            Job::Ears => format!("Listening on {this} is getting ready ({percent}%). Your words will show up when it\u{2019}s done."),
         };
         Readying { step, done, step_ends, line, talking }
     }
 }
 
 /// What the ring and its lines show at this step for the listening model this build starts with, whatever this
-/// phone has: for a development build's screenshot of each step (`-airband.devReadying`).
+/// phone has: for a development build's screenshot of each step (`-airband.devReadying`), on this kind of device.
 #[uniffi::export]
-pub fn readying_shown(step: ReadyStep) -> Option<Readying> {
+pub fn readying_shown(step: ReadyStep, device: DeviceKind) -> Option<Readying> {
     let m = airband_core::catalog::current().models.iter().find(|m| m.job == Job::Ears && crate::models::needs_preparing(m))?.clone();
-    Some(Readying::of(step, &m))
+    Some(Readying::of(step, &m, device))
 }
 
 impl Chooser {
@@ -113,7 +115,7 @@ impl Chooser {
             let (done, of) = crate::models::steps_in(&crate::models::folder(&self.dir, &m)).unwrap_or((0, 0));
             ReadyStep::Preparing { done, of }
         };
-        let r = Readying::of(step, &m);
+        let r = Readying::of(step, &m, self.kind());
         Some((m, r))
     }
 
@@ -146,7 +148,7 @@ mod tests {
     #[test]
     fn the_ring_moves_only_on_facts_and_a_step_with_no_measure_is_shown_as_under_way() {
         let m = model(true);
-        let at = |step| Readying::of(step, &m);
+        let at = |step| Readying::of(step, &m, DeviceKind::Phone);
         // waiting for its turn, or for a network: nothing done, the download's part under way
         assert_eq!((at(ReadyStep::WaitingTurn).done, at(ReadyStep::WaitingTurn).step_ends), (0.0, DOWNLOAD_PART));
         assert_eq!(at(ReadyStep::WaitingNetwork).line, "Listening waits for the network");
@@ -166,7 +168,7 @@ mod tests {
         let all = at(ReadyStep::Preparing { done: 3, of: 3 });
         assert_eq!((all.done, all.step_ends), (1.0, 1.0));
         // a model with nothing to get ready after its download: the download is the whole ring
-        let plain = Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &model(false));
+        let plain = Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &model(false), DeviceKind::Phone);
         assert_eq!(plain.done, 0.5);
     }
 
@@ -175,13 +177,13 @@ mod tests {
         // a row that says another measure is shown in it (it was one model's ratio, written in the code)
         let mut m = model(true);
         m.with.insert(crate::models::field::DOWNLOAD_PART.name().into(), serde_json::json!(0.5));
-        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &m).done, 0.25);
-        assert_eq!(Readying::of(ReadyStep::Preparing { done: 1, of: 2 }, &m).done, 0.75);
+        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &m, DeviceKind::Phone).done, 0.25);
+        assert_eq!(Readying::of(ReadyStep::Preparing { done: 1, of: 2 }, &m, DeviceKind::Phone).done, 0.75);
         // one that does not say: each fills the whole ring in turn
         m.with.remove(crate::models::field::DOWNLOAD_PART.name());
-        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &m).done, 0.5);
-        assert_eq!(Readying::of(ReadyStep::Preparing { done: 1, of: 2 }, &m).done, 0.5);
-        assert_eq!((Readying::of(ReadyStep::Preparing { done: 0, of: 0 }, &m).done, Readying::of(ReadyStep::Preparing { done: 0, of: 0 }, &m).step_ends), (0.0, 1.0));
+        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &m, DeviceKind::Phone).done, 0.5);
+        assert_eq!(Readying::of(ReadyStep::Preparing { done: 1, of: 2 }, &m, DeviceKind::Phone).done, 0.5);
+        assert_eq!((Readying::of(ReadyStep::Preparing { done: 0, of: 0 }, &m, DeviceKind::Phone).done, Readying::of(ReadyStep::Preparing { done: 0, of: 0 }, &m, DeviceKind::Phone).step_ends), (0.0, 1.0));
     }
 
     #[test]
@@ -195,9 +197,20 @@ mod tests {
     fn a_voice_on_its_way_is_told_as_the_voice_never_as_listening() {
         // a voice model's card said "Listening waits for the network" while it downloaded
         let voice = Model { job: Job::Voice, ..model(false) };
-        assert_eq!(Readying::of(ReadyStep::WaitingNetwork, &voice).line, "The voice waits for the network");
-        assert_eq!(Readying::of(ReadyStep::WaitingTurn, &voice).line, "The voice waits for the other download");
-        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &voice).line, "Getting the voice ready \u{b7} 50%");
-        assert!(!Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &voice).talking.contains("Listening"));
+        assert_eq!(Readying::of(ReadyStep::WaitingNetwork, &voice, DeviceKind::Phone).line, "The voice waits for the network");
+        assert_eq!(Readying::of(ReadyStep::WaitingTurn, &voice, DeviceKind::Phone).line, "The voice waits for the other download");
+        assert_eq!(Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &voice, DeviceKind::Phone).line, "Getting the voice ready \u{b7} 50%");
+        assert!(!Readying::of(ReadyStep::Downloading { got: 1, of: 2 }, &voice, DeviceKind::Phone).talking.contains("Listening"));
+    }
+
+    #[test]
+    fn on_a_mac_each_job_getting_ready_is_said_as_on_this_mac() {
+        let ears = model(true);
+        let half = ReadyStep::Downloading { got: 1, of: 2 };
+        assert_eq!(Readying::of(half.clone(), &ears, DeviceKind::Mac).talking, "Listening on this Mac is getting ready (10%). Your words will show up when it\u{2019}s done.");
+        assert_eq!(Readying::of(half.clone(), &Model { job: Job::Voice, ..model(false) }, DeviceKind::Mac).talking, "The voice on this Mac is getting ready (50%).");
+        assert_eq!(Readying::of(half.clone(), &Model { job: Job::Summary, ..model(false) }, DeviceKind::Mac).talking, "Summaries on this Mac are getting ready (50%).");
+        // the phone's words are as they were
+        assert_eq!(Readying::of(half, &Model { job: Job::Voice, ..model(false) }, DeviceKind::Phone).talking, "The voice on this phone is getting ready (50%).");
     }
 }

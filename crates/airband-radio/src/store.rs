@@ -94,6 +94,8 @@ pub(crate) struct Store {
     pub(crate) moved: std::sync::Condvar,
     /// Who is told when what he said could not be kept, once until it can be again.
     host: Option<Arc<dyn RadioHost>>,
+    /// The kind of device it is kept on, as its host says: for what he is told when it could not be kept.
+    on: DeviceKind,
     /// `radio.json`: the chat.
     chat: crate::kept::File<Chat>,
     /// `outbox.json`: his unsent words.
@@ -102,6 +104,7 @@ pub(crate) struct Store {
 
 impl Store {
     pub(crate) fn open(data_dir: &str, host: Option<Arc<dyn RadioHost>>) -> Store {
+        let on = host.as_ref().map(|h| h.device_kind()).unwrap_or_default();
         let tell = |told: Option<String>| {
             if let (Some(told), Some(host)) = (told, &host) {
                 host.told(told);
@@ -109,11 +112,11 @@ impl Store {
         };
         // what a save that failed costs him is said for both files at once (`Store::change`)
         let (outbox, mut outbox_file) = crate::kept::File::<Outbox>::open(data_dir, "outbox.json", "What you sent that has not gone yet", "");
-        tell(outbox_file.opened.take());
+        tell(outbox_file.opened.take().map(|d| d.told(on)));
         let mut saved = Saved { outbox: outbox.into_outgoing(), ..Saved::default() };
         // what a build from before kept of his words beside the chat comes over first, so the chat alone is at
         // stake when a line of it cannot be read
-        let (before, done, damaged) = on_disk::before(data_dir);
+        let (before, done, damaged) = on_disk::before(data_dir, on);
         tell(damaged);
         if !before.is_empty() {
             for o in before {
@@ -126,10 +129,10 @@ impl Store {
             }
         }
         let (chat, mut chat_file) = crate::kept::File::<Chat>::open(data_dir, "radio.json", "This computer's chat", "");
-        tell(chat_file.opened.take());
+        tell(chat_file.opened.take().map(|d| d.told(on)));
         let outbox = std::mem::take(&mut saved.outbox);
         saved = Saved { outbox, ..chat.into_saved() };
-        Store { saved: Mutex::new(saved), moved: std::sync::Condvar::new(), host, chat: chat_file, outbox: outbox_file }
+        Store { saved: Mutex::new(saved), moved: std::sync::Condvar::new(), host, on, chat: chat_file, outbox: outbox_file }
     }
     /// Where fetched pictures are kept: beside the saved chat, or in the system's temporary folder when the
     /// host keeps nothing.
@@ -175,9 +178,9 @@ impl Store {
         let (outbox_saved, chat_saved) = (outbox_save.map(crate::kept::Save::saved), chat_save.saved());
         // one word for him for each change, the first time in a row either could not be kept
         let told = match (outbox_saved.as_ref().and_then(airband_io::kept::Saved::news), chat_saved.news()) {
-            (Some(why), Some(_)) => Some(format!("{} {}", crate::kept::not_kept(why), lost(true, true))),
-            (Some(why), None) => Some(format!("{} {}", crate::kept::not_kept(why), lost(true, false))),
-            (None, Some(why)) => Some(format!("{} {}", crate::kept::not_kept(why), lost(false, true))),
+            (Some(why), Some(_)) => Some(format!("{} {}", crate::kept::not_kept(why, self.on), lost(true, true))),
+            (Some(why), None) => Some(format!("{} {}", crate::kept::not_kept(why, self.on), lost(true, false))),
+            (None, Some(why)) => Some(format!("{} {}", crate::kept::not_kept(why, self.on), lost(false, true))),
             (None, None) => None,
         };
         self.moved.notify_all();

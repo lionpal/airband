@@ -8,6 +8,7 @@
 //! meaning, so nothing a phone kept is lost or read differently.
 //!
 //! A secret is never logged, printed or shown: the types that carry one say only that they do.
+use crate::engines::DeviceKind;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -19,10 +20,14 @@ pub(crate) const LINKS: &str = "airband.links";
 /// Apple's systems give for it (`errSecDecode`), as the app gave it before.
 pub const UNDECODABLE: i32 = -26275;
 
-/// What he is told when his keys cannot be read yet (the phone has not been unlocked since it started).
-pub(crate) const KEYS_UNREAD: &str = "Can\u{2019}t read your keys yet. Unlock your phone and try again.";
+/// What he is told when his keys cannot be read yet (the device has not been unlocked since it started).
+pub(crate) fn keys_unread(on: DeviceKind) -> String {
+    format!("Can\u{2019}t read your keys yet. Unlock {} and try again.", on.your())
+}
 /// What he is told when a key could not be kept.
-pub(crate) const KEY_NOT_KEPT: &str = "Couldn\u{2019}t keep your key on this phone. Try again.";
+pub(crate) fn key_not_kept(on: DeviceKind) -> String {
+    format!("Couldn\u{2019}t keep your key on {}. Try again.", on.this())
+}
 
 /// Which of the host's places a secret is kept in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -103,11 +108,11 @@ pub(crate) enum KeyNotKept {
 }
 
 impl KeyNotKept {
-    /// What he is told.
-    pub(crate) fn words(self) -> &'static str {
+    /// What he is told, on this kind of device.
+    pub(crate) fn words(self, on: DeviceKind) -> String {
         match self {
-            KeyNotKept::Unread => KEYS_UNREAD,
-            KeyNotKept::NotWritten => KEY_NOT_KEPT,
+            KeyNotKept::Unread => keys_unread(on),
+            KeyNotKept::NotWritten => key_not_kept(on),
         }
     }
 }
@@ -241,8 +246,10 @@ mod tests {
         vault.write(SecretPlace::AppOnly, KEYS.into(), b"{}".to_vec());
         vault.full.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(keep_key(&vault, "deepgram", Some("dg-1")), Err(KeyNotKept::NotWritten));
-        assert_eq!(KeyNotKept::Unread.words(), KEYS_UNREAD);
-        assert_eq!(KeyNotKept::NotWritten.words(), KEY_NOT_KEPT);
+        assert_eq!(KeyNotKept::Unread.words(DeviceKind::Phone), "Can\u{2019}t read your keys yet. Unlock your phone and try again.");
+        assert_eq!(KeyNotKept::NotWritten.words(DeviceKind::Phone), "Couldn\u{2019}t keep your key on this phone. Try again.");
+        assert_eq!(KeyNotKept::Unread.words(DeviceKind::Mac), "Can\u{2019}t read your keys yet. Unlock your Mac and try again.");
+        assert_eq!(KeyNotKept::NotWritten.words(DeviceKind::Mac), "Couldn\u{2019}t keep your key on this Mac. Try again.");
     }
 
     #[test]

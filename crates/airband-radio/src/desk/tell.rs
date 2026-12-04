@@ -64,7 +64,7 @@ impl Desk {
     /// it is kept, and whatever each computer that can be reached now is owed is sent to it.
     pub(super) fn want(&self, change: impl FnOnce(&mut Intents) -> bool) {
         let (changed, save) = self.shared.state.lock().unwrap().intents.change(change);
-        if let Some(lost) = save.write() {
+        if let Some(lost) = save.write(self.shared.chooser.kind()) {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
@@ -130,7 +130,7 @@ pub(super) fn settle<T, R>(shared: &Shared, kind: IntentKind, station: &StationI
         state.telling.retain(|(k, s)| !(*k == kind && s == station));
         state.intents.change(|i| if let Some(now) = slot(i).as_mut().filter(|n| n.rev == rev) { now.record(station, reach) }).1
     };
-    if let Some(lost) = save.write() {
+    if let Some(lost) = save.write(shared.chooser.kind()) {
         shared.host.note(lost);
     }
 }
@@ -151,7 +151,7 @@ pub(super) fn tell_tools(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
         let same = state.intents.now.tools.as_ref().is_some_and(|i| i.wanted == tools);
         (!same).then(|| state.intents.change(|i| i.want_tools(tools)).1)
     };
-    if let Some(lost) = lost.and_then(crate::kept::Save::write) {
+    if let Some(lost) = lost.and_then(|s| s.write(shared.chooser.kind())) {
         shared.host.note(lost);
     }
     let Some((rev, tools)) = owed(shared, IntentKind::Tools, station, epoch, |i| &i.tools) else { return };

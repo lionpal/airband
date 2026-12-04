@@ -530,8 +530,8 @@ fn teams_on_two_computers_get_different_colours_that_last() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut colours = super::colours::Colours::open(dir.to_str().unwrap(), 6);
     // a team called shop on each of two computers: two rooms, by computer and team id, each its own colour
-    let _ = colours.see(["mini//w/shop".to_string(), "mini//w/shop".to_string()]).map(crate::kept::Save::write);
-    let _ = colours.see(["laptop//w/shop".to_string()]).map(crate::kept::Save::write);
+    let _ = colours.see(["mini//w/shop".to_string(), "mini//w/shop".to_string()]).map(|s| s.write(crate::engines::DeviceKind::Phone));
+    let _ = colours.see(["laptop//w/shop".to_string()]).map(|s| s.write(crate::engines::DeviceKind::Phone));
     assert_ne!(colours.of("mini//w/shop"), colours.of("laptop//w/shop"));
     // a room not seen yet has none
     assert_eq!(colours.of("laptop//w/garden"), None);
@@ -756,8 +756,8 @@ fn a_new_team_colour_counts_only_teams_on_his_screen() {
     let gone: std::collections::BTreeMap<String, u8> = (0..5u8).map(|c| (format!("old//w/{c}"), c)).collect();
     std::fs::write(dir.join("colours.json"), serde_json::to_string(&gone).unwrap()).unwrap();
     let mut colours = super::colours::Colours::open(dir.to_str().unwrap(), 6);
-    let _ = colours.see(["mini//w/shop".to_string()]).map(crate::kept::Save::write);
-    let _ = colours.see(["mini//w/garden".to_string()]).map(crate::kept::Save::write);
+    let _ = colours.see(["mini//w/shop".to_string()]).map(|s| s.write(crate::engines::DeviceKind::Phone));
+    let _ = colours.see(["mini//w/garden".to_string()]).map(|s| s.write(crate::engines::DeviceKind::Phone));
     // nothing on his screen has a colour yet: the first two are the first two colours
     assert_eq!((colours.of("mini//w/shop"), colours.of("mini//w/garden")), (Some(0), Some(1)));
     let _ = std::fs::remove_dir_all(&dir);
@@ -827,7 +827,7 @@ fn what_he_said_that_the_phone_could_not_keep_is_told_once() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     radio.queue("one".into(), None, None, None);
     radio.queue("two".into(), None, None, None);
-    let unkept = format!("{} {}", crate::kept::Unkept::NotAllowed.said(), crate::store::lost(true, true));
+    let unkept = format!("{} {}", crate::kept::Unkept::NotAllowed.said(crate::engines::DeviceKind::Phone), crate::store::lost(true, true));
     let told: Vec<String> = host.0.lock().unwrap().iter().filter(|t| **t == unkept).cloned().collect();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(told.len(), 1, "{told:?}");
@@ -879,9 +879,9 @@ fn each_computer_is_called_what_its_link_says_from_the_moment_it_is_paired_and_t
     let nameless = |n: &str| format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t{n}");
     let paired = again.set_links(vec![nameless("3")]);
     assert!(paired.links.is_empty());
-    assert_eq!(paired.unread, unread_links(1));
-    assert_eq!(again.set_links(vec![nameless("4"), nameless("5")]).unread, unread_links(2));
-    assert!(unread_links(2).is_some_and(|n| n.starts_with('2')) && unread_links(0).is_none());
+    assert_eq!(paired.unread, unread_links(1, DeviceKind::Phone));
+    assert_eq!(again.set_links(vec![nameless("4"), nameless("5")]).unread, unread_links(2, DeviceKind::Phone));
+    assert!(unread_links(2, DeviceKind::Phone).is_some_and(|n| n.starts_with('2')) && unread_links(0, DeviceKind::Phone).is_none());
     again.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1103,7 +1103,7 @@ fn a_no_with_a_reason_is_told_with_its_reason_whatever_its_status() {
 fn an_answer_kept_after_his_computer_had_trouble_is_told_as_kept() {
     let radio = radio_at(tower_saying(503, "{}"));
     let e = radio.answer_now("yes".into(), "q1".into(), None);
-    assert!(matches!(&e, AnswerOutcome::KeptForLater { why } if why.ends_with(crate::radio::KEPT_FOR_LATER)), "{e:?}");
+    assert!(matches!(&e, AnswerOutcome::KeptForLater { why } if why.ends_with(&crate::radio::kept_for_later(crate::engines::DeviceKind::Phone))), "{e:?}");
     assert_eq!(radio.unsent().len(), 1);
 }
 
@@ -1111,7 +1111,7 @@ fn an_answer_kept_after_his_computer_had_trouble_is_told_as_kept() {
 fn a_file_the_phone_cannot_read_is_not_told_as_his_computer_refusing() {
     let radio = radio_at(9);
     let e = radio.upload("f1", "/nonexistent/airband-test.mov", "a.mov", |_, _| true).unwrap_err();
-    assert_eq!(e, RadioError::here("read that file"));
+    assert_eq!(e, RadioError::here("read that file", crate::engines::DeviceKind::Phone));
 }
 
 #[cfg(unix)]
@@ -1156,7 +1156,7 @@ fn a_main_computer_the_phone_could_not_keep_is_told_once() {
     desk.set_main_computer("c2".into());
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    let unkept = format!("{} {}", crate::kept::Unkept::NotAllowed.said(), super::view::READ_LOST);
+    let unkept = format!("{} {}", crate::kept::Unkept::NotAllowed.said(crate::engines::DeviceKind::Phone), super::view::READ_LOST);
     let told: Vec<String> = host.0.lock().unwrap().iter().filter(|t| **t == unkept).cloned().collect();
     assert_eq!(told.len(), 1, "{told:?}");
 }
@@ -1341,7 +1341,7 @@ fn words_said_aloud_go_once_under_their_recordings_id_and_trying_again_never_sen
     use crate::takes::{Aim, Stage, Takes};
     use crate::ears::Got;
     let dir = crate::takes::tests::Folder::new();
-    let (takes, _) = Takes::open(&dir.path());
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     let state = State { computers: vec![station("mini", 1, &[("shop two", "shop")], Vec::new())], ..State::default() };
     let radio = state.computers[0].radio.clone();
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
@@ -1432,7 +1432,7 @@ fn agents_messaging_each_other_is_off_until_he_turns_it_on_and_turned_off_his_co
     assert!(kept.peers.as_ref().unwrap().wanted && kept.peers.unwrap().owed(&StationId::new("mini")));
     // two computers it introduced, kept by name only
     let save = desk.shared.state.lock().unwrap().intents.change(|i| i.introduced.insert((StationId::new("mini"), StationId::new("tower")))).1;
-    save.write();
+    save.write(crate::engines::DeviceKind::Phone);
     desk.set_peers(false);
     let kept = crate::desk::intents::KeptIntents::open(&at).now;
     assert!(!kept.peers.unwrap().wanted && kept.introduced.is_empty(), "off: introduced afresh when turned on again");
@@ -1582,7 +1582,7 @@ fn hearing_him_however_long_it_takes_never_holds_up_the_radios_other_work() {
     let senses = Arc::new(Senses::default());
     // a listening model the host runs, not ready yet: the microphone is read to his end all the same
     let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
-    senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
+    senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone))));
     let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses.clone(), Kept::open("", host.clone()), None).unwrap();
     let (heard, got) = std::sync::mpsc::channel();
     dictate(&radio, &senses, host.clone(), Box::new(move |l| heard.send(matches!(l, Listened::Nothing)).unwrap()));
@@ -1610,7 +1610,7 @@ fn on_a_call_nothing_is_read_to_him_while_he_is_talking_and_it_is_read_once_he_h
     let senses = Arc::new(Senses::default());
     senses.mouth.set(Some(crate::mouth::Own::Host));
     let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
-    senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
+    senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone))));
     let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses.clone(), Kept::open("", host.clone()), None).unwrap();
     radio.calling.store(true, Ordering::SeqCst);
     let speaking = || host.statuses.lock().unwrap().iter().any(|s| matches!(s, RadioStatus::Speaking { .. }));
@@ -1815,7 +1815,7 @@ impl DeskHost for Readied {
         false
     }
     fn device(&self) -> HostDevice {
-        HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: "test".into() }
+        HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: "test".into(), kind: crate::engines::DeviceKind::Phone }
     }
     fn run_model(&self, _: String, _: String, job: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
         (job == ChoiceJob::Ears).then(|| b"ship it".to_vec())
@@ -1831,7 +1831,7 @@ fn while_listening_gets_ready_the_ring_follows_facts_and_what_he_says_is_heard_o
     let at = dir.path();
     let host: Arc<dyn DeskHost> = Arc::new(Readied);
     let chooser = crate::choices::Chooser::open(&at, host.device());
-    let (takes, _) = Takes::open(&at);
+    let (takes, _) = Takes::open(&at, crate::engines::DeviceKind::Phone);
     let desk = Desk { shared: Arc::new(Shared::new(State::default(), host.clone(), chooser, Arc::new(Senses { takes, ..Senses::default() }), crate::keys::pretend, None)), data_dir: at.clone() };
     let chooser = &desk.shared.chooser;
     let m = crate::models::usual(&host.device(), airband_core::providers::Job::Ears).expect("a listening model this phone gets ready");

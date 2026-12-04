@@ -94,7 +94,7 @@ impl Desk {
             state.read.marks.main = Some(StationId::new(computer));
             state.read.keep()
         };
-        if let Some(lost) = lost.write() {
+        if let Some(lost) = lost.write(self.shared.chooser.kind()) {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
@@ -107,7 +107,7 @@ impl Desk {
             state.read.marks.pictures.insert(computer, picture);
             state.read.keep()
         };
-        if let Some(lost) = lost.write() {
+        if let Some(lost) = lost.write(self.shared.chooser.kind()) {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
@@ -165,7 +165,7 @@ impl Desk {
             moved.then(|| state.read.keep())
         };
         // written and told once the screen's state is let go: the host may ask for a view again when told
-        if let Some(lost) = lost.and_then(crate::kept::Save::write) {
+        if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
             self.shared.host.note(lost);
         }
     }

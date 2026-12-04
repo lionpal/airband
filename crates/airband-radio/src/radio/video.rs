@@ -30,7 +30,7 @@ impl Radio {
         if kept.is_file() {
             return Ok(kept.display().to_string());
         }
-        let unkept = |_| RadioError::here("keep that video");
+        let unkept = |_| RadioError::here("keep that video", self.host.device_kind());
         airband_io::files::make_folder(&self.store.videos()).map_err(unkept)?;
         let partial = airband_io::files::beside(&kept, ".part");
         let mut out = airband_io::files::for_writing(&partial).map_err(unkept)?;
@@ -41,7 +41,7 @@ impl Radio {
             let starts: Vec<u64> = (0..AT_ONCE as u64).map(|k| from + k * part).filter(|s| *s == from || *s < bytes).collect();
             let parts: Vec<Result<airband_core::radio::PicturePart, RadioError>> = thread::scope(|scope| {
                 let asks: Vec<_> = starts.iter().map(|s| scope.spawn(move || self.link.call::<at::Video>(Some(id), &wire::PartQuery { from: *s as u32 }, &Nothing {}).map_err(RadioError::from))).collect();
-                asks.into_iter().map(|a| a.join().unwrap_or_else(|_| Err(RadioError::here("fetch that video")))).collect()
+                asks.into_iter().map(|a| a.join().unwrap_or_else(|_| Err(RadioError::here("fetch that video", self.host.device_kind())))).collect()
             });
             for (start, answer) in starts.into_iter().zip(parts) {
                 let answer = match answer {
@@ -54,7 +54,7 @@ impl Radio {
                     break 'parts Err(crate::choices::told("Your computer sent only part of that video."));
                 }
                 if std::io::Write::write_all(&mut out, &data).is_err() {
-                    break 'parts Err(RadioError::here("keep that video"));
+                    break 'parts Err(RadioError::here("keep that video", self.host.device_kind()));
                 }
                 from = answer.next as u64;
                 got(from);

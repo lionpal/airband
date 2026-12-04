@@ -246,11 +246,13 @@ impl Chooser {
     /// place, and he is told ([`Chooser::opened`]), so a new install's choices never stand in for his own.
     pub(crate) fn open(dir: &str, device: HostDevice) -> Chooser {
         let (kept, keeper, loaded, opened) = crate::kept::opened::<Saved>(crate::kept::file(dir, "choices.json"), CHOICES_WHAT);
+        let on = device.kind;
+        let opened = opened.map(|d| d.told(on));
         let saved = Mutex::new(match loaded {
             airband_io::kept::Loaded::Fresh => Saved::fresh(&device),
             _ => kept,
         });
-        Chooser { dir: dir.into(), keeper, device, saved, fetching: Default::default(), working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir), preparing: Default::default(), held: Mutex::new(Vec::new()), begun: Arc::default() }
+        Chooser { dir: dir.into(), keeper, device, saved, fetching: Default::default(), working: Mutex::new(HashMap::new()), opened: Mutex::new(opened), transfers: Mutex::new(None), unready: Mutex::new(HashMap::new()), timings: Timings::open(dir, on), preparing: Default::default(), held: Mutex::new(Vec::new()), begun: Arc::default() }
     }
 
     /// The model as it is run from the folder it is in now: the one already made when it is the same.
@@ -262,11 +264,16 @@ impl Chooser {
         }
         // another version of it, or from another folder, is let go
         all.retain(|h| h.m.kind != m.kind);
-        let h = crate::engines::Held::of(m, folder);
+        let h = crate::engines::Held::of(m, folder, self.kind());
         // got ready before, on this build of the system: what remains is loading it, which its first run does
         h.set_ready(crate::models::prepared(&self.dir, m, &self.device.os_build));
         all.push(h.clone());
         h
+    }
+
+    /// The kind of device this is, as its host said when the desk was made: what it is called in what he is told.
+    pub(crate) fn kind(&self) -> DeviceKind {
+        self.device.kind
     }
 
     /// The coding tools he uses, by id.
@@ -292,7 +299,7 @@ impl Chooser {
         let mut touched = saved.touched;
         touched.add(&before, &saved);
         saved.touched = touched;
-        crate::kept::said(self.keeper.save(&*saved)).map_err(|why| told(format!("{why} It holds until the app closes.")))
+        crate::kept::said(self.keeper.save(&*saved), self.kind()).map_err(|why| told(format!("{why} It holds until the app closes.")))
     }
 
     /// A model this device can run, by its kind.
@@ -317,7 +324,7 @@ impl Chooser {
             ChoicePlace::Phone => match self.model(&ears.id).filter(|m| m.job == Job::Ears) {
                 None => crate::ears::Own::Cannot(Cannot::ModelNotRun(Sense::Listening)),
                 // on its way here: what he says meanwhile is kept, and heard once it is here and ready
-                Some(m) if !crate::models::fetched(&self.dir, &m) && !self.on_its_way(ChoiceJob::Ears, &m) => crate::ears::Own::Cannot(Cannot::NotDownloaded { sense: Sense::Listening, model: m.name.clone() }),
+                Some(m) if !crate::models::fetched(&self.dir, &m) && !self.on_its_way(ChoiceJob::Ears, &m) => crate::ears::Own::Cannot(Cannot::NotDownloaded { sense: Sense::Listening, model: m.name.clone(), on: self.kind() }),
                 Some(m) => crate::ears::Own::Model(self.held(&m)),
             },
             ChoicePlace::Service => {
@@ -344,7 +351,7 @@ impl Chooser {
         senses.mouth.set(saved.pick(ChoiceJob::Voice).map(|voice| match voice.place {
             ChoicePlace::Phone => match self.model(&voice.id).filter(|m| m.job == Job::Voice) {
                 None => crate::mouth::Own::Cannot(Cannot::ModelNotRun(Sense::Voice)),
-                Some(m) if !crate::models::fetched(&self.dir, &m) => crate::mouth::Own::Cannot(Cannot::NotDownloaded { sense: Sense::Voice, model: m.name.clone() }),
+                Some(m) if !crate::models::fetched(&self.dir, &m) => crate::mouth::Own::Cannot(Cannot::NotDownloaded { sense: Sense::Voice, model: m.name.clone(), on: self.kind() }),
                 Some(m) => match voice_of(&m, &voice.voice) {
                     Ok(name) => crate::mouth::Own::Model { held: self.held(&m), voice: name },
                     Err(why) => crate::mouth::Own::Cannot(why),
@@ -427,6 +434,7 @@ impl Chooser {
             readying: self.readying_for(job),
             paired,
             cannot: crate::models::usual_row(&self.device, job.job()).and_then(|(m, why)| why.map(|why| (m, why))),
+            on: self.kind(),
         };
         list(job, &saved, &facts)
     }
@@ -503,7 +511,7 @@ impl Chooser {
             Job::Voice => loaded.speak(by, &voice, "Ready.", &mut |_| {}, &|| false),
             _ => loaded.hear(by, vec![0u8; TRIAL_SILENCE]).map(|_| ()),
         })
-        .map_err(|fault| told(fault.told(&m.name)))
+        .map_err(|fault| told(fault.told(&m.name, self.kind())))
     }
 
     /// The models chosen on this device that are here, each with the job it is for.
@@ -597,11 +605,11 @@ mod tests {
     use super::*;
 
     fn facts<'a>(here: &'a dyn Fn(&Model) -> (bool, bool), has_key: &'a dyn Fn(&str) -> bool) -> Facts<'a> {
-        Facts { models: crate::models::models(&phone()).collect(), here, prepared: &|_| true, unready: &|_| None, has_key, failed: None, work: None, readying: None, paired: &[], cannot: None }
+        Facts { models: crate::models::models(&phone()).collect(), here, prepared: &|_| true, unready: &|_| None, has_key, failed: None, work: None, readying: None, paired: &[], cannot: None, on: DeviceKind::Phone }
     }
     /// A phone whose host runs every engine the catalogue names.
     fn phone() -> HostDevice {
-        HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new() }
+        HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone }
     }
     fn chosen(list: &[Choice]) -> Vec<&str> {
         list.iter().filter(|c| c.chosen).map(|c| c.id.as_str()).collect()
@@ -804,7 +812,7 @@ mod tests {
         let chooser = Chooser::open("", old);
         let all = chooser.choices(ChoiceJob::Ears, &Host::default(), &Senses::default(), &[]);
         let row = all.iter().find(|c| c.id == m.kind).expect("the model it cannot run is shown");
-        assert_eq!(row.state, ChoiceState::CannotRun { why: crate::engines::CannotRun::OldSystem.said().into() });
+        assert_eq!(row.state, ChoiceState::CannotRun { why: crate::engines::CannotRun::OldSystem.said(DeviceKind::Phone) });
         assert!(chosen(&all).is_empty() && !row.chosen);
     }
 
@@ -968,7 +976,7 @@ mod tests {
             assert!(desk.shared.senses.mouth.ready());
             let tape = crate::ears_stream::Tape::of(&[], false);
             let why = desk.shared.senses.mouth.say(&tape, "Shop two is waiting.", &|| false, &|| {}).unwrap_err();
-            assert_eq!(why, crate::voices::Unsaid::Cannot(Cannot::NotDownloaded { sense: Sense::Voice, model: m.name.clone() }));
+            assert_eq!(why, crate::voices::Unsaid::Cannot(Cannot::NotDownloaded { sense: Sense::Voice, model: m.name.clone(), on: DeviceKind::Phone }));
             let card = desk.choices(ChoiceJob::Voice).into_iter().find(|c| c.id == m.kind).unwrap();
             assert!(matches!(card.state, ChoiceState::NeedsDownload { megabytes } if card.action == Some(format!("Download ({megabytes}\u{a0}MB)"))), "{card:?}");
             // and a first run asks once to download it, with its size
@@ -1170,11 +1178,11 @@ mod ready_tests {
 
     #[test]
     fn the_chosen_card_says_how_it_stands_and_offers_the_one_button_that_gets_it_ready() {
-        let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new() };
+        let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone };
         let Some(m) = crate::models::models(&device).find(|m| m.job == Job::Ears) else { return };
         let saved = Saved { ears: Some(Pick { place: ChoicePlace::Phone, id: m.kind.clone(), offer: String::new(), set: BTreeMap::new(), voice: String::new() }), ..Saved::default() };
         let card = |here: &dyn Fn(&Model) -> (bool, bool), unready: &dyn Fn(&Model) -> Option<String>, failed: Option<String>, work: Option<(String, String, Option<f64>)>| {
-            let facts = Facts { models: vec![m.clone()], here, prepared: &|_| true, unready, has_key: &|_| false, failed, work, readying: None, paired: &[], cannot: None };
+            let facts = Facts { models: vec![m.clone()], here, prepared: &|_| true, unready, has_key: &|_| false, failed, work, readying: None, paired: &[], cannot: None, on: DeviceKind::Phone };
             list(ChoiceJob::Ears, &saved, &facts).into_iter().find(|c| c.id == m.kind).unwrap()
         };
         let size = list::megabytes(&m);

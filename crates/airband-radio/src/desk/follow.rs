@@ -38,7 +38,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         if let Some(model) = round.remodelled {
             radio.store.change(|s| s.model = model);
         }
-        for lost in [round.colours, round.read].into_iter().flatten().filter_map(crate::kept::Save::write) {
+        for lost in [round.colours, round.read].into_iter().flatten().filter_map(|s| s.write(shared.chooser.kind())) {
             shared.host.note(lost);
         }
         // what he wanted to say to an agent he had taken over goes now, once

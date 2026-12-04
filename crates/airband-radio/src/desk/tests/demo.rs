@@ -223,7 +223,7 @@ fn what_is_answered_on_the_demo_twice_is_answered_once_and_what_it_cannot_do_it_
 #[test]
 fn what_answers_him_is_handed_to_be_read_aloud_until_it_is_heard() {
     let tower = crate::demo::DemoTower::open();
-    let link = crate::link::Link::through(tower.clone(), crate::link::Trail::open(None));
+    let link = crate::link::Link::through(tower.clone(), crate::link::Trail::open(None, crate::engines::DeviceKind::Phone));
     let said = Utterance { id: "u1".into(), text: "hello".into(), to: vec!["demo-shop-1".into()], ..Default::default() };
     let say = || link.call::<at::Utterance>(None, &Default::default(), &said).unwrap();
     say();

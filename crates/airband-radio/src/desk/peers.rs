@@ -74,7 +74,7 @@ fn introduce_owed(shared: &Arc<Shared>, station: &StationId) {
 /// Change which computers were introduced, kept as the intents are. Whether it changed.
 fn mark(shared: &Shared, change: impl FnOnce(&mut Intents) -> bool) -> bool {
     let (changed, save) = shared.state.lock().unwrap().intents.change(change);
-    if let Some(lost) = save.write() {
+    if let Some(lost) = save.write(shared.chooser.kind()) {
         shared.host.note(lost);
     }
     changed

@@ -57,7 +57,7 @@ struct SetupView: View {
                 if !model.computers.isEmpty && !model.view.demo {
                     Section {
                         // kept on the phone and sent to every computer; new agent sessions there are told to write short
-                        Toggle("Agents write for your phone", isOn: Binding(get: { model.settings?.forPhone == true }, set: { model.desk.setForPhone(on: $0); model.refresh() }))
+                        Toggle("Agents write for your \(DeviceKind.here.word)", isOn: Binding(get: { model.settings?.forPhone == true }, set: { model.desk.setForPhone(on: $0); model.refresh() }))
                     }
                     Section {
                         // off until he turns it on; on, his computers are introduced to each other
@@ -118,7 +118,7 @@ struct SetupView: View {
                 .confirmationDialog(forgetting.map { "Forget \($0.name)?" } ?? "", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible, presenting: forgetting) { c in
                     Button("Forget", role: .destructive) { model.forget(c.id) }
                 } message: { _ in
-                    Text("Its agents leave this phone. Pair it again any time.")
+                    Text("Its agents leave this \(DeviceKind.here.word). Pair it again any time.")
                 }
                 if model.paired && !model.view.demo {
                     Section {

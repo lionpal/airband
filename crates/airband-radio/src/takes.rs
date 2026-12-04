@@ -194,6 +194,8 @@ pub(crate) struct Takes {
     /// Takes he let go of while they were being recorded, by id: when the microphone closes on one, nothing
     /// comes of it and its sound is deleted ([`Takes::let_go_of_recording`]).
     let_go: Mutex<std::collections::HashSet<String>>,
+    /// The kind of device the takes are kept on, as he is told it.
+    on: crate::engines::DeviceKind,
 }
 
 /// What came of words his computer took.
@@ -219,17 +221,18 @@ pub(crate) enum Again {
 
 impl Takes {
     /// The takes kept in the app's folder `data_dir`: what was left partway when the app last closed is found
-    /// and made something he can act on. Returns what he is to be told when the list could not be read.
-    pub(crate) fn open(data_dir: &str) -> (Takes, Option<String>) {
+    /// and made something he can act on, on this kind of device. Returns what he is to be told when the list
+    /// could not be read.
+    pub(crate) fn open(data_dir: &str, on: crate::engines::DeviceKind) -> (Takes, Option<String>) {
         let folder = (!data_dir.is_empty()).then(|| PathBuf::from(takes_folder(data_dir.into())));
         let (mut list, keeper, damaged) = crate::kept::open::<List>(crate::kept::file(data_dir, "takes.json"), "What you said that has not gone yet");
         if let Some(folder) = &folder {
             airband_io::files::private_folder(folder).ok();
             recover(&mut list, folder);
         }
-        let takes = Takes { folder, list: Mutex::new(List::default()), keeper, tell: Mutex::new(None), settled: Default::default(), let_go: Mutex::default() };
+        let takes = Takes { folder, list: Mutex::new(List::default()), keeper, tell: Mutex::new(None), settled: Default::default(), let_go: Mutex::default(), on };
         takes.change(|l| *l = list);
-        (takes, damaged)
+        (takes, damaged.map(|d| d.told(on)))
     }
 
     /// Who is told, from now on.
@@ -252,7 +255,7 @@ impl Takes {
             let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
             crate::kept::again(&self.keeper, &mut *list);
             let out = f(&mut list);
-            (out, crate::kept::told(self.keeper.save(&*list), "What you said is lost if the app closes."))
+            (out, crate::kept::told(self.keeper.save(&*list), "What you said is lost if the app closes.", self.on))
         };
         if let Some(told) = told {
             self.say(told);
@@ -292,19 +295,19 @@ impl Takes {
             (!was && over(l)).then_some(l.takes.len())
         });
         if let Some(n) = full {
-            self.say(format!("Your phone is keeping {n} recordings your computer does not have yet. Let go of the ones you don't need in the chat."));
+            self.say(format!("{} is keeping {n} recordings your computer does not have yet. Let go of the ones you don't need in the chat.", self.on.your_capital()));
         }
         // the record first, then its file: a file is never without one
         let file = self.path(&id).map(|p| airband_io::files::appending(&p));
         let file = match file {
             Some(Ok(f)) => Some(f),
             Some(Err(e)) => {
-                self.say(crate::kept::not_kept_io(&e));
+                self.say(crate::kept::not_kept_io(&e, self.on));
                 None
             }
             None => None,
         };
-        Recorder { id, file, end: Endpointer::new(crate::ears::RATE), spoke: false, finished: false, ended: false, bytes: 0, unflushed: 0 }
+        Recorder { id, file, end: Endpointer::new(crate::ears::RATE), spoke: false, finished: false, ended: false, bytes: 0, unflushed: 0, on: self.on }
     }
 
     /// The microphone has closed on a take, and this is what the listening made of it.
@@ -591,6 +594,8 @@ pub(crate) struct Recorder {
     bytes: u64,
     /// Bytes written since the file was last flushed to the disk.
     unflushed: u64,
+    /// The kind of device it is recorded on, for what he is told when it could not be kept.
+    on: crate::engines::DeviceKind,
 }
 
 impl Recorder {
@@ -616,7 +621,7 @@ impl Recorder {
             Err(e) => {
                 // told once: the rest of this take is not kept
                 self.file = None;
-                Some(crate::kept::not_kept_io(&e))
+                Some(crate::kept::not_kept_io(&e, self.on))
             }
         }
     }

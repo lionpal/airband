@@ -4,16 +4,16 @@ use super::*;
 /// How long the place a voice's sample is kept is given to send it.
 const PREVIEW_WAIT: Duration = Duration::from_secs(20);
 
-/// Have the phone keep a key, and see that it did: a key the phone could not keep is not taken for kept, and
+/// Have this device (`on`) keep a key, and see that it did: a key it could not keep is not taken for kept, and
 /// the service is not chosen with nothing to call it with.
-pub(super) fn keep(host: &dyn DeskHost, provider: &str, key: &str) -> Result<(), RadioError> {
+pub(super) fn keep(host: &dyn DeskHost, on: DeviceKind, provider: &str, key: &str) -> Result<(), RadioError> {
     let vault = host.vault();
     if let Err(why) = crate::vault::keep_key(&*vault, provider, Some(key)) {
-        host.note(why.words().into());
+        host.note(why.words(on));
     }
     match crate::vault::key(&*vault, provider) {
         Some(kept) if kept == key => Ok(()),
-        _ => Err(told("This phone could not keep the key, so nothing was changed. Try again.")),
+        _ => Err(told(format!("{} could not keep the key, so nothing was changed. Try again.", on.this_capital()))),
     }
 }
 
@@ -471,7 +471,7 @@ impl Desk {
         }
         if job == ChoiceJob::Reads {
             if let Some(key) = &key
-                && let Err(why) = keep(host, &provider, key) {
+                && let Err(why) = keep(host, self.shared.chooser.kind(), &provider, key) {
                     return done(Err(why.into()));
                 }
             let wanted = ReadsWanted { id: provider.clone(), offer: offer.clone(), set: set.clone(), his: true };
@@ -531,7 +531,7 @@ impl Desk {
                     }
                 }
                 if let Some(key) = key
-                    && let Err(why) = keep(host, &provider, &key) {
+                    && let Err(why) = keep(host, self.shared.chooser.kind(), &provider, &key) {
                         return done(Err(why.into()));
                     }
                 Pick { place: ChoicePlace::Service, id: provider, offer, set, voice: String::new() }

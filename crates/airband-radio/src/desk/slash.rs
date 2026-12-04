@@ -307,7 +307,7 @@ fn ask(shared: &Arc<Shared>, asks: Vec<(String, u64, Arc<Radio>)>) {
                 Err(e) => Got::Failed(e.said()),
             };
             let save = shared.state.lock().unwrap().slash.settle(id, n, got);
-            if let Some(lost) = save.and_then(crate::kept::Save::write) {
+            if let Some(lost) = save.and_then(|s| s.write(shared.chooser.kind())) {
                 shared.host.note(lost);
             }
             shared.host.changed();
@@ -329,7 +329,7 @@ pub(super) fn roster_came(shared: &Arc<Shared>) {
         let ahead: Vec<_> = ahead.into_iter().filter_map(|(id, n)| state.radio_with_agent(&id).map(|radio| (id, n, radio))).collect();
         (state.slash.text.clone(), state.slash.agent.clone(), save, ahead)
     };
-    if let Some(lost) = save.and_then(crate::kept::Save::write) {
+    if let Some(lost) = save.and_then(|s| s.write(shared.chooser.kind())) {
         shared.host.note(lost);
     }
     ask(shared, ahead);
