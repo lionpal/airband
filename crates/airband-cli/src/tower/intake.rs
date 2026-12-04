@@ -298,10 +298,11 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             s.subagents = if done { s.subagents.saturating_sub(1) } else { s.subagents + 1 };
             s.helper_at = now_ms();
         }
-        // the tool asks leave at its keyboard for what is on his phone already: he is not told twice. An agent
-        // has one request for leave at a time (a newer one takes the place of the one before), so the one
-        // waiting is the one its tool means; a question of the agent's is not a request for leave.
-        Event::Notice { leave: true, .. } if inner.permits.values().any(|p| p.agent_id == id && p.decided.is_none() && !p.question) => {
+        // the tool asks at its keyboard for what is on his phone already: he is not told twice. An agent has one
+        // request at a time (a newer one takes the place of the one before), so the one waiting is the one its
+        // tool means. A question of the agent's is one too: Claude Code puts it in the same prompt, and says it
+        // "needs your permission" for it as for any other.
+        Event::Notice { leave: true, .. } if inner.permits.values().any(|p| p.agent_id == id && p.decided.is_none()) => {
             log(format!("{logged}: its tool asks at the keyboard for what is on his phone already; not told again"));
         }
         // when its own request comes after it, the card takes this line's place (`permit::put`)

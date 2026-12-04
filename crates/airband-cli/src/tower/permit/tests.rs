@@ -206,7 +206,8 @@ async fn a_request_whose_tool_could_no_longer_be_heard_says_so() {
 }
 
 /// The tool's nudge and its request come by two hooks in no set order: either way he gets one card. A
-/// question of the agent's waiting does not hide a nudge about something else.
+/// question of the agent's is asked in the same prompt, and Claude Code nudges for it the same way ("Claude
+/// needs your permission", seen on Windows): it too is one card, and never a line telling him to go to the keyboard.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_nudge_and_its_request_make_one_card_in_whichever_order_they_come() {
     let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
@@ -230,9 +231,17 @@ async fn a_nudge_and_its_request_make_one_card_in_whichever_order_they_come() {
     assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request takes the place of its tool's nudge that it asks at the keyboard")));
     assert!(app.read().pushed.contains(&after[0].0), "the card is sent as a notification of its own");
     super::withdraw(&app, &asked.id, airband_core::agent::LeaveWithdrawn::SettledThere);
-    // a question of the agent's waiting: a nudge about leave is still shown
-    super::ask(&app, ask(Some(airband_core::agent::Asked { text: "Which one?".into(), choices: Vec::new() })));
+    // a question of the agent's, then the tool's nudge for it: the question is all he sees
+    let which = || ask(Some(airband_core::agent::Asked { text: "Which one?".into(), choices: Vec::new() }));
+    let question = super::ask(&app, which());
     let lines = app.read().log.len();
     super::super::intake::on_event(&app, nudge()).unwrap();
-    assert_eq!(app.read().log.len(), lines + 1);
+    assert_eq!(app.read().log.len(), lines, "no line telling him to go to the keyboard");
+    assert!(super::super::logged::take().iter().any(|l| l.ends_with("its tool asks at the keyboard for what is on his phone already; not told again")));
+    super::withdraw(&app, &question.id, airband_core::agent::LeaveWithdrawn::SettledThere);
+    // the nudge first, then the question: the question takes its line
+    super::super::intake::on_event(&app, nudge()).unwrap();
+    let nudged = from_agent(&app).last().unwrap().0.clone();
+    super::ask(&app, which());
+    assert_eq!(from_agent(&app).last().unwrap(), &(nudged, true), "the question takes the nudge's line");
 }

@@ -138,8 +138,8 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     inner.no_longer_waiting(&agent_id);
     // The tool's nudge that it asks leave at its keyboard can come before its request does (they come by two
     // hooks, in no set order). When the agent's latest line is that nudge, the card takes its place: one line,
-    // the request itself.
-    let nudge = ask.question.is_none().then(|| inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(agent_id.as_str()))).flatten().filter(|e| e.note == Some(airband_core::radio::Note::LeaveAtKeyboard)).map(|e| e.id.clone());
+    // the request itself. A question of the agent's is asked in the same prompt and nudged for the same way.
+    let nudge = inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(agent_id.as_str())).filter(|e| e.note == Some(airband_core::radio::Note::LeaveAtKeyboard)).map(|e| e.id.clone());
     if let Some(line) = &nudge {
         log(format!("{}: its request takes the place of its tool's nudge that it asks at the keyboard", short_id(&agent_id)));
         inner.log.retain(|e| &e.id != line);
