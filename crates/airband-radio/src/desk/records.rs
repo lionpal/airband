@@ -388,6 +388,8 @@ pub enum IntentKind {
     Brief,
     /// Whether new agent sessions are told to write for his phone.
     ForPhone,
+    /// Whether agents on his computers can message each other (experimental).
+    Peers,
 }
 /// One thing his computers are to be told, and the computers that do not have it yet.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

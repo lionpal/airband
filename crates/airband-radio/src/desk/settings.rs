@@ -46,6 +46,8 @@ pub struct DeskSettings {
     pub brief: String,
     /// New agent sessions are told he reads them on his phone.
     pub for_phone: bool,
+    /// Agents on his computers can message each other: experimental, off until he turns it on.
+    pub peers: bool,
     /// The first run, while he is going through it.
     pub first_run: Option<FirstRun>,
 }
@@ -227,6 +229,7 @@ impl Desk {
             downloads: self.downloads_wanted(),
             brief: self.summary_brief(),
             for_phone: self.for_phone(),
+            peers: self.peers_on(),
         })
     }
 }

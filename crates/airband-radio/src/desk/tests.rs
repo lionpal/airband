@@ -1416,6 +1416,27 @@ fn writing_for_his_phone_is_off_until_he_turns_it_on_and_every_computer_is_owed_
 }
 
 #[test]
+fn agents_messaging_each_other_is_off_until_he_turns_it_on_and_turned_off_his_computers_let_go() {
+    let dir = std::env::temp_dir().join(format!("airband-peers-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.display().to_string();
+    let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
+    desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
+    assert!(!desk.peers_on() && !desk.view().settings.is_some_and(|s| s.peers), "off until he turns it on");
+    assert!(desk.shared.state.lock().unwrap().intents.now.peers.is_none(), "no computer is told anything, nor introduced, until then");
+    desk.set_peers(true);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(kept.peers.as_ref().unwrap().wanted && kept.peers.unwrap().owed(&StationId::new("mini")));
+    // two computers it introduced, kept by name only
+    let save = desk.shared.state.lock().unwrap().intents.change(|i| i.introduced.insert((StationId::new("mini"), StationId::new("tower")))).1;
+    save.write();
+    desk.set_peers(false);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(!kept.peers.unwrap().wanted && kept.introduced.is_empty(), "off: introduced afresh when turned on again");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn words_an_agent_did_not_get_stay_where_he_sent_them_with_why_and_the_take_over_when_there_is_one() {
     use airband_core::radio::{Missed, NotReachable, Undelivered};
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());

@@ -1,36 +1,107 @@
-//! His computers introduced to each other, so an agent on one can ask an agent on another (`airband.peer/1`).
-//! The phone is where both computers are paired, so it is what vouches for each to the other: it makes a secret
-//! for the two of them alone and gives it to each over the sealed channel it already has with that computer.
-//! The secret is never shown, logged or kept on the phone. The threads between them are shown in a later
-//! version; this is the introduction alone.
+//! His computers introduced to each other, so an agent on one can ask an agent on another (`airband.peer/1`):
+//! an experimental feature, off until he turns it on in Settings, under Experimental. Turning it on is told to
+//! every computer like his other settings ([`intents`]), and it is also what lets the phone introduce them. The
+//! phone is where every computer is paired, so it is what vouches for each to the other: for two that have it on,
+//! it makes a secret for those two alone and gives it to each over the sealed channel it already has with that
+//! computer. The secret is never shown, logged or kept on the phone. The threads between them are shown in a
+//! later version.
+use super::fanout::Reach;
+use super::intents::Intents;
+use super::tell::{owed, settle};
 use super::*;
+use airband_core::peer::Change;
+
+impl Desk {
+    /// Whether agents on his computers can message each other. Off until he turns it on.
+    pub(crate) fn peers_on(&self) -> bool {
+        self.shared.state.lock().unwrap().intents.now.peers.as_ref().is_some_and(|i| i.wanted)
+    }
+}
 
 #[uniffi::export]
 impl Desk {
-    /// Introduce two of his computers to each other, by their [`DeskComputer::id`]s. Both have to be answering;
-    /// one whose airband is too old for this says so. Introducing the same two again gives them a new secret.
-    /// Blocks: call it off the main thread.
-    pub fn introduce_computers(&self, a: String, b: String) -> Result<(), RadioError> {
-        let (a, b) = (StationId::new(a), StationId::new(b));
-        if a == b {
-            return Err(crate::choices::told("Choose two different computers."));
-        }
-        let (radio_a, _) = self.station_of(Some(&a))?;
-        let (radio_b, _) = self.station_of(Some(&b))?;
-        let (name_a, name_b) = {
-            let state = self.shared.state.lock().unwrap();
-            (state.computer_name(&a), state.computer_name(&b))
-        };
-        let secret = airband_core::encode::random_hex(32);
-        let (to_a, to_b) = airband_core::peer::introductions(&secret, (&name_a, radio_a.link.relay()), (&name_b, radio_b.link.relay()));
-        radio_a.peer(&to_a)?;
-        // the first took it and the second did not: the first is told to forget it, so neither keeps half a pair
-        if let Err(e) = radio_b.peer(&to_b) {
-            if let Some(pair) = airband_core::peer::pair_of(&secret) {
-                radio_a.peer(&airband_core::peer::Change::Stop { pair }).ok();
+    /// Let agents on his computers message each other, or stop them (experimental). Every computer is told, now
+    /// and whenever one is reached; on, each two that have it on are introduced. Off, the computers close what
+    /// is open between them.
+    pub fn set_peers(&self, on: bool) {
+        // off, the computers let go of each other: turned on again, each two are introduced afresh
+        self.want(|i| {
+            let changed = i.want_peers(on);
+            if !on {
+                i.introduced.clear();
             }
-            return Err(e);
-        }
-        Ok(())
+            changed
+        });
     }
+}
+
+/// Tell one computer whether his computers can message each other, if it has not taken it yet; on, introduce
+/// it to each other computer that has.
+pub(super) fn tell_peers(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &StationId, epoch: u64) {
+    if let Some((rev, on)) = owed(shared, IntentKind::Peers, station, epoch, |i| &i.peers) {
+        let reach = Reach::of(radio.peer(&Change::Switch { on }));
+        settle(shared, IntentKind::Peers, station, rev, |i| &mut i.peers, &reach);
+    }
+    introduce_owed(shared, station);
+}
+
+/// Introduce this computer to each other computer of his that has messages between computers on, as this one
+/// does, and that this phone has not introduced it to since it opened.
+fn introduce_owed(shared: &Arc<Shared>, station: &StationId) {
+    let others: Vec<(StationId, Side, Side)> = {
+        let state = shared.state.lock().unwrap();
+        let Some(intent) = state.intents.now.peers.as_ref().filter(|i| i.wanted) else { return };
+        let has = |s: &StationId| matches!(intent.per.get(s), Some(intents::Delivery::Done));
+        let Some(this) = state.computers.iter().find(|c| c.id() == *station && c.online && has(station)) else { return };
+        state.computers.iter()
+            .filter(|c| c.id() != *station && c.online && has(&c.id()))
+            .filter(|c| !state.intents.now.introduced.contains(&pair_of(station, &c.id())))
+            .map(|c| (c.id(), Side { radio: this.radio.clone(), name: state.computer_name(station) }, Side { radio: c.radio.clone(), name: state.computer_name(&c.id()) }))
+            .collect()
+    };
+    for (other, a, b) in others {
+        let pair = pair_of(station, &other);
+        // marked first, so two rounds never introduce the same two at once; let go again when it did not happen
+        if !mark(shared, |i| i.introduced.insert(pair.clone())) {
+            continue;
+        }
+        if introduce(&a, &b).is_err() {
+            mark(shared, |i| i.introduced.remove(&pair));
+        }
+    }
+}
+
+/// Change which computers were introduced, kept as the intents are. Whether it changed.
+fn mark(shared: &Shared, change: impl FnOnce(&mut Intents) -> bool) -> bool {
+    let (changed, save) = shared.state.lock().unwrap().intents.change(change);
+    if let Some(lost) = save.write() {
+        shared.host.note(lost);
+    }
+    changed
+}
+
+/// One of two computers being introduced: the connection to it, and what it is called.
+struct Side {
+    radio: Arc<Radio>,
+    name: String,
+}
+
+/// Two computers, the lower id first.
+fn pair_of(a: &StationId, b: &StationId) -> (StationId, StationId) {
+    if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) }
+}
+
+/// Introduce two computers: one secret for the two alone, a side each. When the second does not take it, the
+/// first is told to forget it, so neither keeps half a pair.
+fn introduce(a: &Side, b: &Side) -> Result<(), RadioError> {
+    let secret = airband_core::encode::random_hex(32);
+    let (to_a, to_b) = airband_core::peer::introductions(&secret, (&a.name, a.radio.link.relay()), (&b.name, b.radio.link.relay()));
+    a.radio.peer(&to_a)?;
+    if let Err(e) = b.radio.peer(&to_b) {
+        if let Some(pair) = airband_core::peer::pair_of(&secret) {
+            a.radio.peer(&Change::Stop { pair }).ok();
+        }
+        return Err(e);
+    }
+    Ok(())
 }
