@@ -262,8 +262,9 @@ pub(crate) struct State {
     turn_take: Option<(u64, String)>,
     /// A turn he cancelled before its take was made: let go of as soon as it is ([`Desk::talk`]).
     cancelled_turn: Option<u64>,
-    /// What the radio shown last said is that it is listening.
-    listening: bool,
+    /// Whether the host's microphone is recording, and for what: the one thing the screens draw of it
+    /// ([`State::mic_shown`]), whichever way it was opened.
+    recording: talk::Recording,
     /// How many whole seconds of what he is saying have not reached the live listening service yet, while it is
     /// catching up ([`crate::Screen::behind`]).
     behind: Option<u32>,

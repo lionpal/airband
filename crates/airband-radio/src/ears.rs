@@ -429,9 +429,13 @@ impl Ears {
             return Listened::Cannot;
         }
         let got = self.by(&crate::Over { mic: &tape, host }, way, manual);
-        // the listening stopped before he did: the recording goes on to his end all the same
-        if matches!(got, Got::Failed(_)) {
+        // the listening stopped before he did: the recording goes on to his end all the same, and the screen
+        // says it is still recording in place of words that no longer come
+        if matches!(got, Got::Failed(_)) && !tape.ended() {
+            host.hearing(String::new());
+            host.hearing_stopped(true);
             tape.rest(manual);
+            host.hearing_stopped(false);
         }
         tape.record_stop();
         let heard = capture.ended(&self.chosen.takes, got);

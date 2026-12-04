@@ -48,9 +48,16 @@ pub(super) struct ComputerHost {
     pub(super) station: StationId,
 }
 impl Microphone for ComputerHost {
+    // A radio reaches the host's microphone this way only for a call's reply: his own turns are recorded
+    // through the desk's ([`super::talk`]). Recording from when it says it opened until it is stopped.
     fn record_start(&self, rate: u32) -> bool {
         self.shared.floor.take(&self.station);
-        self.shared.host.record_start(rate)
+        let opened = self.shared.host.record_start(rate);
+        if opened {
+            self.shared.state.lock().unwrap().recording.reply = true;
+            self.shared.host.changed();
+        }
+        opened
     }
     fn record_read(&self) -> Vec<u8> {
         self.shared.host.record_read()
@@ -58,7 +65,7 @@ impl Microphone for ComputerHost {
     fn record_stop(&self) {
         self.shared.host.record_stop();
         // all he said is off the microphone: a tap may open it again
-        self.shared.state.lock().unwrap().mic_stopped();
+        self.shared.state.lock().unwrap().recording.reply = false;
         self.shared.host.changed();
     }
 }
@@ -115,21 +122,16 @@ impl Screen for ComputerHost {
                 self.shared.host.changed();
             }
         }
+        // what the microphone is drawn as comes from whether it is recording, not from this
         if self.shared.floor.release(&self.station, ends) {
-            let mic = {
-                let mut state = self.shared.state.lock().unwrap();
-                let was = state.mic_shown();
-                state.mic_status(&status);
-                state.mic_shown() != was
-            };
             self.shared.host.status(status);
-            if mic {
-                self.shared.host.changed();
-            }
         }
     }
     fn hearing(&self, text: String) {
         self.shared.host.hearing(text);
+    }
+    fn hearing_stopped(&self, recording: bool) {
+        self.shared.hearing_stopped(recording);
     }
     fn behind(&self, seconds: Option<u32>) {
         self.shared.state.lock().unwrap().behind = seconds;
