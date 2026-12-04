@@ -35,6 +35,16 @@ fn stand_in(serve: impl FnOnce(&mut tungstenite::WebSocket<TcpStream>) + Send + 
     port
 }
 
+/// A server that takes a connection and drops it before it is a websocket: a listener that fails at once on every
+/// system. A port nobody listens on is no such thing: Windows tries a refused connection again for about two
+/// seconds.
+fn dropping() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || drop(listener.accept()));
+    port
+}
+
 /// A microphone that gives this sound a tenth of a second at a time, `pause` apart, then stops: he tapped send.
 struct Mic {
     left: Mutex<VecDeque<Vec<u8>>>,
@@ -405,7 +415,7 @@ fn a_backup_that_fails_at_once_says_it_is_still_recording_until_he_stops_and_kee
     let sound = speech(3);
     // he talks on for a while after the backup has failed
     let mic = Mic::of(&sound, Duration::from_millis(15));
-    let Listened::Unheard { take, why } = ears.hear_way(&mic, backup_for(&held, 1), true, Aim::default()) else { panic!("not kept") };
+    let Listened::Unheard { take, why } = ears.hear_way(&mic, backup_for(&held, dropping()), true, Aim::default()) else { panic!("not kept") };
     assert!(matches!(&why, Unheard::NotReady { backup: Some(_), .. }), "{why:?}");
     // the screen was told once, while it still recorded, and told it was over once it stopped
     assert_eq!(*mic.hearing_stopped.lock().unwrap(), vec![true, false]);
