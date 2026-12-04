@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// The colours every part of airband draws with: the app, its widgets and its notifications. One place, so
 /// the amber on the lock screen is the amber in the chat.

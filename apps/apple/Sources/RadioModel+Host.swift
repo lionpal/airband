@@ -3,7 +3,9 @@
 import AVFoundation
 import Foundation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 extension RadioModel {
     /// The keys he has given this phone, by provider. Kept in the Keychain group only the app can read, on this
@@ -33,7 +35,19 @@ extension RadioModel {
     }
 
     nonisolated func device() -> HostDevice {
-        HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count))
+        HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: Self.systemVersion, osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count))
+    }
+
+    /// The system's major version, as the catalogue's rows count it: by the phone's. A Mac runs what the phone of
+    /// its year runs (Core ML's models and their engines come to both together), so macOS 15 counts as iOS 18,
+    /// and from 26, when Apple gave both one number, as itself.
+    nonisolated static var systemVersion: UInt32 {
+        let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        #if os(macOS)
+        return UInt32(major >= 26 ? major : major + 3)
+        #else
+        return UInt32(major)
+        #endif
     }
 
     /// The core asks for a model to be run by one of the engines above.

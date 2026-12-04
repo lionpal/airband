@@ -26,8 +26,10 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let run { screen(run) }
         }
+        #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
+        #endif
         .padding(.horizontal, 24).padding(.bottom, 16)
         .frame(maxWidth: 560).frame(maxWidth: .infinity, maxHeight: .infinity)
         .darkPage()

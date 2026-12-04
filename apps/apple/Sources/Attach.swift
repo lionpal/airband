@@ -1,6 +1,8 @@
 import PhotosUI
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// The tile in the + panel that opens his photos.
 struct AttachTile: View {

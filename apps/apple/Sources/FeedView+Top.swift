@@ -162,6 +162,7 @@ extension FeedView {
             Spacer()
             Words.howToPair(size: 16, colour: Palette.ink)
                 .font(.system(size: 17)).multilineTextAlignment(.center).foregroundStyle(Palette.quiet)
+            #if os(iOS)
             Button { showScan = true } label: {
                 Label(Words.scanCode, systemImage: "qrcode.viewfinder").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ground)
                     .padding(.horizontal, 26).frame(minHeight: 52).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
@@ -169,6 +170,14 @@ extension FeedView {
             .buttonStyle(.plain)
             Button(Words.pasteLink) { model.pairPasted() }
                 .font(.system(size: 15)).foregroundStyle(Palette.quiet).frame(minHeight: 44)
+            #else
+            // a Mac has no camera to scan with: the link is the one way in
+            Button { model.pairPasted() } label: {
+                Label(Words.pasteLink, systemImage: "doc.on.clipboard").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ground)
+                    .padding(.horizontal, 26).frame(minHeight: 52).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain)
+            #endif
             Button(Words.tryDemo) { model.tryDemo() }
                 .font(.system(size: 15)).foregroundStyle(Palette.quiet).frame(minHeight: 44)
             if let problem = model.problem { Text(problem).font(.footnote).foregroundStyle(.red) }

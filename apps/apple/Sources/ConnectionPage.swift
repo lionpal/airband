@@ -36,6 +36,9 @@ struct ConnectionPage: View {
                 Text("Failed requests and sends, with times. None of your messages are in it, and it stays on this phone.")
             }
         }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
         .navigationTitle("Connection").navigationBarTitleDisplayMode(.inline)
         .onAppear { model.desk.connectionOpen(open: true); model.refresh() }
         .onDisappear { model.desk.connectionOpen(open: false); model.refresh() }

@@ -1,7 +1,9 @@
 // The tray of what he attached, above the composer.
 import AVFoundation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// What he has attached, above the bar: each with its picture, a ring that fills as it reaches his computer, and
 /// a cross to take it off again. When they are all there, an arrow sends them as they are.

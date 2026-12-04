@@ -24,11 +24,17 @@
 // since the phone may be in a pocket and an agent may be speaking. In the car, the car's.
 // Capture starts before the "your turn" tone: the tone sounds once the first sound has been caught, so nothing he
 // says from the moment he pressed is lost to the session, the route or the engine getting ready.
+//
+// On a Mac there is no audio session: the engines go straight to the Mac's own input and output, nothing has to be
+// held open for the app to keep running, and nothing else's sound is paused or ducked. The rest is the same: the
+// same calls from the core, the same numbering of captures, voice processing only while listening hands free.
 import AVFoundation
 import os
 
 final class Voice: NSObject, @unchecked Sendable {
+    #if os(iOS)
     private let session = AVAudioSession.sharedInstance()
+    #endif
     private var keepAlive: AVAudioPlayer?
     private var tone: AVAudioPlayer?
     private enum Mode { case idle, speaking, listening(handsFree: Bool) }
@@ -51,7 +57,9 @@ final class Voice: NSObject, @unchecked Sendable {
 
     override init() {
         super.init()
+        #if os(iOS)
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        #endif
         NotificationCenter.default.addObserver(self, selector: #selector(reconfigured(_:)), name: .AVAudioEngineConfigurationChange, object: recEngine)
     }
 
@@ -72,7 +80,11 @@ final class Voice: NSObject, @unchecked Sendable {
     /// recognition is never used, so it is never asked for.
     func authorize() async -> String? {
         let mic = await withCheckedContinuation { c in AVAudioApplication.requestRecordPermission { c.resume(returning: $0) } }
+        #if os(iOS)
         return mic ? nil : "airband needs the microphone to hear you. Tap to turn it on in Settings."
+        #else
+        return mic ? nil : "airband needs the microphone to hear you. Click to turn it on in System Settings."
+        #endif
     }
 
     /// On a call: hold the audio session open, quietly, so iOS keeps the app running with the screen off and other
@@ -80,6 +92,7 @@ final class Voice: NSObject, @unchecked Sendable {
     func goOnDuty() {
         audio.async {
             self.set(.idle)
+            #if os(iOS)
             if self.keepAlive == nil {
                 self.keepAlive = try? AVAudioPlayer(data: Voice.wav(frequency: 0, seconds: 2))
                 self.keepAlive?.numberOfLoops = -1
@@ -87,6 +100,7 @@ final class Voice: NSObject, @unchecked Sendable {
             }
             // in the car nothing is held while he waits, not even silence
             if !self.car { self.keepAlive?.play() }
+            #endif
         }
     }
 
@@ -99,7 +113,9 @@ final class Voice: NSObject, @unchecked Sendable {
             self.forget()
             self.keepAlive?.stop()
             self.keepAlive = nil
+            #if os(iOS)
             try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
+            #endif
         }
     }
 
@@ -112,6 +128,7 @@ final class Voice: NSObject, @unchecked Sendable {
     private func set(_ mode: Mode) {
         dispatchPrecondition(condition: .onQueue(audio))
         now = mode
+        #if os(iOS)
         do {
             switch mode {
             case .idle where car:
@@ -162,8 +179,10 @@ final class Voice: NSObject, @unchecked Sendable {
             NSLog("airband: audio session \(mode): \(error.localizedDescription)")
         }
         if !car, keepAlive?.isPlaying == false { keepAlive?.play() }
+        #endif
     }
 
+    #if os(iOS)
     @objc private func interrupted(_ note: Notification) {
         guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
@@ -181,6 +200,7 @@ final class Voice: NSObject, @unchecked Sendable {
             break
         }
     }
+    #endif
 
     // MARK: playing what the chosen voice made, as it arrives
 
@@ -273,7 +293,11 @@ final class Voice: NSObject, @unchecked Sendable {
         playLock.lock()
         defer { playLock.unlock() }
         guard playing else { return nil }
+        #if os(iOS)
         let heard = now.addingTimeInterval(-(session.outputLatency + session.ioBufferDuration))
+        #else
+        let heard = now.addingTimeInterval(-playEngine.outputNode.presentationLatency)
+        #endif
         guard let i = stretches.lastIndex(where: { $0.wall <= heard }) else { return 0 }
         let s = stretches[i]
         let position = s.clip + heard.timeIntervalSince(s.wall) * s.rate
@@ -426,7 +450,9 @@ final class Voice: NSObject, @unchecked Sendable {
         recLock.lock(); captured.removeAll(); recLock.unlock()
         set(.listening(handsFree: handsFree))
         let input = recEngine.inputNode
+        #if os(iOS)
         micLog.debug("session ready \(Voice.ms(since: pressed), privacy: .public) ms after the press, input \(self.session.currentRoute.inputs.first?.portType.rawValue ?? "none", privacy: .public)")
+        #endif
         // echo cancellation and noise suppression, hands free: without it a car's cabin and the phone's own
         // speaker get in. Left off with the phone in his hand (see the top of this file); the car does its own
         let processed = handsFree && !car
@@ -436,7 +462,9 @@ final class Voice: NSObject, @unchecked Sendable {
             // No input yet: the session was taken from under it (another app's audio, a route that went), and
             // iOS hands an input with no format until it is set up again. Once more, from inactive.
             NSLog("airband: the microphone had no input; setting the audio up again")
+            #if os(iOS)
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            #endif
             recEngine.stop()
             recEngine.reset()
             set(.listening(handsFree: handsFree))

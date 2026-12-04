@@ -25,7 +25,7 @@ extension FeedView {
         VStack(spacing: 10) {
             if let problem = model.problem {
                 Button {
-                    if model.problemOpensSettings, let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    if model.problemOpensSettings { SystemSettings.open(.microphone) }
                     model.problem = nil
                 } label: { Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 7).frosted(RoundedRectangle(cornerRadius: 12)) }
                     .buttonStyle(.plain).padding(.horizontal, 8)
@@ -125,7 +125,7 @@ extension FeedView {
                     typing = false
                     typingOpen = false
                 } else {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.tap()
                     // words nothing could take yet come back to where he typed them
                     let back = model.send(draft)
                     draft = back ?? ""
@@ -157,6 +157,10 @@ extension FeedView {
                 .animation(.snappy(duration: 0.2), value: shows)
             }
             .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send")
+            #if os(macOS)
+            // on a Mac, Command-Return sends what he typed
+            .keyboardShortcut(.return, modifiers: .command)
+            #endif
             // its computer has it: a tick for a moment, then the microphone; turned away: try again
             .onChange(of: model.view.latest) { _, now in
                 guard boxSend == .going, let now, !now.sending else { return }

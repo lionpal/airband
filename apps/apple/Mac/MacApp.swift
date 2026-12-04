@@ -1,0 +1,87 @@
+// The Mac app's start: the phone's one screen in a window, laid out as on an iPad (his teams and agents down the
+// left, the chat beside them), with the Mac's menus and keys. Everything else is the phone's own code and the
+// same Rust core.
+import AppKit
+import SwiftUI
+import UserNotifications
+
+@main
+struct AirbandMacApp: App {
+    @NSApplicationDelegateAdaptor(MacDelegate.self) private var delegate
+    @StateObject private var model = RadioModel.shared
+
+    init() {
+        Timings.markStart()
+        Timings.mark("main")
+        // as on the phone: the chat kept here is read, and each computer asked for what is new, before the window
+        _ = RadioModel.shared
+    }
+
+    var body: some Scene {
+        // one window, as the phone has one screen: a second would be a second chat of the same desk
+        Window("airband", id: "main") {
+            FeedView()
+                .environmentObject(model)
+                .onAppear { Timings.mark("shown") }
+                .onOpenURL { model.open($0) }
+                .tint(Palette.signal)
+                .preferredColorScheme(.dark)
+                // a button with no style of its own is its words, as on the phone, and not a Mac's grey bezel
+                .buttonStyle(.borderless)
+                // and a text field is the box the screen draws round it, with no bezel of the Mac's inside
+                .textFieldStyle(.plain)
+                // the list down the left and a chat beside it that keeps the phone's width at least
+                .frame(minWidth: 720, minHeight: 520)
+        }
+        .defaultSize(width: 1100, height: 760)
+        .windowToolbarStyle(.unifiedCompact(showsTitle: false))
+        .commands { MacCommands(model: model) }
+    }
+}
+
+/// What the window's screen does for the menus: set while it is in front.
+struct FeedActions {
+    let newAgent: () -> Void
+    let settings: () -> Void
+}
+
+extension FocusedValues {
+    @Entry var feedActions: FeedActions?
+}
+
+/// The menus: a new agent, Settings, and talking, each with its key.
+struct MacCommands: Commands {
+    @ObservedObject var model: RadioModel
+    @FocusedValue(\.feedActions) private var actions
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Agent") { actions?.newAgent() }
+                .keyboardShortcut("n")
+                .disabled(actions == nil || !model.paired)
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { actions?.settings() }
+                .keyboardShortcut(",")
+                .disabled(actions == nil)
+        }
+        CommandMenu("Chat") {
+            // as the big button: opens the microphone, and again sends what he said
+            Button(model.listening ? "Send" : "Talk") { Task { await model.talk() } }
+                .keyboardShortcut(.space, modifiers: .option)
+                .disabled(!model.paired || (!model.micOpens && !model.listening))
+            Button("Everyone") { model.look() }
+                .keyboardShortcut("0")
+                .disabled(!model.paired)
+        }
+    }
+}
+
+/// The app's own start, on a Mac: an answer given on a notification comes here as on the phone.
+final class MacDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = Push.shared
+    }
+    /// The window closed is the app put away, as on the phone: it goes on, and the Dock brings the window back.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}

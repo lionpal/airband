@@ -5,7 +5,12 @@ import SwiftUI
 /// side of things, and what the widgets show, which run without the core.
 enum Words {
     static let scanCode = "Scan code"
+    #if os(iOS)
     static let pasteLink = "Paste a link instead"
+    #else
+    // a Mac has no camera to scan with: the link is the way in
+    static let pasteLink = "Paste link"
+    #endif
     static let tryDemo = "Try the demo"
     static let connecting = "Connecting"
     static let recordingUnplayable = "That recording could not be played."
@@ -26,6 +31,10 @@ enum Words {
     }
     /// How to pair a computer: run the command there, then scan the code it shows.
     static func howToPair(size: CGFloat? = nil, colour: Color? = nil) -> Text {
+        #if os(iOS)
         Text("Run ") + pairCommand(size: size, colour: colour) + Text(" on your computer, then scan the code it shows.")
+        #else
+        Text("Run ") + pairCommand(size: size, colour: colour) + Text(" on your computer, copy the link it prints, then paste it here.")
+        #endif
     }
 }

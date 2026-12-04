@@ -6,9 +6,13 @@
 // in +Computers, the banners in +Banners, and what he attaches in AttachPrepare.
 import AVFoundation
 import Foundation
-import ActivityKit
 import SwiftUI
+#if os(iOS)
+import ActivityKit
 import UIKit
+#else
+import AppKit
+#endif
 
 /// On the main thread: everything the screens draw from changes there. What the core calls from its own threads
 /// (`RadioModel+Host.swift`) is marked `nonisolated` and reaches the screens' state through the main queue.
@@ -89,7 +93,7 @@ import UIKit
         Timings.mark("init")
         // when this run began, fixed now: a reply to his messages since then brings the speaker's hint
         _ = Hints.since
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("radio")
+        let dir = Self.ownFolder.appendingPathComponent("radio")
         voiceDir = dir.path
         engines = [NeuralEngineListening.name: { [ownListening] folder, job, input in job == .ears ? ownListening.hear(folder: folder, pcm: input) : nil }]
         // the newest catalogue of services and models this phone has kept, before anything is listed from it
@@ -136,6 +140,7 @@ import UIKit
         }
         #endif
         let center = NotificationCenter.default
+        #if os(iOS)
         // coming forward: what the notifications brought meanwhile is shown, and a request left open when the
         // app went away is dead by now, so the computers are asked again, at once, before the app is even active
         // each is told on the main queue: on the main actor, as the model is
@@ -171,6 +176,25 @@ import UIKit
                 self.links(self.desk.linksRead(kept: Keychain.links().kept))
             }
         }
+        #else
+        // On a Mac the app is in front of him while it is the active app, and it goes on as it is when it is not:
+        // nothing is put away, as with headphones on the phone. Coming forward is what it is on the phone:
+        // what is new is shown, and the computers are asked again at once.
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                Timings.mark("active")
+                self?.setFront(true)
+                self?.showArrived()
+                self?.refresh()
+                // copied something in another app meanwhile: the paste button shows. A Mac says no more of the
+                // clipboard than its count of changes, so it is read as he comes back
+                self?.checkClipboard()
+                let desk = self?.desk
+                DispatchQueue.global(qos: .userInitiated).async { desk?.wake() }
+            }
+        }
+        center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.setFront(false) } }
+        #endif
         links(desk.linksRead(kept: kept.kept))
         showArrived()
         Timings.mark("linked")
@@ -192,6 +216,7 @@ import UIKit
     nonisolated static let keysUnread = "Can\u{2019}t read your keys yet. Unlock your phone and try again."
     nonisolated static let keyNotKept = "Couldn\u{2019}t keep your key on this phone. Try again."
 
+    #if os(iOS)
     /// The app was put away. Reading messages aloud goes on only where that is wanted with the screen off:
     /// through headphones or a car. From the phone's own speaker it stops.
     private func wentAway() {
@@ -203,6 +228,18 @@ import UIKit
             voice.goOffDuty()
             refresh()
         }
+    }
+    #endif
+
+    /// The app's own folder: on the phone its Application Support. On a Mac, where that folder is shared by every
+    /// app he has, a folder of its own in it, by the app's id.
+    nonisolated static var ownFolder: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if os(macOS)
+        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.airband.mac")
+        #else
+        return support
+        #endif
     }
 
     private func setFront(_ on: Bool) {
@@ -401,8 +438,13 @@ import UIKit
         }
     }
 
+    #if os(iOS)
     /// The banners up now, by the agent each is for (`RadioModel+Banners.swift`).
     var banners: [String: Activity<NeedsYouAttributes>] = [:]
+    #else
+    /// The lock screen's banners are a phone's: on a Mac the chat and its notifications say who is waiting.
+    func syncBanners() {}
+    #endif
 
     /// The coding tools he uses, by id, as the core says while Settings or the first run is open. The core keeps
     /// them: what can write his summaries follows from them.
