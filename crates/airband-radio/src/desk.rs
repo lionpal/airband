@@ -33,6 +33,7 @@ mod notice;
 mod opening;
 mod paste;
 pub use paste::DeskPasted;
+mod peers;
 mod pins;
 mod pairing;
 pub use pairing::{KeptLinks, LinksNow};
