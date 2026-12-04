@@ -14,6 +14,7 @@
 //! - `demo`: the pretend computer he can try the app with, its script in `demo/script.json`
 //! - `outbox`: delivering typed messages over a bad connection
 //! - `takes`: what he says, recorded from its first sample to its last and kept until his computer has it
+//! - `vault`: his keys and the pairing links, kept where the host keeps secrets
 //! - `store`: what is kept on the device; `kept`: a file of ours kept, and what happens when it is damaged
 //! - `shared`: what the app and its notification extension both read, in the folder they share
 //! - `session`: what his next words take with them (files he attached, the question they answer)
@@ -67,6 +68,8 @@ mod shared;
 mod store;
 mod takes;
 mod tile;
+mod vault;
+pub use vault::{LinksFound, SecretPlace, SecretRead, Vault, keep_pairing_links, pairing_links};
 mod voice;
 mod voices;
 

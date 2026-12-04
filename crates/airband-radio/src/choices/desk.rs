@@ -7,8 +7,11 @@ const PREVIEW_WAIT: Duration = Duration::from_secs(20);
 /// Have the phone keep a key, and see that it did: a key the phone could not keep is not taken for kept, and
 /// the service is not chosen with nothing to call it with.
 pub(super) fn keep(host: &dyn DeskHost, provider: &str, key: &str) -> Result<(), RadioError> {
-    host.keep_secret(provider.to_string(), Some(key.to_string()));
-    match host.secret(provider.to_string()) {
+    let vault = host.vault();
+    if let Err(why) = crate::vault::keep_key(&*vault, provider, Some(key)) {
+        host.note(why.words().into());
+    }
+    match crate::vault::key(&*vault, provider) {
         Some(kept) if kept == key => Ok(()),
         _ => Err(told("This phone could not keep the key, so nothing was changed. Try again.")),
     }

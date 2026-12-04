@@ -34,10 +34,9 @@ impl Phone {
     }
 }
 impl DeskHost for Phone {
-    fn secret(&self, _: String) -> Option<String> {
-        None
+    fn vault(&self) -> Arc<dyn crate::Vault> {
+        Arc::new(crate::vault::Memory::default())
     }
-    fn keep_secret(&self, _: String, _: Option<String>) {}
     fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn record_start(&self, _: u32) -> bool {
         *self.starts.lock().unwrap() += 1;
@@ -376,10 +375,9 @@ impl Timed {
     }
 }
 impl DeskHost for Timed {
-    fn secret(&self, _: String) -> Option<String> {
-        None
+    fn vault(&self) -> Arc<dyn crate::Vault> {
+        Arc::new(crate::vault::Memory::default())
     }
-    fn keep_secret(&self, _: String, _: Option<String>) {}
     fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn record_start(&self, rate: u32) -> bool {
         self.opened.lock().unwrap().get_or_insert(self.ms());

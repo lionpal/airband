@@ -126,12 +126,26 @@ impl DeskHost for Unlocked {
         not_held("the host's run_model");
         self.0.run_model(engine, folder, job, input)
     }
-    fn secret(&self, name: String) -> Option<String> {
-        not_held("the host's secret");
-        self.0.secret(name)
+    fn vault(&self) -> Arc<dyn crate::Vault> {
+        not_held("the host's vault");
+        Arc::new(UnlockedVault(self.0.vault()))
     }
-    fn keep_secret(&self, name: String, value: Option<String>) {
-        not_held("the host's keep_secret");
-        self.0.keep_secret(name, value)
+}
+
+/// The host's vault as the desk calls it: each call checks the lock is not held first, as the host's own do.
+struct UnlockedVault(Arc<dyn crate::Vault>);
+
+impl crate::Vault for UnlockedVault {
+    fn read(&self, place: crate::SecretPlace, name: String) -> crate::SecretRead {
+        not_held("the host's vault read");
+        self.0.read(place, name)
+    }
+    fn write(&self, place: crate::SecretPlace, name: String, bytes: Vec<u8>) -> bool {
+        not_held("the host's vault write");
+        self.0.write(place, name, bytes)
+    }
+    fn delete(&self, place: crate::SecretPlace, name: String) -> bool {
+        not_held("the host's vault delete");
+        self.0.delete(place, name)
     }
 }
