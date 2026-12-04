@@ -618,7 +618,7 @@ fn while_the_listening_model_gets_ready_a_backup_that_fails_leaves_what_he_said_
     assert_eq!(desk.talk(None, None, None), MicTap::Closed);
     phone.close();
     assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
-    assert!(within(|| desk.shared.senses.takes.all().iter().any(|t| matches!(&t.stage, crate::takes::Stage::Unheard { why: crate::takes::Unheard::NotReady { model } } if model == "Tiny"))), "not kept until the model is ready");
+    assert!(within(|| desk.shared.senses.takes.all().iter().any(|t| matches!(&t.stage, crate::takes::Stage::Unheard { why: crate::takes::Unheard::NotReady { model, .. } } if model == "Tiny"))), "not kept until the model is ready");
     assert!(waiting(&desk).is_empty());
 }
 

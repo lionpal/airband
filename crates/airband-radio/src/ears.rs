@@ -512,13 +512,15 @@ impl Ears {
             // chosen the recording is kept whole, to hear once it is ready.
             Mic::Model(held) if !held.ready() => match record(host, manual) {
                 None => Got::Words(None),
-                Some(_) => Got::Failed(Unheard::NotReady { model: held.m.name.clone() }),
+                Some(_) => Got::Failed(Unheard::NotReady { model: held.m.name.clone(), backup: None }),
             },
             // his backup hears it, and its words go like any others. When it could not (no network, a key it
             // no longer takes) or gave no words, the recording, kept whole, waits for the model to be ready.
             Mic::Backup { model, mic } => match self.by(host, *mic, manual) {
                 Got::Words(Some(text)) if !text.trim().is_empty() => Got::Words(Some(text)),
-                _ => Got::Failed(Unheard::NotReady { model }),
+                // he is told why, so a backup that never works is not mistaken for none
+                Got::Failed(why) => Got::Failed(Unheard::NotReady { model, backup: Some(why.told()) }),
+                _ => Got::Failed(Unheard::NotReady { model, backup: Some(Unheard::NoWords.told()) }),
             },
             Mic::Model(held) => {
                 let name = held.m.name.clone();

@@ -69,7 +69,12 @@ pub(crate) enum Unheard {
     Model { why: String },
     /// The model on the phone is still being got ready (its engine's work before first use, minutes the
     /// first time), by its name: it was not run, so it could not keep him waiting with nothing shown.
-    NotReady { model: String },
+    NotReady {
+        model: String,
+        /// His backup was asked first and could not hear it: why, in words for him.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backup: Option<String>,
+    },
     /// The app closed before it was heard.
     Interrupted,
     /// Nothing could listen as things were when he closed the microphone, and why, in words for him.
@@ -82,7 +87,8 @@ impl Unheard {
         match self {
             Unheard::Unreachable => "Couldn\u{2019}t reach the listening service.".into(),
             Unheard::Service { why } | Unheard::Model { why } | Unheard::Cannot { why } => why.clone(),
-            Unheard::NotReady { model } => format!("Waiting for {model} to get ready. Your words will show up then."),
+            Unheard::NotReady { model, backup: None } => format!("Waiting for {model} to get ready. Your words will show up then."),
+            Unheard::NotReady { model, backup: Some(why) } => format!("Your backup couldn\u{2019}t hear it: {why} Waiting for {model} to get ready; your words will show up then."),
             Unheard::Dropped => "The line to the listening service dropped.".into(),
             Unheard::TimedOut => "The listening service took too long to answer.".into(),
             Unheard::NoWords => "No words came back.".into(),

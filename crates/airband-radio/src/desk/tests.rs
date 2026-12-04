@@ -1826,7 +1826,7 @@ fn while_listening_gets_ready_the_ring_follows_facts_and_what_he_says_is_heard_o
     assert_eq!(desk.view().mic_readying.map(|r| r.step), Some(ReadyStep::WaitingTurn));
     assert_eq!(desk.cannot_listen(), None);
     // what he says meanwhile is kept, unheard for that reason alone, and the chat says it will show up
-    let (id, _) = crate::takes::tests::recorded(&desk.shared.senses.takes, &crate::takes::tests::speech(2), Got::Failed(Unheard::NotReady { model: m.name.clone() }));
+    let (id, _) = crate::takes::tests::recorded(&desk.shared.senses.takes, &crate::takes::tests::speech(2), Got::Failed(Unheard::NotReady { model: m.name.clone(), backup: None }));
     assert_eq!(desk.view().takes.iter().find(|t| t.id == id).map(|t| t.line.clone()), Some(format!("Waiting for {} to get ready. Your words will show up then.", m.name)));
     // its files are here (as the download leaves them), and its engine is getting it ready
     let folder = crate::models::version_folder(&at, &m);

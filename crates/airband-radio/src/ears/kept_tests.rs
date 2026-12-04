@@ -324,7 +324,7 @@ fn a_model_not_ready_yet_is_not_run_and_what_he_said_waits_with_why() {
     let mic = Mic::of(&sound, Duration::ZERO);
     *mic.model.lock().unwrap() = Some(b"ship it".to_vec());
     let Listened::Unheard { take, why } = ears.hear_way(&mic, super::Mic::Model(held.clone()), true, Aim::default()) else { panic!("not kept as unheard") };
-    assert_eq!(why, Unheard::NotReady { model: "Tiny".into() });
+    assert_eq!(why, Unheard::NotReady { model: "Tiny".into(), backup: None });
     assert_eq!(*mic.asked.lock().unwrap(), 0, "the engine was asked while it was not ready");
     // all of it is kept, with the reason the chat shows beside it. He was told as he opened the microphone
     // (`Readying::talking`), and is not told again: nothing went wrong, and it is heard by itself once ready
@@ -380,7 +380,8 @@ fn a_backup_that_cannot_hear_him_leaves_what_he_said_whole_for_the_model_once_it
     *mic.model.lock().unwrap() = Some(b"ship it".to_vec());
     // nothing answers where the backup is: no network, or a key it no longer takes
     let Listened::Unheard { take, why } = ears.hear_way(&mic, backup_for(&held, 1), true, Aim::default()) else { panic!("not kept") };
-    assert_eq!(why, Unheard::NotReady { model: "Tiny".into() });
+    // and he is told why the backup could not
+    assert!(matches!(&why, Unheard::NotReady { model, backup: Some(_) } if model == "Tiny"), "{why:?}");
     assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why: why.clone() }), Some(sound.len())));
     // it waits quietly, as with no backup, and is heard by the model once it is ready
     assert_eq!(*mic.told.lock().unwrap(), 0);
