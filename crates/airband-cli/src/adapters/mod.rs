@@ -117,6 +117,10 @@ pub(crate) struct Hooked {
 pub(crate) struct Permission {
     /// Its notification as the request to put to him, or nothing when the notification is not one.
     pub(crate) ask: fn(&Value) -> Option<PermissionAsk>,
+    /// For a tool whose agent can ask him several things in one prompt: the questions in that notification, in
+    /// the agent's order, each with the answers it offered. Each is put to him on its own (`ask_each`), and his
+    /// answers go back together. Nothing for a tool that asks one thing at a time.
+    pub(crate) questions: Option<fn(&Value) -> Vec<airband_core::agent::Asked>>,
     /// For a tool that also shows its prompt itself while the hook waits, and writes down how each call came
     /// out (`PermissionAsk::settled_in`): a watch on that record, asked every few seconds by the tower, which
     /// says once the prompt has been settled at the tool, and how. Nothing where the tool writes nothing of it;
@@ -668,8 +672,17 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
         }),
     };
     // the harness is about to ask for permission at the keyboard: ask him on the radio first
-    if let Some(mut request) = adapter.permission.and_then(|p| (p.ask)(&notification)) {
+    if let Some((permission, mut request)) = adapter.permission.and_then(|p| Some((p, (p.ask)(&notification)?))) {
         as_held(&mut request.agent);
+        // several questions in one prompt: each is put to him on its own, and his answers go back together
+        let questions = permission.questions.map(|q| q(&notification)).unwrap_or_default();
+        if request.question.is_some() && questions.len() > 1 {
+            // a hook gives the tool one reply: his answers together
+            if let Some(answers) = ask_each(&request, &questions) {
+                println!("{}", hooks::decision(false, &one_reply(&questions, &answers), true));
+            }
+            return Ok(());
+        }
         // a prompt settled at the tool meanwhile is seen by the tower, which takes the question back
         if let Some((allow, reason)) = ask_him(&request) {
             println!("{}", hooks::decision(allow, &reason, request.question.is_some()));

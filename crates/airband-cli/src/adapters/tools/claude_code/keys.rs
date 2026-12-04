@@ -37,6 +37,7 @@ airband_core::row_keys! {
         ServerTool = "server_tool",
         SessionEntry = "session_entry",
         SessionKind = "session_kind",
+        SessionKinds = "session_kinds",
         Sessions = "sessions",
         SignIn = "sign_in",
         SkillsFolder = "skills_folder",

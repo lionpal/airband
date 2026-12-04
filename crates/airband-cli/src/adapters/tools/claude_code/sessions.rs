@@ -142,7 +142,15 @@ pub(super) fn open_in(claude: &std::path::Path, running: &Running) -> Option<cra
     let read: Vec<(std::path::PathBuf, Held)> = airband_io::files::entries(&dir).ok()?.into_iter().map(|p| { let v = held(&p); (p, v) }).collect();
     let whole = !read.iter().any(|(_, v)| matches!(v, Held::Unfinished));
     let files: Vec<(std::path::PathBuf, Value)> = read.into_iter().filter_map(|(p, v)| match v { Held::Object(v) => Some((p, v)), _ => None }).collect();
-    let his = |v: &Value| v["kind"].as_str() == Some(said(crate::adapters::tools::claude_code::Row::SessionKind).as_str()) && v["entrypoint"].as_str() == Some(said(crate::adapters::tools::claude_code::Row::SessionEntry).as_str());
+    // the kinds of session that are his: one in a terminal, and one he started in the background (`claude --bg`),
+    // which takes messages on its socket the same way. A row from before the list names the first only.
+    let row = crate::adapters::tool_row(super::HARNESS);
+    let kinds: Vec<String> = row
+        .and_then(|t| t.said(crate::adapters::tools::claude_code::Row::SessionKinds))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_else(|| vec![said(crate::adapters::tools::claude_code::Row::SessionKind)]);
+    let his = |v: &Value| v["kind"].as_str().is_some_and(|k| kinds.iter().any(|w| w == k)) && v["entrypoint"].as_str() == Some(said(crate::adapters::tools::claude_code::Row::SessionEntry).as_str());
     // whether each named process still runs, asked once for all of them
     let named: Vec<(u32, Began)> = files.iter().filter(|(_, v)| his(v)).filter_map(|(_, v)| Some((v["pid"].as_u64()? as u32, Began::of(v)?))).collect();
     let runs = running(&named);
