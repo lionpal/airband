@@ -1,0 +1,7 @@
+{"type":"user","message":{"role":"user","content":"go"},"isSidechain":false,"timestamp":"2026-12-04T23:20:07.590Z"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}],"stop_reason":"tool_use"},"isSidechain":false,"timestamp":"2026-12-04T23:20:12.843Z"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"isSidechain":false,"timestamp":"2026-12-04T23:20:13.493Z"}
+{"type":"last-prompt"}
+{"type":"session-owner"}
+{"type":"history-suppression","sessionId":"s1","cause":"migration","ts":"2026-12-04T23:20:13.751Z"}
+{"type":"bridge-session","sessionId":"s1","bridgeSessionId":"","timestamp":"2026-12-04T23:20:13.751Z"}
