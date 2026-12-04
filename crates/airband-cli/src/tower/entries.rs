@@ -70,6 +70,9 @@ pub(super) struct Entry {
     /// Pictures that go with it.
     #[serde(default)]
     pub(super) pictures: Vec<airband_core::radio::Picture>,
+    /// For his messages: the files he attached that have no picture, by name and size.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) files: Vec<airband_core::radio::SentFile>,
     /// The id of the agent that said it. Nothing for his own messages.
     #[serde(default)]
     pub(super) agent: Option<String>,
@@ -400,6 +403,7 @@ impl Inner {
             // only while the harness is still waiting on it
             permission: e.leave.is_some() && e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.decided.is_none())),
             pictures: e.pictures.clone(),
+            files: e.files.clone(),
             links: if e.his { Vec::new() } else { self.links.links(&airband_core::catalog::current().links, &e.id, &e.full) },
             agent: e.agent.as_deref().map(Into::into),
             rev: e.rev,

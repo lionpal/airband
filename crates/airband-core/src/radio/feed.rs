@@ -198,6 +198,15 @@ pub struct Picture {
     pub video: Option<PictureVideo>,
 }
 
+/// A file he attached that has no picture to show (a PDF, a spreadsheet, a zip): what it is called on his
+/// computer and how large it is. A client shows it as a chip in his line. Added within `airband.radio/9`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentFile {
+    /// Its name as the tower keeps it, made safe: the name the agent was given.
+    pub name: String,
+    pub bytes: u64,
+}
+
 /// The video a picture is the first frame of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PictureVideo {
@@ -286,6 +295,10 @@ pub struct Message {
     /// Pictures that go with it, the ones the agent meant him to see first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<Picture>,
+    /// For something he said: the files he attached that have no picture, each by its name and size. Added
+    /// within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<SentFile>,
     /// The agent that said it: the same id as in the roster, and the same for as long as that agent runs.
     /// `from` is only what it is called, which can change and can later belong to another agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]

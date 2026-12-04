@@ -48,7 +48,7 @@ impl ChatAgent {
 }
 
 pub(crate) fn chat(m: airband_core::radio::Message) -> ChatMessage {
-    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false }
+    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false }
 }
 
 pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
@@ -119,6 +119,9 @@ pub struct ChatMessage {
     pub permission: bool,
     /// Pictures that go with it, the ones the agent meant him to see first. `picture(id)` fetches one.
     pub pictures: Vec<ChatPicture>,
+    /// For his own line: the files he attached that have no picture (a PDF, a spreadsheet), each shown as a chip
+    /// by its name and size.
+    pub files: Vec<ChatFile>,
     /// The things at web addresses that go with it (a pull request, an artifact, a plain link). The short text
     /// leaves them out: show each as a card that opens its address.
     pub links: Vec<ChatLink>,
@@ -191,6 +194,16 @@ pub struct ChatPicture {
     pub sent: Option<f64>,
     /// The picture is a video's first frame: the video, to play. Nothing for a picture.
     pub video: Option<ChatVideo>,
+}
+
+/// A file he attached that has no picture, as his line shows it: its name and how large it is.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatFile {
+    /// What it is called: as he picked it while the phone holds his line, then as his computer keeps it.
+    pub name: String,
+    pub bytes: u64,
+    /// While it is on its way to his computer: how much of it has got there, from 0 to 1.
+    pub sent: Option<f64>,
 }
 
 /// A video in the chat, to play ([`crate::Desk::open_video`]).

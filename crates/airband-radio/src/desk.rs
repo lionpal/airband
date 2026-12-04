@@ -518,6 +518,8 @@ impl State {
                         // his files, as they looked from the moment he sent them
                         // and a video kept on this phone plays from here
                         pictures: if m.his { uploads::looks_of(self, &m.id, &m.pictures) } else { None }.unwrap_or_else(|| uploads::videos_on_phone(&s.radio, &m.pictures)),
+                        // and those with no picture, by name and size
+                        files: if m.his { uploads::files_of(self, &m.id) } else { None }.unwrap_or_else(|| m.files.clone()),
                         ..m.clone()
                     }
                 })

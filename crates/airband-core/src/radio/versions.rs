@@ -53,7 +53,7 @@ impl InVersion for Feed {
 
 impl InVersion for Message {
     fn in_version(self, version: u32) -> Self {
-        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, read, own_session, delivery, seen, permission, pictures, agent, rev, links, open, not_read, news, note } = self;
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note } = self;
         Message {
             seq,
             id,
@@ -77,6 +77,8 @@ impl InVersion for Message {
             permission,
             // a picture's video is new in 9
             pictures: pictures.into_iter().map(|p| if version >= 9 { p } else { Picture { video: None, ..p } }).collect(),
+            // a file with no picture is new within 9
+            files: if version >= 9 { files } else { Vec::new() },
             agent,
             rev,
             links,

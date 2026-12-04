@@ -104,13 +104,18 @@ pub(super) fn move_files(shared: &Arc<Shared>, state: &mut State, from: &Station
     }
     true
 }
-/// A file of his going with a message: its id as it was sent, how it looks on the phone, and for a video the
-/// video, kept on this phone to play.
+/// A file of his going with a message: its id as it was sent, and how his line shows it.
 #[derive(Clone)]
 pub(super) struct Going {
     upload: String,
-    look: DeskLook,
-    video: Option<ChatVideo>,
+    shown: Shown,
+}
+/// How his line shows a file of his: by how it looks on the phone, with for a video the video kept on this phone
+/// to play; or, when the phone has no picture of it (a PDF, a spreadsheet), by its name and size.
+#[derive(Clone)]
+enum Shown {
+    Look { look: DeskLook, video: Option<ChatVideo> },
+    File { name: String, bytes: u64 },
 }
 /// The files of his going with the message `id` now, kept by it: his line shows them as they look on the phone
 /// ([`DeskLook`]), from the moment he sends it and after his computer has it. What is kept of lines the chat has
@@ -122,36 +127,73 @@ pub(super) fn keep_looks(state: &mut State, id: &str, going: Vec<Going>) {
         state.looks_mut().insert(id.to_string(), going);
     }
 }
-/// How each of these files looks, by its id, for those the phone said. A video is kept on this phone, by the
-/// computer it goes to, under the id it goes there by.
+/// How each of these files shows, by its id: as it looks, for those the phone gave a look; by name and size, for
+/// the rest. A video is kept on this phone, by the computer it goes to, under the id it goes there by.
 pub(super) fn looks<'a>(state: &State, going: impl Iterator<Item = &'a Upload>) -> Vec<Going> {
     going
-        .filter_map(|u| {
-            let look = u.look.clone()?;
-            let video = look.video.then(|| ChatVideo { id: u.shown.id.clone(), bytes: u.shown.total, on_phone: state.computer(&u.station).and_then(|s| s.radio.keep_video(&u.shown.id, &u.file_path)) });
-            Some(Going { upload: u.shown.id.clone(), look, video })
+        .map(|u| {
+            let shown = match u.look.clone() {
+                Some(look) => {
+                    let video = look.video.then(|| ChatVideo { id: u.shown.id.clone(), bytes: u.shown.total, on_phone: state.computer(&u.station).and_then(|s| s.radio.keep_video(&u.shown.id, &u.file_path)) });
+                    Shown::Look { look, video }
+                }
+                None => Shown::File { name: u.name.clone(), bytes: u.shown.total },
+            };
+            Going { upload: u.shown.id.clone(), shown }
         })
         .collect()
+}
+/// How far one of his files going with a message has got, from 0 to 1, while it is still on its way.
+fn sent_of(state: &State, upload: &str) -> Option<f64> {
+    state.uploads.iter().find(|u| u.shown.id == upload && u.shown.state == UploadState::Sending).map(|u| if u.shown.total == 0 { 0.0 } else { u.shown.sent as f64 / u.shown.total as f64 })
 }
 
 /// His files with message `id`, as the chat shows them: each as it looks on the phone, with how far it has got
 /// while it is on its way. `given` are the pictures his computer's chat has for it, whose ids are used in turn
 /// when there are as many.
 pub(super) fn looks_of(state: &State, id: &str, given: &[ChatPicture]) -> Option<Vec<ChatPicture>> {
-    let looks = state.looks.get(id)?;
+    let looks: Vec<(&String, &DeskLook, &Option<ChatVideo>)> = state
+        .looks
+        .get(id)?
+        .iter()
+        .filter_map(|g| match &g.shown {
+            Shown::Look { look, video } => Some((&g.upload, look, video)),
+            Shown::File { .. } => None,
+        })
+        .collect();
+    // none of his files had a picture: the pictures are his computer's
+    if looks.is_empty() {
+        return None;
+    }
     let same = given.len() == looks.len();
     Some(
         looks
             .iter()
             .enumerate()
-            .map(|(i, Going { upload, look, video })| {
-                let sent = state.uploads.iter().find(|u| u.shown.id == *upload && u.shown.state == UploadState::Sending).map(|u| if u.shown.total == 0 { 0.0 } else { u.shown.sent as f64 / u.shown.total as f64 });
+            .map(|(i, (upload, look, video))| {
+                let sent = sent_of(state, upload);
                 // a video kept here and since let go is fetched from his computer, by what its chat says of it
-                let video = video.clone().map(|v| ChatVideo { on_phone: v.on_phone.filter(|f| std::path::Path::new(f).is_file()), ..v });
-                ChatPicture { id: if same { given[i].id.clone() } else { upload.clone() }, width: look.width, height: look.height, on_phone: Some(look.still.clone()), seconds: look.seconds, sent, video }
+                let video = Option::clone(video).map(|v| ChatVideo { on_phone: v.on_phone.filter(|f| std::path::Path::new(f).is_file()), ..v });
+                ChatPicture { id: if same { given[i].id.clone() } else { (*upload).clone() }, width: look.width, height: look.height, on_phone: Some(look.still.clone()), seconds: look.seconds, sent, video }
             })
             .collect(),
     )
+}
+
+/// His files with no picture going with message `id`, as the chat shows them: by the name he picked them under
+/// and their size, with how far each has got while it is on its way. Nothing when the phone keeps no such file for
+/// it: then they are as his computer's chat has them.
+pub(super) fn files_of(state: &State, id: &str) -> Option<Vec<ChatFile>> {
+    let files: Vec<ChatFile> = state
+        .looks
+        .get(id)?
+        .iter()
+        .filter_map(|g| match &g.shown {
+            Shown::File { name, bytes } => Some(ChatFile { name: name.clone(), bytes: *bytes, sent: sent_of(state, &g.upload) }),
+            Shown::Look { .. } => None,
+        })
+        .collect();
+    (!files.is_empty()).then_some(files)
 }
 
 /// A computer's pictures as the chat shows them: a video kept on this phone (sent from here, or fetched
@@ -176,7 +218,7 @@ pub(super) fn files_at(state: &State) -> Option<StationId> {
 }
 #[uniffi::export]
 impl Desk {
-    /// Attach a file from the device (a photo, a video): it starts on its way to the computer at once, and goes
+    /// Attach a file from the device (a photo, a video, any other file): it starts on its way to the computer at once, and goes
     /// to whoever his next words go to. `name` is what to call it there; its extension says what it is. Returns
     /// its id straight away; [`DeskView::uploads`] shows how far it has got. Err when there is no computer for
     /// it to go to: none is paired, or several are and none is chosen as the main one.
@@ -186,6 +228,10 @@ impl Desk {
         let id = random_hex(12);
         let dropped = Arc::new(AtomicBool::new(false));
         let total = airband_io::files::metadata(std::path::Path::new(&file_path)).map(|m| m.len()).unwrap_or(0);
+        // larger than his computer takes: refused before any of it goes
+        if let Some(why) = crate::attach_refusal(total) {
+            return Err(crate::choices::told(why));
+        }
         let radio = {
             let mut state = self.shared.state.lock().unwrap();
             // everything attached to one message goes to one computer: the first file's, else where his next
