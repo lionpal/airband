@@ -185,6 +185,28 @@ final class AgentMenuUITests: DemoTestCase {
     }
 }
 
+/// Whose menu it is shows in where it is: the chip of the agent he is looking at opens it, in the row of its team,
+/// and the end of that row starts a new agent in the team.
+final class AgentChipUITests: DemoTestCase {
+    func testTheAgentsOwnChipOpensItsMenuAndTheRowEndsInANewAgent() {
+        launch(["-airband.devLook", "demo-shop-1"])
+        let menu = app.buttons["agent menu"]
+        XCTAssert(menu.waitForExistence(timeout: 20), "the agent's chat has no menu")
+        let back = app.buttons["All teams"]
+        XCTAssert(back.waitForExistence(timeout: 5), "no way back to all the teams")
+        XCTAssertEqual(menu.frame.midY, back.frame.midY, accuracy: 6, "the menu is not in the row of the team's agents: \(menu.frame) \(back.frame)")
+        let new = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New agent in'")).firstMatch
+        XCTAssert(new.exists, "the row has no new agent button")
+        XCTAssertEqual(new.frame.midY, back.frame.midY, accuracy: 6, "the new agent button is not in the row")
+        XCTAssertGreaterThan(new.frame.minX, menu.frame.maxX, "the new agent button is not at the row's end")
+        if let shots = ProcessInfo.processInfo.environment["AIRBAND_UI_SHOTS"] {
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: shots + "/agent.png"))
+        }
+        menu.tap()
+        XCTAssert(app.buttons["Rename"].waitForExistence(timeout: 5), "the chip did not open the agent's menu")
+    }
+}
+
 /// The paste button by the + button, and the way to add an account.
 final class ComposerUITests: DemoTestCase {
     func testPasteButtonClearsThePlusButton() throws {

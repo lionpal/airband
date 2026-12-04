@@ -440,6 +440,10 @@ pub struct RosterEntry {
     /// and then a radio offers no Rename.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renames: Option<bool>,
+    /// One it reaches that he can still take over from where it runs (`POST agent/take-over`): one with no way in
+    /// says so in its `reach`. Not said by a tower from before it, and then a radio offers it only for those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes_over: Option<bool>,
 }
 
 fn is_zero(n: &u64) -> bool {

@@ -56,7 +56,7 @@ pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
         seq: feed.seq,
         messages: feed.messages.into_iter().map(chat).collect(),
         agents: feed.roster.into_iter().map(|r| {
-            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true }, commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, renames: r.renames == Some(true) };
+            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true } || (r.reach == airband_core::radio::Reach::Reaches && r.takes_over == Some(true)), commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, renames: r.renames == Some(true) };
             agent.call(r.callsign);
             agent
         }).collect(),
@@ -321,6 +321,17 @@ mod tests {
         let with = chat_feed(feed(entry(r#","tasks":[{"id":"1","title":"write a","status":"done"},{"id":"2","title":"write b","status":"active"},{"id":"3","title":"write c","status":"todo"}]"#)));
         assert_eq!(with.agents[0].tasks, [AgentTask { title: "write a".into(), status: TaskStatus::Done }, AgentTask { title: "write b".into(), status: TaskStatus::Active }, AgentTask { title: "write c".into(), status: TaskStatus::Todo }]);
         assert!(chat_feed(feed(entry(""))).agents[0].tasks.is_empty());
+    }
+
+    /// One he started in a terminal that airband reaches can still be taken over when its computer says so; one it
+    /// runs, or a computer that says nothing of it, is not offered it.
+    #[test]
+    fn an_agent_airband_reaches_but_does_not_run_can_be_taken_over_when_its_computer_says_so() {
+        let entry = |held: bool, more: &str| format!(r#"{{"id":"a1","callsign":{{"project":"shop","number":"2","named":false}},"team":"shop","harness":"claude-code","waiting":false,"state":"working","held":{held},"reach":{{"kind":"reaches"}}{more}}}"#);
+        let feed = |roster: String| -> Feed { serde_json::from_str(&format!(r#"{{"schema":"airband.radio/9","messages":[],"roster":[{roster}],"seq":1}}"#)).unwrap() };
+        assert!(chat_feed(feed(entry(false, r#","takes_over":true"#))).agents[0].take_over);
+        assert!(!chat_feed(feed(entry(false, r#","takes_over":false"#))).agents[0].take_over);
+        assert!(!chat_feed(feed(entry(false, ""))).agents[0].take_over);
     }
 
     #[test]

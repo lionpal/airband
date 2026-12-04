@@ -2,9 +2,11 @@
 // `DeskAgentMenu`, which decides what is in it, what can be picked and what asks him first.
 import SwiftUI
 
-struct AgentMenuButton: View {
+struct AgentMenuButton<Look: View>: View {
     @EnvironmentObject var model: RadioModel
     let menu: DeskAgentMenu
+    /// What opens it: the chip of the agent he is looking at, so it is plain whose menu it is.
+    @ViewBuilder var look: () -> Look
     /// A choice that asks him first, until he answers.
     @State private var confirming: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
     @State private var ending = false
@@ -70,9 +72,10 @@ struct AgentMenuButton: View {
                 }
             }
         } label: {
-            RoundIcon("ellipsis", side: 40, glyph: 16, weight: .bold).foregroundStyle(Palette.ink)
+            look()
         }
-        .accessibilityLabel(callsign)
+        .buttonStyle(.plain)
+        .accessibilityLabel(callsign).accessibilityHint("Its menu")
         .accessibilityIdentifier("agent menu")
         .alert(confirming?.ask.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
             Button(confirming?.ask.yes ?? "") {

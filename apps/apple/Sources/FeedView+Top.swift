@@ -61,11 +61,6 @@ extension FeedView {
                 }
                 .accessibilityLabel(model.view.poked.isEmpty ? "Poke" : "Poke " + model.view.poked.map(\.callsign).joined(separator: ", "))
                 .accessibilityHint("Tells every agent that has stopped without finishing to keep going") }
-                // the one agent he is looking at: its menu (Stop, its settings, Rename, Move to, Take over, Archive, End), as the core
-                // builds it; Stop still asks first, naming it (`stopAlert`)
-                if let menu = model.view.agentMenu {
-                    AgentMenuButton(menu: menu)
-                }
             }
         }
         .padding(.leading, 8).padding(.trailing, 12).padding(.top, 2).padding(.bottom, 6)
@@ -82,12 +77,13 @@ extension FeedView {
     /// What is selected, as the id of its chip: for scrolling the row to it.
     var chosen: String { model.only.map { "agent:" + $0 } ?? model.room.map { "team:" + $0 } ?? "all" }
 
-    private func chip(_ label: String, on: Bool, dot: AgentState? = nil, working: Bool = false, colour: UInt8? = nil, badge: (String, UInt8?)? = nil, unread: UInt32 = 0) -> some View {
+    private func chip(_ label: String, on: Bool, dot: AgentState? = nil, working: Bool = false, colour: UInt8? = nil, badge: (String, UInt8?)? = nil, unread: UInt32 = 0, opens: Bool = false) -> some View {
         HStack(spacing: 7) {
             if let dot { StateDot(state: dot, working: working).id("\(dot)" + (working ? "+" : "")) }
             if let badge { Badge(text: badge.0, colour: badge.1, size: 20) }
             Text(label).font(.system(size: 14, weight: on ? .semibold : .medium)).lineLimit(1)
                 .padding(.bottom, 2).overlay(alignment: .bottom) { if let colour { Capsule().fill(Palette.team(colour)).frame(height: 2) } }
+            if opens { Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)) }
             if !on { Unread(count: unread) }
         }
         .padding(.horizontal, 14).frame(minHeight: 40)
@@ -119,10 +115,19 @@ extension FeedView {
                     .buttonStyle(.plain).id("team:" + team.id).accessibilityLabel(team.unread > 0 && model.only != nil ? "\(team.name), \(team.unread) unread" : team.name)
                     ForEach(team.members, id: \.id) { agent in
                         let short = agent.number.isEmpty ? agent.callsign : agent.number
-                        Button { model.look(room: team.id, agent: model.only == agent.id ? nil : agent.id) } label: {
-                            chip(short, on: model.only == agent.id, dot: agent.state, badge: (agent.badge, team.colour), unread: agent.unread)
+                        // the one he is looking at opens its own menu (Stop, its settings, Rename, Move to, Take over,
+                        // Archive, End), as the core builds it; the team's chip is the way back to all of them
+                        if model.only == agent.id, let menu = model.view.agentMenu, menu.agent == agent.id {
+                            AgentMenuButton(menu: menu) {
+                                chip(short, on: true, dot: agent.state, badge: (agent.badge, team.colour), unread: agent.unread, opens: true)
+                            }
+                            .id("agent:" + agent.id)
+                        } else {
+                            Button { model.look(room: team.id, agent: model.only == agent.id ? nil : agent.id) } label: {
+                                chip(short, on: model.only == agent.id, dot: agent.state, badge: (agent.badge, team.colour), unread: agent.unread)
+                            }
+                            .buttonStyle(.plain).id("agent:" + agent.id).accessibilityLabel(agent.unread > 0 ? "\(agent.callsign), \(agent.unread) unread" : agent.callsign)
                         }
-                        .buttonStyle(.plain).id("agent:" + agent.id).accessibilityLabel(agent.unread > 0 ? "\(agent.callsign), \(agent.unread) unread" : agent.callsign)
                     }
                 } else {
                     Button { model.look() } label: { chip("all", on: true) }
@@ -150,6 +155,10 @@ extension FeedView {
             .padding(.leading, team != nil ? 0 : 8).padding(.trailing, 8)
         }
         .scrollClipDisabled(team == nil)
+        if let team {
+            // a new agent here, on this team's computer and in its folder: it stays where it is while the chips scroll
+            NewAgentButton(room: team).padding(.trailing, 10).background(Palette.ground).zIndex(2)
+        }
         }
         .padding(.bottom, 8)
         // the chip for where he is stays in view, however he got there
