@@ -252,7 +252,7 @@ pub enum StreamResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params")]
 pub enum Call {
-    SendMessage(SendMessageRequest),
+    SendMessage(Box<SendMessageRequest>),
     GetTask(GetTaskRequest),
     CancelTask(TaskIdRequest),
     SubscribeToTask(TaskIdRequest),

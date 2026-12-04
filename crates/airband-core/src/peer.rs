@@ -113,6 +113,13 @@ impl std::fmt::Debug for Introduction {
 }
 
 /// What both towers of a pair call it: made from its secret, and saying nothing of it. 16 hex characters.
+/// What a phone tells each of two computers to introduce them: the same `secret` (made on the phone for these
+/// two alone), a side each, and the other's name and the relay it pulls at. The first named is side A.
+pub fn introductions(secret: &str, a: (&str, Option<String>), b: (&str, Option<String>)) -> (Change, Change) {
+    let to = |side: Side, other: (&str, Option<String>)| Change::Introduce(Introduction { secret: secret.into(), side, name: other.0.into(), relay: other.1 });
+    (to(Side::A, b.clone()), to(Side::B, a))
+}
+
 pub fn pair_of(secret_hex: &str) -> Option<String> {
     let secret = crate::encode::unhex(secret_hex.trim()).filter(|s| s.len() == 32)?;
     let mut out = [0u8; 8];
@@ -129,6 +136,9 @@ pub struct Teammate {
     pub agent: String,
     pub callsign: String,
     pub hop: u8,
+    /// The agent asked for, as the asking agent named it (`<computer>/<agent>`'s second part).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// The hop of a message an agent sends: 1 on its own or for him, one more than the message that started its
@@ -376,6 +386,16 @@ pub mod local {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_computers_are_told_one_secret_opposite_sides_and_each_others_name() {
+        let secret = "ab".repeat(32);
+        let (to_a, to_b) = introductions(&secret, ("mac", Some("https://r.one".into())), ("windows", None));
+        let (Change::Introduce(a), Change::Introduce(b)) = (to_a, to_b) else { panic!("not introductions") };
+        assert_eq!((a.side, a.name.as_str(), a.relay), (Side::A, "windows", None));
+        assert_eq!((b.side, b.name.as_str(), b.relay.as_deref()), (Side::B, "mac", Some("https://r.one")));
+        assert_eq!(pair_of(&a.secret), pair_of(&b.secret));
+    }
 
     #[test]
     fn a_hop_is_one_on_its_own_and_one_more_in_a_turn_a_peer_started_and_three_is_the_most() {
