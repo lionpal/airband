@@ -332,6 +332,10 @@ pub struct Message {
     /// its keyboard, or its turn failed. `text` already starts with it; a client may mark the line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
+    /// It is a message between agents on two of his computers: the conversation it is part of, which
+    /// `thread/{id}` has whole, and the agent here it is about. New within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<PeerLine>,
 }
 
 /// Something airband says about an agent in its own voice, never in the agent's.

@@ -57,6 +57,7 @@ mod poke;
 pub use poke::DeskPoking;
 pub use takeover::DeskTakeOver;
 mod tell;
+mod conversation;
 mod tile;
 #[cfg(test)]
 mod tests;
@@ -333,6 +334,8 @@ pub(crate) struct State {
     /// Long messages he opened, by id: all of what each wrote, or how fetching it stands
     /// ([`Desk::open_whole`]).
     whole: HashMap<String, DeskWhole>,
+    /// The conversation between agents he opened, while it is open ([`Desk::open_thread`]).
+    thread: Option<DeskThread>,
     /// Videos he played, by their id on his computer: the file, or how fetching it stands ([`Desk::open_video`]).
     videos: HashMap<String, DeskVideo>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
@@ -526,10 +529,22 @@ impl State {
             })
             .collect();
         all.sort_by_key(|m| m.at);
+        // a message between agents on two computers is on both, under the same id: shown once, in the chat of
+        // the agent on each that asked or was asked
+        let mut peers: HashMap<String, Vec<String>> = HashMap::new();
+        for (id, p) in all.iter().filter_map(|m| Some((&m.id, m.peer.as_ref()?))) {
+            let agents = peers.entry(id.clone()).or_default();
+            agents.extend(p.agents.iter().filter(|a| !agents.contains(a)).cloned().collect::<Vec<_>>());
+        }
         // one computer paired by two links (one through the relay, one straight to it) is still one computer:
         // each of its messages is shown once
         let mut seen = HashSet::new();
         all.retain(|m| seen.insert(m.id.clone()));
+        for m in &mut all {
+            if let (Some(p), Some(agents)) = (m.peer.as_mut(), peers.remove(&m.id)) {
+                p.agents = agents;
+            }
+        }
         all
     }
     /// What every agent on every computer is called, short, worked out across all of them: its name of its own

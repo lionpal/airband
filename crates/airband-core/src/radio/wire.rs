@@ -210,6 +210,8 @@ pub mod at {
         Peer: Post "/v1/radio/peer", Nothing, crate::peer::Change => Done;
         /// New in `airband.radio/9`: give an agent a name of its own.
         RenameAgent: Post "/v1/radio/agent/rename", Nothing, crate::radio::RenameAgent => AgentRenamed;
+        /// New in `airband.radio/9`: a conversation between agents on two of his computers, whole.
+        Thread: Get "/v1/radio/thread/{id}", Nothing, Nothing => crate::radio::PeerThread;
     }
 }
 

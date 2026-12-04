@@ -20,17 +20,21 @@
 //! - `GET message/<id>?form=detail|full` → [`wire::MessageText`]: the fuller spoken version, or exactly what the agent wrote;
 //!   `part=asked` ([`Part::Asked`]): its line as a call reads it, who said it in front of the chat's words.
 //! - `POST utterance` is also how chat sends: leading `@tags` say who it is for (`@shop2`, `@shop`, `@all`).
+//! - `GET thread/<id>` → [`PeerThread`]: a conversation between agents on two of his computers, whole; a line that
+//!   is one of its messages says which ([`Message::peer`]).
 //! - Starting a new agent is `POST project` ([`NewProject`]), in a folder from `GET recent` or `POST folders`.
 use serde::{Deserialize, Serialize};
 
 mod asks;
 mod feed;
+mod thread;
 pub mod contract;
 pub mod rules;
 mod versions;
 pub mod wire;
 pub use asks::*;
 pub use feed::*;
+pub use thread::*;
 pub use versions::InVersion;
 
 /// The versions of this protocol this build reads and answers in. A tower answers a radio in the version the

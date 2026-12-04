@@ -58,6 +58,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
    | `multiple` on a message, `picks` on an utterance (added within 9) | not sent: he picks one answer | not said: he picks one answer; `picks` sent to it are passed over, and `text` says them all |
    | `POST peer` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: it cannot be introduced |
+   | `peer` on a message, and `GET thread/{id}` (added within 9) | not sent; a radio of 8 does not ask | not said: a message between his computers' agents stays a quiet line, and no conversation opens from it |
 
 4. A radio speaks to each tower the newest version both read (`Link::speaks`). It starts at its own newest;
    a tower that answers `other_version` naming an older version the radio reads is spoken to in that one, and
@@ -288,6 +289,7 @@ Chat mode and the rest:
 | Call | Body → answer | Meaning |
 |---|---|---|
 | `GET /v1/radio/feed?since=<rev>&wait=<s>` | `FeedQuery` → `Feed` | Every line new or changed after change count `since`, oldest change first; pass `rev` back next time. `since=0` gets the newest lines. `team=<id>` or `agent=<id>` narrows it to one team or one agent. `after=<seq>` with no `since`: the lines added after that position. Held open up to `wait` seconds, 25 at most. `roster=<roster_rev>`: also answer when the roster changes. `answers` holds what came of things this radio said (see "What he says"); one arriving ends the wait too. `limit=<n>`: at most that many lines. A query value that is not a number is refused (`bad_ask`). |
+| `GET /v1/radio/thread/{id}` | → `{ id, turns: [{ id, task, at, from: { computer, agent }, to: { computer, agent }, answer?, text, state }] }`, or `gone` | Added within `airband.radio/9`. A conversation between agents on his computers (`peer.thread` on a message), as much as this computer was part of: each message whose line its chat has, oldest first, with who sent it to whom, its words whole, and where its task stands now (`state`: `waiting`, `working`, `done`, `failed`, `stopped`, `turned_down`). The same message has the same `id` and `task` on both computers, so a radio asks each that has the conversation and puts them together. `gone` when this computer has none of it (it was started again since). |
 | `GET /v1/radio/message/{id}?form=detail\|full\|spoken` | `{ text }` | The fuller spoken version, exactly what the agent wrote, or (`spoken`) the whole message as it is read aloud, for the radio to say in the voice he chose on it. `part=asked`: its line as a call reads it, who said it in front of the chat's words and nothing after; the answer also carries the two parts apart, `asked: { from, words }` (left out by an older tower). |
 | `GET /v1/radio/picture/{id}?from=<byte>` | `{ data, next, done }` | One part (120 KB at most, base64) of a picture's kept copy. |
 | `GET /v1/radio/video/{id}?from=<byte>` | `{ data, next, done }`, or a refusal | One part (120 KB at most, base64) of a video he attached, by the id in its picture's `video`; `gone` once it was cleared away. New in `airband.radio/9`. |
@@ -341,7 +343,7 @@ A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, stat
 - `answers`: what came of things this radio said (see "What he says").
 
 A message is `{ seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended,
-multiple, read, own_session, queued, seen, cancelled, held_there, permission, pictures, files, agent, rev, links, open, not_read, note, news }`.
+multiple, read, own_session, queued, seen, cancelled, held_there, permission, pictures, files, agent, rev, links, open, not_read, note, news, peer? }`.
 
 - `agent` is the id of the agent that said it, the same as `id` in the roster; `from` is only what it is called
   now. A message with `his` set is something he said: through a radio, or typed to an agent at its own keyboard
@@ -429,6 +431,13 @@ and shows the reason when he asks.
 `news` is set while a message of an agent's deserves a notification and is still to be heard. It goes false the
 moment the message stops being news, for the same reasons its notification is taken down, and the message is sent
 again then (its `rev` moves on), so a radio's own copy of what is news (the phone's dashboard tile) follows it.
+
+`peer`, added within `airband.radio/9`, is on a quiet line that is a message between agents on two of his
+computers (`airband.peer/1`): `{ thread, agent?, own_answer? }`. `thread` is the conversation (A2A's `contextId`),
+which `GET thread/{id}` has whole; `agent` the agent on this computer that asked or was asked; `own_answer` says it
+is that agent's answer, which its chat already has as its own line. The same message is a line on both computers
+under one id: the phone shows it once, in the chat of the agent on each that asked or was asked, and opens the
+conversation from it. Kept only while the tower runs, as the conversations are.
 
 Nothing is decided by matching his words.
 
@@ -717,7 +726,8 @@ The rules, all the receiving tower's:
   uninstall`, it takes out exactly that entry. A server of that name without the mark is his and left alone.
 - **No words in logs.** The tower's log has ids, sizes, hops, states and timings. The chat keeps each message as
   a quiet line ("<computer> · <callsign> → <computer> · <callsign>") under the A2A `messageId`, masked as every
-  line is.
+  line is, carrying its conversation (`peer`); his phone opens the whole of it from there (`GET
+  /v1/radio/thread/{id}`, sealed through the relay as every radio request is).
 
 ## The model that reads everything
 

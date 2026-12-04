@@ -316,6 +316,8 @@ impl Store {
                 notice: flag("notice")?,
                 note: read_word(seq, "note", column("note")?),
                 files: read_json(seq, "files", column("files")?).unwrap_or_default(),
+                // a conversation between computers is kept only while the tower runs
+                peer: None,
             })
         });
         let Some(rows) = Self::warn("reading messages", rows) else { return Vec::new() };

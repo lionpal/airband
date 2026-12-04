@@ -98,6 +98,7 @@ struct FeedView: View {
         }
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
         .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model) }
+        .conversationSheet(model)
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
         .focusedSceneValue(\.feedActions, FeedActions(newAgent: { showNewAgent = true }, settings: { showSetup = true }))

@@ -264,6 +264,22 @@ extension RadioModel {
         desk.openWhole(messageId: m.id)
     }
 
+    /// Open the whole conversation a message between agents on two of his computers is part of. The core
+    /// fetches it and keeps it current while it is open (`view.thread`).
+    func openThread(_ m: ChatMessage) {
+        guard let peer = m.peer else { return }
+        openThread(id: peer.thread)
+    }
+
+    /// The same by the conversation's id: asked again after it could not be had.
+    func openThread(id: String) {
+        desk.openThread(thread: id)
+    }
+
+    func closeThread() {
+        desk.closeThread()
+    }
+
     /// Read one message aloud, by its id, as a call reads it: who said it, then its line in the chat's words.
     /// Whatever was being read is left off.
     func readAloud(_ message: String) {

@@ -240,6 +240,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::SetSetting, _, _>(r, set_setting);
     let r = serve::<at::Archive, _, _>(r, archive);
     let r = serve::<at::Peer, _, _>(r, peer_change);
+    let r = serve::<at::Thread, _, _>(r, peer_thread);
     let r = serve::<agent::at::Send, _, _>(r, agent_send);
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
     let r = serve::<agent::at::Task, _, _>(r, agent_task);
