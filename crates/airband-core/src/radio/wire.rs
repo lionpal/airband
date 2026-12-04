@@ -206,6 +206,8 @@ pub mod at {
         SetSetting: Put "/v1/radio/settings", Nothing, crate::settings::SetSetting => crate::settings::AgentSettings;
         /// New in `airband.radio/9`: put an agent away, or bring it back.
         Archive: Post "/v1/radio/archive", Nothing, ArchiveAgent => Done;
+        /// New in `airband.radio/9`: introduce this computer to another of his, or end that ([`crate::peer`]).
+        Peer: Post "/v1/radio/peer", Nothing, crate::peer::Change => Done;
     }
 }
 

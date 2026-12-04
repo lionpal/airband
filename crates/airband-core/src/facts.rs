@@ -10,6 +10,20 @@ pub struct Facts {
     pub radio: Radio,
     pub agent: Agent,
     pub relay: Relay,
+    pub peer: Peer,
+}
+
+/// Tower to tower ([`crate::peer`]).
+#[derive(Debug, Serialize)]
+pub struct Peer {
+    pub schema: &'static str,
+    pub a2a_version: &'static str,
+    pub teammate: &'static str,
+    pub hop_most: u8,
+    pub thread_most: u32,
+    pub hour_most: u32,
+    /// Every route a peer key opens, by its name in [`crate::peer::at`].
+    pub routes: BTreeMap<&'static str, RadioRoute>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,6 +112,15 @@ pub fn table() -> Facts {
             headers: RelayHeaders { id: relay::ID_HEADER, request: relay::REQUEST_HEADER, kept: relay::KEPT_HEADER },
             routes: Route::PATTERNS.iter().map(|(pattern, route)| (route_name(route), *pattern)).collect(),
             sealed: relay::SEALED,
+        },
+        peer: Peer {
+            schema: crate::peer::SCHEMA,
+            a2a_version: crate::peer::A2A_VERSION,
+            teammate: crate::peer::TEAMMATE,
+            hop_most: crate::peer::HOP_MOST,
+            thread_most: crate::peer::THREAD_MOST,
+            hour_most: crate::peer::HOUR_MOST,
+            routes: crate::peer::at::ALL.iter().map(|(name, method, path)| (*name, RadioRoute { method: method.as_str(), path })).collect(),
         },
     }
 }
