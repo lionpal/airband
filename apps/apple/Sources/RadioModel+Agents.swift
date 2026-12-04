@@ -315,6 +315,16 @@ extension RadioModel {
         }
     }
 
+    /// Give an agent a name of its own. Nothing typed, or the name it has, changes nothing; what its computer
+    /// says against the name goes to the line at the foot of the chat.
+    func renameAgent(_ agent: String, to typed: String, was: String) {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != was else { return }
+        ask("It was not renamed.", { try self.desk.renameAgent(agent: agent, to: name) }) { _, wrong in
+            if let wrong { self.problem = wrong }
+        }
+    }
+
     /// Put an agent in another team: a room on screen, or a new team of the name he typed.
     /// Move an agent to another team. What stopped it, in the core's words, goes to `refused` when given (the
     /// list of agents says it where he dragged), else to the line at the foot of the chat.
