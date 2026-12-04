@@ -402,7 +402,17 @@ final class Voice: NSObject, @unchecked Sendable {
         // speaker get in. Left off with the phone in his hand (see the top of this file); the car does its own
         let processed = handsFree && !car
         if input.isVoiceProcessingEnabled != processed { try? input.setVoiceProcessingEnabled(processed) }
-        let from = input.outputFormat(forBus: 0)
+        var from = input.outputFormat(forBus: 0)
+        if from.sampleRate == 0 || from.channelCount == 0 {
+            // No input yet: the session was taken from under it (another app's audio, a route that went), and
+            // iOS hands an input with no format until it is set up again. Once more, from inactive.
+            NSLog("airband: the microphone had no input; setting the audio up again")
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            recEngine.stop()
+            recEngine.reset()
+            set(.listening(handsFree: handsFree))
+            from = recEngine.inputNode.outputFormat(forBus: 0)
+        }
         guard from.sampleRate > 0, from.channelCount > 0,
               let to = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Voice.micRate, channels: 1, interleaved: true) else {
             NSLog("airband: no microphone input")
