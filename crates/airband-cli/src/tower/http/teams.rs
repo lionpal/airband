@@ -14,6 +14,15 @@ pub(super) async fn team_rename(State(app): State<Arc<App>>, Sent(to): Sent<at::
     Ok(Json(airband_core::radio::TeamRenamed { team: team.into_string() }))
 }
 
+/// His choices about his teams, the same for every computer, from a radio ([`Inner::chosen`]).
+pub(super) async fn team_choices(State(app): State<Arc<App>>, Sent(told): Sent<at::Teams>) -> Answer<at::Teams> {
+    let mut inner = app.change();
+    if inner.chosen(told) {
+        inner.tell();
+    }
+    done()
+}
+
 /// He gave one of the agents here a name of its own, from a radio.
 pub(super) async fn agent_rename(State(app): State<Arc<App>>, Sent(to): Sent<at::RenameAgent>) -> Answer<at::RenameAgent> {
     let mut inner = app.change();

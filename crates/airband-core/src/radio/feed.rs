@@ -449,6 +449,15 @@ pub struct RosterEntry {
     /// says so in its `reach`. Not said by a tower from before it, and then a radio offers it only for those.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takes_over: Option<bool>,
+    /// Which project its team is, the same on every computer of his ([`crate::routing::TeamKey`]): a radio shows
+    /// the agents of every computer whose teams have the same key in one room. New in `airband.radio/9`; not said
+    /// by a tower from before it, and then its team is that computer's alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_key: Option<crate::routing::TeamKey>,
+    /// Which project the folder it was opened in is: what a radio names when he moves it, so every agent opened
+    /// there goes where he put it ([`crate::radio::TeamMove`]). New in `airband.radio/9`, as `team_key` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_key: Option<crate::routing::TeamKey>,
 }
 
 fn is_zero(n: &u64) -> bool {

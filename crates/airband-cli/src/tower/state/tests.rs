@@ -83,11 +83,11 @@ fn a_folder_whose_name_another_computer_has_takes_this_computers_name_in_front()
     let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false };
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     // told first: a new folder's team keeps off the name
-    inner.taken_elsewhere(&[theirs("shop")]);
+    inner.taken_elsewhere(&[theirs("shop")], &[]);
     assert_eq!(joins(&mut inner, &agent("a", "/x/shop", None)).text(), "laptop shop one");
     // told after: a team here that has the name is renamed, and its agents go with it
     assert_eq!(joins(&mut inner, &agent("b", "/x/garden", None)).text(), "garden one");
-    assert!(inner.taken_elsewhere(&[theirs("shop"), theirs("garden")]));
+    assert!(inner.taken_elsewhere(&[theirs("shop"), theirs("garden")], &[]));
     assert_eq!(names(&inner), ["laptop shop one", "laptop garden one"]);
     let garden = inner.team_at("/x/garden").unwrap();
     assert_eq!(inner.team_name(&garden), Some("laptop garden"));
@@ -95,7 +95,7 @@ fn a_folder_whose_name_another_computer_has_takes_this_computers_name_in_front()
     assert!(inner.rename_team(&garden, "garden").is_err());
     // a name he gave a team is his: it stays, and only numbers that clash move
     inner.rename_team(&garden, "orchard").unwrap();
-    assert!(inner.taken_elsewhere(&[theirs("shop"), theirs("garden"), theirs("orchard")]));
+    assert!(inner.taken_elsewhere(&[theirs("shop"), theirs("garden"), theirs("orchard")], &[]));
     assert_eq!(names(&inner), ["laptop shop one", "orchard two"]);
 }
 
@@ -106,7 +106,7 @@ fn a_team_whose_every_name_is_taken_keeps_none_that_clashes() {
     joins(&mut inner, &agent("a", "/x/shop", None));
     let shop = inner.team_at("/x/shop").unwrap();
     // every name its folder could have, with or without this computer's name, is a team elsewhere
-    inner.taken_elsewhere(&[theirs("shop"), theirs("x shop"), theirs("laptop shop"), theirs("laptop x shop")]);
+    inner.taken_elsewhere(&[theirs("shop"), theirs("x shop"), theirs("laptop shop"), theirs("laptop x shop")], &[]);
     assert_eq!(inner.team_name(&shop), Some("shop"));
     // no name is free for its folder: none is made up
     assert!(inner.name_for_folder("/x/shop").is_none());
@@ -168,7 +168,7 @@ fn a_renamed_team_keeps_its_lines_its_folder_and_its_id() {
     joins(&mut inner, &agent("b", "/x/garden", None));
     let garden = inner.team_at("/x/garden").unwrap();
     let theirs = Callsign { project: "garden".into(), number: "one".into(), named: false };
-    assert!(inner.taken_elsewhere(&[theirs]));
+    assert!(inner.taken_elsewhere(&[theirs], &[]));
     let b = inner.find("b").unwrap();
     assert_eq!((b.team.as_str(), b.callsign.project.as_str()), (garden.as_str(), "laptop garden"));
     assert_eq!(inner.roster_entries(&Default::default())[0].team, garden);
@@ -639,7 +639,7 @@ fn a_clash_with_another_computer_that_no_name_settles_is_not_said_to_be_a_rename
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     let shop = inner.folder_team("/shop").unwrap();
     let theirs = |t: &str| Callsign { project: t.into(), number: "nine".into(), named: false };
-    assert!(!inner.taken_elsewhere(&[theirs("shop"), theirs("laptop shop")]));
+    assert!(!inner.taken_elsewhere(&[theirs("shop"), theirs("laptop shop")], &[]));
     assert_eq!(inner.team_name(&shop), Some("shop"));
 }
 
@@ -671,7 +671,7 @@ fn a_start_keeps_the_name_the_tower_gave_a_configured_team_to_stay_distinct() {
     let listed: BTreeMap<String, String> = [("shop".to_string(), "/x/shop".to_string())].into();
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     inner.configure_teams(&listed);
-    assert!(inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "one".into(), named: false }]));
+    assert!(inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "one".into(), named: false }], &[]));
     assert_eq!(inner.team_name(&TeamId::new(real("/x/shop"))), Some("laptop shop"));
     // the next start knows nothing of the other computer yet: the name it was given stays
     let mut next = Inner { here: "Laptop".into(), teams: inner.teams.clone(), ..Inner::default() };

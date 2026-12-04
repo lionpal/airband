@@ -171,7 +171,9 @@ impl Desk {
         let ask = {
             let mut state = self.shared.state.lock().unwrap();
             let made = state.focus.made.clone();
-            state.focus = Focus { room: Some(room.clone()).filter(|r| !r.is_empty()), agent: Some(agent.clone()).filter(|a| !a.is_empty()), made };
+            // a notification names the room its team had before teams were keyed
+            let looking = Some(room.clone()).filter(|r| !r.is_empty()).map(|r| state.room_now(&r).unwrap_or(r));
+            state.focus = Focus { room: looking, agent: Some(agent.clone()).filter(|a| !a.is_empty()), made };
             let opening = Opening { station: station.clone(), message, rev, room, agent, from, words, at: airband_core::clock::now_ms() };
             let all = state.merged();
             let ask = behind(&state, &all, &opening);

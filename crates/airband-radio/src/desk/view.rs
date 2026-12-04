@@ -129,7 +129,9 @@ impl Desk {
         {
             let mut state = self.shared.state.lock().unwrap();
             let made = state.focus.made.clone();
-            state.focus = Focus { room: room.filter(|r| !r.is_empty()), agent: agent.filter(|a| !a.is_empty()), made };
+            // a notification names the room its team had before teams were keyed
+            let room = room.filter(|r| !r.is_empty()).map(|r| state.room_now(&r).unwrap_or(r));
+            state.focus = Focus { room, agent: agent.filter(|a| !a.is_empty()), made };
             // he looks somewhere else: a message opened from a notification is no longer what he is on, and the
             // message he picked may no longer be in view
             state.opening = None;
@@ -410,12 +412,16 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     }
     rooms.sort_by(|a, b| a.name.cmp(&b.name));
     rooms.iter_mut().for_each(|r| r.members.sort_by(|a, b| a.callsign.cmp(&b.callsign)));
-    // an agent moves only to another team on its own computer
+    // an agent moves to another team on its own computer, and to a project's team on any computer when its own
+    // computer knows projects
     let on: Vec<(String, Vec<Option<String>>)> = rooms.iter().map(|r| (r.id.clone(), r.members.iter().map(|m| m.station.clone()).collect())).collect();
+    let projects: HashSet<&str> = agents.iter().filter(|a| a.team_key.is_some()).map(|a| a.room.as_str()).collect();
+    let roams: HashSet<&str> = agents.iter().filter(|a| a.folder_key.is_some()).map(|a| a.id.as_str()).collect();
     for r in rooms.iter_mut() {
         let id = r.id.clone();
         for m in r.members.iter_mut() {
-            m.move_to = on.iter().filter(|(other, stations)| *other != id && stations.contains(&m.station)).map(|(other, _)| other.clone()).collect();
+            let roaming = roams.contains(m.id.as_str());
+            m.move_to = on.iter().filter(|(other, stations)| *other != id && (stations.contains(&m.station) || (roaming && projects.contains(other.as_str())))).map(|(other, _)| other.clone()).collect();
             // other teams are shown and none is on its computer: he is told why it goes to none of them
             if m.move_to.is_empty() && on.len() > 1
                 && let Some(computer) = m.station.as_deref()

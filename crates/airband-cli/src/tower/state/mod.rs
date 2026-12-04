@@ -51,6 +51,9 @@ pub(super) struct Inner {
     /// Names agents go by on his other computers, as a radio last told it. None of this tower's numbered
     /// agents is called any of them.
     pub(super) elsewhere: Vec<Callsign>,
+    /// The teams on his other computers, each with which project it is, as a radio last told it: a team here of
+    /// the same project is the same team, and may have the same name.
+    pub(super) elsewhere_teams: Vec<airband_core::radio::KeyedTeam>,
     /// What each agent he can see is called, short, as last worked out ([`Inner::called`]): worked out again
     /// only when the callsigns here or on his other computers change.
     pub(super) names: std::cell::RefCell<airband_core::routing::Names>,
@@ -61,6 +64,9 @@ pub(super) struct Inner {
     /// The names he gave agents from a radio, by the agent's id ([`sessions::Given`]): one that goes away and
     /// comes back is called it again.
     pub(super) given: BTreeMap<AgentId, sessions::Given>,
+    /// His choices about his teams, the same for every computer, as his radios last told them
+    /// ([`airband_core::radio::TeamChoices`]): what each team is called, and where the agents of a folder go.
+    pub(super) team_choices: airband_core::radio::TeamChoices,
     /// The agents he put away, each as it was when he did: one that has since ended is still listed for him
     /// to find, until he brings it back.
     pub(super) archived: Vec<sessions::Archived>,

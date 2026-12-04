@@ -20,7 +20,7 @@ pub(super) fn by_him(app: &App, agent: &str, to: &airband_core::radio::TeamPick)
     };
     inner.move_to(agent, &team, Mover::Him);
     inner.tell();
-    inner.find(agent).map(|s| airband_core::radio::Moved { callsign: s.callsign.clone(), team: s.team.clone() }).ok_or_else(|| Say::NotRunning.said())
+    inner.find(agent).map(|s| airband_core::radio::Moved { callsign: s.callsign.clone(), team: s.team.clone(), team_key: inner.key_of(&s.team).cloned() }).ok_or_else(|| Say::NotRunning.said())
 }
 
 /// How many of the folders his tools have worked in, newest first, the model is offered as projects.

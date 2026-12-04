@@ -112,6 +112,11 @@ pub(crate) struct Intents {
     /// their names alone, never the secret they were given.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub(crate) introduced: std::collections::BTreeSet<(StationId, StationId)>,
+    /// His choices about his teams, the same for every computer (`POST teams`): what he called each, and where he
+    /// put the agents opened in a project's folder. Nothing at all until he first renames a team or moves an
+    /// agent.
+    #[serde(default)]
+    pub(crate) teams: Option<Intent<airband_core::radio::TeamChoices>>,
 }
 
 /// `intents.json` (`airband.kept.intents/1`; version 0, from before versions, has the same shape).
@@ -145,6 +150,23 @@ impl Intents {
     pub(crate) fn want_peers_start(&mut self, on: bool) -> bool {
         Self::want(&mut self.peers_start, on)
     }
+    /// His choices about his teams with one more: `change` makes it, given when he chose, later than any he made
+    /// before though this phone's clock was set back.
+    fn want_teams(&mut self, change: impl FnOnce(&mut airband_core::radio::TeamChoices, u64)) -> bool {
+        let mut wanted = self.teams.as_ref().map(|i| i.wanted.clone()).unwrap_or_default();
+        let newest = wanted.teams.iter().map(|t| t.at).chain(wanted.moves.iter().map(|m| m.at)).max();
+        change(&mut wanted, newest.map_or(0, |at| at + 1).max(airband_core::clock::now_ms()));
+        Self::want(&mut self.teams, wanted)
+    }
+    /// He called the team of this project `name`, on every computer.
+    pub(crate) fn want_team_name(&mut self, key: airband_core::routing::TeamKey, name: String) -> bool {
+        self.want_teams(|c, at| c.name(key, name, at))
+    }
+    /// He put `agent`, opened in the project's folder `from`, in the team of the project `to`: every agent opened
+    /// there goes there, on every computer.
+    pub(crate) fn want_team_move(&mut self, from: airband_core::routing::TeamKey, to: airband_core::routing::TeamKey, agent: Option<airband_core::ids::AgentId>) -> bool {
+        self.want_teams(|c, at| c.moved(from, to, agent, at))
+    }
     /// Let go of how computers not in `paired` stood with each: they are no longer his. True when any was.
     pub(crate) fn paired_only(&mut self, paired: &std::collections::HashSet<StationId>) -> bool {
         fn slot<T>(intent: &mut Option<Intent<T>>, paired: &std::collections::HashSet<StationId>) -> bool {
@@ -154,7 +176,7 @@ impl Intents {
             intent.per.len() < had
         }
         // each slot is let go of, whichever had any
-        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.peers, paired), slot(&mut self.peers_start, paired), {
+        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.peers, paired), slot(&mut self.peers_start, paired), slot(&mut self.teams, paired), {
             let had = self.introduced.len();
             self.introduced.retain(|(a, b)| paired.contains(a) && paired.contains(b));
             self.introduced.len() < had
@@ -182,6 +204,16 @@ impl crate::kept::Rejoin for Intents {
         slot(&mut self.brief, since.brief);
         slot(&mut self.peers, since.peers);
         slot(&mut self.peers_start, since.peers_start);
+        // his choices about his teams made since are joined with those the file held, the newest of each counting
+        let teams = match (self.teams.take(), since.teams) {
+            (Some(mut kept), Some(since)) => {
+                let rev = kept.rev.max(since.rev) + 1;
+                let joined = kept.wanted.take(since.wanted);
+                Some(if joined { Intent { rev, wanted: kept.wanted, per: BTreeMap::new() } } else { kept })
+            }
+            (kept, since) => since.or(kept),
+        };
+        self.teams = teams;
         self.introduced.extend(since.introduced);
     }
 }
@@ -244,8 +276,8 @@ mod tests {
     #[test]
     fn what_was_wanted_while_the_file_could_not_be_read_is_what_is_wanted() {
         let target = |t: &str| PushTarget { provider: airband_core::relay::PushService::Apns, token: t.into() };
-        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, introduced: Default::default() };
-        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, introduced: Default::default() };
+        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, introduced: Default::default(), teams: None };
+        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, introduced: Default::default(), teams: None };
         found.rejoin(since);
         let push = found.push.unwrap();
         assert_eq!((push.wanted.token.as_str(), push.rev), ("new", 6), "an answer to the file's older one would count for the new one");

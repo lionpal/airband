@@ -399,6 +399,9 @@ pub enum IntentKind {
     Peers,
     /// Whether an agent can have one started on another of his computers without asking him (experimental).
     PeersStart,
+    /// His choices about his teams: what he called each, and where he put the agents of a folder. Never listed
+    /// among what his computers do not have yet.
+    Teams,
 }
 /// One thing his computers are to be told, and the computers that do not have it yet.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

@@ -100,6 +100,10 @@ pub struct MoveAgent {
 pub struct Moved {
     pub callsign: crate::routing::Callsign,
     pub team: crate::ids::TeamId,
+    /// Which project that team is, the same on every computer ([`crate::routing::TeamKey`]). Not said by a tower
+    /// from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_key: Option<crate::routing::TeamKey>,
 }
 
 /// Which team an agent goes to: one of his teams on that computer, by its id, or a new one he named.
@@ -299,6 +303,133 @@ pub struct RenameAgent {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Taken {
     pub callsigns: Vec<crate::routing::Callsign>,
+    /// The teams on those computers, each with which project it is: a team here of the same project may have the
+    /// same name, since it is the same team. Not said by a radio from before it, and then every name is taken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<KeyedTeam>,
+}
+
+/// A team on another of his computers: what it is called, and which project it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyedTeam {
+    pub name: String,
+    pub key: crate::routing::TeamKey,
+}
+
+/// `POST teams`: his choices about his teams, the same for every computer, sent whole each time one changes
+/// (new in `airband.radio/9`). A tower keeps, for each team and for each folder, the newest it has been told
+/// (by `at`, from any of his radios), and goes by them for the agents it has and those that come later. `Done`.
+/// His words: its debug form says only how many there are.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamChoices {
+    /// What he called each of his teams, by which project it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<TeamChoice>,
+    /// Where he put the agents opened in each project's folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<TeamMove>,
+}
+
+/// One of his teams, by which project it is, as he chose it. Each of its choices is a field of its own, left out
+/// when he made none, so more can be added (how the team looks) without changing these.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamChoice {
+    pub key: crate::routing::TeamKey,
+    /// What he called it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// When he chose, in milliseconds since 1970: of two for the same team, the later counts.
+    pub at: u64,
+}
+
+/// He put an agent opened in one project's folder (`from`) in the team of another (`to`): every agent opened
+/// there, on any of his computers, now or later, goes there, unless he placed it somewhere himself. `agent` is the
+/// one he moved, which goes there whatever he did with it before.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMove {
+    pub from: crate::routing::TeamKey,
+    pub to: crate::routing::TeamKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::ids::AgentId>,
+    /// When he chose, in milliseconds since 1970: of two for the same folder, the later counts.
+    pub at: u64,
+}
+
+impl std::fmt::Debug for TeamChoices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TeamChoices").field("teams", &self.teams.len()).field("moves", &self.moves.len()).finish()
+    }
+}
+
+/// How many teams and how many folders his choices are kept for: the oldest are let go first.
+pub const TEAM_CHOICES_KEEP: usize = 400;
+
+impl TeamChoices {
+    /// What he called the team of this project, if he named it.
+    pub fn name_of(&self, key: &crate::routing::TeamKey) -> Option<&str> {
+        self.teams.iter().find(|t| t.key == *key).and_then(|t| t.name.as_deref())
+    }
+    /// Where he put the agents opened in this project's folder, if he did.
+    pub fn move_of(&self, from: &crate::routing::TeamKey) -> Option<&TeamMove> {
+        self.moves.iter().find(|m| m.from == *from)
+    }
+    /// He named a team: kept in place of what he chose for it before.
+    pub fn name(&mut self, key: crate::routing::TeamKey, name: String, at: u64) {
+        self.take(TeamChoices { teams: vec![TeamChoice { key, name: Some(name), at }], moves: Vec::new() });
+    }
+    /// He put the agents of a folder somewhere: kept in place of where he put them before.
+    pub fn moved(&mut self, from: crate::routing::TeamKey, to: crate::routing::TeamKey, agent: Option<crate::ids::AgentId>, at: u64) {
+        self.take(TeamChoices { teams: Vec::new(), moves: vec![TeamMove { from, to, agent, at }] });
+    }
+    /// Take what `told` holds that is newer than what is kept for the same team or folder; the newest
+    /// [`TEAM_CHOICES_KEEP`] of each are kept. Two radios that told the same thing at the same moment come to the
+    /// same, whichever is taken first. True when anything changed.
+    pub fn take(&mut self, told: TeamChoices) -> bool {
+        fn newer<T: Ord + Clone>(kept: &mut Vec<T>, told: Vec<T>, same: impl Fn(&T, &T) -> bool, at: impl Fn(&T) -> u64) -> bool {
+            let mut changed = false;
+            for t in told {
+                match kept.iter_mut().find(|k| same(k, &t)) {
+                    // the later counts; at the same moment, the greater, so every tower comes to the same
+                    Some(k) if (at(k), &*k) >= (at(&t), &t) => {}
+                    Some(k) => {
+                        *k = t;
+                        changed = true;
+                    }
+                    None => {
+                        kept.push(t);
+                        changed = true;
+                    }
+                }
+            }
+            kept.sort_by_key(|k| std::cmp::Reverse(at(k)));
+            kept.truncate(TEAM_CHOICES_KEEP);
+            changed
+        }
+        let teams = newer(&mut self.teams, told.teams, |a, b| a.key == b.key, |t| t.at);
+        let moves = newer(&mut self.moves, told.moves, |a, b| a.from == b.from, |m| m.at);
+        teams || moves
+    }
+}
+
+impl PartialOrd for TeamChoice {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for TeamChoice {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.at, &self.key, &self.name).cmp(&(other.at, &other.key, &other.name))
+    }
+}
+impl PartialOrd for TeamMove {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for TeamMove {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.at, &self.from, &self.to, self.agent.as_ref().map(|a| a.as_str())).cmp(&(other.at, &other.from, &other.to, other.agent.as_ref().map(|a| a.as_str())))
+    }
 }
 
 /// `POST dismiss`: he does not mean to answer this question. It stops being open: it no longer waits on him

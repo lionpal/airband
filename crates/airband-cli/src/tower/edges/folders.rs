@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use airband_core::routing::TeamKey;
 
 pub(in crate::tower) trait Folders: Send + Sync {
     /// Whether this folder is there now.
@@ -18,6 +19,33 @@ pub(in crate::tower) trait Folders: Send + Sync {
     fn inside(&self, at: &Path) -> std::io::Result<Vec<String>>;
     /// Make a folder, and those it is in.
     fn make(&self, at: &Path) -> std::io::Result<()>;
+    /// Which project this folder is, the same on every computer of his ([`TeamKey`]): its git project's remote,
+    /// else where the folder is under his home. Nothing for a folder with no name to key it by.
+    fn project_key(&self, folder: &str) -> Option<TeamKey> {
+        TeamKey::of_folder(&self.shown(Path::new(folder)))
+    }
+}
+
+/// The git project a folder is in, by the configuration that names its remotes: found in the folder or one above
+/// it, below his home (a home that is itself a git project, for his settings, is no project of the folders in
+/// it). A worktree's `.git` is a file that says where its own folder is, and that one says where the project's
+/// configuration is.
+fn git_config(folder: &Path, home: &Path) -> Option<String> {
+    let read = |p: &Path| airband_io::files::read_text(p).ok().flatten();
+    for dir in folder.ancestors() {
+        if dir == home || dir.parent().is_none() {
+            return None;
+        }
+        let dot = dir.join(".git");
+        if let Some(config) = read(&dot.join("config")) {
+            return Some(config);
+        }
+        let Some(pointer) = read(&dot) else { continue };
+        let gitdir = dir.join(pointer.lines().next()?.strip_prefix("gitdir:")?.trim());
+        let common = read(&gitdir.join("commondir")).map(|c| gitdir.join(c.trim())).unwrap_or(gitdir);
+        return read(&common.join("config"));
+    }
+    None
 }
 
 /// This computer's own disk.
@@ -45,6 +73,11 @@ impl Folders for Disk {
     fn make(&self, at: &Path) -> std::io::Result<()> {
         airband_io::files::make_folder(at)
     }
+    fn project_key(&self, folder: &str) -> Option<TeamKey> {
+        let home = airband_io::files::real_path(&crate::config::home()).unwrap_or_else(|_| crate::config::home());
+        let at = airband_io::files::real_path(Path::new(folder)).unwrap_or_else(|_| folder.into());
+        git_config(&at, &home).and_then(|c| TeamKey::of_git_config(&c)).or_else(|| TeamKey::of_folder(&self.shown(&at)))
+    }
 }
 
 /// How a path reads under any of these homes.
@@ -60,7 +93,7 @@ fn shown_under(homes: &[std::path::PathBuf], at: &Path) -> String {
 /// of the disk once, the first time it is seen, and kept: the tower's state asks it again and again (a team for
 /// each folder in his lists), and never waits on the disk for one it has seen.
 #[derive(Clone)]
-pub(in crate::tower) struct Disks(pub(in crate::tower) Arc<dyn Folders>, Arc<Mutex<HashMap<String, String>>>);
+pub(in crate::tower) struct Disks(pub(in crate::tower) Arc<dyn Folders>, Arc<Mutex<HashMap<String, String>>>, Arc<Mutex<HashMap<String, Option<TeamKey>>>>);
 
 impl Default for Disks {
     fn default() -> Self {
@@ -70,7 +103,16 @@ impl Default for Disks {
 
 impl Disks {
     pub(in crate::tower) fn of(folders: Arc<dyn Folders>) -> Disks {
-        Disks(folders, Arc::default())
+        Disks(folders, Arc::default(), Arc::default())
+    }
+    /// Which project a folder is ([`Folders::project_key`]), asked of the disk the first time it is seen.
+    pub(in crate::tower) fn project_key(&self, folder: &str) -> Option<TeamKey> {
+        if let Some(key) = crate::lock::held(&self.2).get(folder) {
+            return key.clone();
+        }
+        let key = self.0.project_key(folder);
+        crate::lock::held(&self.2).insert(folder.to_string(), key.clone());
+        key
     }
     /// The folder as it really is on disk ([`Folders::real`]), asked of the disk the first time it is seen.
     pub(in crate::tower) fn real(&self, folder: &str) -> String {
@@ -155,6 +197,44 @@ mod tests {
         assert_eq!(disks.clone().real("/work/shop"), "/real/work/shop", "a copy of the disk knows it too");
         assert_eq!(disks.real("/work/garden"), "/real/work/garden");
         assert_eq!(counting.0.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// A throwaway folder for one test, under the system's temporary folder.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let at = std::env::temp_dir().join(format!("airband-key-{name}-{}", crate::config::random_hex(6)));
+        airband_io::files::make_folder(&at).unwrap();
+        airband_io::files::real_path(&at).unwrap()
+    }
+
+    #[test]
+    fn a_folder_in_a_git_project_with_a_remote_is_keyed_by_the_remote_on_every_computer() {
+        let home = scratch("home");
+        let config = "[remote \"origin\"]\n\turl = git@github.com:him/shop.git\n";
+        // two clones of one project in different places, as on two of his computers, and a worktree of one
+        for clone in ["laptop/shop", "mini/code/shop-main"] {
+            airband_io::files::make_folder(&home.join(clone).join(".git")).unwrap();
+            airband_io::files::write_atomic(&home.join(clone).join(".git/config"), config).unwrap();
+            airband_io::files::make_folder(&home.join(clone).join("apps/web")).unwrap();
+        }
+        let worktree_git = home.join("laptop/shop/.git/worktrees/teams");
+        airband_io::files::make_folder(&worktree_git).unwrap();
+        airband_io::files::write_atomic(&worktree_git.join("commondir"), "../..\n").unwrap();
+        airband_io::files::make_folder(&home.join("shop-teams")).unwrap();
+        airband_io::files::write_atomic(&home.join("shop-teams/.git"), format!("gitdir: {}\n", worktree_git.display())).unwrap();
+        let want = Some(TeamKey::Remote("github.com/him/shop".into()));
+        for at in ["laptop/shop", "laptop/shop/apps/web", "mini/code/shop-main", "shop-teams"] {
+            let found = git_config(&home.join(at), &home).and_then(|c| TeamKey::of_git_config(&c));
+            assert_eq!(found, want, "{at}");
+        }
+        // a folder in no project has none, and a home that is itself a project is no project of the folders in it
+        airband_io::files::make_folder(&home.join("notes")).unwrap();
+        assert_eq!(git_config(&home.join("notes"), &home), None);
+        airband_io::files::make_folder(&home.join(".git")).unwrap();
+        airband_io::files::write_atomic(&home.join(".git/config"), "[remote \"origin\"]\n\turl = https://github.com/him/dotfiles\n").unwrap();
+        assert_eq!(git_config(&home.join("notes"), &home), None);
+        // a folder in no project is keyed by where it is under his home
+        assert_eq!(FakeFolders(Vec::new()).project_key("/home/him/Work/Notes"), Some(TeamKey::Folder("work/notes".into())));
+        let _ = airband_io::files::remove_folder(&home);
     }
 
     #[test]

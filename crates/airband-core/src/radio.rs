@@ -704,6 +704,35 @@ mod tests {
         assert_eq!(serde_json::to_value(Undelivered::NobodyRunning).unwrap(), serde_json::json!({ "why": "nobody_running" }));
     }
     #[test]
+    fn team_choices_come_to_the_same_on_every_tower_whatever_order_they_are_told_in() {
+        use crate::routing::TeamKey;
+        let (shop, garden) = (TeamKey::Remote("github.com/him/shop".into()), TeamKey::Folder("work/garden".into()));
+        let phone = |name: &str, at: u64| TeamChoices { teams: vec![TeamChoice { key: shop.clone(), name: Some(name.into()), at }], moves: vec![TeamMove { from: garden.clone(), to: shop.clone(), agent: None, at }] };
+        let (older, newer, same_moment) = (phone("store", 1), phone("front", 2), phone("shopfront", 2));
+        let mut one = TeamChoices::default();
+        let mut two = TeamChoices::default();
+        for told in [older.clone(), newer.clone(), same_moment.clone()] {
+            one.take(told);
+        }
+        for told in [same_moment, newer, older] {
+            two.take(told);
+        }
+        assert_eq!(one, two);
+        assert_eq!(one.name_of(&shop), Some("shopfront"), "at the same moment the greater counts");
+        assert_eq!(one.move_of(&garden).map(|m| &m.to), Some(&shop));
+        // what was kept before reads the same, and a tower that knows none of it reads `{}`
+        assert_eq!(serde_json::from_str::<TeamChoices>("{}").unwrap(), TeamChoices::default());
+        assert!(!format!("{one:?}").contains("shop"), "his words are not in its debug form");
+        // only the newest are kept
+        let mut many = TeamChoices::default();
+        for at in 0..(TEAM_CHOICES_KEEP as u64 + 5) {
+            many.name(TeamKey::Named(format!("t{at}")), "x".into(), at);
+        }
+        assert_eq!(many.teams.len(), TEAM_CHOICES_KEEP);
+        assert!(many.name_of(&TeamKey::Named("t0".into())).is_none());
+    }
+
+    #[test]
     fn a_summary_brief_says_its_text_even_when_it_is_the_usual_one() {
         assert_eq!(serde_json::from_str::<SummaryBrief>(r#"{"text":null}"#).unwrap().text, None);
         assert_eq!(serde_json::from_str::<SummaryBrief>(r#"{"text":"Sir."}"#).unwrap().text.as_deref(), Some("Sir."));
