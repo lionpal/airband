@@ -284,6 +284,7 @@ impl Desk {
             state.turns += 1;
             let n = state.turns;
             state.mic = Mic::Open(n);
+            state.turn_aimed = re.is_some() || agent.is_some();
             state.recording.unheard = false;
             (radio, n, re)
         };

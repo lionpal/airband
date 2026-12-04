@@ -59,6 +59,9 @@ struct FeedView: View {
     @State var joinedNote = 0
     /// The sheet that starts a new agent, opened from the screen that has none yet.
     @State var showNewAgent = false
+    /// The hint from the speaker button is up ([`Hints.speaker`]); and it has been shown this run.
+    @State var speakerHint = false
+    @State var speakerHinted = false
     @Environment(\.horizontalSizeClass) var width
     /// A wide window (an iPad, a Mac): the teams and agents stay open down the left, and the chat has the rest.
     var wide: Bool { width == .regular && model.paired }
@@ -90,6 +93,19 @@ struct FeedView: View {
         .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model) }
         .stopAlert()
         .task { await ticker.run { model.view.working } }
+        // he has the speaker on, however he turned it on: the hint for it goes, and is due again only once he
+        // has gone a long while without it
+        .onChange(of: model.calling, initial: true) { _, on in
+            if on { Hints.speakerUsed(); speakerHint = false }
+        }
+        // his first message this run is answered: the moment to say what the speaker does, once
+        .onChange(of: model.view.feed.last?.id) { _, _ in
+            guard !speakerHinted, !model.calling, !model.listening, model.reading == nil, model.caption == nil, Hints.speakerHintDue,
+                  let last = model.view.feed.last, !last.his, model.view.feed.contains(where: { $0.his && $0.at >= Hints.since && $0.at <= last.at }) else { return }
+            speakerHinted = true
+            Hints.speakerHinted()
+            withAnimation(.easeOut(duration: 0.25)) { speakerHint = true }
+        }
     }
 
     /// The live panel over everything, and the chat dimmed behind it: a tap there, or a pull down, closes it.
@@ -126,7 +142,8 @@ struct FeedView: View {
                 // above the feed, so what a team is doing can hang down over the top of it
                 if model.view.rooms.count > 1 || model.only != nil || model.room != nil { teams.zIndex(1) }
                 // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
-                if model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty {
+                // or no agents at all: the chat of everyone is the way to start one
+                if model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents {
                     VStack(spacing: 0) {
                         blank
                         foot

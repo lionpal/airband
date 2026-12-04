@@ -14,7 +14,7 @@ mod agents;
 mod car;
 pub(crate) mod colours;
 mod compose;
-pub use compose::DeskComposer;
+pub use compose::{DeskComposer, DeskMicHint};
 mod demo;
 mod fanout;
 mod follow;
@@ -260,6 +260,11 @@ pub(crate) struct State {
     /// His last turn at the microphone and the take it is written to, once there is one: what his cancel lets
     /// go of ([`Desk::cancel_talk`]).
     turn_take: Option<(u64, String)>,
+    /// His turn at the microphone now was opened for someone already: a message he answers, or the agent he is
+    /// looking at. Then nobody needs naming, and no hint says to ([`DeskComposer::hint`]).
+    turn_aimed: bool,
+    /// Development and UI tests only: the demo opens with no agents and nothing said ([`Desk::open_empty_demo`]).
+    demo_empty: bool,
     /// A turn he cancelled before its take was made: let go of as soon as it is ([`Desk::talk`]).
     cancelled_turn: Option<u64>,
     /// Whether the host's microphone is recording, and for what: the one thing the screens draw of it

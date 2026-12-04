@@ -259,3 +259,17 @@ fn what_an_agent_says_while_the_live_panel_is_open_comes_into_it_as_it_arrives()
     assert!(desk.view().live.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_empty_demo_is_a_computer_that_answers_with_no_agents_and_says_so_once_it_has() {
+    let dir = temp("empty");
+    let desk = opened(&dir);
+    // a demo with its agents open already (from an earlier launch) is left for the empty one
+    in_demo(&desk);
+    desk.open_empty_demo();
+    let view = until(&desk, "the empty demo answering with no agents", |v| v.online && v.no_agents);
+    assert!(view.rooms.is_empty() && view.feed.is_empty(), "the empty demo has agents or lines: {:?}", view.rooms);
+    // with no agent to name, the hint is the one that starts one
+    assert_eq!(view.composer.hint, Some(DeskMicHint { example: None }));
+    let _ = std::fs::remove_dir_all(&dir);
+}

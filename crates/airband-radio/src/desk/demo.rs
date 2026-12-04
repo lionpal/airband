@@ -65,6 +65,17 @@ impl Desk {
         self.shared.host.changed();
     }
 
+    /// The demo with no agents and nothing said: for development builds and UI tests, to show what a paired
+    /// computer with no agents looks like ([`DeskView::no_agents`]). As [`Desk::open_demo`] otherwise; it lasts
+    /// until the app closes. A demo open already, with its agents, is left first.
+    pub fn open_empty_demo(&self) {
+        if self.shared.state.lock().unwrap().computers.iter().any(Computer::is_demo) {
+            self.leave_demo();
+        }
+        self.shared.state.lock().unwrap().demo_empty = true;
+        self.open_demo();
+    }
+
     /// Done with the demo: its computer goes, with everything said on it.
     pub fn leave_demo(&self) {
         let gone: Vec<Computer> = {
@@ -84,15 +95,15 @@ impl Desk {
 impl Desk {
     /// The demo's computer is put in his list when he is trying it and no computer is there.
     pub(super) fn resume_demo(&self) {
-        let (calling, epoch) = {
+        let (calling, epoch, empty) = {
             let mut state = self.shared.state.lock().unwrap();
             if !state.demo.on() || !state.computers.is_empty() {
                 return;
             }
             state.epochs += 1;
-            (state.calling, state.epochs)
+            (state.calling, state.epochs, state.demo_empty)
         };
-        let tower = DemoTower::open();
+        let tower = if empty { DemoTower::open_empty() } else { DemoTower::open() };
         let name = tower.name().to_string();
         let origin = Origin::Demo(tower);
         let Ok(radio) = self.connect(&origin, None) else { return };

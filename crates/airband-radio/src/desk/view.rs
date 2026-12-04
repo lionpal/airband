@@ -264,7 +264,7 @@ impl Desk {
         let away: Vec<String> = if state.computers.len() > 1 { state.computers.iter().filter(|s| s.tried && !s.online).map(|s| state.computer_name(&s.id())).collect() } else { Vec::new() };
         let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
         let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: m.seen, sending: m.sending });
-        let composer = super::compose::composer(&state, &all, &rooms, &agents);
+        let composer = super::compose::composer(&state, &all, &rooms, &listed, &agents);
         let whole = feed.iter().filter_map(|m| state.whole.get(&m.id).map(|w| (m.id.clone(), w.clone()))).collect();
         let view = DeskView {
             mic: state.mic_shown(),
@@ -293,6 +293,7 @@ impl Desk {
             paired: !state.computers.is_empty(),
             online: state.computers.iter().any(|s| s.online),
             connecting: !state.computers.iter().any(|s| s.online) && state.computers.iter().any(|s| !s.tried),
+            no_agents: rooms.is_empty() && state.computers.iter().any(|s| s.online) && state.computers.iter().all(|s| s.tried),
             demo: state.computers.iter().any(Computer::is_demo),
             near: !state.computers.iter().any(Computer::is_demo) && state.computers.iter().any(|s| s.online) && state.computers.iter().filter(|s| s.online).all(|s| s.radio.near()),
             away,
