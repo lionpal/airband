@@ -423,7 +423,10 @@ pub struct RosterEntry {
     /// He put it away (`POST archive`): it is left out of the chat and its teams, and kept for him to find. One
     /// that ended is still listed while it is archived. New in `airband.radio/9`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub archived: bool,
+    pub archived: bool,    /// He can give it a name of its own from a radio (`POST agent/rename`). Not said by a tower from before it,
+    /// and then a radio offers no Rename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renames: Option<bool>,
 }
 
 fn is_zero(n: &u64) -> bool {

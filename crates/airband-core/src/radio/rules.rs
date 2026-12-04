@@ -16,6 +16,11 @@ pub fn sent_to<S: AsRef<str>>(sent: &[S], failed: &[S]) -> String {
     }
 }
 
+/// A name he typed for an agent is another agent's, here or on another of his computers (`POST agent/rename`).
+pub fn agent_name_taken(name: &str) -> String {
+    format!("Another agent is already called {name}, here or on another of your computers.")
+}
+
 /// He is asked who his words are for, among these, by what each is called.
 pub fn who_for<S: AsRef<str>>(names: &[S]) -> String {
     format!("Who is that for? {}.", either(names))

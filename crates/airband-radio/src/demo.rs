@@ -129,6 +129,8 @@ struct Chat {
     rev: u64,
     /// The agents he stopped.
     stopped: Vec<AgentId>,
+    /// What he renamed agents to, by id.
+    named: HashMap<AgentId, Callsign>,
     /// What came of each thing he said, by its id: said again, it is answered the same.
     outcomes: HashMap<String, Outcome>,
     /// What is still to be read out to him while he has reading aloud on.
@@ -235,7 +237,7 @@ impl DemoTower {
                     (false, Some(_)) => AgentState::Working,
                     (false, None) => AgentState::Idle,
                 };
-                RosterEntry { id: a.id.to_string().into(), callsign: a.callsign(), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false }
+                RosterEntry { id: a.id.to_string().into(), callsign: chat.named.get(&a.id).cloned().unwrap_or_else(|| a.callsign()), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, renames: Some(true) }
             })
             .collect()
     }
@@ -418,6 +420,20 @@ impl DemoTower {
         })
     }
 
+    /// He gave an agent a name of its own: refused when another agent here has it, as a computer refuses it.
+    fn rename(&self, agent: &str, to: &str) -> Result<airband_core::radio::AgentRenamed, Refusal> {
+        let a = self.script.agents.iter().find(|a| a.id.as_str() == agent).ok_or(Refusal::told(rules::GONE))?;
+        let callsign = Callsign::given(&a.project, to).map_err(Refusal::told)?;
+        let mut chat = self.chat.lock().unwrap();
+        if self.roster(&chat).iter().any(|r| r.id.as_str() != agent && r.callsign == callsign) {
+            return Err(Refusal::told(rules::agent_name_taken(&callsign.shown())));
+        }
+        chat.named.insert(a.id.clone(), callsign.clone());
+        chat.changed();
+        self.moved.notify_all();
+        Ok(airband_core::radio::AgentRenamed { callsign })
+    }
+
     /// What is asked is done by `f`, under the lock, and whoever waits looks again.
     fn change(&self, f: impl FnOnce(&mut Chat)) -> Result<Done, Refusal> {
         f(&mut self.chat.lock().unwrap());
@@ -485,6 +501,7 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Seen>(&asked, |_, seen| self.change(|c| c.seen(&seen.ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()))))
             .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.dismiss(&gone.message)))
             .or_else(|| on::<at::Stop>(&asked, |_, stop| self.stop(&stop.agent)))
+            .or_else(|| on::<at::RenameAgent>(&asked, |_, to| self.rename(to.agent.as_str(), &to.to)))
             .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))
             // its agents have no settings of their own tool's to change
             .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { agent: ask.agent, settings: Vec::new() })))

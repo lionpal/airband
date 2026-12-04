@@ -220,6 +220,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::UseAccount, _, _>(r, accounts_use);
     let r = serve::<at::Team, _, _>(r, team);
     let r = serve::<at::RenameTeam, _, _>(r, team_rename);
+    let r = serve::<at::RenameAgent, _, _>(r, agent_rename);
     let r = serve::<at::Folders, _, _>(r, folders);
     let r = serve::<at::Recent, _, _>(r, recent);
     let r = serve::<at::Project, _, _>(r, project);

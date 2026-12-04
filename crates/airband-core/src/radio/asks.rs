@@ -200,6 +200,12 @@ pub struct TeamRenamed {
     pub team: String,
 }
 
+/// What `POST agent/rename` answers: what the agent is called now, as its typed parts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRenamed {
+    pub callsign: crate::routing::Callsign,
+}
+
 /// What `POST project` answers: what to tell him, and the team the agent is in.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectMade {
@@ -273,6 +279,16 @@ pub const DENY: &str = "Deny";
 pub struct RenameTeam {
     /// The team's id on that computer.
     pub team: crate::ids::TeamId,
+    pub to: String,
+}
+
+/// `POST agent/rename`: he gave one of the agents on this computer a name of its own: what follows its team's
+/// name, as he typed it ([`crate::routing::Callsign::given`]). It is called that on every radio and in what he
+/// says to it, and keeps it when it comes back. New in `airband.radio/9`. [`AgentRenamed`], or a
+/// [`wire::Refusal`] saying why (another agent of his is called that, or the name cannot be one).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameAgent {
+    pub agent: crate::ids::AgentId,
     pub to: String,
 }
 

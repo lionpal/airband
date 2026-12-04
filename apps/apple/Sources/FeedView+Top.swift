@@ -61,7 +61,7 @@ extension FeedView {
                 }
                 .accessibilityLabel(model.view.poked.isEmpty ? "Poke" : "Poke " + model.view.poked.map(\.callsign).joined(separator: ", "))
                 .accessibilityHint("Tells every agent that has stopped without finishing to keep going") }
-                // the one agent he is looking at: its menu (Stop, its settings, Take over, Archive, End), as the core
+                // the one agent he is looking at: its menu (Stop, its settings, Rename, Move to, Take over, Archive, End), as the core
                 // builds it; Stop still asks first, naming it (`stopAlert`)
                 if let menu = model.view.agentMenu {
                     AgentMenuButton(menu: menu)

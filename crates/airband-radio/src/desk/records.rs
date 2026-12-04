@@ -83,6 +83,10 @@ pub struct DeskMember {
     pub can_stop: bool,
     /// He can give it back to a terminal of his own ([`Desk::give_back`]), as its computer says.
     pub gives_back: bool,
+    /// He can give it a name of its own ([`Desk::rename_agent`]): its computer says so and is there.
+    pub renames: bool,
+    /// He can put it away ([`Desk::archive_agent`]): its computer is there.
+    pub archives: bool,
     /// The teams it can be moved to, by their [`DeskRoom::id`], in the order they are shown: the others on its
     /// computer.
     pub move_to: Vec<String>,

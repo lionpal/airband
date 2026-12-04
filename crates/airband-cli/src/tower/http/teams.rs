@@ -1,4 +1,4 @@
-//! Teams and folders: moving an agent, naming a team, walking the computer's folders, starting a team.
+//! Teams and folders: moving an agent, naming a team or an agent, walking the computer's folders, starting a team.
 use super::*;
 
 /// He moved an agent to another team.
@@ -12,6 +12,14 @@ pub(super) async fn team_rename(State(app): State<Arc<App>>, Sent(to): Sent<at::
     let team = inner.rename_team(&to.team, &to.to).map_err(no)?;
     inner.tell();
     Ok(Json(airband_core::radio::TeamRenamed { team: team.into_string() }))
+}
+
+/// He gave one of the agents here a name of its own, from a radio.
+pub(super) async fn agent_rename(State(app): State<Arc<App>>, Sent(to): Sent<at::RenameAgent>) -> Answer<at::RenameAgent> {
+    let mut inner = app.change();
+    let callsign = inner.rename_agent(to.agent.as_str(), &to.to).map_err(no)?;
+    inner.tell();
+    Ok(Json(airband_core::radio::AgentRenamed { callsign }))
 }
 
 /// The folders inside one of his, for choosing where a new team works.

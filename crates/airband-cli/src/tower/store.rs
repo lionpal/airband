@@ -271,6 +271,7 @@ impl Store {
             placed: Self::kept(&db, "placed")?,
             links: Self::kept(&db, "links")?,
             archived: Self::kept(&db, "archived")?,
+            given: Self::kept(&db, "given")?,
         };
         Ok((saved, Self::messages(&db, keep)))
     }
@@ -836,6 +837,8 @@ mod tests {
         inner.rename_team(&shop, "store front").unwrap();
         // placed by him in another team: the placement, the mover and the time are all kept
         inner.move_to("b", &garden, sessions::Mover::Him).unwrap();
+        // named by him from a radio: the name and the title it had then are kept
+        inner.rename_agent("a", "invoices").unwrap();
         let s_a = inner.session("a").unwrap();
         (s_a.waiting, s_a.last_heard, s_a.subagents, s_a.model, s_a.effort, s_a.reports, s_a.told_upto) = (true, Some("m1".into()), 2, Some("Opus 5.5".into()), Some("high".into()), 3, 77);
         (s_a.queue, s_a.listed, s_a.hooked, s_a.turn) = (vec![Queued { line: "m2".into(), words: "and the tests".into() }], true, true, Some("turn-9".into()));
@@ -852,7 +855,7 @@ mod tests {
         s.write(&wrote).unwrap();
         let (saved, _) = s.load(10).unwrap();
         let mut again = Inner::default();
-        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links);
+        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links, again.archived, again.given) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links, saved.archived, saved.given);
         let read = again.changes();
         for (key, text) in &wrote.tables {
             let back = read.tables.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str());

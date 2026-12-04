@@ -144,6 +144,20 @@ pub(super) struct Placed {
     pub(super) by: Mover,
     pub(super) at: u64,
 }
+/// How many names he gave agents from a radio are remembered.
+const GIVEN_KEEP: usize = 400;
+/// A name he gave an agent from a radio (`POST agent/rename`): what follows its team's name, the title its tool
+/// gave its session then, and when (in milliseconds; the oldest are let go first). An agent that goes away and
+/// comes back (the computer restarted, he resumed it) is called it again, in whichever team it is in, unless its
+/// tool's title for it changed since: he renamed it there after.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(super) struct Given {
+    pub(super) name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) title: Option<String>,
+    pub(super) at: u64,
+}
+
 /// The callsign the name he gave an agent's session makes, in this team.
 fn titled(team_name: &str, agent: &Agent, title: &str) -> Option<Callsign> {
     Callsign::titled(team_name, agent.cwd.as_deref().unwrap_or_default(), title)
@@ -207,13 +221,22 @@ impl Inner {
             log(format!("an agent of {} was not taken in: its team was not there", agent.harness));
             return None;
         };
-        // the name he gave the session, when it is new to the tower or has changed
-        let wanted = agent.title.as_deref().filter(|t| self.find(&agent.id).is_none_or(|s| s.agent.title.as_deref() != Some(*t))).and_then(|t| titled(&team_name, agent, t));
+        // the name he gave it from a radio, unless its tool's title for it changed since: the later name is his
+        let key = AgentId::new(agent.id.as_str());
+        if let (Some(t), Some(g)) = (agent.title.as_deref(), self.given.get(&key))
+            && g.title.as_deref() != Some(t)
+        {
+            self.given.remove(&key);
+        }
+        let given = self.given.get(&key).map(|g| Callsign { project: team_name.clone(), number: g.name.clone(), named: true });
+        // the name he gave the session, when it is new to the tower or has changed; one coming back to the name he
+        // gave it from a radio takes that
+        let wanted = agent.title.as_deref().filter(|t| self.find(&agent.id).is_none_or(|s| s.agent.title.as_deref() != Some(*t))).filter(|_| given.is_none()).and_then(|t| titled(&team_name, agent, t));
         if let Some(want) = &wanted {
             self.make_room(&agent.id, want, &team_name);
         }
         if self.find(&agent.id).is_none() {
-            let callsign = wanted.clone().filter(|c| self.callsign_free(c, Some(&agent.id))).unwrap_or_else(|| {
+            let callsign = given.filter(|c| self.callsign_free(c, Some(&agent.id))).or_else(|| wanted.clone().filter(|c| self.callsign_free(c, Some(&agent.id)))).unwrap_or_else(|| {
                 self.next_free(&team_name, None, &[])
             });
             log(format!("{} checked in ({}, team {})", short_id(&agent.id), agent.harness, team_tag(&team)));
@@ -260,6 +283,10 @@ impl Inner {
     fn make_room(&mut self, id: &str, want: &Callsign, team_name: &str) {
         let Some(holder) = self.sessions.iter().find(|s| s.callsign == *want && s.agent.id != id).cloned() else { return };
         if holder.agent.title.as_deref().and_then(|t| titled(team_name, &holder.agent, t)).as_ref() == Some(want) {
+            return;
+        }
+        // nor one he named from a radio
+        if self.given.get(&AgentId::new(holder.agent.id.as_str())).is_some_and(|g| g.name == want.number) {
             return;
         }
         let to = self.next_free(team_name, Some(&holder.agent.id), std::slice::from_ref(want));
@@ -319,6 +346,35 @@ impl Inner {
         self.rename(id, name);
         true
     }
+    /// He gave an agent a name of its own from a radio, by its id: what follows its team's name, as he typed it
+    /// ([`Callsign::given`]). Refused, and said, when another agent of his here or on another computer is called
+    /// that. Remembered, so it is called that again when it comes back. Returns what it is called now.
+    pub(super) fn rename_agent(&mut self, id: &str, typed: &str) -> Result<Callsign, String> {
+        let Some(team) = self.find(id).map(|s| s.team.clone()) else { return Err(Say::NotRunning.said()) };
+        let team_name = self.team_name(&team).map(String::from).ok_or_else(|| Say::TeamGone.said())?;
+        let to = Callsign::given(&team_name, typed)?;
+        if !self.callsign_free(&to, Some(id)) {
+            return Err(Say::AgentNameTaken(&to.shown()).said());
+        }
+        let title = self.find(id).and_then(|s| s.agent.title.clone());
+        self.rename(id, to.clone());
+        // and named so, or numbered again, as he wrote it
+        if let Some(s) = self.session(id) {
+            s.callsign.named = to.named;
+        }
+        let key = AgentId::new(id);
+        if to.named {
+            let at = self.given.values().map(|g| g.at + 1).max().unwrap_or(0).max(now_ms());
+            self.given.insert(key, Given { name: to.number.clone(), title, at });
+            while self.given.len() > GIVEN_KEEP {
+                let Some(oldest) = self.given.iter().min_by_key(|(_, g)| g.at).map(|(id, _)| id.clone()) else { break };
+                self.given.remove(&oldest);
+            }
+        } else {
+            self.given.remove(&key);
+        }
+        Ok(to)
+    }
     pub(super) fn callsigns(&self) -> Vec<Callsign> {
         self.sessions.iter().map(|s| s.callsign.clone()).collect()
     }
@@ -354,6 +410,88 @@ mod tests {
         inner.rename("a", Callsign::titled("shop", "/x/shop", "refunds").unwrap());
         assert_ne!(inner.roster_rev(&Default::default()), roster, "the roster carries the new name");
         assert_eq!(revs(&inner), lines, "no line of it is sent again");
+    }
+
+    fn shop(id: &str, title: Option<&str>) -> Agent {
+        Agent { cwd: Some("/x/shop".into()), title: title.map(String::from), ..crate::adapters::agent_with(id, "test") }
+    }
+
+    #[test]
+    fn an_agent_he_renames_answers_to_the_new_name_and_not_the_old() {
+        let mut inner = Inner::default();
+        inner.check_in(&shop("a", None)).unwrap();
+        inner.check_in(&shop("b", None)).unwrap();
+        let roster = inner.roster_rev(&Default::default());
+        let now = inner.rename_agent("a", "  Shop Refunds ").unwrap();
+        assert_eq!((now.text(), now.named), ("shop refunds".to_string(), true));
+        assert_eq!(inner.find("a").unwrap().callsign, now);
+        assert_ne!(inner.roster_rev(&Default::default()), roster, "every radio is sent the new name");
+        // shown and said by the name alone
+        assert_eq!(inner.called(inner.find("a").unwrap()).said, "refunds");
+        // what he says reaches it by the new name; the old one is free, and nobody answers to it
+        let live = inner.callsigns();
+        let to = |said: &str| airband_core::routing::parse_utterance(said, &live).to.into_iter().map(|i| live[i].text()).collect::<Vec<_>>();
+        assert_eq!(to("@refunds check the totals"), ["shop refunds"]);
+        assert_eq!(to("@shoprefunds check the totals"), ["shop refunds"]);
+        assert!(to("@shop1 check the totals").is_empty(), "nobody is shop one now");
+        // a number he types is a number again
+        assert_eq!(inner.rename_agent("a", "1").unwrap().text(), "shop one");
+        assert!(inner.find("a").unwrap().callsign.numbered() && !inner.given.contains_key(&AgentId::new("a")));
+    }
+
+    #[test]
+    fn a_name_another_agent_has_here_or_on_another_computer_is_refused_and_said() {
+        let mut inner = Inner::default();
+        inner.check_in(&shop("a", None)).unwrap();
+        inner.check_in(&shop("b", Some("refunds"))).unwrap();
+        inner.check_in(&shop("c", None)).unwrap();
+        let was = inner.find("a").unwrap().callsign.clone();
+        assert_eq!(inner.rename_agent("a", "refunds"), Err("Another agent is already called shop refunds, here or on another of your computers.".to_string()));
+        assert_eq!(inner.rename_agent("a", "shop 2"), Err("Another agent is already called shop 2, here or on another of your computers.".to_string()));
+        // a team he named himself keeps its name though another computer has a team of it
+        let team = inner.team_at("/x/shop").unwrap();
+        inner.rename_team(&team, "shop").unwrap();
+        inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "orders".into(), named: true }]);
+        assert!(inner.rename_agent("a", "orders").is_err(), "a name on another of his computers is taken too");
+        assert_eq!(inner.rename_agent("a", "!!"), Err("An agent\u{2019}s name is letters and numbers, 32 at most.".to_string()));
+        assert_eq!(inner.rename_agent("gone", "x"), Err(Say::NotRunning.said()));
+        assert_eq!(inner.find("a").unwrap().callsign, was, "nothing changed");
+        // its own name again is no clash
+        assert!(inner.rename_agent("b", "shop refunds").is_ok());
+    }
+
+    #[test]
+    fn an_agent_he_renamed_is_called_it_again_when_it_comes_back_until_its_tool_names_it_anew() {
+        let mut inner = Inner::default();
+        inner.check_in(&shop("a", Some("fixes"))).unwrap();
+        inner.rename_agent("a", "invoices").unwrap();
+        // the same title on its next report keeps his name
+        assert_eq!(inner.check_in(&shop("a", Some("fixes"))).unwrap().text(), "shop invoices");
+        // it ended (or the tower restarted and it was let go), and he resumed it: it comes back as he named it
+        inner.remove("a");
+        assert_eq!(inner.check_in(&shop("a", Some("fixes"))).unwrap().text(), "shop invoices");
+        // one new whose tool's title asks for that name takes a number: the name is his
+        assert!(inner.check_in(&shop("b", Some("invoices"))).unwrap().numbered());
+        assert_eq!(inner.find("a").unwrap().callsign.text(), "shop invoices");
+        // he named it again in its tool, later: that name wins, and his radio name is let go
+        assert_eq!(inner.check_in(&shop("a", Some("billing"))).unwrap().text(), "shop billing");
+        inner.remove("a");
+        assert_eq!(inner.check_in(&shop("a", Some("billing"))).unwrap().text(), "shop billing");
+    }
+
+    #[test]
+    fn the_name_he_gave_goes_with_it_to_another_team_and_through_a_team_rename() {
+        let mut inner = Inner::default();
+        inner.check_in(&shop("a", None)).unwrap();
+        inner.check_in(&Agent { cwd: Some("/x/garden".into()), ..crate::adapters::agent_with("g", "test") }).unwrap();
+        inner.rename_agent("a", "invoices").unwrap();
+        let (shop_team, garden) = (inner.team_at("/x/shop").unwrap(), inner.team_at("/x/garden").unwrap());
+        inner.rename_team(&shop_team, "store").unwrap();
+        assert_eq!(inner.find("a").unwrap().callsign.text(), "store invoices");
+        inner.move_to("a", &garden, Mover::Him).unwrap();
+        assert_eq!(inner.find("a").unwrap().callsign.text(), "garden invoices");
+        inner.remove("a");
+        assert_eq!(inner.check_in(&shop("a", None)).unwrap().text(), "garden invoices", "back in the team he put it in, by the name he gave it");
     }
 
     #[test]

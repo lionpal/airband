@@ -151,6 +151,40 @@ final class ChatUITests: DemoTestCase {
     }
 }
 
+/// The menu at the top of an agent's chat: Rename opens a box holding the name it has, and the name he types
+/// is what the chat calls it at once; Move to offers a new team.
+final class AgentMenuUITests: DemoTestCase {
+    func testRenameFromTheAgentsMenu() {
+        launch(["-airband.devLook", "demo-shop-1"])
+        let menu = app.buttons["agent menu"]
+        XCTAssert(menu.waitForExistence(timeout: 20), "the agent's chat has no menu")
+        menu.tap()
+        XCTAssert(app.buttons["Move to"].waitForExistence(timeout: 5), "the menu has no Move to")
+        let rename = app.buttons["Rename"]
+        XCTAssert(rename.exists, "the menu has no Rename")
+        rename.tap()
+        let alert = app.alerts["Rename agent"]
+        let field = alert.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5), "Rename did not ask for a name")
+        XCTAssertEqual(field.value as? String, "demo shop 1", "the box does not hold the name it has")
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "invoices")
+        alert.buttons["Rename"].tap()
+        XCTAssert(until(10) { menu.label == "invoices" }, "the chat does not call it by the new name (it says \(menu.label))")
+        // the box again: Cancel leaves the name as it is
+        menu.tap()
+        app.buttons["Rename"].tap()
+        XCTAssert(alert.waitForExistence(timeout: 5), "Rename did not ask again")
+        XCTAssertEqual(alert.textFields.firstMatch.value as? String, "invoices")
+        alert.buttons["Cancel"].tap()
+        XCTAssert(steady(1) { menu.label == "invoices" }, "Cancel changed the name")
+        // Move to: a new team is one of the ways
+        menu.tap()
+        app.buttons["Move to"].tap()
+        XCTAssert(app.buttons["New team"].waitForExistence(timeout: 5), "Move to offers no new team")
+    }
+}
+
 /// The paste button by the + button, and the way to add an account.
 final class ComposerUITests: DemoTestCase {
     func testPasteButtonClearsThePlusButton() throws {

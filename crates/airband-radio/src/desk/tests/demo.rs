@@ -273,3 +273,24 @@ fn the_empty_demo_is_a_computer_that_answers_with_no_agents_and_says_so_once_it_
     assert_eq!(view.composer.hint, Some(DeskMicHint { example: None }));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_agent_in_the_demo_is_renamed_from_its_menu_and_a_name_another_has_is_refused() {
+    let dir = temp("rename");
+    let desk = opened(&dir);
+    in_demo(&desk);
+    let member = |id: &str| desk.view().rooms.iter().flat_map(|r| r.members.clone()).find(|m| m.id == id).unwrap();
+    assert!(member("demo-shop-1").renames, "its computer says it can be renamed");
+    desk.look(None, Some("demo-shop-1".into()));
+    let items = desk.view().agent_menu.map(|m| m.items).unwrap_or_default();
+    assert!(items.contains(&crate::desk::agent_menu::DeskMenuItem::Rename) && items.contains(&crate::desk::agent_menu::DeskMenuItem::Move), "{items:?}");
+    // with its team's name in front or without, the same name; shown alone, at once and on the next look
+    assert_eq!(desk.rename_agent("demo-shop-1".into(), "  Demo Shop Invoices ".into()), Ok("demo shop invoices".into()));
+    assert_eq!(member("demo-shop-1").callsign, "invoices");
+    until(&desk, "the roster carries the new name", |v| v.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "demo-shop-1" && m.callsign == "invoices"));
+    // the same name for another agent of its team is refused, saying why, and nothing changes
+    let refused = desk.rename_agent("demo-shop-2".into(), "invoices".into());
+    assert_eq!(refused, Err(RadioError::Told { reason: "Another agent is already called demo shop invoices, here or on another of your computers.".into() }));
+    assert_eq!(member("demo-shop-2").callsign, "demo shop 2");
+    let _ = std::fs::remove_dir_all(dir);
+}
