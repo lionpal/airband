@@ -283,14 +283,20 @@ fn file_of(tool: &str, folder: PathBuf) -> Option<File> {
     Some(File { path: folder.join(&form.file), form })
 }
 
-/// Put airband's server in every tool here (on), running `exe`, or take it out of each (off). What came of it, a
-/// line for each tool it changed or could not: words for him, naming the tool and its file.
-pub(crate) fn set_all(on: bool, exe: &Path) -> Vec<String> {
+/// What setting every tool came to: a line for each tool it changed or could not, words for him naming the tool
+/// and its file; and whether any file could not be read or written (then it is worth trying again).
+pub(crate) struct Set {
+    pub(crate) said: Vec<String>,
+    pub(crate) failed: bool,
+}
+
+/// Put airband's server in every tool here (on), running `exe`, or take it out of each (off).
+pub(crate) fn set_all(on: bool, exe: &Path) -> Set {
     set_in(on, exe, files())
 }
 
-fn set_in(on: bool, exe: &Path, files: Vec<(&'static str, File)>) -> Vec<String> {
-    let mut said = Vec::new();
+fn set_in(on: bool, exe: &Path, files: Vec<(&'static str, File)>) -> Set {
+    let (mut said, mut failed) = (Vec::new(), false);
     for (tool, file) in files {
         let called = super::called(tool).0;
         let done = if on { file.register(exe) } else { file.unregister() };
@@ -299,10 +305,13 @@ fn set_in(on: bool, exe: &Path, files: Vec<(&'static str, File)>) -> Vec<String>
             Ok(Done::Changed) => said.push(format!("{called}\u{2019}s agents no longer message agents on your other computers (taken out of {}).", file.path.display())),
             Ok(Done::AsItWas) => {}
             Ok(Done::HisOwn) => said.push(format!("{} already has an MCP server called \u{201c}{NAME}\u{201d} that airband did not put there, so it was left as it is.", file.path.display())),
-            Err(why) => said.push(why),
+            Err(why) => {
+                failed = true;
+                said.push(why);
+            }
         }
     }
-    said
+    Set { said, failed }
 }
 
 #[cfg(test)]
@@ -439,9 +448,9 @@ mod tests {
         std::fs::write(home.join(".claude.json"), "{\"numStartups\":1}").unwrap();
         let tools: Vec<&str> = files().iter().map(|(t, _)| *t).collect();
         assert_eq!(tools, ["claude-code", "codex"]);
-        let said = set_all(true, Path::new(EXE));
-        assert_eq!(said.len(), 2, "{said:?}");
-        assert!(set_all(true, Path::new(EXE)).is_empty(), "nothing more to say the second time");
+        let set = set_all(true, Path::new(EXE));
+        assert!(set.said.len() == 2 && !set.failed, "{:?}", set.said);
+        assert!(set_all(true, Path::new(EXE)).said.is_empty(), "nothing more to say the second time");
         let claude: Value = serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
         assert_eq!(claude["mcpServers"]["airband"]["command"], EXE);
         assert!(std::fs::read_to_string(home.join(".codex/config.toml")).unwrap().contains("[mcp_servers.airband]"));

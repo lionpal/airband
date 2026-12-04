@@ -219,7 +219,10 @@ class Tower:
         self.settings = {"token": self.own, "radio_token": self.radio_token, "station": "e2e", "relay": None, "summarizer": {"kind": "none"}, "lan": False, **settings}
         # never on his private network: a test tower is served at 127.0.0.1 alone, unless a suite asks otherwise
         # (a build with the stand-ins reads this; `lan` is off above)
-        self.env = {**os.environ, "HOME": self.home, "USERPROFILE": self.home, "AIRBAND_STAND_IN_NO_PRIVATE_NETWORK": "1", **(env or {})}
+        # a coding tool's moved folder from his shell would lead out of the throwaway home to his own settings
+        # (where the tower puts airband's MCP server, `adapters/mcp_servers.rs`): never passed on
+        moved = {"CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CLAUDE_SECURESTORAGE_CONFIG_DIR"}
+        self.env = {**{k: v for k, v in os.environ.items() if k not in moved}, "HOME": self.home, "USERPROFILE": self.home, "AIRBAND_STAND_IN_NO_PRIVATE_NETWORK": "1", **(env or {})}
         self.logfile = suite.log(name)
         self.proc = None
         suite.on_end(self.stop)

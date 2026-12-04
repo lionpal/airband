@@ -38,7 +38,10 @@ pub(super) fn start_for(app: &Arc<App>, task: &str, wanted: Start, from: &Teamma
                 push::consider(app, &mut inner, &entry);
             }
             // a quiet line: nothing waits on him
-            None => inner.record(Entry { id: entry, from: asker, team: Some(team), kind: Some(Kind::Fyi), full: started_line(&place.name, &from.callsign, &from.computer), ..Entry::default() }),
+            None => {
+                let said = started_line(&place.name, &from.callsign, &from.computer);
+                inner.record(Entry { id: entry, from: asker, team: Some(team), kind: Some(Kind::Fyi), short: Some(said.clone()), full: said, ..Entry::default() });
+            }
         }
         inner.tell();
     }

@@ -312,7 +312,7 @@ fn his_coding_tools_are_given_airbands_server_while_messages_between_computers_a
     config::tests_home::set(home.clone());
     let (app, _) = tower("peer-tools");
     let server = || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap()["mcpServers"]["airband"].clone();
-    let mut was = None;
+    let mut was = ToolsTold::default();
     tell_tools(&app, &mut was);
     assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
     assert_eq!(server()["command"].as_str().map(std::path::PathBuf::from), std::env::current_exe().ok());

@@ -700,7 +700,7 @@ The rules, all the receiving tower's:
   start on`; off until he turns it on) the card is skipped: one is started at once the same way, after the hop
   and pair limits, and a quiet line in his chat says "Started an agent in <team> for <callsign> on <computer>".
 - **His coding tools know.** While messages between computers are on, the tower puts `airband mcp` in each coding
-  tool's own user-level list of MCP servers (Claude Code `~/.claude.json` `mcpServers`, Codex `config.toml`
+  tool's own user-level list of MCP servers (Claude Code `~/.claude.json` `mcpServers`, Codex `~/.codex/config.toml`
   `[mcp_servers.airband]`, OpenCode `opencode.json` `mcp.servers`; the shape is each tool's row,
   `with.mcp_servers`), carrying airband's mark (`--put-there-by-airband`) as its hooks do; off, and on `airband
   uninstall`, it takes out exactly that entry. A server of that name without the mark is his and left alone.
