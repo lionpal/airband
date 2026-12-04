@@ -11,13 +11,13 @@ pub(crate) fn triage(cfg: Config, args: &[String]) -> Result<(), String> {
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).map_err(|e| e.to_string())?;
     let rt = runtime()?;
     if !json {
-        let item = Item { notice: false, full: input.trim().to_string(), kind: None, say: None, asked: None };
+        let item = Item { notice: false, full: input.trim().to_string(), kind: None, say: None, asked: None, answers: false };
         let j = rt.block_on(prepare(&Settings::held(cfg), &item));
         println!("{}\t{}\t{}", super::store::word(&j.kind).unwrap_or_default(), j.say, j.options.iter().enumerate().map(|(i, o)| if j.recommended == Some(i as u32) { format!("[{o}]") } else { o.clone() }).collect::<Vec<_>>().join(" | "));
         return Ok(());
     }
     let asked: Triage = serde_json::from_str(&input).map_err(|e| format!("standard input is not a message as JSON: {e}"))?;
-    let item = Item { notice: false, full: asked.message.trim().to_string(), kind: None, say: None, asked: asked.asked };
+    let item = Item { notice: false, full: asked.message.trim().to_string(), kind: None, say: None, asked: asked.asked, answers: false };
     let settings = Settings::held(cfg.clone());
     // no model answer is said, never stood in for by the message as written: the eval counts it as a failure
     let j = rt.block_on(judge::summarize_by(&settings, &cfg, &item)).ok_or("no model answered")?;

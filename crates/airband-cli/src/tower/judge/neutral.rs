@@ -235,8 +235,8 @@ fn nothing_the_user_reads_assumes_their_gender() {
 #[tokio::test]
 async fn every_prompt_as_sent_assumes_nobodys_gender() {
     let cfg = crate::tower::http::tests::app("neutral").cfg().as_ref().clone();
-    let item = Item { notice: false, full: "I fixed the bug and pushed 4f2a1c. Should I deploy it?".into(), kind: None, say: Some("Bug fixed. Deploy?".into()), asked: Some("Fix the login bug.".into()) };
-    let unasked = Item { notice: false, full: item.full.clone(), kind: None, say: item.say.clone(), asked: None };
+    let item = Item { notice: false, full: "I fixed the bug and pushed 4f2a1c. Should I deploy it?".into(), kind: None, say: Some("Bug fixed. Deploy?".into()), asked: Some("Fix the login bug.".into()), answers: false };
+    let unasked = Item { notice: false, full: item.full.clone(), kind: None, say: item.say.clone(), asked: None, answers: false };
     let mut sent = vec![reading(&cfg, &item), reading(&cfg, &unasked)];
     let model = FakeModel::answers(Ok(r#"{"tell":false,"say":"","verdict":"allow"}"#));
     progress(&model, &["git push".into()]).await;

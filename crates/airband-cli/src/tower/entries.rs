@@ -12,6 +12,9 @@ pub(super) struct Item {
     /// The last thing he told this agent, if anything: what the judge needs to tell "done what you asked" from
     /// chatter along the way.
     pub(super) asked: Option<String>,
+    /// It is the first thing the agent said after his words reached it: its answer to them
+    /// ([`Inner::answers_him`]), told from the log's order. It is never routine.
+    pub(super) answers: bool,
 }
 /// What a message of his is shown as coming from. Only a label: whether a message is his is `Entry::his`.
 pub(super) const HIM: &str = "you";
@@ -114,6 +117,12 @@ impl Entry {
     pub(super) fn worth_from(&self, agent_id: &str) -> bool {
         self.agent.as_deref() == Some(agent_id) && self.kind != Some(Kind::Fyi)
     }
+    /// Words its agent wrote itself: not his, not a request for leave or a question put through that door, not
+    /// a notice from its tool, and not airband's own note about it (one is never read out, so its reading stays
+    /// at [`Aloud::No`], where everything its agent says starts at [`Aloud::Waiting`]).
+    fn agents_own_words(&self) -> bool {
+        !self.his && self.agent.is_some() && !self.notice && self.leave.is_none() && self.permit.is_none() && self.aloud != Aloud::No
+    }
     /// The line in a few words: its summary, else the opening of what it says.
     pub(super) fn line(&self) -> String {
         self.short.clone().unwrap_or_else(|| opening(&self.said_whole()))
@@ -210,7 +219,7 @@ impl Inner {
 
     /// What the judge reads of a line.
     pub(super) fn item(&self, e: &Entry) -> Item {
-        Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone() }
+        Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), answers: self.answers_him(&e.id), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone() }
     }
     /// The agent has taken in what was delivered under `receipt`: the lines that delivery carried are marked read,
     /// and a tool that had yet to say whether it lets it in has.
@@ -290,11 +299,33 @@ impl Inner {
             self.unsaved.borrow_mut().insert(id.to_string());
         }
     }
+    /// Whether this line is the first thing its agent said after his words reached it: its answer to him,
+    /// whatever it says. Told from the order of the log alone, never from the words: his words to this agent,
+    /// taken in (not held or taken back), and nothing of the agent's own between them and this line. A request
+    /// for leave or a notice from its tool that came between does not count as its answer.
+    pub(super) fn answers_him(&self, id: &str) -> bool {
+        let Some(at) = self.log.iter().position(|e| e.id == id) else { return false };
+        let line = &self.log[at];
+        let Some(agent) = line.agent.as_deref().filter(|_| line.agents_own_words()) else { return false };
+        for e in self.log[..at].iter().rev() {
+            if e.his && e.to_agents.iter().any(|a| a == agent) {
+                return e.held.is_none();
+            }
+            if e.agent.as_deref() == Some(agent) && e.agents_own_words() {
+                return false;
+            }
+        }
+        false
+    }
     /// The short version of a message is ready: for the call queue and for the chat alike.
     pub(super) fn fill(&mut self, id: &str, j: &judge::Judged) {
         self.judging.remove(id);
+        // His question is never left unanswered on his screen: what the agent said back to him is at least a
+        // report, whatever the model made of it (a "yes, still at it" reads as routine on its own). The chat and
+        // the feed leave routine lines out.
+        let kind = if j.kind == Kind::Fyi && self.answers_him(id) { Kind::Report } else { j.kind };
         if let Some(e) = self.log.iter_mut().find(|e| e.id == id) {
-            e.kind = Some(j.kind);
+            e.kind = Some(kind);
             e.short = Some(airband_core::redact::redact(&j.say));
             e.more = j.cut;
             e.options = j.options.clone();
@@ -305,7 +336,7 @@ impl Inner {
             self.touch(id);
         }
         // not worth his ears: it stays in the chat, dimmed, and is not read out
-        if j.kind == Kind::Fyi && self.log.iter().any(|e| e.id == id && e.aloud.unheard()) {
+        if kind == Kind::Fyi && self.log.iter().any(|e| e.id == id && e.aloud.unheard()) {
             self.set_aloud(id, Aloud::dropped(Dropped::Routine));
         }
     }
