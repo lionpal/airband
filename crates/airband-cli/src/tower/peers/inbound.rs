@@ -14,6 +14,10 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
         log(format!("refused a request from {} ({} {}, {})", tag(pair), call.method, call.path.split('?').next().unwrap_or_default(), no.status()));
         (no.status(), serde_json::to_value(&no).unwrap_or_default())
     };
+    // turned off here (as it is until he turns it on): nothing at all is answered
+    if !app.cfg().peers_on {
+        return refused(Refusal::NotAllowed);
+    }
     let route = (call.method, call.path.as_str());
     let a2a_route = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
     let cards_route = (<peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH);
@@ -24,9 +28,6 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
         return refused(Refusal::other_version(&call.schema));
     }
     if route == cards_route {
-        if app.cfg().peers_off {
-            return refused(Refusal::NotAllowed);
-        }
         return (200, serde_json::to_value(cards(app)).unwrap_or_default());
     }
     let Ok(request) = serde_json::from_value::<a2a::Request>(call.body.clone()) else {
@@ -114,9 +115,6 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         });
         Ok(t)
     };
-    if app.cfg().peers_off {
-        return rejected(Refused::Off);
-    }
     if !peer::hop_allowed(from.hop) {
         return rejected(Refused::HopLimit { hop: from.hop });
     }
@@ -155,11 +153,11 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         (Some(agent), _) => {
             let (app2, id2) = (app.clone(), id.clone());
             app.tasks.now("a message from another computer", async move {
-                let how = hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), hop: from.hop, task: Some(id2.clone()) }).await;
+                let how = hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()) }).await;
                 handed(&app2, &id2, how);
             });
         }
-        (None, Some((place, team))) => cards::ask_to_start(app, &id, place, team, &from, framed, message.message_id.clone()),
+        (None, Some((place, team))) => cards::ask_to_start(app, &id, place, team, &from, &thread, framed, message.message_id.clone()),
         (None, None) => {}
     }
     Ok(t)

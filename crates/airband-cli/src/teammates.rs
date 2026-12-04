@@ -8,6 +8,9 @@ use airband_core::peer::{self, Address, Refused, a2a::TaskState, local};
 use airband_io::http::Said;
 use std::time::Duration;
 
+/// What an agent is told while messages between computers are off here (as they are until he turns them on).
+pub(crate) const OFF: &str = "Messages between computers are off. Turn them on in airband's Settings, under Experimental.";
+
 /// How long a held request may take: longer than the tower holds one.
 const HELD_WITHIN: Duration = Duration::from_secs(40);
 /// How long the tower has to answer one that is not held (a send, which reaches the other computer first).
@@ -89,7 +92,7 @@ fn state_word(state: TaskState) -> &'static str {
 /// Why it was refused, in words for an agent.
 fn refused_words(r: &Refused) -> String {
     match r {
-        Refused::Off => "messages between these computers are turned off".into(),
+        Refused::Off => OFF.into(),
         Refused::HopLimit { hop } => format!("it would be hop {hop}, past the limit of {}", peer::HOP_MOST),
         Refused::Paused { why: peer::Paused::Thread } => format!("this thread has carried {} messages", peer::THREAD_MOST),
         Refused::Paused { why: peer::Paused::Hour } => format!("these computers carried {} messages in the last hour", peer::HOUR_MOST),
@@ -170,10 +173,10 @@ pub(crate) fn peers(cfg: Config, args: &[String]) -> Result<(), String> {
         [switch @ ("off" | "on")] => {
             let off = *switch == "off";
             crate::config::change(|c| {
-                c.peers_off = off;
+                c.peers_on = !off;
                 Ok(())
             })?;
-            println!("{}", if off { "Messages between this computer and your others are off. airband peers on turns them back on." } else { "Messages between this computer and your others are on." });
+            println!("{}", if off { OFF } else { "Agents here can message agents on your other computers. This is experimental: airband peers off turns it off." });
             Ok(())
         }
         [] => {
@@ -183,7 +186,8 @@ pub(crate) fn peers(cfg: Config, args: &[String]) -> Result<(), String> {
                 return Ok(());
             }
             if list.off {
-                println!("Messages between this computer and your others are off (airband peers on).");
+                println!("{OFF}");
+                return Ok(());
             }
             if list.computers.is_empty() {
                 println!("No other computer is linked. Your phone links them.");

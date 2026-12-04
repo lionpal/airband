@@ -87,6 +87,10 @@ impl Side {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "snake_case")]
 pub enum Change {
+    /// His switch for messages between his computers (experimental, off until he turns it on): sent to each
+    /// computer before any introduction, and again whenever he changes it. Off, a computer is introduced to
+    /// nothing and answers no other.
+    Switch { on: bool },
     Introduce(Introduction),
     /// The pair this tower knows by [`pair_of`] is over: both its channels close.
     Stop { pair: String },

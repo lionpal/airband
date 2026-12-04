@@ -52,9 +52,9 @@ pub(crate) struct Status {
     /// His other computers this one was introduced to, and how each is served.
     #[serde(default)]
     pub(crate) peers: Vec<super::peers::StatusPeer>,
-    /// Messages between his computers turned off here.
+    /// Messages between his computers turned on here (experimental, off unless he turned it on).
     #[serde(default)]
-    pub(crate) peers_off: bool,
+    pub(crate) peers_on: bool,
     /// The tasks between his computers, both ways: ids, states and hops, never words.
     #[serde(default)]
     pub(crate) peer_tasks: Vec<super::peers::StatusTask>,
@@ -352,7 +352,7 @@ impl Status {
             local_model: lately.local_model,
             unfound,
             peers,
-            peers_off: cfg.peers_off,
+            peers_on: cfg.peers_on,
             peer_tasks,
         }
     }

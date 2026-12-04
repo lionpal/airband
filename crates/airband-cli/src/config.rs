@@ -89,10 +89,11 @@ pub(crate) struct Config {
     /// lets an agent here ask an agent there. Each pair's secret is kept as every secret is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) peers: Vec<Peer>,
-    /// Messages between his computers turned off on this one (`airband peers off`): it neither calls nor
-    /// answers another computer until `airband peers on`.
+    /// Messages between his computers, an experimental feature, turned on for this one: by his switch on the
+    /// phone (Settings, under Experimental), or `airband peers on`. Off on a new install and after an upgrade;
+    /// off, it is introduced to nothing, opens no channel to another computer, and answers none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) peers_off: bool,
+    pub(crate) peers_on: bool,
     /// Settings this build does not know, as the file has them (a newer build's, of the same version of the
     /// file): written back as they were, so a change made here never takes them away. A secret among them stays
     /// kept too (`file::render`).
@@ -225,7 +226,7 @@ impl PairedRadio {
 
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Config").field("port", &self.port).field("station", &self.station).field("relay", &self.relay).field("pairings", &self.pairings).field("peers", &self.peers).field("peers_off", &self.peers_off).finish_non_exhaustive()
+        f.debug_struct("Config").field("port", &self.port).field("station", &self.station).field("relay", &self.relay).field("pairings", &self.pairings).field("peers", &self.peers).field("peers_on", &self.peers_on).finish_non_exhaustive()
     }
 }
 impl std::fmt::Debug for StoredKey {

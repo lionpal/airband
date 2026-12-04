@@ -72,9 +72,9 @@ fn view_of(id: &str, t: &Outbound) -> TaskView {
 /// `POST /v1/agent/send`: answered at once with the task.
 pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
     let cfg = app.cfg();
-    let thread = ask.thread.clone().unwrap_or_else(airband_core::encode::uuid_v4);
     let asker = sender(&app.read(), &ask.from);
     let hop = asker.as_ref().map_or(1, |(id, _, _)| app.peers.look(|st| st.hop_for(id)));
+    let thread = ask.thread.clone().or_else(|| asker.as_ref().and_then(|(id, _, _)| app.peers.look(|st| st.thread_for(id)))).unwrap_or_else(airband_core::encode::uuid_v4);
     let to = cfg.peers.iter().find(|p| p.name.eq_ignore_ascii_case(&ask.to.computer)).cloned();
     let refused = |refused: Refused| -> TaskView {
         let id = airband_core::encode::uuid_v4();
@@ -85,7 +85,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
         view
     };
     let Some((asker_id, callsign, team)) = asker.clone() else { return refused(Refused::UnknownSender) };
-    if cfg.peers_off {
+    if !cfg.peers_on {
         return refused(Refused::Off);
     }
     let Some(to_peer) = to.clone() else { return refused(Refused::NoSuchComputer { names: cfg.peers.iter().map(|p| p.name.clone()).collect() }) };
@@ -137,7 +137,7 @@ async fn follow(app: &Arc<App>, id: &str) {
     loop {
         let Some(pair) = app.peers.look(|st| st.outbound.get(id).filter(|t| !t.state.ended()).map(|t| t.pair.clone())) else { return };
         let Some(to) = app.cfg().peers.iter().find(|p| p.pair() == pair).cloned() else { return };
-        if app.cfg().peers_off {
+        if !app.cfg().peers_on {
             tokio::time::sleep(LONGEST_PAUSE).await;
             continue;
         }
@@ -178,8 +178,8 @@ fn taken(app: &App, id: &str, task: a2a::Task) -> bool {
 
 /// A task ended: its answer is a line in the chat here too, and, unless the agent that asked read it already,
 /// it is delivered to that agent, as from another agent. That delivery sends nothing by itself.
-async fn finish(app: &Arc<App>, id: &str) {
-    let Some((t_state, reply, reply_line, asker, to, hop, told, pair, refused)) = app.peers.look(|st| st.outbound.get(id).map(|t| (t.state, t.reply.clone(), t.reply_line.clone(), t.asker.clone(), t.to.clone(), t.note.hop, t.told || t.waiters > 0, t.pair.clone(), t.note.refused.clone()))) else { return };
+pub(super) async fn finish(app: &Arc<App>, id: &str) {
+    let Some((t_state, reply, reply_line, asker, to, turn, told, pair, refused)) = app.peers.look(|st| st.outbound.get(id).map(|t| (t.state, t.reply.clone(), t.reply_line.clone(), t.asker.clone(), t.to.clone(), Turn::back(t.note.hop, &t.thread), t.told || t.waiters > 0, t.pair.clone(), t.note.refused.clone()))) else { return };
     log(format!("{}: task {} ended {t_state:?}", tag(&pair), short_id(id)));
     let station = config::station(&app.cfg());
     if let (Some(reply), Some(reply_line)) = (&reply, &reply_line) {
@@ -194,10 +194,11 @@ async fn finish(app: &Arc<App>, id: &str) {
     let words = match (&reply, t_state) {
         (Some(reply), _) => format!("{head}\n\n{reply}"),
         (None, TaskState::Completed) => format!("{head}\n\nIt finished and said nothing."),
+        (None, _) if refused == Some(Refused::Off) => format!("{head}\n\n{}", crate::teammates::OFF),
         (None, state) => format!("{head}\n\nIt did not get to it ({}).", ended_why(state, refused.as_ref())),
     };
     let line = reply_line.unwrap_or_else(|| format!("peer-{id}"));
-    if let Handed::Has | Handed::Saying(_) | Handed::Queued = hand(app, Pending { agent: asker, words, line, hop, task: None }).await {
+    if let Handed::Has | Handed::Saying(_) | Handed::Queued = hand(app, Pending { agent: asker, words, line, turn, task: None }).await {
         app.peers.with(|st| {
             if let Some(t) = st.outbound.get_mut(id) {
                 t.back = true;
@@ -257,7 +258,7 @@ pub(in crate::tower) async fn list(app: &App) -> PeersList {
     let cfg = app.cfg();
     let mut computers = Vec::new();
     for p in &cfg.peers {
-        let agents = if cfg.peers_off {
+        let agents = if !cfg.peers_on {
             None
         } else {
             match call(app, p, <peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH, Value::Null).await {
@@ -267,5 +268,5 @@ pub(in crate::tower) async fn list(app: &App) -> PeersList {
         };
         computers.push(Computer { name: p.name.clone(), agents });
     }
-    PeersList { off: cfg.peers_off, computers }
+    PeersList { off: !cfg.peers_on, computers }
 }

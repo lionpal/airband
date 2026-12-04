@@ -26,9 +26,14 @@ impl Links {
         let cfg = app.cfg();
         // every pairing is served straight, at the tower's own addresses; through the relay too when there is one
         let mut wanted: Vec<Link> = cfg.pairings.iter().map(|p| (cfg.relay.clone(), Wanted::Radio(p.clone()))).collect();
-        // and the channel toward this computer of each of his others it was introduced to, while that is on
-        if !cfg.peers_off {
+        // and the channel toward this computer of each of his others it was introduced to, while he has messages
+        // between computers on (experimental, off until he turns it on); turned off, what was open is let go
+        if cfg.peers_on {
             wanted.extend(cfg.peers.iter().map(|p| (cfg.relay.clone(), Wanted::Peer(p.clone()))));
+        } else {
+            // on the runtime, as what it lets go tells agents through it
+            let _on_runtime = handle.enter();
+            super::super::peers::turned_off(app);
         }
         self.finished.retain(|key| wanted.contains(key));
         self.join_ended(app, &wanted);
@@ -72,7 +77,14 @@ impl Links {
             match serving.join() {
                 // ended for good: its straight route goes with it, so a phone no longer paired, or whose
                 // channel the relay keeps closed, is not answered on the local network either
-                Ok(Ended::Closed | Ended::Unpaired) => {
+                Ok(Ended::Closed) => {
+                    app.served.forget(&key.1);
+                    self.finished.insert(key);
+                }
+                // it saw itself let go, and is wanted again by now: messages between his computers turned off
+                // and on between two looks. A radio's pairing undone is never wanted again.
+                Ok(Ended::Unpaired) if matches!(key.1, Wanted::Peer(_)) => log(format!("{} is wanted again; serving it again", key.1.channel().map(|c| tag_of(&key.1, &c)).unwrap_or_default())),
+                Ok(Ended::Unpaired) => {
                     app.served.forget(&key.1);
                     self.finished.insert(key);
                 }

@@ -170,7 +170,7 @@ impl Serve {
         let cfg = self.app.cfg();
         match &self.who {
             Who::Radio => cfg.pairings.iter().any(|p| super::push::channel_of(p).as_ref() == Some(&self.keys.channel)),
-            Who::Peer(pair) => !cfg.peers_off && cfg.peers.iter().any(|p| &p.pair() == pair),
+            Who::Peer(pair) => cfg.peers_on && cfg.peers.iter().any(|p| &p.pair() == pair),
         }
     }
 }

@@ -6,7 +6,8 @@
 use super::*;
 
 /// Put the card to him for `task`, and act on his answer when it comes.
-pub(super) fn ask_to_start(app: &Arc<App>, task: &str, place: Place, team: TeamId, from: &Teammate, framed: String, line: String) {
+#[allow(clippy::too_many_arguments, reason = "each is a part of the one request, as the caller has it")]
+pub(super) fn ask_to_start(app: &Arc<App>, task: &str, place: Place, team: TeamId, from: &Teammate, thread: &str, framed: String, line: String) {
     let (permit_id, entry) = (config::random_hex(8), config::random_hex(8));
     let asker = format!("{} · {}", from.computer, from.callsign);
     let what = format!("start an agent in {} for {} on {}", place.name, from.callsign, from.computer);
@@ -26,7 +27,7 @@ pub(super) fn ask_to_start(app: &Arc<App>, task: &str, place: Place, team: TeamI
         }
     });
     log(format!("task {}: asks him to start an agent for another computer", short_id(task)));
-    let (app, task, hop) = (app.clone(), task.to_string(), from.hop);
+    let (app, task, turn) = (app.clone(), task.to_string(), Turn::of(from, thread));
     app.clone().tasks.now("a card to start an agent for another computer", async move {
         // asked after as a tool asks after its request, so it stays live until he answers or an hour goes by
         let allowed = loop {
@@ -50,7 +51,7 @@ pub(super) fn ask_to_start(app: &Arc<App>, task: &str, place: Place, team: TeamI
                         t.note.waiting = None;
                     }
                 });
-                let how = hand(&app, Pending { agent, words: framed, line, hop, task: Some(task.clone()) }).await;
+                let how = hand(&app, Pending { agent, words: framed, line, turn, task: Some(task.clone()) }).await;
                 handed(&app, &task, how);
             }
             // started by a launcher that hands it off, with the message as its task: which agent it becomes is

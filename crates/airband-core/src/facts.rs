@@ -22,6 +22,8 @@ pub struct Peer {
     pub hop_most: u8,
     pub thread_most: u32,
     pub hour_most: u32,
+    /// The label each one-way secret of a pair is made with, by side ([`crate::peer::Side::label`]).
+    pub sides: BTreeMap<&'static str, &'static str>,
     /// Every route a peer key opens, by its name in [`crate::peer::at`].
     pub routes: BTreeMap<&'static str, RadioRoute>,
 }
@@ -120,6 +122,7 @@ pub fn table() -> Facts {
             hop_most: crate::peer::HOP_MOST,
             thread_most: crate::peer::THREAD_MOST,
             hour_most: crate::peer::HOUR_MOST,
+            sides: [("a", crate::peer::Side::A.label()), ("b", crate::peer::Side::B.label())].into_iter().collect(),
             routes: crate::peer::at::ALL.iter().map(|(name, method, path)| (*name, RadioRoute { method: method.as_str(), path })).collect(),
         },
     }

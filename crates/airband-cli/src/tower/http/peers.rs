@@ -7,6 +7,12 @@ use airband_core::peer::Change;
 /// is, and never logged: the log names the pair by what both computers call it.
 pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<at::Peer>) -> Answer<at::Peer> {
     match change {
+        Change::Switch { on } => {
+            app.settings.change(|cfg| cfg.peers_on = on).map_err(no)?;
+            log(format!("messages between his computers turned {} from his phone", if on { "on" } else { "off" }));
+        }
+        // off, as it is until he turns it on: not introduced to anything
+        Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Refusal::NotAllowed)),
         Change::Introduce(intro) => {
             let pair = airband_core::peer::pair_of(&intro.secret).ok_or_else(|| bad("a pair's secret is 64 hex characters"))?;
             let name = intro.name.trim().to_string();
@@ -16,7 +22,8 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
             let peer = config::Peer { name, side: intro.side, secret: intro.secret.into(), relay: intro.relay };
             app.settings
                 .change(|cfg| {
-                    cfg.peers.retain(|p| p.pair() != pair);
+                    // one pair with each other computer: introduced again, it has a new secret
+                    cfg.peers.retain(|p| p.pair() != pair && !p.name.eq_ignore_ascii_case(&peer.name));
                     cfg.peers.push(peer);
                 })
                 .map_err(no)?;

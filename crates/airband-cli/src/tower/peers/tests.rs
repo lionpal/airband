@@ -11,7 +11,7 @@ const WORDS: &str = "secret-plan-k7 for the release";
 
 fn tower(name: &str) -> (Arc<App>, Arc<FakeWays>) {
     let ways = Arc::new(FakeWays::default());
-    let settings = serde_json::json!({ "station": "mac", "peers": [{ "name": "windows", "side": "a", "secret": SECRET }] });
+    let settings = serde_json::json!({ "station": "mac", "peers_on": true, "peers": [{ "name": "windows", "side": "a", "secret": SECRET }] });
     let app = app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
     (app, ways)
 }
@@ -130,17 +130,49 @@ async fn a_thread_past_its_limit_is_paused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn with_the_switch_off_nothing_comes_in_and_nothing_goes_out() {
+async fn off_by_default_nothing_is_answered_or_introduced() {
+    let ways = Arc::new(FakeWays::default());
+    // settings as a new install or an upgrade has them: never turned on
+    let app = app_on("peer-default", serde_json::json!({ "station": "mac", "peers": [{ "name": "windows", "side": "a", "secret": SECRET }] }), Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
+    agent(&app, "a1", "/w/shop");
+    assert!(!app.cfg().peers_on);
+    for c in [send("shop", 1, WORDS, "th"), call(Method::Get, "/v1/peer/cards", Value::Null)] {
+        let (_, body) = inbound::answer(&app, &pair(), &c).await;
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed));
+    }
+    assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
+    assert!(crate::lock::held(&ways.0).is_empty());
+    // the phone cannot introduce it to anything until his switch is on
+    let router = crate::tower::http::router(app.clone());
+    let intro = serde_json::json!({ "change": "introduce", "secret": "ab".repeat(32), "side": "b", "name": "linux" });
+    let introduce = |body: serde_json::Value| radio_post(router.clone(), body);
+    assert_eq!(introduce(intro.clone()).await, Refusal::NotAllowed.status());
+    assert_eq!(introduce(serde_json::json!({ "change": "switch", "on": true })).await, 200);
+    assert!(app.cfg().peers_on);
+    assert_eq!(introduce(intro).await, 200);
+    assert_eq!(app.cfg().peers.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     let (app, ways) = tower("peer-off");
     agent(&app, "a1", "/w/shop");
-    app.settings.change(|cfg| cfg.peers_off = true).unwrap();
+    // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
-    assert_eq!(refused_of(&t), Some(Refused::Off));
-    let (_, body) = inbound::answer(&app, &pair(), &call(Method::Get, "/v1/peer/cards", Value::Null)).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th2".into(), asker: "a1".into(), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.settings.change(|cfg| cfg.peers_on = false).unwrap();
+    turned_off(&app);
+    assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
+    assert_eq!(app.peers.look(|st| (st.outbound["out1"].state, st.outbound["out1"].note.refused.clone())), (TaskState::Rejected, Some(Refused::Off)));
+    until(|| crate::lock::held(&ways.0).len() == 2).await;
+    let (to, told) = crate::lock::held(&ways.0)[1].clone();
+    assert_eq!(to, "a1");
+    assert!(told.ends_with(crate::teammates::OFF), "{told}");
+    // and nothing more comes in or goes out
+    let (_, body) = inbound::answer(&app, &pair(), &send("shop", 1, WORDS, "th3")).await;
     assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed));
-    let out = send_local(&app, "a1").await;
-    assert_eq!(out.note.refused, Some(Refused::Off));
-    assert!(crate::lock::held(&ways.0).is_empty());
+    assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
 }
 
 async fn send_local(app: &Arc<App>, from: &str) -> peer::local::TaskView {
@@ -154,7 +186,7 @@ async fn an_agent_the_tower_does_not_know_cannot_send_and_one_past_the_hops_is_s
     agent(&app, "a1", "/w/shop");
     assert_eq!(send_local(&app, "nobody").await.note.refused, Some(Refused::UnknownSender));
     // a turn a third-hop message started: what it sends would be the fourth
-    app.peers.with(|st| st.turns.insert("a1".into(), peer::HOP_MOST));
+    app.peers.with(|st| st.turns.insert("a1".into(), Turn { hop: peer::HOP_MOST, thread: "t".into() }));
     assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::HopLimit { hop: peer::HOP_MOST + 1 }));
 }
 
@@ -187,4 +219,31 @@ async fn until(what: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("it never came");
+}
+
+#[test]
+fn an_answer_puts_the_agent_that_asked_back_in_the_turn_it_asked_from() {
+    let mut st = State::default();
+    // it asked on its own (hop 1): the answer is a turn of its own again, and it asks again at hop 1
+    st.turns.insert("a".into(), Turn::back(1, "th"));
+    assert_eq!((st.hop_for("a"), st.thread_for("a").as_deref()), (1, Some("th")));
+    // it asked while passing on a message of hop 2 (at hop 3): what it sends on the answer is hop 3 again
+    st.turns.insert("a".into(), Turn::back(3, "th"));
+    assert_eq!(st.hop_for("a"), 3);
+}
+
+/// A radio's `POST /v1/radio/peer` through the tower's own routes: its status.
+async fn radio_post(router: axum::Router, body: serde_json::Value) -> u16 {
+    use ::tower::ServiceExt;
+    use airband_core::radio::wire::Endpoint;
+    let ask = axum::http::Request::builder()
+        .method("POST")
+        .uri(<radio_at::Peer as Endpoint>::PATH)
+        .header("authorization", "Bearer radio")
+        .header(airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA)
+        .header("content-type", "application/json")
+        .extension(crate::tower::http::RadioId("phone".into()))
+        .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+    router.oneshot(ask).await.unwrap().status().as_u16()
 }

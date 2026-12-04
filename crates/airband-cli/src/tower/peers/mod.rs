@@ -72,9 +72,31 @@ pub(super) struct Pending {
     agent: String,
     words: String,
     line: String,
-    hop: u8,
+    /// The turn it starts: the hop of the message that started it, and its thread. A hop of 0 is a turn of the
+    /// agent's own (an answer to what it sent on its own).
+    turn: Turn,
     /// The inbound task it is for; nothing for a reply going back to the agent that asked.
     task: Option<String>,
+}
+
+/// The turn a delivery starts: what an agent sends in it is one hop further, in the same thread.
+#[derive(Clone)]
+pub(super) struct Turn {
+    hop: u8,
+    thread: String,
+}
+
+impl Turn {
+    /// The turn a message from another computer starts.
+    fn of(from: &Teammate, thread: &str) -> Turn {
+        Turn { hop: from.hop, thread: thread.into() }
+    }
+    /// The turn an answer to a message of `hop` starts in the agent that asked: the turn it asked from again, so
+    /// a conversation of asking and being answered never climbs by itself, and a loop of agents passing a message
+    /// on still does.
+    fn back(hop: u8, thread: &str) -> Turn {
+        Turn { hop: hop.saturating_sub(1), thread: thread.into() }
+    }
 }
 
 #[derive(Default)]
@@ -83,8 +105,8 @@ pub(super) struct State {
     outbound: HashMap<String, Outbound>,
     limits_in: HashMap<String, Limits>,
     limits_out: HashMap<String, Limits>,
-    /// For each agent here whose turn a peer's message started, that message's hop.
-    turns: HashMap<String, u8>,
+    /// For each agent here whose turn a peer's message (or an answer to its own) started, that turn.
+    turns: HashMap<String, Turn>,
     /// Threads he stopped.
     stopped: HashSet<String>,
     waiting: Vec<Pending>,
@@ -98,7 +120,12 @@ impl State {
     }
     /// The hop a message this agent sends now has.
     pub(super) fn hop_for(&self, agent: &str) -> u8 {
-        peer::hop_after(self.turns.get(agent).copied())
+        peer::hop_after(self.turns.get(agent).map(|t| t.hop).filter(|h| *h > 0))
+    }
+    /// The thread what this agent sends now goes in, when it names none: that of the message that started its
+    /// turn, so a back-and-forth is one thread, and one thread's limit holds a loop.
+    pub(super) fn thread_for(&self, agent: &str) -> Option<String> {
+        self.turns.get(agent).map(|t| t.thread.clone())
     }
 }
 
@@ -172,11 +199,11 @@ async fn hand(app: &Arc<App>, p: Pending) -> Handed {
         app.peers.with(|st| st.waiting.push(p));
         return Handed::Queued;
     }
-    app.peers.with(|st| st.turns.insert(p.agent.clone(), p.hop));
+    app.peers.with(|st| st.turns.insert(p.agent.clone(), p.turn.clone()));
     let got = deliver::deliver(app, &how, &p.agent, &p.words, std::slice::from_ref(&p.line)).await;
     match got {
         Ok(Took::Has) => {
-            log(format!("agent {}: delivered a message from another computer ({} characters, hop {})", short_id(&p.agent), p.words.chars().count(), p.hop));
+            log(format!("agent {}: delivered a message from another computer ({} characters, hop {})", short_id(&p.agent), p.words.chars().count(), p.turn.hop));
             Handed::Has
         }
         // its tool says later whether it lets it in: the turn is the peer's only once it has
@@ -253,8 +280,8 @@ fn settle_receipts(app: &App) {
                     t.state = state;
                     // let in: the turn it starts is the peer's
                     if let Some(agent) = t.agent.clone() {
-                        let hop = t.from.hop;
-                        st.turns.insert(agent, hop);
+                        let turn = Turn::of(&t.from, &t.thread);
+                        st.turns.insert(agent, turn);
                     }
                 }
                 None => {}
@@ -314,6 +341,53 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
     }
 }
 
+/// Messages between his computers are off here (as they are until he turns them on): nothing waits to be
+/// delivered, a task from another computer is let go, and each agent here waiting on another computer's answer
+/// is told it is off. Looked at on every look at the settings; nothing to do once all is let go.
+pub(super) fn turned_off(app: &Arc<App>) {
+    let open = app.peers.look(|st| !st.waiting.is_empty() || !st.turns.is_empty() || st.inbound.values().any(|t| !t.state.ended()) || st.outbound.values().any(|t| !t.state.ended()));
+    if !open {
+        return;
+    }
+    let (dropped, asked) = app.peers.with(|st| {
+        let dropped = st.waiting.len() + st.inbound.values().filter(|t| !t.state.ended()).count();
+        st.waiting.clear();
+        st.turns.clear();
+        let rev = st.next_rev();
+        for t in st.inbound.values_mut().filter(|t| !t.state.ended()) {
+            t.state = TaskState::Canceled;
+            t.note.waiting = None;
+            t.words.clear();
+            t.rev = rev;
+        }
+        let asked: Vec<String> = st.outbound.iter_mut().filter(|(_, t)| !t.state.ended()).map(|(id, t)| {
+            t.state = TaskState::Rejected;
+            t.note.refused = Some(Refused::Off);
+            t.note.waiting = None;
+            t.rev = rev;
+            id.clone()
+        }).collect();
+        (dropped, asked)
+    });
+    if dropped == 0 && asked.is_empty() {
+        return;
+    }
+    log(format!("messages between his computers are off: {dropped} from another computer let go, {} agents told", asked.len()));
+    let permits: Vec<String> = app.peers.look(|st| st.inbound.values().filter_map(|t| t.permit.clone()).collect());
+    {
+        let mut inner = app.change();
+        for p in permits {
+            if inner.permits.get(&p).is_some_and(|p| p.decided.is_none()) {
+                inner.close_permit(&p, permit::Ended::Gone);
+            }
+        }
+    }
+    for id in asked {
+        let app2 = app.clone();
+        app.tasks.now("telling an agent messages between computers are off", async move { outbound::finish(&app2, &id).await });
+    }
+}
+
 /// His radio's own words started a turn of this agent's: that turn is not a peer's.
 pub(super) fn his_turn(app: &App, agent: &str) {
     app.peers.with(|st| st.turns.remove(agent));
@@ -350,7 +424,7 @@ pub(crate) struct StatusTask {
 pub(super) fn status(app: &App, links: &HashMap<String, status::Link>) -> (Vec<StatusPeer>, Vec<StatusTask>) {
     settle_receipts(app);
     let cfg = app.cfg();
-    let peers = cfg.peers.iter().map(|p| StatusPeer { name: p.name.clone(), pair: p.pair(), link: relay_link::Wanted::Peer(p.clone()).channel().and_then(|c| links.get(&c).copied()) }).collect();
+    let peers = cfg.peers.iter().map(|p| StatusPeer { name: p.name.clone(), pair: p.pair(), link: relay_link::Wanted::Peer(p.clone()).channel().filter(|_| cfg.peers_on).and_then(|c| links.get(&c).copied()) }).collect();
     let tasks = app.peers.look(|st| {
         let mut all: Vec<StatusTask> = st.inbound.iter().map(|(id, t)| StatusTask { id: id.clone(), inbound: true, pair: t.pair.clone(), thread: t.thread.clone(), state: t.state, note: t.note.clone(), agent: t.agent.clone(), line: Some(t.message.clone()), reply_line: t.reply.as_ref().map(|r| r.message_id.clone()), delivered_back: false }).collect();
         all.extend(st.outbound.iter().map(|(id, t)| StatusTask { id: id.clone(), inbound: false, pair: t.pair.clone(), thread: t.thread.clone(), state: t.state, note: t.note.clone(), agent: Some(t.asker.clone()), line: None, reply_line: t.reply_line.clone(), delivered_back: t.back }));

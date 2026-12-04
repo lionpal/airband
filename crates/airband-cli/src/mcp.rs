@@ -123,7 +123,13 @@ fn tools() -> Vec<Tool> {
 fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
     let task = |t: local::TaskView| serde_json::to_value(t).map_err(|e| e.to_string());
     match name {
-        "list_agents" => serde_json::to_value(teammates::peers_list(cfg)?).map_err(|e| e.to_string()),
+        "list_agents" => {
+            let list = teammates::peers_list(cfg)?;
+            if list.off {
+                return Err(teammates::OFF.into());
+            }
+            serde_json::to_value(list).map_err(|e| e.to_string())
+        }
         "send_to_agent" => {
             let a: SendArgs = serde_json::from_value(args).map_err(|e| format!("send_to_agent takes to and text: {e}"))?;
             let to = Address::parse(&a.to).ok_or("name the agent as <computer>/<agent>, as list_agents names it")?;
