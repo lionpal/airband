@@ -136,6 +136,24 @@ impl Desk {
         self.shared.host.changed();
         Ok(now)
     }
+    /// Give an agent a name of its own: what follows its team's name, as he typed it, with the team's name in
+    /// front or without. Its computer decides what it is called and refuses a name another agent of his has,
+    /// saying so. Answers with what it is called now, as the chat shows it. Blocks: call it off the main thread.
+    pub fn rename_agent(&self, agent: String, to: String) -> Result<String, RadioError> {
+        let radio = self.agent_radio(&agent)?;
+        let now = radio.rename_agent(agent.clone(), to)?;
+        let shown = now.shown();
+        {
+            // shown as the tower now has it, without waiting for the next look at the feed
+            let mut state = self.shared.state.lock().unwrap();
+            for a in state.computers_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.id == agent) {
+                a.call(now.clone());
+            }
+            state.name_everyone();
+        }
+        self.shared.host.changed();
+        Ok(shown)
+    }
     /// He asked to stop what an agent is doing: he is asked first, naming it and its computer
     /// ([`DeskView::stopping`]). Wherever he asked from (the top of its chat, the agents list), the asking is
     /// the same.

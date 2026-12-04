@@ -64,6 +64,10 @@ impl Radio {
     pub(crate) fn rename_team(&self, team: String, to: String) -> Result<String, RadioError> {
         Ok(self.link.call::<at::RenameTeam>(None, &Nothing {}, &airband_core::radio::RenameTeam { team: airband_core::ids::TeamId::new(team), to })?.team)
     }
+    /// Give one of the agents on this computer a name of its own. Answers with what it is called now. Blocks.
+    pub(crate) fn rename_agent(&self, agent: String, to: String) -> Result<airband_core::routing::Callsign, RadioError> {
+        Ok(self.link.call::<at::RenameAgent>(None, &Nothing {}, &airband_core::radio::RenameAgent { agent: agent.into(), to })?.callsign)
+    }
     /// The folders inside one of his on this computer. Blocks.
     pub(crate) fn folders(&self, under: String) -> Result<airband_core::radio::Folders, RadioError> {
         Ok(self.link.call::<at::Folders>(None, &Nothing {}, &airband_core::radio::FoldersAsk { under })?)
