@@ -9,6 +9,13 @@ what arrived.
     agent.py deliver <airband> <id> <folder> <got>  a delivery command: one message on standard input, then it ends.
                                                     Its answer is said on its own, after it ends, as the tower
                                                     waits for the command to end before it counts it delivered.
+                                                    Asked to "work N", it answers N seconds later.
+    agent.py forward <airband> <id> <folder> <got> <computer>/<agent>
+                                                    a delivery command that passes a line he wrote "pass: ..." on to
+                                                    an agent on another computer (`airband send`, as the agent it is
+                                                    delivered to), then answers as `deliver` does. An answer that
+                                                    comes back to it is not passed on. What `airband send` printed
+                                                    (`--json`) is kept as `"sent"`.
 
 Each message is a line of `{"heard": <what it was given>}` in <got>, written as it arrives (a delivery command's
 also has `"said"`, its answer). Its answer is "Done: " and the line he said (`answer`), or "Stopped part way."
@@ -70,6 +77,25 @@ def deliver(bin, ident, cwd, got):
     # `line`: what he said, the last line (the first says who it is from, the same each time)
     with open(got, "a") as f:
         f.write(json.dumps({"heard": words, "line": (words.strip().splitlines() or [""])[-1], "said": said}) + "\n")
+    # asked to "work N", it answers N seconds later
+    busy = words.split("work ")[1].split()[0] if "work " in words else "0"
+    subprocess.Popen(["sh", "-c", 'sleep "$1"; shift; exec "$@"', "sh", busy, bin, "report", "--id", ident, "--harness", "script", "--cwd", cwd, "said", said], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def forward(bin, ident, cwd, got, to):
+    words = sys.stdin.read()
+    line = (words.strip().splitlines() or [""])[-1]
+    sent = None
+    # sent while it is being delivered to: the tower knows which agent this is from AIRBAND_AGENT_ID
+    if line.startswith("pass: "):
+        r = subprocess.run([bin, "send", to, line, "--json"], capture_output=True, text=True, timeout=90)
+        try:
+            sent = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            sent = None
+    said = answer(words)
+    with open(got, "a") as f:
+        f.write(json.dumps({"heard": words, "line": line, "said": said, "sent": sent}) + "\n")
     subprocess.Popen([bin, "report", "--id", ident, "--harness", "script", "--cwd", cwd, "said", said], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
@@ -83,4 +109,5 @@ def given(got):
 
 
 if __name__ == "__main__":
-    {"held": held, "deliver": deliver}[sys.argv[1]](*sys.argv[2:6])
+    mode = sys.argv[1]
+    {"held": held, "deliver": deliver, "forward": forward}[mode](*sys.argv[2:7 if mode == "forward" else 6])

@@ -25,6 +25,7 @@ SUITES = [
     ("links", ["e2e-links.py"], ["unix"]),
     ("scenarios", ["e2e-scenarios.py"], ["unix"]),
     ("push", ["e2e-push.py"], ["unix"]),
+    ("peers", ["e2e-peers.py"], ["unix"]),
     ("e2e", ["e2e.py", "--claude"], ["unix", "model", "claude"]),
     ("commands", ["e2e-commands.py"], ["unix", "claude"]),
     ("phone", ["e2e-phone.py"], ["unix", "simulator"]),
