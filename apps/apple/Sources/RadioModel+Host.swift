@@ -6,31 +6,9 @@ import SwiftUI
 import UIKit
 
 extension RadioModel {
-    /// The keys he has given this phone, by provider. Kept in the Keychain group only the app can read, on this
-    /// phone only. Only the core asks for one, to use it: no screen is ever handed a key.
-    nonisolated private var keys: KeychainRead<[String: String]> {
-        Stored.load("airband.keys", in: .appOnly)
-    }
-
-    nonisolated func secret(name: String) -> String? {
-        keysLock.lock()
-        defer { keysLock.unlock() }
-        guard case .found(let all) = keys else { return nil }
-        return all[name]
-    }
-    nonisolated func keepSecret(name: String, value: String?) {
-        keysLock.lock()
-        defer { keysLock.unlock() }
-        // keys that could not be read are never written over with this one alone
-        var all: [String: String]
-        switch keys {
-        case .found(let kept): all = kept
-        case .none: all = [:]
-        case .failed: note(text: RadioModel.keysUnread); return
-        }
-        all[name] = value
-        if !Stored.keep("airband.keys", all, in: .appOnly) { note(text: RadioModel.keyNotKept) }
-    }
+    /// Where the core keeps the keys he has given this phone: the Keychain group only the app can read, on this
+    /// phone only. Only the core reads a key, to use it: no screen is ever handed one.
+    nonisolated func vault() -> Vault { KeychainVault.shared }
 
     nonisolated func device() -> HostDevice {
         HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count))

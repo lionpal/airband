@@ -30,14 +30,13 @@ enum Keychain {
         return name.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// Keeps `value` under `key`: the item is changed in place, so a failed write never leaves nothing kept.
+    /// Keeps `bytes` under `key`: the item is changed in place, so a failed write never leaves nothing kept.
     /// Returns whether it was kept.
-    @discardableResult
-    static func write(_ key: String, _ value: String, in place: Place) -> Bool {
+    static func write(_ key: String, _ bytes: Data, in place: Place) -> Bool {
         guard let name = named(place) else { return false }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrAccessGroup as String: name]
         let fields: [String: Any] = [
-            kSecValueData as String: Data(value.utf8),
+            kSecValueData as String: bytes,
             // readable with the screen locked, while driving; on this phone only
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
@@ -46,19 +45,52 @@ enum Keychain {
         guard changed == errSecItemNotFound else { return false }
         return SecItemAdd(query.merging(fields) { $1 } as CFDictionary, nil) == errSecSuccess
     }
-    static func read(_ key: String, in place: Place) -> KeychainRead<String> {
+    static func read(_ key: String, in place: Place) -> KeychainRead<Data> {
         guard let name = named(place) else { return .failed(errSecMissingEntitlement) }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecReturnData as String: true, kSecAttrAccessGroup as String: name]
         var out: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &out)
         if status == errSecItemNotFound { return .none }
-        guard status == errSecSuccess, let data = out as? Data, let text = String(data: data, encoding: .utf8) else { return .failed(status) }
-        return .found(text)
+        guard status == errSecSuccess, let data = out as? Data else { return .failed(status) }
+        return .found(data)
     }
-    /// Every computer's pairing link.
-    static func links() -> KeychainRead<[String]> { Stored.load("airband.links", in: .shared) }
+    static func delete(_ key: String, in place: Place) -> Bool {
+        guard let name = named(place) else { return false }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrAccessGroup as String: name]
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+    /// Every computer's pairing link, as the core reads them from the Keychain.
+    static func links() -> KeychainRead<[String]> {
+        switch pairingLinks(vault: KeychainVault.shared) {
+        case .found(let links): .found(links)
+        case .nothing: .none
+        case .failed(let status): .failed(status)
+        }
+    }
     @discardableResult
-    static func keepLinks(_ links: [String]) -> Bool { Stored.keep("airband.links", links, in: .shared) }
+    static func keepLinks(_ links: [String]) -> Bool { keepPairingLinks(vault: KeychainVault.shared, links: links) }
+}
+
+/// The Keychain as the core asks for it: bytes under a name, in one of the two groups. What the bytes are, and
+/// what is never written over, is the core's (`vault.rs`).
+final class KeychainVault: Vault {
+    static let shared = KeychainVault()
+    private static func place(_ place: SecretPlace) -> Keychain.Place {
+        switch place {
+        case .shared: .shared
+        case .appOnly: .appOnly
+        }
+    }
+    func read(place: SecretPlace, name: String) -> SecretRead {
+        switch Keychain.read(name, in: Self.place(place)) {
+        case .found(let bytes): .found(bytes: bytes)
+        case .none: .nothing
+        case .failed(let status): .failed(status: status)
+        }
+    }
+    func write(place: SecretPlace, name: String, bytes: Data) -> Bool { Keychain.write(name, bytes, in: Self.place(place)) }
+    func delete(place: SecretPlace, name: String) -> Bool { Keychain.delete(name, in: Self.place(place)) }
 }
 
 /// The folder the app and its extension share (the App Group's container), through the core: each team's colour
@@ -73,26 +105,6 @@ enum Together {
     /// Each team's colour as the phone chose it, for the extension to show the same.
     static func teamColours() -> [String: UInt8] {
         folder?.colours() ?? [:]
-    }
-}
-
-/// Something kept as JSON text, in the Keychain or in the app's own settings. The one way either is read and
-/// written.
-enum Stored {
-    /// From the Keychain. Text that is there but does not read as `T` is a failed read, never "nothing kept".
-    static func load<T: Decodable>(_ key: String, in place: Keychain.Place) -> KeychainRead<T> {
-        switch Keychain.read(key, in: place) {
-        case .none: return .none
-        case .failed(let status): return .failed(status)
-        case .found(let text):
-            guard let value = try? JSONDecoder().decode(T.self, from: Data(text.utf8)) else { return .failed(errSecDecode) }
-            return .found(value)
-        }
-    }
-    @discardableResult
-    static func keep<T: Encodable>(_ key: String, _ value: T, in place: Keychain.Place) -> Bool {
-        guard let data = try? JSONEncoder().encode(value), let text = String(data: data, encoding: .utf8) else { return false }
-        return Keychain.write(key, text, in: place)
     }
 }
 

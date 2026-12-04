@@ -13,7 +13,7 @@ pub(super) const NOT_A_LINK: &str = "That is not a pairing link. Run airband pai
 pub(super) const NOT_KEPT: &str = "Couldn\u{2019}t save your pairings on this phone.";
 
 /// What the host found where it keeps the pairing links.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum KeptLinks {
     Found { links: Vec<String> },
     /// None are kept: none were ever paired, or all were forgotten.
@@ -23,7 +23,7 @@ pub enum KeptLinks {
 }
 
 /// What the host does after a change to the pairings.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LinksNow {
     /// The links to keep, in place of what is kept. Nothing when what is kept stays as it is.
     pub keep: Option<Vec<String>>,
@@ -31,6 +31,23 @@ pub struct LinksNow {
     pub told: Option<String>,
     /// What he is told when the host could not keep `keep`.
     pub not_kept: String,
+}
+
+// a link is a secret: what is shown of these says how many, never which
+impl std::fmt::Debug for KeptLinks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeptLinks::Found { links } => write!(f, "Found({} links)", links.len()),
+            KeptLinks::Nothing => write!(f, "Nothing"),
+            KeptLinks::Unread => write!(f, "Unread"),
+        }
+    }
+}
+
+impl std::fmt::Debug for LinksNow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinksNow").field("keep", &self.keep.as_ref().map(Vec::len)).field("told", &self.told).finish()
+    }
 }
 
 impl LinksNow {

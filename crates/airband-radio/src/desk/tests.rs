@@ -92,10 +92,9 @@ fn two() -> State {
 
 struct Watching(std::sync::atomic::AtomicBool);
 impl DeskHost for Watching {
-    fn secret(&self, _: String) -> Option<String> {
-        None
+    fn vault(&self) -> Arc<dyn crate::Vault> {
+        Arc::new(crate::vault::Memory::default())
     }
-    fn keep_secret(&self, _: String, _: Option<String>) {}
     fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn record_start(&self, _: u32) -> bool {
         false
@@ -124,10 +123,9 @@ impl DeskHost for Watching {
 fn a_computer_is_never_picked_for_him() {
     struct Noted(Mutex<Vec<String>>);
     impl DeskHost for Noted {
-        fn secret(&self, _: String) -> Option<String> {
-            None
+        fn vault(&self) -> Arc<dyn crate::Vault> {
+            Arc::new(crate::vault::Memory::default())
         }
-        fn keep_secret(&self, _: String, _: Option<String>) {}
         fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
         fn record_start(&self, _: u32) -> bool {
             false
@@ -1121,10 +1119,9 @@ fn a_file_the_phone_cannot_read_is_not_told_as_his_computer_refusing() {
 fn a_main_computer_the_phone_could_not_keep_is_told_once() {
     struct Noting(Mutex<Vec<String>>);
     impl DeskHost for Noting {
-        fn secret(&self, _: String) -> Option<String> {
-            None
+        fn vault(&self) -> Arc<dyn crate::Vault> {
+            Arc::new(crate::vault::Memory::default())
         }
-        fn keep_secret(&self, _: String, _: Option<String>) {}
         fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
         fn record_start(&self, _: u32) -> bool {
             false
@@ -1720,10 +1717,9 @@ fn a_letter_typed_into_a_message_draws_nothing_again_and_only_a_change_to_the_li
     /// Counts how many times the screen was told to draw again.
     struct Drawn(std::sync::atomic::AtomicUsize);
     impl DeskHost for Drawn {
-        fn secret(&self, _: String) -> Option<String> {
-            None
+        fn vault(&self) -> Arc<dyn crate::Vault> {
+            Arc::new(crate::vault::Memory::default())
         }
-        fn keep_secret(&self, _: String, _: Option<String>) {}
         fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
         fn record_start(&self, _: u32) -> bool {
             false
@@ -1778,10 +1774,9 @@ fn a_letter_typed_into_a_message_draws_nothing_again_and_only_a_change_to_the_li
 /// A phone whose engine for its listening model gives back "ship it" for anything, and says nothing of steps.
 struct Readied;
 impl DeskHost for Readied {
-    fn secret(&self, _: String) -> Option<String> {
-        None
+    fn vault(&self) -> Arc<dyn crate::Vault> {
+        Arc::new(crate::vault::Memory::default())
     }
-    fn keep_secret(&self, _: String, _: Option<String>) {}
     fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn record_start(&self, _: u32) -> bool {
         false
@@ -2053,10 +2048,9 @@ fn a_host_that_looks_at_the_desk_while_asked_whether_he_is_watching_does_not_han
     // at the desk as it answered waited on that lock for ever
     struct Looking(std::sync::OnceLock<std::sync::Weak<Shared>>);
     impl DeskHost for Looking {
-        fn secret(&self, _: String) -> Option<String> {
-            None
+        fn vault(&self) -> Arc<dyn crate::Vault> {
+            Arc::new(crate::vault::Memory::default())
         }
-        fn keep_secret(&self, _: String, _: Option<String>) {}
         fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
         fn record_start(&self, _: u32) -> bool {
             false

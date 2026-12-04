@@ -9,13 +9,16 @@
 //! - `desk`: every paired computer as one: the merged chat, what is waiting, where his messages go
 //!   (`desk::fanout`: asking every computer the same thing at once)
 //! - `call`: the call-mode loop
+//! - `audio_policy`: how the host sets its sound up (which microphone, voice processing, the tones)
 //! - `voice`: outbound, words said aloud by the voice he chose on this device
 //! - `ears`: inbound, his speech to text, by the model or the service he chose on this device
 //! - `demo`: the pretend computer he can try the app with, its script in `demo/script.json`
 //! - `outbox`: delivering typed messages over a bad connection
 //! - `takes`: what he says, recorded from its first sample to its last and kept until his computer has it
+//! - `vault`: his keys and the pairing links, kept where the host keeps secrets
 //! - `store`: what is kept on the device; `kept`: a file of ours kept, and what happens when it is damaged
 //! - `shared`: what the app and its notification extension both read, in the folder they share
+//! - `shrink`: a photo he attaches, shrunk to send, and its small picture
 //! - `session`: what his next words take with them (files he attached, the question they answer)
 //! - `choices`: what he chooses to read, listen and speak with, and his keys for it (`keys`, `services`)
 //! - `senses`: why what he chose cannot be used, worded in one place
@@ -44,6 +47,8 @@ use airband_core::relay::{Call, Direction, Keys};
 mod call;
 mod attaching;
 pub use attaching::*;
+mod audio_policy;
+pub use audio_policy::*;
 mod choices;
 mod demo;
 mod desk;
@@ -63,10 +68,14 @@ mod retry;
 mod services;
 mod senses;
 mod session;
+mod shrink;
+pub use shrink::{ShrunkPhoto, shrink_photo, shrink_pixels, thumb_pixels};
 mod shared;
 mod store;
 mod takes;
 mod tile;
+mod vault;
+pub use vault::{LinksFound, SecretPlace, SecretRead, Vault, keep_pairing_links, pairing_links};
 mod voice;
 mod voices;
 

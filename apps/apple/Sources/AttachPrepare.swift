@@ -1,5 +1,6 @@
 // What he attached, made ready to send: a photo or video picked, copied and shrunk, and handed to the core.
 import AVFoundation
+import ImageIO
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -48,19 +49,15 @@ enum Prepare {
         let own = file.pathExtension.isEmpty ? (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.preferredFilenameExtension : file.pathExtension
         return own.map { "." + $0 } ?? ""
     }
+    /// A photo, shrunk by the core (`shrink.rs`). JPEG and PNG it reads itself; anything else (HEIC, from the
+    /// camera) is read here and its pixels handed over.
     static func photo(_ data: Data, number: Int) -> (URL, String, UIImage)? {
-        guard let image = UIImage(data: data) else { return nil }
-        let long = max(image.size.width, image.size.height) * image.scale
-        let scale = min(1, CGFloat(rules.photoLongSide) / max(long, 1))
-        let size = CGSize(width: image.size.width * image.scale * scale, height: image.size.height * image.scale * scale)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        guard let jpeg = small.jpegData(compressionQuality: rules.photoQuality) else { return nil }
+        guard let shrunk = shrinkPhoto(encoded: data) ?? read(data).flatMap({ shrinkPixels(rgba: $0.rgba, width: $0.width, height: $0.height, icc: $0.icc) }),
+              let thumb = UIImage(data: shrunk.thumb) else { return nil }
         let name = attachName(kind: .photo, number: UInt32(number))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
-        guard (try? jpeg.write(to: file)) != nil else { return nil }
-        return (file, name, thumb(small))
+        guard (try? shrunk.jpeg.write(to: file)) != nil else { return nil }
+        return (file, name, thumb)
     }
 
     /// `kept`: the part of the video to send, in seconds; nothing sends all of it. The picked video is left as it
@@ -74,7 +71,9 @@ enum Prepare {
         frames.appliesPreferredTrackTransform = true
         frames.maximumSize = CGSize(width: Int(rules.frameSide), height: Int(rules.frameSide))
         let first = CMTime(seconds: kept?.lowerBound ?? 0, preferredTimescale: 600)
-        if let frame = try? await frames.image(at: first).image { picture = thumb(UIImage(cgImage: frame)) }
+        if let frame = try? await frames.image(at: first).image, let pixels = Pixels.of(frame) {
+            picture = thumbPixels(rgba: pixels.rgba, width: pixels.width, height: pixels.height, icc: pixels.icc).flatMap { UIImage(data: $0) }
+        }
         // smaller first, at the size the core says; with no way to make it smaller it is not sent: the whole
         // recording never goes in its place, and the tray shows it failed
         guard let export = AVAssetExportSession(asset: asset, presetName: preset(rules.videoSize)) else { return .failure(Unmade(why: Unmade.notSmaller)) }
@@ -100,17 +99,36 @@ enum Prepare {
         }
     }
 
-    /// The small picture keeps the picture's shape, its short side the core's: his line takes its shape from it
-    /// (an upright one stands beside his words), and the tray crops it to a square itself. Cut to a square here,
-    /// every picture he sent looked square to his line, so a screenshot sat over his words.
-    private static func thumb(_ image: UIImage) -> UIImage {
-        let side = CGFloat(rules.thumbSide)
-        let scale = side / max(min(image.size.width, image.size.height), 1)
-        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+    /// A photo the core does not read, read by the system: turned the way it is to be seen, and no larger on its
+    /// long side than the core sends, so a large photo is never held in memory whole.
+    private static func read(_ data: Data) -> Pixels? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(rules.photoLongSide),
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).flatMap(Pixels.of)
+    }
+
+    /// A picture's pixels for the core: four bytes each (alpha multiplied in), in Display P3, which holds every
+    /// colour the camera takes, with that colour profile.
+    struct Pixels {
+        let rgba: Data
+        let width: UInt32
+        let height: UInt32
+        let icc: Data?
+        static func of(_ image: CGImage) -> Pixels? {
+            let (width, height) = (image.width, image.height)
+            guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+            var rgba = Data(count: width * height * 4)
+            let drawn = rgba.withUnsafeMutableBytes { bytes -> Bool in
+                guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return true
+            }
+            guard drawn else { return nil }
+            return Pixels(rgba: rgba, width: UInt32(width), height: UInt32(height), icc: space.copyICCData() as Data?)
         }
     }
 }

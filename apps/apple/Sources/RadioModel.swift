@@ -189,16 +189,12 @@ import UIKit
         desk.arrived(arrived: folder.arrived())
     }
 
-    nonisolated static let keysUnread = "Can\u{2019}t read your keys yet. Unlock your phone and try again."
-    nonisolated static let keyNotKept = "Couldn\u{2019}t keep your key on this phone. Try again."
-
     /// The app was put away. Reading messages aloud goes on only where that is wanted with the screen off:
     /// through headphones or a car. From the phone's own speaker it stops.
     private func wentAway() {
         Preparing.whileAway()
-        // where the sound goes now is the system's to say; whether the call goes on is the core's
-        let onPhone: [AVAudioSession.Port] = [.builtInSpeaker, .builtInReceiver]
-        let handsFree = AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { !onPhone.contains($0.portType) })
+        // where the sound goes now is the system's to say; whether that is hands free, and whether the call goes on, the core's
+        let handsFree = handsFreeRoute(outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.soundOutput))
         if desk.putAway(handsFree: handsFree) {
             voice.goOffDuty()
             refresh()
@@ -423,8 +419,6 @@ import UIKit
 
     /// The app's own folder: the core keeps what he chose there, and the models that run on this phone.
     let voiceDir: String
-
-    let keysLock = NSLock()
 
     /// The clip being played to let him hear a voice before choosing it, and which voice it is.
     @Published var previewing: String?

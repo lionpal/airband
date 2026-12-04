@@ -100,8 +100,31 @@ class TestHost: DeskHost, @unchecked Sendable {
         HostDevice(engines: engines, os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count))
     }
     func runModel(engine: String, folder: String, job: ChoiceJob, input: Data) -> Data? { nil }
-    func secret(name: String) -> String? { nil }
-    func keepSecret(name: String, value: String?) {}
+    /// Where its keys are kept: nowhere.
+    func vault() -> Vault { MemoryVault(keeps: false) }
+}
+
+/// Secrets kept in memory, for as long as the test runs; or with `keeps` false, never kept at all (a write still
+/// says it was, as a host that forgets did before the core kept the keys).
+final class MemoryVault: Vault, @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [SecretPlace: [String: Data]] = [:]
+    private let keeps: Bool
+    init(keeps: Bool) { self.keeps = keeps }
+    func read(place: SecretPlace, name: String) -> SecretRead {
+        lock.lock(); defer { lock.unlock() }
+        return kept[place]?[name].map { .found(bytes: $0) } ?? .nothing
+    }
+    func write(place: SecretPlace, name: String, bytes: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if keeps { kept[place, default: [:]][name] = bytes }
+        return true
+    }
+    func delete(place: SecretPlace, name: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        kept[place]?[name] = nil
+        return true
+    }
 }
 
 /// A phone's host with a microphone that says a recording, a tenth of a second each tenth of a second, then stops
@@ -114,7 +137,7 @@ final class Speaking: TestHost, @unchecked Sendable {
     private var shownEver: [String] = []
     private var talking = false
     private let speech: Data
-    private var secrets: [String: String] = [:]
+    private let secrets = MemoryVault(keeps: true)
     /// Each run of the model: how much sound, what came back (its size only), how long it took.
     private var runs: [String] = []
     let listening = NeuralEngineListening(options: NeuralEngineListening.onPhone) { folder, done, of in modelSteps(folder: folder, done: UInt32(done), of: UInt32(of)) }
@@ -174,6 +197,5 @@ final class Speaking: TestHost, @unchecked Sendable {
         return out
     }
     override var engines: [String] { [NeuralEngineListening.name] }
-    override func secret(name: String) -> String? { lock.lock(); defer { lock.unlock() }; return secrets[name] }
-    override func keepSecret(name: String, value: String?) { lock.lock(); secrets[name] = value; lock.unlock() }
+    override func vault() -> Vault { secrets }
 }

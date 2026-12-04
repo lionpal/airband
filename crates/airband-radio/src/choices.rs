@@ -233,7 +233,7 @@ pub(crate) const CHOICES_WHAT: &str = "What you chose in Settings";
 
 /// The key kept on this phone for a provider, when there is one.
 pub(crate) fn kept_key(host: &dyn DeskHost, provider: &str) -> Option<String> {
-    host.secret(provider.to_string()).filter(|k| !k.is_empty())
+    crate::vault::key(&*host.vault(), provider).filter(|k| !k.is_empty())
 }
 
 pub(crate) fn told(reason: impl Into<String>) -> RadioError {
@@ -722,7 +722,8 @@ mod tests {
         let desk = Desk::alone(&dir.display().to_string(), host.clone());
         let reads = desk.choices(ChoiceJob::Reads).into_iter().find(|c| c.key).unwrap();
         desk.choose_for(ChoiceJob::Reads, reads.id.clone(), Some("sk-one".into()), HashMap::new(), false).unwrap();
-        assert_eq!(host.keys.lock().unwrap().keys().cloned().collect::<Vec<_>>(), vec![reads.provider.clone()]);
+        let kept = host.vault.kept.lock().unwrap().get(&(crate::SecretPlace::AppOnly, crate::vault::KEYS.to_string())).cloned().unwrap();
+        assert_eq!(serde_json::from_slice::<HashMap<String, String>>(&kept).unwrap().into_keys().collect::<Vec<_>>(), vec![reads.provider.clone()]);
         for job in [ChoiceJob::Reads, ChoiceJob::Ears, ChoiceJob::Voice] {
             for c in desk.choices(job).into_iter().filter(|c| c.place == ChoicePlace::Service && c.key) {
                 assert_eq!(c.has_key, c.provider == reads.provider, "{job:?} {}", c.id);
@@ -896,7 +897,7 @@ mod tests {
     /// A host that keeps keys in memory and has no microphone, speaker or model.
     #[derive(Default)]
     pub(super) struct Host {
-        keys: Mutex<HashMap<String, String>>,
+        vault: Arc<crate::vault::Memory>,
         notes: Mutex<Vec<String>>,
         /// Its engines run a model (giving back nothing much); else they say they could not.
         pub(super) runs: std::sync::atomic::AtomicBool,
@@ -928,15 +929,17 @@ mod tests {
         fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
             self.runs.load(std::sync::atomic::Ordering::SeqCst).then(Vec::new)
         }
-        fn secret(&self, name: String) -> Option<String> {
-            self.keys.lock().unwrap().get(&name).cloned()
+        fn vault(&self) -> Arc<dyn crate::Vault> {
+            self.vault.clone()
         }
-        fn keep_secret(&self, name: String, value: Option<String>) {
-            let mut keys = self.keys.lock().unwrap();
-            match value {
-                Some(v) => keys.insert(name, v),
-                None => keys.remove(&name),
-            };
+    }
+    impl Host {
+        /// The key kept for `name`, as the core reads it.
+        pub(super) fn secret(&self, name: String) -> Option<String> {
+            crate::vault::key(&*self.vault, &name)
+        }
+        pub(super) fn keep_secret(&self, name: String, value: Option<String>) {
+            crate::vault::keep_key(&*self.vault, &name, value.as_deref()).unwrap();
         }
     }
 

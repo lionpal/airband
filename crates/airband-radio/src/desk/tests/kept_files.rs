@@ -4,10 +4,9 @@ use super::*;
 
 struct Noted(Mutex<Vec<String>>);
 impl DeskHost for Noted {
-    fn secret(&self, _: String) -> Option<String> {
-        None
+    fn vault(&self) -> Arc<dyn crate::Vault> {
+        Arc::new(crate::vault::Memory::default())
     }
-    fn keep_secret(&self, _: String, _: Option<String>) {}
     fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn record_start(&self, _: u32) -> bool {
         false

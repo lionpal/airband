@@ -122,12 +122,9 @@ pub trait DeskHost: Send + Sync {
     /// the answer is the sound (16-bit little-endian mono PCM at the rate the model's row gives). Nothing when
     /// the host cannot. May block for as long as it takes.
     fn run_model(&self, engine: String, folder: String, job: ChoiceJob, input: Vec<u8>) -> Option<Vec<u8>>;
-    /// A key he gave for a service, by that service's provider id; nothing when none is kept. The host keeps
-    /// keys where its system keeps secrets, on this device only. The core asks for one only to use it: it is
-    /// never handed to a screen.
-    fn secret(&self, name: String) -> Option<String>;
-    /// Keep this key under that name from now on, or with nothing, forget it.
-    fn keep_secret(&self, name: String, value: Option<String>);
+    /// Where the host keeps secrets, on this device only: the core keeps his keys there ([`crate::vault`]).
+    /// A key is read only to use it: it is never handed to a screen.
+    fn vault(&self) -> Arc<dyn crate::Vault>;
 }
 /// One computer he is paired with, for as long as he is: what was last seen of it, and the connection to it
 /// now. The computer outlives its connections: asking it afresh (`reconnect`, `wake`) replaces only the
