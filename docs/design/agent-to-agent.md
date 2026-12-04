@@ -156,3 +156,6 @@ or either tower's log. Windows named pipes go in the `windows` suite. Never his 
    until the session takes it.
 4. A finished thread stays quiet unless something waits on him.
 5. His own computers only. Outside agents stay out.
+6. Experimental and off by default, labelled "Experimental" in Settings. Nothing is introduced, no link opens
+   and the peer routes refuse everything until he turns it on; agents left to talk to each other can undo each
+   other's work, so each person chooses it.
