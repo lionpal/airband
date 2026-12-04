@@ -195,6 +195,39 @@ extension RadioModel {
         return DeskLook(still: still.path, width: UInt32(width), height: UInt32(height), seconds: seconds.flatMap { $0.isFinite ? $0 : nil }, video: video)
     }
 
+    #if DEBUG
+    /// Development only: pictures of this shape (`upright` a phone screenshot, `wide` the same on its side, `two`
+    /// two screenshots) on what he says, made ready as he would attach them, so his line takes its shape as it
+    /// would from his phone.
+    static func pictured(_ m: ChatMessage, _ shape: String) -> ChatMessage {
+        guard m.his, m.pictures.isEmpty, !m.text.isEmpty else { return m }
+        var m = m
+        m.pictures = (devPictures[shape] ?? []).enumerated().map { i, look in
+            ChatPicture(id: "\(m.id)-picture-\(i)", width: look.width, height: look.height, onPhone: look.still, seconds: nil, sent: nil, video: nil)
+        }
+        return m
+    }
+    private static let devPictures: [String: [DeskLook]] = {
+        func made(_ width: CGFloat, _ height: CGFloat) -> DeskLook? {
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let drawn = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { c in
+                UIColor.systemTeal.setFill()
+                c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                UIColor.white.setFill()
+                c.fill(CGRect(x: width * 0.1, y: height * 0.1, width: width * 0.8, height: height * 0.12))
+            }
+            guard let data = drawn.pngData(), let photo = Prepare.photo(data, number: 1), let jpeg = photo.2.jpegData(compressionQuality: 0.8) else { return nil }
+            let (file, thumb) = (photo.0, photo.2)
+            let still = file.appendingPathExtension("still.jpg")
+            guard (try? jpeg.write(to: still)) != nil else { return nil }
+            return DeskLook(still: still.path, width: UInt32(thumb.size.width * thumb.scale), height: UInt32(thumb.size.height * thumb.scale), seconds: nil, video: false)
+        }
+        let upright = made(739, 1600), wide = made(1600, 739)
+        return ["upright": [upright].compactMap { $0 }, "wide": [wide].compactMap { $0 }, "two": [upright, upright].compactMap { $0 }]
+    }()
+    #endif
+
     /// Stop sending something that is on its way, without taking it out of the tray.
     func dropUpload(_ id: String) { desk.detach(id: id) }
 

@@ -311,6 +311,12 @@ import UIKit
             // the desk wrote the tile's file again: it is given its protection; what it shows changed: drawn again
             if now.tile.written != view.tile.written, let folder = Together.folder { Board.protect(folder.tilePath()) }
             if now.tile.shown != view.tile.shown { Board.redraw() }
+            #if DEBUG
+            var now = now
+            // development only: `-airband.devPicture upright|wide|two` gives what he says in the demo pictures of
+            // that shape, made ready as one he attached would be, for a screenshot and the UI test
+            if let shape = Dev.text("devPicture"), now.demo { now.feed = now.feed.map { Self.pictured($0, shape) } }
+            #endif
             view = now
         }
         letGoOfSent()

@@ -100,14 +100,17 @@ enum Prepare {
         }
     }
 
+    /// The small picture keeps the picture's shape, its short side the core's: his line takes its shape from it
+    /// (an upright one stands beside his words), and the tray crops it to a square itself. Cut to a square here,
+    /// every picture he sent looked square to his line, so a screenshot sat over his words.
     private static func thumb(_ image: UIImage) -> UIImage {
         let side = CGFloat(rules.thumbSide)
-        let scale = side / min(image.size.width, image.size.height)
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let scale = side / max(min(image.size.width, image.size.height), 1)
+        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
-        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
-            image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
         }
     }
 }

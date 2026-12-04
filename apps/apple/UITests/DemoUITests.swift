@@ -175,3 +175,60 @@ final class ComposerUITests: DemoTestCase {
         XCTAssert(app.buttons["Copy airband accounts add"].waitForExistence(timeout: 15), "the Accounts page has no row to copy `airband accounts add`")
     }
 }
+
+/// What he says with a picture: one upright picture (a screenshot) stands to the left of his words, costing no
+/// height; one on its side, or several, sit over them. In 1.3 (122) an upright one sat over his words, because
+/// the phone cut the picture it shows to a square and his line took its shape from that.
+final class PictureUITests: DemoTestCase {
+    /// His line sent to the demo's first agent, with pictures of this shape (`-airband.devPicture`): the frames
+    /// of the picture and of his words' bubble, once both are on the screen.
+    private func sent(_ shape: String) -> (picture: CGRect, words: CGRect) {
+        launch(["-airband.devPicture", shape, "-airband.devLook", "demo-shop-1"])
+        XCTAssert(app.buttons["Back"].waitForExistence(timeout: 20), "the agent's chat did not open")
+        app.buttons["Type"].tap()
+        let field = app.textFields.firstMatch
+        let box = field.waitForExistence(timeout: 5) ? field : app.textViews.firstMatch
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        box.typeText("This screen, the button at the top")
+        app.buttons["Send"].tap()
+        let picture = app.descendants(matching: .any).matching(identifier: "picture").firstMatch
+        let words = app.descendants(matching: .any).matching(identifier: "words").firstMatch
+        XCTAssert(picture.waitForExistence(timeout: 10), "his line shows no picture")
+        XCTAssert(words.waitForExistence(timeout: 5), "his line shows no words")
+        app.buttons["Back to talking"].tap()
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up")
+        // settled where it ends up, the line risen from the box
+        XCTAssert(until(5) { self.steadyFrame(words) }, "his words kept moving")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "picture \(shape)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        return (picture.frame, words.frame)
+    }
+
+    private func steadyFrame(_ e: XCUIElement) -> Bool {
+        let before = e.frame
+        Thread.sleep(forTimeInterval: 0.3)
+        return e.frame == before
+    }
+
+    func testUprightPictureStandsLeftOfHisWords() {
+        let (picture, words) = sent("upright")
+        XCTAssertLessThanOrEqual(picture.maxX, words.minX + 1, "the picture \(picture) is not left of his words \(words)")
+        XCTAssert(picture.minY < words.maxY && words.minY < picture.maxY, "the picture \(picture) is not beside his words \(words), level with them")
+        XCTAssertGreaterThan(picture.height, picture.width, "the upright picture shows as \(picture), not upright")
+        // the two together at the screen's right edge, as his lines are
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(words.maxX, window.maxX - 30, "his words \(words) are not at the right edge of \(window)")
+    }
+
+    func testWidePictureSitsOverHisWords() {
+        let (picture, words) = sent("wide")
+        XCTAssertLessThanOrEqual(picture.maxY, words.minY + 1, "the picture \(picture) is not over his words \(words)")
+    }
+
+    func testTwoPicturesSitOverHisWords() {
+        let (picture, words) = sent("two")
+        XCTAssertLessThanOrEqual(picture.maxY, words.minY + 1, "the pictures \(picture) are not over his words \(words)")
+    }
+}
