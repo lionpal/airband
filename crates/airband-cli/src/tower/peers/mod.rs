@@ -199,7 +199,14 @@ async fn hand(app: &Arc<App>, p: Pending) -> Handed {
         app.peers.with(|st| st.waiting.push(p));
         return Handed::Queued;
     }
-    app.peers.with(|st| st.turns.insert(p.agent.clone(), p.turn.clone()));
+    // the task is the agent's from before its words go: one quick enough to answer before delivery returns has
+    // its answer taken as the task's
+    app.peers.with(|st| {
+        st.turns.insert(p.agent.clone(), p.turn.clone());
+        if let Some(t) = p.task.as_ref().and_then(|id| st.inbound.get_mut(id)).filter(|t| t.state == TaskState::Submitted) {
+            t.state = TaskState::Working;
+        }
+    });
     let got = deliver::deliver(app, &how, &p.agent, &p.words, std::slice::from_ref(&p.line)).await;
     match got {
         Ok(Took::Has) => {
@@ -228,11 +235,18 @@ fn handed(app: &App, task: &str, how: Handed) {
         t.rev = rev;
         match how {
             Handed::Has => {
-                t.state = TaskState::Working;
+                // an agent quick enough may have answered before this is written down: an ended task stays ended
+                if t.state == TaskState::Submitted {
+                    t.state = TaskState::Working;
+                }
                 t.note.waiting = None;
                 t.words.clear();
             }
             Handed::Saying(receipt) => {
+                // its tool lets it in later, or not: until then it is not the agent's
+                if t.state == TaskState::Working {
+                    t.state = TaskState::Submitted;
+                }
                 t.receipt = Some(receipt);
                 t.words.clear();
             }
