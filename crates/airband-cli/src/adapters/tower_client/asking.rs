@@ -126,22 +126,21 @@ pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
 }
 
 /// Several questions an agent asks him in one prompt, put to him one at a time, each as a question of its own
-/// with the answers it offered (one card with all of them could offer none to tap). His answers, together, as the
-/// one reply the tool takes; nothing when any of them goes unanswered, and then the tool asks all of them at its
-/// keyboard as it always has. True of any tool whose adapter gives its questions (`Permission::questions`).
-pub(crate) fn ask_each(request: &PermissionAsk, questions: &[airband_core::agent::Asked]) -> Option<String> {
+/// with the answers it offered (one card with all of them could offer none to tap). His answers, one for each
+/// question in its order, for the adapter to give back in the shape its tool takes: one reply for a tool that takes
+/// one (`one_reply`), or each answer on its own for one that takes them so. Nothing when any of them goes
+/// unanswered, and then the tool asks all of them at its keyboard as it always has. For any tool whose adapter
+/// gives its questions.
+pub(crate) fn ask_each(request: &PermissionAsk, questions: &[airband_core::agent::Asked]) -> Option<Vec<String>> {
     ask_each_with(request, questions, ask_him)
 }
 
 /// The same, with the way one question is put to him given: the tower, or a stand-in in a test.
-fn ask_each_with(request: &PermissionAsk, questions: &[airband_core::agent::Asked], mut ask: impl FnMut(&PermissionAsk) -> Option<(bool, String)>) -> Option<String> {
-    let mut answers = Vec::with_capacity(questions.len());
-    for at in 0..questions.len() {
+fn ask_each_with(request: &PermissionAsk, questions: &[airband_core::agent::Asked], mut ask: impl FnMut(&PermissionAsk) -> Option<(bool, String)>) -> Option<Vec<String>> {
+    (0..questions.len())
         // a question's answer comes back as his words, whichever way he gave them
-        let (_, said) = ask(&one_of(request, questions, at))?;
-        answers.push(said);
-    }
-    Some(answered(questions, &answers))
+        .map(|at| ask(&one_of(request, questions, at)).map(|(_, said)| said.trim().to_string()))
+        .collect()
 }
 
 /// The request as it is put to him for one of several questions: that question alone, with its own answers, and
@@ -152,8 +151,8 @@ fn one_of(request: &PermissionAsk, questions: &[airband_core::agent::Asked], at:
     PermissionAsk { question: Some(airband_core::agent::Asked { text, choices: q.choices.clone() }), ..request.clone() }
 }
 
-/// His answers to several questions as one reply: each question, then what he said to it.
-fn answered(questions: &[airband_core::agent::Asked], answers: &[String]) -> String {
+/// His answers to several questions as one reply, for a tool that takes one: each question, then what he said to it.
+pub(crate) fn one_reply(questions: &[airband_core::agent::Asked], answers: &[String]) -> String {
     questions.iter().zip(answers).map(|(q, a)| format!("\"{}\": {}", q.text.trim(), a.trim())).collect::<Vec<_>>().join("\n")
 }
 
@@ -243,8 +242,10 @@ mod tests {
         });
         // each on its own card, saying where it stands, with the answers it offered to tap
         assert_eq!(put.iter().map(|q| (q.text.as_str(), q.choices.len())).collect::<Vec<_>>(), [("1 of 2: Which disk?", 2), ("2 of 2: How often?", 2)]);
-        // his answers go back together, each with its question
-        assert_eq!(reply.as_deref(), Some("\"Which disk?\": The NAS\n\"How often?\": said out loud: every Sunday"));
+        // an answer for each, in order; and as one reply, for a tool that takes one, each with its question
+        let answers = reply.unwrap();
+        assert_eq!(answers, ["The NAS", "said out loud: every Sunday"]);
+        assert_eq!(one_reply(&questions, &answers), "\"Which disk?\": The NAS\n\"How often?\": said out loud: every Sunday");
     }
 
     #[test]

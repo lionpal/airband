@@ -97,6 +97,22 @@ that the task registers for a Microsoft account, that no console window flashes,
 lets an unsigned airband.exe run, that a real Claude Code session's "held" notice arrives, that open Codex
 sessions are found, and that an account switch reaches a running Claude Code session.
 
+An agent's questions to him, by tool (looked up in December 2026, from each tool's own documentation; none but
+Claude Code's tried here). Every one of the four lets its agent ask several multiple-choice questions at once;
+only Claude Code's reach the phone:
+- Claude Code: `AskUserQuestion` through the `PermissionRequest` hook. Several are put one at a time and his
+  answers go back as one reply (`adapters::ask_each`, `one_reply`).
+- Codex: the `request_user_input` tool, which its app-server sends as the request `item/tool/requestUserInput`
+  (questions with an `id`, `header`, `options`, and `isOther`/`isSecret`), answered by id. It is experimental
+  (a client asks for `experimentalApi`) and, by reports, offered only in Plan mode. The watcher answers only
+  command and file-change approvals, so these stay at Codex's screen.
+- OpenCode: its `question` tool, listed by its server (`GET /api/session/<id>/question`) and answered there
+  (`POST …/question/<request>/reply`, `answers`: one list of labels for each question). The watcher reads only
+  `…/permission`, so these stay at OpenCode's screen.
+- Antigravity CLI: its `ask_question` tool (`questions`, each with `question`, `options`, `is_multi_select`).
+  No hook answers it, as none answers its requests for leave. A held agent talks ACP, whose `elicitation/create`
+  (form mode) is the way such a question would come; airband's ACP client does not offer it.
+
 ## The relay
 
 Live at `https://relay.airband.dev`: one small server in us-west-2 that keeps its channels, kept messages and

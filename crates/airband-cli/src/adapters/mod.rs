@@ -677,8 +677,9 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
         // several questions in one prompt: each is put to him on its own, and his answers go back together
         let questions = permission.questions.map(|q| q(&notification)).unwrap_or_default();
         if request.question.is_some() && questions.len() > 1 {
+            // a hook gives the tool one reply: his answers together
             if let Some(answers) = ask_each(&request, &questions) {
-                println!("{}", hooks::decision(false, &answers, true));
+                println!("{}", hooks::decision(false, &one_reply(&questions, &answers), true));
             }
             return Ok(());
         }
