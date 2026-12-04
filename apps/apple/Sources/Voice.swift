@@ -103,9 +103,15 @@ final class Voice: NSObject, @unchecked Sendable {
         }
     }
 
+    /// What the audio session was last set for. On the audio queue only.
+    private var now: Mode = .idle
+    /// Listening paused his music: it is told to play again once he is done. On the audio queue only.
+    private var pausedOthers = false
+
     /// Set the audio session for what is happening now. On the audio queue only.
     private func set(_ mode: Mode) {
         dispatchPrecondition(condition: .onQueue(audio))
+        now = mode
         do {
             switch mode {
             case .idle where car:
@@ -125,16 +131,31 @@ final class Voice: NSObject, @unchecked Sendable {
                 }
                 try session.setActive(true)
                 return
+            case .idle where pausedOthers:
+                // His music was paused for him to talk: once the closing beep has sounded, the audio is let go
+                // with word to the music app, which plays again, and then taken back mixing, as idle is
+                pausedOthers = false
+                audio.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                    guard let self, case .idle = self.now, !self.isRecording else { return }
+                    try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
+                    try? self.session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                    try? self.session.setActive(true)
+                    if self.keepAlive?.isPlaying == false { self.keepAlive?.play() }
+                }
+                return
             case .idle: // mixing, not ducking: music returns to full volume
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             case .speaking:
                 try session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
+            // listening pauses his music, so he is not talking over it; it plays again when he is done (above)
             case .listening(handsFree: true):
-                try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.duckOthers, .allowBluetoothHFP, .defaultToSpeaker])
+                pausedOthers = true
+                try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
             case .listening(handsFree: false):
                 // with no Bluetooth microphone allowed, the input is the phone's own (or a wired headset's), and
                 // headphones keep playing over A2DP. Not `.voiceChat`, which turns the Bluetooth call microphone on
-                try session.setCategory(.playAndRecord, mode: .default, options: [.duckOthers, .allowBluetoothA2DP, .defaultToSpeaker])
+                pausedOthers = true
+                try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
             }
             try session.setActive(true)
         } catch {
