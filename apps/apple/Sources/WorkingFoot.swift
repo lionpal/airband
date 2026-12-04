@@ -42,7 +42,7 @@ struct WorkingFoot: View {
     }
 
     private var words: String {
-        workingWords(callsigns: workers.map(\.callsign))
+        workingWords(callsigns: workers.map(\.callsign), subagents: workers.reduce(0) { $0 + $1.subagents })
     }
 }
 

@@ -56,7 +56,7 @@ struct LivePanel: View {
     private var top: some View {
         VStack(spacing: 8) {
             Capsule().fill(Palette.dim).frame(width: 36, height: 5)
-            Text(workingWords(callsigns: model.view.working.map(\.callsign)))
+            Text(workingWords(callsigns: model.view.working.map(\.callsign), subagents: model.view.working.reduce(0) { $0 + $1.subagents }))
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft).lineLimit(1)
         }
         .padding(.top, 8).padding(.bottom, 8)

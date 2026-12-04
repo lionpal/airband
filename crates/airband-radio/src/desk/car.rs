@@ -211,7 +211,7 @@ pub struct CarVoice {
     /// The agents he is talking with (the one, its team, or everyone), those working first: the picture the
     /// screen shows while it waits. No more than [`CAR_FACES`].
     pub faces: Vec<CarFace>,
-    /// Who of them is working, in a few words for the top of the screen ("Tama is working…", "6 working…"), which
+    /// Who of them is working, in a few words for the top of the screen ("Tama is working…", "6 agents are working…"), which
     /// can change while the screen is up. Empty when nobody is.
     pub busy: String,
     /// The agent he is talking with, by id, when it is one.
@@ -250,15 +250,17 @@ pub struct CarView {
     pub voice: CarVoice,
 }
 
-/// Who is working, in a few words: the one or two by name, more by how many. The phone's foot and the car's
+/// Who is working, in a few words: the one or two by name, more by how many, with the subagents they have
+/// running after a plus ("airband+3 is working", "7+3 agents are working"). The phone's foot and the car's
 /// voice screen both say it.
 #[uniffi::export]
-pub fn working_words(callsigns: Vec<String>) -> String {
+pub fn working_words(callsigns: Vec<String>, subagents: u32) -> String {
+    let plus = if subagents > 0 { format!("+{subagents}") } else { String::new() };
     match callsigns.as_slice() {
         [] => String::new(),
-        [one] => format!("{one} is working"),
-        [one, two] => format!("{one} and {two} are working"),
-        all => format!("{} working", all.len()),
+        [one] => format!("{one}{plus} is working"),
+        [one, two] if plus.is_empty() => format!("{one} and {two} are working"),
+        all => format!("{}{plus} agents are working", all.len()),
     }
 }
 
@@ -423,7 +425,8 @@ fn voice(view: &DeskView) -> CarVoice {
         .collect();
     faces.sort_by_key(|f| !f.working);
     let working: Vec<&str> = faces.iter().filter(|f| f.working).map(|f| f.callsign.as_str()).collect();
-    let busy = if working.is_empty() { String::new() } else { format!("{}\u{2026}", working_words(working.iter().map(|w| w.to_string()).collect())) };
+    let subagents = view.working.iter().map(|w| w.subagents).sum();
+    let busy = if working.is_empty() { String::new() } else { format!("{}\u{2026}", working_words(working.iter().map(|w| w.to_string()).collect(), subagents)) };
     faces.truncate(CAR_FACES);
     let with = member.map(|m| m.callsign.clone());
     let button = |action, title: &str, symbol: &str| CarVoiceButton { action, title: title.into(), symbol: symbol.into() };
@@ -448,6 +451,18 @@ fn voice(view: &DeskView) -> CarVoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_is_working_says_their_subagents_after_a_plus() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(working_words(names(&[]), 3), "");
+        assert_eq!(working_words(names(&["airband"]), 0), "airband is working");
+        assert_eq!(working_words(names(&["airband"]), 3), "airband+3 is working");
+        assert_eq!(working_words(names(&["shop", "site"]), 0), "shop and site are working");
+        assert_eq!(working_words(names(&["shop", "site"]), 1), "2+1 agents are working");
+        assert_eq!(working_words(names(&["a", "b", "c", "d", "e", "f", "g"]), 0), "7 agents are working");
+        assert_eq!(working_words(names(&["a", "b", "c", "d", "e", "f", "g"]), 3), "7+3 agents are working");
+    }
 
     fn member(id: &str, state: AgentState, question: &str) -> DeskMember {
         DeskMember { pinned: false, tasks: Vec::new(), taking_over: None, id: id.into(), callsign: id.into(), state, subagents: 0, doing: None, badge: id[..2].to_uppercase(), model: String::new(), effort: String::new(), number: String::new(), station: None, held: true, terminal: false, ends: false, gives_back: false, renames: false, archives: false, can_stop: false, move_to: Vec::new(), cannot_move: String::new(), unread: 0, question: String::new(), question_id: question.into(), harness: "h".into(), tool_name: String::new(), take_over: false }
@@ -649,7 +664,7 @@ mod tests {
         assert_eq!(car_view(&two, &[], &[], None, ROOM).voice.busy, "shop one and shop two are working…");
         let many = view(vec![room("big", (0..12).map(|n| member(&format!("ag{n}"), AgentState::Working, "")).collect())], None);
         let car = car_view(&many, &[], &[], None, ROOM);
-        assert_eq!(car.voice.busy, "12 working…");
+        assert_eq!(car.voice.busy, "12 agents are working…");
         assert_eq!(car.voice.faces.len(), CAR_FACES);
         // talking with one: only that one
         let car = car_view(&view(team().rooms, Some("shop two")), &[], &[], None, ROOM);

@@ -246,7 +246,7 @@ impl Desk {
                 .filter(|r| room.as_ref().is_none_or(|x| r.id == *x))
                 .flat_map(|r| r.members.iter().map(move |m| (r.colour, m)))
                 .filter(|(_, m)| m.state == state && one.is_none_or(|a| m.id == *a))
-                .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone() })
+                .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone(), subagents: m.subagents })
                 .collect()
         };
         let working = in_state(AgentState::Working, agent.as_ref());

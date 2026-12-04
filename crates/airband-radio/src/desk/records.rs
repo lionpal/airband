@@ -52,6 +52,8 @@ pub struct DeskWorker {
     pub badge: String,
     pub colour: Option<u8>,
     pub doing: Option<String>,
+    /// How many subagents it has running, as its computer last said.
+    pub subagents: u32,
 }
 
 /// One agent, as a row in a list of them.
