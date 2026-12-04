@@ -61,6 +61,8 @@ pub(super) enum Waiting {
     Project,
     /// An idea, for which way of starting an agent starts it.
     Launcher,
+    /// An idea, for what its new project is called.
+    Name,
     /// What he said first, for who it is for.
     FirstWords,
 }
@@ -85,6 +87,7 @@ impl Say<'_> {
             Say::Unread(waiting) => match waiting {
                 Waiting::Project => "That could not be read just now, so the idea is still waiting. Say the project again.".into(),
                 Waiting::Launcher => "That could not be read just now, so the idea is still waiting. Say which again.".into(),
+                Waiting::Name => "That could not be read just now, so the idea is still waiting. Say the name again.".into(),
                 Waiting::FirstWords => "That could not be read just now, so what you said first is still waiting. Say who it is for again.".into(),
             },
             Say::RecordsUnchecked => "This computer could not check its records just now. It is sent again in a moment.".into(),

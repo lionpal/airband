@@ -17,6 +17,12 @@ pub(super) use receipt::take;
 use receipt::after_stopping;
 pub(super) use utterance::on_utterance;
 
+/// Start the new agent of an idea, as if he had just asked for it from a radio. Its tests run shell commands.
+#[cfg(all(test, unix))]
+pub(super) async fn start_for_tests(app: &std::sync::Arc<App>, idea: Idea, projects: &[Place]) -> Reply {
+    start(app, "radio", "", idea, projects).await
+}
+
 /// A new question put to him, under an id of its own: his answer comes back naming it.
 fn new_question() -> airband_core::ids::QuestionId {
     airband_core::ids::QuestionId::new(config::random_hex(8))

@@ -106,6 +106,10 @@ struct New {
     effort_said: Option<String>,
     #[serde(default)]
     task: String,
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 /// The model's answer.
@@ -133,6 +137,8 @@ impl Shaped for Out {
             ("effort", numbers()),
             ("effort_said", words_or_null()),
             ("task", text()),
+            ("repo", words_or_null()),
+            ("name", words_or_null()),
         ]);
         object(&[("to", numbers()), ("all", flag()), ("sure", flag()), ("new", or_null(new))])
     }
@@ -149,8 +155,9 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     // what a new agent could be started in and on, if anything
     // any tool this computer can start will do for knowing that one can be: which one is settled when it starts
     let any_launcher = !app.cfg().launchers.is_empty();
-    // a new agent can be started here only with a launcher and a place to start it in
-    let can_start = any_launcher && !projects.is_empty();
+    // a new agent can be started here with a launcher: in a place he has, or in a new project made or cloned
+    // for it in the projects folder
+    let can_start = any_launcher;
     // with agents of another computer on his screen there is always more than one it could be for
     let more_than_these = can_start || !others.is_empty();
     match scene.all.as_slice() {
@@ -338,19 +345,24 @@ fn starting(app: &App, menus: &Menus, projects: &[Place], room: Option<&str>) ->
     format!(
         "\n\nOr the user is not talking to any of them: the user wants a NEW agent started. Decide this first. The user says so \
          outright (\"new idea: …\", \"start an agent to…\", \"launch…\", \"spin up…\": words like these always \
-         mean a new agent, whatever the work is and whoever is already working on something like it){by_model}. Work the user simply asks \
+         mean a new agent, whatever the work is and whoever is already working on something like it; so does asking for a repo to be cloned and worked on, \
+         \"clone github.com/you/app and fix the sign-in\"){by_model}. Work the user simply asks \
          for, with no such sign, is for an agent already running. When the user wants a new agent, \"to\" is empty and \"new\" says \
          what to start: \"project\" is the number of the one the user named, else of the one the work would be done in{room}, going by \
          who the work is for and what it changes more than by what data it happens to read (a fair \
          choice beats asking the user: the user is told where it started), else null when nothing points to \
          any of them or the user named one that is not listed (then \"project_said\" is the user's own word for it, else null); {tool}{models}{efforts}\"task\" is the work in the user's own words, without the words \
-         about starting an agent, the tool, the model or the effort. Otherwise \"new\" is null. The projects:\n{projects}",
+         about starting an agent, the tool, the model or the effort, or the repo. \"repo\" is the address of a git repo the user asks to have cloned or worked on, \
+         as a URL or as owner/name, with spoken words for its marks written as the marks (\"slash\" as /, \"dot\" as .) and no spaces: \
+         for \"clone github.com/you/app and fix the sign-in\", \"repo\" is \"github.com/you/app\" and \"task\" is \"fix the sign-in\"; else null. \
+         \"name\" is the name the user gives a NEW project to be made for it (\"start a new project called garden and…\"), written as a folder's \
+         name, else null. When \"repo\" or \"name\" is given, \"project\" is null. Otherwise \"new\" is null. The projects:\n{projects}",
         room = room.and_then(|r| app.read().team_name(&TeamId::new(r)).map(|n| format!(" (the user is looking at {n})"))).unwrap_or_default(),
         tool = tool,
         by_model = by_model,
         models = offered("model", models),
         efforts = offered("effort", efforts),
-        projects = lately.join("\n")
+        projects = if lately.is_empty() { "(none yet)".to_string() } else { lately.join("\n") }
     )
 }
 
@@ -388,7 +400,7 @@ fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: b
         // asking for a model or a tool by name starts a new agent even when the work is one already running's:
         // that is read first, before the rules for who it is for pull towards an agent
         first = if can_start { "First, does the user want a NEW agent started (see the end)? If the user does, that settles it. Otherwise: " } else { "" },
-        shape = if can_start { ",\"new\":null or {\"tool\":…,\"tool_said\":…,\"project\":…,\"project_said\":…,\"model\":…,\"model_said\":…,\"effort\":…,\"effort_said\":…,\"task\":\"…\"}" } else { "" }
+        shape = if can_start { ",\"new\":null or {\"tool\":…,\"tool_said\":…,\"project\":…,\"project_said\":…,\"model\":…,\"model_said\":…,\"effort\":…,\"effort_said\":…,\"task\":\"…\",\"repo\":…,\"name\":…}" } else { "" }
     )
 }
 
@@ -413,15 +425,20 @@ fn answered(mut judged: Out, scene: &Scene, listed: &[Listed], menus: &Menus, pr
         // (`launch`): nothing is started on a guess at what he meant.
         let at = |n: Option<usize>, names: &[String]| judge::listed(n, names).cloned();
         let own = |said: Option<String>| said.map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+        // a repo to clone, or a new project to make: the agent starts there, never in a place it was listed with
+        let (repo, name) = (own(new.repo), own(new.name));
+        let elsewhere = repo.is_some() || name.is_some();
         return Routed::New(Idea {
             tool: at(new.tool, &menus.tools).or(own(new.tool_said)),
             // one he named that the tower does not know is not swapped for another: he is asked which. He named
             // none, and there is one place it could be: that one.
-            project: judge::listed(new.project, projects).cloned().or_else(|| (own(new.project_said).is_none() && projects.len() == 1).then(|| projects[0].clone())),
+            project: judge::listed(new.project, projects).cloned().filter(|_| !elsewhere).or_else(|| (!elsewhere && own(new.project_said).is_none() && projects.len() == 1).then(|| projects[0].clone())),
             model: menus.models.picked(&new.model).or(own(new.model_said).map(Pick::Said)),
             effort: menus.efforts.picked(&new.effort).or(own(new.effort_said).map(Pick::Said)),
             // with no work named it is started with nothing to do yet, or he is asked what it should do
             task: new.task.trim().to_string(),
+            repo,
+            name,
         });
     }
     if scene.all.is_empty() {
@@ -565,5 +582,29 @@ mod tests {
         assert_eq!(listing.picked(&[3, 1, 3]), heard(vec![offer(&b, "sol-2", "6.2 Sol"), offer(&a, "gpt-6.2-sol", "6.2 Sol")]));
         assert_eq!(listing.picked(&[4]), None);
         assert_eq!(listing.picked(&[]), None);
+    }
+
+    #[test]
+    fn clone_a_repo_and_fix_something_is_a_new_agent_for_a_clone_with_the_work_after_and_as_its_task() {
+        // the routing model's typed answer for "clone github.com/you/app and fix the sign-in"
+        let said = r#"{"to":[],"all":false,"sure":true,"new":{"tool":null,"tool_said":null,"project":1,"project_said":null,"model":[],"model_said":null,"effort":[],"effort_said":null,"task":"fix the sign-in","repo":"github.com/you/app","name":null}}"#;
+        let scene = Scene { spoken: Vec::new(), focus: None, all: Vec::new(), quiet: Vec::new(), names: Default::default(), active: HashMap::new() };
+        let menus = Menus { tools: Vec::new(), models: Listing::of(&[], |m| &m.models), efforts: Listing::of(&[], |m| &m.efforts) };
+        let one = [Place { name: "shop".into(), folder: "/w/shop".into() }];
+        // with no folder known, and with one: the clone is where it starts, never a place it was listed with
+        for projects in [&[][..], &one[..]] {
+            let Routed::New(idea) = answered(serde_json::from_str(said).unwrap(), &scene, &[], &menus, projects, true) else { panic!("a new agent") };
+            assert_eq!((idea.repo.as_deref(), idea.name, idea.project, idea.task.as_str()), (Some("github.com/you/app"), None, None, "fix the sign-in"));
+            let repo = crate::tower::new_project::repo(idea.repo.as_deref().unwrap()).unwrap();
+            assert_eq!((repo.url.as_str(), repo.name.as_str()), ("https://github.com/you/app", "app"));
+        }
+        // a new project by name: the same, with its name
+        let named = said.replace(r#""repo":"github.com/you/app","name":null"#, r#""repo":null,"name":"garden""#);
+        let Routed::New(idea) = answered(serde_json::from_str(&named).unwrap(), &scene, &[], &menus, &one, true) else { panic!("a new agent") };
+        assert_eq!((idea.repo, idea.name.as_deref(), idea.project), (None, Some("garden"), None));
+        // an answer from before repos and names reads, with neither
+        let older = r#"{"to":[],"all":false,"sure":true,"new":{"tool":null,"tool_said":null,"project":null,"project_said":null,"model":[],"model_said":null,"effort":[],"effort_said":null,"task":"tidy"}}"#;
+        let Routed::New(idea) = answered(serde_json::from_str(older).unwrap(), &scene, &[], &menus, &one, true) else { panic!("a new agent") };
+        assert_eq!((idea.repo, idea.name, idea.project), (None, None, Some(one[0].clone())));
     }
 }

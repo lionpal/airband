@@ -67,6 +67,9 @@ pub(super) struct Call {
     /// Ideas for a new agent whose project the tower could not work out, each held under the id of the
     /// question it asked him back ("Which project?").
     unplaced: Vec<Unplaced>,
+    /// Ideas for a new agent with no place to start in at all, each held under the id of the question it asked
+    /// him back ("What should I call the new project?").
+    unnamed: Vec<Unplaced>,
     /// Ideas for a new agent several launchers could start, each held under the id of the question it asked
     /// him back ("Which should start it?").
     unstarted: Vec<Unstarted>,
@@ -145,7 +148,7 @@ impl Call {
     /// not held, when this radio has no record of it. Nothing while it still holds them, or holds an idea under
     /// it (an answer to "Which project?" or "Which should start it?").
     pub(super) fn stale(&self, question: &airband_core::ids::QuestionId) -> Option<airband_core::radio::Stale> {
-        let held = self.asked.iter().any(|a| a.question == *question) || self.unplaced.iter().any(|u| u.question == *question) || self.unstarted.iter().any(|u| u.question == *question);
+        let held = self.asked.iter().any(|a| a.question == *question) || self.unplaced.iter().chain(&self.unnamed).any(|u| u.question == *question) || self.unstarted.iter().any(|u| u.question == *question);
         if held {
             return None;
         }
@@ -164,6 +167,21 @@ impl Call {
     /// The question is settled: the idea is let go.
     pub(super) fn resolve_unplaced(&mut self, question: &airband_core::ids::QuestionId) {
         self.unplaced.retain(|u| u.question != *question);
+    }
+    /// Hold an idea under the question asked about what its new project is called.
+    pub(super) fn hold_unnamed(&mut self, unnamed: Unplaced) {
+        self.unnamed.push(unnamed);
+        let extra = self.unnamed.len().saturating_sub(OPEN_QUESTIONS);
+        self.unnamed.drain(..extra);
+    }
+    /// The idea held for "What should I call the new project?" when these words answer it, by its id. Read,
+    /// not taken.
+    pub(super) fn unnamed_for(&self, answers: Option<&str>) -> Option<Unplaced> {
+        self.unnamed.iter().find(|u| answers == Some(u.question.as_str())).cloned()
+    }
+    /// The question is settled: the idea is let go.
+    pub(super) fn resolve_unnamed(&mut self, question: &airband_core::ids::QuestionId) {
+        self.unnamed.retain(|u| u.question != *question);
     }
     /// Hold an idea under the question asked about which launcher starts it.
     pub(super) fn hold_unstarted(&mut self, unstarted: Unstarted) {
@@ -380,7 +398,7 @@ mod tests {
     #[test]
     fn a_later_question_never_puts_out_one_still_waiting_for_his_answer() {
         let mut call = Call::default();
-        let idea = |task: &str| Idea { tool: None, project: None, model: None, effort: None, task: task.into() };
+        let idea = |task: &str| Idea { task: task.into(), ..Idea::default() };
         call.hold_unplaced(Unplaced { question: QuestionId::new("q1"), idea: idea("fix login") });
         call.hold_unplaced(Unplaced { question: QuestionId::new("q2"), idea: idea("write docs") });
         assert_eq!(call.unplaced_for(Some("q1")).unwrap().idea.task, "fix login", "the first is still there to answer");

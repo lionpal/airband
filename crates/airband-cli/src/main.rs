@@ -13,6 +13,7 @@ mod install;
 mod lock;
 mod platform;
 mod programs;
+mod projects;
 mod providers;
 mod terminal;
 mod tower;
@@ -146,6 +147,7 @@ enum Command {
     Status,
     Relay,
     Lan,
+    Projects,
     ForPhone,
     Model,
     Pair,
@@ -200,6 +202,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Keys, names: &["keys"], usage: "keys [add <provider> | remove <name>]", does: "the keys you gave, one per provider", catalogue: Catalogue::Kept },
     Listed { command: Command::Relay, names: &["relay"], usage: "relay <url> | off", does: "reach radios through this relay, or through none", catalogue: Catalogue::Kept },
     Listed { command: Command::Lan, names: &["lan"], usage: "lan [on | off]", does: "whether a phone on the same network may reach this computer straight", catalogue: Catalogue::Kept },
+    Listed { command: Command::Projects, names: &["projects"], usage: "projects [<folder>]", does: "the folder new projects are made and cloned in (~/airband unless set)", catalogue: Catalogue::Kept },
     Listed { command: Command::ForPhone, names: &["for-phone"], usage: "for-phone [on | off]", does: "whether new agent sessions are told to write for your phone", catalogue: Catalogue::Kept },
     Listed { command: Command::Model, names: &["model"], usage: "model [<provider>]", does: "what reads your agents' messages (listening and voice are chosen on the phone)", catalogue: Catalogue::Fresh },
     Listed { command: Command::Pair, names: &["pair"], usage: "pair [name]", does: "print the link that sets up a radio (its name: phone, unless given)", catalogue: Catalogue::Kept },
@@ -276,6 +279,7 @@ fn main() {
         Command::Accounts => cfg().and_then(|cfg| adapters::accounts_command(&cfg, rest)),
         Command::Relay => cfg().and_then(|cfg| commands::relay(cfg, rest)),
         Command::Lan => cfg().and_then(|cfg| commands::lan(cfg, rest)),
+        Command::Projects => cfg().and_then(|cfg| projects::command(cfg, rest)),
         Command::ForPhone => cfg().and_then(|cfg| commands::for_phone(cfg, rest)),
         Command::Keys => setup::keys(rest),
         Command::Catalog => catalog::command(rest),

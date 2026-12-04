@@ -501,6 +501,18 @@ pub struct DeskFolders {
     /// A team works here already: a new agent joins it.
     pub has_team: bool,
 }
+/// Where a new agent can be started on a computer: the folders its coding tools have had sessions in, and the
+/// folder new projects are made in.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DeskRecents {
+    pub folders: Vec<DeskRecent>,
+    /// The projects folder, whole, to pass back as the folder a new one is made inside. Empty when the
+    /// computer's airband is older than this: nothing is offered then.
+    pub projects: String,
+    /// The same as he would read it: "~/airband".
+    pub projects_shown: String,
+}
+
 /// A folder the coding tools on a computer have had sessions in.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskRecent {

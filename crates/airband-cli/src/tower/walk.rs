@@ -83,22 +83,41 @@ pub(super) async fn folders_under(app: &Arc<App>, under: String) -> Result<Folde
 /// in. Its first agent is started with nothing to do yet when the tower runs agents itself: the team is then
 /// there to see. Which starts one, when that is not settled, is asked when he says what it should do.
 pub(super) async fn new_team(app: &Arc<App>, new: NewProject) -> Result<ProjectMade, String> {
-    // a team's name is part of what its agents are called, and is said aloud: short, and written as a callsign is
-    let name = TeamName::new(&new.name)?;
-    let folder = project_folder(app, &new)?;
     // a tool he named that this computer cannot start is refused before anything is made
     let starts = launch::starter(app, &Idea { tool: new.tool.clone(), ..Idea::default() }, None);
     if new.tool.is_some() && matches!(starts, Err(launch::Unsettled::Say(..))) {
         return Err("This computer cannot start that tool.".into());
     }
+    // a new folder in the projects folder: that is made first, the first time, and tried each time
+    if new.make && is_projects_folder(app, &new.folder) {
+        new_project::projects_ready(app).await?;
+    }
+    let (id, name, folder) = team_for(app, &new)?;
     let at = folder.display().to_string();
-    let (id, name) = project_team(app, &at, name)?;
     if !starts.is_ok_and(|(_, l)| l.held.is_some()) {
         return Ok(ProjectMade { say: Say::ProjectReady(&name).said(), team: name, id, effect: None });
     }
     let place = Place { name: name.clone(), folder: at };
-    let reply = launch::launch(app, &place, &Idea { tool: new.tool.clone(), project: Some(place.clone()), model: None, effort: None, task: String::new() }).await.unwrap_or_else(|refused| refused);
+    let reply = launch::launch(app, &place, &Idea { tool: new.tool.clone(), project: Some(place.clone()), ..Idea::default() }).await.unwrap_or_else(|refused| refused);
     Ok(ProjectMade { say: reply.say, team: name, id, effect: reply.effect })
+}
+
+/// Whether this is the projects folder, however it is written. Asked of the disk each time, never of what the
+/// tower keeps of folders it has seen: the projects folder may not be there yet.
+fn is_projects_folder(app: &App, folder: &str) -> bool {
+    let projects = crate::projects::folder(&app.cfg());
+    let real = |p: &Path| airband_io::files::real_path(p).ok();
+    Path::new(folder.trim()) == projects || real(Path::new(folder.trim())).is_some_and(|f| Some(f) == real(&projects))
+}
+
+/// The team a new one is, and the folder it works in: its folder made or chosen, and the team that works
+/// there or a new one of his name for it. Its id, what it is called, and its folder.
+pub(super) fn team_for(app: &App, new: &NewProject) -> Result<(TeamId, String, PathBuf), String> {
+    // a team's name is part of what its agents are called, and is said aloud: short, and written as a callsign is
+    let name = TeamName::new(&new.name)?;
+    let folder = project_folder(app, new)?;
+    let (id, called) = project_team(app, &folder.display().to_string(), name)?;
+    Ok((id, called, folder))
 }
 
 /// The folder a new team works in: one he made, called exactly as he wrote the name (one part of a path, not
@@ -162,5 +181,20 @@ mod tests {
         let app = on_disk("walk-make", &["/work"]);
         let new = NewProject { name: "shop".into(), folder: "/work".into(), make: true, tool: None };
         assert_eq!(new_team(&app, new).await.unwrap_err(), "That folder could not be made.");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_new_folder_in_the_projects_folder_from_the_phone_makes_that_folder_first() {
+        let home = std::env::temp_dir().join(format!("airband-walk-projects-{}", config::random_hex(4)));
+        airband_io::files::make_folder(&home).unwrap();
+        let home = airband_io::files::real_path(&home).unwrap();
+        config::tests_home::set(home.clone());
+        let app = super::super::http::tests::app("walk-projects");
+        let projects = crate::projects::folder(&app.cfg());
+        assert!(!projects.exists());
+        let new = NewProject { name: "attic".into(), folder: projects.display().to_string(), make: true, tool: None };
+        let made = new_team(&app, new).await.expect("made");
+        assert_eq!(made.team, "attic");
+        assert!(home.join("airband").join("attic").is_dir());
     }
 }

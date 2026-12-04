@@ -13,9 +13,12 @@ impl Desk {
     /// The folders the coding tools on a computer have had sessions in, newest first, then the teams there
     /// that no tool has a record of. `computer` is its [`DeskComputer::id`], or nothing when he has only one. Blocks: call it
     /// off the main thread.
-    pub fn recent_folders(&self, computer: Option<String>) -> Result<Vec<DeskRecent>, RadioError> {
+    /// With them, the folder new projects are made in.
+    pub fn recent_folders(&self, computer: Option<String>) -> Result<DeskRecents, RadioError> {
+        let recent = self.station_radio(computer.map(StationId::new).as_ref())?.recent()?;
         // each tool by its name; one this phone's catalogue does not have is left out, never shown by its id
-        Ok(self.station_radio(computer.map(StationId::new).as_ref())?.recent()?.folders.into_iter().map(|r| DeskRecent { tools: r.tools.iter().filter_map(|t| crate::services::tool_name(t)).collect(), folder: r.folder, shown: r.shown, name: r.name, team: r.team.is_some(), at: r.at }).collect())
+        let folders = recent.folders.into_iter().map(|r| DeskRecent { tools: r.tools.iter().filter_map(|t| crate::services::tool_name(t)).collect(), folder: r.folder, shown: r.shown, name: r.name, team: r.team.is_some(), at: r.at }).collect();
+        Ok(DeskRecents { folders, projects: recent.projects, projects_shown: recent.projects_shown })
     }
     /// Make a new team on a computer, or start another agent in one that is there: its name as he wrote it,
     /// and the folder its agents work in (with `make`, the folder a new one called by that name is made in).

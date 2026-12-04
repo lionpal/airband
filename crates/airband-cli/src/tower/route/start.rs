@@ -25,17 +25,37 @@ pub(super) async fn named_project(app: &Arc<App>, idea: &str, said: &str, projec
     Ok(judge::listed(picked.number, projects).cloned())
 }
 
-/// Start the new agent he asked for. Where it goes was read with his words (`understand`): a place he named or
-/// the model chose, or, with one place, that one. With none, he is asked which, and the idea is kept for his
-/// answer.
+/// Start the new agent he asked for. Where it goes was read with his words (`understand`): a repo he asked to
+/// have cloned, or a new project he named, each made in the projects folder (`new_project`); a place he named
+/// or the model chose; or, with one place, that one. With several, he is asked which; with none at all, what
+/// to call a new project. Either way the idea is kept for his answer.
 pub(super) async fn start(app: &Arc<App>, radio: &str, text: &str, idea: Idea, projects: &[Place]) -> Reply {
     let say = |s: String, listen: bool| reply(s, listen);
-    let place = match (&idea.project, projects) {
-        (Some(place), _) => place.clone(),
-        (None, _) if idea.task.is_empty() => return say(launch::what_to_do(None), true),
-        (None, []) => return say("There is no project to start it in yet. Run an agent in one first.".into(), false),
-        (None, [only]) => only.clone(),
-        (None, _) => {
+    // nothing is cloned or made for an agent this computer cannot start
+    if (idea.repo.is_some() || idea.name.is_some())
+        && let Err(launch::Unsettled::Say(why, said)) = launch::starter(app, &idea, None)
+    {
+        return launch::not_launched(why, said);
+    }
+    let place = match (&idea.repo, &idea.name, &idea.project, projects) {
+        (Some(repo), ..) => match new_project::cloned(app, repo).await {
+            Ok(place) => place,
+            Err(why) => return say(why, false),
+        },
+        (None, Some(name), None, _) => match new_project::made(app, name).await {
+            Ok(place) => place,
+            Err(why) => return say(why, false),
+        },
+        (_, _, Some(place), _) => place.clone(),
+        (None, None, None, _) if idea.task.is_empty() => return say(launch::what_to_do(None), true),
+        (None, None, None, []) => {
+            let question = new_question();
+            app.change().call(radio).hold_unnamed(Unplaced { question: question.clone(), idea });
+            log(format!("← radio: {} characters → a new agent, no project yet", text.chars().count()));
+            return Reply { say: NAME_IT.into(), listen: true, question: Some(question), ..Reply::default() };
+        }
+        (None, None, None, [only]) => only.clone(),
+        (None, None, None, _) => {
             let question = new_question();
             app.change().call(radio).hold_unplaced(Unplaced { question: question.clone(), idea });
             log(format!("← radio: {} characters → a new agent, project not clear", text.chars().count()));
@@ -46,12 +66,44 @@ pub(super) async fn start(app: &Arc<App>, radio: &str, text: &str, idea: Idea, p
     if let Err(launch::Unsettled::Which { what, among }) = launch::starter(app, &idea, None) {
         let question = new_question();
         let say = launch::Unsettled::Which { what, among: among.clone() }.words();
+        // made or cloned already: what waits is an idea for that place
+        let idea = Idea { project: Some(place.clone()), repo: None, name: None, ..idea };
         app.change().call(radio).hold_unstarted(Unstarted { question: question.clone(), asked: say.clone(), place, idea, among });
         log(format!("← radio: {} characters → a new agent, which launcher not clear", text.chars().count()));
         return Reply { say, listen: true, question: Some(question), ..Reply::default() };
     }
     log(format!("← radio: {} characters → launch", text.chars().count()));
     launch(app, &place, &idea).await.unwrap_or_else(|refused| refused)
+}
+
+/// What he is asked when there is nowhere to start a new agent yet.
+const NAME_IT: &str = "What should I call the new project?";
+
+/// The name a model reads in his answer to [`NAME_IT`], or null.
+#[derive(serde::Deserialize)]
+struct Named {
+    name: Option<String>,
+}
+impl judge::Shaped for Named {
+    fn shape() -> serde_json::Value {
+        judge::object(&[("name", judge::words_or_null())])
+    }
+}
+
+/// He was asked what to call a new project for an idea, and has said something. The name his words give it,
+/// written as a folder's name, or nothing when they are not an answer to that. `Err` when no model could say.
+pub(super) async fn named_new_project(app: &Arc<App>, idea: &str, said: &str) -> Result<Option<String>, String> {
+    let prompt = format!(
+        "The user wanted a new coding agent started on this: \"{idea}\"\nThere was no project for it yet, so the user was asked: \"{NAME_IT}\"\n\n\
+         The user now says: \"{said}\"\n\n\
+         Does that answer the question, and if so with what name? An answer does little more than give a name. Anything that asks for \
+         other work or says something of its own is a new message and not an answer.\n\
+         {} {{\"name\":<the name, written as a folder's name: lowercase, its words joined with -, or null>}}\n\
+         Null if the user gives no name.",
+        judge::REPLY_WITH
+    );
+    let named: Named = judge::ask_for(&app.settings, prompt).await?;
+    Ok(named.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()))
 }
 
 /// He was asked which of several ways of starting an agent should start one, and has said something. The one

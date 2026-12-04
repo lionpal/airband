@@ -11,9 +11,9 @@ extension RadioModel {
         ask("Couldn\u{2019}t read the folders.", { try self.desk.folders(computer: computer, under: under) }, then: done)
     }
 
-    /// The folders the coding tools on a computer have had sessions in, newest first. Calls back with them, or
-    /// with what is wrong.
-    func recentFolders(on computer: String, done: @escaping ([DeskRecent]?, String?) -> Void) {
+    /// The folders the coding tools on a computer have had sessions in, newest first, and the folder new
+    /// projects are made in. Calls back with them, or with what is wrong.
+    func recentFolders(on computer: String, done: @escaping (DeskRecents?, String?) -> Void) {
         ask("Couldn\u{2019}t read the folders.", { try self.desk.recentFolders(computer: computer) }, then: done)
     }
 
