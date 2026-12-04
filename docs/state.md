@@ -101,7 +101,8 @@ An agent's questions to him, by tool. Every one of the four lets its agent ask s
 at once. Each question is put to him on its own, with its answers as buttons, by the shared `adapters::ask_each`
 (`ask_each_while` where the tool's own screen can answer meanwhile), and his answers go back in the shape the
 tool takes. Each tool's adapter only reads its questions and writes his answers back. What each tool sends was
-read from its own source in December 2026; only Claude Code's has been seen working with the real tool:
+read from its own source in December 2026, and each was then seen working on Windows on 4 December 2026 (two
+questions in one call, each answered from the phone, the agent then saying back what he chose):
 - Claude Code: `AskUserQuestion` through the `PermissionRequest` hook; his answers go back as one reply
   (`one_reply`). Seen on Windows.
 - Codex: its app-server's request `item/tool/requestUserInput` (questions with an `id`, `question`, `options`,
@@ -117,7 +118,14 @@ read from its own source in December 2026; only Claude Code's has been seen work
 - Antigravity CLI: its `ask_question` tool. No hook answers it (as none answers its requests for leave), so in a
   terminal of his it stays at its keyboard. Held, `agy acp` asks it as an ACP form (`elicitation/create`, form
   mode), as `opencode acp` and codex-acp do theirs: the ACP client says it fills forms, puts each field to him as
-  a question, and answers `accept` with his answers, or `cancel` when he gives none.
+  a question, and answers `accept` with his answers, or `cancel` when he gives none. An optional field for words
+  right after a field of choices is that choice's note (codex-acp follows each question that takes his own answer
+  with one): not asked, and his own words in place of a choice go into it.
+- Seen: OpenCode 2.4.4 in a terminal of his (the form way; its server writes `service.json`, which OpenCode
+  1.19.6's terminal does not, so a 1.19 session in a terminal is not seen at all, and a held `opencode acp` 1.19.6
+  agent is not given the question tool); a held Codex agent (codex-acp 2.8.0 over Codex 0.174), both its questions
+  it waits on and those it keeps working through, his own words reaching it as a note; a held Antigravity CLI
+  agent (agy 1.5.23). Not yet seen: Codex in a terminal of his (the app-server watcher).
 
 ## The relay
 

@@ -555,6 +555,10 @@ struct Field {
     key: String,
     takes: Takes,
     asked: airband_core::agent::Asked,
+    /// The key of the optional field for words that comes right after a field of choices (the usual "other: say
+    /// which" of a form): where his own words go when he gives them in place of a choice. It is not asked on its
+    /// own.
+    note: Option<String>,
 }
 
 /// What kind of value a field takes, as the protocol's schema for it says.
@@ -590,8 +594,9 @@ fn form_fields(params: &Value) -> Option<Vec<Field>> {
     }
     let message = params["message"].as_str().map(str::trim).filter(|m| !m.is_empty());
     let properties = params["requestedSchema"]["properties"].as_object()?;
+    let needed: Option<Vec<&str>> = params["requestedSchema"]["required"].as_array().map(|r| r.iter().filter_map(Value::as_str).collect());
     let one = properties.len() == 1;
-    properties
+    let fields: Vec<Field> = properties
         .iter()
         .map(|(key, schema)| {
             let own = [&schema["description"], &schema["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|t| !t.is_empty());
@@ -609,14 +614,26 @@ fn form_fields(params: &Value) -> Option<Vec<Field>> {
                 Takes::YesNo => vec!["Yes".to_string(), "No".to_string()],
                 Takes::Words | Takes::Number { .. } => Vec::new(),
             };
-            Some(Field { key: key.clone(), takes, asked: airband_core::agent::Asked { text, choices } })
+            Some(Field { key: key.clone(), takes, asked: airband_core::agent::Asked { text, choices }, note: None })
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    // an optional field for words right after a field of choices is that choice's note: where his own words go
+    let needed = needed.unwrap_or_default();
+    let mut folded: Vec<Field> = Vec::with_capacity(fields.len());
+    for f in fields {
+        let is_note = matches!(f.takes, Takes::Words) && !needed.contains(&f.key.as_str());
+        match folded.last_mut() {
+            Some(choice) if is_note && choice.note.is_none() && matches!(choice.takes, Takes::One(_) | Takes::Several(_)) => choice.note = Some(f.key),
+            _ => folded.push(f),
+        }
+    }
+    Some(folded)
 }
 
 /// His answers as the form's content: each by its field's key, of the kind the field takes. A choice he made is
-/// its value; his own words go as they are where the field takes words. Nothing when an answer is not of the
-/// kind its field takes (words for a number, a yes or no, or a choice): the form is then not filled.
+/// its value; his own words go as they are where the field takes words, and, in place of a choice, into that
+/// choice's note (the choice itself then left unsaid). Nothing when an answer is not of the kind its field takes
+/// (words for a number, a yes or no, or a choice that has no note): the form is then not filled.
 fn form_content(fields: &[Field], answers: &[String]) -> Option<serde_json::Map<String, Value>> {
     let chosen = |each: &[(String, String)], said: &str| each.iter().find(|(label, value)| label == said || value == said).map(|(_, value)| value.clone());
     fields
@@ -625,6 +642,7 @@ fn form_content(fields: &[Field], answers: &[String]) -> Option<serde_json::Map<
         .map(|(f, said)| {
             let value = match &f.takes {
                 Takes::Words => json!(said),
+                Takes::One(each) | Takes::Several(each) if chosen(each, said).is_none() => return Some((f.note.clone()?, json!(said))),
                 Takes::One(each) => json!(chosen(each, said)?),
                 Takes::Several(each) => json!([chosen(each, said)?]),
                 Takes::YesNo => match said.to_lowercase().as_str() {
@@ -703,6 +721,31 @@ mod tests {
         // words where it takes a choice or a number fill nothing
         assert!(form_content(&fields, &["MySQL".into(), "Redis".into(), "Yes".into(), "4".into(), "shop".into()]).is_none());
         assert!(form_content(&fields, &["Postgres".into(), "Redis".into(), "Yes".into(), "four".into(), "shop".into()]).is_none());
+    }
+
+    #[test]
+    fn an_optional_field_for_words_after_a_choice_is_its_note_not_a_question_of_its_own() {
+        // as codex-acp 2.8.0 builds one for two questions that take an answer of his own
+        let form = json!({ "mode": "form", "message": "Codex needs your input to continue.", "requestedSchema": { "type": "object", "properties": {
+            "color": { "type": "string", "title": "Which color?", "oneOf": [{ "const": "Red", "title": "Red" }, { "const": "Blue", "title": "Blue" }] },
+            "color_note": { "type": "string", "title": "Additional answer or note" },
+            "size": { "type": "string", "title": "Which size?", "oneOf": [{ "const": "Small", "title": "Small" }, { "const": "Large", "title": "Large" }] },
+            "size_note": { "type": "string", "title": "Additional answer or note" }
+        }, "required": ["color", "size"] } });
+        let fields = form_fields(&form).unwrap();
+        let asked: Vec<&str> = fields.iter().map(|f| f.asked.text.as_str()).collect();
+        assert_eq!(asked, ["Which color?", "Which size?"]);
+        // a choice goes as itself; his own words go into that choice's note
+        let content = form_content(&fields, &["Red".into(), "Extra large".into()]).unwrap();
+        assert_eq!(Value::Object(content), json!({ "color": "Red", "size_note": "Extra large" }));
+        // the same in a form that needs none of its fields (codex-acp's questions it keeps working through)
+        let mut loose = form.clone();
+        loose["requestedSchema"].as_object_mut().unwrap().remove("required");
+        assert_eq!(form_fields(&loose).unwrap().len(), 2);
+        // a field for words the form needs is a question of its own
+        let mut needs_note = form.clone();
+        needs_note["requestedSchema"]["required"] = json!(["color", "color_note", "size"]);
+        assert_eq!(form_fields(&needs_note).unwrap().len(), 3);
     }
 
     #[test]
