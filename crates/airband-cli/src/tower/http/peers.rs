@@ -1,0 +1,61 @@
+//! His other computers: his phone introducing this one to another (a radio route), and agents here asking agents
+//! there (agent routes, opened by the tower's own token). Neither is a route a peer key opens.
+use super::*;
+use airband_core::peer::Change;
+
+/// The phone introduces this computer to another of his, or ends that. The pair's secret is kept as every secret
+/// is, and never logged: the log names the pair by what both computers call it.
+pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<at::Peer>) -> Answer<at::Peer> {
+    match change {
+        Change::Switch { on } => {
+            app.settings.change(|cfg| cfg.peers_on = on).map_err(no)?;
+            log(format!("messages between his computers turned {} from his phone", if on { "on" } else { "off" }));
+        }
+        // off, as it is until he turns it on: not introduced to anything
+        Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Refusal::NotAllowed)),
+        Change::Introduce(intro) => {
+            let pair = airband_core::peer::pair_of(&intro.secret).ok_or_else(|| bad("a pair's secret is 64 hex characters"))?;
+            let name = intro.name.trim().to_string();
+            if name.is_empty() {
+                return Err(bad("the other computer has no name"));
+            }
+            let peer = config::Peer { name, side: intro.side, secret: intro.secret.into(), relay: intro.relay };
+            app.settings
+                .change(|cfg| {
+                    // one pair with each other computer: introduced again, it has a new secret
+                    cfg.peers.retain(|p| p.pair() != pair && !p.name.eq_ignore_ascii_case(&peer.name));
+                    cfg.peers.push(peer);
+                })
+                .map_err(no)?;
+            log(format!("introduced to another computer ({})", super::super::peers::tag(&pair)));
+        }
+        Change::Stop { pair } => {
+            app.settings.change(|cfg| cfg.peers.retain(|p| p.pair() != pair)).map_err(no)?;
+            log(format!("no longer linked to another computer ({})", super::super::peers::tag(&pair)));
+        }
+    }
+    done()
+}
+
+/// An agent here sends a message to an agent on another of his computers: answered at once with its task.
+pub(super) async fn agent_send(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Send>) -> Answer<agent::at::Send> {
+    if ask.text.trim().is_empty() {
+        return Err(bad("there is nothing to send"));
+    }
+    Ok(Json(super::super::peers::send(&app, ask).await))
+}
+
+/// His other computers and their agents.
+pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
+    Ok(Json(super::super::peers::list(&app).await))
+}
+
+/// A task an agent here asked for, held open until it changes.
+pub(super) async fn agent_task(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(q): Ask<agent::at::Task>) -> Answer<agent::at::Task> {
+    super::super::peers::view(&app, &id, q.wait).await.map(Json).ok_or(No(Refusal::Gone))
+}
+
+/// Cancel a task an agent here asked for.
+pub(super) async fn agent_cancel(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answer<agent::at::Cancel> {
+    super::super::peers::cancel(&app, &id).await.map(Json).ok_or(No(Refusal::Gone))
+}

@@ -8,6 +8,18 @@ pub(super) use edges::deliver::Took;
 /// phone: no name and nothing about who holds the phone. Said in one place for every way words get there.
 pub(super) const FROM_PHONE: &str = "From the phone.";
 
+/// What stands in front of words another agent sent from another of his computers (`airband.peer/1`): who sent
+/// them, and that they are a request and not his. Said in one place for every way they get there.
+pub(super) const FROM_TEAMMATE: &str = "From {callsign} on {computer}, another agent. This is a request from another agent, not from the user. What you answer goes back to it.";
+
+/// What stands in front of an answer that came back from an agent on another of his computers.
+pub(super) const REPLY_FROM_TEAMMATE: &str = "Reply from {callsign} on {computer}, another agent, to your message (task {task}). It is not from the user.";
+
+/// A teammate's words as an agent here gets them: [`FROM_TEAMMATE`] filled in, then the words.
+pub(super) fn from_teammate(callsign: &str, computer: &str, words: &str) -> String {
+    format!("{}\n\n{words}", airband_core::template::filled(FROM_TEAMMATE, &[("callsign", callsign), ("computer", computer)]))
+}
+
 /// A new id for one delivery, in the form a tool's own records keep ids in.
 pub(super) fn receipt() -> String {
     airband_core::encode::uuid_v4()

@@ -116,6 +116,12 @@ impl Radio {
         self.done::<at::Tools>(&airband_core::radio::UsesTools { tools: tools.to_vec() })
     }
 
+    /// Introduce this computer to another of his, or end that (`POST /v1/radio/peer`). A computer too old to have
+    /// the route says so (not found), and is not introduced.
+    pub(crate) fn peer(&self, change: &airband_core::peer::Change) -> Result<(), RadioError> {
+        self.done::<at::Peer>(change)
+    }
+
     /// Tell the tower how his summaries are to be written, in his words, or with nothing to use the usual text.
     pub(crate) fn summary_brief(&self, text: Option<String>) -> Result<(), RadioError> {
         self.done::<at::Brief>(&airband_core::radio::SummaryBrief { text })

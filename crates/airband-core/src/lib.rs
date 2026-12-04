@@ -30,6 +30,7 @@ pub mod identity;
 pub mod ids;
 pub mod links;
 pub mod pairing;
+pub mod peer;
 pub mod prose;
 pub mod providers;
 pub mod radio;

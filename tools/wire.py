@@ -117,14 +117,23 @@ class Pairing:
     """Both ends of one pairing secret, as core makes them (crates/airband-core/src/relay.rs): its channel, its
     tokens, and sealing and opening each way. Sealing needs Python's `cryptography` (tools/requirements.txt)."""
 
-    def __init__(self, secret=None):
+    def __init__(self, secret=None, salt=None, raw=None):
         self.secret = secret or os.urandom(32).hex()
-        raw, labels = bytes.fromhex(self.secret), RELAY["labels"]
-        self.channel = _hkdf(raw, labels["channel"])[:16].hex()
-        self.pull_token = _hkdf(raw, labels["pull"]).hex()
-        self.radio_token = _hkdf(raw, labels["radio"]).hex()
-        self._keys = {d: _hkdf(raw, labels[d]) for d in ("to_tower", "to_radio", "push")}
-        self._tag = _hkdf(raw, labels["notice_tag"])
+        raw, labels = raw or bytes.fromhex(self.secret), RELAY["labels"]
+        salt = salt.encode() if salt else None
+        self.channel = _hkdf(raw, labels["channel"], salt=salt)[:16].hex()
+        self.pull_token = _hkdf(raw, labels["pull"], salt=salt).hex()
+        self.radio_token = _hkdf(raw, labels["radio"], salt=salt).hex()
+        self._keys = {d: _hkdf(raw, labels[d], salt=salt) for d in ("to_tower", "to_radio", "push")}
+        self._tag = _hkdf(raw, labels["notice_tag"], salt=salt)
+
+    @classmethod
+    def peer(cls, secret, toward):
+        """The keys of one way of a pair of his computers (`Keys::derive_peer`): those toward side `toward`
+        ("a" or "b"), which the computer on that side pulls with and the other calls it with."""
+        schema = FACTS["peer"]["schema"]
+        one_way = _hkdf(bytes.fromhex(secret), FACTS["peer"]["sides"][toward], salt=schema.encode())
+        return cls(secret, salt=schema, raw=one_way)
 
     def _bound(self, direction):
         return f"{RELAY['schema']} {self.channel} {RELAY['labels'][direction]}".encode()

@@ -62,7 +62,7 @@ impl Desk {
 
     /// Something every computer is to be told about this device has changed (`change` says whether it did):
     /// it is kept, and whatever each computer that can be reached now is owed is sent to it.
-    fn want(&self, change: impl FnOnce(&mut Intents) -> bool) {
+    pub(super) fn want(&self, change: impl FnOnce(&mut Intents) -> bool) {
         let (changed, save) = self.shared.state.lock().unwrap().intents.change(change);
         if let Some(lost) = save.write() {
             self.shared.host.note(lost);
@@ -89,6 +89,7 @@ impl Desk {
             (IntentKind::Tools, state.intents.now.tools.as_ref().map(|i| lines(i, state))),
             (IntentKind::Brief, state.intents.now.brief.as_ref().map(|i| lines(i, state))),
             (IntentKind::ForPhone, state.intents.now.for_phone.as_ref().map(|i| lines(i, state))),
+            (IntentKind::Peers, state.intents.now.peers.as_ref().map(|i| lines(i, state))),
         ];
         kinds.into_iter().filter_map(|(kind, computers)| computers.filter(|c| !c.is_empty()).map(|computers| DeskIntent { kind, computers })).collect()
     }
@@ -101,6 +102,7 @@ pub(super) fn tell_owed(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Stat
     tell_tools(shared, radio, station, epoch);
     tell_brief(shared, radio, station, epoch);
     tell_for_phone(shared, radio, station, epoch);
+    super::peers::tell_peers(shared, radio, station, epoch);
 }
 
 /// What `slot` wants, when that computer is still owed it on this connection and is not being sent it now: its

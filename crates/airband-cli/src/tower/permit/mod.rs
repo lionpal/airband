@@ -32,6 +32,9 @@ pub(super) struct Permit {
     pub(super) question: bool,
     /// When the tool stops waiting on it, in seconds since 1970, if the tool said.
     pub(super) until: Option<u64>,
+    /// For a request to start an agent here that an agent on another of his computers asked for: which computer
+    /// and agent asked, as the card names them. Nothing for a request of an agent's tool here.
+    pub(super) asker: Option<String>,
 }
 /// His answer to a request, waiting for its harness to collect it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +172,7 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     };
     // on a call it is read out like any other question
     inner.record(Entry { short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request::waiting(what)), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
-    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), until: ask.until });
+    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), until: ask.until, asker: None });
     // he had the chat open a moment ago and may have put the phone down since: it is woken if so
     push::consider(app, &mut inner, &entry_id);
     inner.tell();

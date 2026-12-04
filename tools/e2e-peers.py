@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Two of his computers, introduced by his phone, asking each other's agents (`airband.peer/1`): two towers of this
+build in throwaway homes, a relay of this build between them, a stand-in radio doing the introduction, and
+stand-in agents on `command` delivery (tools/stand_ins/agent.py).
+
+    CARGO_TARGET_DIR=target/stand-ins cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins && CARGO_TARGET_DIR=target/stand-ins tools/e2e-peers.py
+                                                         about a minute, no model calls
+
+It covers: the introduction (a radio of the newest version, over the route a phone uses), a message sent with
+`airband send` and its answer read with `airband task --wait`, an answer delivered back to the agent that asked,
+the agents' cards (`airband peers`), a message for a team with no agent running (a card on the phone that names
+who asked; he denies it, or the asker cancels it), a loop of agents stopped at the hop limit, a thread paused at
+its limit, his off switch on either computer, a peer key that reaches no radio route, and that neither the
+relay's stored bytes nor either tower's log has the words or the pair's secret. What each tower did is read from
+its own page (`/v1/status`) and from the commands' JSON, never from its log. Never his real tower, phone or
+`~/.airband`.
+"""
+import json, os, sys, time
+import wire
+from harness import Suite, Radio, ask, until
+
+wire.require_stand_ins()
+AGENT = os.path.join(wire.ROOT, "tools", "stand_ins", "agent.py")
+BIN = wire.BIN
+PEER = wire.FACTS["peer"]
+SECRET = os.urandom(32).hex()
+WORDS = "Package 0.9.19 with the zebra-kumquat notes, work 2"
+
+
+def given(path):
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def answer_of(text):
+    """What the stand-in says back to `text` (agent.py's `answer`)."""
+    return "Done: " + (text.strip().splitlines() or [""])[-1][:60]
+
+
+with Suite("peers-e2e") as s:
+    relay = s.relay().start()
+    mac = s.tower("mac", station="mac", relay=relay.base).start()
+    started_got = os.path.join(s.work, "win-started.jsonl")
+    # an agent started on his say-so is the stand-in, held by the tower, never a real coding tool
+    win = s.tower("win", station="win", relay=relay.base, launcher="stand-in", launchers={
+        "stand-in": {"argv": [sys.executable, AGENT, "held", BIN, "{id}", "{cwd}", started_got],
+                     "held": {"by": "lines", "fresh": [], "resume": [], "line": '{"text":{text}}', "stop": '{"stop":"{id}"}'}}}).start()
+
+    def agent(tower, ident, folder, mode="deliver", *more):
+        """A stand-in agent checked in at `folder` (its team is the folder's), reached by a delivery command."""
+        got = os.path.join(s.work, f"{tower.name}-{ident}.jsonl")
+        command = [sys.executable, AGENT, mode, BIN, ident, folder, got, *more]
+        r = tower.run("report", "--id", ident, "--harness", "script", "--cwd", folder, "--deliver-command", json.dumps(command), "checkin")
+        s.must(f"{ident} checks in on {tower.name}", r.returncode == 0, r.stderr)
+        return got
+
+    def send(tower, sender, to, text, *more):
+        """`airband send` as agent `sender` (its delivery id): the task, as the command printed it."""
+        # a thread of its own unless it names one: a send made from here is not in the turn of what came before
+        more = more if "--thread" in more else (*more, "--thread", os.urandom(8).hex())
+        r = tower.run("send", to, text, "--json", *more, env={"AIRBAND_AGENT_ID": sender}, timeout=120)
+        try:
+            return json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return {"error": r.stderr.strip()}
+
+    def task(tower, ident, wait=False):
+        r = tower.run("task", ident, "--json", *(["--wait"] if wait else []), timeout=120)
+        try:
+            return json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return {"error": r.stderr.strip()}
+
+    def tasks(tower):
+        return (tower.status() or {}).get("peer_tasks", [])
+
+    def task_on(tower, ident):
+        return next((t for t in tasks(tower) if t["id"] == ident), None)
+
+    def refused(t):
+        return ((t or {}).get("note") or {}).get("refused")
+
+    def peer_call(pairing, method, path, body, schema):
+        """A request sealed with a pair's key, sent through the relay as one computer calls the other."""
+        call = {"t": int(time.time() * 1000), "id": os.urandom(8).hex(), "method": method, "path": path, "body": body if body is not None else {}, "schema": schema, "presence": {"on_call": False, "showing_chat": False}}
+        code, raw = ask("POST", relay.base + wire.relay_path("call", pairing.channel), pairing.seal("to_tower", json.dumps(call).encode()),
+                        {"content-type": "application/octet-stream", "authorization": f"Bearer {pairing.radio_token}"}, 60)
+        if code != 200 or not isinstance(raw, bytes):
+            return code, raw
+        answer = json.loads(pairing.open("to_radio", raw))
+        return answer["status"], answer.get("body")
+
+    shop, site, fwd, loop, empty = s.folder("mac", "shop"), s.folder("win", "site"), s.folder("win", "fwd"), s.folder("mac", "loop"), s.folder("win", "empty")
+    m1 = agent(mac, "m1", shop)
+    w1 = agent(win, "w1", site)
+
+    with s.section("Off until he turns it on"):
+        s.check("a fresh tower has messages between computers off", (mac.status() or {}).get("peers_on") is False and (win.status() or {}).get("peers_on") is False)
+        code, body = mac.http("POST", wire.path("Peer"), {"change": "introduce", "secret": SECRET, "side": "a", "name": "win", "relay": relay.base})
+        s.check("the phone cannot introduce a computer that has it off", wire.refusal(body) == "not_allowed" and not mac.status().get("peers"), (code, body))
+        t = send(mac, "m1", "win/site", WORDS)
+        s.check("an agent is told plainly that it is off", refused(t) == {"refused": "off"}, t)
+        r = mac.run("send", "win/site", WORDS, env={"AIRBAND_AGENT_ID": "m1"})
+        s.check("in the words he chose for it", r.stdout.strip().splitlines()[-1] == "Messages between computers are off. Turn them on in airband's Settings, under Experimental.", r.stdout)
+        s.check("and nothing was delivered", not given(w1))
+
+    with s.section("He turns it on on his phone, and it introduces the two computers"):
+        for tower in (mac, win):
+            code, body = tower.http("POST", wire.path("Peer"), {"change": "switch", "on": True})
+            s.must(f"{tower.name} takes his switch", code == 200 and tower.status().get("peers_on") is True, (code, body))
+        for tower, side, other in ((mac, "a", "win"), (win, "b", "mac")):
+            code, body = tower.http("POST", wire.path("Peer"), {"change": "introduce", "secret": SECRET, "side": side, "name": other, "relay": relay.base})
+            s.must(f"{tower.name} takes the introduction from a radio of airband.radio/{wire.SCHEMA.split('/')[-1]}", code == 200, (code, body))
+        served = lambda t: next(iter((t.status() or {}).get("peers", [])), {}).get("link") == {"state": "relay"}
+        s.must("each serves the channel toward itself through the relay", until(lambda: served(mac) and served(win), 40), (mac.status() or {}).get("peers"))
+        s.check("the pair is named alike on both, and the secret is in neither's settings file", mac.status()["peers"][0]["pair"] == win.status()["peers"][0]["pair"]
+                and SECRET not in open(mac.config_path).read() and SECRET not in open(win.config_path).read())
+
+    with s.section("A peer's key opens nothing of a radio's"):
+        toward_win = wire.Pairing.peer(SECRET, "b")
+        for route in ("Utterance", "Settings", "Stop", "TakeOver", "UseAccount", "Project"):
+            code, body = peer_call(toward_win, wire.FACTS["radio"]["routes"][route]["method"], wire.path(route, id="x"), {"text": "Allow", "re": "any"}, PEER["schema"])
+            s.check(f"{route} is not_allowed to a peer", wire.refusal(body) == "not_allowed", (code, body))
+        code, body = peer_call(toward_win, PEER["routes"]["Cards"]["method"], PEER["routes"]["Cards"]["path"], None, PEER["schema"])
+        s.check("the agents' cards are its to read", code == 200 and body.get("computer") == "win" and len(body.get("agents", [])) == 1, (code, body))
+        code, body = Radio(toward_win, relay.base, through_relay=True).http("POST", wire.path("Utterance"), {"text": "hello", "id": "u1"})
+        s.check("nor does it reach a radio route as a radio would ask", wire.refusal(body) == "not_allowed", (code, body))
+        # the key toward the other side is the other computer's: one does not open the other's channel
+        s.check("each way of the pair has its own channel", wire.Pairing.peer(SECRET, "a").channel != toward_win.channel)
+
+    with s.section("An agent asks an agent on the other computer"):
+        listed = json.loads(mac.run("peers", "--json").stdout or "{}")
+        s.check("airband peers lists the other computer's agents", [c["name"] for c in listed.get("computers", [])] == ["win"] and len(listed["computers"][0].get("agents") or []) == 1, listed)
+        sent = send(mac, "m1", "win/site", WORDS)
+        s.must("it is answered at once with a task", sent.get("id") and sent.get("state") in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"), sent)
+        s.must("the agent there is given it", until(lambda: given(w1), 20), given(w1))
+        heard = given(w1)[0]
+        s.check("with the words as sent, after a line that says another agent sent them", heard["line"] == WORDS and heard["heard"] != WORDS, heard)
+        done = task(mac, sent["id"], wait=True)
+        s.check("its answer comes back, and the task is completed", done.get("state") == "TASK_STATE_COMPLETED" and done.get("reply") == answer_of(WORDS), done)
+        s.check("read by the agent that asked, it is not also delivered to it", not task_on(mac, sent["id"])["delivered_back"] and not given(m1))
+        on_win = task_on(win, sent["id"])
+        s.check("the other computer has the same task, with the hop", (on_win or {}).get("inbound") is True and on_win["note"]["hop"] == 1, on_win)
+        lines = {m["id"] for m in mac.messages()} & {m["id"] for m in win.messages()}
+        s.check("the message and its answer are a line in each computer's chat, under one id", {on_win["line"], on_win["reply_line"]} <= lines, (on_win, lines))
+
+        again = send(mac, "m1", "win/site", "Tag the release")
+        s.must("a second is sent", again.get("id"), again)
+        s.check("with nobody waiting on it, its answer is delivered to the agent that asked", until(lambda: given(m1), 30) and given(m1)[0]["line"] == answer_of("Tag the release"), given(m1))
+        s.check("and the tower says so", until(lambda: (task_on(mac, again["id"]) or {}).get("delivered_back"), 10), task_on(mac, again["id"]))
+
+    with s.section("A team with no agent running"):
+        r = win.run("report", "--id", "gone", "--harness", "script", "--cwd", empty, "checkin")
+        win.run("report", "--id", "gone", "--harness", "script", "--cwd", empty, "signoff")
+        s.must("the team is there with nobody in it", r.returncode == 0 and until(lambda: not any(a.get("id") == "gone" for a in win.roster()), 10), win.roster())
+        before = {m["id"] for m in win.messages()}
+        cards = lambda: [m for m in win.messages() if m.get("permission") and m.get("open") and m["id"] not in before]
+        asked = send(mac, "m1", "win/empty", "Start on the docs")
+        s.check("the task waits on a card on his phone", asked.get("note", {}).get("waiting") == "start_card", asked)
+        s.must("a card is put to him", until(cards, 15), win.messages()[-3:])
+        card = cards()[0]
+        s.check("it names the computer and the agent that asked, and only Allow or Deny", card.get("from") == "mac · shop one" and card.get("options") == ["Allow", "Deny"], card)
+        reply = win.utter("Deny", re=card["id"], act={"kind": "verdict", "allow": False})
+        s.check("he denies it from his phone", reply is not None, reply)
+        ended = task(mac, asked["id"], wait=True)
+        s.check("the task ends rejected, not started", ended.get("state") == "TASK_STATE_REJECTED" and refused(ended) == {"refused": "not_started"}, ended)
+
+        before = {m["id"] for m in win.messages()}
+        asked = send(mac, "m1", "win/empty", "Start on the tests")
+        s.must("another card is put to him", until(cards, 15))
+        card = cards()[0]
+        r = mac.run("cancel", asked["id"], "--json")
+        s.check("the agent that asked takes it back", r.returncode == 0 and json.loads(r.stdout).get("state") == "TASK_STATE_CANCELED", r.stdout + r.stderr)
+        s.check("and the card on his phone closes", until(lambda: not any(m["id"] == card["id"] and m.get("open") for m in win.messages()), 10))
+
+        before = {m["id"] for m in win.messages()}
+        asked = send(mac, "m1", "win/empty", "Start on the changelog")
+        s.must("a third card is put to him", until(cards, 15))
+        reply = win.utter("Allow", re=cards()[0]["id"], act={"kind": "verdict", "allow": True})
+        s.check("he allows it from his phone", reply is not None, reply)
+        s.check("an agent is started there and given the message", until(lambda: any(g["heard"].strip().splitlines()[-1] == "Start on the changelog" for g in given(started_got)), 30), given(started_got))
+        ended = task(mac, asked["id"], wait=True)
+        s.check("its answer ends the task", ended.get("state") == "TASK_STATE_COMPLETED" and ended.get("reply") == answer_of("Start on the changelog"), ended)
+
+    with s.section("A loop of agents is stopped at the hop limit"):
+        fwd_got = agent(win, "w-fwd", fwd, "forward", "mac/loop")
+        loop_got = agent(mac, "m-loop", loop, "forward", "win/fwd")
+        first = send(mac, "m1", "win/fwd", "pass: this on")
+        s.must("the first is sent at hop 1", first.get("note", {}).get("hop") == 1, first)
+        stopped = lambda: next((g["sent"] for g in given(fwd_got) + given(loop_got) if refused(g.get("sent")) and refused(g["sent"]).get("refused") == "hop_limit"), None)
+        s.must("one of them is refused at the limit", until(stopped, 60), (given(fwd_got), given(loop_got)))
+        s.check(f"the refused one would have been hop {PEER['hop_most'] + 1}", refused(stopped()) == {"refused": "hop_limit", "hop": PEER["hop_most"] + 1}, stopped())
+        hops = sorted(t["note"]["hop"] for t in tasks(win) + tasks(mac) if t["inbound"])
+        s.check(f"no message past hop {PEER['hop_most']} reached either computer", hops and max(hops) <= PEER["hop_most"], hops)
+
+    with s.section("A thread is paused at its limit"):
+        thread = os.urandom(8).hex()
+        results = [send(mac, "m1", "win/site", f"step {n}", "--thread", thread) for n in range(PEER["thread_most"] + 1)]
+        s.check(f"{PEER['thread_most']} go through", all(r.get("state") != "TASK_STATE_REJECTED" for r in results[:-1]), [refused(r) for r in results[:-1]])
+        s.check("the next is paused", refused(results[-1]) == {"refused": "paused", "why": "thread"}, results[-1])
+        s.check("another thread is not held up by it", send(mac, "m1", "win/site", "a fresh thread").get("state") != "TASK_STATE_REJECTED")
+
+    with s.section("His off switch"):
+        r = win.run("peers", "off")
+        s.must("he turns it off on one computer", r.returncode == 0, r.stderr)
+        s.must("its page says so", until(lambda: (win.status() or {}).get("peers_on") is False, 10))
+        s.check("and its channel closes", until(lambda: next(iter(win.status().get("peers", [])), {}).get("link") is None, 15), win.status().get("peers"))
+        heard = len(given(w1))
+        t = send(mac, "m1", "win/site", "anyone there?")
+        s.check("nothing reaches it from the other computer", t.get("state") == "TASK_STATE_REJECTED" and len(given(w1)) == heard, t)
+        t = send(win, "w1", "mac/shop", "and back?")
+        s.check("and nothing goes out from it", refused(t) == {"refused": "off"}, t)
+        win.run("peers", "on")
+        s.must("back on", until(lambda: (win.status() or {}).get("peers_on") is True, 10))
+        s.must("its channel opens again", until(lambda: next(iter(win.status().get("peers", [])), {}).get("link") == {"state": "relay"}, 40), win.status().get("peers"))
+        t = send(mac, "m1", "win/site", "back again")
+        s.check("messages go through again", t.get("state") != "TASK_STATE_REJECTED", t)
+
+    with s.section("Nothing of his words, or the pair's secret, is written where it should not be"):
+        def stored(folder):
+            for root, _, files in os.walk(folder):
+                for name in files:
+                    with open(os.path.join(root, name), "rb") as f:
+                        yield name, f.read()
+        leaks = [n for n, b in stored(relay.data) if WORDS.encode() in b or SECRET.encode() in b or b"zebra-kumquat" in b]
+        s.check("the relay keeps sealed bytes only", not leaks, leaks)
+        with open(relay.logfile, "rb") as f:
+            said = f.read()
+        s.check("and says nothing of them in its log", b"zebra-kumquat" not in said and SECRET.encode() not in said and b"Tag the release" not in said)
+        for tower in (mac, win):
+            with open(tower.logfile, errors="replace") as f:
+                log = f.read()
+            s.check(f"{tower.name}'s log has neither", "zebra-kumquat" not in log and SECRET not in log and "Tag the release" not in log)

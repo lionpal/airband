@@ -59,6 +59,12 @@ struct SetupView: View {
                         // kept on the phone and sent to every computer; new agent sessions there are told to write short
                         Toggle("Agents write for your phone", isOn: Binding(get: { model.settings?.forPhone == true }, set: { model.desk.setForPhone(on: $0); model.refresh() }))
                     }
+                    Section {
+                        // off until he turns it on; on, his computers are introduced to each other
+                        Toggle("Agents on your computers can message each other", isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() }))
+                    } header: {
+                        Text("Experimental")
+                    }
                 }
                 // his computers, each with an ✕ to forget it, and the way to pair another under them
                 Section {

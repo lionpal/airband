@@ -66,6 +66,33 @@ fn started_in(said: &str) -> std::collections::HashMap<u32, u64> {
     }).collect()
 }
 
+/// The processes this one runs under, its parent first, as the system says: what tells the tower which of its
+/// agents ran a command (`airband send`), by a session's own process among them.
+#[cfg(unix)]
+pub(crate) fn ancestors() -> Vec<u32> {
+    let Ok(out) = airband_io::child::command(PS).args(["-A", "-o", "pid=,ppid="]).env("LC_ALL", "C").output() else { return Vec::new() };
+    let parents: std::collections::HashMap<u32, u32> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| {
+        let mut it = line.split_whitespace();
+        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+    }).collect();
+    let mut chain = Vec::new();
+    let mut at = std::process::id();
+    while let Some(&parent) = parents.get(&at) {
+        // the system's first process, or one seen already, ends it
+        if parent <= 1 || chain.contains(&parent) || chain.len() > 64 {
+            break;
+        }
+        chain.push(parent);
+        at = parent;
+    }
+    chain
+}
+/// On Windows an agent is named by the ids its holder or delivery gives it alone.
+#[cfg(windows)]
+pub(crate) fn ancestors() -> Vec<u32> {
+    Vec::new()
+}
+
 #[cfg(windows)]
 pub(crate) fn started(pid: u32) -> Option<u64> {
     crate::win::started(pid).and_then(|at| at.checked_sub(EPOCH_AS_FILETIME)).map(|t| t / 10_000_000)

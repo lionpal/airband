@@ -1,0 +1,249 @@
+//! The rules for what another computer may do here, each through the one door its requests come in by
+//! (`inbound::answer`, which the relay link hands everything the pair's key opened).
+use super::*;
+use crate::tower::edges::deliver::FakeWays;
+use crate::tower::http::tests::app_on;
+use airband_core::radio::wire::{Method, Refusal, at as radio_at};
+use airband_core::relay::Call;
+
+const SECRET: &str = "5ec0000000000000000000000000000000000000000000000000000000000005";
+const WORDS: &str = "secret-plan-k7 for the release";
+
+fn tower(name: &str) -> (Arc<App>, Arc<FakeWays>) {
+    let ways = Arc::new(FakeWays::default());
+    let settings = serde_json::json!({ "station": "mac", "peers_on": true, "peers": [{ "name": "windows", "side": "a", "secret": SECRET }] });
+    let app = app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
+    (app, ways)
+}
+
+fn pair() -> String {
+    peer::pair_of(SECRET).unwrap()
+}
+
+/// An agent here, checked in with a way to reach it that the stand-in takes.
+fn agent(app: &App, id: &str, cwd: &str) {
+    let mut inner = app.change();
+    inner.check_in(&airband_core::agent::Agent { cwd: Some(cwd.into()), deliver: Some(Deliver::Command { argv: vec!["true".into()] }), ..crate::adapters::agent_with(id, "test") }).unwrap();
+}
+
+fn call(method: Method, path: &str, body: Value) -> Call {
+    Call { t: now_ms(), id: config::random_hex(6), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() }
+}
+
+fn send(to: &str, hop: u8, words: &str, thread: &str) -> Call {
+    let from = Teammate { computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()) };
+    let message = a2a::Message { message_id: config::random_hex(8), context_id: Some(thread.into()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &from);
+    let request = a2a::Request::new("r1", a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None })));
+    call(Method::Post, "/v1/peer/a2a", serde_json::to_value(request).unwrap())
+}
+
+async fn sent_task(app: &Arc<App>, c: Call) -> a2a::Task {
+    let (status, body) = inbound::answer(app, &pair(), &c).await;
+    assert_eq!(status, 200);
+    match serde_json::from_value::<a2a::Response>(body).unwrap().read::<a2a::SendMessageResponse>().unwrap() {
+        a2a::SendMessageResponse::Task(t) => t,
+        a2a::SendMessageResponse::Message(_) => panic!("answered with a message"),
+    }
+}
+
+fn refused_of(t: &a2a::Task) -> Option<Refused> {
+    t.said_by::<Note>(peer::TEAMMATE).and_then(|n| n.refused)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_reaches_no_radio_route_and_no_route_but_its_own() {
+    let (app, _) = tower("peer-routes");
+    // every route a radio has: utterances, cards' answers, settings, starting agents, taking over, accounts
+    for (name, method, path) in radio_at::ALL {
+        let (status, body) = inbound::answer(&app, &pair(), &call(*method, path, Value::Null)).await;
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed), "{name}");
+        assert_eq!(status, Refusal::NotAllowed.status(), "{name}");
+    }
+    for (method, path) in [(Method::Get, "/v1/peer/a2a"), (Method::Post, "/v1/peer/cards"), (Method::Post, "/v1/agent/send"), (Method::Post, "/v1/agent/report"), (Method::Get, "/v1/status")] {
+        let (_, body) = inbound::answer(&app, &pair(), &call(method, path, Value::Null)).await;
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed), "{path}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_never_settles_a_card_even_naming_it() {
+    let (app, _) = tower("peer-card");
+    agent(&app, "a1", "/w/shop");
+    // a card open on his phone, as a tool's request puts it there
+    let permit = "p1".to_string();
+    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, until: None, asker: None });
+    // what a radio would send to answer it, sent by a peer
+    let body = serde_json::json!({ "text": "allow", "re": permit });
+    for (_, method, path) in radio_at::ALL {
+        inbound::answer(&app, &pair(), &call(*method, path, body.clone())).await;
+    }
+    assert_eq!(permit::state(&app, &permit, 0).await.state, airband_core::agent::Leave::Pending);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_is_delivered_framed_as_another_agents_and_its_answer_ends_the_task() {
+    let (app, ways) = tower("peer-deliver");
+    agent(&app, "a1", "/w/shop");
+    logged::take();
+    let t = sent_task(&app, send("shop", 1, WORDS, "th1")).await;
+    assert_eq!(t.status.state, TaskState::Submitted);
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    let (to, words) = crate::lock::held(&ways.0)[0].clone();
+    assert_eq!(to, "a1");
+    assert!(words.starts_with("From airband one on windows, another agent.") && words.ends_with(WORDS), "{words}");
+    // its turn is the peer's: what it sends now is one hop further
+    assert_eq!(app.peers.look(|st| st.hop_for("a1")), 2);
+    turn_ended(&app, "a1", TurnEnd::Said("Shipped 0.9.19".into()));
+    let (_, body) = inbound::answer(&app, &pair(), &call(Method::Post, "/v1/peer/a2a", serde_json::to_value(a2a::Request::new("r2", a2a::Call::GetTask(a2a::GetTaskRequest { id: t.id.clone(), history_length: None }))).unwrap())).await;
+    let done: a2a::Task = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap();
+    assert_eq!(done.status.state, TaskState::Completed);
+    assert_eq!(done.status.message.unwrap().words(), "Shipped 0.9.19");
+    assert_eq!(app.peers.look(|st| st.hop_for("a1")), 1, "the turn after is its own");
+    // the log has ids, sizes and hops: never the words, and never the pair's secret
+    let log = logged::take();
+    assert!(!log.is_empty());
+    assert!(!log.iter().any(|l| l.contains("secret-plan") || l.contains("Shipped") || l.contains(SECRET)), "{log:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fourth_hop_is_refused_and_nothing_is_delivered() {
+    let (app, ways) = tower("peer-hop");
+    agent(&app, "a1", "/w/shop");
+    let t = sent_task(&app, send("shop", peer::HOP_MOST + 1, WORDS, "th")).await;
+    assert_eq!((t.status.state, refused_of(&t)), (TaskState::Rejected, Some(Refused::HopLimit { hop: peer::HOP_MOST + 1 })));
+    let t = sent_task(&app, send("shop", peer::HOP_MOST, WORDS, "th")).await;
+    assert_eq!(t.status.state, TaskState::Submitted);
+    until(|| crate::lock::held(&ways.0).len() == 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_past_its_limit_is_paused() {
+    let (app, _) = tower("peer-limit");
+    agent(&app, "a1", "/w/shop");
+    for _ in 0..peer::THREAD_MOST {
+        assert_eq!(sent_task(&app, send("shop", 1, "go", "busy")).await.status.state, TaskState::Submitted);
+    }
+    let t = sent_task(&app, send("shop", 1, "go", "busy")).await;
+    assert_eq!(refused_of(&t), Some(Refused::Paused { why: peer::Paused::Thread }));
+    // another thread is not held up by it
+    assert_eq!(sent_task(&app, send("shop", 1, "go", "quiet")).await.status.state, TaskState::Submitted);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn off_by_default_nothing_is_answered_or_introduced() {
+    let ways = Arc::new(FakeWays::default());
+    // settings as a new install or an upgrade has them: never turned on
+    let app = app_on("peer-default", serde_json::json!({ "station": "mac", "peers": [{ "name": "windows", "side": "a", "secret": SECRET }] }), Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
+    agent(&app, "a1", "/w/shop");
+    assert!(!app.cfg().peers_on);
+    for c in [send("shop", 1, WORDS, "th"), call(Method::Get, "/v1/peer/cards", Value::Null)] {
+        let (_, body) = inbound::answer(&app, &pair(), &c).await;
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed));
+    }
+    assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
+    assert!(crate::lock::held(&ways.0).is_empty());
+    // the phone cannot introduce it to anything until his switch is on
+    let router = crate::tower::http::router(app.clone());
+    let intro = serde_json::json!({ "change": "introduce", "secret": "ab".repeat(32), "side": "b", "name": "linux" });
+    let introduce = |body: serde_json::Value| radio_post(router.clone(), body);
+    assert_eq!(introduce(intro.clone()).await, Refusal::NotAllowed.status());
+    assert_eq!(introduce(serde_json::json!({ "change": "switch", "on": true })).await, 200);
+    assert!(app.cfg().peers_on);
+    assert_eq!(introduce(intro).await, 200);
+    assert_eq!(app.cfg().peers.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
+    let (app, ways) = tower("peer-off");
+    agent(&app, "a1", "/w/shop");
+    // a message from the other computer at work here, and one an agent here waits on an answer to
+    let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th2".into(), asker: "a1".into(), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.settings.change(|cfg| cfg.peers_on = false).unwrap();
+    turned_off(&app);
+    assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
+    assert_eq!(app.peers.look(|st| (st.outbound["out1"].state, st.outbound["out1"].note.refused.clone())), (TaskState::Rejected, Some(Refused::Off)));
+    until(|| crate::lock::held(&ways.0).len() == 2).await;
+    let (to, told) = crate::lock::held(&ways.0)[1].clone();
+    assert_eq!(to, "a1");
+    assert!(told.ends_with(crate::teammates::OFF), "{told}");
+    // and nothing more comes in or goes out
+    let (_, body) = inbound::answer(&app, &pair(), &send("shop", 1, WORDS, "th3")).await;
+    assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed));
+    assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
+}
+
+async fn send_local(app: &Arc<App>, from: &str) -> peer::local::TaskView {
+    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None };
+    outbound::send(app, ask).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_the_tower_does_not_know_cannot_send_and_one_past_the_hops_is_stopped_here() {
+    let (app, _) = tower("peer-out");
+    agent(&app, "a1", "/w/shop");
+    assert_eq!(send_local(&app, "nobody").await.note.refused, Some(Refused::UnknownSender));
+    // a turn a third-hop message started: what it sends would be the fourth
+    app.peers.with(|st| st.turns.insert("a1".into(), Turn { hop: peer::HOP_MOST, thread: "t".into() }));
+    assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::HopLimit { hop: peer::HOP_MOST + 1 }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_for_a_team_with_no_agent_puts_a_card_to_him_that_names_who_asked() {
+    let (app, ways) = tower("peer-start");
+    agent(&app, "a1", "/w/shop");
+    // the agent goes: its team stays, with its folder
+    app.change().remove("a1");
+    let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
+    assert_eq!(t.said_by::<Note>(peer::TEAMMATE).and_then(|n| n.waiting), Some(Waiting::StartCard));
+    let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).cloned().expect("a card");
+    assert_eq!(card.from, "windows · airband one");
+    assert_eq!(card.leave.as_ref().unwrap().line().as_deref(), Some("Wants to start an agent in shop for airband one on windows. Allow?"));
+    // a peer can only ask about the task; the card is his
+    let permit = card.permit.clone().unwrap();
+    assert_eq!(app.read().permits.get(&permit).and_then(|p| p.asker.clone()).as_deref(), Some("windows · airband one"));
+    // he says no: the task ends rejected, and nothing was delivered or started
+    app.change().close_permit(&permit, permit::Ended::Answered { allow: false, reason: String::new(), radio: "phone".into() });
+    let rejected = || app.peers.look(|st| st.inbound.get(&t.id).map(|t| (t.state, t.note.refused.clone())));
+    until(|| rejected() == Some((TaskState::Rejected, Some(Refused::NotStarted)))).await;
+    assert!(crate::lock::held(&ways.0).is_empty());
+}
+
+async fn until(what: impl Fn() -> bool) {
+    for _ in 0..250 {
+        if what() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("it never came");
+}
+
+#[test]
+fn an_answer_puts_the_agent_that_asked_back_in_the_turn_it_asked_from() {
+    let mut st = State::default();
+    // it asked on its own (hop 1): the answer is a turn of its own again, and it asks again at hop 1
+    st.turns.insert("a".into(), Turn::back(1, "th"));
+    assert_eq!((st.hop_for("a"), st.thread_for("a").as_deref()), (1, Some("th")));
+    // it asked while passing on a message of hop 2 (at hop 3): what it sends on the answer is hop 3 again
+    st.turns.insert("a".into(), Turn::back(3, "th"));
+    assert_eq!(st.hop_for("a"), 3);
+}
+
+/// A radio's `POST /v1/radio/peer` through the tower's own routes: its status.
+async fn radio_post(router: axum::Router, body: serde_json::Value) -> u16 {
+    use ::tower::ServiceExt;
+    use airband_core::radio::wire::Endpoint;
+    let ask = axum::http::Request::builder()
+        .method("POST")
+        .uri(<radio_at::Peer as Endpoint>::PATH)
+        .header("authorization", "Bearer radio")
+        .header(airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA)
+        .header("content-type", "application/json")
+        .extension(crate::tower::http::RadioId("phone".into()))
+        .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+    router.oneshot(ask).await.unwrap().status().as_u16()
+}

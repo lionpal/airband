@@ -24,6 +24,12 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     let spoke = matches!(ev.event, Event::Said { .. } | Event::Notice { .. }).then(|| ev.agent.id.clone());
     // its turn is over, with or without words
     let ended = matches!(ev.event, Event::Said { .. } | Event::Stopped { .. }).then(|| ev.agent.id.clone());
+    // how it ended, for a message from another computer that it was answering
+    let turn_end = match &ev.event {
+        Event::Said { text, .. } => Some(peers::TurnEnd::Said(text.clone())),
+        Event::Stopped { why, .. } => Some(peers::TurnEnd::Stopped { failed: why.as_deref().is_some_and(|w| !w.trim().is_empty()) }),
+        _ => None,
+    };
     let id = ev.id.clone();
     let ev_agent = ev.agent.id.clone();
     if let Err(why) = on_event(app, ev) {
@@ -52,6 +58,9 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     if app.read().find(&agent).is_some_and(|s| !s.queue.is_empty() && s.agent.deliver.as_ref().is_some_and(|d| *d != Deliver::Held)) {
         let (app2, agent) = (app.clone(), agent.clone());
         app.tasks.now("words that waited for an agent taken back", async move { held::pass_on(&app2, &agent).await });
+    }
+    if let (Some(id), Some(end)) = (&ended, turn_end) {
+        peers::turn_ended(app, id, end);
     }
     if let Some(id) = &ended {
         // one the tower runs has stopped: what he said to it meanwhile goes to it now

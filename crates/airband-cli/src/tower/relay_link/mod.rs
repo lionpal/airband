@@ -5,6 +5,10 @@
 //! bytes; a request that does not open with a paired radio's key, is not fresh, or was already answered is
 //! dropped here.
 //!
+//! Another of his computers that his phone introduced is served the same way, on the channel toward this one
+//! ([`Wanted::Peer`]): its requests are opened with the pair's key and go to the peer routes alone
+//! (`tower::peers::inbound`), never to this router.
+//!
 //! - `said`: what the relay's statuses say, and closing a channel (`airband unpair`)
 //! - `sealed`: the route a radio on his own network reaches the tower by, sealed as through the relay
 //! - `links`: the watcher that starts and stops a link for each pairing
@@ -49,6 +53,34 @@ pub(super) enum Ended {
     Unpaired,
 }
 
+/// What a link serves: a paired radio, or the channel toward this computer of another of his.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(in crate::tower) enum Wanted {
+    Radio(PairedRadio),
+    Peer(crate::config::Peer),
+}
+
+impl Wanted {
+    /// Its channel's keys: a radio's pairing, or the pair's channel toward this computer.
+    fn keys(&self) -> Result<Keys, String> {
+        match self {
+            Wanted::Radio(p) => Keys::derive(&p.secret),
+            Wanted::Peer(p) => Keys::derive_peer(&p.secret, p.side),
+        }
+    }
+    pub(in crate::tower) fn channel(&self) -> Option<String> {
+        self.keys().ok().map(|k| k.channel)
+    }
+}
+
+/// Who a link's requests come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tower) enum Who {
+    Radio,
+    /// Another of his computers, by the pair's name.
+    Peer(String),
+}
+
 /// Every pairing being served, by its channel: a request that comes straight to the tower is answered by the
 /// same code, with the same key, as one pulled from the relay. One for each tower, on its [`App`]. Each use is
 /// one change to the map, so a holder that panicked left nothing half done in it.
@@ -66,8 +98,8 @@ impl Served {
         self.map().insert(channel, serve);
     }
     /// A pairing no longer served: its straight route goes with it.
-    fn forget(&self, pairing: &PairedRadio) {
-        if let Some(channel) = super::push::channel_of(pairing) {
+    fn forget(&self, wanted: &Wanted) {
+        if let Some(channel) = wanted.channel() {
             self.map().remove(&channel);
         }
     }
@@ -85,6 +117,7 @@ struct Serve {
     /// What the log calls its radio ([`radio_tag`](super::radio_tag)).
     tag: String,
     keys: Keys,
+    who: Who,
     router: Router,
     handle: Handle,
     stop: Arc<AtomicBool>,
@@ -105,15 +138,20 @@ struct Serve {
 
 impl Serve {
     /// The link for one pairing, pulling under this computer's kept id. Why it cannot be served, when it cannot.
-    fn new(app: &Arc<App>, relay: Option<String>, pairing: &PairedRadio, router: Router, handle: Handle) -> Result<Serve, String> {
-        let keys = Keys::derive(&pairing.secret).map_err(|e| format!("its key is unusable ({e})"))?;
+    fn new(app: &Arc<App>, relay: Option<String>, wanted: &Wanted, router: Router, handle: Handle) -> Result<Serve, String> {
+        let keys = wanted.keys().map_err(|e| format!("its key is unusable ({e})"))?;
+        let (who, tag) = match wanted {
+            Wanted::Radio(_) => (Who::Radio, super::radio_tag(&keys.channel)),
+            Wanted::Peer(p) => (Who::Peer(p.pair()), super::peers::tag(&p.pair())),
+        };
         let tower = app.store.tower_id(&crate::vault::machine_digest()).map_err(|e| format!("the id this computer pulls under could not be read ({e})"))?;
         let (turns, inbox) = mpsc::channel();
         Ok(Serve {
             app: app.clone(),
             relay,
-            tag: super::radio_tag(&keys.channel),
+            tag,
             keys,
+            who,
             router,
             handle,
             stop: Arc::new(AtomicBool::new(false)),
@@ -126,9 +164,14 @@ impl Serve {
         })
     }
 
-    /// Whether the settings now still hold this pairing, read again from the file when it has changed.
+    /// Whether the settings now still hold this pairing, read again from the file when it has changed. A peer's
+    /// channel is held while the pair is and messages between his computers are on here.
     fn still_paired(&self) -> bool {
-        self.app.cfg().pairings.iter().any(|p| super::push::channel_of(p).as_ref() == Some(&self.keys.channel))
+        let cfg = self.app.cfg();
+        match &self.who {
+            Who::Radio => cfg.pairings.iter().any(|p| super::push::channel_of(p).as_ref() == Some(&self.keys.channel)),
+            Who::Peer(pair) => cfg.peers_on && cfg.peers.iter().any(|p| &p.pair() == pair),
+        }
     }
 }
 

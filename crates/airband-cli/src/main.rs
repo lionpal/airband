@@ -15,6 +15,8 @@ mod platform;
 mod programs;
 mod projects;
 mod providers;
+mod teammates;
+mod mcp;
 mod terminal;
 mod tower;
 mod vars;
@@ -167,6 +169,10 @@ enum Command {
     Progress,
     Version,
     Wire,
+    Peers,
+    Task,
+    Cancel,
+    Mcp,
 }
 
 /// Which copy of the catalogue a command reads, and what is said of it.
@@ -213,6 +219,11 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Radio, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies (it makes no sound: voice is the phone's)", catalogue: Catalogue::Kept },
     Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once] [--json]", does: "the chat in this terminal: every message, cut to a line or two (`--json`: one message a line, as data)", catalogue: Catalogue::Kept },
     Listed { command: Command::Send, names: &["send"], usage: "send \"@shop2 ...\" [--keep-trying [--json]]", does: "say something; @group and @all work too (`--keep-trying --json`: what came of it, as data)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Send, names: &[], usage: "send <computer>/<agent> \"...\" [--wait] [--json]", does: "run by an agent: ask an agent on another of your computers (answered with a task)", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Task, names: &["task"], usage: "task <task> [--wait] [--json]", does: "run by an agent: how a task it sent stands, and its answer", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Cancel, names: &["cancel"], usage: "cancel <task>", does: "run by an agent: take back a task it sent", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Peers, names: &["peers"], usage: "peers [off | on] [--json]", does: "your other computers and their agents; off stops messages between this computer and them", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Mcp, names: &["mcp"], usage: "mcp", does: "run by a coding tool: the same as tools an agent calls (MCP, on standard input and output)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Launch, names: &["launch"], usage: "launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]", does: "start a new agent in one of your teams that has an agent here (`airband status` lists them)", catalogue: Catalogue::Kept },
     Listed { command: Command::Triage, names: &["triage"], usage: "triage [--json]", does: "try what reads messages by hand, on standard input", catalogue: Catalogue::Kept },
     Listed { command: Command::Progress, names: &["progress"], usage: "progress", does: "try what reads progress notes by hand, on standard input", catalogue: Catalogue::Kept },
@@ -290,7 +301,13 @@ fn main() {
         Command::Triage => cfg().and_then(|cfg| tower::triage(cfg, rest)),
         Command::Progress => cfg().and_then(tower::progress),
         Command::Feed => cfg().and_then(|cfg| terminal::feed(&cfg, rest)),
+        // to an agent on another computer when the words are `<computer>/<agent> "..."`; else his own words
+        Command::Send if teammates::is_for_another_computer(rest) => cfg().and_then(|cfg| teammates::send(&cfg, rest)),
         Command::Send => cfg().and_then(|cfg| terminal::send(&cfg, rest)),
+        Command::Task => cfg().and_then(|cfg| teammates::task_command(&cfg, rest)),
+        Command::Cancel => cfg().and_then(|cfg| teammates::cancel(&cfg, rest)),
+        Command::Peers => cfg().and_then(|cfg| teammates::peers(cfg, rest)),
+        Command::Mcp => words("mcp", rest, &[], &[]).and_then(|_| cfg().and_then(|cfg| mcp::run(&cfg))),
         Command::Wire => words("wire", rest, &[], &[]).map(|_| println!("{}", wire())),
     };
     if let Err(e) = result {

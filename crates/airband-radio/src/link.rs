@@ -463,6 +463,15 @@ impl Link {
         let (mut awaited, _) = self.told.wait_timeout_while(awaited, at_most, |a| a.get(id).is_some_and(Option::is_none)).unwrap();
         awaited.get_mut(id).and_then(Option::take)
     }
+    /// The relay this computer is reached through, when it is one: where it pulls, for another computer of his
+    /// to reach it there too.
+    pub(crate) fn relay(&self) -> Option<String> {
+        match &self.route {
+            Route::Relay { relay, .. } => Some(relay.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn by_relay(&self) -> bool {
         matches!(self.route, Route::Relay { .. })
     }

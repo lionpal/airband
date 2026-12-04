@@ -454,6 +454,8 @@ impl Inner {
             .into_iter()
             .filter(|(agent, (id, at, past))| self.find(agent).is_some() && (permits.contains(id) || (*past < SPOKEN_PAST && now.saturating_sub(*at) < TOO_OLD_MS)))
             .map(|(_, (id, _, _))| id.to_string())
+            // a request to start an agent for another computer's has no agent yet: open while it waits on him
+            .chain(self.permits.values().filter(|p| p.decided.is_none() && p.asker.is_some()).map(|p| p.entry.clone()))
             .collect()
     }
     /// The last thing he said to an agent: a message addressed to it by its id. The task an agent the tower

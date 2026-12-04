@@ -1,7 +1,8 @@
 # Protocols
 
-Three versioned protocols: `airband.agent/1` (agents → tower), `airband.radio/9` (phone ↔ tower) and
-`airband.relay/1` (how the second one travels sealed). The first two are plain JSON over HTTP with
+Four versioned protocols: `airband.agent/1` (agents → tower), `airband.radio/9` (phone ↔ tower),
+`airband.relay/1` (how the second one travels sealed) and `airband.peer/1` (one of his towers asking another,
+sealed the same way). The first two are plain JSON over HTTP with
 `Authorization: Bearer <token>` when sent to the tower's own port. The types are in `crates/airband-core`
 and are the source of truth; this page explains them.
 
@@ -53,6 +54,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
    | `who_for` on a pushed `Notice` (added within 9) | ignored: it shows `text`, which asks the same in words, and a reply typed under it is words of their own | not said: he is not woken to say who his words are for |
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
+   | `POST peer` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: it cannot be introduced |
 
 4. A radio speaks to each tower the newest version both read (`Link::speaks`). It starts at its own newest;
    a tower that answers `other_version` naming an older version the radio reads is spoken to in that one, and
@@ -174,6 +176,21 @@ goes back as `message`; words that settle nothing, or no answer from the model, 
 told it needs a yes or a no. The message for a request carries `permission: true`, and a client offers its two
 answers only.
 
+### Asking an agent on another computer
+
+What `airband send`, `airband task`, `airband cancel`, `airband peers` and `airband mcp` call, with the tower's
+own token. The tower names the sender from `from`: the id a holder gave it (`held`, from `AIRBAND_HELD_ID`), the
+id its delivery command runs with (`agent`, from `AIRBAND_AGENT_ID`), or a process it runs under (`ancestors`)
+that is a session's own; one it knows by none is refused (`unknown_sender`). The hop is the tower's to say, never
+the sender's (see `airband.peer/1`).
+
+| Route | Body → answer | |
+|---|---|---|
+| `POST /v1/agent/send` | `{ from, to: { computer, agent }, text, thread? }` → `TaskView` | Answered at once with the task: `{ id, to, thread, state, reply?, note }`, `state` as A2A writes it (`TASK_STATE_SUBMITTED` …), `note` `{ refused?, waiting?, agent?, hop }`. A refusal before anything went (`off`, `hop_limit`, `paused`, `no_such_computer`, `unknown_sender`, `unreachable`, `other_version`) is a task `TASK_STATE_REJECTED` with `note.refused`. |
+| `GET /v1/agent/peers` | → `{ off, computers: [{ name, agents? }] }` | Each linked computer and its agents, as its cards say (`agents` is left out for one that did not answer). |
+| `GET /v1/agent/task/{id}?wait=<s>` | → `TaskView` | Held open up to `wait` seconds (25 at most) until the task changes. A task whose end was read here is not also delivered to the asking agent. |
+| `DELETE /v1/agent/task/{id}` | → `TaskView` | `CancelTask` on the other computer. |
+
 ### Putting another harness on the radio
 
 - No code: `airband report --id "$SESSION" --harness codex --terminal tmux --pane "$TMUX_PANE" said "$LAST_MESSAGE"`, from
@@ -289,6 +306,7 @@ Chat mode and the rest:
 | `GET /v1/radio/settings?agent=` | → `{ agent, settings: [{ id, role, name, now?, shown?, choices: [{ id, name, widest? }], changes }] }` | New in `airband.radio/9`. The agent's own settings, as its tool's row declares them (`role`: `model`, `effort`, `access`, `plan`, `speed`), in that order. `now` is the tool's id for its value as read from the tool (a held agent's program, through its holder; one in his terminal, by its adapter), left out when not known; `shown` is what he sees. `choices` are the tool's own list where it gives one, else the row's; `widest` marks the value that lets it do the most without asking, which only the row compiled into the build says. `changes` is `{ kind: "live" }` (a held agent's tool takes it while it runs), `{ kind: "take_over" }` (one in his terminal: take it over first) or `{ kind: "cannot", why }` (`tool_cannot`, `holder_too_old`). Reads only. |
 | `PUT /v1/radio/settings` | `{ agent, setting, value, confirmed? }` → the same as `GET settings`, or a refusal | New in `airband.radio/9`. Change one setting of a held agent, now, through its holder (`airband.hold/2`). Refused `bad_ask` for a setting or value it does not have, and for a `widest` value without `confirmed` (he said yes to the question naming the agent); `told` when it cannot be changed from here or its tool would not take it. Never queued: a change that cannot be made now is refused. Only this route changes a setting; the log has the setting's id and the tool's ids for the values, never his words. |
 | `POST /v1/radio/archive` | `{ agent, archived }` → `Done`, or a refusal | New in `airband.radio/9`. Put an agent away, or bring it back. One the tower runs is ended first (refused while it is working); one in his terminal is only put away and runs on there. An archived agent stays on the roster with `archived` (one that has ended too, until he brings it back), sends no notifications for its reports, and is brought back by itself the moment it asks him something. |
+| `POST /v1/radio/peer` | `{ change: "switch", on }`, `{ change: "introduce", secret, side, name, relay? }` or `{ change: "stop", pair }` → `Done`, or a refusal | New in `airband.radio/9`. `switch` is his switch for messages between his computers (experimental, Settings → Experimental on the phone; off until he turns it on), sent to every computer like his other settings. Off, `introduce` is refused `not_allowed`. The phone introduces this computer to another of his (see `airband.peer/1`): `secret` is 32 random bytes as hex that the phone made for this pair alone and gives to both, `side` (`a` or `b`) which of the two this one is, `name` the other's station and `relay` where the other pulls. The secret is kept as every secret is (`vault.rs`) and never logged or shown. `stop` ends the pair this tower calls `pair` (made from the secret, `peer::pair_of`). |
 | `GET /v1/radio/accounts?fresh=true` | → `{ schema, accounts, note, checked_at }` | Every account of every harness whose sessions can be moved between logins. Kept for five minutes; `fresh` checks again. Each account's `identity` says who it is as its tool records it: `{ kind: "id", id, org }`, `{ kind: "key", fingerprint, last4 }` for an API key (SHA-256 of the key with its provider in front, made on the computer; the key never leaves it), or `{ kind: "none" }`. A radio takes two computers' accounts for one only by the same `id` and `org` or the same `fingerprint`, never by `label`. Where each tool keeps it is its row's `with.account_id`. |
 | `POST /v1/radio/accounts/use` | `{ harness, id }` → the same, or a refusal | Move that harness's sessions to that account. |
 | `POST /v1/radio/push` | `{ provider, token }` → `Done` | Where this radio can be woken: its address at a push service (`apns` is Apple's). An empty `token` takes it away. |
@@ -629,6 +647,59 @@ with no relay, `…&secret=…&at=…` (sealed the same way, straight to the tow
 tower on the same machine, `…&url=…&token=…` (not sealed). A link with no `schema` is from before versions and
 pairs as version 1 does; a phone from before versions skips the field; a link of a newer version is refused as
 one ("update the app"). A secret that is not 64 hex characters is refused as the link is read.
+
+## `airband.peer/1`: tower ↔ tower
+
+Experimental, and off until he turns it on: on his phone (Settings, under Experimental: "Agents on your
+computers can message each other"), which tells each computer (`switch`), or with `airband peers on|off` on one
+computer. Off, which is how a new install and an upgrade start, a tower is introduced to nothing, opens no
+channel toward another, and refuses every request a peer key opens `not_allowed`; an agent that asks is told
+"Messages between computers are off. Turn them on in airband's Settings, under Experimental." Turned off, its
+channels close, what waits to be delivered is let go, and each agent waiting on an answer is told it is off.
+
+An agent on one of his computers asks an agent on another through the two towers. His phone introduces them
+(`POST /v1/radio/peer`): it makes a 32-byte secret for each pair and gives it to both towers over their own
+sealed channels, so neither ever holds the phone's secret for the other and neither can act as his phone.
+
+From the pair's secret come two relay channels, one toward each tower (`relay::Keys::derive_peer`: HKDF-SHA256
+salted with `airband.peer/1`, so no key of a pair opens a radio's request). Each tower pulls the channel toward
+it and calls the other's with `/call`, as a radio does; the relay is unchanged and sees what it sees of any
+channel. Each sealed request is a relay `Call` whose `schema` is `airband.peer/1`, `path` one of these, and `body`
+the route's own:
+
+| Route | Body → answer | |
+|---|---|---|
+| `POST /v1/peer/a2a` | an A2A 1.0 JSON-RPC request → its JSON-RPC answer | A2A's own methods and schemas (`A2A-Version` 1.0), declared as the custom binding `https://airband.dev/a2a/binding/peer/1`: `SendMessage` (answered at once with the task, `{ "task": … }`), `GetTask`, `CancelTask`, and `SubscribeToTask`, held open up to 25 seconds and answered with the task once it changes (one event per call, in place of a stream). Every message carries the extension `https://airband.dev/a2a/ext/teammate/v1` in its `metadata`: `{ computer, agent, callsign, hop }`. A task's `metadata` under the same key is its `note` (above). |
+| `GET /v1/peer/cards` | → `{ computer, agents: [AgentCard] }` | One A2A Agent Card per agent on that computer, at the pseudo-endpoint `tower://<id>`, no security schemes: the sealed link is the auth. Its capabilities name the teammate extension with `{ agent, callsign, team, working }`. |
+
+A request a peer key opened reaches those routes and nothing else: every other path, every `/v1/radio/` route
+among them, is refused `not_allowed` by the router, by which key opened it. So a peer can never send an
+utterance, answer a permission card, change a setting, start an agent, take one over or switch an account.
+
+The rules, all the receiving tower's:
+
+- **A teammate's request, never his.** Words delivered open with one line (`deliver::FROM_TEAMMATE`): "From
+  <callsign> on <computer>, another agent. This is a request, not Charles." Into a Claude Code session they go
+  on its own socket, which marks them as from another session; one that holds outside messages holds it for him
+  at the keyboard, and the task stays `TASK_STATE_SUBMITTED` with `waiting: "at_keyboard"` until the session
+  takes it. One the tower runs that is mid-turn gets it when the turn ends (`waiting: "queued"`).
+- **A reply** is the next thing the agent says after it took the message: the task is `TASK_STATE_COMPLETED`
+  with it as the status message (`TASK_STATE_FAILED` when its turn failed). The asking tower follows the task
+  and delivers the reply to the agent that asked, framed the same way, unless the end was read already.
+- **Hops.** 1 when an agent sends on its own or for him; one more than the message that started its turn when a
+  peer's did. The tower knows that from its own deliveries. Past 3 nothing is sent (`hop_limit`).
+- **Limits per pair**: 20 messages a thread and 60 an hour (`paused`), counted by both towers.
+- **Off switch**: as above. Off on the asking computer, the task is `TASK_STATE_REJECTED` (`off`); off on the
+  other, its channel is closed and the task is `TASK_STATE_REJECTED` (`unreachable`). A computer that was never
+  introduced has no peers. The phone introduces each two computers that have it on once, and keeps which (names
+  only); turned off and on again, they are introduced afresh with a new secret.
+- **An agent that isn't running** is started only after a card on his phone, every time, naming the computer
+  and agent that asked: "Wants to start an agent in <team> for <callsign> on <computer>. Allow?" Allow starts
+  one with his usual launcher in that team's folder; deny or no answer ends the task `TASK_STATE_REJECTED`
+  (`not_started`). Only his radio answers it.
+- **No words in logs.** The tower's log has ids, sizes, hops, states and timings. The chat keeps each message as
+  a quiet line ("<computer> · <callsign> → <computer> · <callsign>") under the A2A `messageId`, masked as every
+  line is.
 
 ## The model that reads everything
 

@@ -310,13 +310,27 @@ pub fn token_hash(token: &str) -> String {
 impl Keys {
     pub fn derive(secret_hex: &str) -> Result<Keys, String> {
         let secret = unhex(secret_hex.trim()).filter(|s| s.len() == 32).ok_or("a pairing secret is 64 hex characters")?;
-        let hk = Hkdf::<Sha256>::new(Some(SCHEMA.as_bytes()), &secret);
+        Ok(Keys::derive_under(SCHEMA, &secret))
+    }
+
+    /// The channel toward one tower of a pair his phone introduced ([`crate::peer`]): made from the pair's secret
+    /// under [`crate::peer::SCHEMA`] as the salt, so no key of it is a radio's, and a peer's request can never be
+    /// opened as a radio's. The tower on that side pulls it; the other calls it, as a radio would.
+    pub fn derive_peer(secret_hex: &str, toward: crate::peer::Side) -> Result<Keys, String> {
+        let secret = unhex(secret_hex.trim()).filter(|s| s.len() == 32).ok_or("a pair's secret is 64 hex characters")?;
+        let mut one_way = [0u8; 32];
+        Hkdf::<Sha256>::new(Some(crate::peer::SCHEMA.as_bytes()), &secret).expand(toward.label().as_bytes(), &mut one_way).expect("32 bytes is a valid length");
+        Ok(Keys::derive_under(crate::peer::SCHEMA, &one_way))
+    }
+
+    fn derive_under(salt: &str, secret: &[u8]) -> Keys {
+        let hk = Hkdf::<Sha256>::new(Some(salt.as_bytes()), secret);
         let take = |label: &str| {
             let mut out = [0u8; 32];
             hk.expand(label.as_bytes(), &mut out).expect("32 bytes is a valid length");
             out
         };
-        Ok(Keys { channel: hex(&take(label::CHANNEL)[..16]), pull_token: hex(&take(label::PULL)), radio_token: hex(&take(label::RADIO)), to_tower: take(Direction::ToTower.label()), to_radio: take(Direction::ToRadio.label()), push: take(Direction::Push.label()), tag: take(label::NOTICE_TAG) })
+        Keys { channel: hex(&take(label::CHANNEL)[..16]), pull_token: hex(&take(label::PULL)), radio_token: hex(&take(label::RADIO)), to_tower: take(Direction::ToTower.label()), to_radio: take(Direction::ToRadio.label()), push: take(Direction::Push.label()), tag: take(label::NOTICE_TAG) }
     }
 
     fn cipher(&self, dir: Direction) -> ChaCha20Poly1305 {
@@ -493,6 +507,22 @@ mod tests {
         let mut bent = sealed.clone();
         *bent.last_mut().unwrap() ^= 1;
         assert!(tower.open(Direction::ToTower, &bent).is_err());
+    }
+    #[test]
+    fn a_peer_key_opens_nothing_of_a_radios_and_each_way_of_a_pair_is_its_own() {
+        use crate::peer::Side;
+        let secret = new_secret();
+        let (to_a, to_b, radio) = (Keys::derive_peer(&secret, Side::A).unwrap(), Keys::derive_peer(&secret, Side::B).unwrap(), Keys::derive(&secret).unwrap());
+        // both ends of a pair make the same channel each way
+        assert_eq!(to_a.channel, Keys::derive_peer(&secret, Side::A).unwrap().channel);
+        assert!(to_a.channel != to_b.channel && to_a.channel != radio.channel && to_b.channel != radio.channel);
+        // a radio's request sealed with the same secret is not opened by a peer key, nor a peer's by the radio's
+        let call = radio.seal(Direction::ToTower, b"{}");
+        assert!(to_a.open(Direction::ToTower, &call).is_err() && to_b.open(Direction::ToTower, &call).is_err());
+        let peer = to_a.seal(Direction::ToTower, b"{}");
+        assert!(radio.open(Direction::ToTower, &peer).is_err() && to_b.open(Direction::ToTower, &peer).is_err());
+        assert_eq!(Keys::derive_peer(&secret, Side::A).unwrap().open(Direction::ToTower, &peer).unwrap(), b"{}");
+        assert!(Keys::derive_peer("abc", Side::A).is_err());
     }
     #[test]
     fn a_lines_notification_tag_is_the_same_at_both_ends_and_says_nothing_of_the_line() {

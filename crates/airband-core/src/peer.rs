@@ -1,0 +1,467 @@
+//! `airband.peer/1`: an agent on one of his computers asking an agent on another, through the two towers.
+//!
+//! His phone introduces his towers to each other: it already holds each one's pairing secret, so it is the one
+//! thing both trust. For each pair it makes a fresh 32-byte secret and gives it to both towers over their sealed
+//! radio channels (`POST /v1/radio/peer`, [`Change`]). Neither tower ever gets the phone's own secret for the
+//! other, so a tower can never act as his phone.
+//!
+//! From the pair's secret come two relay channels, one toward each tower ([`crate::relay::Keys::derive_peer`],
+//! salted with [`SCHEMA`], so a peer key can never open a radio's request). Each tower pulls the channel toward it
+//! and calls the other's, as a radio calls. The relay passes them like any channel. Inside each sealed call is an
+//! A2A 1.0 JSON-RPC request ([`a2a`]) on `POST /v1/peer/a2a`, or `GET /v1/peer/cards` for the other computer's
+//! agents. A request a peer key opened reaches those two routes and nothing else: never a radio route, so never a
+//! permission card, a setting, a launch or an install.
+//!
+//! What the asking agent's tower adds to every message is the teammate extension ([`Teammate`]): which computer
+//! and agent asked, and the hop count. The hop is the tower's to say, from its own delivery records, never the
+//! agent's ([`hop_after`]); past [`HOP_MOST`] nothing is sent. Each pair has its limits ([`Limits`]).
+use crate::schema::Speaks;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+
+pub mod a2a;
+
+/// The versions of this protocol this build reads.
+pub const SPEAKS: Speaks = Speaks { name: "airband.peer", oldest: 1, newest: 1 };
+/// What this build writes.
+pub const SCHEMA: &str = "airband.peer/1";
+/// Every route a peer key opens is under this.
+pub const PATH: &str = "/v1/peer/";
+/// The version of A2A carried inside (`A2A-Version`).
+pub const A2A_VERSION: &str = "1.0";
+/// The A2A binding his towers declare (A2A §12 allows one of one's own): JSON-RPC inside a sealed call.
+pub const BINDING: &str = "https://airband.dev/a2a/binding/peer/1";
+/// The extension every message between his towers carries: who asked, and the hop.
+pub const TEAMMATE: &str = "https://airband.dev/a2a/ext/teammate/v1";
+/// The most hops a message may be from an agent acting on its own or for him.
+pub const HOP_MOST: u8 = 3;
+/// The most messages one thread may carry between two computers before he is asked.
+pub const THREAD_MOST: u32 = 20;
+/// The most messages one pair may carry in an hour.
+pub const HOUR_MOST: u32 = 60;
+const HOUR_MS: u64 = 3_600_000;
+
+/// The peer protocol, for a [`crate::schema::Schema`] field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Protocol;
+impl crate::schema::Versioned for Protocol {
+    const SPEAKS: Speaks = SPEAKS;
+}
+
+/// The routes a peer key opens, one type each.
+pub mod at {
+    use crate::wire::Nothing;
+    crate::wire::endpoints! {
+        /// An A2A JSON-RPC request.
+        A2a: Post "/v1/peer/a2a", Nothing, super::a2a::Request => super::a2a::Response;
+        /// One card for each agent on this computer.
+        Cards: Get "/v1/peer/cards", Nothing, Nothing => super::Cards;
+    }
+}
+
+/// Which of the two towers of a pair: the phone says which each is when it introduces them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    A,
+    B,
+}
+
+impl Side {
+    pub fn other(self) -> Side {
+        match self {
+            Side::A => Side::B,
+            Side::B => Side::A,
+        }
+    }
+    /// What the channel toward this side is derived under.
+    pub fn label(self) -> &'static str {
+        match self {
+            Side::A => "toward a",
+            Side::B => "toward b",
+        }
+    }
+}
+
+/// `POST /v1/radio/peer`: the phone introduces this computer to another, or ends that.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum Change {
+    /// His switch for messages between his computers (experimental, off until he turns it on): sent to each
+    /// computer before any introduction, and again whenever he changes it. Off, a computer is introduced to
+    /// nothing and answers no other.
+    Switch { on: bool },
+    Introduce(Introduction),
+    /// The pair this tower knows by [`pair_of`] is over: both its channels close.
+    Stop { pair: String },
+}
+
+/// One computer introduced to another. The secret is never shown: not in a Debug form, a log or a screen.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Introduction {
+    /// 32 random bytes as hex, made by the phone for this pair alone.
+    pub secret: String,
+    /// Which side of the pair this computer is.
+    pub side: Side,
+    /// What the other computer is called (its station).
+    pub name: String,
+    /// The relay the other computer pulls at, when it has one: calls to it go there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+}
+
+impl std::fmt::Debug for Introduction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Introduction").field("side", &self.side).field("name", &self.name).field("relay", &self.relay).finish_non_exhaustive()
+    }
+}
+
+/// What both towers of a pair call it: made from its secret, and saying nothing of it. 16 hex characters.
+/// What a phone tells each of two computers to introduce them: the same `secret` (made on the phone for these
+/// two alone), a side each, and the other's name and the relay it pulls at. The first named is side A.
+pub fn introductions(secret: &str, a: (&str, Option<String>), b: (&str, Option<String>)) -> (Change, Change) {
+    let to = |side: Side, other: (&str, Option<String>)| Change::Introduce(Introduction { secret: secret.into(), side, name: other.0.into(), relay: other.1 });
+    (to(Side::A, b.clone()), to(Side::B, a))
+}
+
+pub fn pair_of(secret_hex: &str) -> Option<String> {
+    let secret = crate::encode::unhex(secret_hex.trim()).filter(|s| s.len() == 32)?;
+    let mut out = [0u8; 8];
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(SCHEMA.as_bytes()), &secret).expand(b"pair", &mut out).expect("8 bytes is a valid length");
+    Some(crate::encode::hex(&out))
+}
+
+/// Who asked, on every message between his towers ([`TEAMMATE`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Teammate {
+    /// The asking computer, by its station.
+    pub computer: String,
+    /// The asking agent's id there.
+    pub agent: String,
+    pub callsign: String,
+    pub hop: u8,
+    /// The agent asked for, as the asking agent named it (`<computer>/<agent>`'s second part).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// The hop of a message an agent sends: 1 on its own or for him, one more than the message that started its
+/// turn when a peer's message did.
+pub fn hop_after(turn_started_by: Option<u8>) -> u8 {
+    turn_started_by.map_or(1, |h| h.saturating_add(1))
+}
+
+/// Whether a message of this hop may go.
+pub fn hop_allowed(hop: u8) -> bool {
+    (1..=HOP_MOST).contains(&hop)
+}
+
+/// Why a pair stopped carrying messages for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Paused {
+    /// This thread has carried [`THREAD_MOST`].
+    Thread,
+    /// The pair has carried [`HOUR_MOST`] in the last hour.
+    Hour,
+}
+
+/// One pair's limits: messages in the last hour, and per thread.
+#[derive(Debug, Default, Clone)]
+pub struct Limits {
+    hour: VecDeque<u64>,
+    threads: HashMap<String, u32>,
+}
+
+impl Limits {
+    /// One more message in `thread`, at `now_ms`, unless a limit is reached: then nothing is counted.
+    pub fn admit(&mut self, thread: &str, now_ms: u64) -> Result<(), Paused> {
+        while self.hour.front().is_some_and(|t| now_ms.saturating_sub(*t) >= HOUR_MS) {
+            self.hour.pop_front();
+        }
+        if self.threads.get(thread).copied().unwrap_or(0) >= THREAD_MOST {
+            return Err(Paused::Thread);
+        }
+        if self.hour.len() >= HOUR_MOST as usize {
+            return Err(Paused::Hour);
+        }
+        self.hour.push_back(now_ms);
+        *self.threads.entry(thread.to_string()).or_default() += 1;
+        Ok(())
+    }
+}
+
+/// Why a message was not taken, as data: on a task's metadata under [`TEAMMATE`] ([`Note`]), and to the agent
+/// that asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "refused", rename_all = "snake_case")]
+pub enum Refused {
+    /// Messages between his computers are turned off on one of them (`airband peers off`).
+    Off,
+    /// The message would be past [`HOP_MOST`].
+    HopLimit { hop: u8 },
+    /// A limit of the pair's was reached; he is asked whether to go on.
+    Paused { why: Paused },
+    /// No agent there answers to that name, and no team of that name to start one in.
+    NoSuchAgent { names: Vec<String> },
+    /// Several agents answer to that name.
+    Several { names: Vec<String> },
+    /// The tower here does not know which of its agents asked.
+    UnknownSender,
+    /// He stopped this thread.
+    Stopped,
+    /// No computer of that name is linked to this one.
+    NoSuchComputer { names: Vec<String> },
+    /// The other computer could not be reached.
+    Unreachable,
+    /// The other computer's airband does not speak this protocol.
+    OtherVersion,
+    /// He refused to start an agent there, or did not answer.
+    NotStarted,
+    /// The agent's tool turned the message away.
+    TurnedAway,
+}
+
+/// Where a task stands beyond its A2A state: why it was refused, or what it waits on. On its metadata under
+/// [`TEAMMATE`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Refused>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<Waiting>,
+    /// The agent there that has it, by callsign, once it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub hop: u8,
+}
+
+/// What a task that has not yet reached its agent waits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Waiting {
+    /// The agent's session holds outside messages for him at the keyboard: nothing counts it delivered until
+    /// the session takes it.
+    AtKeyboard,
+    /// The agent is in the middle of a turn: it gets the message when that ends.
+    Queued,
+    /// The agent is not running: a card on his phone asks whether to start one.
+    StartCard,
+}
+
+/// `GET /v1/peer/cards`: this computer, and one card for each of its agents.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cards {
+    /// This computer's station.
+    pub computer: String,
+    pub agents: Vec<a2a::AgentCard>,
+}
+
+/// What a card says of an agent beyond A2A's fields: on its capabilities, under [`TEAMMATE`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Card {
+    pub agent: String,
+    pub callsign: String,
+    pub team: String,
+    pub working: bool,
+}
+
+impl Card {
+    /// The A2A card for this agent on `computer` (its station) at `tower` (its id).
+    pub fn a2a(&self, tower: &str) -> a2a::AgentCard {
+        a2a::AgentCard {
+            name: self.callsign.clone(),
+            description: format!("An agent in {}.", self.team),
+            supported_interfaces: vec![a2a::AgentInterface { url: format!("tower://{tower}"), protocol_binding: BINDING.into(), protocol_version: A2A_VERSION.into() }],
+            version: SCHEMA.into(),
+            capabilities: a2a::AgentCapabilities { streaming: false, push_notifications: false, extensions: vec![a2a::AgentExtension { uri: TEAMMATE.into(), description: None, required: true, params: Some(serde_json::to_value(self).expect("a card writes")) }] },
+            default_input_modes: vec!["text/plain".into()],
+            default_output_modes: vec!["text/plain".into()],
+            skills: Vec::new(),
+        }
+    }
+    /// What an A2A card of his towers' says of its agent.
+    pub fn of(card: &a2a::AgentCard) -> Option<Card> {
+        card.capabilities.extensions.iter().find(|e| e.uri == TEAMMATE).and_then(|e| e.params.clone()).and_then(|p| serde_json::from_value(p).ok())
+    }
+}
+
+/// An agent on another computer, as an agent names it: `<computer>/<agent>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    pub computer: String,
+    pub agent: String,
+}
+
+impl Address {
+    /// `mac/airband`: a computer and an agent, each named, with one `/` between.
+    pub fn parse(said: &str) -> Option<Address> {
+        let (computer, agent) = said.split_once('/')?;
+        let (computer, agent) = (computer.trim(), agent.trim());
+        (!computer.is_empty() && !agent.is_empty() && !agent.contains('/')).then(|| Address { computer: computer.into(), agent: agent.into() })
+    }
+}
+
+impl std::fmt::Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.computer, self.agent)
+    }
+}
+
+/// What an agent on this computer is asking with, to its own tower (`/v1/agent/send` and the rest).
+pub mod local {
+    use super::*;
+
+    /// Which agent is asking, as the command it ran can tell: the id a holder gave it, the id a delivery command
+    /// is run with, and the processes it runs under. The tower takes the first it knows, and refuses one it
+    /// knows by none.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Sender {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub held: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub ancestors: Vec<u32>,
+    }
+
+    /// `POST /v1/agent/send`.
+    #[derive(Clone, Serialize, Deserialize)]
+    pub struct Send {
+        pub from: Sender,
+        pub to: Address,
+        pub text: String,
+        /// The thread it goes on (A2A's `contextId`): a new one when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub thread: Option<String>,
+    }
+
+    impl std::fmt::Debug for Send {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("Send").field("from", &self.from).field("to", &self.to).field("text", &crate::redact::Withheld(&self.text)).field("thread", &self.thread).finish()
+        }
+    }
+
+    /// A task as the agent that asked sees it.
+    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+    pub struct TaskView {
+        pub id: String,
+        pub to: Address,
+        pub thread: String,
+        pub state: a2a::TaskState,
+        /// What the agent there answered, once it has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reply: Option<String>,
+        #[serde(default)]
+        pub note: Note,
+    }
+
+    impl std::fmt::Debug for TaskView {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("TaskView").field("id", &self.id).field("to", &self.to).field("state", &self.state).field("reply", &self.reply.as_deref().map(crate::redact::Withheld)).field("note", &self.note).finish()
+        }
+    }
+
+    /// `GET /v1/agent/task/{id}`: held open up to `wait` seconds until the task changes.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct TaskQuery {
+        #[serde(default)]
+        pub wait: u64,
+    }
+
+    /// `GET /v1/agent/peers`: the computers this one is linked to, and their agents.
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct Peers {
+        /// Turned off here (`airband peers off`).
+        pub off: bool,
+        pub computers: Vec<Computer>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct Computer {
+        pub name: String,
+        /// Its agents, when it answered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub agents: Option<Vec<Card>>,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_computers_are_told_one_secret_opposite_sides_and_each_others_name() {
+        let secret = "ab".repeat(32);
+        let (to_a, to_b) = introductions(&secret, ("mac", Some("https://r.one".into())), ("windows", None));
+        let (Change::Introduce(a), Change::Introduce(b)) = (to_a, to_b) else { panic!("not introductions") };
+        assert_eq!((a.side, a.name.as_str(), a.relay), (Side::A, "windows", None));
+        assert_eq!((b.side, b.name.as_str(), b.relay.as_deref()), (Side::B, "mac", Some("https://r.one")));
+        assert_eq!(pair_of(&a.secret), pair_of(&b.secret));
+    }
+
+    #[test]
+    fn a_hop_is_one_on_its_own_and_one_more_in_a_turn_a_peer_started_and_three_is_the_most() {
+        assert_eq!(hop_after(None), 1);
+        assert_eq!(hop_after(Some(1)), 2);
+        assert_eq!(hop_after(Some(3)), 4);
+        assert!(hop_allowed(1) && hop_allowed(HOP_MOST));
+        assert!(!hop_allowed(0) && !hop_allowed(HOP_MOST + 1) && !hop_allowed(hop_after(Some(HOP_MOST))));
+        assert_eq!(hop_after(Some(u8::MAX)), u8::MAX);
+    }
+
+    #[test]
+    fn a_pair_carries_twenty_in_a_thread_and_sixty_an_hour_and_counts_nothing_it_refuses() {
+        let mut l = Limits::default();
+        for _ in 0..THREAD_MOST {
+            l.admit("t1", 1_000).unwrap();
+        }
+        assert_eq!(l.admit("t1", 1_000), Err(Paused::Thread));
+        // another thread is its own
+        for n in 0..(HOUR_MOST - THREAD_MOST) {
+            l.admit(&format!("t{}", n + 2), 2_000).unwrap();
+        }
+        assert_eq!(l.admit("tx", 3_000), Err(Paused::Hour));
+        // an hour after the first ones, room again
+        assert!(l.admit("tx", 1_000 + HOUR_MS).is_ok());
+    }
+
+    #[test]
+    fn a_pair_is_named_alike_at_both_ends_and_the_name_says_nothing_of_the_secret() {
+        let secret = crate::relay::new_secret();
+        let pair = pair_of(&secret).unwrap();
+        assert_eq!(pair.len(), 16);
+        assert_eq!(Some(pair.clone()), pair_of(&secret));
+        assert!(!secret.contains(&pair));
+        assert!(pair_of("abc").is_none());
+    }
+
+    #[test]
+    fn an_introduction_never_shows_its_secret_and_reads_as_the_phone_writes_it() {
+        let secret = crate::relay::new_secret();
+        let intro = Change::Introduce(Introduction { secret: secret.clone(), side: Side::B, name: "mac".into(), relay: Some("https://relay.test".into()) });
+        assert!(!format!("{intro:?}").contains(&secret));
+        let written = serde_json::to_value(&intro).unwrap();
+        assert_eq!((written["change"].as_str(), written["side"].as_str()), (Some("introduce"), Some("b")));
+        assert_eq!(serde_json::from_value::<Change>(written).unwrap(), intro);
+        assert_eq!(serde_json::from_str::<Change>(r#"{"change":"stop","pair":"0011"}"#).unwrap(), Change::Stop { pair: "0011".into() });
+    }
+
+    #[test]
+    fn an_address_is_a_computer_and_an_agent() {
+        assert_eq!(Address::parse("mac/airband 2"), Some(Address { computer: "mac".into(), agent: "airband 2".into() }));
+        for no in ["mac", "/airband", "mac/", "a/b/c", ""] {
+            assert_eq!(Address::parse(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn a_card_says_who_the_agent_is_and_is_read_back() {
+        let c = Card { agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true };
+        let card = c.a2a("0123");
+        assert_eq!(card.supported_interfaces[0].protocol_binding, BINDING);
+        assert_eq!(card.supported_interfaces[0].url, "tower://0123");
+        assert_eq!(Card::of(&card), Some(c));
+    }
+}

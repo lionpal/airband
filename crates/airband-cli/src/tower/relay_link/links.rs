@@ -1,16 +1,15 @@
 //! The watcher of the settings: a pairing added by `airband pair` starts being served, one removed by `airband
 //! unpair` stops, and a changed relay address moves everything, all without restarting the tower.
 use super::super::{App, log};
-use super::{Ended, Serve};
-use crate::config::PairedRadio;
+use super::{Ended, Serve, Wanted};
 use axum::Router;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::runtime::Handle;
 
-/// A link: its relay and its pairing.
-pub(super) type Link = (Option<String>, PairedRadio);
+/// A link: its relay and what it serves.
+pub(super) type Link = (Option<String>, Wanted);
 
 /// The links the watcher keeps: each that is up, with the way to stop it, and those that ended for good, never
 /// opened again while that pairing stands.
@@ -26,7 +25,16 @@ impl Links {
         // the settings now, with their keys: ones read without them never take the place of these
         let cfg = app.cfg();
         // every pairing is served straight, at the tower's own addresses; through the relay too when there is one
-        let wanted: Vec<Link> = cfg.pairings.iter().map(|p| (cfg.relay.clone(), p.clone())).collect();
+        let mut wanted: Vec<Link> = cfg.pairings.iter().map(|p| (cfg.relay.clone(), Wanted::Radio(p.clone()))).collect();
+        // and the channel toward this computer of each of his others it was introduced to, while he has messages
+        // between computers on (experimental, off until he turns it on); turned off, what was open is let go
+        if cfg.peers_on {
+            wanted.extend(cfg.peers.iter().map(|p| (cfg.relay.clone(), Wanted::Peer(p.clone()))));
+        } else {
+            // on the runtime, as what it lets go tells agents through it
+            let _on_runtime = handle.enter();
+            super::super::peers::turned_off(app);
+        }
         self.finished.retain(|key| wanted.contains(key));
         self.join_ended(app, &wanted);
         self.running.retain(|key, (stop, _)| {
@@ -34,9 +42,9 @@ impl Links {
             if !keep {
                 stop.store(true, Ordering::SeqCst);
                 app.served.forget(&key.1);
-                if let Some(channel) = super::super::push::channel_of(&key.1) {
+                if let Some(channel) = key.1.channel() {
                     app.trail.link(&channel, None);
-                    log(format!("{} is no longer served", super::super::radio_tag(&channel)));
+                    log(format!("{} is no longer served", tag_of(&key.1, &channel)));
                 }
             }
             keep
@@ -69,16 +77,31 @@ impl Links {
             match serving.join() {
                 // ended for good: its straight route goes with it, so a phone no longer paired, or whose
                 // channel the relay keeps closed, is not answered on the local network either
-                Ok(Ended::Closed | Ended::Unpaired) => {
+                Ok(Ended::Closed) => {
+                    app.served.forget(&key.1);
+                    self.finished.insert(key);
+                }
+                // it saw itself let go, and is wanted again by now: messages between his computers turned off
+                // and on between two looks. A radio's pairing undone is never wanted again.
+                Ok(Ended::Unpaired) if matches!(key.1, Wanted::Peer(_)) => log(format!("{} is wanted again; serving it again", key.1.channel().map(|c| tag_of(&key.1, &c)).unwrap_or_default())),
+                Ok(Ended::Unpaired) => {
                     app.served.forget(&key.1);
                     self.finished.insert(key);
                 }
                 // by its channel, never by the name he gave the pairing
-                Ok(Ended::Stopped) | Err(_) => match super::super::push::channel_of(&key.1) {
-                    Some(channel) => log(format!("the link serving {} stopped; starting it again", super::super::radio_tag(&channel))),
+                Ok(Ended::Stopped) | Err(_) => match key.1.channel() {
+                    Some(channel) => log(format!("the link serving {} stopped; starting it again", tag_of(&key.1, &channel))),
                     None => log("the link serving a pairing stopped; starting it again"),
                 },
             }
         }
+    }
+}
+
+/// What the log calls what a link serves: a radio by its channel, a peer by its pair.
+fn tag_of(wanted: &Wanted, channel: &str) -> String {
+    match wanted {
+        Wanted::Radio(_) => super::super::radio_tag(channel),
+        Wanted::Peer(p) => super::super::peers::tag(&p.pair()),
     }
 }

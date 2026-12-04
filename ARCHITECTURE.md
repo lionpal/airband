@@ -297,10 +297,22 @@ What each address serves:
 Each computer runs its own tower and has its own pairing link. The app runs one radio per link and shows them
 as one inbox, each message labelled with its computer's name (the tower's `station`, by default the short host
 name). An answer goes back through the radio its question came from. On a call only one computer has the floor
-at a time. Towers do not talk to each other; the radio carries what they need. It tells the later of two towers
-which numbered names the other uses (`POST taken`), so no two agents on his screen are called the same. It
-sends the agents of his other computers with what he says (`others`), so a tower can answer that his words are
-for one of those (`elsewhere`).
+at a time. Apart from his agents asking each other (below), towers do not talk to each other; the radio
+carries what they need. It tells the later of two towers which numbered names the other uses (`POST taken`), so
+no two agents on his screen are called the same. It sends the agents of his other computers with what he says
+(`others`), so a tower can answer that his words are for one of those (`elsewhere`).
+
+Agents on one of his computers can ask agents on another (`airband.peer/1`, docs/protocols.md), an
+experimental feature off until he turns it on (Settings, under Experimental, or `airband peers on`). His phone
+introduces the towers, as it is the one place both are paired: it makes a secret for the two alone and gives it to
+each over the sealed channel it already has (`POST /v1/radio/peer`). Each tower pulls the channel toward itself
+at the relay, sealed with keys of that secret alone, and calls the other's as a radio calls its tower; the relay
+is unchanged and sees what it sees of a radio. What a peer key opens goes to `tower/peers/inbound.rs`, which
+answers A2A's methods and the agents' cards and refuses every other path, so a peer can never answer a card,
+change a setting, start, take over or switch anything. An agent sends with `airband send <computer>/<agent>` or
+`airband mcp`; the message is delivered framed as another agent's, and its answer comes back as a task's end.
+The tower keeps the hop limit, per-pair limits and his off switch (`airband peers off`) from its own records. A
+team with no agent running gets a card on his phone first, naming who asked.
 
 ## Pictures
 

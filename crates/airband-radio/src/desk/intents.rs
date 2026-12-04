@@ -104,6 +104,14 @@ pub(crate) struct Intents {
     /// at all until he first turns it on: off.
     #[serde(default)]
     pub(crate) for_phone: Option<Intent<bool>>,
+    /// Whether agents on his computers can message each other (experimental). Nothing at all until he first
+    /// turns it on: off.
+    #[serde(default)]
+    pub(crate) peers: Option<Intent<bool>>,
+    /// Which two of his computers this phone has introduced to each other, the lower id first (`desk/peers.rs`):
+    /// their names alone, never the secret they were given.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(crate) introduced: std::collections::BTreeSet<(StationId, StationId)>,
 }
 
 /// `intents.json` (`airband.kept.intents/1`; version 0, from before versions, has the same shape).
@@ -134,6 +142,9 @@ impl Intents {
     pub(crate) fn want_for_phone(&mut self, on: bool) -> bool {
         Self::want(&mut self.for_phone, on)
     }
+    pub(crate) fn want_peers(&mut self, on: bool) -> bool {
+        Self::want(&mut self.peers, on)
+    }
     /// Let go of how computers not in `paired` stood with each: they are no longer his. True when any was.
     pub(crate) fn paired_only(&mut self, paired: &std::collections::HashSet<StationId>) -> bool {
         fn slot<T>(intent: &mut Option<Intent<T>>, paired: &std::collections::HashSet<StationId>) -> bool {
@@ -143,7 +154,12 @@ impl Intents {
             intent.per.len() < had
         }
         // each slot is let go of, whichever had any
-        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.for_phone, paired)].contains(&true)
+        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.for_phone, paired), slot(&mut self.peers, paired), {
+            let had = self.introduced.len();
+            self.introduced.retain(|(a, b)| paired.contains(a) && paired.contains(b));
+            self.introduced.len() < had
+        }]
+        .contains(&true)
     }
 }
 
@@ -165,6 +181,8 @@ impl crate::kept::Rejoin for Intents {
         slot(&mut self.tools, since.tools);
         slot(&mut self.brief, since.brief);
         slot(&mut self.for_phone, since.for_phone);
+        slot(&mut self.peers, since.peers);
+        self.introduced.extend(since.introduced);
     }
 }
 
@@ -218,8 +236,8 @@ mod tests {
     #[test]
     fn what_was_wanted_while_the_file_could_not_be_read_is_what_is_wanted() {
         let target = |t: &str| PushTarget { provider: airband_core::relay::PushService::Apns, token: t.into() };
-        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, for_phone: None };
-        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, for_phone: None };
+        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, for_phone: None, peers: None, introduced: Default::default() };
+        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, for_phone: None, peers: None, introduced: Default::default() };
         found.rejoin(since);
         let push = found.push.unwrap();
         assert_eq!((push.wanted.token.as_str(), push.rev), ("new", 6), "an answer to the file's older one would count for the new one");
