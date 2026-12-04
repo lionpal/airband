@@ -146,12 +146,13 @@ or either tower's log. Windows named pipes go in the `windows` suite. Never his 
 | 2 | `airband.radio/10`, thread view, Stop, cards that name the asker, start-on-request; app release through TestFlight and his OK | 3 days |
 | 3 | `airband mcp`, signed Agent Cards (JWS, as A2A §8.4 allows) | 2 days |
 
-## Open questions for Charles
+## Decided (Charles, 2026-12-04)
 
-1. Introduce all your computers at once, or pair by pair? Should a newly paired computer join automatically?
-2. When the target agent isn't running, is a card every time right, or do you want a standing OK for some
-   folders (say, airband on the Mac)?
-3. Claude Code sessions you run with permissions bypassed hold outside messages for you at the keyboard. Should
-   teammate messages go only to agents the tower runs (held), or to your terminal sessions too?
-4. Should a finished thread notify you, or stay quiet unless something waits on you?
-5. Agents on your computers only, for now? A2A would later let outside agents in. This design shuts them out.
+1. All his computers are introduced at once, and a newly paired computer joins automatically.
+2. A target agent that isn't running is started only after a card on his phone, every time.
+3. Messages reach every agent on the other computer the tower knows of: the agents it runs and his own
+   terminal sessions alike. A Claude Code session run with permissions bypassed holds an outside message for
+   him at the keyboard; the thread on the phone says it is waiting there, and nothing treats it as delivered
+   until the session takes it.
+4. A finished thread stays quiet unless something waits on him.
+5. His own computers only. Outside agents stay out.
