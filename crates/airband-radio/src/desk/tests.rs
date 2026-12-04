@@ -1205,6 +1205,7 @@ mod mic;
 mod opening;
 mod paste;
 mod pins;
+mod recent;
 mod reopen;
 mod scenarios;
 mod sending;
