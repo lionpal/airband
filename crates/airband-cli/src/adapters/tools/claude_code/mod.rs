@@ -531,7 +531,7 @@ static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { l
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, and
 /// switch between logins.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }), context: Some(context), advice: Some(advice) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }), advice: Some(advice) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
@@ -543,15 +543,6 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(HARNESS)
 };
-
-/// Words for the agent as a session starts: its SessionStart hook's `additionalContext`. Never for a script's
-/// `claude -p`, which reports nothing either.
-fn context(hook: &Value, words: &str) -> Option<String> {
-    if headless() {
-        return None;
-    }
-    crate::adapters::hooks::start_context(HOOKS, hook, words)
-}
 
 /// A version as Claude Code writes it ("2.1.335"), its numbers in order; nothing for anything else. Only the
 /// first word is read: it writes its name after (`2.1.335 (Claude Code)`).

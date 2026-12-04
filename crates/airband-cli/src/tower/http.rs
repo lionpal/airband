@@ -435,17 +435,10 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn writing_for_his_phone_is_off_until_a_radio_turns_it_on_and_off_again() {
+    async fn an_older_phone_saying_agents_write_for_it_is_answered_so_it_stops_sending_it() {
         let app = app("for-phone");
-        assert!(!app.cfg().for_phone);
         let post = |body: &str| Request::builder().method("POST").uri("/v1/radio/for-phone").header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).header("content-type", "application/json").extension(RadioId("kitchen".into())).body(axum::body::Body::from(body.to_string())).unwrap();
         assert_eq!(router(app.clone()).oneshot(post(r#"{"on":true}"#)).await.unwrap().status(), 200);
-        assert!(app.cfg().for_phone);
-        assert_eq!(router(app.clone()).oneshot(post(r#"{"on":false}"#)).await.unwrap().status(), 200);
-        assert!(!app.cfg().for_phone);
-        // a body that does not say is refused, and changes nothing
-        assert!(router(app.clone()).oneshot(post("{}")).await.unwrap().status().is_client_error());
-        assert!(!app.cfg().for_phone);
     }
 
     #[tokio::test]

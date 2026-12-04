@@ -38,11 +38,6 @@ pub(crate) struct Config {
     /// for the usual text (`airband_core::summary`). Only that part of the question is his. Never logged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) summary_brief: Option<String>,
-    /// Every new agent session that reports here is told, as it starts, that he reads it on his phone, and how to
-    /// write for that (`adapters::for_phone`): set on his phone or with `airband for-phone on`. Off until he turns it
-    /// on; turned off, sessions started after that are told nothing.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) for_phone: bool,
     /// The keys he has given, each under the id of the provider it is for. What uses a key (summaries) holds
     /// its value in memory, and is read with it from here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

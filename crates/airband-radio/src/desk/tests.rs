@@ -1398,27 +1398,6 @@ fn his_summary_brief_starts_as_the_usual_text_is_kept_and_reset() {
 }
 
 #[test]
-fn writing_for_his_phone_is_off_until_he_turns_it_on_and_every_computer_is_owed_each_change() {
-    let dir = std::env::temp_dir().join(format!("airband-for-phone-{}", random_hex(4)));
-    std::fs::create_dir_all(&dir).unwrap();
-    let at = dir.display().to_string();
-    let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
-    desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
-    assert!(!desk.for_phone(), "off until he turns it on");
-    assert!(desk.shared.state.lock().unwrap().intents.now.for_phone.is_none(), "no computer is told anything until then");
-    desk.set_for_phone(true);
-    assert!(desk.for_phone());
-    let kept = crate::desk::intents::KeptIntents::open(&at).now.for_phone.unwrap();
-    assert!(kept.wanted && kept.owed(&StationId::new("mini")), "kept, and owed to a computer not told yet");
-    // turned off: a new one, owed again to every computer
-    desk.set_for_phone(false);
-    let kept = crate::desk::intents::KeptIntents::open(&at).now.for_phone.unwrap();
-    assert!(!kept.wanted && kept.rev == 2);
-    assert!(!desk.for_phone());
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
 fn agents_messaging_each_other_is_off_until_he_turns_it_on_and_turned_off_his_computers_let_go() {
     let dir = std::env::temp_dir().join(format!("airband-peers-{}", random_hex(4)));
     std::fs::create_dir_all(&dir).unwrap();
@@ -2344,12 +2323,12 @@ fn what_is_kept_about_a_computer_he_unpaired_goes() {
     let (mini, macbook) = (state.computers[0].id(), state.computers[1].id());
     state.read.marks.pictures.insert(mini.to_string(), ComputerPicture::Laptop);
     state.read.marks.pictures.insert(macbook.to_string(), ComputerPicture::Laptop);
-    let _ = state.intents.change(|i| i.want_for_phone(true));
-    state.intents.now.for_phone.as_mut().unwrap().per.extend([(mini.clone(), Delivery::Done), (macbook.clone(), Delivery::Done)]);
+    let _ = state.intents.change(|i| i.want_peers(true));
+    state.intents.now.peers.as_mut().unwrap().per.extend([(mini.clone(), Delivery::Done), (macbook.clone(), Delivery::Done)]);
     let saves = super::forget_unpaired(&mut state, &HashSet::from([mini.clone()]));
     assert_eq!(saves.len(), 2);
     assert_eq!(state.read.marks.pictures.keys().cloned().collect::<Vec<_>>(), [mini.to_string()]);
-    assert_eq!(state.intents.now.for_phone.as_ref().unwrap().per.keys().collect::<Vec<_>>(), [&mini]);
+    assert_eq!(state.intents.now.peers.as_ref().unwrap().per.keys().collect::<Vec<_>>(), [&mini]);
     // the same again lets go of nothing
     assert!(super::forget_unpaired(&mut state, &HashSet::from([mini])).is_empty());
 }

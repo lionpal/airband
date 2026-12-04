@@ -245,7 +245,7 @@ async fn every_prompt_as_sent_assumes_nobodys_gender() {
     sent.extend(crate::lock::held(&model.heard).iter().cloned());
     sent.push(Followup { before: "Before.".into(), choices: vec!["one".into()], said: "one", which: "which", names: "one", new_message: "asks", even: "", form: "{}", fields: "" }.question());
     // what an agent reads as its session starts, and the instructions shown in Settings
-    sent.extend([crate::tower::deliver::FROM_PHONE.to_string(), crate::adapters::FOR_PHONE.to_string(), airband_core::summary::USUAL.to_string(), BRIEF.to_string()]);
+    sent.extend([crate::tower::deliver::FROM_PHONE.to_string(), airband_core::summary::USUAL.to_string(), BRIEF.to_string()]);
     let found: Vec<String> = sent.iter().flat_map(|s| gendered(s)).collect();
     assert!(found.is_empty(), "say \"the user\" or \"you\":\n{}", found.join("\n"));
 }

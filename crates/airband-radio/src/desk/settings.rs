@@ -44,8 +44,6 @@ pub struct DeskSettings {
     pub downloads: Option<DownloadAsk>,
     /// How his summaries are to be written, the whole text.
     pub brief: String,
-    /// New agent sessions are told he reads them on his phone.
-    pub for_phone: bool,
     /// Agents on his computers can message each other: experimental, off until he turns it on.
     pub peers: bool,
     /// Agents can start agents on his other computers without asking him first: experimental, off until he turns
@@ -231,7 +229,6 @@ impl Desk {
             contact: crate::choices::contact_note(ContactFrom::Settings),
             downloads: self.downloads_wanted(),
             brief: self.summary_brief(),
-            for_phone: self.for_phone(),
             peers: self.peers_on(),
             peers_start: self.peers_start_on(),
         })

@@ -100,10 +100,6 @@ pub(crate) struct Intents {
     /// Nothing at all until he first changes it.
     #[serde(default)]
     pub(crate) brief: Option<Intent<Brief>>,
-    /// Whether each new agent session is told that he reads it on his phone, and how to write for that. Nothing
-    /// at all until he first turns it on: off.
-    #[serde(default)]
-    pub(crate) for_phone: Option<Intent<bool>>,
     /// Whether agents on his computers can message each other (experimental). Nothing at all until he first
     /// turns it on: off.
     #[serde(default)]
@@ -143,9 +139,6 @@ impl Intents {
     pub(crate) fn want_brief(&mut self, brief: Option<String>) -> bool {
         Self::want(&mut self.brief, Brief(brief))
     }
-    pub(crate) fn want_for_phone(&mut self, on: bool) -> bool {
-        Self::want(&mut self.for_phone, on)
-    }
     pub(crate) fn want_peers(&mut self, on: bool) -> bool {
         Self::want(&mut self.peers, on)
     }
@@ -161,7 +154,7 @@ impl Intents {
             intent.per.len() < had
         }
         // each slot is let go of, whichever had any
-        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.for_phone, paired), slot(&mut self.peers, paired), slot(&mut self.peers_start, paired), {
+        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.peers, paired), slot(&mut self.peers_start, paired), {
             let had = self.introduced.len();
             self.introduced.retain(|(a, b)| paired.contains(a) && paired.contains(b));
             self.introduced.len() < had
@@ -187,7 +180,6 @@ impl crate::kept::Rejoin for Intents {
         slot(&mut self.push, since.push);
         slot(&mut self.tools, since.tools);
         slot(&mut self.brief, since.brief);
-        slot(&mut self.for_phone, since.for_phone);
         slot(&mut self.peers, since.peers);
         slot(&mut self.peers_start, since.peers_start);
         self.introduced.extend(since.introduced);
@@ -242,10 +234,18 @@ mod tests {
     use crate::kept::Rejoin;
 
     #[test]
+    fn a_file_kept_while_agents_could_be_told_to_write_for_his_phone_still_opens_with_the_rest() {
+        let kept = r#"{"brief":{"rev":3,"wanted":"Short.","per":{}},"for_phone":{"rev":1,"wanted":true,"per":{}},"peers":{"rev":2,"wanted":true,"per":{}}}"#;
+        let opened: Intents = serde_json::from_str(kept).unwrap();
+        assert_eq!(opened.brief.map(|b| b.rev), Some(3));
+        assert_eq!(opened.peers.map(|p| p.wanted), Some(true));
+    }
+
+    #[test]
     fn what_was_wanted_while_the_file_could_not_be_read_is_what_is_wanted() {
         let target = |t: &str| PushTarget { provider: airband_core::relay::PushService::Apns, token: t.into() };
-        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, for_phone: None, peers: None, peers_start: None, introduced: Default::default() };
-        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, for_phone: None, peers: None, peers_start: None, introduced: Default::default() };
+        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, introduced: Default::default() };
+        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, introduced: Default::default() };
         found.rejoin(since);
         let push = found.push.unwrap();
         assert_eq!((push.wanted.token.as_str(), push.rev), ("new", 6), "an answer to the file's older one would count for the new one");

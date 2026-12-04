@@ -393,8 +393,6 @@ pub enum IntentKind {
     Tools,
     /// How his summaries are to be written, in his words.
     Brief,
-    /// Whether new agent sessions are told to write for his phone.
-    ForPhone,
     /// Whether agents on his computers can message each other (experimental).
     Peers,
     /// Whether an agent can have one started on another of his computers without asking him (experimental).
