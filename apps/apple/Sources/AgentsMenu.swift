@@ -21,6 +21,8 @@ struct AgentsMenu: View {
     /// An agent given back to a terminal: what carries it on there, shown for him to copy.
     @State private var givenBack: DeskGivenBack?
     @State private var newTeam = ""
+    /// Why the agent he dragged did not move, in the core's words, while it is shown.
+    @State private var notMoved: String?
     /// The list of the agents he put away is open.
     @State private var archivedOpen = false
 
@@ -45,7 +47,7 @@ struct AgentsMenu: View {
     /// An agent dropped on a team, or on one of its agents, joins that team.
     private func drop(_ ids: [String], on room: String) -> Bool {
         guard let agent = ids.first.flatMap({ model.member($0)?.agent }) else { return false }
-        model.moveAgent(agent, to: .room(room: room))
+        model.moveAgent(agent, to: .room(room: room)) { notMoved = $0 }
         return true
     }
 
@@ -97,6 +99,7 @@ struct AgentsMenu: View {
                             ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
                                 Button("Move to \(other.name)") { model.moveAgent(agent, to: .room(room: other.id)) }
                             }
+                            if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
                             Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
                             if !agent.held && !agent.beingTakenOver {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
@@ -182,6 +185,9 @@ struct AgentsMenu: View {
             Button("Cancel", role: .cancel) { founding = nil }
         } message: {
             Text(founding.map { "\($0.callsign) moves to it." } ?? "")
+        }
+        .alert(notMoved ?? "", isPresented: $notMoved.isSet()) {
+            Button("OK", role: .cancel) { notMoved = nil }
         }
         .alert("Rename team", isPresented: $renaming.isSet()) {
             TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()

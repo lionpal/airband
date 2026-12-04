@@ -1263,8 +1263,11 @@ fn an_agent_moves_only_to_a_team_on_its_own_computer() {
     let (agent, elsewhere) = (state.computers[0].agents[0].id.clone(), state.computers[1].agents[0].room.clone());
     let desk = desk_of(state);
     // the two computers are told apart by id
+    let callsign = desk.view().rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.id == agent).unwrap().callsign.clone();
     let moved = desk.move_agent(agent, DeskTeamPick::Room { room: elsewhere });
-    assert!(matches!(&moved, Err(RadioError::Told { reason }) if reason == "An agent can only move to a team on its own computer."), "{moved:?}");
+    // he is told why, naming the agent and the computer it is on
+    let why = format!("{callsign} can only join a team on mini.");
+    assert!(matches!(&moved, Err(RadioError::Told { reason }) if *reason == why), "{moved:?}");
 }
 
 #[test]
@@ -1298,6 +1301,9 @@ fn the_core_says_whom_he_can_stop_where_an_agent_can_move_and_which_answers_woul
     assert_eq!(member("shop two").move_to, [backoffice]);
     assert_eq!(member("backoffice login fix").move_to, std::slice::from_ref(&shop));
     assert!(member("ff one").move_to.is_empty());
+    // one alone on its computer goes to none of the teams shown, and the menu says why in place of nothing
+    assert_eq!(member("ff one").cannot_move, format!("{} can only join a team on macbook.", member("ff one").callsign));
+    assert!(member("shop two").cannot_move.is_empty() && member("backoffice login fix").cannot_move.is_empty());
     // an answer from here would not count only for an agent the tower does not run
     let apart = |id: &str| view.feed.iter().find(|m| m.id == id).unwrap().answer_apart;
     assert!(!apart("q1") && apart("q2"));

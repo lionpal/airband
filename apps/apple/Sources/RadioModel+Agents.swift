@@ -314,9 +314,14 @@ extension RadioModel {
     }
 
     /// Put an agent in another team: a room on screen, or a new team of the name he typed.
-    func moveAgent(_ agent: DeskMember, to pick: DeskTeamPick) {
+    /// Move an agent to another team. What stopped it, in the core's words, goes to `refused` when given (the
+    /// list of agents says it where he dragged), else to the line at the foot of the chat.
+    func moveAgent(_ agent: DeskMember, to pick: DeskTeamPick, refused: ((String) -> Void)? = nil) {
         if case .new(let name) = pick, teamName(written: name).isEmpty { return }
-        tell("It did not move.", { try self.desk.moveAgent(agent: agent.id, to: pick) }) {}
+        ask("It did not move.", { try self.desk.moveAgent(agent: agent.id, to: pick) }) { _, wrong in
+            guard let wrong else { return }
+            if let refused { refused(wrong) } else { self.problem = wrong }
+        }
     }
 
     /// Play a video: the core says where it plays from, the phone or his computer, and how fetching it stands
