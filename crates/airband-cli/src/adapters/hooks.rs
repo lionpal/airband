@@ -76,7 +76,7 @@ pub(crate) fn start_context<K: Kind>(list: &[(K, On)], hook: &Value, words: &str
 }
 
 /// The mark on a hook airband put in a tool's settings: an argument the hook command passes over.
-const OURS: &str = "--put-there-by-airband";
+pub(crate) const OURS: &str = "--put-there-by-airband";
 
 /// One event a tool is asked to run `airband hook <name>` on, by the name the tool gives it. A tool lists each
 /// with what it is to its own reading (`[(K, On)]`), and that list is the one place the name is written.

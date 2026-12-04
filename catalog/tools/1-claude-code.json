@@ -191,6 +191,18 @@
     "<synthetic>"
   ],
   "with": {
+    "mcp_servers": {
+      "file": ".claude.json",
+      "grammar": "json",
+      "at": [
+        "mcpServers"
+      ],
+      "command": "split",
+      "with": {
+        "type": "stdio",
+        "env": {}
+      }
+    },
     "program": "claude",
     "accounts_api": "https://api.anthropic.com",
     "accounts_token": "https://platform.claude.com/v1/oauth/token",

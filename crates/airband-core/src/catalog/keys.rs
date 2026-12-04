@@ -63,6 +63,9 @@ crate::row_keys! {
         AccountId = "account_id",
         /// What it calls each of its tools, and how each is shown.
         Tools = "tools",
+        /// How its own user-level settings list the MCP servers its agents can call, so airband's can be put
+        /// there and taken out (`adapters/mcp_servers.rs` reads its shape).
+        McpServers = "mcp_servers",
     }
 }
 

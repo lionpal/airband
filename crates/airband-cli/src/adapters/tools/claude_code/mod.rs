@@ -456,6 +456,12 @@ fn file_safe(session: &str) -> bool {
 
 // ---- setting Claude Code up to report: its hooks, in its own settings file ----
 
+/// Where its user-level list of MCP servers is (`~/.claude.json`, or the one in its moved folder), when Claude
+/// Code is on this computer.
+fn mcp_folder() -> Option<std::path::PathBuf> {
+    claude_home().is_dir().then(|| crate::adapters::moved_home(HARNESS).unwrap_or_else(crate::config::home))
+}
+
 /// Where Claude Code keeps its settings, sessions and transcripts, as its row has it.
 fn claude_home() -> std::path::PathBuf {
     crate::adapters::tool_home(HARNESS)
@@ -533,6 +539,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     ran: Some(ran),
     accounts: Some(&ACCOUNTS),
     commands: Some(|agent, _listed| commands::commands(agent)),
+    mcp: Some(mcp_folder),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(HARNESS)
 };

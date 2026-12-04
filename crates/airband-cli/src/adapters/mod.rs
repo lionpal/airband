@@ -20,6 +20,7 @@ pub(crate) mod commands;
 pub(crate) mod hooks;
 pub(crate) mod leave;
 pub(crate) mod lines;
+pub(crate) mod mcp_servers;
 pub(crate) mod report;
 pub(crate) mod socket;
 pub(crate) mod words;
@@ -82,6 +83,9 @@ pub(crate) struct Harness {
     /// session, for a tool that lists them that way (held through the Agent Client Protocol). Nothing when the
     /// tool cannot say. Blocks: it may start the tool for a moment to ask it.
     pub(crate) commands: Option<Commands>,
+    /// For a tool whose own user-level settings can list MCP servers for its agents: the folder its row's
+    /// `mcp_servers.file` is under, when the tool is on this computer (`mcp_servers.rs`).
+    pub(crate) mcp: Option<fn() -> Option<std::path::PathBuf>>,
     /// What its row says that only its own code reads, by name: each tool's `Row`. A row is held to these and
     /// `airband_core::catalog::ToolKey` by a test, which is all that reads it.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -91,7 +95,7 @@ pub(crate) struct Harness {
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, commands: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, commands: None, mcp: None, row: &[] }
     }
 }
 

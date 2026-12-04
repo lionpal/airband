@@ -591,6 +591,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     glance: Some(glance),
     ran: Some(ran),
     commands: Some(commands::commands),
+    mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };

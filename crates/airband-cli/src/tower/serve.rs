@@ -162,6 +162,11 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     }
     {
         let app = on(app);
+        let mut was = None;
+        tasks.thread("coding tools told of the other computers", every::RELAY_LINKS, move || peers::tell_tools(&app, &mut was));
+    }
+    {
+        let app = on(app);
         tasks.thread("permission records", every::PERMISSION_RECORDS, move || permit::look_at_records(&app));
     }
     {

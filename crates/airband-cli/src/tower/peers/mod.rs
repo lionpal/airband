@@ -402,6 +402,25 @@ pub(super) fn turned_off(app: &Arc<App>) {
     }
 }
 
+/// Keep his coding tools told of his other computers: while messages between computers are on here, airband's
+/// MCP server is in each tool's own settings (by `adapters::mcp_servers`, the one way they are written), so
+/// their agents know they can ask agents there; off, it is taken out. Looked at with the settings, and done
+/// only when the switch is not as it was last done (`was`), and once as the tower starts.
+pub(in crate::tower) fn tell_tools(app: &App, was: &mut Option<bool>) {
+    let on = app.cfg().peers_on;
+    if *was == Some(on) {
+        return;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return log(format!("the coding tools could not be told of the other computers: where airband runs from is not known ({e})")),
+    };
+    for line in crate::adapters::mcp_servers::set_all(on, &exe) {
+        log(line);
+    }
+    *was = Some(on);
+}
+
 /// His radio's own words started a turn of this agent's: that turn is not a peer's.
 pub(super) fn his_turn(app: &App, agent: &str) {
     app.peers.with(|st| st.turns.remove(agent));

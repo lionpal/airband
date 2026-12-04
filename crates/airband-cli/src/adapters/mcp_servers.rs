@@ -1,0 +1,454 @@
+//! airband's MCP server (`airband mcp`) in each coding tool's own user-level settings, so its agents know they
+//! can ask agents on his other computers. Put there while messages between computers are on for this computer,
+//! taken out when they are off, and by `airband uninstall`. The same rules as hooks (`hooks.rs`): his file is
+//! read before it is written and never written over when it cannot be read (`airband_io::foreign`), only an
+//! entry carrying airband's mark is ever changed or taken out, and everything else in the file stays as it was.
+//!
+//! Where each tool keeps the list, and its shape, is the tool's row (`with.mcp_servers`, [`Form`]); the folder
+//! the file is under is the tool's own code's to say (`Harness::mcp`), and nothing when the tool is not here.
+#![expect(clippy::disallowed_macros, reason = "writes an entry in each tool's own settings shape")]
+use super::hooks::OURS;
+use airband_io::foreign::{Foreign, ForeignText};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+
+/// What airband's server is called in every tool's list.
+pub(crate) const NAME: &str = "airband";
+/// What the server's command is given after the program: the command, and the mark that says airband put it.
+const ARGS: [&str; 2] = ["mcp", OURS];
+
+/// How a tool's own settings list its MCP servers, as its row says (`with.mcp_servers`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Form {
+    /// The settings file, under the folder the tool's code names.
+    pub(crate) file: String,
+    /// Its grammar.
+    pub(crate) grammar: Grammar,
+    /// The keys, from the top of the file, of the table that holds one entry per server by name.
+    pub(crate) at: Vec<String>,
+    /// How an entry names the program and its arguments.
+    pub(crate) command: CommandShape,
+    /// What else an entry carries, as the tool writes it (`"type": "stdio"`).
+    #[serde(default)]
+    pub(crate) with: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Grammar {
+    Json,
+    Toml,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CommandShape {
+    /// `"command": "<program>", "args": [...]`.
+    Split,
+    /// `"command": ["<program>", ...]`.
+    Joined,
+}
+
+/// What putting airband's server in, or taking it out, came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Done {
+    Changed,
+    AsItWas,
+    /// An entry by airband's name is there that airband did not put there: his, so left alone.
+    HisOwn,
+}
+
+/// One tool's settings file and the shape its list of servers takes there.
+pub(crate) struct File {
+    pub(crate) path: PathBuf,
+    pub(crate) form: Form,
+}
+
+impl Form {
+    /// Airband's entry for this program, as this tool writes one.
+    fn entry(&self, exe: &Path) -> Value {
+        let mut entry = self.with.clone();
+        let program = exe.display().to_string();
+        match self.command {
+            CommandShape::Split => {
+                entry.insert("command".into(), program.into());
+                entry.insert("args".into(), json!(ARGS));
+            }
+            CommandShape::Joined => {
+                entry.insert("command".into(), json!([program, ARGS[0], ARGS[1]]));
+            }
+        }
+        Value::Object(entry)
+    }
+    /// Whether an entry carries airband's mark: its arguments are airband's, whatever program runs them.
+    fn is_ours(&self, entry: &Value) -> bool {
+        let args: Option<Vec<&str>> = match self.command {
+            CommandShape::Split => entry.get("args").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()),
+            CommandShape::Joined => entry.get("command").and_then(Value::as_array).map(|a| a.iter().skip(1).filter_map(Value::as_str).collect()),
+        };
+        args.is_some_and(|a| a == ARGS)
+    }
+}
+
+impl File {
+    /// Put airband's server in, running `exe`, or bring one of airband's up to date.
+    pub(crate) fn register(&self, exe: &Path) -> Result<Done, String> {
+        match self.form.grammar {
+            Grammar::Json => self.json(|form, file| put_json(form, file, Some(exe))),
+            Grammar::Toml => self.toml(|form, doc| put_toml(form, doc, Some(exe))),
+        }
+    }
+    /// Take airband's server out, if airband put it there.
+    pub(crate) fn unregister(&self) -> Result<Done, String> {
+        if !self.path.is_file() {
+            return Ok(Done::AsItWas);
+        }
+        match self.form.grammar {
+            Grammar::Json => self.json(|form, file| put_json(form, file, None)),
+            Grammar::Toml => self.toml(|form, doc| put_toml(form, doc, None)),
+        }
+    }
+    fn json(&self, change: impl FnOnce(&Form, &mut Value) -> Result<Done, String>) -> Result<Done, String> {
+        let mut kept = Foreign::<Value>::open(&self.path)?;
+        if kept.value.is_null() {
+            kept.value = json!({});
+        }
+        let done = change(&self.form, &mut kept.value).map_err(|e| format!("{e} in {}", self.path.display()))?;
+        if done == Done::Changed {
+            kept.write()?;
+        }
+        Ok(done)
+    }
+    fn toml(&self, change: impl FnOnce(&Form, &mut toml_edit::DocumentMut) -> Result<Done, String>) -> Result<Done, String> {
+        let mut kept = ForeignText::open(&self.path)?;
+        let mut doc: toml_edit::DocumentMut = kept.text.parse().map_err(|e| format!("{} is not valid TOML; fix it first ({e})", self.path.display()))?;
+        let done = change(&self.form, &mut doc).map_err(|e| format!("{e} in {}", self.path.display()))?;
+        if done == Done::Changed {
+            kept.text = doc.to_string();
+            kept.write()?;
+        }
+        Ok(done)
+    }
+}
+
+/// Put airband's entry in a JSON settings file (`exe`), or take it out (nothing).
+fn put_json(form: &Form, file: &mut Value, exe: Option<&Path>) -> Result<Done, String> {
+    if form.at.is_empty() {
+        return Err("the row names no table of servers".into());
+    }
+    // the table of servers: made on the way in, and on the way out only looked for
+    let mut table = &mut *file;
+    for key in &form.at {
+        let here = table.as_object_mut().ok_or_else(|| format!("\"{key}\"'s parent is not an object"))?;
+        if exe.is_none() && !here.contains_key(key) {
+            return Ok(Done::AsItWas);
+        }
+        table = here.entry(key.clone()).or_insert_with(|| json!({}));
+    }
+    let servers = table.as_object_mut().ok_or_else(|| format!("\"{}\" is not an object", form.at.join(".")))?;
+    let done = match (servers.get(NAME), exe) {
+        (Some(there), _) if !form.is_ours(there) => return Ok(Done::HisOwn),
+        (Some(there), Some(exe)) if *there == form.entry(exe) => Done::AsItWas,
+        (_, Some(exe)) => {
+            servers.insert(NAME.into(), form.entry(exe));
+            Done::Changed
+        }
+        (Some(_), None) => {
+            servers.shift_remove(NAME);
+            Done::Changed
+        }
+        (None, None) => Done::AsItWas,
+    };
+    if exe.is_none() && done == Done::Changed {
+        prune_empty_json(file, &form.at);
+    }
+    Ok(done)
+}
+
+/// Take out the tables on the row's path that taking airband's entry out left empty, deepest first: what the
+/// way in made. A table with anything else in it stays.
+fn prune_empty_json(file: &mut Value, at: &[String]) {
+    let Some((first, rest)) = at.split_first() else { return };
+    let Some(here) = file.as_object_mut() else { return };
+    if let Some(next) = here.get_mut(first) {
+        prune_empty_json(next, rest);
+        if next.as_object().is_some_and(Map::is_empty) {
+            here.shift_remove(first);
+        }
+    }
+}
+
+/// Put airband's entry in Codex's TOML (`exe`), or take it out (nothing), with every other line as it was.
+fn put_toml(form: &Form, doc: &mut toml_edit::DocumentMut, exe: Option<&Path>) -> Result<Done, String> {
+    use toml_edit::{Item, Table};
+    let mut table: &mut dyn toml_edit::TableLike = doc.as_table_mut();
+    for key in &form.at {
+        if exe.is_none() && !table.contains_key(key) {
+            return Ok(Done::AsItWas);
+        }
+        let item = table.entry(key).or_insert_with(|| {
+            let mut t = Table::new();
+            // only its entries get headers (`[mcp_servers.airband]`), as Codex writes it
+            t.set_implicit(true);
+            Item::Table(t)
+        });
+        table = item.as_table_like_mut().ok_or_else(|| format!("\"{key}\" is not a table"))?;
+    }
+    let there = table.get(NAME).map(toml_to_json);
+    let done = match (there, exe) {
+        (Some(there), _) if !form.is_ours(&there) => return Ok(Done::HisOwn),
+        (Some(there), Some(exe)) if there == form.entry(exe) => Done::AsItWas,
+        (_, Some(exe)) => {
+            table.insert(NAME, Item::Table(json_to_toml_table(&form.entry(exe))));
+            Done::Changed
+        }
+        (Some(_), None) => {
+            table.remove(NAME);
+            Done::Changed
+        }
+        (None, None) => Done::AsItWas,
+    };
+    if exe.is_none() && done == Done::Changed {
+        prune_empty_toml(doc.as_table_mut(), &form.at);
+    }
+    Ok(done)
+}
+
+/// The TOML side of [`prune_empty_json`].
+fn prune_empty_toml(table: &mut dyn toml_edit::TableLike, at: &[String]) {
+    let Some((first, rest)) = at.split_first() else { return };
+    let emptied = match table.get_mut(first).and_then(toml_edit::Item::as_table_like_mut) {
+        Some(next) => {
+            prune_empty_toml(next, rest);
+            next.is_empty()
+        }
+        None => false,
+    };
+    if emptied {
+        table.remove(first);
+    }
+}
+
+/// An entry as JSON, to compare it with airband's: strings, arrays of strings and tables are all an entry of
+/// airband's holds; anything else reads as nothing, so an entry with it is never taken for airband's.
+fn toml_to_json(item: &toml_edit::Item) -> Value {
+    fn value(v: &toml_edit::Value) -> Value {
+        match v {
+            toml_edit::Value::String(s) => Value::String(s.value().clone()),
+            toml_edit::Value::Array(a) => Value::Array(a.iter().map(value).collect()),
+            toml_edit::Value::InlineTable(t) => Value::Object(t.iter().map(|(k, v)| (k.to_string(), value(v))).collect()),
+            toml_edit::Value::Boolean(b) => Value::Bool(*b.value()),
+            toml_edit::Value::Integer(i) => json!(*i.value()),
+            _ => Value::Null,
+        }
+    }
+    match item {
+        toml_edit::Item::Value(v) => value(v),
+        toml_edit::Item::Table(t) => Value::Object(t.iter().map(|(k, v)| (k.to_string(), toml_to_json(v))).collect()),
+        _ => Value::Null,
+    }
+}
+
+/// Airband's entry as a TOML table.
+fn json_to_toml_table(entry: &Value) -> toml_edit::Table {
+    fn value(v: &Value) -> toml_edit::Value {
+        match v {
+            Value::String(s) => s.as_str().into(),
+            Value::Bool(b) => (*b).into(),
+            Value::Number(n) => n.as_i64().unwrap_or_default().into(),
+            Value::Array(a) => toml_edit::Value::Array(a.iter().map(value).collect()),
+            Value::Object(o) => toml_edit::Value::InlineTable(o.iter().map(|(k, v)| (k.as_str(), value(v))).collect()),
+            Value::Null => "".into(),
+        }
+    }
+    let mut t = toml_edit::Table::new();
+    for (k, v) in entry.as_object().into_iter().flatten() {
+        t.insert(k, toml_edit::Item::Value(value(v)));
+    }
+    t
+}
+
+/// Each coding tool here whose settings can list airband's server: its id and its file. A tool not on this
+/// computer (its folder is not there), or whose row says nothing of its servers, has none.
+pub(crate) fn files() -> Vec<(&'static str, File)> {
+    super::HARNESSES.iter().filter_map(|h| Some((h.name, file_of(h.name, (h.mcp?)()?)?))).collect()
+}
+
+/// A tool's file under `folder`, as its row says.
+fn file_of(tool: &str, folder: PathBuf) -> Option<File> {
+    let said = super::tool_row(tool)?.said(airband_core::catalog::ToolKey::McpServers)?;
+    let form: Form = serde_json::from_value(said.clone()).ok()?;
+    Some(File { path: folder.join(&form.file), form })
+}
+
+/// Put airband's server in every tool here (on), running `exe`, or take it out of each (off). What came of it, a
+/// line for each tool it changed or could not: words for him, naming the tool and its file.
+pub(crate) fn set_all(on: bool, exe: &Path) -> Vec<String> {
+    set_in(on, exe, files())
+}
+
+fn set_in(on: bool, exe: &Path, files: Vec<(&'static str, File)>) -> Vec<String> {
+    let mut said = Vec::new();
+    for (tool, file) in files {
+        let called = super::called(tool).0;
+        let done = if on { file.register(exe) } else { file.unregister() };
+        match done {
+            Ok(Done::Changed) if on => said.push(format!("{called}\u{2019}s agents can message agents on your other computers (set in {}).", file.path.display())),
+            Ok(Done::Changed) => said.push(format!("{called}\u{2019}s agents no longer message agents on your other computers (taken out of {}).", file.path.display())),
+            Ok(Done::AsItWas) => {}
+            Ok(Done::HisOwn) => said.push(format!("{} already has an MCP server called \u{201c}{NAME}\u{201d} that airband did not put there, so it was left as it is.", file.path.display())),
+            Err(why) => said.push(why),
+        }
+    }
+    said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each tool's file in a throwaway folder, by the shape its own row gives.
+    fn file(tool: &str, dir: &Path) -> File {
+        file_of(tool, dir.to_path_buf()).unwrap_or_else(|| panic!("{tool}'s row says how it lists MCP servers"))
+    }
+    fn folder() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("airband-mcp-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    const EXE: &str = "/x/bin/airband";
+
+    #[test]
+    fn claude_code_gets_a_user_level_server_beside_everything_else_and_loses_exactly_that() {
+        let dir = folder();
+        let f = file("claude-code", &dir);
+        assert_eq!(f.path, dir.join(".claude.json"));
+        // as Claude Code writes it: two spaces, no line break at the end, and servers of his own
+        let his = "{\n  \"numStartups\": 3,\n  \"mcpServers\": {\n    \"his\": {\n      \"type\": \"stdio\",\n      \"command\": \"npx\",\n      \"args\": [\n        \"his-server\"\n      ],\n      \"env\": {}\n    }\n  },\n  \"projects\": {}\n}";
+        std::fs::write(&f.path, his).unwrap();
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::Changed);
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::AsItWas, "a second time changes nothing");
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&f.path).unwrap()).unwrap();
+        // the shape `claude mcp add --scope user` writes
+        assert_eq!(now["mcpServers"]["airband"], json!({ "type": "stdio", "env": {}, "command": EXE, "args": ["mcp", OURS] }));
+        assert_eq!((now["mcpServers"]["his"]["command"].as_str(), now["numStartups"].as_u64()), (Some("npx"), Some(3)));
+        // a moved program is brought up to date in place
+        assert_eq!(f.register(Path::new("/y/airband")).unwrap(), Done::Changed);
+        assert_eq!(f.unregister().unwrap(), Done::Changed);
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), his, "taken out, the file is as it was");
+        assert_eq!(f.unregister().unwrap(), Done::AsItWas);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_table_of_servers_made_on_the_way_in_goes_on_the_way_out() {
+        let dir = folder();
+        let f = file("claude-code", &dir);
+        let his = "{\n  \"numStartups\": 3\n}\n";
+        std::fs::write(&f.path, his).unwrap();
+        f.register(Path::new(EXE)).unwrap();
+        f.unregister().unwrap();
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), his);
+        // no file: off makes none
+        let g = file("claude-code", &dir.join("nowhere"));
+        assert_eq!(g.unregister().unwrap(), Done::AsItWas);
+        assert!(!g.path.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn codex_gets_its_own_toml_table_with_his_comments_and_layout_kept() {
+        let dir = folder();
+        let f = file("codex", &dir);
+        assert_eq!(f.path, dir.join("config.toml"));
+        let his = "# his comment\nmodel = \"x\"   # trailing\n\n[profiles.a]\nmodel = \"y\"\n\n[mcp_servers.his]\ncommand = \"npx\"\nargs = [\"his-server\"]\n";
+        std::fs::write(&f.path, his).unwrap();
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::Changed);
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::AsItWas);
+        // as `codex mcp add airband -- <program> mcp` writes it, with airband's mark
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), format!("{his}\n[mcp_servers.airband]\ncommand = \"{EXE}\"\nargs = [\"mcp\", \"{OURS}\"]\n"));
+        assert_eq!(f.unregister().unwrap(), Done::Changed);
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), his);
+        // in a file with no servers of his, the table it made goes with its entry
+        let plain = "model = \"x\"\n";
+        std::fs::write(&f.path, plain).unwrap();
+        f.register(Path::new(EXE)).unwrap();
+        assert!(std::fs::read_to_string(&f.path).unwrap().contains("[mcp_servers.airband]"));
+        f.unregister().unwrap();
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), plain);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn opencode_gets_a_local_server_in_its_list_as_it_writes_one() {
+        let dir = folder();
+        let f = file("opencode", &dir);
+        assert_eq!(f.path, dir.join("opencode.json"));
+        let his = "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"model\": \"x\"\n}\n";
+        std::fs::write(&f.path, his).unwrap();
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::Changed);
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::AsItWas);
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&f.path).unwrap()).unwrap();
+        // the shape `opencode mcp add --global airband -- <program> mcp` writes
+        assert_eq!(now["mcp"]["servers"]["airband"], json!({ "type": "local", "command": [EXE, "mcp", OURS] }));
+        assert_eq!(now["model"], "x");
+        assert_eq!(f.unregister().unwrap(), Done::Changed);
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), his);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_server_of_his_called_airband_is_never_replaced_or_taken_out() {
+        let dir = folder();
+        for (tool, his) in [
+            ("claude-code", "{\"mcpServers\":{\"airband\":{\"type\":\"stdio\",\"command\":\"his-own\",\"args\":[]}}}"),
+            ("codex", "[mcp_servers.airband]\ncommand = \"his-own\"\n"),
+            ("opencode", "{\"mcp\":{\"servers\":{\"airband\":{\"type\":\"local\",\"command\":[\"his-own\",\"mcp\"]}}}}"),
+        ] {
+            let f = file(tool, &dir);
+            std::fs::write(&f.path, his).unwrap();
+            assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::HisOwn, "{tool}");
+            assert_eq!(f.unregister().unwrap(), Done::HisOwn, "{tool}");
+            assert_eq!(std::fs::read_to_string(&f.path).unwrap(), his, "{tool}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_written_over() {
+        let dir = folder();
+        for tool in ["claude-code", "codex", "opencode"] {
+            let f = file(tool, &dir);
+            std::fs::write(&f.path, "{ his, half [").unwrap();
+            assert!(f.register(Path::new(EXE)).is_err(), "{tool}");
+            assert!(f.unregister().is_err(), "{tool}");
+            assert_eq!(std::fs::read_to_string(&f.path).unwrap(), "{ his, half [");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn on_and_off_for_every_tool_here_in_a_throwaway_home_and_a_tool_not_here_is_left_alone() {
+        let home = folder();
+        crate::config::tests_home::set(home.clone());
+        // Claude Code and Codex are here; OpenCode is not
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        std::fs::write(home.join(".claude.json"), "{\"numStartups\":1}").unwrap();
+        let tools: Vec<&str> = files().iter().map(|(t, _)| *t).collect();
+        assert_eq!(tools, ["claude-code", "codex"]);
+        let said = set_all(true, Path::new(EXE));
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(set_all(true, Path::new(EXE)).is_empty(), "nothing more to say the second time");
+        let claude: Value = serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+        assert_eq!(claude["mcpServers"]["airband"]["command"], EXE);
+        assert!(std::fs::read_to_string(home.join(".codex/config.toml")).unwrap().contains("[mcp_servers.airband]"));
+        assert!(!home.join(".config/opencode/opencode.json").exists());
+        set_all(false, Path::new(EXE));
+        assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{\n  \"numStartups\": 1\n}");
+        assert_eq!(std::fs::read_to_string(home.join(".codex/config.toml")).unwrap(), "");
+        let _ = std::fs::remove_dir_all(home);
+    }
+}

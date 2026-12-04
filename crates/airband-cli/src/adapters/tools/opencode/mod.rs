@@ -442,6 +442,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     acp: Some(&crate::adapters::Acp { leave: None, record: Some(|session| Box::new(record::Record::of(session))) }),
     ran: Some(ran),
     commands: Some(commands::commands),
+    mcp: Some(commands::mcp_folder),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };

@@ -89,6 +89,11 @@ pub(crate) fn install() -> Result<(), String> {
     for line in crate::adapters::install(&exe)? {
         println!("{line}");
     }
+    // airband's MCP server in each tool's own settings while messages between computers are on here, so its agents
+    // know they can ask agents on his other computers; out of them while they are off
+    for line in crate::adapters::mcp_servers::set_all(cfg.peers_on, &exe) {
+        println!("{line}");
+    }
     start_at_login(&Start { exe, path })
 }
 
@@ -321,6 +326,9 @@ fn start_at_login(start: &Start) -> Result<(), String> {
 
 pub(crate) fn uninstall() -> Result<(), String> {
     crate::adapters::uninstall()?;
+    for line in crate::adapters::mcp_servers::set_all(false, Path::new("")) {
+        println!("{line}");
+    }
     stop_at_login()?;
     println!("airband is stopped and will not start at login. Your coding tools no longer report to it.");
     Ok(())
