@@ -1207,24 +1207,38 @@ fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
     assert_eq!(laptop.problem.as_deref(), Some("Could not read it."));
 }
 
+mod agent_words;
+mod attach_words;
+mod alerts;
 mod bound;
+mod composer_words;
+mod computer_move;
 mod demo;
+mod desktop;
+mod desktop_sound;
+mod device_words;
 mod fake;
+mod feed;
 mod host_decides;
 mod intents;
 mod kept_files;
 mod live;
 mod lifetimes;
 mod mic;
+mod speaking;
 mod opening;
+mod opened;
 mod paste;
 mod pins;
+mod reading_back;
 mod recent;
 mod reopen;
 mod scenarios;
 mod sending;
+mod settings_words;
 mod teams;
 mod unreachable;
+mod voice_host;
 
 fn upload_on(computer: &StationId, id: &str, state: UploadState) -> Upload {
     Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }

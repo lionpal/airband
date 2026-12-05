@@ -33,7 +33,7 @@ pub(crate) fn for_device(m: Arc<Model>, device: &HostDevice) -> Arc<Model> {
     // 27, whose chip may share a name with a phone's, takes the one for any chip and compiles that itself
     let arch = match device.kind {
         crate::engines::DeviceKind::Phone => device.arch.as_str(),
-        crate::engines::DeviceKind::Mac => "",
+        crate::engines::DeviceKind::Mac | crate::engines::DeviceKind::Pc => "",
     };
     let mut own = (*m).clone();
     own.files = m.files_for(&device.os, device.os_version, arch);
@@ -42,9 +42,22 @@ pub(crate) fn for_device(m: Arc<Model>, device: &HostDevice) -> Arc<Model> {
 }
 
 /// The row marked as the one to start with for a job (`usual`), and whether this device can run it. The
-/// catalogue marks one row a job at most (`airband_core::catalog`'s checks); nothing when it marks none.
+/// catalogue marks one row a job at most (`airband_core::catalog`'s checks); nothing when it marks none. Where
+/// this device cannot run it, a row that is another form of the same model ([`field::FORM_OF`]) and runs here
+/// is the one to start with in its place: the same model, by the same name, as the phone has it.
 pub(crate) fn usual_row(device: &HostDevice, job: airband_core::providers::Job) -> Option<(Arc<Model>, Option<crate::engines::CannotRun>)> {
-    airband_core::catalog::current().models.iter().find(|m| m.job == job && !m.version.is_empty() && is_usual(m)).map(|m| (for_device(m.clone(), device), crate::engines::cannot_run(m, device)))
+    let rows = &airband_core::catalog::current().models;
+    let usual = rows.iter().find(|m| m.job == job && !m.version.is_empty() && is_usual(m))?;
+    let Some(cannot) = crate::engines::cannot_run(usual, device) else { return Some((for_device(usual.clone(), device), None)) };
+    let forms = || rows.iter().filter(|m| m.job == job && !m.version.is_empty() && m.told(field::FORM_OF) == usual.kind);
+    if let Some(form) = forms().find(|m| crate::engines::runs(m, device)) {
+        return Some((for_device(form.clone(), device), None));
+    }
+    // a form this kind of device runs once its system is updated is the one to tell him of
+    match forms().find(|m| crate::engines::cannot_run(m, device) == Some(crate::engines::CannotRun::OldSystem)) {
+        Some(form) => Some((for_device(form.clone(), device), Some(crate::engines::CannotRun::OldSystem))),
+        None => Some((for_device(usual.clone(), device), Some(cannot))),
+    }
 }
 
 /// The model a row marks as the one to start with for a job (`usual`), when this device can run it.
@@ -190,6 +203,36 @@ mod tests {
         // nothing is here until it is fetched
         let dir = std::env::temp_dir().join(format!("airband-models-{}", random_hex(4))).display().to_string();
         assert!(models().all(|m| !fetched(&dir, &m)));
+    }
+
+    #[test]
+    fn a_form_of_a_model_names_one_of_its_job_by_its_name() {
+        let rows = &airband_core::catalog::current().models;
+        for m in rows.iter().filter(|m| !m.told(field::FORM_OF).is_empty()) {
+            let of = rows.iter().find(|o| o.kind == m.told(field::FORM_OF)).unwrap_or_else(|| panic!("{}: a form of nothing", m.kind));
+            // he is shown one model, whichever form of it runs here
+            assert_eq!((&of.job, &of.name, &of.short, &of.credit), (&m.job, &m.name, &m.short, &m.credit), "{}", m.kind);
+            // and it is never the one marked usual itself
+            assert!(!is_usual(m), "{}", m.kind);
+        }
+    }
+
+    /// A computer with no engine of its own starts with Phonon as the phone does, in the form it runs here.
+    #[cfg(feature = "phonon-onnx")]
+    #[test]
+    fn a_computer_starts_with_the_phones_listening_model_in_its_own_form() {
+        let pc = HostDevice { engines: Vec::new(), os: "windows".into(), os_version: 11, team_colours: 0, os_build: "26300".into(), kind: crate::engines::DeviceKind::Pc, ..HostDevice::default() };
+        let phone = HostDevice { engines: vec!["phonon-coreml".into()], os: "ios".into(), os_version: 18, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone, ..HostDevice::default() };
+        let (on_pc, on_phone) = (usual(&pc, Job::Ears).expect("a listening model on Windows"), usual(&phone, Job::Ears).expect("one on the phone"));
+        assert_eq!(on_pc.told(field::FORM_OF), on_phone.kind);
+        assert_eq!(on_pc.name, on_phone.name);
+        assert_eq!(usual_row(&pc, Job::Ears).unwrap().1, None);
+        // too old a Windows is told to update for the model it would have had
+        let old = HostDevice { os_version: 8, ..pc };
+        assert_eq!(usual_row(&old, Job::Ears).map(|(m, why)| (m.kind.clone(), why)), Some((on_pc.kind.clone(), Some(crate::engines::CannotRun::OldSystem))));
+        // a computer nothing here runs it on is told of the phone's
+        let linux = HostDevice { os: "linux".into(), ..old };
+        assert_eq!(usual_row(&linux, Job::Ears).map(|(m, why)| (m.kind.clone(), why)), Some((on_phone.kind.clone(), Some(crate::engines::CannotRun::NotHere))));
     }
 
     /// The listening model's row has Core AI files for iOS 27 (`by_arch`): a phone fetches the Core ML files it

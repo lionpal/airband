@@ -48,6 +48,28 @@ pub(crate) const UPDATE_APP: &str = "this computer runs a newer airband than thi
 pub(crate) const UPDATE_COMPUTER: &str = "this computer runs an older airband than this app: update airband on it";
 
 use airband_core::schema::Older;
+use crate::engines::DeviceKind;
+
+/// The kind of device the app runs on, as its desk was opened ([`runs_on`]): what it is called where an error
+/// names it ("pair this PC again"). An error is made far from any desk, and an app runs one desk, so it is kept
+/// for the whole app. A phone until a desk says otherwise.
+static THIS_DEVICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// This app runs on `kind`: errors name it so from now on.
+pub(crate) fn runs_on(kind: DeviceKind) {
+    // tests open desks of every kind side by side, and each reads the words of the kind it names
+    if cfg!(not(test)) {
+        THIS_DEVICE.store(kind as u8, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn this_device() -> DeviceKind {
+    match THIS_DEVICE.load(std::sync::atomic::Ordering::Relaxed) {
+        x if x == DeviceKind::Mac as u8 => DeviceKind::Mac,
+        x if x == DeviceKind::Pc as u8 => DeviceKind::Pc,
+        _ => DeviceKind::Phone,
+    }
+}
 
 /// What to do after a failure.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,6 +141,11 @@ impl LinkError {
     }
     /// What happened, in words for him. No capital and no full stop: it is joined to others.
     pub(crate) fn told(&self) -> String {
+        self.told_on(this_device())
+    }
+    /// The same, on a device of this kind: what names the device names it as he calls it.
+    pub(crate) fn told_on(&self, on: DeviceKind) -> String {
+        let this = on.this();
         match self {
             LinkError::Unreachable(Way::Relay | Way::Kept) => "there was no connection to the relay".into(),
             LinkError::Unreachable(Way::Near) => "your computer did not answer on this network".into(),
@@ -128,7 +155,7 @@ impl LinkError {
             LinkError::Away => "the relay says your computer is not connected".into(),
             LinkError::Behind => "earlier messages are still on their way to your computer".into(),
             LinkError::TowerSilent => "your computer took it from the relay and has not answered yet".into(),
-            LinkError::Relay(401 | 403) | LinkError::HoldRefused(401 | 403) => "the relay does not know this phone for that computer".into(),
+            LinkError::Relay(401 | 403) | LinkError::HoldRefused(401 | 403) => format!("the relay does not know {this} for that computer"),
             LinkError::Relay(413) | LinkError::HoldRefused(413) => "it is more than the relay carries in one message".into(),
             LinkError::Relay(429) | LinkError::HoldRefused(429) => "the relay was being asked too often".into(),
             LinkError::Relay(status) => format!("the relay answered {status}"),
@@ -143,14 +170,14 @@ impl LinkError {
             LinkError::Refused(Refusal::NotNow { reason }) => format!("your computer could not do it just now: {reason}"),
             LinkError::Refused(Refusal::TooBig) => "it is more than your computer takes in one message".into(),
             LinkError::Refused(Refusal::Gone) => "your computer no longer has what it names".into(),
-            LinkError::Refused(Refusal::NotAllowed) => "your computer does not let this phone do that".into(),
-            LinkError::Refused(Refusal::NotPaired) => "your computer no longer knows this phone; pair it again".into(),
+            LinkError::Refused(Refusal::NotAllowed) => format!("your computer does not let {this} do that"),
+            LinkError::Refused(Refusal::NotPaired) => format!("your computer no longer knows {this}; pair it again"),
             // trouble of its own, which may pass: not a no
             LinkError::Trouble(status @ 500..=599) => format!("your computer ran into trouble with it ({status})"),
             LinkError::Trouble(status) => format!("your computer refused it ({status})"),
             LinkError::Rejected(airband_core::radio::Rejected::TooOld) => "your computer got it more than a week after you said it, and did nothing with it".into(),
-            LinkError::Ended => "the relay says this pairing was ended; pair this phone again".into(),
-            LinkError::Forgotten => "the relay no longer knows this phone for that computer; pair this phone again".into(),
+            LinkError::Ended => format!("the relay says this pairing was ended; pair {this} again"),
+            LinkError::Forgotten => format!("the relay no longer knows {this} for that computer; pair {this} again"),
         }
     }
 }

@@ -10,13 +10,31 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Condvar;
 pub(crate) use airband_core::ids::StationId;
 mod agent_menu;
+mod alerts;
+mod presence;
+pub use presence::*;
+pub use alerts::*;
+mod agent_words;
+mod attach_words;
+pub use attach_words::*;
+pub use agent_words::*;
 mod agents;
 mod car;
 pub(crate) mod colours;
 mod compose;
 pub use compose::{DeskComposer, DeskMicHint};
+mod composer_words;
+pub use composer_words::*;
+mod computer_move;
+pub use computer_move::*;
 mod demo;
+mod desktop;
+pub use desktop::*;
+mod desktop_sound;
+pub use desktop_sound::*;
 mod fanout;
+mod feed;
+pub use feed::*;
 mod follow;
 mod ids;
 mod intents;
@@ -32,6 +50,8 @@ mod mention;
 mod notice;
 mod notices;
 mod opening;
+mod opened;
+pub use opened::*;
 mod paste;
 pub use paste::DeskPasted;
 mod peers;
@@ -39,13 +59,19 @@ mod pins;
 mod pairing;
 pub use pairing::{KeptLinks, LinksNow};
 mod reading;
+mod reading_back;
+pub use reading_back::*;
 mod recent;
 mod records;
 mod rules;
 mod send;
 mod settings;
 pub use settings::{DeskJob, DeskSettings, FirstRun, FirstRunGo, FirstRunNext, FirstRunPage};
+mod settings_words;
+pub use settings_words::*;
 mod slash;
+mod speaking;
+pub use speaking::*;
 pub use mention::{MentionOffer, MentionsView};
 pub use slash::{AgentPick, CommandOffer, CommandsView};
 mod talk;
@@ -55,12 +81,16 @@ mod station_host;
 mod takes;
 pub(crate) use takes::hear_held_back;
 mod takeover;
+mod voice_host;
+pub use voice_host::*;
 mod poke;
 pub use poke::DeskPoking;
 pub use takeover::DeskTakeOver;
 mod tell;
 mod conversation;
 mod tile;
+mod toast;
+pub use toast::*;
 #[cfg(test)]
 mod tests;
 mod uploads;
@@ -636,6 +666,8 @@ pub(crate) struct Shared {
     pub(crate) dial: Option<Dial>,
     /// The folder shared with the app's extensions, and what was last kept there ([`Desk::use_shared`]).
     pub(crate) kept_shared: Mutex<kept_shared::KeptShared>,
+    /// What a desktop app's notifications were last told ([`Desk::alerts`]).
+    pub(crate) alerted: Mutex<alerts::Alerted>,
     /// What the host was last given of what the screens show ([`Desk::update`]): the next update gives it again
     /// only when it is different.
     pub(crate) given: Mutex<Option<DeskView>>,
@@ -646,7 +678,7 @@ impl Shared {
     /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
     /// ([`Unlocked`]).
     pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
-        Shared { kept_shared: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default() }
+        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default() }
     }
 }
 /// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how
@@ -700,6 +732,8 @@ impl Desk {
     pub fn open(data_dir: String, host: Arc<dyn DeskHost>) -> Arc<Self> {
         let device = host.device();
         let on = device.kind;
+        // what an error says this device is, wherever it is made
+        crate::link::runs_on(on);
         let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
@@ -988,9 +1022,12 @@ pub struct PairedLinks {
 /// computers is to be paired again.
 fn unread_links(n: usize, on: DeviceKind) -> Option<String> {
     let this = on.this();
-    match n {
-        0 => None,
-        1 => Some(format!("A pairing link on {this} can't be used. Pair that computer again from the computer.")),
-        n => Some(format!("{n} pairing links on {this} can't be used. Pair each of those computers again from the computer.")),
+    match (n, on) {
+        (0, _) => None,
+        // on a PC "that computer" and "the computer" could be this one: it is said as the one it links to
+        (1, DeviceKind::Pc) => Some("A pairing link on this PC can't be used. Pair again from the computer it links to.".into()),
+        (n, DeviceKind::Pc) => Some(format!("{n} pairing links on this PC can't be used. Pair again from each computer they link to.")),
+        (1, _) => Some(format!("A pairing link on {this} can't be used. Pair that computer again from the computer.")),
+        (n, _) => Some(format!("{n} pairing links on {this} can't be used. Pair each of those computers again from the computer.")),
     }
 }

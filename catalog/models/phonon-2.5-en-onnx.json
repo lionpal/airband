@@ -1,0 +1,33 @@
+{
+  "kind": "phonon-2.5-en-onnx",
+  "name": "Fermion Phonon 2.5",
+  "short": "Phonon",
+  "job": "ears",
+  "engine": "phonon-onnx",
+  "version": "1",
+  "base": "https://airband.dev/models/phonon-2.5-en-onnx/1",
+  "files": [
+    [
+      "NOTICE.txt",
+      2834,
+      "15c27135fe40d16be2217cf2a1d1adebf395ab33e2af6c7d950e58cedbf656c5"
+    ],
+    [
+      "vocab.txt",
+      54078,
+      "5b133ab19bf7bf03e06e61a193d2dedb96f72677850a670231bb7344c2e09d4c"
+    ],
+    [
+      "encoder.onnx",
+      7932470,
+      "754debe9f332e5059c1a18985739a665d8ff23cdd9d916ebf7a7db571479c3a0"
+    ],
+    [
+      "model.fermion",
+      177479389,
+      "c57119c0f04756932acc1d60d90506346e3708d69f00e654084acc7fe507fe27"
+    ]
+  ],
+  "credit": "Phonon-2.5 English by Fermion Research, from NVIDIA's Parakeet TDT 0.6B v3. CC BY 4.0.",
+  "with": {"form_of": "phonon-2.5-en", "prepare": "Getting it ready", "prepare_minutes": 1, "download_part": 0.95, "min_os": {"windows": 10}}
+}

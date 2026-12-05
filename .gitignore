@@ -15,3 +15,7 @@ __pycache__/
 /dist
 apps/apple/Notify/Info.plist
 apps/apple/Mac/Info.plist
+apps/windows/Generated/
+apps/windows/Airband/bin/
+apps/windows/Airband/obj/
+apps/windows/build/

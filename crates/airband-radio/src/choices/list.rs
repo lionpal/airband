@@ -36,13 +36,14 @@ pub(super) fn megabytes(m: &Model) -> u32 {
 
 /// The line under a model's name: where it runs, its download while it is not here, and, before he picks one
 /// that the phone gets ready before first use, how long that takes the first time.
-fn model_line(m: &Model, fetched: bool, prepared: bool, on: DeviceKind) -> String {
+pub(crate) fn model_line(m: &Model, fetched: bool, prepared: bool, on: DeviceKind) -> String {
     let mut line = format!("Runs on {}", on.this());
     if !fetched {
         line += &format!(". {}\u{a0}MB download", megabytes(m));
     }
     if let Some(minutes) = crate::models::prepare_minutes(m).filter(|_| !prepared) {
-        line += &format!(". Takes up to {minutes} minutes to get ready the first time");
+        let time = if minutes == 1 { "a minute".to_string() } else { format!("{minutes} minutes") };
+        line += &format!(". Takes up to {time} to get ready the first time");
     }
     line
 }

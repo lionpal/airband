@@ -5,9 +5,12 @@
 use super::*;
 
 /// What he is told when the kept pairing links cannot be read yet (the device has not been unlocked since it
-/// started).
+/// started). A PC has no such lock: they are read again as the app opens again.
 pub(super) fn links_unread(on: DeviceKind) -> String {
-    format!("Can\u{2019}t read your pairings yet. Unlock {}.", on.your())
+    match on {
+        DeviceKind::Pc => "Can\u{2019}t read your pairings right now. Open airband again to try once more.".into(),
+        _ => format!("Can\u{2019}t read your pairings yet. Unlock {}.", on.your()),
+    }
 }
 /// What he is told when what he gave is not a pairing link.
 pub(super) const NOT_A_LINK: &str = "That is not a pairing link. Run airband pair on your computer.";
