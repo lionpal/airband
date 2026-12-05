@@ -117,11 +117,11 @@ pub(crate) type Summarizer = Use;
 
 pub(crate) use airband_core::tools::{Held, Launcher};
 
-/// The launchers that come with airband: every coding tool's, in the order the tools are listed, each tool's
-/// preferred one first.
+/// The launchers that come with airband and work on this kind of computer: every coding tool's, in the order the
+/// tools are listed, each tool's preferred one first.
 fn built_in() -> impl Iterator<Item = &'static Launcher> {
     // always this build's own: a catalogue taken later never brings or changes a program to run
-    airband_core::catalog::built().tools.iter().flat_map(|t| t.launchers.iter())
+    airband_core::catalog::built().tools.iter().flat_map(|t| t.launchers.iter()).filter(|l| l.runs_here())
 }
 /// The settings as read from the file, made whole: his own launchers, and the ones that come with airband.
 fn with_built_in(own: BTreeMap<String, Launcher>) -> BTreeMap<String, Launcher> {
@@ -333,6 +333,19 @@ pub(crate) use file::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launcher_for_other_kinds_of_computer_is_not_offered_here() {
+        let all: Vec<&Launcher> = airband_core::catalog::built().tools.iter().flat_map(|t| t.launchers.iter()).collect();
+        let elsewhere: Vec<&str> = all.iter().filter(|l| !l.runs_here()).map(|l| l.name.as_str()).collect();
+        assert!(!elsewhere.is_empty() || cfg!(not(windows)), "the one in tmux is for Macs and Linux only");
+        let here = with_built_in(BTreeMap::new());
+        assert!(elsewhere.iter().all(|name| !here.contains_key(*name)));
+        assert_eq!(here.len(), all.len() - elsewhere.len());
+        // what says nothing of where it works works everywhere
+        assert!(Launcher::default().runs_on("windows") && Launcher { os: vec!["macos".into()], ..Launcher::default() }.runs_on("macos"));
+        assert!(!Launcher { os: vec!["macos".into(), "linux".into()], ..Launcher::default() }.runs_on("windows"));
+    }
 
     #[test]
     fn a_hook_reaches_the_tower_by_port_and_token_alone_and_a_file_it_cannot_read_says_why() {
