@@ -706,6 +706,8 @@ impl Desk {
     #[uniffi::constructor]
     pub fn open(data_dir: String, host: Arc<dyn DeskHost>) -> Arc<Self> {
         let device = host.device();
+        // before anything is said: what is said from now on names this device as it is
+        crate::device_words::opened_on(&device.os);
         let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
@@ -991,7 +993,8 @@ pub struct PairedLinks {
 fn unread_links(n: usize) -> Option<String> {
     match n {
         0 => None,
-        1 => Some("A pairing link on this phone can't be used. Pair that computer again from the computer.".into()),
-        n => Some(format!("{n} pairing links on this phone can't be used. Pair each of those computers again from the computer.")),
+        // on a computer "that computer" and "the computer" would be two of them: it is said as the one it links to
+        1 => Some(crate::device_words::Device::here().says("A pairing link on this phone can't be used. Pair that computer again from the computer.", "A pairing link on this computer can't be used. Pair again from the computer it links to.").into()),
+        n => Some(crate::device_words::Device::here().says(format!("{n} pairing links on this phone can't be used. Pair each of those computers again from the computer."), format!("{n} pairing links on this computer can't be used. Pair again from each computer they link to."))),
     }
 }

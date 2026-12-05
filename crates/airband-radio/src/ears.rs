@@ -473,7 +473,8 @@ impl Ears {
             }
         };
         let Some(pcm) = takes.replay(id) else {
-            host.told("This phone could not read that recording. Unlock it and try again.".into());
+            // a phone that has not been unlocked since it started cannot read what it keeps; a computer has no such lock
+            host.told(crate::device_words::Device::here().says("This phone could not read that recording. Unlock it and try again.", "This computer could not read that recording. Try again.").into());
             return Listened::Cannot;
         };
         let (mic, paced) = match mic {

@@ -189,6 +189,7 @@ pub enum NoticeTrouble {
     NotChangeable,
 }
 
+// only the phone's notification extension opens notifications, so these are only ever said of a phone
 impl std::fmt::Display for NoticeTrouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

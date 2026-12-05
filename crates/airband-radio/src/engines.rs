@@ -98,8 +98,8 @@ impl CannotRun {
     /// In words for him.
     pub(crate) fn said(self) -> &'static str {
         match self {
-            CannotRun::OldSystem => "This phone can't run it until its software is updated.",
-            CannotRun::NotHere => "This phone can't run it.",
+            CannotRun::OldSystem => crate::device_words::Device::here().says("This phone can't run it until its software is updated.", "This computer can't run it until its software is updated."),
+            CannotRun::NotHere => crate::device_words::Device::here().says("This phone can't run it.", "This computer can't run it."),
         }
     }
 }
@@ -207,9 +207,10 @@ impl Fault {
     /// In a sentence for him, naming the model. What the engine's program said goes to the log, not to him.
     pub(crate) fn told(&self, name: &str) -> String {
         let (Fault::Load(trouble) | Fault::Run(trouble)) = self;
+        let this = crate::device_words::Device::here().word();
         let failed = match self {
-            Fault::Load(_) => format!("{name} could not be loaded on this phone"),
-            Fault::Run(_) => format!("{name} did not run on this phone"),
+            Fault::Load(_) => format!("{name} could not be loaded on this {this}"),
+            Fault::Run(_) => format!("{name} did not run on this {this}"),
         };
         match trouble {
             Trouble::Said(why) => format!("{failed}: {why}."),

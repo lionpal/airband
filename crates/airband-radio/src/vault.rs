@@ -19,10 +19,15 @@ pub(crate) const LINKS: &str = "airband.links";
 /// Apple's systems give for it (`errSecDecode`), as the app gave it before.
 pub const UNDECODABLE: i32 = -26275;
 
-/// What he is told when his keys cannot be read yet (the phone has not been unlocked since it started).
-pub(crate) const KEYS_UNREAD: &str = "Can\u{2019}t read your keys yet. Unlock your phone and try again.";
+/// What he is told when his keys cannot be read yet (the phone has not been unlocked since it started; a
+/// computer has no such lock, and can only be asked again).
+pub(crate) fn keys_unread() -> &'static str {
+    crate::device_words::Device::here().says("Can\u{2019}t read your keys yet. Unlock your phone and try again.", "Can\u{2019}t read your keys right now. Try again.")
+}
 /// What he is told when a key could not be kept.
-pub(crate) const KEY_NOT_KEPT: &str = "Couldn\u{2019}t keep your key on this phone. Try again.";
+pub(crate) fn key_not_kept() -> &'static str {
+    crate::device_words::Device::here().says("Couldn\u{2019}t keep your key on this phone. Try again.", "Couldn\u{2019}t keep your key on this computer. Try again.")
+}
 
 /// Which of the host's places a secret is kept in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -106,8 +111,8 @@ impl KeyNotKept {
     /// What he is told.
     pub(crate) fn words(self) -> &'static str {
         match self {
-            KeyNotKept::Unread => KEYS_UNREAD,
-            KeyNotKept::NotWritten => KEY_NOT_KEPT,
+            KeyNotKept::Unread => keys_unread(),
+            KeyNotKept::NotWritten => key_not_kept(),
         }
     }
 }
@@ -241,8 +246,8 @@ mod tests {
         vault.write(SecretPlace::AppOnly, KEYS.into(), b"{}".to_vec());
         vault.full.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(keep_key(&vault, "deepgram", Some("dg-1")), Err(KeyNotKept::NotWritten));
-        assert_eq!(KeyNotKept::Unread.words(), KEYS_UNREAD);
-        assert_eq!(KeyNotKept::NotWritten.words(), KEY_NOT_KEPT);
+        assert_eq!(KeyNotKept::Unread.words(), keys_unread());
+        assert_eq!(KeyNotKept::NotWritten.words(), key_not_kept());
     }
 
     #[test]

@@ -52,6 +52,7 @@ pub use audio_policy::*;
 mod choices;
 mod demo;
 mod desk;
+mod device_words;
 mod ears;
 mod ears_stream;
 mod engines;
@@ -576,7 +577,7 @@ impl RadioError {
     /// Something on this phone itself failed (a file it could not read or keep): said as that, never as his
     /// computer refusing.
     pub(crate) fn here(what: &str) -> RadioError {
-        crate::choices::told(format!("This phone could not {what}."))
+        crate::choices::told(format!("This {} could not {what}.", crate::device_words::Device::here().word()))
     }
 }
 

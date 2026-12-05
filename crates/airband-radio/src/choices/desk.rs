@@ -13,7 +13,7 @@ pub(super) fn keep(host: &dyn DeskHost, provider: &str, key: &str) -> Result<(),
     }
     match crate::vault::key(&*vault, provider) {
         Some(kept) if kept == key => Ok(()),
-        _ => Err(told("This phone could not keep the key, so nothing was changed. Try again.")),
+        _ => Err(told(format!("This {} could not keep the key, so nothing was changed. Try again.", crate::device_words::Device::here().word()))),
     }
 }
 

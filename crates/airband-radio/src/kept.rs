@@ -34,8 +34,8 @@ pub(crate) fn opened<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -
 pub(crate) fn damaged(loaded: &Loaded, what: &str) -> Option<String> {
     match loaded {
         Loaded::Fresh | Loaded::Read => None,
-        Loaded::SetAside { .. } => Some(format!("{what} could not be read on this phone, so it starts again. The old copy is kept beside it.")),
-        Loaded::LeftInPlace { .. } => Some(format!("{what} could not be read on this phone and is left as it was. Nothing new is kept until it can be.")),
+        Loaded::SetAside { .. } => Some(format!("{what} could not be read on this {}, so it starts again. The old copy is kept beside it.", crate::device_words::Device::here().word())),
+        Loaded::LeftInPlace { .. } => Some(format!("{what} could not be read on this {} and is left as it was. Nothing new is kept until it can be.", crate::device_words::Device::here().word())),
         Loaded::Newer { .. } => Some(format!("{what} was kept by a newer Airband and is left as it was. Nothing new is kept until this app is updated.")),
     }
 }
@@ -212,13 +212,13 @@ impl Unkept {
     }
     /// In words for him.
     pub(crate) fn said(self) -> String {
+        let this = crate::device_words::Device::here().word();
         match self {
-            Unkept::NoRoom => "This phone could not keep it: it is out of room.",
-            Unkept::NotAllowed => "This phone could not keep it: the app may not write to its folder.",
-            Unkept::InTheWay => "This phone could not keep it: the copy already there could not be read, and is kept as it was.",
-            Unkept::Other => "This phone could not keep it.",
+            Unkept::NoRoom => format!("This {this} could not keep it: it is out of room."),
+            Unkept::NotAllowed => format!("This {this} could not keep it: the app may not write to its folder."),
+            Unkept::InTheWay => format!("This {this} could not keep it: the copy already there could not be read, and is kept as it was."),
+            Unkept::Other => format!("This {this} could not keep it."),
         }
-        .into()
     }
 }
 
