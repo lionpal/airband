@@ -198,7 +198,13 @@ impl Desk {
     /// Try again a message that was not delivered ([`Outgoing::undelivered`]). It goes after anything else still
     /// waiting, to the agents it did not reach. Words sent to several computers at once are one line: each copy
     /// not delivered is tried again, under one id.
+    ///
+    /// Words still on the phone because a file they went with did not get there: that file is sent again, and
+    /// the words go once it has.
     pub fn send_again(&self, id: String) {
+        if self.files_again(&id) {
+            return;
+        }
         let fresh = random_hex(12);
         for radio in self.senders_of(&id) {
             radio.send_again(&id, &fresh, None);
@@ -207,7 +213,13 @@ impl Desk {
     }
     /// Let go of a message that was not delivered (every copy not delivered, for words sent to several
     /// computers). Returns its words, for putting back where he types.
+    ///
+    /// Words still on the phone waiting for their files go with those files.
     pub fn discard_unsent(&self, id: String) -> Option<String> {
+        if let Some(words) = self.files_discarded(&id) {
+            self.shared.senses.takes.discard(&id);
+            return Some(words.label.unwrap_or(words.text));
+        }
         let gone = self.senders_of(&id).into_iter().filter_map(|radio| radio.discard(&id)).last().map(|o| o.label.unwrap_or(o.text));
         // what he said aloud goes with its recording
         if gone.is_some() {
@@ -290,11 +302,11 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
     // who it is for is read from his words alone; what goes is his words with what he pasted
     let text = text.trim().to_string();
     let body = paste::joined(&text, pasted);
-    let (radio, body, re, scope, others, to) = {
+    let leaving = {
         let mut state = shared.state.lock().unwrap();
         // nothing typed is still something to send when files have arrived: the files themselves. Files still
         // on their way are not yet anything to send
-        if state.computers.is_empty() || (body.is_empty() && !state.uploads.iter().any(|u| u.shown.state == UploadState::Ready)) {
+        if state.computers.is_empty() || (body.is_empty() && !state.uploads.iter().any(|u| u.message.is_none() && u.shown.state == UploadState::Ready)) {
             drop(state);
             return unsent();
         }
@@ -326,39 +338,10 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // addressed (a tag, a message he picked, the agent he is looking at) go where they are addressed, and
         // if that is another computer the files are sent there first: the words wait for them.
         let pick = match files_at(&state) {
-            Some(at) if at != wanted && (tagged || aimed || re.is_some()) => {
-                let words = AfterFiles { id: id.clone(), at: now_ms(), text: body.clone(), label: label.clone(), re: re.clone(), room: room.clone(), agent: agent.clone(), said: said.clone() };
-                let going = looks(&state, state.uploads.iter());
-                keep_looks(&mut state, &id, going);
-                if !move_files(shared, &mut state, &at, &wanted, words) {
-                    drop(state);
-                    return unsent();
-                }
-                drop(state);
-                shared.host.changed();
-                return None;
-            }
+            Some(at) if at != wanted && (tagged || aimed || re.is_some()) => wanted,
             Some(at) => at,
             None => wanted,
         };
-        // A file still on its way: the words wait for it, and go with the files once each has got there or
-        // failed. Something already waiting for them keeps its place: these go back where he typed them.
-        if state.uploads.iter().any(|u| u.shown.state == UploadState::Sending) {
-            if state.after_files.is_some() {
-                drop(state);
-                return unsent();
-            }
-            state.after_files = Some(AfterFiles { id: id.clone(), at: now_ms(), text: body, label, re, room, agent, said: said.clone() });
-            let going = looks(&state, state.uploads.iter());
-            keep_looks(&mut state, &id, going);
-            drop(state);
-            shared.host.changed();
-            return None;
-        }
-        // the ones that have arrived leave with this message, as they look on the phone
-        let going = looks(&state, state.uploads.iter().filter(|u| u.station == pick && u.shown.state == UploadState::Ready));
-        keep_looks(&mut state, &id, going);
-        state.files_went(&pick, &[]);
         let Some(computer) = state.computer(&pick) else {
             drop(state);
             return unsent();
@@ -375,18 +358,16 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         let scope = room.as_ref().filter(|_| re.is_none() && agent.is_none() && !tagged).and_then(|r| computer.agents.iter().find(|a| a.room == *r)).map(|a| a.team.clone());
         // when the tower has to work out who it is for, it is told who else is on his screen
         let others = if tagged || aimed || re.is_some() || state.computers.len() < 2 { Vec::new() } else { others(&state, &pick, room.as_deref()) };
-        let radio = computer.radio.clone();
-        // the message he answers stops waiting on him only now that his answer goes: words put back where he
-        // typed them, or waiting for his files, have not answered it yet
-        if let Some(id) = &re {
-            state.answered.insert(id.clone());
-        }
-        (radio, body, re, scope, others, to)
+        // Everything in the tray is this message's from now on, and the tray is empty: what is still being made
+        // ready or on its way goes on for this message alone, and the words wait for it. They go once each of
+        // their files has got there, and after any words he sent before them to the same computer.
+        bind(shared, &mut state, &id, &pick);
+        let going = looks(&state, state.uploads.iter().filter(|u| u.with(&id)));
+        keep_looks(&mut state, &id, going);
+        state.after_files.push(AfterFiles { id: id.clone(), station: pick, out: Outgoing { re, scope, label, others, to, ..line(body) }, said: said.clone() });
+        settled(&mut state)
     };
-    if let Some(take) = &said {
-        takes.sent(take);
-    }
-    radio.queue_as(Outgoing { re, scope, label, others, to, ..line(body) }, Carry::Answer);
+    go(shared, leaving);
     shared.host.changed();
     None
 }

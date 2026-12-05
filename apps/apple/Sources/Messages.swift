@@ -356,6 +356,15 @@ struct Unsent: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
+            // what he sent with it, as the phone has it
+            if !o.pictures.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(o.pictures, id: \.id) { p in UnsentPicture(path: p.onPhone) }
+                }
+                .opacity(o.notDelivered == nil ? 1 : 0.6)
+                .accessibilityElement(children: .ignore).accessibilityLabel(o.pictures.count == 1 ? "Picture" : "\(o.pictures.count) pictures")
+            }
+            if !o.files.isEmpty { SentFiles(files: o.files) }
             Text(o.shown).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                 .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
                 .padding(.horizontal, 14).padding(.vertical, 9)
@@ -396,6 +405,23 @@ struct Unsent: View {
     }
 }
 
+
+/// A picture he sent with something not delivered: small, from the phone's own copy.
+private struct UnsentPicture: View {
+    let path: String?
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill) } else { Palette.raised }
+        }
+        .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 12))
+        .task(id: path) {
+            guard let path else { return }
+            image = await Task.detached(priority: .userInitiated) { PictureLoader.image(path, side: 192) }.value
+        }
+    }
+}
 
 /// Something he said aloud that was not heard, or was heard and not sent: where his message would be, one line
 /// from the core, and what he can do with it. The recording is kept until it goes or he lets it go.

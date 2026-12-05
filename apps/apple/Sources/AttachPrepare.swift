@@ -20,7 +20,8 @@ struct TrayItem: Identifiable, Equatable {
     var file: Picked?
     /// The app's own copy of a file he picked from Files, kept until it is sent or taken off.
     var copy: URL?
-    /// The id the desk gave it. Nothing while the phone is still shrinking the photo or the video.
+    /// The id the desk gave it the moment he picked it, while the phone still makes it ready: what he sends next
+    /// takes it, even before it is ready. Nothing when the desk could not take it (the tray says why).
     var attachment: String?
     /// Why the phone could not make it ready to send, in words for him.
     var why: String?
@@ -201,6 +202,7 @@ extension RadioModel {
         tray[i].why = nil
         tray[i].kept = range
         tray[i].making = UUID()
+        reserve(&tray[i])
         let (ident, number, making) = (item.id, item.number, tray[i].making)
         Task {
             let made = await Prepare.video(source, number: number, kept: range)
@@ -208,13 +210,26 @@ extension RadioModel {
         }
     }
 
-    /// What has gone with a message has left the desk's list: it leaves the tray too, with the video it was
-    /// trimmed from and the copy of a file from Files.
+    /// What went with a message is that message's, as the desk says: it leaves the tray at once. Its files stay on
+    /// the phone while the desk still holds it for that message (being made ready, on its way, or failed), and
+    /// are let go of after, with the video it was trimmed from and the copy of a file from Files.
     func letGoOfSent() {
-        guard !tray.isEmpty else { return }
-        let gone = tray.filter { item in item.attachment.map { id in !view.uploads.contains { $0.id == id } } ?? false }
-        gone.forEach { item in [item.source, item.copy?.deletingLastPathComponent()].compactMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) } }
-        tray.removeAll { item in gone.contains { $0.id == item.id } }
+        guard !tray.isEmpty || !sentFiles.isEmpty else { return }
+        let sent = tray.filter { item in item.attachment.map { id in !view.uploads.contains { $0.id == id } } ?? false }
+        if !sent.isEmpty {
+            tray.removeAll { item in sent.contains { $0.id == item.id } }
+            sentFiles.append(contentsOf: sent)
+        }
+        let done = sentFiles.filter { item in !view.held.contains(item.attachment ?? "") }
+        guard !done.isEmpty else { return }
+        done.forEach { item in [item.source, item.copy?.deletingLastPathComponent()].compactMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) } }
+        sentFiles.removeAll { item in done.contains { $0.id == item.id } }
+    }
+
+    /// The desk gives it its id at once, while the phone makes it ready: from now on it goes with whatever he
+    /// sends next, ready or not.
+    func reserve(_ item: inout TrayItem) {
+        do { item.attachment = try desk.attachLater(re: nil, room: room, agent: only) } catch { item.why = Self.words(for: error, else: "It was not sent.") }
     }
 
     /// The number the next thing he attaches is called by: one past the highest in the tray, so a removal
@@ -304,6 +319,7 @@ extension RadioModel {
     private func newItem(video: Bool, file: Picked? = nil) -> TrayItem {
         var item = TrayItem(video: video, number: nextNumber)
         item.file = file
+        reserve(&item)
         tray.append(item)
         return item
     }
