@@ -41,7 +41,8 @@ enum Preparing {
     /// The app is going away, or the system woke it behind the lock screen (a notification, a model's transfers
     /// ending), with a model not ready: a little time now to go on with it, and time later from the system,
     /// while the phone is idle, for the rest. After an update of the app that is every model on the Neural Engine
-    /// (`NeuralEngineListening.preparedFor`), and a wake before he opens it may have it ready by the time he does.
+    /// (`NeuralEngineListening.preparedFor`), and a wake before he opens it may have it ready by the time he does;
+    /// from iOS 27, not one Core AI still has ready in its cache (`CoreAIListening`).
     /// An app woken in the background is never told it went there, so each wake asks for itself.
     @MainActor static func whileAway() {
         guard RadioModel.shared.desk.modelsUnprepared() else { return }
