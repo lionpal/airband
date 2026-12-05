@@ -86,6 +86,10 @@ pub(crate) struct Harness {
     /// For a tool whose own user-level settings can list MCP servers for its agents: the folder its row's
     /// `mcp_servers.file` is under, when the tool is on this computer (`mcp_servers.rs`).
     pub(crate) mcp: Option<fn() -> Option<std::path::PathBuf>>,
+    /// What he still has to set or change for the tool to work with airband, when anything: said by `airband
+    /// install` after its own line (a setting of his that keeps what he says from the phone from its sessions,
+    /// say, or a version of it airband cannot follow). Nothing when all is well, or for a tool with nothing such.
+    pub(crate) advice: Option<fn() -> Option<String>>,
     /// What its row says that only its own code reads, by name: each tool's `Row`. A row is held to these and
     /// `airband_core::catalog::ToolKey` by a test, which is all that reads it.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -95,7 +99,7 @@ pub(crate) struct Harness {
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, commands: None, mcp: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, commands: None, mcp: None, advice: None, row: &[] }
     }
 }
 
@@ -111,10 +115,6 @@ pub(crate) struct Hooked {
     pub(crate) quiet: Option<&'static str>,
     /// For a tool that lets something else answer its permission prompts.
     pub(crate) permission: Option<&'static Permission>,
-    /// For a tool with a setting of his own that keeps what he says from the phone from reaching its sessions:
-    /// what to tell him to set, and where, while it is not set. Said by `airband install` after the tool's own
-    /// line. Nothing when all is set, or for a tool with no such setting.
-    pub(crate) advice: Option<fn() -> Option<String>>,
 }
 
 /// How a tool's permission prompt is put to him through its hook.
@@ -423,13 +423,13 @@ pub(crate) fn installed(name: &str, hooked: &Hooked, file: &hooks::File, changed
 }
 
 /// `airband install`: set up every harness that can be. One line to say for each, then what each still needs
-/// him to set (`Hooked::advice`).
+/// him to set or change (`Harness::advice`), hooks or not.
 pub(crate) fn install(exe: &std::path::Path) -> Result<Vec<String>, String> {
     let mut said = Vec::new();
     for (name, hooked, file) in HARNESSES.iter().filter_map(|h| h.hooks.and_then(|hooked| Some((h.name, hooked, (hooked.file)()?)))) {
         said.push(installed(name, hooked, &file, file.install(exe)?));
-        said.extend(hooked.advice.and_then(|advice| advice()));
     }
+    said.extend(HARNESSES.iter().filter_map(|h| h.advice.and_then(|advice| advice())));
     Ok(said)
 }
 pub(crate) fn uninstall() -> Result<(), String> {

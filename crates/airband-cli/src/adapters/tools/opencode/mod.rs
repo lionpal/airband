@@ -439,6 +439,26 @@ fn ran_of(session: &Value) -> crate::adapters::Ran {
 
 /// What OpenCode can do: be watched through its own server, list its open sessions, take his words into one and
 /// put one away, and say in its own record when a turn of one held through the Agent Client Protocol is over.
+/// What he is told by `airband install` when the OpenCode here is older than 2.0: its 1.x (what npm's
+/// `opencode-ai` installs) writes no `service.json` for a session in its own window, so the tower never sees one,
+/// and gives an agent it starts over the Agent Client Protocol no question tool. Nothing when its version cannot
+/// be read, or when OpenCode is not here.
+fn advice() -> Option<String> {
+    let program = crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::Program);
+    let found = crate::programs::found(&program, &crate::programs::own_path())?;
+    let out = airband_io::child::command(&found).arg("--version").env(crate::vars::INTERNAL, "1").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())?;
+    too_old(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The same, from what `opencode --version` printed ("1.19.6", "opencode v2.4.4").
+fn too_old(said: &str) -> Option<String> {
+    let major: u32 = said.split_whitespace().filter_map(|w| w.trim_start_matches('v').split('.').next()?.parse().ok()).next()?;
+    (major < 2).then(|| format!(
+        "  OpenCode {} is too old for airband to see its sessions in their own windows, or for an agent airband starts with it to ask you questions. Install OpenCode 2 or later from https://github.com/anomalyco/opencode/releases or its own installer (npm's opencode-ai is 1.x). More: https://airband.dev/setup",
+        said.split_whitespace().last().unwrap_or_default().trim_start_matches('v')
+    ))
+}
+
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open, worked }),
@@ -447,6 +467,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     ran: Some(ran),
     commands: Some(commands::commands),
     mcp: Some(commands::mcp_folder),
+    advice: Some(advice),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };
@@ -454,6 +475,15 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn he_is_told_to_install_opencode_2_when_the_one_here_is_1x() {
+        // as `opencode --version` prints it: 1.19.6 from npm, 2.4.4 from its releases
+        assert!(too_old("1.19.6\n").is_some_and(|said| said.contains("OpenCode 1.19.6 ")));
+        assert_eq!(too_old("opencode v2.4.4\n"), None);
+        assert_eq!(too_old("2.0.0"), None);
+        assert_eq!(too_old("not a version"), None);
+    }
 
     /// A form its question tool waits on, in the shape OpenCode 2.x's server lists it (`packages/core/src/tool/plugin/question.ts`).
     fn question_form() -> Value {

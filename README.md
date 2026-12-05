@@ -79,6 +79,9 @@ message leaves it: on a Mac with Apple silicon, and on Windows (on its graphics 
 
 Then start your coding agent the way you always do. Each session shows up in the app under its project.
 In Codex, type `/hooks` once and trust airband's hooks.
+For OpenCode, use version 2 or later (from its releases or its own installer): the 1.x that npm installs
+(`opencode-ai`) does not let airband see a session in its own window, and an agent airband starts with it cannot
+ask you questions.
 In Claude Code, if your sessions run without permission prompts, add `"crossSessionInbound": "accept"` to
 `~/.claude/settings.json`. Without it, what you say from the app waits at the computer for you to approve it
 (Claude Code 2.1.331 and later). It also lets any Claude Code session there message another without asking you.
