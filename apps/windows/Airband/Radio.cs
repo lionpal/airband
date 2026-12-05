@@ -101,6 +101,8 @@ sealed partial class Radio : DeskHost
         front = on;
         if (!on) return;
         CheckClipboard();
+        // he is looking at the app: what the notifications said is in front of him
+        Notices.Clear();
         Refresh();
         Task.Run(Desk.Wake);
     }

@@ -1,8 +1,7 @@
 // What he sent that is still on its way or was not delivered, at the foot of the chat, as `Unsent` in
 // Messages.swift draws it on the Mac. Once it has been trying a while it says how the last try went; one not
 // delivered says why, in the core's line, and stays: to try again, copy or delete, to pick who it is for, and to
-// take over the agent it did not reach when the core says that can be done. And what holding one of his sent
-// messages offers: copying it, and sending it to someone else.
+// take over the agent it did not reach when the core says that can be done.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -104,36 +103,5 @@ sealed partial class FeedPanel
         var button = new HyperlinkButton { Content = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Padding = new Thickness(0), Foreground = Palette.Brush(colour), HorizontalAlignment = HorizontalAlignment.Right };
         button.Click += (_, _) => act();
         return button;
-    }
-}
-
-/// What holding (right-clicking) one of his sent messages offers, as on the Mac: copy it, or send the same words
-/// to someone else.
-static class Mine
-{
-    public static MenuFlyout Menu(Radio radio, ChatMessage m)
-    {
-        var menu = new MenuFlyout();
-        var copy = new MenuFlyoutItem { Text = Radio.Composing.Copy, Icon = new FontIcon { Glyph = "" } };
-        // the whole of a long one, when it has been fetched
-        copy.Click += (_, _) => Radio.Copy(radio.View?.Whole.TryGetValue(m.Id, out var w) == true && w is DeskWhole.Here here ? here.Text : m.Text);
-        menu.Items.Add(copy);
-        var others = new MenuFlyoutSubItem { Text = Radio.Composing.SendToSomeoneElse, Icon = new FontIcon { Glyph = "" } };
-        menu.Items.Add(others);
-        // the agents as they are when it opens
-        menu.Opening += (_, _) =>
-        {
-            others.Items.Clear();
-            foreach (var room in radio.View?.Rooms ?? [])
-                foreach (var agent in room.Members)
-                {
-                    var item = new MenuFlyoutItem { Text = agent.Callsign };
-                    var to = agent.Id;
-                    item.Click += (_, _) => radio.Resend(m, to);
-                    others.Items.Add(item);
-                }
-            others.IsEnabled = others.Items.Count > 0;
-        };
-        return menu;
     }
 }

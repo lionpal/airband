@@ -22,8 +22,6 @@ sealed partial class FeedPanel : Grid
     readonly TextBox box = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 160, MinHeight = 40, VerticalContentAlignment = VerticalAlignment.Center };
     readonly Button send = new() { Width = 40, Height = 40, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Bottom };
     string? lastLooked;
-    /// What one of those at work is doing now, typed out over the foot of the chat.
-    readonly Ticker ticker = new();
 
     public FeedPanel(Radio radio)
     {
@@ -39,7 +37,6 @@ sealed partial class FeedPanel : Grid
         list.ItemContainerStyle = Plain();
         Children.Add(list);
         Children.Add(empty);
-        Children.Add(ticker);
         SetRow(working, 1);
         Children.Add(working);
 
@@ -49,6 +46,8 @@ sealed partial class FeedPanel : Grid
         HookVoice(composer);
         SetRow(composer, 2);
         Children.Add(composer);
+        // the chat's top, foot and panels (FeedTop.cs)
+        Around();
     }
 
     static KeyboardAccelerator Accelerator(VirtualKey key, Action act)
@@ -71,6 +70,7 @@ sealed partial class FeedPanel : Grid
 
     public void Draw(DeskView view)
     {
+        view = DevSamples.With(view);
         var looked = $"{view.Focus.Room}|{view.Focus.Agent}";
         if (looked != lastLooked)
         {
@@ -79,38 +79,13 @@ sealed partial class FeedPanel : Grid
             list.Items.Clear();
             drawn.Clear();
         }
-        var picked = view.Composer.Picked;
-        var latest = view.Latest;
-        var fresh = new List<FrameworkElement>(view.Feed.Length);
-        var keep = new HashSet<string>();
-        foreach (var m in view.Feed)
-        {
-            view.Whole.TryGetValue(m.Id, out var whole);
-            var shape = MessageCard.Shape(m, whole, picked == m.Id, latest?.Message == m.Id ? latest : null);
-            keep.Add(m.Id);
-            if (!drawn.TryGetValue(m.Id, out var was) || was.shape != shape)
-            {
-                was = (shape, MessageCard.Build(radio, m, whole, picked == m.Id, latest?.Message == m.Id ? latest : null, view.SeveralComputers));
-                drawn[m.Id] = was;
-            }
-            fresh.Add(was.line);
-        }
-        foreach (var gone in drawn.Keys.Where(k => !keep.Contains(k)).ToList()) drawn.Remove(gone);
-        // what he sent that has not reached the tower yet (Outgoing.cs)
-        fresh.AddRange(Unsent(view));
+        var fresh = Lines(view);
         var newest = list.Items.LastOrDefault();
         Sync(fresh);
         // something new at the foot: all of it in view, once it is laid out
-        if (fresh.Count > 0 && !ReferenceEquals(fresh[^1], newest))
+        if (fresh.Count > 0 && !ReferenceEquals(fresh[^1], newest) && view.Opening is null)
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => list.ScrollIntoView(fresh[^1], ScrollIntoViewAlignment.Leading));
-
-        empty.Text = Radio.Wording.NoMessages;
-        empty.Visibility = view.Feed.Length == 0 && view.Sending.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        ticker.Feed(view.Working);
-        var names = view.Working.Select(w => w.Callsign).ToArray();
-        working.Text = names.Length == 0 ? "" : AirbandRadioMethods.WorkingWords(names, (uint)view.Working.Sum(w => w.Subagents));
-        working.Visibility = names.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        DrawAround(view);
 
         DrawComposer(view);
         DrawVoice(view);

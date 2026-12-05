@@ -35,10 +35,14 @@ public sealed partial class MainWindow
     NavigationViewItem? archivedItem;
     string archivedShape = "";
     InfoBar? archivedBar;
-    FrameworkElement? zeroAgents;
 
     /// Ctrl+N: a new agent, as Command-N on the Mac.
-    void AgentKeys(Action<VirtualKey, Action> key) => key(VirtualKey.N, OpenNewAgent);
+    void AgentKeys(Action<VirtualKey, Action> key)
+    {
+        key(VirtualKey.N, OpenNewAgent);
+        // and from the button of everyone's chat while there is no agent yet (FeedTop.cs)
+        FeedPanel.NewAgentWanted = _ => OpenNewAgent();
+    }
 
     void OpenNewAgent()
     {
@@ -166,7 +170,6 @@ public sealed partial class MainWindow
         DrawPinned(view);
         DrawFoot(view);
         DrawArchivedBar(view);
-        DrawZeroAgents(view);
     }
 
     /// The menu at the top of one agent's chat, the core's, in place of Stop (which is in it).
@@ -329,32 +332,5 @@ public sealed partial class MainWindow
             Bars.Children.Add(archivedBar);
         }
         archivedBar.IsOpen = view.AgentMenu is { Archived: true } && !GridShown.On;
-    }
-
-    /// Paired, every computer heard from, and no agent anywhere, on the chat of everyone: the way to start one.
-    /// Not while what he sent or said is still to be dealt with, or a notification he opened is being found.
-    void DrawZeroAgents(DeskView view)
-    {
-        var show = view.NoAgents && view.Focus.Room == null && view.Focus.Agent == null && view.Sending.Length == 0 && view.Takes.Length == 0 && view.Opening == null && view.Online && !GridShown.On;
-        if (zeroAgents == null)
-        {
-            if (!show) return;
-            var column = new StackPanel { Spacing = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(32), Background = Palette.Brush(Palette.Ground), CornerRadius = new CornerRadius(16) };
-            column.Children.Add(new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/airband-256.png")), Width = 64, Height = 64 });
-            column.Children.Add(new TextBlock { Text = AW.NoAgents, FontSize = 19, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 360 });
-            var start = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Center, MinHeight = 44, Padding = new Thickness(20, 8, 20, 8) };
-            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            label.Children.Add(new FontIcon { Glyph = "", FontSize = 14 });
-            label.Children.Add(new TextBlock { Text = AW.NewAgent, FontWeight = FontWeights.SemiBold });
-            start.Content = label;
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(start, AW.NewAgent);
-            start.Click += (_, _) => OpenNewAgent();
-            column.Children.Add(start);
-            // over the chat's middle; the box he types in below stays, as what he says can start one too
-            column.Margin = new Thickness(0, 0, 0, 120);
-            zeroAgents = column;
-            Body.Children.Add(zeroAgents);
-        }
-        zeroAgents.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 }

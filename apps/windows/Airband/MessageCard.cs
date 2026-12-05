@@ -1,230 +1,382 @@
-// One line of the chat. An agent's: its badge, who and when, what it wrote, its pictures, files and links, and while
-// it waits on him, the answers it offers. His: on the right, and where it stands. A click on an agent's line picks
-// it: what he types next answers it.
+// One line of the chat, each kind drawn its own way, as the Mac's Messages.swift draws it: something an agent
+// reported, a question waiting on him (or answered), and something he said. A click on an agent's line picks it:
+// what he types next answers it. A line between agents on two of his computers opens their whole conversation.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Input;
 using uniffi.airband_core;
 using uniffi.airband_radio;
 
 namespace Airband;
 
-static class MessageCard
+/// What he turned on a line, kept here so a line drawn again keeps it: opened all of it, or opened a long command.
+static class LineState
 {
-    /// What the line shows, said as text: drawn again only when this changes.
-    public static string Shape(ChatMessage m, DeskWhole? whole, bool picked, DeskLatest? latest) =>
-        string.Join("\u0001", m.Text, m.Open, m.Queued, m.HeldThere, m.Seen, m.Sending, m.Stalled, m.Long, m.From, m.ComputerName, m.Badge, m.Colour,
-            string.Join("\u0002", m.Options), m.Recommended, m.Permission, m.Multiple, m.Pictures.Length, string.Join("\u0002", m.Pictures.Select(p => p.Id + p.OnPhone)),
-            string.Join("\u0002", m.Files.Select(f => f.Name + f.Sent)), m.Links.Length, whole, picked, latest?.ReadAt, latest?.Sending, string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)), AgentAnswers.Shape(m));
-
-    public static FrameworkElement Build(Radio radio, ChatMessage m, DeskWhole? whole, bool picked, DeskLatest? latest, bool several) =>
-        m.His ? His(radio, m, latest) : Theirs(radio, m, whole, picked, several);
-
-    static FrameworkElement His(Radio radio, ChatMessage m, DeskLatest? latest)
+    /// Lines opened to all of what they wrote (an agent's), or to all of his words (his).
+    public static readonly HashSet<string> Whole = [];
+    /// Requests for leave whose long command he opened.
+    public static readonly HashSet<string> Command = [];
+    /// He turned one: the chat is drawn again.
+    public static event Action? Changed;
+    public static void Toggle(HashSet<string> set, string id)
     {
-        var words = Radio.Wording;
-        var column = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 560, Margin = new Thickness(80, 6, 4, 6), Spacing = 3 };
-        var bubble = new Border { Background = Palette.Brush(Palette.Raised), CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 9, 14, 9), HorizontalAlignment = HorizontalAlignment.Right };
-        var inside = new StackPanel { Spacing = 6 };
-        if (m.Text.Length > 0) inside.Children.Add(new TextBlock { Text = m.Text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = 14 });
-        foreach (var f in m.Files) inside.Children.Add(File(f));
-        bubble.Child = inside;
-        // held: copy it, or send the same words to someone else (Outgoing.cs)
-        bubble.ContextFlyout = Mine.Menu(radio, m);
-        // who it went to, over it
-        if (m.To.Length > 0)
-        {
-            var to = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
-            if (m.Badge.Length > 0) to.Children.Add(Marks.Badge(m.Badge, m.Colour, 16));
-            to.Children.Add(new TextBlock { Text = string.Join(", ", m.To), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet) });
-            column.Children.Add(to);
-        }
-        column.Children.Add(bubble);
-        if (m.Queued)
-        {
-            // it waits until the agent stops what it is doing: until then he can take it back
-            var back = new HyperlinkButton { Content = $"{words.WaitingTurn} · {words.TakeBack}", FontSize = 12, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Right };
-            back.Click += (_, _) => radio.Tell("It was not taken back.", () => radio.Desk.Unsend(m.Id));
-            column.Children.Add(back);
-        }
-        if (m.HeldThere) column.Children.Add(Under(words.HeldThere, Palette.Quiet));
-        // on its way, got there, and read by the agent, with the time it was
-        if (latest != null)
-            column.Children.Add(latest.Sending ? Under(words.Sending, Palette.Dim)
-                : latest.ReadAt is { } read ? Under($"✓✓ {words.ReadAt} {Marks.Time(read)}", Palette.Signal)
-                : Under($"✓ {words.Delivered}", Palette.Dim));
-        if (m.Queued || m.HeldThere) bubble.Opacity = 0.6;
-        return column;
-    }
-
-    static TextBlock Under(string text, Windows.UI.Color colour) => new() { Text = text, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(colour), HorizontalAlignment = HorizontalAlignment.Right };
-
-    static FrameworkElement Theirs(Radio radio, ChatMessage m, DeskWhole? whole, bool picked, bool several)
-    {
-        var row = new Grid { ColumnSpacing = 12, Margin = new Thickness(4, 8, 40, 8) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var badge = Marks.Badge(m.Badge, m.Colour, 30);
-        badge.VerticalAlignment = VerticalAlignment.Top;
-        badge.Margin = new Thickness(0, 2, 0, 0);
-        row.Children.Add(badge);
-
-        var column = new StackPanel { Spacing = 6 };
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(new TextBlock { Text = m.From, FontWeight = FontWeights.SemiBold, FontSize = 13 });
-        if (several && m.ComputerName is { Length: > 0 } computer) head.Children.Add(new TextBlock { Text = computer, FontSize = 12, Opacity = 0.55 });
-        head.Children.Add(new TextBlock { Text = Marks.Time(m.At), FontSize = 12, Opacity = 0.55 });
-        foreach (var mark in m.Marks) head.Children.Add(new TextBlock { Text = AirbandRadioMethods.MarkWords(mark), FontSize = 12, Foreground = Palette.Brush(Palette.Quiet) });
-        column.Children.Add(head);
-
-        var text = whole is DeskWhole.Here here ? here.Text : m.Text;
-        column.Children.Add(Prose.Block(text, 14, colour: m.NeedsYou || m.Open ? Palette.Ink : Palette.Soft));
-        if (m.Long && whole is not DeskWhole.Here)
-        {
-            var more = new HyperlinkButton { Content = Radio.Wording.ShowAll, Padding = new Thickness(0), FontSize = 13, IsEnabled = whole is not DeskWhole.Loading };
-            more.Click += (_, _) => radio.OpenWhole(m);
-            column.Children.Add(more);
-            if (whole is DeskWhole.Failed failed) column.Children.Add(new TextBlock { Text = failed.Why, FontSize = 12, Opacity = 0.6, TextWrapping = TextWrapping.Wrap });
-        }
-        if (m.Pictures.Length > 0) column.Children.Add(Pictures(radio, m));
-        foreach (var f in m.Files) column.Children.Add(File(f));
-        foreach (var link in m.Links) column.Children.Add(Link(link));
-        if (m.Open) column.Children.Add(Answers.Row(radio, m, small: false));
-        // read aloud, and answer aloud (ReadAloud.cs)
-        ReadAloud.Offer(radio, m, row, column);
-
-        Grid.SetColumn(column, 1);
-        row.Children.Add(column);
-        // waiting on him: the way to let it go unanswered, in its corner
-        if (m.Open) { var ignore = AgentAnswers.Ignore(radio, m); Grid.SetColumn(ignore, 1); row.Children.Add(ignore); }
-
-        // a question waiting on him stands out in amber; the line he picked to answer, in green
-        var card = new Border
-        {
-            Child = row,
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(10, 4, 10, 4),
-            Background = m.Open ? Palette.Brush(Palette.Field) : Palette.Clear,
-            BorderThickness = new Thickness(picked || m.Open ? 1.5 : 0),
-            BorderBrush = picked ? Palette.Brush(Palette.Signal, 0.8) : Palette.Brush(Palette.Ask, 0.45),
-            Margin = new Thickness(0, 2, 0, 2),
-        };
-        card.Tapped += (_, e) =>
-        {
-            // a click on a button, a link or selected text is that, not a pick
-            if (e.OriginalSource is FrameworkElement source && Inside<ButtonBase>(source, card)) return;
-            radio.Pick(picked ? null : m.Id);
-        };
-        return card;
-    }
-
-    static bool Inside<T>(DependencyObject from, DependencyObject until) where T : class
-    {
-        for (var at = from; at != null && at != until; at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at))
-            if (at is T) return true;
-        return false;
-    }
-
-    /// The pictures, fetched from his computer as they are drawn: the core keeps each in a file.
-    static FrameworkElement Pictures(Radio radio, ChatMessage m)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var p in m.Pictures.Take(4))
-        {
-            var height = Math.Min(220.0, p.Height == 0 ? 160 : p.Height);
-            var width = p.Height == 0 ? 220 : Math.Min(360.0, height * p.Width / p.Height);
-            var image = new Image { Width = width, Height = height, Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill };
-            var frame = new Border { Width = width, Height = height, CornerRadius = new CornerRadius(10), Background = Palette.Brush(Palette.Raised), Child = image };
-            row.Children.Add(frame);
-            Load(radio, m.Id, p, image);
-        }
-        return row;
-    }
-
-    static async void Load(Radio radio, string message, ChatPicture p, Image image)
-    {
-        var path = p.OnPhone ?? await radio.Picture(message, p.Id);
-        if (path is null || !System.IO.File.Exists(path)) return;
-        image.Source = new BitmapImage(new Uri(path));
-        ToolTipService.SetToolTip(image, Path.GetFileName(path));
-    }
-
-    static FrameworkElement File(ChatFile f)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(10, 6, 12, 6), Background = Palette.Brush(Palette.Field), CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Left };
-        row.Children.Add(new FontIcon { Glyph = "", FontSize = 14 });
-        row.Children.Add(new TextBlock { Text = f.Name, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(new TextBlock { Text = f.Sent is { } sent and < 1 ? $"{sent:P0}" : Size(f.Bytes), FontSize = 12, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center });
-        return row;
-    }
-
-    static string Size(ulong bytes) => bytes switch
-    {
-        < 1_000 => $"{bytes} bytes",
-        < 1_000_000 => $"{bytes / 1_000.0:0.#} KB",
-        < 1_000_000_000 => $"{bytes / 1_000_000.0:0.#} MB",
-        _ => $"{bytes / 1_000_000_000.0:0.##} GB",
-    };
-
-    static FrameworkElement Link(ChatLink link)
-    {
-        var words = new StackPanel { Spacing = 1 };
-        words.Children.Add(new TextBlock { Text = link.Title.Length > 0 ? link.Title : link.Address, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        words.Children.Add(new TextBlock { Text = string.Join(" · ", new[] { link.Kind, link.Host }.Where(s => s.Length > 0)), FontSize = 12, Opacity = 0.6 });
-        var button = new HyperlinkButton { Content = words, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 12, 6) };
-        if (Uri.TryCreate(link.Address, UriKind.Absolute, out var uri)) button.NavigateUri = uri;
-        return button;
+        if (!set.Remove(id)) set.Add(id);
+        Changed?.Invoke();
     }
 }
 
-/// The answers a question offers, as the core gives them (`answer_buttons`): each sent with one click, Allow and the
-/// one the agent recommends in green. One that takes several answers has each to mark, then Send.
-static class Answers
+static class MessageCard
 {
-    public static FrameworkElement Row(Radio radio, ChatMessage m, bool small)
+    /// What the line shows, said as text: drawn again only when this changes.
+    public static string Shape(ChatMessage m, DeskView view, bool picked, DeskLatest? latest, bool follows)
     {
-        // an answer from here would not count: each takes the agent over first
-        if (AgentAnswers.Apart(radio, m, small) is { } apart) return apart;
-        var buttons = AirbandRadioMethods.AnswerButtons(m.Permission, m.Options, m.Recommended);
-        var panel = new StackPanel { Spacing = 6, Margin = new Thickness(0, 4, 0, 2) };
-        if (m.Multiple)
+        view.Whole.TryGetValue(m.Id, out var whole);
+        var files = string.Join("\u0002", m.Files.Select(f => f.Name + f.Sent + (f.Id is { } id && view.Files.TryGetValue(id, out var s) ? s : null)));
+        var opened = view.Opening is { State: OpeningState.Here } o && o.Message == m.Id;
+        // an answer from here that would not count shows how taking the agent over stands
+        var taking = m.AnswerApart && m.Agent is { } a ? view.Rooms.SelectMany(r => r.Members).FirstOrDefault(x => x.Id == a)?.TakingOver : null;
+        return string.Join("\u0001", m.Text, m.Open, m.Queued, m.HeldThere, m.Seen, m.Sending, m.Stalled, m.Long, m.From, m.ComputerName, m.Badge, m.Colour,
+            string.Join("\u0002", m.Options), m.Recommended, m.Permission, m.Multiple, m.NeedsYou, string.Join("\u0002", m.To), m.AnswerApart, taking, m.Peer?.Thread,
+            string.Join("\u0002", m.Pictures.Select(p => p.Id + p.OnPhone + p.Sent + p.Video?.Id)), files,
+            string.Join("\u0002", m.Links.Select(l => l.Address + l.Title + l.Kind)), whole, picked, latest?.ReadAt, latest?.Sending, follows, opened,
+            LineState.Whole.Contains(m.Id), LineState.Command.Contains(m.Id), string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)));
+    }
+
+    public static FrameworkElement Build(Radio radio, ChatMessage m, DeskView view, bool picked, DeskLatest? latest, bool follows)
+    {
+        var line = m.His ? Mine(radio, m, latest, follows) : m.NeedsYou ? Question(radio, m, view, picked) : Report(radio, m, view, picked);
+        // the message he opened from its notification
+        if (view.Opening is { State: OpeningState.Here } o && o.Message == m.Id)
+            return new Border { Child = line, Background = Palette.Brush(Palette.Ink, 0.08), CornerRadius = new CornerRadius(18), Padding = new Thickness(0, 6, 0, 6) };
+        return line;
+    }
+
+    /// Who said a line, as the small line above it, with a mark for each thing true of it beside its words. A click
+    /// shows only that agent; on a line between agents, their whole conversation.
+    static FrameworkElement Speaker(Radio radio, ChatMessage m)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        if (m.Badge.Length > 0) row.Children.Add(Marks.Badge(m.Badge, m.Colour, 20));
+        row.Children.Add(new TextBlock { Text = Radio.FromAndComputer(m), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center });
+        foreach (var mark in m.Marks)
         {
-            var boxes = new List<(CheckBox box, uint at)>();
-            foreach (var b in buttons)
-                if (b.Tapped is Tapped.Option o)
-                {
-                    var box = new CheckBox { Content = b.Words, MinWidth = 0 };
-                    boxes.Add((box, o.Index));
-                    panel.Children.Add(box);
-                }
-            var send = new Button { Content = "Send", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-            send.Click += (_, _) => radio.PickSeveral(m, boxes.Where(b => b.box.IsChecked == true).Select(b => b.at).ToArray());
-            panel.Children.Add(send);
-            return panel;
+            var sign = new FontIcon { Glyph = Glyph(mark), FontSize = 11, Foreground = Palette.Brush(Palette.Dim), VerticalAlignment = VerticalAlignment.Center };
+            var words = AirbandRadioMethods.MarkWords(mark);
+            ToolTipService.SetToolTip(sign, words);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sign, words);
+            row.Children.Add(sign);
         }
-        var row = new WrapRow { Spacing = 6 };
-        foreach (var b in buttons)
+        var button = new Button { Content = row, Padding = new Thickness(0), Background = Palette.Clear, BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Left };
+        ToolTipService.SetToolTip(button, Marks.Time(m.At));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{m.From}. {(m.Peer != null ? Radio.Feed.SeeConversation : Radio.Feed.ShowOnlyAgent)}");
+        button.Click += (_, _) =>
         {
-            // the small "your call" that hands the decision back stays in the chat; the grid's boxes are too small
-            if (small && b.Tapped is Tapped.YourCall) continue;
-            var green = b.Tapped is Tapped.Allow || b.Recommended;
-            var button = new Button
+            if (m.Peer is { } peer) radio.OpenThread(peer.Thread);
+            else if (m.Agent is { } agent) { radio.Look(radio.Member(agent)?.team.Id, agent); GridShown.On = false; }
+        };
+        return button;
+    }
+
+    /// The mark a line carries for each thing true of it: as the agent wrote it, or not read aloud.
+    static string Glyph(LineMark mark) => mark is LineMark.Unjudged ? "" : "";
+
+    /// What a right-click on something an agent said offers: its words to copy, under what its marks say.
+    static MenuFlyout LineMenu(Radio radio, ChatMessage m)
+    {
+        var menu = new MenuFlyout();
+        if (m.Marks.Length > 0)
+            menu.Items.Add(new MenuFlyoutItem { Text = string.Join(" ", m.Marks.Select(AirbandRadioMethods.MarkWords)), IsEnabled = false });
+        var copy = new MenuFlyoutItem { Text = Radio.Feed.Copy, Icon = new FontIcon { Glyph = "" } };
+        copy.Click += (_, _) => Copy(radio.Whole(m));
+        menu.Items.Add(copy);
+        return menu;
+    }
+
+    public static void Copy(string text)
+    {
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+    }
+
+    /// Was this click on a button, a link or the like inside `until`, and not on the line itself?
+    static bool OnControl(object source, DependencyObject until)
+    {
+        for (var at = source as DependencyObject; at != null && at != until; at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at))
+            if (at is ButtonBase or TextBox) return true;
+        return false;
+    }
+
+    /// Something an agent reported: who, its words, and what came with them. A click picks it, so what he says next
+    /// answers it, and nothing else: it does not change size under his pointer. Seeing all of what it wrote is the
+    /// small button beside it.
+    static FrameworkElement Report(Radio radio, ChatMessage m, DeskView view, bool picked)
+    {
+        var words = Radio.Feed;
+        var whole = LineState.Whole.Contains(m.Id);
+        var cut = AirbandRadioMethods.FeedCut(m) && !whole;
+        view.Whole.TryGetValue(m.Id, out var fetched);
+        var column = new StackPanel { Spacing = 5, Padding = new Thickness(6, 0, 6, 0) };
+        column.Children.Add(Speaker(radio, m));
+
+        var body = new Grid { ColumnSpacing = 6 };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        FrameworkElement text = whole ? ProseView.Blocks(Radio.Whole(m, view), 16, Palette.Soft) : ProseView.Plain(m.Text, 16, Palette.Soft, cut ? 5 : 0);
+        body.Children.Add(text);
+        if (m.Long || AirbandRadioMethods.FeedCut(m))
+        {
+            // while all of it is on its way, the button says so in its own place
+            object mark = whole && fetched is DeskWhole.Loading
+                ? new ProgressRing { Width = 14, Height = 14, IsActive = true, Foreground = Palette.Brush(Palette.Quiet) }
+                : new FontIcon { Glyph = whole ? "" : "", FontSize = 11, Foreground = Palette.Brush(Palette.Quiet) };
+            var more = new Button { Content = mark, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(15), Background = Palette.Brush(Palette.Field), BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Bottom };
+            var name = whole ? words.ShowShort : words.ShowEverything;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(more, name);
+            ToolTipService.SetToolTip(more, whole ? Radio.Wording.ShowLess : Radio.Wording.ShowAll);
+            more.Click += (_, _) =>
             {
-                Content = b.Words,
-                FontSize = small ? 12 : 14,
-                Padding = small ? new Thickness(10, 3, 10, 4) : new Thickness(14, 6, 14, 7),
-                CornerRadius = new CornerRadius(small ? 13 : 16),
+                if (!whole) radio.LoadFull(m);
+                LineState.Toggle(LineState.Whole, m.Id);
             };
-            if (green) button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, b.Recommended ? b.Words + ", recommended" : b.Words);
-            var tapped = b.Tapped;
-            button.Click += (_, _) => radio.Tap(m, tapped);
-            row.Children.Add(button);
+            Grid.SetColumn(more, 1);
+            body.Children.Add(more);
         }
-        panel.Children.Add(row);
-        return panel;
+        column.Children.Add(body);
+        // all of it could not be had: why, and another try
+        if (whole && fetched is DeskWhole.Failed failed)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            row.Children.Add(new TextBlock { Text = $"{words.WholeFailed} {failed.Why}", FontSize = 13, Foreground = Palette.Brush(Palette.Ask), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            var again = new HyperlinkButton { Content = words.TryAgain, Padding = new Thickness(0) };
+            again.Click += (_, _) => radio.LoadFull(m);
+            row.Children.Add(again);
+            column.Children.Add(row);
+        }
+        if (m.Pictures.Length > 0) { var strip = Pictures.Strip(radio, m, 150); strip.Margin = new Thickness(0, 3, 0, 0); column.Children.Add(strip); }
+        if (m.Files.Length > 0) column.Children.Add(Pictures.AgentFiles(radio, m, view));
+        if (m.Links.Length > 0) column.Children.Add(Pictures.Links(m));
+
+        // picked: a card drawn round it, reaching past its edges, so nothing in it moves when it is picked or let go
+        var card = new Border { Child = column, Padding = new Thickness(4, 8, 4, 8), CornerRadius = new CornerRadius(16), Background = picked ? Palette.Brush(Palette.Card) : Palette.Clear, Margin = new Thickness(0, 3, 48, 3) };
+        card.ContextFlyout = LineMenu(radio, m);
+        // read aloud, and answer aloud (ReadAloud.cs)
+        ReadAloud.Offer(radio, m, card);
+        card.Tapped += (_, e) =>
+        {
+            if (OnControl(e.OriginalSource, card)) return;
+            if (m.Peer is { } peer) radio.OpenThread(peer.Thread);
+            else radio.Pick(picked ? null : m.Id);
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(card, m.Peer != null ? Radio.Feed.SeeConversation : picked ? "Stop answering this one" : "Answer this agent: what you type next goes to it");
+        return card;
+    }
+
+    /// A question. While it is open it has an amber edge and its answers as buttons; once answered it folds down to
+    /// the question alone, and a click on it shows what was behind it. A click on an open one picks it: what he
+    /// types next is its answer. The buttons in the corner show what was behind it, and let it go unanswered.
+    static FrameworkElement Question(Radio radio, ChatMessage m, DeskView view, bool picked)
+    {
+        var words = Radio.Feed;
+        var size = m.Open ? 18 : 16;
+        var settled = m.Permission && !m.Open;
+        var column = new StackPanel { Spacing = m.Open ? 12 : 6 };
+        column.Children.Add(Speaker(radio, m));
+
+        var text = Prose.Block(m.Text, size, settled ? 3 : 0, m.Open ? Palette.Ink : Palette.Soft);
+        text.FontWeight = m.Open ? FontWeights.SemiBold : FontWeights.Normal;
+        text.Margin = new Thickness(0, 0, m.Open ? 72 : 0, 0);
+        // a request for leave whose command is very tall is cut to a height until he opens it
+        const double cap = 200;
+        var opened = LineState.Command.Contains(m.Id);
+        var holder = new Grid();
+        holder.Children.Add(text);
+        column.Children.Add(holder);
+        var toggle = new HyperlinkButton { Padding = new Thickness(0), Visibility = Visibility.Collapsed, FontSize = 13 };
+        toggle.Content = opened ? Radio.Wording.ShowLess : Radio.Wording.ShowAll;
+        toggle.Click += (_, _) => LineState.Toggle(LineState.Command, m.Id);
+        column.Children.Add(toggle);
+        var tall = false;
+        if (m.Permission && m.Open)
+            text.SizeChanged += (_, e) =>
+            {
+                if (tall || e.NewSize.Height <= cap + 40) return;
+                tall = true;
+                toggle.Visibility = Visibility.Visible;
+                if (!opened) holder.MaxHeight = cap;
+            };
+
+        if (m.Pictures.Length > 0) column.Children.Add(Pictures.Strip(radio, m, m.Open ? 150 : 96));
+        if (m.Files.Length > 0) column.Children.Add(Pictures.AgentFiles(radio, m, view));
+        if (m.Links.Length > 0) column.Children.Add(Pictures.Links(m));
+        if (m.Open) column.Children.Add(Answers.Full(radio, m, view));
+
+        var inside = new Grid();
+        inside.Children.Add(column);
+        if (m.Open)
+        {
+            // more about it, and to its right the way to let it go unanswered
+            var corner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -6, -8, 0) };
+            corner.Children.Add(Round("", words.AboutQuestion, () => Context.Open(radio, m, inside.XamlRoot)));
+            corner.Children.Add(Round("", words.IgnoreQuestion, () => radio.Dismiss(m)));
+            inside.Children.Add(corner);
+        }
+
+        var card = new Border
+        {
+            Child = inside,
+            Padding = new Thickness(16, 14, 16, m.Open ? 14 : 12),
+            CornerRadius = new CornerRadius(24),
+            Background = Palette.Brush(Palette.Card),
+            // waiting on him: an amber edge. Picked: a white one, and what he types next is its answer
+            BorderBrush = picked ? Palette.Brush(Palette.Ink) : Palette.Brush(Palette.Ask, 0.45),
+            BorderThickness = new Thickness(picked ? 2 : m.Open ? 1 : 0),
+            Margin = new Thickness(0, 7, 0, 7),
+        };
+        card.ContextFlyout = LineMenu(radio, m);
+        // read aloud, and answer aloud (ReadAloud.cs)
+        ReadAloud.Offer(radio, m, card);
+        card.Tapped += (_, e) =>
+        {
+            if (OnControl(e.OriginalSource, card)) return;
+            // a long command opens and closes under his pointer; Allow and Deny are buttons of their own below
+            if (m.Permission && m.Open && tall) LineState.Toggle(LineState.Command, m.Id);
+            else if (m.Open) radio.Pick(picked ? null : m.Id);
+            else Context.Open(radio, m, card.XamlRoot);
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(card, m.Open ? (picked ? "Stop answering this one" : "Answer this one: what you type next goes to it") : "Show what was behind this question");
+        return card;
+    }
+
+    static Button Round(string glyph, string name, Action act)
+    {
+        var b = new Button
+        {
+            Content = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = Palette.Brush(Palette.Soft) },
+            Width = 28, Height = 28, Padding = new Thickness(0), CornerRadius = new CornerRadius(14),
+            Background = Palette.Brush(Palette.Raised), BorderThickness = new Thickness(0), Margin = new Thickness(5, 8, 5, 8),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        ToolTipService.SetToolTip(b, name);
+        b.Click += (_, _) => act();
+        return b;
+    }
+
+    /// Something he said: on the right, with who it went to, and where it stands.
+    static FrameworkElement Mine(Radio radio, ChatMessage m, DeskLatest? latest, bool follows)
+    {
+        var words = Radio.Feed;
+        var column = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 600, Margin = new Thickness(50, follows ? -5 : 7, 4, 7), Spacing = 3 };
+        if (follows) { }
+        else if (m.To.Length == 0 && m.Sending)
+        {
+            // on its way, with his computer to say whom it is for: the room the line takes once it does
+            column.Children.Add(new Border { Height = 26 });
+        }
+        else if (m.To.Length > 0)
+        {
+            var to = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, MinHeight = 26 };
+            to.Children.Add(new TextBlock { Text = words.To, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center });
+            if (m.Badge.Length > 0) to.Children.Add(Marks.Badge(m.Badge, m.Colour, 16));
+            to.Children.Add(new TextBlock { Text = string.Join(", ", m.To), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            // a click shows only that agent, so what he says next goes to it
+            var button = new Button { Content = to, Padding = new Thickness(0), Background = Palette.Clear, BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Right };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"To {string.Join(", ", m.To)}. {words.ShowOnlyAgent}");
+            button.Click += (_, _) =>
+            {
+                if (m.ToAgents.Length != 1) return;
+                radio.Look(radio.Member(m.ToAgents[0])?.team.Id, m.ToAgents[0]);
+                GridShown.On = false;
+            };
+            column.Children.Add(button);
+        }
+        if (m.Queued)
+        {
+            // it waits until the agent stops what it is doing: until then he can take it back
+            var back = new HyperlinkButton { Padding = new Thickness(0), MinHeight = 28, HorizontalAlignment = HorizontalAlignment.Right };
+            var label = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
+            label.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = Radio.Wording.WaitingTurn, Foreground = Palette.Brush(Palette.Quiet) });
+            label.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = " · " + Radio.Wording.TakeBack, Foreground = Palette.Brush(Palette.Soft) });
+            back.Content = label;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(back, $"{Radio.Wording.WaitingTurn}. {Radio.Wording.TakeBack}.");
+            back.Click += (_, _) => radio.Unsend(m);
+            column.Children.Add(back);
+        }
+        // the agent's tool holds it on his computer until he lets it in there
+        if (m.HeldThere) column.Children.Add(new TextBlock { Text = Radio.Wording.HeldThere, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 6) });
+
+        // one upright picture (a screenshot) stands to the left of his words; anything else he attached sits over them
+        var beside = m.Pictures.Length == 1 && m.Pictures[0].Height > m.Pictures[0].Width;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        if (beside) row.Children.Add(Pictures.Strip(radio, m, 104, still: true));
+        var stack = new StackPanel { Spacing = 6 };
+        if (m.Pictures.Length > 0 && !beside) stack.Children.Add(Pictures.Strip(radio, m, 120, still: true));
+        if (m.Files.Length > 0) stack.Children.Add(Pictures.SentFiles(m.Files));
+        var whole = LineState.Whole.Contains(m.Id);
+        var said = new StackPanel { Spacing = 4 };
+        var text = new TextBlock { Text = whole ? radio.Whole(m) : m.Text, FontSize = 16, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Ground), TextWrapping = TextWrapping.Wrap, MaxLines = whole ? 0 : 5, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
+        said.Children.Add(text);
+        var chevron = new FontIcon { Glyph = whole ? "" : "", FontSize = 11, Foreground = Palette.Brush(Palette.Ground, 0.45), HorizontalAlignment = HorizontalAlignment.Right, Visibility = m.Long || whole ? Visibility.Visible : Visibility.Collapsed };
+        said.Children.Add(chevron);
+        // the same words with no limit would take more than the lines shown
+        text.IsTextTrimmedChanged += (_, _) => { if (text.IsTextTrimmed) chevron.Visibility = Visibility.Visible; };
+        var bubble = new Border
+        {
+            Child = said,
+            Padding = new Thickness(14, 9, 14, 9),
+            Background = Palette.Brush(Palette.Ink),
+            CornerRadius = new CornerRadius(18, 18, 6, 18),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Opacity = m.Queued || m.HeldThere ? 0.6 : 1,
+        };
+        bubble.Tapped += (_, _) =>
+        {
+            if (chevron.Visibility != Visibility.Visible) return;
+            // what the chat carries of a very long one is its opening: the rest is fetched when he opens it
+            if (!whole && m.Long) radio.LoadFull(m);
+            LineState.Toggle(LineState.Whole, m.Id);
+        };
+        // copy it, or send the same words to someone else
+        var menu = new MenuFlyout();
+        var copy = new MenuFlyoutItem { Text = words.Copy, Icon = new FontIcon { Glyph = "" } };
+        copy.Click += (_, _) => Copy(radio.Whole(m));
+        menu.Items.Add(copy);
+        var others = new MenuFlyoutSubItem { Text = words.SendToSomeoneElse, Icon = new FontIcon { Glyph = "" } };
+        menu.Items.Add(others);
+        menu.Opening += (_, _) =>
+        {
+            others.Items.Clear();
+            foreach (var agent in radio.Agents)
+            {
+                var item = new MenuFlyoutItem { Text = agent.Callsign };
+                var who = agent;
+                item.Click += (_, _) => radio.Resend(m, who);
+                others.Items.Add(item);
+            }
+        };
+        bubble.ContextFlyout = menu;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(bubble, $"You, to {string.Join(", ", m.To)}: {m.Text}");
+        stack.Children.Add(bubble);
+        row.Children.Add(stack);
+        column.Children.Add(row);
+
+        // on its way, got there, and read by the agent: one line of the same height throughout
+        if (latest != null)
+        {
+            var state = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Height = 14, HorizontalAlignment = HorizontalAlignment.Right };
+            var colour = latest.ReadAt != null ? Palette.Brush(Palette.Signal, 0.85) : Palette.Brush(Palette.Dim);
+            if (latest.Sending) state.Children.Add(new TextBlock { Text = Radio.Wording.Sending, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = colour });
+            else
+            {
+                state.Children.Add(new FontIcon { Glyph = latest.ReadAt != null ? "" : "", FontSize = 10, Foreground = colour });
+                state.Children.Add(new TextBlock { Text = latest.ReadAt is { } read ? $"{Radio.Wording.ReadAt} {DateTimeOffset.FromUnixTimeMilliseconds((long)read).ToLocalTime():t}" : Radio.Wording.Delivered, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = colour });
+            }
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(state, latest.Sending ? "Sending" : latest.ReadAt != null ? "Read" : "Delivered, not read yet");
+            column.Children.Add(state);
+        }
+        return column;
     }
 }
 

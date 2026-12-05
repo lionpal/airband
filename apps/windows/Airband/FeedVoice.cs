@@ -39,7 +39,7 @@ sealed partial class FeedPanel
     readonly TextBlock aimedAt = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Soft), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     readonly HyperlinkButton heard = new() { HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(12, 4, 12, 4), Visibility = Visibility.Collapsed };
     readonly TextBlock heardText = new() { FontSize = 16, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Ink), TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextAlignment = TextAlignment.Center };
-    readonly TextBlock behind = new() { FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+    readonly TextBlock catchingUp = new() { FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     readonly TextBlock joined = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Soft), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     readonly TeachingTip speakerTip = new() { IsLightDismissEnabled = true, PreferredPlacement = TeachingTipPlacementMode.Top };
     readonly DispatcherTimer captionTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
@@ -83,7 +83,7 @@ sealed partial class FeedPanel
         micProblem.Closed += (_, _) => { radio.MicProblem = null; };
         // many of them scroll, so the box stays in view
         var takesView = new ScrollViewer { Content = takes, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        foreach (var e in new UIElement[] { micProblem, takesView, joined, micHint, caption, aimedAt, heard, behind, voiceLine }) voiceArea.Children.Add(e);
+        foreach (var e in new UIElement[] { micProblem, takesView, joined, micHint, caption, aimedAt, heard, catchingUp, voiceLine }) voiceArea.Children.Add(e);
         composer.Children.Add(voiceArea);
 
         micButton.Content = micGlyph;
@@ -120,6 +120,9 @@ sealed partial class FeedPanel
         talkSlot.Children.Add(speakerButton);
         talkSlot.Children.Add(mic);
 
+        // a question's own microphone, among its answers, as the Mac's Respond: the question is picked, and the
+        // microphone opens for his answer to it
+        Answers.VoiceWanted = _ => radio.Talk();
         captionTimer.Tick += (_, _) => DrawCaption();
         radio.VoiceChanged += DrawVoice;
         Unloaded += (_, _) => captionTimer.Stop();
@@ -228,8 +231,8 @@ sealed partial class FeedPanel
         heardText.Text = $"“{(said.Length > 160 ? "…" + said[^160..] : said)}”";
         aimedAt.Visibility = hearing && view.Composer.To is not null ? Visibility.Visible : Visibility.Collapsed;
         aimedAt.Text = view.Composer.To is { } to ? $"to {to}" : "";
-        behind.Text = Spoken.CatchingUp;
-        behind.Visibility = hearing && radio.Behind != null ? Visibility.Visible : Visibility.Collapsed;
+        catchingUp.Text = Spoken.CatchingUp;
+        catchingUp.Visibility = hearing && radio.Behind != null ? Visibility.Visible : Visibility.Collapsed;
 
         // the quiet line: the composer's own line shows who he answers; else what the radio is doing
         var line = notReady ?? (view.Composer.Line is null ? AirbandRadioMethods.VoiceLine(null, radio.VoiceStatus, readying) : null);
