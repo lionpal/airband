@@ -34,6 +34,13 @@ impl Session {
     pub(crate) fn take_armed(&self) -> Vec<String> {
         std::mem::take(&mut *self.armed.lock().unwrap())
     }
+    /// What is armed, taken, all but `leave`: those stay armed.
+    pub(crate) fn take_armed_but(&self, leave: &[String]) -> Vec<String> {
+        let mut armed = self.armed.lock().unwrap();
+        let (taken, kept) = std::mem::take(&mut *armed).into_iter().partition(|id| !leave.contains(id));
+        *armed = kept;
+        taken
+    }
     /// What something that did not go took with it is his again: the files, and the question it answered
     /// when nothing newer has been asked since.
     pub(crate) fn put_back(&self, files: Vec<String>, question: Option<String>) {

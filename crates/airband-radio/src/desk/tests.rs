@@ -916,7 +916,7 @@ fn files_on_a_computer_he_unpaired_are_not_sent_with_words_to_the_one_now_in_its
     let mini = state.computers[0].id();
     let macbook_link = state.computers[1].origin.link().unwrap().to_string();
     let desk = desk_of(state);
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None }, station: mini, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None }, station: mini, message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None });
     // he unpairs the first computer: the second is now the only one
     desk.set_links(vec![macbook_link]);
     desk.send("hi".into(), None, None, None);
@@ -969,14 +969,17 @@ fn a_question_he_opens_the_microphone_for_still_waits_until_his_words_go() {
 }
 
 #[test]
-fn a_question_whose_answer_was_put_back_where_he_typed_it_still_waits_on_him() {
+fn a_question_whose_answer_waits_behind_earlier_words_still_waits_on_him() {
     let mut state = two();
-    // a file still on its way, and words already waiting for it: what he types now goes back where he typed it
-    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None }, station: state.computers[0].id(), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None });
-    state.after_files = Some(AfterFiles { id: "w1".into(), at: 0, text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
+    // a file still on its way, and words already waiting for it: what he answers now waits behind them
+    let station = state.computers[0].id();
+    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None }, station: station.clone(), message: Some("w1".into()), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None });
+    state.after_files = vec![AfterFiles { id: "w1".into(), station: station.clone(), out: Outgoing { id: "w1".into(), ..Outgoing::of("look".into()) }, said: None }];
     let desk = desk_of(state);
-    assert_eq!(desk.send("yes".into(), Some("q1".into()), None, None).as_deref(), Some("yes"));
-    assert!(desk.shared.state.lock().unwrap().is_open("q1"), "an answer that never went hid the question");
+    assert_eq!(desk.send("yes".into(), Some("q1".into()), None, None), None);
+    let state = desk.shared.state.lock().unwrap();
+    assert_eq!(state.after_files.len(), 2, "the answer went ahead of the words before it");
+    assert!(state.is_open("q1"), "an answer that has not gone yet hid the question");
 }
 
 #[test]
@@ -1201,6 +1204,7 @@ fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
     assert_eq!(laptop.problem.as_deref(), Some("Could not read it."));
 }
 
+mod bound;
 mod demo;
 mod fake;
 mod host_decides;
@@ -1220,7 +1224,7 @@ mod teams;
 mod unreachable;
 
 fn upload_on(computer: &StationId, id: &str, state: UploadState) -> Upload {
-    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }
+    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }
 }
 
 #[test]

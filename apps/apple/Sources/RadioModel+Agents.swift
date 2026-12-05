@@ -150,41 +150,52 @@ extension RadioModel {
         tell("It was not sent.") { try self.desk.resend(messageId: m.id, agentId: agent.id) }
     }
 
-    /// The phone has made a picked photo or video ready (or could not): hand it to the desk, which sends it to
-    /// whoever he is looking at, and remember the id it travels under.
+    /// Something he attached, by its id, in the tray or gone with a message he sent while it was made ready.
+    private func attached(_ item: UUID) -> TrayItem? {
+        tray.first { $0.id == item } ?? sentFiles.first { $0.id == item }
+    }
+    /// Change something he attached, wherever it is now.
+    private func change(_ item: UUID, _ edit: (inout TrayItem) -> Void) {
+        if let i = tray.firstIndex(where: { $0.id == item }) { edit(&tray[i]) } else if let i = sentFiles.firstIndex(where: { $0.id == item }) { edit(&sentFiles[i]) }
+    }
+
+    /// The phone has made a picked photo or video ready (or could not): hand it to the desk under the id it gave
+    /// it when he picked it. It goes with the message he sent it with, or, still in the tray, with his next one.
     /// `making` is which making-ready this was ([`TrayItem.making`]): one a newer trim has replaced is thrown away.
     @MainActor func prepared(_ item: UUID, _ made: Prepare.Made, source: URL?, making: UUID) {
         let file = try? made.get().0
-        guard let i = tray.firstIndex(where: { $0.id == item }) else {
-            // he took it off while it was being made
+        guard let now = attached(item) else {
+            // he took it off while it was being made, or let go of the message it went with
             if let file { try? FileManager.default.removeItem(at: file) }
             if let source { try? FileManager.default.removeItem(at: source) }
             return
         }
-        guard tray[i].making == making else {
+        guard now.making == making else {
             // trimmed again meanwhile: the newer clip is the one that goes, and the source stays for it
             if let file { try? FileManager.default.removeItem(at: file) }
             return
         }
-        tray[i].source = source
+        change(item) { $0.source = source }
         let result = made
         let made: (URL, String, UIImage?)
         switch result {
         case .success(let got): made = got
         case .failure(let unmade):
-            tray[i].why = unmade.why
+            change(item) { $0.why = unmade.why }
+            // the message it went with says why it was not delivered
+            if let id = now.attachment { desk.attachUnmade(id: id, why: unmade.why) }
             return
         }
-        tray[i].thumb = made.2
-        let video = tray[i].video
+        change(item) { $0.thumb = made.2 }
+        let video = now.video
         Task { @MainActor in
             let look = await Self.look(of: made.0, thumb: made.2, video: video)
-            // taken off, or trimmed again, while its look was made
-            guard let i = tray.firstIndex(where: { $0.id == item }), tray[i].making == making else { return }
+            // taken off, or trimmed again, while its look was made; one the desk never took says why in the tray
+            guard let now = attached(item), now.making == making, let id = now.attachment else { return }
             do {
-                tray[i].attachment = try desk.attach(filePath: made.0.path, name: made.1, look: look, re: nil, room: room, agent: only)
+                try desk.attachMade(id: id, filePath: made.0.path, name: made.1, look: look)
             } catch {
-                tray[i].why = Self.words(for: error, else: "It was not sent.")
+                change(item) { $0.why = Self.words(for: error, else: "It was not sent.") }
             }
         }
     }

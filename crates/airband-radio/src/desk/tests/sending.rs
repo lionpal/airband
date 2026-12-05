@@ -76,18 +76,23 @@ fn a_notification_answer_goes_only_to_the_computer_it_came_from() {
     assert!(!answered.contains("m1") && !answered.contains("m2"), "an answer that never went was taken as given");
 }
 
-// Words waiting for his files to reach another computer go when the last file has got there or failed, not
-// on a clock.
+// Words waiting for their files go when the last file has got there, not on a clock. One that failed holds them
+// (they are not delivered, to try again); words he sent after them to the same computer wait behind them.
 #[test]
-fn words_waiting_for_files_go_once_no_file_is_still_on_its_way() {
+fn words_waiting_for_files_go_once_every_file_has_got_there() {
     let mut state = State::default();
-    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: StationId::new("s"), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None };
+    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: StationId::new("s"), message: Some("w1".into()), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None };
+    let words = |id: &str, text: &str| AfterFiles { id: id.into(), station: StationId::new("s"), out: Outgoing { id: id.into(), ..Outgoing::of(text.into()) }, said: None };
     state.uploads.push(upload(UploadState::Sending));
-    state.after_files = Some(AfterFiles { id: "w1".into(), at: 0, text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
-    assert!(settled(&mut state).is_none(), "the words went before the file got there");
+    state.after_files = vec![words("w1", "look"), words("w2", "and this")];
+    assert!(settled(&mut state).is_empty(), "words went before the file got there");
     state.uploads[0].shown.state = UploadState::Failed;
-    assert_eq!(settled(&mut state).map(|w| w.text).as_deref(), Some("look"));
-    assert!(state.after_files.is_none());
+    assert!(settled(&mut state).is_empty(), "words went without a file that failed");
+    assert!(why_held(&state, "w1").is_some_and(|why| why.starts_with("Not delivered.")));
+    state.uploads[0].shown.state = UploadState::Ready;
+    let went: Vec<(String, Vec<String>)> = settled(&mut state).into_iter().map(|l| (l.words.out.text, l.files)).collect();
+    assert_eq!(went, [("look".to_string(), vec!["f1".to_string()]), ("and this".to_string(), Vec::new())]);
+    assert!(state.after_files.is_empty() && state.uploads.is_empty());
 }
 
 // A message his computer took half an hour ago and keeps answering "taken" for ends, he is told, and it no longer
@@ -190,28 +195,32 @@ fn the_trail_never_holds_the_id_a_request_names() {
 }
 
 // Words he sends while a file he attached is still on its way wait for it, shown in the chat as waiting, and
-// are never sent ahead of it. More words meanwhile go back where he typed them, never lost.
+// are never sent ahead of it. More words meanwhile wait behind them, in the order he said them, and never take
+// that file.
 #[test]
 fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
     let desk = desk_with(vec![(link(1), Arc::default())]);
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
     let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: None });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None, part: None }, station, message: None, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: None });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
     assert!(radio.unsent().is_empty(), "the words went ahead of the file");
     // shown as his line, on its way, from the moment he sent them
     let waiting = desk.view().feed.into_iter().filter(|m| m.sending).map(|m| m.text).collect::<Vec<_>>();
     assert_eq!(waiting, ["look at this"]);
-    assert_eq!(desk.send("and this".into(), None, None, None).as_deref(), Some("and this"), "words were lost while others waited");
-    // the file gets there: the words go, and nothing is left waiting
-    let words = {
+    assert_eq!(desk.send("and this".into(), None, None, None), None, "words were put back while others waited");
+    assert!(radio.unsent().is_empty(), "later words went ahead of earlier ones");
+    // the file gets there: both go, in order, the file with the first alone, and nothing is left waiting
+    let leaving = {
         let mut state = desk.shared.state.lock().unwrap();
         state.uploads[0].shown.state = UploadState::Ready;
-        settled(&mut state).expect("the words were let go")
+        settled(&mut state)
     };
-    assert_eq!(words.text, "look at this");
-    assert!(desk.shared.state.lock().unwrap().after_files.is_none());
+    go(&desk.shared, leaving);
+    let went: Vec<(String, Vec<String>)> = radio.unsent().into_iter().map(|o| (o.text, o.attachments)).collect();
+    assert_eq!(went, [("look at this".to_string(), vec!["f1".to_string()]), ("and this".to_string(), Vec::new())]);
+    assert!(desk.shared.state.lock().unwrap().after_files.is_empty());
     desk.stop();
 }
 
@@ -237,7 +246,7 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     let up = airband_core::encode::random_hex(12);
     let kept = radio.store.video(&up);
     let look = DeskLook { still: "/phone/clip.jpg".into(), width: 1080, height: 1920, seconds: Some(12.5), video: true };
-    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: source.display().to_string(), name: "a.mov".into(), look: Some(look.clone()) });
+    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, message: None, dropped: Arc::default(), file_path: source.display().to_string(), name: "a.mov".into(), look: Some(look.clone()) });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
     // waiting for the file: his line, with the video as the phone has it, a quarter of the way there, and the
     // video itself kept on the phone
@@ -247,13 +256,14 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     assert_eq!(line.pictures, [ChatPicture { id: up.clone(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: Some(0.25), video: Some(video.clone()) }]);
     assert_eq!(std::fs::read(&kept).unwrap(), b"twelve bytes");
     // the file gets there and the words go: the same line, under the same id, with the same picture
-    let words = {
+    let leaving = {
         let mut state = desk.shared.state.lock().unwrap();
         state.changed();
         state.uploads[0].shown.state = UploadState::Ready;
-        settled(&mut state).expect("the words were let go")
+        settled(&mut state)
     };
-    words.go(&desk.shared);
+    assert_eq!(leaving.len(), 1, "the words were not let go");
+    go(&desk.shared, leaving);
     let o = radio.unsent().into_iter().find(|o| o.text == "look at this").expect("the words did not go");
     assert_eq!(o.id, id, "the words went under another id than the line he saw");
     let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
@@ -282,7 +292,7 @@ fn a_file_with_no_picture_shows_in_his_line_by_name_and_size() {
     desk.set_links(vec![link(1)]);
     let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
     let up = airband_core::encode::random_hex(12);
-    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "Q3 report.pdf".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "Q3 report.pdf".into(), look: None });
+    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "Q3 report.pdf".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, message: None, dropped: Arc::default(), file_path: String::new(), name: "Q3 report.pdf".into(), look: None });
     assert_eq!(desk.send("see the report".into(), None, None, None), None);
     let line = desk.view().feed.into_iter().find(|m| m.sending).expect("his line is not shown");
     assert!(line.pictures.is_empty(), "a file with no picture is shown with none");

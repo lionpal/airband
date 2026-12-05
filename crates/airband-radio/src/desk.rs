@@ -300,9 +300,9 @@ pub(crate) struct State {
     /// The files that went, or wait to go, with each of his messages, by its id, as they look on the phone
     /// ([`uploads::keep_looks`]).
     looks: HashMap<String, Vec<uploads::Going>>,
-    /// Words of his waiting for the files he attached to reach another computer: sent when the last of them
-    /// has got there, failed, or been taken off ([`uploads::move_files`]).
-    after_files: Option<AfterFiles>,
+    /// Words of his waiting for the files he sent with them, oldest first: each goes once all of its files have
+    /// got there ([`uploads::settled`]).
+    after_files: Vec<AfterFiles>,
     /// Each team's colour, chosen here across every computer.
     pub(crate) colours: Colours,
     /// What every computer is to be told about this device, with how each stands with it.
@@ -499,7 +499,7 @@ impl State {
     /// all but those its radio still holds for the next thing (`still`). True when any left.
     pub(super) fn files_went(&mut self, computer: &StationId, still: &[String]) -> bool {
         let before = self.uploads.len();
-        self.uploads_mut().retain(|u| !(u.station == *computer && u.shown.state == UploadState::Ready && !still.contains(&u.shown.id)));
+        self.uploads_mut().retain(|u| !(u.message.is_none() && u.station == *computer && u.shown.state == UploadState::Ready && !still.contains(&u.shown.id)));
         self.uploads.len() != before
     }
     /// The room on his screen a room id means now: itself, or, for the id a room had before teams were keyed
@@ -784,9 +784,10 @@ impl Desk {
                 (kept, was) = (demo, others);
             }
             let paired: HashSet<StationId> = kept.iter().map(|s| s.id()).collect();
-            // files on a computer he no longer has, and words that reached it, go nowhere else
+            // files in the tray on a computer he no longer has, and words that reached it, go nowhere else. Files
+            // that went with a message stay that message's: it says it was not delivered, to try again or delete
             state.uploads_mut().retain(|u| {
-                let keep = paired.contains(&u.station);
+                let keep = paired.contains(&u.station) || u.message.is_some();
                 if !keep {
                     u.dropped.store(true, Ordering::SeqCst);
                 }

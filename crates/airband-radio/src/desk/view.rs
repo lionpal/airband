@@ -336,7 +336,9 @@ impl Desk {
             main_computer: state.main().map(|s| s.id().to_string()),
             // asked only once every computer can be named to him: each is, from its pairing link on
             choose_main: state.computers.len() > 1 && state.main().is_none() && state.computers.iter().all(|s| !state.computer_name(&s.id()).trim().is_empty()),
-            uploads: state.uploads.iter().map(|u| DeskUpload { part: (u.shown.total > 0).then(|| (u.shown.sent as f64 / u.shown.total as f64).min(1.0)), ..u.shown.clone() }).collect(),
+            // the tray: only what is attached and not yet sent. What went with a message is that message's
+            uploads: state.uploads.iter().filter(|u| u.message.is_none()).map(|u| DeskUpload { part: (u.shown.total > 0).then(|| (u.shown.sent as f64 / u.shown.total as f64).min(1.0)), ..u.shown.clone() }).collect(),
+            held: state.uploads.iter().filter(|u| u.message.is_some()).map(|u| u.shown.id.clone()).collect(),
             intents: self.intents_view(&state),
             commands: super::slash::view(&state),
             mentions: super::mention::view(&state),
@@ -520,8 +522,13 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
             let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.to_string()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
             let not_delivered = o.undelivered.is_some().then(|| format!("Not delivered. {}", whys.join(" ")).trim_end().to_string());
             let pick = matches!(o.undelivered, Some(crate::NotDelivered::WhoFor { .. } | crate::NotDelivered::Elsewhere { .. }));
-            DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, ..DeskOutgoing::from(o) }
+            DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, pictures: super::uploads::looks_of(state, &o.id, &[]).unwrap_or_default(), files: super::uploads::files_of(state, &o.id).unwrap_or_default(), ..DeskOutgoing::from(o) }
         })
+        // words waiting for a file of theirs that did not get there: not delivered, with why, to try again
+        .chain(state.after_files.iter().filter(|w| here(&w.out)).filter_map(|w| {
+            let not_delivered = super::uploads::why_held(state, &w.id)?;
+            Some(DeskOutgoing { recording: takes.kept(&w.id), not_delivered: Some(not_delivered), pictures: super::uploads::looks_of(state, &w.id, &[]).unwrap_or_default(), files: super::uploads::files_of(state, &w.id).unwrap_or_default(), ..DeskOutgoing::from(&w.out) })
+        }))
         .collect()
 }
 
@@ -549,10 +556,12 @@ fn on_its_way(state: &State, agents: &[&ChatAgent]) -> Vec<ChatMessage> {
         let to_agents: Vec<String> = if o.to.is_empty() { o.sent_from.agent.iter().cloned().collect() } else { o.to.clone() };
         out.push(his_line(state, agents, &o.id, o.at, o.shown(), to_agents, o.sent_from.room.clone()));
     }
-    // words waiting for his files to get there: his line all the same, with the files as they look on the phone
-    if let Some(w) = &state.after_files {
-        let to_agents: Vec<String> = w.agent.iter().filter(|_| w.re.is_none()).cloned().collect();
-        out.push(his_line(state, agents, &w.id, w.at, w.label.clone().unwrap_or_else(|| w.text.clone()), to_agents, w.room.clone()));
+    // words waiting for his files to get there: his line all the same, with the files as they look on the phone.
+    // One whose file did not get there is not delivered, in [`DeskView::sending`]
+    for w in state.after_files.iter().filter(|w| super::uploads::why_held(state, &w.id).is_none()) {
+        let o = &w.out;
+        let to_agents: Vec<String> = if o.to.is_empty() { o.sent_from.agent.iter().filter(|_| o.re.is_none()).cloned().collect() } else { o.to.clone() };
+        out.push(his_line(state, agents, &o.id, o.at, o.shown(), to_agents, o.sent_from.room.clone()));
     }
     out.sort_by_key(|m| m.at);
     out

@@ -225,6 +225,9 @@ pub struct DeskView {
     /// Files he has attached and not yet sent, in the order he added them: on their way to the computer, there
     /// and waiting for his words, or failed.
     pub uploads: Vec<DeskUpload>,
+    /// Files, by id, that went with a message of his that has not left the phone yet: still being made ready,
+    /// on their way, or failed. Each is that message's alone, and the phone keeps its file until the message goes.
+    pub held: Vec<String>,
     /// Something he said that could not be placed: who is it for? Shown until he picks one or lets it go.
     pub asking: Option<DeskAsk>,
     /// What his computers are to be told and not all have yet, each with the computers still without it.
@@ -512,6 +515,8 @@ pub struct DeskUpload {
 /// How far a file he attached has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum UploadState {
+    /// The phone is still making it ready to send (shrinking a photo, making a video smaller, copying a file).
+    Preparing,
     /// On its way to his computer.
     Sending,
     /// His computer has it: it goes with the next thing he says.
@@ -709,6 +714,9 @@ pub struct DeskOutgoing {
     pub trying_since: Option<u64>,
     /// He said it aloud and its recording is kept: once it has failed, it can be played ([`Desk::take_sound`]).
     pub recording: bool,
+    /// The pictures and files he sent with it, as the phone has them.
+    pub pictures: Vec<ChatPicture>,
+    pub files: Vec<ChatFile>,
 }
 
 /// Something he said aloud that is not on its way: it was not heard, or it was heard and could not be sent.
@@ -737,6 +745,6 @@ impl From<&crate::Outgoing> for DeskOutgoing {
         let trying = still_trying(o)
             .then(|| o.trail.join(" "));
         let trying_since = trying.is_some().then_some(o.at);
-        DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, trying_since, recording: false }
+        DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, trying_since, recording: false, pictures: Vec::new(), files: Vec::new() }
     }
 }
