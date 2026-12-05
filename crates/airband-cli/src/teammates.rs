@@ -40,7 +40,7 @@ fn tower(cfg: &Config, within: Duration) -> crate::adapters::TowerHere {
 }
 
 /// What a route answered, or why it said nothing that can be read.
-fn read<A>(said: Result<Said<A>, airband_io::http::Error>) -> Result<A, String> {
+pub(crate) fn read<A>(said: Result<Said<A>, airband_io::http::Error>) -> Result<A, String> {
     match said {
         Ok(Said::Took(a)) => Ok(a),
         Ok(Said::No(no)) => Err(no.reason().map(String::from).unwrap_or_else(|| format!("the tower refused it ({})", no.status()))),

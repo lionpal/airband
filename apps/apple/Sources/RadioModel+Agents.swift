@@ -363,6 +363,12 @@ extension RadioModel {
         desk.openVideo(messageId: m.id, video: video)
     }
 
+    /// Open a file an agent sent him: the core fetches it from his computer and keeps it, saying how that stands
+    /// (`view.files`); asked again only after a failure.
+    func openFile(_ m: ChatMessage, _ file: ChatFile) {
+        desk.openFile(messageId: m.id, file: file)
+    }
+
     /// Fetch a picture, once. The core keeps the file, so after the first time this is immediate and works offline.
     func loadPicture(_ m: ChatMessage, _ p: ChatPicture) {
         guard pictureFiles[p.id] == nil, !fetching.contains(p.id) else { return }

@@ -134,6 +134,57 @@ impl Desk {
             shared.host.changed();
         });
     }
+    /// He opens a file an agent sent him: the view has it as a file on this phone at once when it is kept here,
+    /// and otherwise it is fetched from his computer (the one `message_id` is on) and kept, with how much has
+    /// come meanwhile, or why it could not be had ([`DeskView::files`]). Asked again only after a failure.
+    /// Returns at once. A file with no id (one he attached) is his phone's own, and nothing is done.
+    pub fn open_file(&self, message_id: String, file: ChatFile) {
+        let Some(id) = file.id.clone() else { return };
+        let radio = {
+            let mut state = self.shared.state.lock().unwrap();
+            let radio = state.computers.iter().find(|s| s.messages.iter().any(|m| m.id == message_id)).map(|s| s.radio.clone());
+            let kept = radio.as_ref().map(|r| r.store.file(&id, &file.name)).filter(|k| k.is_file());
+            if let Some(kept) = kept {
+                state.files.insert(id, DeskVideo::Here { path: kept.display().to_string() });
+                drop(state);
+                self.shared.host.changed();
+                return;
+            }
+            if matches!(state.files.get(&id), Some(DeskVideo::Loading { .. })) {
+                return;
+            }
+            let Some(radio) = radio else {
+                state.files.insert(id, DeskVideo::Failed { why: RadioError::gone("file").said() });
+                drop(state);
+                self.shared.host.changed();
+                return;
+            };
+            state.files.insert(id.clone(), DeskVideo::Loading { got: 0.0 });
+            radio
+        };
+        self.shared.host.changed();
+        let shared = self.shared.clone();
+        thread::spawn(move || {
+            let last_told = Mutex::new(std::time::Instant::now());
+            let step = |got: u64| {
+                let part = if file.bytes == 0 { 0.0 } else { (got as f64 / file.bytes as f64).min(1.0) };
+                shared.state.lock().unwrap().files.insert(id.clone(), DeskVideo::Loading { got: part });
+                // the screen is told a few times a second at most, however fast the parts land
+                let mut told = last_told.lock().unwrap();
+                if told.elapsed() > Duration::from_millis(250) {
+                    *told = std::time::Instant::now();
+                    drop(told);
+                    shared.host.changed();
+                }
+            };
+            let got = match radio.file(&id, &file.name, file.bytes, step) {
+                Ok(path) => DeskVideo::Here { path },
+                Err(e) => DeskVideo::Failed { why: e.said() },
+            };
+            shared.state.lock().unwrap().files.insert(id, got);
+            shared.host.changed();
+        });
+    }
     /// For each computer: how it can be reached, or not, through the relay and at its own address on the
     /// network the phone is on, and which way is in use. From what this phone has seen itself; nothing is asked
     /// of anyone to make it.

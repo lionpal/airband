@@ -113,7 +113,7 @@ fn named_file(named: &Path, cwd: Option<&Path>) -> Result<PathBuf, NotOpened> {
 
 /// The system's temporary folders, where an agent writes what it makes for the moment: this user's own, and on
 /// Unix the shared one.
-fn temporary_folders() -> Vec<PathBuf> {
+pub(super) fn temporary_folders() -> Vec<PathBuf> {
     let mut folders = vec![std::env::temp_dir()];
     if cfg!(unix) {
         folders.push(PathBuf::from("/tmp"));
@@ -121,15 +121,16 @@ fn temporary_folders() -> Vec<PathBuf> {
     folders
 }
 
-/// The pictures that go with what an agent just said: the ones it meant him to see, then the ones it named,
-/// then the last ones it looked at, [`PER_MESSAGE`] at most.
-pub(super) fn for_message(seen: Vec<Seen>, named: Vec<Picture>) -> Vec<Picture> {
+/// The pictures that go with what an agent just said: the ones it sent him by name (`sent`, every one of them),
+/// then the ones its tool showed him, then the ones it named, [`PER_MESSAGE`] at most of those.
+pub(super) fn for_message(seen: Vec<Seen>, sent: Vec<Picture>, named: Vec<Picture>) -> Vec<Picture> {
     let mut out: Vec<Picture> = Vec::new();
+    let most = PER_MESSAGE.max(sent.len());
     // What it sent him, and what it names in what it says. A picture it only looked at while working is not his
     // to be shown: most of those are his own screenshots coming back, or scraps it made for itself.
     let shown = seen.iter().filter(|s| s.shown).map(|s| s.picture.clone());
-    for p in shown.chain(named) {
-        if out.len() < PER_MESSAGE && !out.iter().any(|o| o.id == p.id) {
+    for p in sent.into_iter().chain(shown).chain(named) {
+        if out.len() < most && !out.iter().any(|o| o.id == p.id) {
             out.push(p);
         }
     }
@@ -192,8 +193,12 @@ mod tests {
     #[test]
     fn shown_then_named_and_nothing_it_only_looked_at() {
         let seen = vec![Seen { picture: pic("a"), shown: false }, Seen { picture: pic("b"), shown: true }, Seen { picture: pic("c"), shown: false }, Seen { picture: pic("d"), shown: false }];
-        let ids: Vec<String> = for_message(seen, vec![pic("n"), pic("b")]).into_iter().map(|p| p.id).collect();
+        let ids: Vec<String> = for_message(seen.clone(), Vec::new(), vec![pic("n"), pic("b")]).into_iter().map(|p| p.id).collect();
         assert_eq!(ids, ["b", "n"]);
+        // what it sent by name goes first, every one of it, before what its tool showed
+        let sent: Vec<Picture> = (0..PER_MESSAGE + 1).map(|i| pic(&format!("s{i}"))).collect();
+        let ids: Vec<String> = for_message(seen, sent, vec![pic("n")]).into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["s0", "s1", "s2", "s3", "s4"]);
     }
     #[test]
     fn a_picture_written_as_a_markdown_image_is_found_and_one_only_mentioned_is_not() {

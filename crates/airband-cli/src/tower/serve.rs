@@ -163,7 +163,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     {
         let app = on(app);
         let mut told = peers::ToolsTold::default();
-        tasks.thread("coding tools told of the other computers", every::RELAY_LINKS, move || peers::tell_tools(&app, &mut told));
+        tasks.thread("airband's tools in the coding tools", every::RELAY_LINKS, move || peers::tell_tools(&app, &mut told));
     }
     {
         let app = on(app);

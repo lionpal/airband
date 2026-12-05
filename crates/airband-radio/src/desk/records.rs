@@ -262,6 +262,9 @@ pub struct DeskView {
     pub whole: HashMap<String, DeskWhole>,
     /// Each video he played, by its id on his computer ([`ChatVideo::id`]): the file, or how fetching it stands.
     pub videos: HashMap<String, DeskVideo>,
+    /// Each file an agent sent him that he opened, by its id on his computer ([`ChatFile::id`]): the file on this
+    /// phone, or how fetching it stands.
+    pub files: HashMap<String, DeskVideo>,
     /// Who is at work now in what he is looking at, each with its team's colour: shown at the foot of the chat,
     /// where a chat shows who is typing.
     pub working: Vec<DeskWorker>,

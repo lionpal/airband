@@ -282,11 +282,14 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             s.reports += 1;
             // its turn is over: whatever subagents it had are done with
             s.subagents = 0;
-            let with = pictures::for_message(std::mem::take(&mut s.pictures), kept);
+            let seen = std::mem::take(&mut s.pictures);
+            // what it sent him on purpose goes first, then the pictures it showed or named
+            let sent = sent::take_waiting(&mut inner, &id);
+            let with = pictures::for_message(seen, sent.pictures, kept);
             if !with.is_empty() {
                 log(format!("{logged}: {} with what it says next", if with.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", with.len()) }));
             }
-            enqueue(&mut inner, &id, false, text, kind.map(Into::into), with, None);
+            enqueue_with(&mut inner, &id, false, text, kind.map(Into::into), with, sent.files, None);
         }
         Event::Picture { shown, .. } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
@@ -324,6 +327,8 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             s.waiting = true;
             s.doing = None;
             s.subagents = 0;
+            // what it sent him and never said anything with goes in a line of its own
+            sent::send_alone(&mut inner, &id, None);
             if let Some(ended) = ended {
                 log(format!("{logged}: its turn ended with nothing said ({ended:?})"));
             }
@@ -384,6 +389,12 @@ pub(super) fn typed_since(agent: &Agent, upto: u64) -> (Vec<crate::adapters::Tol
 
 /// An agent said something: it goes in the log, and in the queue of things he has not heard.
 pub(super) fn enqueue(inner: &mut Inner, agent_id: &str, notice: bool, full: String, kind: Option<Kind>, pictures: Vec<airband_core::radio::Picture>, note: Option<Note>) {
+    enqueue_with(inner, agent_id, notice, full, kind, pictures, Vec::new(), note);
+}
+
+/// The same, with files that have no picture, each a chip in the line he can open ([`sent`]).
+#[expect(clippy::too_many_arguments, reason = "enqueue's own, and the files")]
+pub(super) fn enqueue_with(inner: &mut Inner, agent_id: &str, notice: bool, full: String, kind: Option<Kind>, pictures: Vec<airband_core::radio::Picture>, files: Vec<airband_core::radio::SentFile>, note: Option<Note>) {
     let Some(session) = inner.find(agent_id).cloned() else { return };
     // only the latest thing each agent said is worth hearing
     inner.supersede(agent_id, notice);
@@ -394,7 +405,7 @@ pub(super) fn enqueue(inner: &mut Inner, agent_id: &str, notice: bool, full: Str
     inner.links.said(agent_id, &id, &full);
     // the line is its own place in the reading queue (a key in it is masked as it is recorded, so the copy a
     // model reads to shorten it has none either)
-    inner.record(Entry { pictures, short, notice, note, aloud: Aloud::Waiting, ..Entry::said(id, &session, kind, full) });
+    inner.record(Entry { pictures, files, short, notice, note, aloud: Aloud::Waiting, ..Entry::said(id, &session, kind, full) });
 }
 
 #[cfg(test)]

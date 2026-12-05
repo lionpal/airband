@@ -286,10 +286,10 @@ fn a_file_with_no_picture_shows_in_his_line_by_name_and_size() {
     assert_eq!(desk.send("see the report".into(), None, None, None), None);
     let line = desk.view().feed.into_iter().find(|m| m.sending).expect("his line is not shown");
     assert!(line.pictures.is_empty(), "a file with no picture is shown with none");
-    assert_eq!(line.files, [ChatFile { name: "Q3 report.pdf".into(), bytes: 12, sent: Some(0.25) }]);
+    assert_eq!(line.files, [ChatFile { name: "Q3 report.pdf".into(), bytes: 12, sent: Some(0.25), id: None }]);
     // his computer's chat has the line, the file by the name it keeps it under; the phone still holds its own
     let id = line.id.clone();
-    let theirs = ChatFile { name: "Q3-report.pdf".into(), bytes: 12, sent: None };
+    let theirs = ChatFile { name: "Q3-report.pdf".into(), bytes: 12, sent: None, id: None };
     desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { his: true, files: vec![theirs.clone()], ..msg(&id, 50, "you", "", false) });
     assert_eq!(desk.view().feed.into_iter().find(|m| m.id == id).unwrap().files[0].name, "Q3 report.pdf");
     // let go of by the phone: as his computer has it
@@ -364,6 +364,51 @@ fn a_video_that_stops_coming_part_way_is_not_kept_and_says_why() {
     desk.stop();
     assert!(!radio.store.video(&vid).exists(), "part of a video was kept as the whole");
     assert!(!airband_io::files::beside(&radio.store.video(&vid), ".part").exists(), "what came of it was left behind");
+}
+
+/// Wait until the view says the file `id` is no longer on its way.
+fn file_settled(desk: &Desk, id: &str) -> Option<DeskVideo> {
+    for _ in 0..300 {
+        match desk.view().files.get(id) {
+            Some(DeskVideo::Loading { .. }) | None => std::thread::sleep(Duration::from_millis(10)),
+            Some(v) => return Some(v.clone()),
+        }
+    }
+    None
+}
+
+// A file an agent sent him is fetched from his computer when he opens it, kept under its own name (so what opens
+// it knows its kind), and opens from the phone from then on; one he attached has no id, and nothing is asked.
+#[test]
+fn a_file_an_agent_sent_is_fetched_from_his_computer_once_and_kept_and_a_broken_one_says_why() {
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::File>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"%PDF report"), next: 11, done: true });
+    let desk = desk_with(vec![(link(1), tower.clone())]);
+    desk.set_links(vec![link(1)]);
+    let radio = radio_of(&desk, &link(1));
+    let id = airband_core::encode::random_hex(12);
+    let file = ChatFile { name: "Q3-report.pdf".into(), bytes: 11, sent: None, id: Some(id.clone()) };
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { files: vec![file.clone()], ..msg("m1", 50, "shop one", "shop", false) });
+    assert_eq!(desk.view().feed.into_iter().find(|m| m.id == "m1").unwrap().files, std::slice::from_ref(&file), "the line has it, with its id");
+    desk.open_file("m1".into(), file.clone());
+    let kept = radio.store.file(&id, "Q3-report.pdf");
+    assert!(kept.display().to_string().ends_with(".pdf"));
+    assert_eq!(file_settled(&desk, &id), Some(DeskVideo::Here { path: kept.display().to_string() }));
+    assert_eq!(std::fs::read(&kept).unwrap(), b"%PDF report");
+    desk.open_file("m1".into(), file.clone());
+    assert_eq!(file_settled(&desk, &id), Some(DeskVideo::Here { path: kept.display().to_string() }));
+    assert_eq!(tower.asked_on::<at::File>(), 1, "a file on the phone was asked for again");
+    desk.open_file("m1".into(), ChatFile { id: None, ..file });
+    assert_eq!(tower.asked_on::<at::File>(), 1, "one he attached is his phone's own");
+    let _ = std::fs::remove_file(&kept);
+    // parts that leave a hole: not kept, and he is told
+    tower.answers::<at::File>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"half"), next: 4, done: false });
+    let broken = airband_core::encode::random_hex(12);
+    let file = ChatFile { name: "big.zip".into(), bytes: 400_000, sent: None, id: Some(broken.clone()) };
+    desk.open_file("m1".into(), file);
+    assert_eq!(file_settled(&desk, &broken), Some(DeskVideo::Failed { why: "Your computer sent only part of that file.".into() }));
+    desk.stop();
+    assert!(!radio.store.file(&broken, "big.zip").exists(), "part of a file was kept as the whole");
 }
 
 // Where a video plays from is decided by what is on the phone: the file the line says, else one fetched before,

@@ -49,6 +49,14 @@ pub(super) async fn agent_send(State(app): State<Arc<App>>, Sent(ask): Sent<agen
     Ok(Json(super::super::peers::send(&app, ask).await))
 }
 
+/// An agent here sends him files ([`crate::tower::sent`]).
+pub(super) async fn agent_share(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Share>) -> Answer<agent::at::Share> {
+    if ask.files.is_empty() {
+        return Err(bad("name at least one file to send"));
+    }
+    Ok(Json(super::super::sent::share(&app, ask).await))
+}
+
 /// His other computers and their agents.
 pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
     Ok(Json(super::super::peers::list(&app).await))

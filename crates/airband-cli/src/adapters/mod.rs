@@ -621,6 +621,31 @@ pub(crate) fn stand_in(k: &str) -> Option<String> {
     if cfg!(feature = "stand-ins") || cfg!(test) { env(k) } else { None }
 }
 
+/// The path a `file://` address names (RFC 8089, on this computer: no host, or `localhost`), its escapes undone.
+/// Nothing for any other address, or one whose path is not text.
+pub(crate) fn file_path(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    path.starts_with('/').then_some(())?;
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let path = String::from_utf8(out).ok().filter(|p| p.len() > 1)?;
+    // on Windows a drive's path is written after the slash (`file:///C:/x`)
+    let drive = path.as_bytes().get(1).is_some_and(u8::is_ascii_alphabetic) && path.as_bytes().get(2) == Some(&b':');
+    Some(if cfg!(windows) && drive { path[1..].to_string() } else { path })
+}
+
 #[cfg(test)]
 pub(crate) mod test_env {
     use std::cell::RefCell;

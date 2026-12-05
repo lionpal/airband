@@ -16,6 +16,9 @@ pub(super) struct Session {
     /// Pictures it has touched since it last spoke; they go with what it says next.
     #[serde(default)]
     pub(super) pictures: Vec<pictures::Seen>,
+    /// What it sent him on purpose that waits for the next thing it says ([`sent`]).
+    #[serde(default)]
+    pub(super) sending: sent::Sending,
     /// Subagents it has running.
     #[serde(default)]
     pub(super) subagents: u32,
@@ -122,7 +125,7 @@ impl From<Queued> for (String, String) {
 impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
-        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false }
+        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

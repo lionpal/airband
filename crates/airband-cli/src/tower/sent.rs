@@ -1,0 +1,339 @@
+//! Files an agent sends him on purpose (`POST /v1/agent/share`): the `send_to_user` tool of `airband mcp`, which
+//! every coding tool here has, and the pictures and files an agent driven over the Agent Client Protocol puts in
+//! what it says (`acp.rs`). A picture is shown as one, a video by its first frame and plays, and any other file
+//! goes as a chip in the line that he opens on his phone, fetched in parts through the same sealed channel as
+//! everything else.
+//!
+//! With a caption they go to him at once, in a line of their own with those words. Without, they wait for the
+//! next thing the agent says and go with it; if it says nothing for [`SHARE_ALONE_AFTER_SECS`], or ends its turn
+//! with nothing said, they go in a line of their own.
+//!
+//! What may be sent is one rule ([`fit`]): a file, named by a whole path or one from the agent's own folder,
+//! that is not where his keys and secrets live. Names and paths never go in the log: counts and sizes only.
+use super::*;
+use airband_core::agent::{NotShared, SHARE_ALONE_AFTER_SECS, SHARE_MOST, Share, ShareGoes, ShareOutcome, Shared};
+use airband_core::radio::{Picture, SentFile};
+use std::path::{Path, PathBuf};
+
+/// What an agent sent him that waits for the next thing it says.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Sending {
+    pub(super) pictures: Vec<Picture>,
+    pub(super) files: Vec<SentFile>,
+    /// Which share last added to what waits: the wait that ends sends only what is still that share's.
+    #[serde(default)]
+    pub(super) batch: u64,
+}
+
+impl Sending {
+    pub(super) fn is_empty(&self) -> bool {
+        self.pictures.is_empty() && self.files.is_empty()
+    }
+}
+
+/// The file an agent named, by its real path (links and `..` followed), when it may be sent: a whole path, or
+/// one from its own folder `cwd`. Never one where his keys and secrets live ([`private`]), whoever asks and
+/// however it is named: the name it was given and the file it really is are both looked at.
+pub(super) fn fit(named: &Path, cwd: Option<&Path>, home: &Path, own: &Path) -> Result<PathBuf, NotShared> {
+    let path = match cwd {
+        _ if named.is_absolute() => named.to_path_buf(),
+        Some(cwd) => cwd.join(named),
+        None => return Err(NotShared::NotThere),
+    };
+    if dotted(&path) {
+        return Err(NotShared::Private);
+    }
+    let real = airband_io::files::real_path(&path).ok().filter(|p| p.is_file()).ok_or(NotShared::NotThere)?;
+    if private(&real, home, own, &pictures::temporary_folders()) { Err(NotShared::Private) } else { Ok(real) }
+}
+
+/// A file whose name starts with a dot: `.env`, `.netrc`, `.npmrc`, `.pgpass`, the files that hold keys.
+fn dotted(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
+}
+
+/// Whether a real path is where his keys and secrets live: a dotfile anywhere; anything inside a hidden folder
+/// of his home folder (`~/.ssh`, `~/.aws`, `~/.config`, `~/.airband`), his `~/Library` (the Mac's keychains and
+/// every app's data) or `~/AppData` (Windows'); and anything inside airband's own folder `own`, wherever that is.
+/// The system's temporary folders, where agents write what they make for the moment, are not his secrets' place
+/// even where one sits inside such a folder (Windows keeps its own in `~/AppData`).
+fn private(real: &Path, home: &Path, own: &Path, temporary: &[PathBuf]) -> bool {
+    let real_or_as_is = |p: &Path| airband_io::files::real_path(p).unwrap_or_else(|_| p.to_path_buf());
+    if dotted(real) || real.starts_with(real_or_as_is(own)) {
+        return true;
+    }
+    let home = real_or_as_is(home);
+    in_his_private_folder(real, &home) && !temporary.iter().map(|t| real_or_as_is(t)).any(|t| real.starts_with(&t) && in_his_private_folder(&t, &home))
+}
+
+/// Whether a path is inside a hidden folder of his home folder, his `~/Library` or his `~/AppData`.
+fn in_his_private_folder(path: &Path, home: &Path) -> bool {
+    let Ok(rest) = path.strip_prefix(home) else { return false };
+    // the first folder in his home folder that it is inside, if any (a file in his home folder itself is not)
+    let mut parts = rest.components();
+    let first = parts.next().map(|c| c.as_os_str().to_string_lossy().into_owned());
+    match (first, parts.next()) {
+        (Some(first), Some(_)) => first.starts_with('.') || first.eq_ignore_ascii_case("Library") || first.eq_ignore_ascii_case("AppData"),
+        _ => false,
+    }
+}
+
+/// What came of each file, and the files kept to show him.
+struct Taken {
+    outcomes: Vec<ShareOutcome>,
+    pictures: Vec<Picture>,
+    files: Vec<SentFile>,
+}
+
+/// Look at each file named, and keep the ones that may be sent. Slow (copies, shrinks, frames); nothing is held
+/// locked meanwhile.
+async fn take_files(app: &Arc<App>, named: &[String], cwd: Option<&Path>) -> Taken {
+    let (home, own) = (config::home(), config::dir());
+    let mut taken = Taken { outcomes: Vec::new(), pictures: Vec::new(), files: Vec::new() };
+    for (i, named) in named.iter().enumerate() {
+        if i >= SHARE_MOST {
+            taken.outcomes.push(ShareOutcome::Refused { why: NotShared::TooMany });
+            continue;
+        }
+        let kept = match fit(Path::new(named.trim()), cwd, &home, &own) {
+            Ok(real) => app.attachments.adopt(&real).await,
+            Err(why) => Err(why),
+        };
+        taken.outcomes.push(match kept {
+            Ok(attachments::Adopted::Picture(p)) => {
+                taken.pictures.push(p);
+                ShareOutcome::Picture
+            }
+            Ok(attachments::Adopted::Video(p)) => {
+                taken.pictures.push(p);
+                ShareOutcome::Video
+            }
+            Ok(attachments::Adopted::File(f)) => {
+                taken.files.push(f);
+                ShareOutcome::File
+            }
+            Err(why) => ShareOutcome::Refused { why },
+        });
+    }
+    taken
+}
+
+/// `POST /v1/agent/share`: the files an agent here sends him.
+pub(super) async fn share(app: &Arc<App>, ask: Share) -> Shared {
+    let found = {
+        let inner = app.read();
+        peers::sender(&inner, &ask.from).and_then(|(id, _, _)| inner.find(&id).map(|s| (id, s.agent.cwd.clone())))
+    };
+    let Some((agent_id, cwd)) = found else { return Shared::UnknownSender };
+    let taken = take_files(app, &ask.files, cwd.as_deref().map(Path::new)).await;
+    let refused = taken.outcomes.iter().filter(|o| matches!(o, ShareOutcome::Refused { .. })).count();
+    let caption = ask.caption.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    let bytes: u64 = taken.files.iter().map(|f| f.bytes).sum::<u64>() + taken.pictures.iter().map(|p| p.bytes as u64).sum::<u64>();
+    // the log has how many and how large, never what they are called or where they are
+    log(format!("{}: sent {} pictures and {} files ({} KB), {refused} refused", short_id(&agent_id), taken.pictures.len(), taken.files.len(), bytes / 1024));
+    if taken.pictures.is_empty() && taken.files.is_empty() {
+        return Shared::Taken { files: taken.outcomes, goes: ShareGoes::Nothing };
+    }
+    let mut inner = app.change();
+    let Some(s) = inner.session(&agent_id) else { return Shared::UnknownSender };
+    s.sending.pictures.extend(taken.pictures);
+    s.sending.files.extend(taken.files);
+    s.sending.batch += 1;
+    let batch = s.sending.batch;
+    if let Some(caption) = caption {
+        send_alone(&mut inner, &agent_id, Some(caption));
+        inner.tell();
+        return Shared::Taken { files: taken.outcomes, goes: ShareGoes::Now };
+    }
+    drop(inner);
+    let (app2, wait) = (app.clone(), alone_after());
+    app.tasks.now("files an agent sent, waiting for its next words", async move {
+        tokio::time::sleep(wait).await;
+        let mut inner = app2.change();
+        if inner.find(&agent_id).is_some_and(|s| s.sending.batch == batch && !s.sending.is_empty()) {
+            send_alone(&mut inner, &agent_id, None);
+            inner.tell();
+        }
+    });
+    Shared::Taken { files: taken.outcomes, goes: ShareGoes::WithNextMessage }
+}
+
+/// How long files with no caption wait for the agent's next words.
+fn alone_after() -> Duration {
+    #[cfg(test)]
+    if let Some(d) = tests::ALONE_AFTER.with(|d| d.get()) {
+        return d;
+    }
+    Duration::from_secs(SHARE_ALONE_AFTER_SECS)
+}
+
+/// What an agent sent him that waited for its next words, taken to go with them.
+pub(super) fn take_waiting(inner: &mut Inner, agent_id: &str) -> Sending {
+    inner.session(agent_id).map(|s| std::mem::take(&mut s.sending)).unwrap_or_default()
+}
+
+/// What an agent sent him, in a line of its own: with its caption, or else by the files' names.
+pub(super) fn send_alone(inner: &mut Inner, agent_id: &str, caption: Option<String>) {
+    let sending = take_waiting(inner, agent_id);
+    if sending.is_empty() {
+        return;
+    }
+    let text = caption.unwrap_or_else(|| sending.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "));
+    intake::enqueue_with(inner, agent_id, false, text, Some(Kind::Report), sending.pictures, sending.files, None);
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    thread_local!(pub(super) static ALONE_AFTER: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) });
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("airband-sent-{name}-{}", config::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        airband_io::files::real_path(&dir).unwrap()
+    }
+
+    #[test]
+    fn a_file_in_its_folder_or_named_whole_may_be_sent_and_none_where_his_secrets_live() {
+        let home = folder("home");
+        let own = home.join(".airband");
+        let project = home.join("code").join("shop");
+        for dir in [&own, &project.join("out"), &project.join(".playwright"), &home.join(".ssh"), &home.join(".config").join("gh"), &home.join("Library").join("Keychains"), &home.join("AppData").join("Roaming")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let put = |p: PathBuf| {
+            std::fs::write(&p, b"x").unwrap();
+            p
+        };
+        let chart = put(project.join("out").join("chart.png"));
+        let shot = put(project.join(".playwright").join("shot.png"));
+        let notes = put(home.join("notes.txt"));
+        let key = put(home.join(".ssh").join("id_ed25519"));
+        let token = put(home.join(".config").join("gh").join("hosts.yml"));
+        let keychain = put(home.join("Library").join("Keychains").join("login.keychain-db"));
+        let appdata = put(home.join("AppData").join("Roaming").join("token.json"));
+        let env = put(project.join(".env"));
+        let config = put(own.join("config.json"));
+        let fit = |named: &Path, cwd: Option<&Path>| fit(named, cwd, &home, &own);
+        // from its folder, by a path from there or a whole one; a hidden folder of the project's own is its work
+        assert_eq!(fit(Path::new("out/chart.png"), Some(&project)), Ok(chart.clone()));
+        assert_eq!(fit(&chart, None), Ok(chart.clone()));
+        assert_eq!(fit(&shot, Some(&project)), Ok(shot));
+        // a file in his home folder itself, named whole
+        assert_eq!(fit(&notes, Some(&project)), Ok(notes));
+        // never where his keys live, however it is named
+        for secret in [&key, &token, &keychain, &appdata, &env, &config] {
+            assert_eq!(fit(secret, Some(&project)), Err(NotShared::Private), "{}", secret.display());
+        }
+        assert_eq!(fit(Path::new("../../.ssh/id_ed25519"), Some(&project)), Err(NotShared::Private), "out by ..");
+        assert_eq!(fit(Path::new(".env"), Some(&project)), Err(NotShared::Private));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&key, project.join("key.txt")).unwrap();
+            assert_eq!(fit(Path::new("key.txt"), Some(&project)), Err(NotShared::Private), "a link to a key is the key");
+            std::os::unix::fs::symlink(&chart, project.join(".hidden-link")).unwrap();
+            assert_eq!(fit(Path::new(".hidden-link"), Some(&project)), Err(NotShared::Private), "named as a dotfile");
+        }
+        // nothing there, a folder, and a path from a folder that is not known
+        assert_eq!(fit(Path::new("missing.png"), Some(&project)), Err(NotShared::NotThere));
+        assert_eq!(fit(&project, None), Err(NotShared::NotThere));
+        assert_eq!(fit(Path::new("out/chart.png"), None), Err(NotShared::NotThere));
+        // a temporary folder inside his AppData (as Windows keeps it) is where agents write, not where keys live;
+        // the rest of AppData is still his
+        let temp = home.join("AppData").join("Local").join("Temp");
+        std::fs::create_dir_all(&temp).unwrap();
+        let made = put(temp.join("shot.png"));
+        assert!(!private(&made, &home, &own, std::slice::from_ref(&temp)));
+        assert!(private(&appdata, &home, &own, std::slice::from_ref(&temp)));
+        assert!(private(&made, &home, &own, &[]));
+        // a temporary folder that holds his home folder (as a test's does) frees nothing inside it
+        assert!(private(&key, &home, &own, std::slice::from_ref(&home)));
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// An agent's tower, a session for it in `cwd`, and a picture, a PDF and a key in that folder.
+    fn setup(name: &str) -> (Arc<App>, String, PathBuf) {
+        let app = crate::tower::http::tests::app(name);
+        let home = config::home();
+        let project = home.join("code").join(name);
+        std::fs::create_dir_all(&project).unwrap();
+        let project = airband_io::files::real_path(&project).unwrap();
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png).write_image(&[200u8; 12 * 8 * 3], 12, 8, image::ExtendedColorType::Rgb8).unwrap();
+        std::fs::write(project.join("chart.png"), png).unwrap();
+        std::fs::write(project.join("Q3 report.pdf"), b"%PDF-1.7\n%%EOF\n").unwrap();
+        std::fs::write(project.join(".env"), b"KEY=secret").unwrap();
+        let ev = AgentEvent::new(Agent { cwd: Some(project.display().to_string()), name: Some("shop".into()), ..crate::adapters::agent_with("ag-1", "test") }, Event::Checkin);
+        intake::take(&app, ev).unwrap();
+        (app, "ag-1".into(), project)
+    }
+    use image::ImageEncoder;
+
+    fn asked(files: &[&str], caption: Option<&str>) -> Share {
+        Share { from: airband_core::peer::local::Sender { agent: Some("ag-1".into()), ..Default::default() }, files: files.iter().map(|f| f.to_string()).collect(), caption: caption.map(String::from) }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_go_with_the_next_thing_it_says_and_the_log_has_no_names() {
+        let (app, id, _) = setup("share-next");
+        crate::tower::logged::take();
+        let shared = share(&app, asked(&["chart.png", "Q3 report.pdf", ".env", "gone.txt"], None)).await;
+        assert_eq!(
+            shared,
+            Shared::Taken { files: vec![ShareOutcome::Picture, ShareOutcome::File, ShareOutcome::Refused { why: NotShared::Private }, ShareOutcome::Refused { why: NotShared::NotThere }], goes: ShareGoes::WithNextMessage }
+        );
+        assert!(!app.read().log.iter().any(|e| e.agent.as_deref() == Some(id.as_str())), "nothing goes before it speaks");
+        let ev = AgentEvent::new(app.read().find(&id).unwrap().agent.clone(), Event::Said { text: "Here is the chart and the report.".into(), kind: None, turn: None });
+        intake::take(&app, ev).unwrap();
+        let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().unwrap();
+        assert_eq!(line.full, "Here is the chart and the report.");
+        assert_eq!(line.pictures.len(), 1);
+        assert_eq!(line.files.len(), 1);
+        let file = &line.files[0];
+        assert_eq!((file.name.as_str(), file.bytes), ("Q3-report.pdf", 15));
+        // his phone fetches it by its id, whole
+        let part = app.attachments.file_part(file.id.as_deref().unwrap(), 0).unwrap();
+        assert_eq!(airband_core::encode::unbase64(&part.data).unwrap(), b"%PDF-1.7\n%%EOF\n");
+        assert!(part.done);
+        assert!(app.read().find(&id).unwrap().sending.is_empty(), "sent once");
+        let logged = crate::tower::logged::take();
+        assert!(logged.iter().any(|l| l.contains("sent 1 pictures and 1 files")), "{logged:?}");
+        assert!(!logged.iter().any(|l| l.contains("report") || l.contains("chart") || l.contains(".env") || l.contains("code/")), "{logged:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn with_a_caption_they_go_at_once_and_an_unknown_agent_sends_nothing() {
+        let (app, id, project) = setup("share-now");
+        let whole = project.join("Q3 report.pdf").display().to_string();
+        assert_eq!(share(&app, asked(&[&whole], Some("The report"))).await, Shared::Taken { files: vec![ShareOutcome::File], goes: ShareGoes::Now });
+        let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().unwrap();
+        assert_eq!((line.full.as_str(), line.files.len()), ("The report", 1));
+        let stranger = Share { from: airband_core::peer::local::Sender { agent: Some("nobody".into()), ..Default::default() }, ..asked(&["chart.png"], None) };
+        assert_eq!(share(&app, stranger).await, Shared::UnknownSender);
+        let many: Vec<String> = (0..SHARE_MOST + 1).map(|_| "chart.png".to_string()).collect();
+        let Shared::Taken { files, .. } = share(&app, asked(&many.iter().map(String::as_str).collect::<Vec<_>>(), Some("lots"))).await else { panic!() };
+        assert_eq!(files.last(), Some(&ShareOutcome::Refused { why: NotShared::TooMany }));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn with_nothing_said_for_a_while_or_a_turn_ended_silent_they_go_alone() {
+        let (app, id, _) = setup("share-alone");
+        ALONE_AFTER.with(|d| d.set(Some(Duration::from_millis(50))));
+        share(&app, asked(&["Q3 report.pdf"], None)).await;
+        let mut waited = 0;
+        while !app.read().log.iter().any(|e| e.agent.as_deref() == Some(id.as_str())) && waited < 100 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            waited += 1;
+        }
+        let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().expect("sent alone after the wait");
+        assert_eq!((line.full.as_str(), line.files.len()), ("Q3-report.pdf", 1));
+        // a turn that ends with nothing said sends what waits
+        ALONE_AFTER.with(|d| d.set(Some(Duration::from_secs(600))));
+        share(&app, asked(&["chart.png"], None)).await;
+        let ev = AgentEvent::new(app.read().find(&id).unwrap().agent.clone(), Event::Stopped { why: None, ended: None });
+        intake::take(&app, ev).unwrap();
+        let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().unwrap();
+        assert_eq!(line.pictures.len(), 1);
+    }
+}

@@ -218,13 +218,18 @@ pub struct Picture {
     pub video: Option<PictureVideo>,
 }
 
-/// A file he attached that has no picture to show (a PDF, a spreadsheet, a zip): what it is called on his
-/// computer and how large it is. A client shows it as a chip in his line. Added within `airband.radio/9`.
+/// A file with no picture to show (a PDF, a spreadsheet, a zip), that he attached or an agent sent him: what it is
+/// called on his computer and how large it is. A client shows it as a chip in its line. Added within
+/// `airband.radio/9`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SentFile {
     /// Its name as the tower keeps it, made safe: the name the agent was given.
     pub name: String,
     pub bytes: u64,
+    /// For a file an agent sent him: its id on the tower, where `file/<id>` has it, in parts as a picture's are.
+    /// Nothing for one he attached, which his phone has. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// The video a picture is the first frame of.
@@ -320,8 +325,9 @@ pub struct Message {
     /// Pictures that go with it, the ones the agent meant him to see first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<Picture>,
-    /// For something he said: the files he attached that have no picture, each by its name and size. Added
-    /// within `airband.radio/9`.
+    /// The files that went with it that have no picture, each by its name and size: ones he attached to
+    /// something he said, or ones an agent sent him (which carry an id to fetch them by). Added within
+    /// `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<SentFile>,
     /// The agent that said it: the same id as in the roster, and the same for as long as that agent runs.

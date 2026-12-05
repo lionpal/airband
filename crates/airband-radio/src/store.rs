@@ -141,7 +141,9 @@ impl Store {
     pub(crate) fn prune_pictures(&self) {
         airband_io::files::prune_older(&self.pictures(), PICTURES_KEEP);
         airband_io::files::prune_older(&self.videos(), PICTURES_KEEP);
+        airband_io::files::prune_older(&self.files(), PICTURES_KEEP);
         self.prune_videos(None);
+        self.prune_files(None);
     }
     /// Where videos are kept: those he sent from this phone, and those fetched from his computer to play.
     /// Beside the saved chat, as the pictures are.
@@ -151,6 +153,20 @@ impl Store {
     /// The file the video with this id on his computer is kept in on this phone, whether or not it is there.
     pub(crate) fn video(&self, id: &str) -> std::path::PathBuf {
         self.videos().join(format!("{id}.mp4"))
+    }
+    /// Where the files agents sent him are kept once fetched to open, beside the videos.
+    pub(crate) fn files(&self) -> std::path::PathBuf {
+        self.chat.path().and_then(|f| f.parent().map(|d| d.join("files"))).unwrap_or_else(|| std::env::temp_dir().join("airband-files"))
+    }
+    /// The file the one with this id on his computer is kept in on this phone, whether or not it is there: its
+    /// id, then its own name (only the last part of it), so what opens it knows its kind.
+    pub(crate) fn file(&self, id: &str, name: &str) -> std::path::PathBuf {
+        let name = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.files().join(format!("{id}-{name}"))
+    }
+    /// Keep the files to [`VIDEOS_MOST`] as the videos are; `keep` (the one just put there) stays.
+    pub(crate) fn prune_files(&self, keep: Option<&std::path::Path>) {
+        airband_io::files::prune_beyond(&self.files(), VIDEOS_MOST, keep);
     }
     /// Keep the videos to [`VIDEOS_MOST`], the ones kept longest ago going first; `keep` (the one just put
     /// there) stays whatever its size.
