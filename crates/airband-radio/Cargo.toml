@@ -26,9 +26,17 @@ url = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # a voice made on the phone itself: the program is here, its model is fetched when he asks for it
 ptts = { version = "0.7.1", features = ["hf"], optional = true }
+# the phone's listening model where Core ML is not (Windows, Linux): ONNX Runtime, linked in whole (no DLL to ship)
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native"], optional = true }
+
+# ONNX Runtime's builds for Windows come only with DirectML in them (it is not used: the model runs on the CPU)
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml"], optional = true }
 
 [features]
 default = ["phonon"]
 phonon = ["dep:ptts"]
+# built for Windows by scripts/build-windows.ps1; never for the phone or the Mac, which run the model with Core ML
+phonon-onnx = ["dep:ort"]
 # the end-to-end suites' stand-ins for the services a phone reaches; never in a build he installs
 stand-ins = ["airband-io/stand-ins"]

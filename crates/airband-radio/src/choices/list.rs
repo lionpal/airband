@@ -39,7 +39,8 @@ pub(crate) fn model_line(m: &Model, fetched: bool, prepared: bool, on: DeviceKin
         line += &format!(". {}\u{a0}MB download", megabytes(m));
     }
     if let Some(minutes) = crate::models::prepare_minutes(m).filter(|_| !prepared) {
-        line += &format!(". Takes up to {minutes} minutes to get ready the first time");
+        let time = if minutes == 1 { "a minute".to_string() } else { format!("{minutes} minutes") };
+        line += &format!(". Takes up to {time} to get ready the first time");
     }
     line
 }
