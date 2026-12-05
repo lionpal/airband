@@ -112,7 +112,7 @@ pub(crate) fn before(data_dir: &str) -> (Vec<Outgoing>, Vec<std::path::PathBuf>,
                 let aside = dir.join(format!("radio.json.unreadable-{}", random_hex(4)));
                 crate::log::line(format_args!("the unsent messages in {} cannot be read ({e}); it is kept as {}", now.display(), aside.display()));
                 if airband_io::files::move_to(&now, &aside).is_ok() {
-                    told = Some("What you sent that has not gone yet could not be read on this phone. The old copy is kept beside it.".to_string());
+                    told = Some(format!("What you sent that has not gone yet could not be read on this {}. The old copy is kept beside it.", crate::device_words::Device::here().word()));
                 }
             }
         }

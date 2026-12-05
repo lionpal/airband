@@ -292,7 +292,11 @@ impl Takes {
             (!was && over(l)).then_some(l.takes.len())
         });
         if let Some(n) = full {
-            self.say(format!("Your phone is keeping {n} recordings your computer does not have yet. Let go of the ones you don't need in the chat."));
+            // on a computer "your computer" could be this one
+            self.say(crate::device_words::Device::here().says(
+                format!("Your phone is keeping {n} recordings your computer does not have yet. Let go of the ones you don't need in the chat."),
+                format!("This computer is keeping {n} recordings the computer they are for does not have yet. Let go of the ones you don't need in the chat."),
+            ));
         }
         // the record first, then its file: a file is never without one
         let file = self.path(&id).map(|p| airband_io::files::appending(&p));

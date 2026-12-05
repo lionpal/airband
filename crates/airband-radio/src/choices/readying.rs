@@ -79,10 +79,11 @@ impl Readying {
             ReadyStep::WaitingNetwork => format!("{what} waits for the network"),
             _ => format!("Getting {getting} ready \u{b7} {percent}%"),
         };
+        let this = crate::device_words::Device::here().word();
         let talking = match m.job {
-            Job::Voice => format!("The voice on this phone is getting ready ({percent}%)."),
-            Job::Summary => format!("Summaries on this phone are getting ready ({percent}%)."),
-            Job::Ears => format!("Listening on this phone is getting ready ({percent}%). Your words will show up when it\u{2019}s done."),
+            Job::Voice => format!("The voice on this {this} is getting ready ({percent}%)."),
+            Job::Summary => format!("Summaries on this {this} are getting ready ({percent}%)."),
+            Job::Ears => format!("Listening on this {this} is getting ready ({percent}%). Your words will show up when it\u{2019}s done."),
         };
         Readying { step, done, step_ends, line, talking }
     }
