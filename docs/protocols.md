@@ -53,6 +53,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `reading` in the feed | not sent | a change of what reads is seen by `reads_failed` alone |
    | `POST seen` | it says "on screen" by `heard`, as 8 did, and is answered as before | it says it by `heard`, as 8 did (`OnScreen::of`) |
    | `state` on a pushed `Notice` | ignored | not said: the tile keeps what it had |
+   | `asking` on a pushed `Notice` and `withdraw` (added within 9) | ignored: no badge; a withdrawal for a line that stopped asking takes down nothing, quietly | not said: the badge counts that computer as last kept |
    | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
    | `who_for` on a pushed `Notice` (added within 9) | ignored: it shows `text`, which asks the same in words, and a reply typed under it is words of their own | not said: he is not woken to say who his words are for |
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
@@ -547,9 +548,9 @@ is news (still to be heard); and for a "Who is that for?" about words he said fr
 on a call or showing the chat: such a radio asks for what follows a message within a moment of getting it, and
 one that follows without showing it says so (`showing_chat: false` in its `Presence`).
 
-What is sealed is a `Pushed` (`feed.rs`): `{ "act": "show", "notice": Notice }` or `{ "act": "withdraw", id, why }`.
+What is sealed is a `Pushed` (`feed.rs`): `{ "act": "show", "notice": Notice }` or `{ "act": "withdraw", id, why, asking? }`.
 The `Notice` is `{ id, from, agent, badge, group, team, station, text, kind, options, permission, cut, holding,
-rev, until, replacing, state, who_for }`. `state` (new in `airband.radio/9`) is what its agent is doing as it is sent, as the roster says it. `replacing` marks a notice that takes the place of the one shown under the same tag
+rev, until, replacing, state, who_for, asking? }`. `state` (new in `airband.radio/9`) is what its agent is doing as it is sent, as the roster says it. `replacing` marks a notice that takes the place of the one shown under the same tag
 (the line as a model read it, after the phone was first woken with it as written): quietly, with no sound, no
 banner and the screen left dark, and not at all once he has put that one away. `text` is the line exactly as the chat shows it (cut only to fit), and `rev` the line's change
 count, which the app follows the chat to before it shows the message (`Desk::open_message`). `holding` says an
@@ -560,7 +561,20 @@ devices, or `not_read` with the reason it left the reading queue: superseded, an
 rest), every phone woken for it but one that has it done with is sent `withdraw`: the phone removes the
 notification and shows nothing in its place. Both are kept under the line's tag (`Keys::notice_tag`, HKDF of the
 line's id with a key from the pairing secret), so the withdrawal takes the place of the notification with the push
-service and on the phone, and neither the relay nor Apple learns the line's id. The tower seals it with a third
+service and on the phone, and neither the relay nor Apple learns the line's id.
+
+`asking` (added within `airband.radio/9`, on both) is how many of this computer's agents wait on him as it is
+sent: those whose roster `state` is `asking` (a question, a request for leave, or blocked on his reply), none he
+put away. It is the phone's icon badge, which counts agents waiting on him, not unread lines. Each tower knows only
+its own agents, so the phone keeps the last count of each computer (`asking.json` in the folder the app shares
+with its notification extension, by the computer's id, which is the pairing's relay channel): the extension
+sets that computer's count from each notification it opens and sets the badge to the sum; the app, whenever it
+runs, sets the count of every computer it has heard from since it started and the badge to the sum
+(`DeskView::waiting_on_you`, `DeskView::badge`). When fewer of a tower's agents wait on him and no notification
+was taken down to say so, the tower sends each phone that may show more a `withdraw` of the line that stopped
+asking (`why` `not_read` with `answered`, `dismissed` or `agent_gone`), carrying the new count, once the drop has
+lasted three seconds. Not to a radio showing the chat: its app sets its own badge. The count is sealed: the
+relay and Apple see no badge, only a quiet notification like any withdrawal. The tower seals it with a third
 key from the pairing secret (direction `push`) and asks the relay to pass it on:
 
 | Call | Body → answer | Meaning |

@@ -206,14 +206,14 @@ fn a_notification_and_what_takes_it_down_go_under_one_tag_that_says_nothing_of_t
     let shown = Pushed::Show { notice: notice(&inner, &inner.log[0], "mini") };
     let why = Withdrawn::NotRead { reason: airband_core::radio::NotRead::Superseded };
     let [show] = requests(&keys, shown.clone(), std::slice::from_ref(&target)).unwrap().try_into().unwrap();
-    let [down] = requests(&keys, Pushed::Withdraw { id: "line1".into(), why }, std::slice::from_ref(&target)).unwrap().try_into().unwrap();
+    let [down] = requests(&keys, Pushed::Withdraw { id: "line1".into(), why, asking: Some(1) }, std::slice::from_ref(&target)).unwrap().try_into().unwrap();
     let tag = keys.notice_tag("line1");
     assert_eq!((show.replaces.as_deref(), down.replaces.as_deref()), (Some(tag.as_str()), Some(tag.as_str())));
     assert!(show.well_formed() && down.well_formed());
     assert!((show.question, show.quiet) == (true, false) && (down.question, down.quiet) == (false, true));
     let open = |r: &PushRequest| serde_json::from_slice::<Pushed>(&keys.open(Direction::Push, &airband_core::encode::unbase64(&r.sealed).unwrap()).unwrap()).unwrap();
     assert_eq!(open(&show), shown);
-    assert_eq!(open(&down), Pushed::Withdraw { id: "line1".into(), why });
+    assert_eq!(open(&down), Pushed::Withdraw { id: "line1".into(), why, asking: Some(1) });
     // nothing in the clear names the line or says its words
     let plain = serde_json::to_string(&PushRequest { sealed: String::new(), ..down }).unwrap() + &serde_json::to_string(&PushRequest { sealed: String::new(), ..show }).unwrap();
     assert!(!plain.contains("line1") && !plain.contains("Rewrite"), "{plain}");
@@ -552,4 +552,91 @@ fn a_full_set_of_decided_lines_lets_go_of_the_oldest_alone() {
     assert!(!decided.insert(&format!("l{DECIDED_KEPT}")));
     decided.remove("l1");
     assert!(decided.insert("l1"));
+}
+
+/// The icon badge counts the agents waiting on him as the roster says it: one asking counts, a report does not,
+/// one he answered does not, and one he put away does not. Each notification carries the count.
+#[test]
+fn each_notification_carries_how_many_agents_wait_on_him_here() {
+    let mut inner = tower();
+    let r = line(&mut inner, "r", Some(Kind::Report), Some("Shipped."));
+    assert_eq!(notice(&inner, &r, "mini").asking, Some(0));
+    inner.session("a").unwrap().waiting = true;
+    let q = line(&mut inner, "q", Some(Kind::NeedsYou), Some("Ship it?"));
+    assert_eq!(inner.asking(), BTreeMap::from([("a".to_string(), "q".to_string())]));
+    assert_eq!(notice(&inner, &q, "mini").asking, Some(1));
+    inner.session("a").unwrap().archived = true;
+    assert_eq!(asking_now(&inner), 0, "one he put away is not counted");
+    inner.session("a").unwrap().archived = false;
+    // he answers it: it no longer waits on him
+    let to = vec![inner.sessions[0].clone()];
+    inner.record(Entry::his("h".into(), &to, "ship it".into()));
+    assert_eq!(asking_now(&inner), 0);
+}
+
+/// A radio whose badge may show more agents waiting than wait now is behind, until it is sent the count; one
+/// told of fewer than wait now is raised to now, as is one showing the chat (its app sets its own badge).
+#[test]
+fn a_radio_is_behind_while_its_badge_may_show_more_than_wait_now() {
+    let (phone, pad) = (config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() }, config::PairedRadio { name: "pad".into(), secret: airband_core::relay::new_secret().into() });
+    let (p, d) = (channel_of(&phone).unwrap(), channel_of(&pad).unwrap());
+    let app = super::super::http::tests::app_with("push-badge-behind", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear(), pad.in_the_clear()] }));
+    for radio in [&p, &d] {
+        register(&app, radio, PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    }
+    let mut inner = tower();
+    let names = |to: Vec<(String, Vec<PushTarget>)>| to.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
+    // first seen: each is taken to show what waits now
+    assert!(badge::behind(&app, &inner, 2).is_empty());
+    assert_eq!(badge::behind(&app, &inner, 1).len(), 2, "both may show two");
+    badge::told(&app, &p, 1);
+    assert_eq!(names(badge::behind(&app, &inner, 1)), std::slice::from_ref(&d));
+    // the pad has the chat on screen: it sets its own badge
+    inner.call(&d).presence.says(airband_core::radio::Presence { on_call: false, showing_chat: true });
+    assert!(badge::behind(&app, &inner, 1).is_empty());
+    assert_eq!(names(badge::behind(&app, &inner, 0)), std::slice::from_ref(&p));
+    assert_eq!(crate::lock::held(&app.push.badges).get(&d), Some(&0));
+}
+
+/// Fewer agents wait on him and no notification was taken down for it: each phone that may show more is sent a
+/// withdrawal of the line that stopped asking, quiet, carrying the new count.
+#[tokio::test(flavor = "multi_thread")]
+async fn fewer_waiting_on_him_brings_the_badge_down_with_a_quiet_withdrawal() {
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let (radio, keys) = (channel_of(&phone).unwrap(), Keys::derive(&phone.secret).unwrap());
+    let app = super::super::http::tests::app_with("push-badge-down", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()] }));
+    register(&app, &radio, PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    {
+        let mut inner = app.change();
+        let _ = inner.check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") });
+        inner.session("a").unwrap().waiting = true;
+        let s = inner.sessions[0].clone();
+        inner.record(Entry { short: Some("Ship it?".into()), ..Entry::said("q".into(), &s, Some(Kind::NeedsYou), "the whole message".into()) });
+        assert_eq!(asking_now(&inner), 1);
+    }
+    // its notification told the phone one waits
+    badge::told(&app, &radio, 1);
+    let watcher = tokio::spawn(badge_drops(app.clone()));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    {
+        let mut inner = app.change();
+        let to = vec![inner.sessions[0].clone()];
+        inner.record(Entry::his("h".into(), &to, "ship it".into()));
+    }
+    let mut asked = Vec::new();
+    for _ in 0..1200 {
+        asked = crate::lock::held(&app.push.asked).clone();
+        if !asked.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    watcher.abort();
+    let [(to, ask)] = asked.try_into().expect("one push");
+    assert_eq!(to, radio);
+    // quiet, under the tag of the line that stopped asking, and sealed: neither the relay nor Apple learns a count
+    assert!(ask.quiet && !ask.question);
+    assert_eq!(ask.replaces, Some(keys.notice_tag("q")));
+    let opened: Pushed = serde_json::from_slice(&keys.open(Direction::Push, &airband_core::encode::unbase64(&ask.sealed).unwrap()).unwrap()).unwrap();
+    assert_eq!(opened, Pushed::Withdraw { id: "q".into(), why: Withdrawn::NotRead { reason: airband_core::radio::NotRead::Answered }, asking: Some(0) });
 }

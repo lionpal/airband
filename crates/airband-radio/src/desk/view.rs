@@ -178,9 +178,21 @@ impl Desk {
         let mut view = self.view_now();
         self.looking(&mut view);
         // the colours and the tile, kept where the app's extensions read them, as this view has them
-        view.tile = self.keep_shared(&view.colours);
+        let paired = view.stations.iter().map(|s| s.id.clone()).collect();
+        (view.tile, view.badge) = self.keep_shared(&view.colours, &view.waiting_on_you, paired);
         view
     }
+}
+
+/// How many agents wait on him on each computer of his that has answered since the app started: the ones he
+/// has not put away whose state is [`AgentState::Asking`], as the list of his agents shows them.
+fn waiting_on_you(state: &State) -> HashMap<String, u32> {
+    state
+        .computers
+        .iter()
+        .filter(|s| !s.is_demo() && s.answered_at.is_some())
+        .map(|s| (s.id().to_string(), s.agents.iter().filter(|a| !a.archived && a.state == AgentState::Asking).count().try_into().unwrap_or(u32::MAX)))
+        .collect()
 }
 
 /// How many of the last lines of everyone's chat are drawn behind a team's or an agent's as he swipes back.
@@ -310,6 +322,7 @@ impl Desk {
             pinned,
             unread: unread_from.values().sum(),
             several_computers: state.computers.len() > 1,
+            waiting_on_you: waiting_on_you(&state),
             unread_elsewhere: {
                 // the team he is in: the one he picked, or the one of the agent he is looking at
                 let team = room.clone().or_else(|| agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map(|a| a.room.clone()));
@@ -333,6 +346,7 @@ impl Desk {
             mic_opens,
             settings,
             tile: DeskTile::default(),
+            badge: None,
             context: None,
             reach: None,
             thread: state.thread.clone(),

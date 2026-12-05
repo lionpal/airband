@@ -1,7 +1,8 @@
 //! What the app and its notification extension both keep that is no secret, in the folder they share (an iPhone
 //! App Group's container): each team's colour, the sets of buttons a notification can carry, what became
 //! of the latest notifications (for the connection record), what the latest ones said (for the chat, before
-//! the computer is asked), and what the tile shows ([`crate::tile`]). Keys and pairing links stay where the host
+//! the computer is asked), what the tile shows ([`crate::tile`]), and how many agents wait on him on each
+//! computer (the icon badge). Keys and pairing links stay where the host
 //! keeps secrets.
 //!
 //! Two processes write here. Each kind is changed under a lock on a file beside it, held across processes, so
@@ -24,6 +25,7 @@ const NOTICES: &str = "notices.json";
 const ARRIVED: &str = "arrived.json";
 const TILE: &str = "tile.json";
 const COLOURS: &str = "team-colours.json";
+const ASKING: &str = "asking.json";
 
 /// The shared folder.
 #[derive(uniffi::Object)]
@@ -47,6 +49,18 @@ impl SharedFolder {
             crate::log::line(trouble);
         }
         (if matches!(loaded, Loaded::Newer { .. }) { None } else { Some(kept) }, keeper)
+    }
+    /// Changes the counts of agents waiting on him, under their lock: the count over all his computers, once
+    /// kept. Nothing when it could not be, or a newer build keeps them.
+    fn change_asking(&self, change: impl FnOnce(&mut Asking)) -> Option<u32> {
+        let _held = self.locked("asking.lock")?;
+        let (Some(mut kept), keeper) = self.now::<Asking>(ASKING) else { return None };
+        let before = kept.computers.clone();
+        change(&mut kept);
+        if kept.computers != before {
+            keeper.save(&kept).into_result().map_err(crate::log::line).ok()?;
+        }
+        Some(kept.computers.values().fold(0u32, |all, n| all.saturating_add(*n)))
     }
     /// Changes what the tile holds, under its lock. Whether what it shows changed; false when it could not be
     /// kept.
@@ -131,6 +145,32 @@ impl SharedFolder {
             crate::NoticeOpening::Plain { .. } => return true,
         }
         keeper.save(&kept).into_result().map_err(crate::log::line).is_ok()
+    }
+
+    /// Keep how many agents wait on him on the computer a notification just opened ([`crate::open_notice`])
+    /// came from, as it says. The icon badge to show: the count over all his computers, each as last said.
+    /// Nothing when the notification says no count (its computer's airband is older), or when it could not be
+    /// kept: the badge is then left as it is.
+    pub fn keep_asking_heard(&self, opening: crate::NoticeOpening) -> Option<u32> {
+        let (computer, asking) = match opening {
+            crate::NoticeOpening::Opened { notice } => (notice.station, notice.asking?),
+            crate::NoticeOpening::Withdrawn { asking, .. } => asking.map(|a| (a.computer, a.asking))?,
+            crate::NoticeOpening::Plain { .. } => return None,
+        };
+        self.change_asking(|kept| {
+            kept.computers.insert(computer, asking);
+        })
+    }
+
+    /// Keep how many agents wait on him on each computer the desk has heard from ([`crate::DeskView::waiting_on_you`]),
+    /// and let go of any computer not in `paired` (each by its [`crate::DeskComputer::id`]). A paired computer
+    /// not heard from yet keeps the count last kept for it. The icon badge to show: the count over all his
+    /// computers. Nothing when it could not be kept: the badge is then left as it is.
+    pub fn keep_asking(&self, heard: HashMap<String, u32>, paired: Vec<String>) -> Option<u32> {
+        self.change_asking(|kept| {
+            kept.computers.retain(|computer, _| paired.contains(computer));
+            kept.computers.extend(heard.into_iter().filter(|(computer, _)| paired.contains(computer)));
+        })
     }
 
     /// What the latest notifications said, oldest first. None when a newer build kept them: the chat waits for
@@ -327,6 +367,17 @@ impl Keepable for TeamColours {
     }
 }
 
+/// `asking.json` (`airband.kept.asking/1`): how many agents wait on him on each computer, by its
+/// [`crate::DeskComputer::id`], as the desk or a notification from it last said. What the icon badge counts.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Asking {
+    computers: HashMap<String, u32>,
+}
+impl Versioned for Asking {
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.asking", oldest: 1, newest: 1 };
+}
+impl Keepable for Asking {}
+
 /// Why a notification was taken down, as the connection record says it.
 fn withdrawn(why: airband_core::radio::Withdrawn) -> &'static str {
     use airband_core::radio::{NotRead, Withdrawn};
@@ -376,7 +427,7 @@ mod tests {
 
     /// A notification as the phone opened it.
     fn opened(message: &str, rev: u64, body: &str) -> crate::NoticeOpening {
-        crate::NoticeOpening::Opened { notice: crate::OpenedNotice { station: "ch1".into(), message: message.into(), title: "shop 1".into(), subtitle: String::new(), body: body.into(), badge: "S1".into(), colour: None, room: "ch1/shop".into(), agent: "a1".into(), question: false, options: Vec::new(), permission: false, buttons: crate::NoticeButtonSet::Reply, thread: "ch1/a1".into(), level: crate::NoticeLevel::Active, tag: format!("t{message}"), rev, replacing: false, state: None, who_for: None } }
+        crate::NoticeOpening::Opened { notice: crate::OpenedNotice { station: "ch1".into(), message: message.into(), title: "shop 1".into(), subtitle: String::new(), body: body.into(), badge: "S1".into(), colour: None, room: "ch1/shop".into(), agent: "a1".into(), question: false, options: Vec::new(), permission: false, buttons: crate::NoticeButtonSet::Reply, thread: "ch1/a1".into(), level: crate::NoticeLevel::Active, tag: format!("t{message}"), rev, replacing: false, state: None, who_for: None, asking: None } }
     }
 
     #[test]
@@ -396,7 +447,7 @@ mod tests {
         let last = kept.last().unwrap();
         assert_eq!((last.message.as_str(), last.words.as_str(), last.from.as_str(), last.station.as_str(), last.room.as_str(), last.agent.as_str(), last.rev, last.at), ("m5", "Done, with the summary.", "shop 1", "ch1", "ch1/shop", "a1", 5, 9_000));
         // taken down: no longer news, so not shown
-        assert!(shared.keep_arrived(crate::NoticeOpening::Withdrawn { message: "m5".into(), tag: "tm5".into(), why: airband_core::radio::Withdrawn::Heard }, 9_500));
+        assert!(shared.keep_arrived(crate::NoticeOpening::Withdrawn { message: "m5".into(), tag: "tm5".into(), why: airband_core::radio::Withdrawn::Heard, asking: None }, 9_500));
         assert!(!shared.arrived().iter().any(|a| a.message == "m5"));
         // one that could not be opened changes nothing
         assert!(shared.keep_arrived(crate::NoticeOpening::Plain { why: crate::NoticeTrouble::NotSealed }, 9_600));
@@ -454,6 +505,33 @@ mod tests {
         assert_eq!(notices, [NoticeShown { at: 5, how: NoticeHow::OutOfTime }]);
         assert_eq!(kept["schema"].as_str(), Some("airband.kept.notices/2"));
         assert_eq!(again.last(), Some(&NoticeShown { at: 6, how: NoticeHow::Plain { why } }));
+    }
+
+    /// The icon badge counts the agents waiting on him on every computer: each notification says its own
+    /// computer's count, and the desk says every computer it has heard from; one not heard from keeps its last.
+    #[test]
+    fn the_badge_adds_each_computers_last_count_and_forgets_one_no_longer_paired() {
+        let (shared, dir) = folder();
+        let opened = |station: &str, asking: Option<u32>| match opened("m1", 1, "Ship it?") {
+            crate::NoticeOpening::Opened { notice } => crate::NoticeOpening::Opened { notice: crate::OpenedNotice { station: station.into(), asking, ..notice } },
+            other => other,
+        };
+        let withdrawn = |computer: &str, asking: Option<u32>| crate::NoticeOpening::Withdrawn { message: "m1".into(), tag: "t".into(), why: airband_core::radio::Withdrawn::Heard, asking: asking.map(|asking| crate::NoticeAsking { computer: computer.into(), asking }) };
+        assert_eq!(shared.keep_asking_heard(opened("mini", Some(2))), Some(2));
+        assert_eq!(shared.keep_asking_heard(opened("laptop", Some(1))), Some(3));
+        // fewer wait on him on one: the other's count stays
+        assert_eq!(shared.keep_asking_heard(withdrawn("mini", Some(0))), Some(1));
+        // from a computer that says no count, or one that could not be opened: the badge is left as it is
+        assert_eq!(shared.keep_asking_heard(opened("mini", None)), None);
+        assert_eq!(shared.keep_asking_heard(withdrawn("mini", None)), None);
+        assert_eq!(shared.keep_asking_heard(crate::NoticeOpening::Plain { why: crate::NoticeTrouble::NotSealed }), None);
+        // the desk heard from the mini only: the laptop keeps its last count
+        assert_eq!(shared.keep_asking(HashMap::from([("mini".to_string(), 4)]), vec!["mini".into(), "laptop".into()]), Some(5));
+        // the laptop is no longer paired: its count goes with it, and a count for it is not taken
+        assert_eq!(shared.keep_asking(HashMap::from([("laptop".to_string(), 7)]), vec!["mini".into()]), Some(4));
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(ASKING)).unwrap()).unwrap();
+        assert_eq!(kept["schema"].as_str(), Some("airband.kept.asking/1"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
