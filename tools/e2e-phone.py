@@ -85,7 +85,7 @@ with Suite("phone") as s:
     push_key = ec.generate_private_key(ec.SECP256R1()).private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
     # what the relay handed the push service, in order, and the simulator they are handed to
     pushes, state = [], {"sim": None, "newest": None, "radios": 0}
-    # the relay may send two at once (a line and the one it takes down): handed to the simulator in the order they came
+    # the relay may send two at once (a line and a count of those waiting): handed to the simulator in the order they came
     handing = threading.Lock()
 
     class Apns(http.server.BaseHTTPRequestHandler):

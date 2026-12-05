@@ -10,8 +10,9 @@
 //!
 //! Whoever learns first writes it: the app, from the chat (`Desk::tile`), and the notification extension, from a
 //! notification as it opens it. A line leaves the tile the moment it stops being news, as its notification does:
-//! the chat says so (`news`, his reading it, his answer), and a notification that takes another down takes the
-//! line off too, and is remembered, so a copy of the chat that has not caught up yet cannot put it back.
+//! the chat says so (`news`, his reading it, his answer), and what an older computer sends when a line stops
+//! being news takes the line off too, and is remembered, so a copy of the chat that has not caught up yet cannot
+//! put it back. The notification itself stays on his phone.
 //!
 //! It shows only what a notification on his lock screen shows, and only a few lines of it.
 use serde::{Deserialize, Serialize};
@@ -203,8 +204,8 @@ impl TileKept {
     }
     /// What an opened notification changes: a question puts its agent first among the ones waiting, news puts
     /// its line first among the news. Its agent is no longer shown at work when its computer says it is not
-    /// working; when its computer does not say, what the tile had is left as it was. One that takes a line down
-    /// takes it off the tile, and it is remembered as gone.
+    /// working; when its computer does not say, what the tile had is left as it was. What an older computer sends
+    /// when a line stops being news takes it off the tile, and it is remembered as gone.
     pub(crate) fn heard(&self, opening: &crate::NoticeOpening) -> TileKept {
         let (mut facts, mut gone) = (self.facts.clone(), self.gone.clone());
         match opening {
@@ -223,7 +224,7 @@ impl TileKept {
                 let extra = gone.len().saturating_sub(GONE_KEPT);
                 gone.drain(..extra);
             }
-            crate::NoticeOpening::Plain { .. } => {}
+            crate::NoticeOpening::Counted { .. } | crate::NoticeOpening::Plain { .. } => {}
         }
         TileKept::of(facts, gone)
     }

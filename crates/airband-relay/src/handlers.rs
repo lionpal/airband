@@ -1055,7 +1055,11 @@ mod tests {
                         let head = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
                         let pass = head("authorization");
                         let sent: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-                        let good = push::tests::pass_is_good(pass.strip_prefix("bearer ").unwrap_or(""), &public, "KEY123", "TEAM456") && head("apns-topic") == "dev.example.app" && head("apns-push-type") == "alert" && sent["aps"]["mutable-content"] == 1 && sent["aps"]["content-available"] == 1 && sent["sealed"] == "c2VhbGVk" && sent["aps"]["alert"]["body"] == "An agent needs you";
+                        let shown = head("apns-push-type") == "alert" && head("apns-priority") == "10" && sent["aps"]["mutable-content"] == 1 && sent["aps"]["content-available"] == 1 && sent["aps"]["alert"]["body"] == "An agent needs you";
+                        // a quiet one: to the app in the background, at the low priority Apple takes one at, with
+                        // nothing in it to show and no tag to keep it under
+                        let background = head("apns-push-type") == "background" && head("apns-priority") == "5" && sent["aps"] == serde_json::json!({ "content-available": 1 }) && headers.get("apns-collapse-id").is_none();
+                        let good = push::tests::pass_is_good(pass.strip_prefix("bearer ").unwrap_or(""), &public, "KEY123", "TEAM456") && head("apns-topic") == "dev.example.app" && sent["sealed"] == "c2VhbGVk" && (shown || background);
                         if !good {
                             return (StatusCode::FORBIDDEN, axum::Json(serde_json::json!({ "reason": "InvalidProviderToken" })));
                         }
@@ -1078,11 +1082,12 @@ mod tests {
         let apns = push::Apns::new(&key, "KEY123", "TEAM456", "dev.example.app", &format!("http://{at}")).unwrap();
         let folder = std::env::temp_dir().join(format!("airband-relay-test-{}", random_hex(6)));
         let relay = Arc::new(Relay::new(push::Push::with_apns(apns), HashMap::from([(keys.channel.clone(), Channel::new(token_hash(&keys.pull_token), token_hash(&keys.radio_token)))]), store::folder(folder), None));
-        let ask = |token: &str, provider: airband_core::relay::PushService, to: &str| {
+        let ask_as = |token: &str, provider: airband_core::relay::PushService, to: &str, quiet: bool| {
             let (relay, channel) = (relay.clone(), keys.channel.clone());
             let mut headers = HeaderMap::new();
             headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
-            let body = serde_json::to_vec(&PushRequest { provider, to: to.into(), sealed: "c2VhbGVk".into(), question: true, replaces: None, quiet: false, until: None }).unwrap();
+            let replaces = quiet.then(|| "c0ffee12".to_string());
+            let body = serde_json::to_vec(&PushRequest { provider, to: to.into(), sealed: "c2VhbGVk".into(), question: !quiet, replaces, quiet, passive: false, until: None }).unwrap();
             async move {
                 let res = wake_phone(State(relay), Path(channel), headers, Bytes::from(body)).await;
                 let status = res.status().as_u16();
@@ -1090,6 +1095,7 @@ mod tests {
                 (status, answer)
             }
         };
+        let ask = |token: &str, provider: airband_core::relay::PushService, to: &str| ask_as(token, provider, to, false);
         // not the channel's tower: nothing is sent
         assert_eq!(ask("someone-else", airband_core::relay::PushService::Apns, "aa11").await.0, 403);
         assert_eq!(seen.load(Ordering::SeqCst), 0);
@@ -1099,11 +1105,14 @@ mod tests {
         // the service's own word for a refusal is never passed on: the tower is told its status
         assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "dd44").await, (502, PushAnswer::NotSent(NotPushed::Refused { status: 503 })));
         assert_eq!(seen.load(Ordering::SeqCst), 4);
+        // a quiet one goes to the app in the background
+        assert_eq!(ask_as(&keys.pull_token, airband_core::relay::PushService::Apns, "aa11", true).await, (200, PushAnswer::Sent));
+        assert_eq!(seen.load(Ordering::SeqCst), 5);
         // an address that is not one
         assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "aa11/../x").await.0, 400);
         // and only so many from one channel
         held(&relay.channels).get_mut(&keys.channel).unwrap().pushed = Some((Instant::now(), push::PUSHES));
         assert_eq!(ask(&keys.pull_token, airband_core::relay::PushService::Apns, "aa11").await.0, 429);
-        assert_eq!(seen.load(Ordering::SeqCst), 4);
+        assert_eq!(seen.load(Ordering::SeqCst), 5);
     }
 }

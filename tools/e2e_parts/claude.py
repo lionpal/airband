@@ -18,7 +18,7 @@ INTERACTIVE = ["in an interactive session, the prompt reaches the phone with the
                "Deny from the phone stops it", "and the terminal's prompt goes away with it",
                "answered at the computer instead, the card says so within seconds", "and a late answer from the phone is refused, as that"]
 UNATTENDED = ["a request Claude Code will block by itself reaches the phone, and wakes it", "Claude Code says it waits on him while it counts down to blocking it",
-              "once Claude Code blocks it, the card says its tool refused it", "and the notification the phone was woken with is taken down",
+              "once Claude Code blocks it, the card says its tool refused it", "and the notification the phone was woken with stays: nothing takes it down",
               "a late Allow from the phone is refused as over"]
 HEADLESS = ["Claude Code's permission prompt arrives as a question", "it says exactly what will run", "after Allow from the radio, Claude ran it"]
 WHY_NOT = {Login.NONE: "no Claude Code login in this Mac's keychain", Login.WOULD_REFRESH: "his Claude Code login runs out within the hour: a copy would refresh it and sign his own out"}
@@ -190,7 +190,7 @@ def unattended(e):
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
-                # what it does: shows a line (its notice), or takes one down (its line's id and why)
+                # what it does: shows a line (its notice), or carries a count of those waiting on him
                 pushed = json.loads(pairing.open("push", base64.b64decode(body["sealed"])))
                 pushes.append(pushed["notice"] if pushed["act"] == "show" else {**pushed, "quiet": body.get("quiet")})
                 self.reply(200, b'{"sent":true}')
@@ -221,8 +221,8 @@ def unattended(e):
         # left unanswered: Claude Code blocks it after its two minutes, and the card says so at once
         closed = until(lambda: next((m for m in messages() if m["id"] == card["id"] and not m.get("options")), None), 170, 1)
         s.check(UNATTENDED[2], closed and (tower.leave(card["id"]) or {}).get("ended") == "refused-by-tool", (closed, tower.leave(card["id"])) if closed else session.status())
-        over = until(lambda: next((n for n in pushes if n.get("id") == card["id"] and n.get("act") == "withdraw"), None), 10, 0.25)
-        s.check(UNATTENDED[3], over and over["why"] == {"why": "not_read", "reason": "permission_ended"} and over["quiet"] is True, over or pushes)
+        kept = steady(lambda: not [n for n in pushes if n.get("act") == "withdraw"], 8)
+        s.check(UNATTENDED[3], kept, pushes)
         body = {"text": "Allow", "id": os.urandom(6).hex(), "re": card["id"], "act": {"kind": "verdict", "allow": True}}
         took = until(lambda: (lambda t: t if (t or {}).get("state") == "answered" else None)(call("POST", wire.path("Utterance"), body)[1]), 30)
         late = (took or {}).get("reply")

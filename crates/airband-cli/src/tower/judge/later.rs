@@ -187,7 +187,7 @@ mod tests {
     const WRITTEN: &str = "I rebuilt the importer, ran all of its tests, and they pass. The old one is gone.";
     const SUMMARY: &str = r#"{"say":"The importer is rebuilt and its tests pass.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":false}"#;
 
-    /// Each notification the phone was sent for the line, opened, with whether it was quiet; once every send
+    /// Each notification the phone was sent for the line, opened, with whether it was shown softly; once every send
     /// begun has been made.
     async fn sent(app: &Arc<App>, keys: &airband_core::relay::Keys, at_least: usize) -> Vec<(airband_core::radio::Notice, bool, String)> {
         use airband_core::radio::Pushed;
@@ -202,7 +202,9 @@ mod tests {
         crate::lock::held(&app.push.asked).iter().map(|(_, r)| {
             let open = keys.open(airband_core::relay::Direction::Push, &airband_core::encode::unbase64(&r.sealed).unwrap()).unwrap();
             let Ok(Pushed::Show { notice }) = serde_json::from_slice(&open) else { panic!("not a notification to show") };
-            (notice, r.quiet, r.replaces.clone().unwrap_or_default())
+            // shown, every one: softly when it is newer words in place of one shown
+            assert!(!r.quiet, "a line's notification is never one that shows nothing");
+            (notice, r.passive, r.replaces.clone().unwrap_or_default())
         }).collect()
     }
     fn item(app: &Arc<App>) -> Item {

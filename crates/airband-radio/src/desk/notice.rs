@@ -37,8 +37,8 @@ pub struct OpenedNotice {
     /// What its agent is doing as its computer sent it, as the roster says it. Nothing when its computer does not
     /// say (its airband is older): then it is not known.
     pub state: Option<crate::AgentState>,
-    /// The tag the system keeps it under, the same for every notification about this message: what takes it
-    /// down when the message stops being news ([`NoticeOpening::Withdrawn`]).
+    /// The tag the system keeps it under, the same for every notification about this message: what newer words
+    /// for it take the place of.
     pub tag: String,
     /// The message's change count when it was sent: opened from here, the app follows the chat at least this
     /// far before it shows the message ([`Desk::open_message`]).
@@ -208,11 +208,14 @@ impl std::fmt::Display for NoticeTrouble {
 #[expect(clippy::large_enum_variant, reason = "made once for each notification and handed to the host as it is")]
 pub enum NoticeOpening {
     Opened { notice: OpenedNotice },
-    /// It takes down what was shown for `message`, which is no longer news: the host removes the notification
-    /// kept under `tag` and shows nothing for this one.
-    /// `asking` is how many of its computer's agents wait on him now, when it says: a withdrawal also brings
-    /// the icon badge down when fewer do.
+    /// From an older computer: `message` is no longer news. The host shows nothing for this one and leaves the
+    /// notification shown for `message` (kept under `tag`) where it is: it is his history. `asking` is how many
+    /// of its computer's agents wait on him now, when it says, for the icon badge.
     Withdrawn { message: String, tag: String, why: airband_core::radio::Withdrawn, asking: Option<NoticeAsking> },
+    /// How many of its computer's agents wait on him now, alone: the host sets the icon badge and shows nothing.
+    /// It comes to the app in the background; were it ever handed to the notification extension, nothing is shown
+    /// for it either.
+    Counted { asking: NoticeAsking },
     /// Shown as delivered, with why.
     Plain { why: NoticeTrouble },
 }
@@ -249,6 +252,7 @@ fn opened(links: Vec<String>, sealed: Option<String>, colours: std::collections:
     let n = match serde_json::from_slice(&plain).map_err(|_| NoticeTrouble::NotANotice)? {
         airband_core::radio::Pushed::Show { notice } => notice,
         airband_core::radio::Pushed::Withdraw { id, why, asking } => return Ok(NoticeOpening::Withdrawn { tag: keys.notice_tag(&id), message: id, why, asking: asking.map(|asking| NoticeAsking { computer: keys.channel.clone(), asking }) }),
+        airband_core::radio::Pushed::Count { asking } => return Ok(NoticeOpening::Counted { asking: NoticeAsking { computer: keys.channel, asking } }),
     };
     let room = n.team.as_ref().map(|t| room_id(&StationId::new(keys.channel.as_str()), t.as_ref())).unwrap_or_default();
     let level = NoticeLevel::of(&n);

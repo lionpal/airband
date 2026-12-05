@@ -2,10 +2,11 @@
 //! asks him back in its answer. That answer reaches him in the app; when he is not in front of it (the app put
 //! away while a model worked out who the words were for), the phone that said them is woken with the question,
 //! its candidates and his words, sealed like every notification. He answers it as he would in the app, and the
-//! tower sends the words it holds once. When the question is settled, the notification is taken down.
+//! tower sends the words it holds once. When the question is settled, the notification stays in his history; an
+//! answer from it then sends nothing and says why (`StaleAnswer`).
 use super::*;
 use airband_core::ids::QuestionId;
-use airband_core::radio::{Candidate, NotRead, WhoFor};
+use airband_core::radio::{Candidate, WhoFor};
 
 /// The longest the tower waits for its answer to be in the feed of the radio that said the words. The answer is
 /// written down first, which is quick; one not there by then has not reached him, and he is woken.
@@ -82,7 +83,7 @@ async fn ask(app: &Arc<App>, radio: &str, utterance: &str, question: &QuestionId
             Some(Ok(())) => {}
             None => log(format!("push: the answer asking who for was not in {tag}'s feed after {} s; woken", SETTLING.as_secs())),
         }
-        // written down before it is sent: a question settled while it is on its way is taken down once it is
+        // written down before it is sent: a question settled while it is on its way is let go once it is
         shown(app, question.as_str(), vec![radio.to_string()], now_ms(), 0);
     }
     let (app_, radio_) = (app.clone(), radio.to_string());
@@ -101,7 +102,8 @@ pub(super) fn who_for_notice(inner: &Inner, station: &str, question: &QuestionId
     Notice { id: question.to_string(), station: station.into(), text: Say::WhoFor(&said).said(), who_for: Some(who_for), asking: Some(super::asking_now(inner)), ..Notice::default() }
 }
 
-/// A "Who is that for?" is settled: the notification that asked it, if one did, is taken down.
+/// A "Who is that for?" is settled: the notification that asked it, if one did, stays where it is, and is no
+/// longer counted as shown.
 pub(in crate::tower) fn who_for_settled(inner: &mut Inner, question: &QuestionId) {
-    inner.ended.push(Ending { id: question.to_string(), why: Withdrawn::NotRead { reason: NotRead::Answered }, by: None });
+    inner.ended.push(question.to_string());
 }

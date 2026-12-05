@@ -124,7 +124,6 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
             }
         }
     }
-    let ended = inner.ended.len();
     for t in &sent {
         let id = t.agent.id.clone();
         if let Some(s) = inner.session(&id) {
@@ -132,8 +131,6 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
         }
         inner.no_longer_waiting(&id);
     }
-    // answered from this radio: what it answered is done with there
-    super::super::push::done_on(&mut inner, ended, radio);
     if let [one] = sent.as_slice() {
         inner.call(radio).focus = Some(one.agent.id.clone());
     }

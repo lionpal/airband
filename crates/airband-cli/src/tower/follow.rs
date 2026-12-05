@@ -40,8 +40,8 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
         let call = inner.call(radio);
         if call.presence.showing_chat() {
             call.has = call.has.max(has);
-            // what it now has on screen is no longer news on his other devices
-            crate::tower::push::read_on(app, &mut inner, radio);
+            // what it now has on screen is not sent to it again in newer words
+            crate::tower::push::read_on(app, &inner, radio);
         }
     }
     // while a request for the whole chat is open, what agents say is read by it

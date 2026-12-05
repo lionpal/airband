@@ -151,8 +151,8 @@ pub struct ChatMessage {
     /// it as a passed-on message, and it would ask again. Show why in place of the answers, and offer to take
     /// it over. A [`Desk`] fills this in; false otherwise.
     pub answer_apart: bool,
-    /// It is news: it deserves a notification and is still to be heard. False once it stops being news, the
-    /// moment its notification is taken down.
+    /// It is news: it deserves a notification and is still to be heard. False once it stops being news; its
+    /// notification stays on his phone.
     pub news: bool,
     /// His, on its way: his computer's chat does not have it yet. It is drawn as it will be once it does,
     /// under the same id, so nothing moves when it arrives. A [`Desk`] fills this in; false otherwise.

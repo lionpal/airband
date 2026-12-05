@@ -142,33 +142,38 @@ pub struct Candidate {
 }
 
 /// What a sealed notification does on the phone. There is one notification per line, kept by the phone's
-/// system under that line's tag ([`crate::relay::Keys::notice_tag`]): it is shown while the line is news, and
-/// taken down when the line stops being news, whatever ended it.
+/// system under that line's tag ([`crate::relay::Keys::notice_tag`]). Once shown it stays in his notification
+/// history: a line that stops being news (heard, read elsewhere, a newer line, his answer, the request over)
+/// leaves its notification where it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 #[expect(clippy::large_enum_variant, reason = "made once for each notification and sealed as it is")]
 pub enum Pushed {
     /// Show this line.
     Show { notice: Notice },
-    /// Take down what was shown for the line with this id: it is no longer news, for this reason. Nothing is
-    /// shown in its place.
+    /// Sent only by an older tower: the line with this id stopped being news, for this reason. A phone keeps
+    /// the notification shown for it, and takes only the count.
     Withdraw {
         id: String,
         why: Withdrawn,
         /// How many of this computer's agents wait on him now, as on [`Notice::asking`]. Added within
-        /// `airband.radio/9`. A withdrawal is also how the badge is brought down when fewer wait on him and no
-        /// notification was taken down for it: then `id` is the line that stopped asking.
+        /// `airband.radio/9`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asking: Option<u32>,
     },
+    /// Fewer of this computer's agents wait on him than the phone's icon badge may show, and nothing else told it:
+    /// how many wait now, as on [`Notice::asking`]. Nothing is shown for it; it reaches the app in the background
+    /// (`PushRequest::quiet`). Added within `airband.radio/9`; a phone that does not read it leaves its badge.
+    Count { asking: u32 },
 }
 
 impl Pushed {
-    /// The line it is about.
-    pub fn line(&self) -> &str {
+    /// The line it is about: what it is kept under on the phone. Nothing for a count, which is about no line.
+    pub fn line(&self) -> Option<&str> {
         match self {
-            Pushed::Show { notice } => &notice.id,
-            Pushed::Withdraw { id, .. } => id,
+            Pushed::Show { notice } => Some(&notice.id),
+            Pushed::Withdraw { id, .. } => Some(id),
+            Pushed::Count { .. } => None,
         }
     }
     /// How many of its computer's agents wait on him, as it says. Nothing from an older tower.
@@ -176,11 +181,12 @@ impl Pushed {
         match self {
             Pushed::Show { notice } => notice.asking,
             Pushed::Withdraw { asking, .. } => *asking,
+            Pushed::Count { asking } => Some(*asking),
         }
     }
 }
 
-/// Why a line stopped being news, so its notification is taken down.
+/// Why a line stopped being news.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(tag = "why", rename_all = "snake_case")]
@@ -350,8 +356,8 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_read: Option<NotRead>,
     /// It is news: something of an agent's that deserves a notification and is still to be heard. False from
-    /// the moment it stops being news (heard, superseded, answered, let go, the request over, its agent gone):
-    /// the same moment its notification is taken down, and the line is sent again with this false.
+    /// the moment it stops being news (heard, superseded, answered, let go, the request over, its agent gone),
+    /// and the line is sent again with this false. Its notification stays on his phone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub news: bool,
     /// What airband says about the agent in its own voice, with the tool's words after it: the agent is held at

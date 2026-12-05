@@ -88,9 +88,9 @@ pub(super) struct Inner {
     pub(super) permits: HashMap<String, Permit>,
     /// Ids of the lines a notification has been decided for, so each is decided once.
     pub(super) pushed: super::push::Decided,
-    /// Lines that stopped being news, for the notification each phone was woken with to be taken down
-    /// (`push::withdraw_ended`).
-    pub(super) ended: Vec<super::push::Ending>,
+    /// Lines that stopped being news, by id: their notifications stay on his phones, and are no longer counted
+    /// as shown (`push::forget_ended`).
+    pub(super) ended: Vec<String>,
     /// Ids of things he said that this tower is working out an answer to right now.
     pub(super) answering: Answering,
     /// What he said that has just been answered, by its id, with the answer: written by the saver with the
