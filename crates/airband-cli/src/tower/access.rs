@@ -9,6 +9,38 @@ pub(super) struct Changing<'a> {
     app: &'a App,
     inner: std::sync::MutexGuard<'a, Inner>,
     tell: bool,
+    #[expect(dead_code, reason = "kept for its drop, which times the hold")]
+    held: Held,
+}
+
+/// How long a hold of the state may last, or be waited for, before the log names where it was taken: every
+/// request and every agent's report waits on it, so one held long makes them all slow.
+const HELD_LONGEST: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// When a hold of the state was taken, and where in the code.
+struct Held {
+    taken: std::time::Instant,
+    at: &'static std::panic::Location<'static>,
+}
+
+impl Held {
+    fn now(asked: std::time::Instant, at: &'static std::panic::Location<'static>) -> Held {
+        let held = Held { taken: std::time::Instant::now(), at };
+        let waited = held.taken - asked;
+        if waited >= HELD_LONGEST {
+            log(format!("the tower's state was waited for {} ms at {}:{}", waited.as_millis(), at.file(), at.line()));
+        }
+        held
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let kept = self.taken.elapsed();
+        if kept >= HELD_LONGEST {
+            log(format!("the tower's state was held {} ms at {}:{}", kept.as_millis(), self.at.file(), self.at.line()));
+        }
+    }
 }
 
 impl Changing<'_> {
@@ -43,7 +75,7 @@ impl Drop for Changing<'_> {
 }
 
 /// The tower's state, held to look at.
-pub(super) struct Reading<'a>(std::sync::MutexGuard<'a, Inner>);
+pub(super) struct Reading<'a>(std::sync::MutexGuard<'a, Inner>, #[expect(dead_code, reason = "kept for its drop, which times the hold")] Held);
 
 impl std::ops::Deref for Reading<'_> {
     type Target = Inner;
@@ -54,12 +86,18 @@ impl std::ops::Deref for Reading<'_> {
 
 impl App {
     /// Look at the tower's state.
+    #[track_caller]
     pub(super) fn read(&self) -> Reading<'_> {
-        Reading(self.hold())
+        let (at, asked) = (std::panic::Location::caller(), std::time::Instant::now());
+        let inner = self.hold();
+        Reading(inner, Held::now(asked, at))
     }
     /// Change the tower's state: what changed in it is written once the hold is let go.
+    #[track_caller]
     pub(super) fn change(&self) -> Changing<'_> {
-        Changing { app: self, inner: self.hold(), tell: false }
+        let (at, asked) = (std::panic::Location::caller(), std::time::Instant::now());
+        let inner = self.hold();
+        Changing { app: self, inner, tell: false, held: Held::now(asked, at) }
     }
     /// The state, held. A holder that panicked part way through a change stops the whole tower (the failure
     /// hook, `serve::stop_whole_on_failure`), which is started again whole; in a test, or while that hook is
