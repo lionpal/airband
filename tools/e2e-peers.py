@@ -76,6 +76,16 @@ def registered(tower):
             and opencode == {"type": "local", "command": [BIN, *MARK]})
 
 
+def settled(count, quiet=5, within=90):
+    """Wait until a count has not changed for `quiet` seconds (at most `within`)."""
+    end, last, since = time.time() + within, count(), time.time()
+    while time.time() < end and time.time() - since < quiet:
+        time.sleep(0.5)
+        now = count()
+        if now != last:
+            last, since = now, time.time()
+
+
 def as_seeded(tower):
     return all(read(tower, name) == text for name, text in SEEDED.items())
 
@@ -317,6 +327,8 @@ with Suite("peers-e2e") as s:
         s.check("another thread is not held up by it", send(mac, "m1", "win/site", "a fresh thread").get("state") != "TASK_STATE_REJECTED")
 
     with s.section("His off switch"):
+        # what earlier sections sent is done arriving first: an agent here may still be taking the last of it
+        settled(lambda: len(given(w1)))
         r = win.run("peers", "off")
         s.must("he turns it off on one computer", r.returncode == 0, r.stderr)
         s.must("its page says so", until(lambda: (win.status() or {}).get("peers_on") is False, 10))

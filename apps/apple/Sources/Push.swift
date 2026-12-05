@@ -87,6 +87,8 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         // the system calls this on the main thread
         let model = MainActor.assumeIsolated { RadioModel.shared }
         let todo = noticeResponse(carry: carry, action: action, typed: (response as? UNTextInputNotificationResponse)?.userText)
+        // he came from a notification: the list of his agents has no part in it, so it is closed
+        if case .nothing = todo {} else { MainActor.assumeIsolated { model.showAgents(false) } }
         switch todo {
         case .open(let station, let message, let rev, let room, let agent, let from, let words):
             // open on that message, once the chat has caught up to it, in the notification's words until then
