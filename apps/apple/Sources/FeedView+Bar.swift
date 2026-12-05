@@ -55,7 +55,30 @@ extension FeedView {
                 }
             }
             if typingOpen {
+                // answering a message he picked: who his words go to stays in view once he types over the box's
+                // own words for it, as it does while he talks; a tap lets go of the message
+                if model.view.composer.showsTo, let line = model.view.composer.line {
+                    HStack(spacing: 6) {
+                        if let agent = aimedAgent, let badge = model.badge(of: agent) { Badge(text: badge.0, colour: badge.1, size: 16) }
+                        Text(line).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(1)
+                    }
+                    .frame(height: 18).padding(.horizontal, 12).padding(.vertical, 4).frosted(Capsule())
+                    .onTapGesture { model.pick(nil) }
+                    .accessibilityLabel(line).accessibilityAddTraits(.isButton)
+                }
                 typingRow
+                    // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
+                    // right, above the button that sends. Not over a list that is open above the box
+                    .overlay(alignment: .topTrailing) {
+                        if typing, model.view.commands == nil, model.view.mentions == nil, !showQuick {
+                            Button { typing = false } label: {
+                                RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
+                            }
+                            .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.showsTo ? 44 : 10)))
+                            .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.15), value: typing)
             } else {
                 talkingStatus
                 // what the speaker does, once: a line of its own above the buttons, so it covers none of them

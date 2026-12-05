@@ -253,6 +253,8 @@ struct FeedView: View {
             typing = false
             typingOpen = false
         }
+        // the list of agents opens over the chat: the keyboard goes down, so all of the list shows
+        .onChange(of: model.view.agentsOpen) { _, open in if open { typing = false } }
         // a question's keyboard button: open the text box, for that question
         .onChange(of: model.typeNow) { _, now in
             guard now else { return }

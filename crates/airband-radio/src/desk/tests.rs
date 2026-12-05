@@ -1526,6 +1526,31 @@ fn typed_words_that_have_nowhere_to_go_yet_come_back_to_him() {
 }
 
 #[test]
+fn he_is_offered_every_agent_for_words_that_reached_none_the_guesses_then_the_team_he_is_in() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let names: Vec<String> = (1..=10).map(|n| format!("shop {n}")).collect();
+    let mut agents: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "shop")).collect();
+    agents.extend([("site 1", "site"), ("site 2", "site")]);
+    let mini = station("mini", 1, &agents, Vec::new());
+    let (radio, at) = (mini.radio.clone(), mini.id());
+    let site = mini.agents.iter().find(|a| a.id == "site 1").unwrap().room.clone();
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers.push(mini);
+        state.focus.room = Some(site);
+    }
+    let host = ComputerHost { shared: desk.shared.clone(), station: at };
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop 3".into()], question: None }), ..Outgoing::of("ship it".into()) };
+    radio.store.change(|s| s.outbox.push(unplaced.clone()));
+    host.unplaced(unplaced, None, vec!["shop 3".into()]);
+    let choices: Vec<String> = desk.view().asking.unwrap().choices.into_iter().map(|c| c.id).collect();
+    // all twelve, never only the first few
+    assert_eq!(choices.len(), 12);
+    assert_eq!(choices[0], "shop 3");
+    assert!(choices[1..3].iter().all(|c| c.starts_with("site")), "{choices:?}");
+}
+
+#[test]
 fn words_waiting_to_be_told_who_they_are_for_stay_when_he_says_something_else() {
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
     let mini = station("mini", 1, &[("shop two", "shop"), ("shop three", "shop")], Vec::new());
