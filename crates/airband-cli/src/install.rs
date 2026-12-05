@@ -254,7 +254,9 @@ const TASK: &str = "airband";
 
 /// The task that starts airband each time he signs in to Windows, as the task scheduler reads it: started by his
 /// own sign-in, as him, with no more rights than he has; on battery too, for as long as it runs, and again a
-/// minute after it fails.
+/// minute after it fails. At the priority his own programs run at (4): the task scheduler's usual 7 is below
+/// normal, for the processor and the disk, so anything else busy (a build, a model training) left the tower,
+/// and every agent it starts, waiting seconds to answer a hook.
 #[cfg(any(windows, test))]
 fn task_xml(launcher: &Path, sid: &str, dir: &Path) -> String {
     format!(
@@ -277,7 +279,7 @@ fn task_xml(launcher: &Path, sid: &str, dir: &Path) -> String {
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>7</Priority>
+    <Priority>4</Priority>
     <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
   </Settings>
   <Actions Context="Author"><Exec><Command>{launcher}</Command><WorkingDirectory>{dir}</WorkingDirectory></Exec></Actions>
@@ -418,6 +420,7 @@ mod xml_tests {
         assert!(xml.contains(r"<Command>C:\Users\a&amp;b\.airband\bin\airbandw.exe</Command>"), "{xml}");
         assert_eq!(xml.matches("<UserId>S-1-5-21-1-2-3-1001</UserId>").count(), 2);
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") && xml.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(xml.contains("<Priority>4</Priority>"), "the priority of his own programs, not the scheduler's below-normal 7");
     }
 }
 
