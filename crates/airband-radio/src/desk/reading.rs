@@ -223,7 +223,7 @@ impl Desk {
         let timings = self.shared.chooser.timings.lines();
         if !timings.is_empty() {
             out.push(String::new());
-            out.push(format!("models on this {}", crate::device_words::Device::here().word()));
+            out.push(format!("models on {}", self.shared.chooser.kind().this()));
             out.extend(timings);
         }
         if let Some(folder) = notices {

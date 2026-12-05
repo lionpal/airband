@@ -52,7 +52,6 @@ pub use audio_policy::*;
 mod choices;
 mod demo;
 mod desk;
-mod device_words;
 mod ears;
 mod ears_stream;
 mod engines;
@@ -91,7 +90,7 @@ pub use services::{CodingTool, ServiceAsk, coding_tools};
 pub use shared::*;
 pub use takes::takes_folder;
 pub use tile::{TileFacts, TileItem, TileLine, TileOpens, TileShows, TileView, TileWork};
-pub use engines::HostDevice;
+pub use engines::{DeviceKind, HostDevice};
 use link::*;
 use outbox::*;
 use session::Session;
@@ -202,6 +201,11 @@ pub trait Screen: Send + Sync {
     /// records on to his end all the same: true while it does, then false. What he says meanwhile is kept and
     /// heard later; a screen says it is still recording, and no words come as he speaks.
     fn hearing_stopped(&self, _recording: bool) {}
+    /// The kind of device this screen is on, for what he is told ("this phone", "this Mac"). A host on its own
+    /// (a terminal) is told as a phone.
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::Phone
+    }
 }
 
 /// The engines the host runs models with. A host with none runs nothing.
@@ -574,10 +578,10 @@ impl RadioError {
     pub(crate) fn no_computer() -> RadioError {
         crate::choices::told("None of your computers can take it yet.")
     }
-    /// Something on this phone itself failed (a file it could not read or keep): said as that, never as his
+    /// Something on this device itself failed (a file it could not read or keep): said as that, never as his
     /// computer refusing.
-    pub(crate) fn here(what: &str) -> RadioError {
-        crate::choices::told(format!("This {} could not {what}.", crate::device_words::Device::here().word()))
+    pub(crate) fn here(what: &str, on: DeviceKind) -> RadioError {
+        crate::choices::told(format!("{} could not {what}.", on.this_capital()))
     }
 }
 

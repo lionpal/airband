@@ -488,6 +488,8 @@ pub mod at {
         Task: Get "/v1/agent/task/{id}", crate::peer::local::TaskQuery, Nothing => crate::peer::local::TaskView;
         /// Cancel a task this computer's agents asked for.
         Cancel: Delete "/v1/agent/task/{id}", Nothing, Nothing => crate::peer::local::TaskView;
+        /// Bring a session here from another of his computers ([`crate::peer::moving`]).
+        Move: Post "/v1/agent/move", Nothing, crate::peer::local::Move => crate::peer::local::Moved;
         /// Files an agent sends him on purpose ([`Share`]).
         Share: Post "/v1/agent/share", Nothing, super::Share => super::Shared;
     }

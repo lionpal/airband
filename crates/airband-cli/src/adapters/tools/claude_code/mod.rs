@@ -14,6 +14,7 @@ pub(crate) use keys::Row;
 pub(crate) mod accounts;
 mod commands;
 mod inbox;
+mod moving;
 mod sessions;
 mod transcript;
 use inbox::inbox;
@@ -529,8 +530,8 @@ impl crate::adapters::hooks::Kind for Hook {
 static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { list: accounts::list, switch: accounts::switch, save: accounts::save, add: accounts::add, forget: accounts::forget };
 
 /// What Claude Code can do: report through hooks, put its permission prompts to him and see them settled at
-/// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, and
-/// switch between logins.
+/// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, switch
+/// between logins, and move a session to another of his computers.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
@@ -539,6 +540,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     record: Some(&crate::adapters::Record { touched, told, steps, turn, heard }),
     ran: Some(ran),
     accounts: Some(&ACCOUNTS),
+    moves: Some(&crate::adapters::Moves { files: moving::files, place: moving::place }),
     commands: Some(|agent, _listed| commands::commands(agent)),
     mcp: Some(mcp_folder),
     advice: Some(advice),

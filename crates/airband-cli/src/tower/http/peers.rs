@@ -15,6 +15,10 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
             app.settings.change(|cfg| cfg.peers_start = on).map_err(no)?;
             log(format!("agents starting agents turned {} from his phone", if on { "on" } else { "off" }));
         }
+        Change::Moves { on } => {
+            app.settings.change(|cfg| cfg.peers_move = on).map_err(no)?;
+            log(format!("giving sessions to his other computers turned {} from his phone", if on { "on" } else { "off" }));
+        }
         // off, as it is until he turns it on: not introduced to anything
         Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Refusal::NotAllowed)),
         Change::Introduce(intro) => {
@@ -60,6 +64,11 @@ pub(super) async fn agent_share(State(app): State<Arc<App>>, Sent(ask): Sent<age
 /// His other computers and their agents.
 pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
     Ok(Json(super::super::peers::list(&app).await))
+}
+
+/// Bring a session here from another of his computers: answered once it runs here, or with why not.
+pub(super) async fn agent_move(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Move>) -> Answer<agent::at::Move> {
+    Ok(Json(super::super::peers::moving::bring(&app, ask).await))
 }
 
 /// A task an agent here asked for, held open until it changes.

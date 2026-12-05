@@ -229,8 +229,8 @@ extension ChoiceJob {
         let fetch = megabytes.map { "Download \(name) (\($0) MB) and " }
         switch self {
         case .reads: return "Have \(name) write your summaries?"
-        case .ears: return fetch.map { $0 + "listen with it?" } ?? "Listen with \(name) on this phone?"
-        case .voice: return fetch.map { $0 + "speak with it?" } ?? "Speak with \(name) on this phone?"
+        case .ears: return fetch.map { $0 + "listen with it?" } ?? "Listen with \(name) on this \(DeviceKind.here.word)?"
+        case .voice: return fetch.map { $0 + "speak with it?" } ?? "Speak with \(name) on this \(DeviceKind.here.word)?"
         }
     }
 }

@@ -8,6 +8,8 @@ pub(crate) struct Trail {
     file: crate::kept::File<Lines>,
     /// The last try each way since the app opened, whether it worked or not: what the connection screen draws.
     latest: Mutex<std::collections::HashMap<Way, Step>>,
+    /// The kind of device it is kept on, for what it says when it could not be read or kept.
+    on: crate::engines::DeviceKind,
 }
 
 /// What `trail.json` holds (`airband.kept.trail/1`). Version 0, from before versions, was the list of lines
@@ -26,14 +28,14 @@ impl airband_io::kept::Keepable for Lines {
 }
 
 impl Trail {
-    /// `file` is where it is kept between launches; nothing keeps it in memory only.
-    pub(crate) fn open(file: Option<std::path::PathBuf>) -> Arc<Trail> {
+    /// `file` is where it is kept between launches; nothing keeps it in memory only. `on`: the kind of device.
+    pub(crate) fn open(file: Option<std::path::PathBuf>, on: crate::engines::DeviceKind) -> Arc<Trail> {
         let (mut kept, file) = crate::kept::File::<Lines>::at(file, TRAIL_WHAT, TRAIL_LOST);
         // the trail is for him to read on the connection screen: one that could not be read says so there
-        if let Some(told) = file.opened.clone() {
+        if let Some(told) = file.opened.as_ref().map(|d| d.told(on)) {
             kept.lines.push_back(Line::Remark { at: now_ms(), what: told });
         }
-        Arc::new(Trail { lines: Mutex::new(kept), file, latest: Mutex::default() })
+        Arc::new(Trail { lines: Mutex::new(kept), file, latest: Mutex::default(), on })
     }
 
     /// Write a step down: in `steps` for whoever is following this one request, and in the trail itself when
@@ -62,7 +64,7 @@ impl Trail {
             self.file.save(&trail)
         };
         // the record is for him to read: one that could not be kept says so in itself, the first time in a row
-        if let Some(told) = save.write() {
+        if let Some(told) = save.write(self.on) {
             self.lines.lock().unwrap().lines.push_back(Line::Remark { at: now_ms(), what: told });
         }
     }

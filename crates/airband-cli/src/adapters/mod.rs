@@ -27,6 +27,8 @@ pub(crate) mod words;
 mod tools;
 #[cfg(test)]
 mod golden;
+#[cfg(test)]
+pub(crate) mod move_fixture;
 use tools::HARNESSES;
 mod accounts;
 mod tower_client;
@@ -77,6 +79,9 @@ pub(crate) struct Harness {
     pub(crate) ran: Option<fn(&Agent) -> Ran>,
     /// For a tool whose sessions can be moved between logins while they run.
     pub(crate) accounts: Option<&'static AccountBook>,
+    /// For a tool whose sessions can be moved to another of his computers (`airband move`): which files make
+    /// one, and where they go on the computer it moves to.
+    pub(crate) moves: Option<&'static Moves>,
     /// The commands and skills an agent of this tool takes as a turn of his that starts with `/` and a name, for
     /// the folder it works in and on this computer, each with whether its way in runs it, and the files whose
     /// change means the list must be read again. `listed` is what the tool itself listed for the agent's
@@ -99,7 +104,7 @@ pub(crate) struct Harness {
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, commands: None, mcp: None, advice: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, moves: None, commands: None, mcp: None, advice: None, row: &[] }
     }
 }
 
@@ -151,6 +156,41 @@ pub(crate) struct Reach {
     /// Put the session away, for a tool that has such a thing: it is then no longer one of the open ones, and
     /// what it did is kept.
     pub(crate) put_away: Option<PutAway>,
+}
+
+/// How a tool's sessions move to another of his computers ([`airband_core::peer::moving`]). The tool's own
+/// files are the session: what is moved is what it reads when it carries one on, and nothing else of its.
+pub(crate) struct Moves {
+    /// The files that make this agent's session, read where they are now. Blocks: it reads the tool's files.
+    pub(crate) files: fn(&Agent) -> Result<Moving, String>,
+    /// Put a session's files where the tool looks for a session that works in `cwd`, saying in them that it
+    /// works there now. Blocks: it writes the tool's files.
+    pub(crate) place: fn(&Placing) -> Result<(), String>,
+}
+
+/// One session's files, as they leave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Moving {
+    /// What its tool calls the session: what carries it on.
+    pub(crate) session: String,
+    /// Each file by the name it moves under (a path below the place its tool keeps sessions, `/` between
+    /// names, as [`airband_core::peer::moving::name_fits`] takes it) and its bytes, read whole.
+    pub(crate) files: Vec<(String, Vec<u8>)>,
+}
+
+/// One session's files, as they arrive.
+pub(crate) struct Placing<'a> {
+    pub(crate) session: &'a str,
+    /// The folder it worked in on the computer it came from, as that computer writes it.
+    pub(crate) was: &'a str,
+    /// The folder it works in here.
+    pub(crate) cwd: &'a str,
+    pub(crate) files: &'a [(String, Vec<u8>)],
+}
+
+/// How sessions of this tool move, when they can.
+pub(crate) fn moves(harness: &str) -> Option<&'static Moves> {
+    self::harness(harness).and_then(|h| h.moves)
 }
 
 /// What a tool's record of a session says as it goes.
@@ -408,6 +448,10 @@ fn harness(name: &str) -> Option<&'static Harness> {
     #[cfg(test)]
     if name == socket::fixture::ADAPTER.name {
         return Some(&socket::fixture::ADAPTER);
+    }
+    #[cfg(test)]
+    if name == move_fixture::NAME {
+        return Some(&move_fixture::ADAPTER);
     }
     HARNESSES.iter().copied().find(|h| h.name == name)
 }

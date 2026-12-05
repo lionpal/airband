@@ -19,7 +19,7 @@ impl Radio {
         // Every part is a round trip to his computer and back, so they go several at once: a video is hundreds
         // of them. The first goes alone: a file his computer will not take is refused before the rest is sent.
         const AT_ONCE: usize = 6;
-        let unread = |_| RadioError::here("read that file");
+        let unread = |_| RadioError::here("read that file", self.host.device_kind());
         let total = airband_io::files::metadata(std::path::Path::new(path)).map_err(unread)?.len();
         let part_at = |from: u64| -> Result<airband_core::radio::AttachmentPart, RadioError> {
             let buf = airband_io::files::read_part(std::path::Path::new(path), from, PART).map_err(unread)?;

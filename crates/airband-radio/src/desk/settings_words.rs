@@ -214,8 +214,9 @@ pub struct SettingsWords {
     pub relay: String,
 }
 
+/// The words on this kind of device: the record stays on it, and it is drawn as it.
 #[uniffi::export]
-pub fn settings_words() -> SettingsWords {
+pub fn settings_words(kind: DeviceKind) -> SettingsWords {
     SettingsWords {
         settings: "Settings".into(),
         summary_brief: "Summary instructions".into(),
@@ -292,8 +293,8 @@ pub fn settings_words() -> SettingsWords {
         copied: "Copied".into(),
         not_switched: "It did not switch.".into(),
         copy_record: "Copy the connection record".into(),
-        record_note: "Failed requests and sends, with times. None of your messages are in it, and it stays on this computer.".into(),
-        this_device: "This computer".into(),
+        record_note: format!("Failed requests and sends, with times. None of your messages are in it, and it stays on {}.", kind.this()),
+        this_device: kind.this_capital().into(),
         relay: "The relay".into(),
     }
 }

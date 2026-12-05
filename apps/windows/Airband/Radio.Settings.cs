@@ -10,7 +10,7 @@ namespace Airband;
 sealed partial class Radio
 {
     /// What Settings, its pages and the first run say, from the core.
-    public static readonly SettingsWords Said = AirbandRadioMethods.SettingsWords();
+    public static readonly SettingsWords Said = AirbandRadioMethods.SettingsWords(DeviceKind.Pc);
 
     /// What Settings and the first run show, as the core last said: nothing while none of them is open.
     public DeskSettings? Settings => View?.Settings;

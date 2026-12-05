@@ -273,6 +273,7 @@ impl Store {
             placed: Self::kept(&db, "placed")?,
             links: Self::kept(&db, "links")?,
             archived: Self::kept(&db, "archived")?,
+            hidden: Self::kept(&db, "hidden")?,
             given: Self::kept(&db, "given")?,
             team_choices: Self::kept(&db, "team_choices")?,
         };
@@ -861,7 +862,7 @@ mod tests {
         s.write(&wrote).unwrap();
         let (saved, _) = s.load(10).unwrap();
         let mut again = Inner::default();
-        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links, again.archived, again.given, again.team_choices) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links, saved.archived, saved.given, saved.team_choices);
+        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links, again.archived, again.hidden, again.given, again.team_choices) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links, saved.archived, saved.hidden, saved.given, saved.team_choices);
         let read = again.changes();
         for (key, text) in &wrote.tables {
             let back = read.tables.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str());

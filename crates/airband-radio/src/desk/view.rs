@@ -94,7 +94,7 @@ impl Desk {
             state.read.marks.main = Some(StationId::new(computer));
             state.read.keep()
         };
-        if let Some(lost) = lost.write() {
+        if let Some(lost) = lost.write(self.shared.chooser.kind()) {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
@@ -107,7 +107,7 @@ impl Desk {
             state.read.marks.pictures.insert(computer, picture);
             state.read.keep()
         };
-        if let Some(lost) = lost.write() {
+        if let Some(lost) = lost.write(self.shared.chooser.kind()) {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
@@ -167,7 +167,7 @@ impl Desk {
             moved.then(|| state.read.keep())
         };
         // written and told once the screen's state is let go: the host may ask for a view again when told
-        if let Some(lost) = lost.and_then(crate::kept::Save::write) {
+        if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
             self.shared.host.note(lost);
         }
     }
@@ -191,7 +191,7 @@ fn waiting_on_you(state: &State) -> HashMap<String, u32> {
         .computers
         .iter()
         .filter(|s| !s.is_demo() && s.answered_at.is_some())
-        .map(|s| (s.id().to_string(), s.agents.iter().filter(|a| !a.archived && a.state == AgentState::Asking).count().try_into().unwrap_or(u32::MAX)))
+        .map(|s| (s.id().to_string(), s.agents.iter().filter(|a| !a.archived && !a.hidden && a.state == AgentState::Asking).count().try_into().unwrap_or(u32::MAX)))
         .collect()
 }
 
@@ -213,9 +213,11 @@ impl Desk {
             *unread_from.entry(m.agent.as_deref().unwrap_or_default()).or_default() += 1;
             *unread_in.entry(m.room.as_str()).or_default() += 1;
         }
-        // the ones he put away are listed apart, and left out of everything else
-        let (archived, agents): (Vec<&ChatAgent>, Vec<&ChatAgent>) = state.everyone().into_iter().partition(|a| a.archived);
-        let put_away: HashSet<&str> = archived.iter().map(|a| a.id.as_str()).collect();
+        // the ones he hid, and the ones he put away, are each listed apart, and left out of everything else
+        let (hidden, followed): (Vec<&ChatAgent>, Vec<&ChatAgent>) = state.everyone().into_iter().partition(|a| a.hidden);
+        let (archived, agents): (Vec<&ChatAgent>, Vec<&ChatAgent>) = followed.into_iter().partition(|a| a.archived);
+        let put_away: HashSet<&str> = archived.iter().chain(hidden.iter()).map(|a| a.id.as_str()).collect();
+        let unfollowed: HashSet<&str> = hidden.iter().map(|a| a.id.as_str()).collect();
         // his own messages belong to the room or agent they went to
         let here = |m: &ChatMessage| {
             let about = |id: &String| agent.as_ref().is_none_or(|a| id == a) && room.as_ref().is_none_or(|r| agents.iter().any(|x| x.id == *id && x.room == *r));
@@ -243,7 +245,7 @@ impl Desk {
         let behind: Vec<ChatMessage> = if room.is_none() && agent.is_none() {
             Vec::new()
         } else {
-            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
+            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
             behind.extend(on_its_way(&state, &agents));
             behind.drain(..behind.len().saturating_sub(BEHIND_SHOWN));
             behind
@@ -258,6 +260,7 @@ impl Desk {
         let agent_menu = state.agent_menu(&rooms);
         let pinned = state.pinned(&rooms);
         let archived: Vec<DeskArchived> = archived.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
+        let hidden: Vec<DeskArchived> = hidden.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         // the agents in what he is looking at that are in this state, each with its team's colour
         let in_state = |state: AgentState, one: Option<&String>| -> Vec<DeskWorker> {
             rooms
@@ -295,6 +298,7 @@ impl Desk {
             stopping,
             agent_menu,
             archived,
+            hidden,
             poking: super::poke::poking(&state),
             behind,
             agents_open: state.agents_open,
@@ -412,7 +416,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     // what an agent is waiting on him for: its newest question still open
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
-        let member = DeskMember { pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && state.with_agent(&a.id).is_some_and(|c| c.online), archives: state.with_agent(&a.id).is_some_and(|c| c.online), move_to: Vec::new(), cannot_move: String::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None } };
+        let member = DeskMember { pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && state.with_agent(&a.id).is_some_and(|c| c.online), archives: state.with_agent(&a.id).is_some_and(|c| c.online), move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None } };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -439,9 +443,16 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     let on: Vec<(String, Vec<Option<String>>)> = rooms.iter().map(|r| (r.id.clone(), r.members.iter().map(|m| m.station.clone()).collect())).collect();
     let projects: HashSet<&str> = agents.iter().filter(|a| a.team_key.is_some()).map(|a| a.room.as_str()).collect();
     let roams: HashSet<&str> = agents.iter().filter(|a| a.folder_key.is_some()).map(|a| a.id.as_str()).collect();
+    // his other computers there now, while they may talk to each other: where a session can move to
+    let peers = state.intents.now.peers.as_ref().is_some_and(|i| i.wanted);
+    let there: Vec<(String, DeskComputer)> = if peers { state.computers.iter().filter(|c| c.online && c.refused.is_none()).map(|c| (c.id().to_string(), state.shown(c))).collect() } else { Vec::new() };
     for r in rooms.iter_mut() {
         let id = r.id.clone();
         for m in r.members.iter_mut() {
+            let own = state.with_agent(&m.id).map(|c| c.id().to_string());
+            if own.is_some() {
+                m.move_to_computers = there.iter().filter(|(c, _)| Some(c) != own.as_ref()).map(|(_, shown)| shown.clone()).collect();
+            }
             let roaming = roams.contains(m.id.as_str());
             m.move_to = on.iter().filter(|(other, stations)| *other != id && (stations.contains(&m.station) || (roaming && projects.contains(other.as_str())))).map(|(other, _)| other.clone()).collect();
             // other teams are shown and none is on its computer: he is told why it goes to none of them

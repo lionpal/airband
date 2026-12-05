@@ -44,6 +44,9 @@ pub struct DeskAgentWords {
     pub unpin: String,
     pub archive: String,
     pub unarchive: String,
+    /// Stop following it without ending it ([`Desk::hide_agent`]), and follow it again.
+    pub hide: String,
+    pub show: String,
     pub end: String,
     pub end_agent: String,
     pub end_yes: String,
@@ -115,6 +118,8 @@ pub fn agent_words() -> DeskAgentWords {
         unpin: "Unpin".into(),
         archive: "Archive".into(),
         unarchive: "Unarchive".into(),
+        hide: "Hide".into(),
+        show: "Show".into(),
         end: "End\u{2026}".into(),
         end_agent: "End this agent".into(),
         end_yes: "End".into(),

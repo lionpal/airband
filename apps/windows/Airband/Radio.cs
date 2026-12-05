@@ -170,7 +170,7 @@ sealed partial class Radio : DeskHost
         var major = (uint)(v.Major == 10 && v.Build >= 22000 ? 11 : v.Major);
         // the engines this computer runs itself: Windows' own speech recogniser, where it has one (WindowsSpeech.cs)
         string[] engines = WindowsSpeech.Here ? [WindowsSpeech.Engine] : [];
-        return new HostDevice(Engines: engines, Os: "windows", OsVersion: major, OsBuild: v.Build.ToString(), TeamColours: (byte)Colours.Teams.Length);
+        return new HostDevice(Engines: engines, Os: "windows", OsVersion: major, OsBuild: v.Build.ToString(), TeamColours: (byte)Colours.Teams.Length, Kind: DeviceKind.Pc);
     }
 
     void DeskHost.Changed() => ui.TryEnqueue(Refresh);

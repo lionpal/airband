@@ -210,7 +210,7 @@ impl Desk {
 
 impl Desk {
     fn paste_saved(&self, save: Option<crate::kept::Save>) {
-        if let Some(lost) = save.and_then(crate::kept::Save::write) {
+        if let Some(lost) = save.and_then(|s| s.write(self.shared.chooser.kind())) {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();

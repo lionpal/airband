@@ -2,8 +2,22 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- the hardened runtime keeps the microphone from an app that does not say it uses it -->
+	<!-- the Mac App Store's: the app keeps to its own container -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- it reaches his computers and the relay; it listens for nothing -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- the microphone, for Talk: the sandbox's and the hardened runtime's names for it -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
+	<key>com.apple.security.device.microphone</key>
+	<true/>
+	<!-- the pairing links and his service keys, in the same groups as on the phone (Shared/Shared.swift) -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)dev.airband.shared</string>
+		<string>$(AppIdentifierPrefix)dev.airband.private</string>
+	</array>
 </dict>
 </plist>

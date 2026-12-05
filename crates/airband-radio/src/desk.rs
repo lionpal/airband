@@ -712,15 +712,17 @@ impl Desk {
     #[uniffi::constructor]
     pub fn open(data_dir: String, host: Arc<dyn DeskHost>) -> Arc<Self> {
         let device = host.device();
-        // before anything is said: what is said from now on names this device as it is
-        crate::device_words::opened_on(&device.os);
+        let on = device.kind;
         let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
-        let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), state.paste.file.opened.take(), chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take()];
-        damaged.into_iter().flatten().for_each(|told| host.note(told));
+        let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), state.paste.file.opened.take()];
+        damaged.into_iter().flatten().for_each(|d| host.note(d.told(on)));
+        if let Some(told) = chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            host.note(told);
+        }
         // what he said and has not gone yet, kept from before: what was left partway is shown again
-        let (takes, damaged) = crate::takes::Takes::open(&data_dir);
+        let (takes, damaged) = crate::takes::Takes::open(&data_dir, on);
         if let Some(told) = damaged {
             host.note(told);
         }
@@ -826,7 +828,7 @@ impl Desk {
             let forgotten = if taken.is_empty() { Vec::new() } else { forget_unpaired(&mut state, &paired) };
             (taken, was, forgotten)
         };
-        for lost in forgotten.into_iter().filter_map(crate::kept::Save::write) {
+        for lost in forgotten.into_iter().filter_map(|s| s.write(self.shared.chooser.kind())) {
             self.shared.host.note(lost);
         }
         if !taken.is_empty() {
@@ -843,7 +845,7 @@ impl Desk {
             self.resume_demo();
         }
         self.shared.host.changed();
-        PairedLinks { links: taken, unread: unread_links(unread) }
+        PairedLinks { links: taken, unread: unread_links(unread, self.shared.chooser.kind()) }
     }
     /// The app is in front of him again. A request that was open when it went to the background is dead and
     /// would not be noticed for most of a minute, so a computer that has not answered lately is asked afresh,
@@ -995,12 +997,16 @@ pub struct PairedLinks {
     pub unread: Option<String>,
 }
 
-/// What he is told of `n` pairing links this build could not use: each of those computers is to be paired again.
-fn unread_links(n: usize) -> Option<String> {
-    match n {
-        0 => None,
-        // on a computer "that computer" and "the computer" would be two of them: it is said as the one it links to
-        1 => Some(crate::device_words::Device::here().says("A pairing link on this phone can't be used. Pair that computer again from the computer.", "A pairing link on this computer can't be used. Pair again from the computer it links to.").into()),
-        n => Some(crate::device_words::Device::here().says(format!("{n} pairing links on this phone can't be used. Pair each of those computers again from the computer."), format!("{n} pairing links on this computer can't be used. Pair again from each computer they link to."))),
+/// What he is told of `n` pairing links this build could not use, on this kind of device: each of those
+/// computers is to be paired again.
+fn unread_links(n: usize, on: DeviceKind) -> Option<String> {
+    let this = on.this();
+    match (n, on) {
+        (0, _) => None,
+        // on a PC "that computer" and "the computer" could be this one: it is said as the one it links to
+        (1, DeviceKind::Pc) => Some("A pairing link on this PC can't be used. Pair again from the computer it links to.".into()),
+        (n, DeviceKind::Pc) => Some(format!("{n} pairing links on this PC can't be used. Pair again from each computer they link to.")),
+        (1, _) => Some(format!("A pairing link on {this} can't be used. Pair that computer again from the computer.")),
+        (n, _) => Some(format!("{n} pairing links on {this} can't be used. Pair each of those computers again from the computer.")),
     }
 }

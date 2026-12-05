@@ -33,7 +33,7 @@ struct ConnectionPage: View {
                     copied = true
                 }
             } footer: {
-                Text("Failed requests and sends, with times. None of your messages are in it, and it stays on this phone.")
+                Text("Failed requests and sends, with times. None of your messages are in it, and it stays on this \(DeviceKind.here.word).")
             }
         }
         #if os(macOS)

@@ -473,8 +473,12 @@ impl Ears {
             }
         };
         let Some(pcm) = takes.replay(id) else {
-            // a phone that has not been unlocked since it started cannot read what it keeps; a computer has no such lock
-            host.told(crate::device_words::Device::here().says("This phone could not read that recording. Unlock it and try again.", "This computer could not read that recording. Try again.").into());
+            // a phone that has not been unlocked since it started cannot read what it keeps; a PC has no such lock
+            host.told(match host.device_kind() {
+                crate::engines::DeviceKind::Pc => "This PC could not read that recording. Try again.",
+                _ => "This phone could not read that recording. Unlock it and try again.",
+            }
+            .into());
             return Listened::Cannot;
         };
         let (mic, paced) = match mic {
@@ -532,7 +536,7 @@ impl Ears {
                 match by_model(host, &held, manual) {
                     Ok(text) => Got::Words(text),
                     // the model would not run: it stays the one he chose
-                    Err(fault) => Got::Failed(Unheard::Model { why: format!("{} Nothing else listened in its place.", fault.told(&name)) }),
+                    Err(fault) => Got::Failed(Unheard::Model { why: format!("{} Nothing else listened in its place.", fault.told(&name, held.on)) }),
                 }
             }
             // The recording is made here and sent off whole, to the service, with his own key.

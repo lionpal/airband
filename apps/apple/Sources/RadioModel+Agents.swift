@@ -81,6 +81,11 @@ extension RadioModel {
     func archive(_ agent: String, _ archived: Bool) {
         tell(archived ? "It was not archived." : "It was not brought back.") { try self.desk.archiveAgent(agent: agent, archived: archived) }
     }
+    /// Stop following an agent, or follow it again. It is never ended: it runs on, and what it asks stays at its own
+    /// keyboard.
+    func hide(_ agent: String, _ hidden: Bool) {
+        tell(hidden ? "It was not hidden." : "It was not shown again.") { try self.desk.hideAgent(agent: agent, hidden: hidden) }
+    }
 
     /// End an agent its computer runs: it finishes and leaves the radio.
     /// Give an agent its computer runs back to a terminal of his: with what carries it on there, to copy.
@@ -88,6 +93,13 @@ extension RadioModel {
         ask("It was not given back.", { try self.desk.giveBack(agent: agent.id) }) { given, wrong in
             if let wrong { self.problem = wrong } else if let given { then(given) }
         }
+    }
+
+    /// Move an agent to another of his computers, its session whole and its work too when `workspace`. The
+    /// computer it goes to answers once it has asked; "Moved here from …", or why it stayed, then comes in the
+    /// agent's chat.
+    func moveToComputer(_ agent: DeskMember, _ computer: DeskComputer, workspace: Bool) {
+        tell("It did not move.") { try self.desk.moveToComputer(agent: agent.id, computer: computer.id, workspace: workspace) }
     }
 
     func end(_ agent: DeskMember) {

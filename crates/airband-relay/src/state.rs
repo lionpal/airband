@@ -9,6 +9,8 @@ pub(super) const ANSWER_WAIT: Duration = Duration::from_secs(40);
 
 /// Requests in flight per channel; more are refused.
 pub(super) const MAX_IN_FLIGHT: usize = 16;
+// a tower following its tasks on another computer leaves room on the channel for new messages
+const _: () = assert!(airband_core::peer::FOLLOWING_MOST * 2 <= MAX_IN_FLIGHT);
 
 pub(super) struct Channel {
     pub(super) pull_hash: String,

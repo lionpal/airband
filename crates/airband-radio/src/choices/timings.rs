@@ -34,6 +34,8 @@ pub(crate) struct Timing {
 /// The kept list, in `model-timings.json` in the app's folder.
 pub(crate) struct Timings {
     keeper: airband_io::kept::Keeper,
+    /// The kind of device it is kept on, for the log when a save fails.
+    on: DeviceKind,
     kept: Mutex<TimingsFile>,
 }
 
@@ -53,10 +55,10 @@ impl airband_io::kept::Keepable for TimingsFile {
 }
 
 impl Timings {
-    pub(crate) fn open(dir: &str) -> Timings {
+    pub(crate) fn open(dir: &str, on: DeviceKind) -> Timings {
         // what could not be read is started again: it is a record, and nothing he chose is in it
         let (kept, keeper, _) = crate::kept::open::<TimingsFile>(crate::kept::file(dir, "model-timings.json"), "How long downloads took");
-        Timings { keeper, kept: Mutex::new(kept) }
+        Timings { keeper, on, kept: Mutex::new(kept) }
     }
 
     pub(crate) fn note(&self, m: &Model, did: Did) {
@@ -64,7 +66,7 @@ impl Timings {
         kept.timings.push(Timing { at: airband_core::clock::now_ms(), model: m.kind.clone(), version: m.version.clone(), did });
         let extra = kept.timings.len().saturating_sub(KEPT);
         kept.timings.drain(..extra);
-        if let Err(why) = crate::kept::said(self.keeper.save(&*kept)) {
+        if let Err(why) = crate::kept::said(self.keeper.save(&*kept), self.on) {
             crate::log::line(why);
         }
     }
@@ -105,17 +107,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("airband-timings-{}", random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let at = dir.display().to_string();
-        let m = crate::models::models(&HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new() }).next().unwrap();
-        let t = Timings::open(&at);
+        let m = crate::models::models(&HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone }).next().unwrap();
+        let t = Timings::open(&at, DeviceKind::Phone);
         t.note(&m, Did::Downloaded { bytes: 66_000_000, ms: 41_260 });
         t.note(&m, Did::Readied { ms: 192_000 });
-        let lines = Timings::open(&at).lines();
+        let lines = Timings::open(&at, DeviceKind::Phone).lines();
         assert!(lines[0].ends_with(&format!("{} version {}: downloaded 66 MB in 41.3 s", m.kind, m.version)), "{lines:?}");
         assert!(lines[1].ends_with("got ready in 192.0 s"), "{lines:?}");
         for _ in 0..KEPT + 3 {
             t.note(&m, Did::NotReadied { ms: 5, why: "it could not be loaded".into() });
         }
-        assert_eq!(Timings::open(&at).all().len(), KEPT);
+        assert_eq!(Timings::open(&at, DeviceKind::Phone).all().len(), KEPT);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

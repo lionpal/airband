@@ -63,6 +63,66 @@ const HERE: &[(&str, &dyn Engine)] = &[
     ("ptts", &ptts::Ptts),
 ];
 
+/// What kind of device this runs on, as its host says: what it is called in what he is told.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum DeviceKind {
+    #[default]
+    Phone,
+    Mac,
+    /// A Windows computer, which Windows itself calls "this PC".
+    Pc,
+}
+
+impl DeviceKind {
+    /// What he calls it: "phone", "Mac", "PC".
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            DeviceKind::Phone => "phone",
+            DeviceKind::Mac => "Mac",
+            DeviceKind::Pc => "PC",
+        }
+    }
+    /// "this phone", "this Mac".
+    pub(crate) fn this(self) -> &'static str {
+        match self {
+            DeviceKind::Phone => "this phone",
+            DeviceKind::Mac => "this Mac",
+            DeviceKind::Pc => "this PC",
+        }
+    }
+    /// The same, starting a sentence: "This phone", "This Mac".
+    pub(crate) fn this_capital(self) -> &'static str {
+        match self {
+            DeviceKind::Phone => "This phone",
+            DeviceKind::Mac => "This Mac",
+            DeviceKind::Pc => "This PC",
+        }
+    }
+    /// "your phone", "your Mac".
+    pub(crate) fn your(self) -> &'static str {
+        match self {
+            DeviceKind::Phone => "your phone",
+            DeviceKind::Mac => "your Mac",
+            DeviceKind::Pc => "your PC",
+        }
+    }
+    /// The same, starting a sentence: "Your phone", "Your Mac".
+    pub(crate) fn your_capital(self) -> &'static str {
+        match self {
+            DeviceKind::Phone => "Your phone",
+            DeviceKind::Mac => "Your Mac",
+            DeviceKind::Pc => "Your PC",
+        }
+    }
+}
+
+/// What the host calls this kind of device in what he is told ("phone", "Mac"): the core's own word, so the
+/// app's screens say it the same way.
+#[uniffi::export]
+pub fn device_word(kind: DeviceKind) -> String {
+    kind.word().into()
+}
+
 /// What the device this runs on can do, as its host says.
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
 pub struct HostDevice {
@@ -77,6 +137,8 @@ pub struct HostDevice {
     pub os_build: String,
     /// How many team colours the host draws with: the phone hands out places in that list, and no more.
     pub team_colours: u8,
+    /// What kind of device it is: what it is called in what he is told.
+    pub kind: DeviceKind,
 }
 
 /// Can this build, on this device, run the model? Its engine is here or the host's, and where the row says
@@ -95,11 +157,12 @@ pub(crate) enum CannotRun {
 }
 
 impl CannotRun {
-    /// In words for him.
-    pub(crate) fn said(self) -> &'static str {
+    /// In words for him, on this kind of device.
+    pub(crate) fn said(self, on: DeviceKind) -> String {
+        let this = on.this_capital();
         match self {
-            CannotRun::OldSystem => crate::device_words::Device::here().says("This phone can't run it until its software is updated.", "This computer can't run it until its software is updated."),
-            CannotRun::NotHere => crate::device_words::Device::here().says("This phone can't run it.", "This computer can't run it."),
+            CannotRun::OldSystem => format!("{this} can't run it until its software is updated."),
+            CannotRun::NotHere => format!("{this} can't run it."),
         }
     }
 }
@@ -146,6 +209,8 @@ impl Loaded for Hosted {
 /// as this is kept, so a sentence starts at once.
 pub(crate) struct Held {
     pub(crate) m: Model,
+    /// The kind of device it runs on, for what he is told when it fails ([`Fault::told`]).
+    pub(crate) on: DeviceKind,
     folder: PathBuf,
     loaded: Mutex<Option<Box<dyn Loaded>>>,
     /// What its engine needs before first use is done on this device (for a Core ML model, compiling it for
@@ -156,8 +221,8 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    pub(crate) fn of(m: &Model, folder: PathBuf) -> Arc<Held> {
-        Arc::new(Held { m: m.clone(), folder, loaded: Mutex::new(None), ready: std::sync::atomic::AtomicBool::new(false) })
+    pub(crate) fn of(m: &Model, folder: PathBuf, on: DeviceKind) -> Arc<Held> {
+        Arc::new(Held { m: m.clone(), on, folder, loaded: Mutex::new(None), ready: std::sync::atomic::AtomicBool::new(false) })
     }
 
     /// It can be run now without the engine first doing minutes of work: its row names no such work, or that
@@ -204,13 +269,14 @@ pub(crate) enum Fault {
 }
 
 impl Fault {
-    /// In a sentence for him, naming the model. What the engine's program said goes to the log, not to him.
-    pub(crate) fn told(&self, name: &str) -> String {
+    /// In a sentence for him, naming the model and the kind of device it is on. What the engine's program said
+    /// goes to the log, not to him.
+    pub(crate) fn told(&self, name: &str, on: DeviceKind) -> String {
         let (Fault::Load(trouble) | Fault::Run(trouble)) = self;
-        let this = crate::device_words::Device::here().word();
+        let this = on.this();
         let failed = match self {
-            Fault::Load(_) => format!("{name} could not be loaded on this {this}"),
-            Fault::Run(_) => format!("{name} did not run on this {this}"),
+            Fault::Load(_) => format!("{name} could not be loaded on {this}"),
+            Fault::Run(_) => format!("{name} did not run on {this}"),
         };
         match trouble {
             Trouble::Said(why) => format!("{failed}: {why}."),
@@ -240,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_model_is_offered_only_where_its_engine_and_its_system_are() {
-        let phone = HostDevice { engines: vec!["host-new".into()], os: "ios".into(), os_version: 18, team_colours: 0, os_build: String::new() };
+        let phone = HostDevice { engines: vec!["host-new".into()], os: "ios".into(), os_version: 18, team_colours: 0, os_build: String::new(), kind: DeviceKind::Phone };
         // an engine nobody here has: not offered
         assert!(!runs(&row("unheard-of", serde_json::json!({})), &phone));
         // the host's own, with nothing said about the system
@@ -259,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_hosts_engine_is_asked_by_name_and_folder_for_either_job() {
-        let held = Held::of(&row("host-new", serde_json::json!({})), PathBuf::from("/models/tiny/1"));
+        let held = Held::of(&row("host-new", serde_json::json!({})), PathBuf::from("/models/tiny/1"), DeviceKind::Phone);
         let asked = Mutex::new(Vec::new());
         let host = |engine: &str, folder: &str, job: ChoiceJob, input: Vec<u8>| {
             asked.lock().unwrap().push((engine.to_string(), folder.to_string(), job, input));
@@ -280,8 +346,12 @@ mod tests {
         // a host that cannot says so, and nothing is made up in its place
         assert_eq!(held.run(|m| m.hear(&|_, _, _, _| None, vec![0, 0])), Err(Fault::Run(Trouble::said(NOTHING))));
         // said once, naming the model
-        assert_eq!(Fault::Run(Trouble::said(NOTHING)).told("Tiny"), "Tiny did not run on this phone: it gave back nothing.");
+        assert_eq!(Fault::Run(Trouble::said(NOTHING)).told("Tiny", DeviceKind::Phone), "Tiny did not run on this phone: it gave back nothing.");
         // what an engine's program said is for the log alone
-        assert_eq!(Fault::Load(Trouble::engine("safetensors: header too large at /var/mobile/x")).told("Tiny"), "Tiny could not be loaded on this phone.");
+        assert_eq!(Fault::Load(Trouble::engine("safetensors: header too large at /var/mobile/x")).told("Tiny", DeviceKind::Phone), "Tiny could not be loaded on this phone.");
+        // on a Mac, said as the Mac
+        assert_eq!(Fault::Run(Trouble::said(NOTHING)).told("Tiny", DeviceKind::Mac), "Tiny did not run on this Mac: it gave back nothing.");
+        assert_eq!(CannotRun::OldSystem.said(DeviceKind::Mac), "This Mac can't run it until its software is updated.");
+        assert_eq!(CannotRun::NotHere.said(DeviceKind::Phone), "This phone can't run it.");
     }
 }

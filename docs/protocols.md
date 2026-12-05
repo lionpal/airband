@@ -45,7 +45,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | In `airband.radio/9` | A radio of 8 | A radio of 9 with a tower of 8 |
    |---|---|---|
    | `stops` on a roster entry | not sent | not said: no Stop is offered |
-   | `settings`, `archived` on a roster entry; `GET`/`PUT settings`, `POST archive` | not sent | no settings are shown; nothing is archived |
+   | `settings`, `archived`, `hidden` on a roster entry; `GET`/`PUT settings`, `POST archive`, `POST hide` | not sent | no settings are shown; nothing is archived or hidden |
    | `gives_back` on a roster entry, and `POST giveback` | not sent; a radio of 8 does not ask | not said: no give-back is offered |
    | `renames` on a roster entry, and `POST agent/rename` | not sent; a radio of 8 does not ask | not said: no Rename is offered |
    | `takes_over` on a roster entry | not sent | not said: Take over is offered only for an agent with no way in |
@@ -195,6 +195,7 @@ the sender's (see `airband.peer/1`).
 | `GET /v1/agent/peers` | → `{ off, computers: [{ name, agents? }] }` | Each linked computer and its agents, as its cards say (`agents` is left out for one that did not answer). |
 | `GET /v1/agent/task/{id}?wait=<s>` | → `TaskView` | Held open up to `wait` seconds (25 at most) until the task changes. A task whose end was read here is not also delivered to the asking agent. |
 | `DELETE /v1/agent/task/{id}` | → `TaskView` | `CancelTask` on the other computer. |
+| `POST /v1/agent/move` | `{ from: { computer, agent }, workspace?, into? }` → `{ "moved": "here", agent, callsign, folder, work? }` or `{ "moved": "not_moved", why, ended? }` | Bring a session here from another computer (`airband move`, `move_session`): answered once it runs here, or with why not, in a sentence for him. `ended` says it had ended there by then, so it runs nowhere and `why` says how to carry it on. See "Moving a session" below. |
 
 ### Sending him files
 
@@ -327,6 +328,7 @@ Chat mode and the rest:
 | `GET /v1/radio/recent` | → `{ folders: [{ folder, shown, name, team, tools, at }], projects, projects_shown }` | The folders the coding tools on this computer have had sessions in, newest first, read from each tool's own records, then his teams no tool has a record of. `name` is the team an agent started there is in, `team` the id of the team that works there, if one does, `tools` the tools by id, `at` when the last session was. Folders that are gone, and ones in the temporary folders, are left out. `projects` is the folder new projects are made and cloned in (`~/airband` unless set with `airband projects`), whole, whether or not it is there yet: a `POST /v1/radio/project` with `make` and this folder makes it first. `projects_shown` is the same as he reads it. Both empty from an older tower. |
 | `POST /v1/radio/project` | `{ name, folder, make, tool }` → `{ say, team, id }`, or a refusal | Start an agent in a folder: in a new team of this name, or as another agent of the team that already works there. The name is written as a callsign is (letters and numbers, 24 at most); `make` makes the folder first; `team` is the name as the tower writes it, `id` the team's id. |
 | `POST /v1/radio/takeover` | `{ agent }` → `Done`, or a refusal | Have the tower take over an agent he started in a terminal: that session ends there and carries on under a held launcher of the agent's own harness, with every setting it ran with as its tool's own records say: its model, its effort and its permission mode (Codex's approval and sandbox, as the one mode of its held program that has exactly those; OpenCode's agent). `GET /v1/status` shows them as `carried_model`, `carried_effort` and `mode`, and they are kept with the agent, so a restarted tower carries it on with the same. Refused while it is in the middle of something, and when one of them is not known, or its launcher cannot give it: it is never carried on with one the tower picks. Answered when it is done or has failed; the roster entry's `taking_over` says the same, for a radio whose request was cut. |
+| `POST /v1/radio/move` | `{ from: { computer, agent }, workspace? }` → `{}`, or a refusal | His phone's "Move to <computer>" in an agent's menu, sent to the computer it is to move to, naming the agent and the computer it is on as his phone introduced them. Refused at once when this computer cannot ask (messages between computers off here, or no computer linked by that name); otherwise answered at once, and the move goes on after it, for it takes longer than a phone waits. What comes of it is said in the agent's chat ("Moved here from …" here; on the computer it is on, "Didn't move to <computer>: …"). See "Moving a session". |
 | `POST /v1/radio/giveback` | `{ agent }` → `{ cwd, argv }`, or a refusal | Give an agent the tower runs back to a terminal of his own. Its held copy is ended once it is between turns (never in the middle of one), and nothing more of his goes to it. The answer is the command that carries the same session on there, word by word, in folder `cwd`: on the model, at the effort and in the permission mode it had (the row's `in_terminal`). Refused when its row says no such command, or its permission mode is not known or not one the command can give: it is never given back in a mode the tower picks. The same happens without asking when he carries a held session on in a terminal himself: a report of its start from a process that is not the held copy (no `held` delivery, a `pid`) makes it his terminal's, what waited for the held copy goes there, and the chat says "Back in your terminal." |
 | `GET /v1/radio/reads` | `{ now: { provider, offer }, failed, offers: [{ provider, offer, label, about, price, preferred, free, login, key, has_key, key_name, keys_at, asks }] }` | What can read the agents' messages on this tower, from the tower's own catalogue and in the order to show it, and which one reads now (`now` is absent when none does); `failed` is why the last reading did not work, when it did not (`Trouble`). `has_key` says only that the tower keeps a key for that provider; one key serves all a provider's offers. |
 | `POST /v1/radio/reads` | `{ kind, offer, key, set }` → `{ reads }`, or a refusal | Choose what reads, by a `provider` (as `kind`) and `offer` from `GET reads`. `key` empty uses one the tower keeps. The tower tries it with a real call before keeping it. A radio cannot name a command to run. |
@@ -335,6 +337,7 @@ Chat mode and the rest:
 | `GET /v1/radio/settings?agent=` | → `{ agent, settings: [{ id, role, name, now?, shown?, choices: [{ id, name, widest? }], changes }] }` | New in `airband.radio/9`. The agent's own settings, as its tool's row declares them (`role`: `model`, `effort`, `access`, `plan`, `speed`), in that order. `now` is the tool's id for its value as read from the tool (a held agent's program, through its holder; one in his terminal, by its adapter), left out when not known; `shown` is what he sees. `choices` are the tool's own list where it gives one, else the row's; `widest` marks the value that lets it do the most without asking, which only the row compiled into the build says. `changes` is `{ kind: "live" }` (a held agent's tool takes it while it runs), `{ kind: "take_over" }` (one in his terminal: take it over first) or `{ kind: "cannot", why }` (`tool_cannot`, `holder_too_old`). Reads only. |
 | `PUT /v1/radio/settings` | `{ agent, setting, value, confirmed? }` → the same as `GET settings`, or a refusal | New in `airband.radio/9`. Change one setting of a held agent, now, through its holder (`airband.hold/2`). Refused `bad_ask` for a setting or value it does not have, and for a `widest` value without `confirmed` (he said yes to the question naming the agent); `told` when it cannot be changed from here or its tool would not take it. Never queued: a change that cannot be made now is refused. Only this route changes a setting; the log has the setting's id and the tool's ids for the values, never his words. |
 | `POST /v1/radio/archive` | `{ agent, archived }` → `Done`, or a refusal | New in `airband.radio/9`. Put an agent away, or bring it back. One the tower runs is ended first (refused while it is working); one in his terminal is only put away and runs on there. An archived agent stays on the roster with `archived` (one that has ended too, until he brings it back), sends no notifications for its reports, and is brought back by itself the moment it asks him something. |
+| `POST /v1/radio/hide` | `{ agent, hidden }` → `Done`, or a refusal | Added within `airband.radio/9`; a tower that does not know it refuses it. Stop following an agent, or follow it again. Nothing about the agent changes: it is never ended, and goes on running wherever it runs. A hidden agent stays on the roster with `hidden` (one that has ended too, until he follows it again); its lines are left out of the chat, it is never read aloud or notified, his words are never guessed to be for it, what it asks him stays at its own keyboard (the tower answers its requests as no one to ask), and, unlike an archived one, a question does not bring it back. |
 | `POST /v1/radio/peer` | `{ change: "switch", on }`, `{ change: "starts", on }`, `{ change: "introduce", secret, side, name, relay? }` or `{ change: "stop", pair }` → `Done`, or a refusal | New in `airband.radio/9`. `switch` is his switch for messages between his computers (experimental, Settings → Experimental on the phone; off until he turns it on), sent to every computer like his other settings. Off, `introduce` is refused `not_allowed`. `starts` is his switch for agents starting agents (under the first on the phone; off until he turns it on): on, a message from another computer for a team with no agent running starts one without a card (see `airband.peer/1`). Added within `airband.radio/9`; a tower that does not know it refuses it, and the phone does not ask that tower again until he changes it. The phone introduces this computer to another of his (see `airband.peer/1`): `secret` is 32 random bytes as hex that the phone made for this pair alone and gives to both, `side` (`a` or `b`) which of the two this one is, `name` the other's station and `relay` where the other pulls. The secret is kept as every secret is (`vault.rs`) and never logged or shown. `stop` ends the pair this tower calls `pair` (made from the secret, `peer::pair_of`). |
 | `GET /v1/radio/accounts?fresh=true` | → `{ schema, accounts, note, checked_at }` | Every account of every harness whose sessions can be moved between logins. Kept for five minutes; `fresh` checks again. Each account's `identity` says who it is as its tool records it: `{ kind: "id", id, org }`, `{ kind: "key", fingerprint, last4 }` for an API key (SHA-256 of the key with its provider in front, made on the computer; the key never leaves it), or `{ kind: "none" }`. A radio takes two computers' accounts for one only by the same `id` and `org` or the same `fingerprint`, never by `label`. Where each tool keeps it is its row's `with.account_id`. |
 | `POST /v1/radio/accounts/use` | `{ harness, id }` → the same, or a refusal | Move that harness's sessions to that account. |
@@ -412,7 +415,7 @@ multiple, read, own_session, queued, seen, cancelled, held_there, permission, pi
   permission request is open while its harness waits.
 
 A roster entry is `{ id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model,
-effort, reach, commands?, tasks?, stops?, taking_over?, gives_back?, settings?, archived?, renames?, takes_over?, team_key?, folder_key? }`. `model` is the model it runs on as a person would say it ("Opus
+effort, reach, commands?, tasks?, stops?, taking_over?, gives_back?, settings?, archived?, hidden?, renames?, takes_over?, team_key?, folder_key? }`. `model` is the model it runs on as a person would say it ("Opus
 4.7") and `effort` how hard it is set to think, each when its harness can tell. `reach` is `{ "kind": "reaches" }`, or `{ "kind": "no_way_in", "take_over": bool }` for an agent
 the tower has nowhere to send messages to, with whether this computer can take it over (`POST takeover`). `state` is `working`, `asking`, `stalled` or `idle`. `working` means something is happening: a turn the tower runs is going, a tool call has no result yet, or the agent or a helper of its own was heard doing something (an event that shows work, its record written) in the last 15 minutes. A turn its tool never said was over, or helpers that are only there, show `idle` past that. `doing` is what a working agent is doing right
 now, asked of its adapter every two seconds while a radio is reading the feed. `held` marks an agent the tower
@@ -731,9 +734,14 @@ the route's own:
 | `POST /v1/peer/a2a` | an A2A 1.0 JSON-RPC request → its JSON-RPC answer | A2A's own methods and schemas (`A2A-Version` 1.0), declared as the custom binding `https://airband.dev/a2a/binding/peer/1`: `SendMessage` (answered at once with the task, `{ "task": … }`), `GetTask`, `CancelTask`, and `SubscribeToTask`, held open up to 25 seconds and answered with the task once it changes (one event per call, in place of a stream). Every message carries the extension `https://airband.dev/a2a/ext/teammate/v1` in its `metadata`: `{ computer, agent, callsign, hop, to?, start? }` (`start: true`: start a new agent in the team or folder `to` names, whether or not one is running there; a tower that does not know it reads it as a message for that team). A task's `metadata` under the same key is its `note` (above). |
 | `GET /v1/peer/cards` | → `{ computer, agents: [AgentCard] }` | One A2A Agent Card per agent on that computer, at the pseudo-endpoint `tower://<id>`, no security schemes: the sealed link is the auth. Its capabilities name the teammate extension with `{ agent, callsign, team, working }`. |
 
+| `POST /v1/peer/move` | `{ agent, workspace? }` → `{ "offer": "offered", … }` or `{ "offer": "refused", why }` | Offer one of this computer's agents to the one asking (below). |
+| `POST /v1/peer/move/part` | `{ ticket, file, at }` → `{ "part": "bytes", data }` or `{ "part": "refused", why }` | One part of one file of an offer, base64, from `at` (a multiple of 128 KiB). |
+| `POST /v1/peer/move/end` | `{ ticket, done, why? }` → `{ "ended": "ended" \| "let_go" \| "refused", why? }` | `done`: it carries on there, so end it here; otherwise let the offer go, with `why` it did not move, in a sentence for him, said in the agent's chat here. |
+
 A request a peer key opened reaches those routes and nothing else: every other path, every `/v1/radio/` route
 among them, is refused `not_allowed` by the router, by which key opened it. So a peer can never send an
-utterance, answer a permission card, change a setting, start an agent, take one over or switch an account.
+utterance, answer a permission card, change a setting, start an agent, take one over or switch an account. The
+one thing it can end is a session it is given (below), and only where he has said it may.
 
 The rules, all the receiving tower's:
 
@@ -770,6 +778,60 @@ The rules, all the receiving tower's:
   a quiet line ("<computer> · <callsign> → <computer> · <callsign>") under the A2A `messageId`, masked as every
   line is, carrying its conversation (`peer`); his phone opens the whole of it from there (`GET
   /v1/radio/thread/{id}`, sealed through the relay as every radio request is).
+
+### Moving a session
+
+`airband move <computer>/<agent> [--workspace] [--into <folder>]`, an agent's `move_session` when he asks for it,
+or "Move to <computer>" in an agent's menu on his phone (`POST /v1/radio/move` to the computer it moves to, which
+asks whether its work comes too) brings a session from another of his computers here: its whole conversation carries on here, held by
+the tower, and it ends there. The computer it moves to pulls it; the one it leaves only answers, and only while
+he lets it: **giving sessions away** is off until he turns it on, on his phone (Settings, under Experimental:
+"Computers can take sessions from each other", which tells every computer, `change: "moves"`), or with `airband
+peers move on` on one computer; and messages between computers must be on at both. Off, every offer is refused
+(`off`), and he is told how to turn it on.
+
+1. **Offer.** `POST /v1/peer/move` names the agent (its callsign or id). It is offered only when it is between
+   turns (`busy`), its tool can move a session (`cannot_move`, by its adapter's `moves`), and the tower there
+   can end it: one it holds, or one whose process it knows (`cannot_end`). One agent is offered once at a time,
+   and a computer may have two offers standing (`moving`). The offer (`Offered`) says its tool, its session id,
+   its agent id and callsign, its folder (`cwd`), which project that is (`project`, the team key the same on
+   every computer) and where in its git project (`within`), what it runs with (`ran`: model, effort and
+   permission mode, each `{ said: "is", value } | "unset" | "unsaid" | "unlisted"`), and its files, each
+   `{ name, size, sha256 }`. A name is a path below where its tool keeps sessions, `/` between names, never
+   `..`, `.`, empty, a drive or `\` (`moving::name_fits`), checked by the computer that receives it before it
+   reads anything. The files are read whole as the offer is made, kept in memory only, and let go after 15
+   minutes; 96 MiB and 4,000 files at most (`too_large`).
+2. **Its work**, when `workspace` is asked: the branch (`branch`), its commit (`head`), and a commit of the
+   folder as it is now (`worked`): `head` with every change and every new file git does not ignore, written
+   through an index of its own, so his branch, index and files there are never touched. A file git ignores
+   (`.env`) never leaves. The commits his remotes do not have come as a git bundle, one more file of the move
+   (`airband-work.bundle`); none when they have them all. A folder in no git project, or a computer with no git,
+   moves its conversation only if asked without `workspace` (`no_workspace`).
+3. **Pull.** Each file a part at a time (`POST /v1/peer/move/part`, 128 KiB a part, so a part with its base64
+   and sealing fits in a relay message), and checked whole against its size and digest. Only the computer the
+   offer was made to can pull it, by its pair.
+4. **Put in place here.** Before anything is pulled, this computer checks it can carry it on: its tool has
+   `moves` here, a launcher here holds that tool's agents, and with the settings it ran with (as a take-over
+   does), else it is let go and stays. Its folder here is the one `into` names, or the copy of its project here
+   (a team or a folder his tools worked in with the same team key), cloned into the projects folder when there
+   is none and it has a remote. Its work, when it came: fetched from his remote and the bundle, then checked out
+   in that copy when the copy is clean, on the same branch and behind (a fast-forward), else in a new worktree
+   beside it (on its branch, or `<branch>-moved` when that name is taken), with what was not committed left
+   uncommitted. Its files go where its tool looks for a session that works in that folder, each line that names
+   the folder it worked in saying the one here (Claude Code: `~/.claude/projects/<folder with every character
+   that is not a letter or digit as ->/<session>.jsonl` and the session's own folder beside it).
+5. **End there, start here.** Only then `POST /v1/peer/move/end` with `done: true`: the computer it leaves reads
+   its files again and ends it only if they are as offered (`changed` otherwise: it took a turn, and stays), with
+   a line in his chat there, "Moved to <computer>." Then it is started here, held, under the same agent id and
+   session, with a line here, "Moved here from <computer>." Any failure before the end lets the offer go
+   (`done: false`) and it runs on where it was; one after it is said with `ended: true`, its session saved here.
+
+Whatever stops it is said in the agent's chat on the computer it is on, "Didn't move to <computer>: …", since he
+may have asked from his phone and hears of it nowhere else: a refusal there says its own reason, and a failure
+here is sent with the offer let go (`why`). A name that is no agent there is only refused. Only a move whose
+asking never reached the other computer is said nowhere but this computer's log.
+
+The logs have ids, sizes and counts, never a file's name, a folder or a branch.
 
 ## The model that reads everything
 

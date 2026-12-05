@@ -191,6 +191,7 @@ pub mod at {
         Project: Post "/v1/radio/project", Nothing, NewProject => ProjectMade;
         TakeOver: Post "/v1/radio/takeover", Nothing, crate::radio::TakeOver => Done;
         GiveBack: Post "/v1/radio/giveback", Nothing, crate::radio::GiveBack => crate::radio::GivenBack;
+        Move: Post "/v1/radio/move", Nothing, crate::peer::local::Move => Done;
         Stop: Post "/v1/radio/stop", Nothing, StopAgent => Done;
         Unsend: Post "/v1/radio/unsend", Nothing, crate::radio::Unsend => Done;
         Dismiss: Post "/v1/radio/dismiss", Nothing, crate::radio::Dismiss => Done;
@@ -208,6 +209,8 @@ pub mod at {
         SetSetting: Put "/v1/radio/settings", Nothing, crate::settings::SetSetting => crate::settings::AgentSettings;
         /// New in `airband.radio/9`: put an agent away, or bring it back.
         Archive: Post "/v1/radio/archive", Nothing, ArchiveAgent => Done;
+        /// Added within `airband.radio/9`: stop following an agent, or follow it again.
+        Hide: Post "/v1/radio/hide", Nothing, HideAgent => Done;
         /// New in `airband.radio/9`: introduce this computer to another of his, or end that ([`crate::peer`]).
         Peer: Post "/v1/radio/peer", Nothing, crate::peer::Change => Done;
         /// New in `airband.radio/9`: give an agent a name of its own.

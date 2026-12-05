@@ -44,7 +44,7 @@ fn on_disk(dir: &Folder, id: &str) -> Option<usize> {
 #[test]
 fn a_take_goes_from_recording_to_heard_to_sent_and_is_deleted_only_when_his_computer_took_it() {
     let dir = Folder::new();
-    let (takes, _) = Takes::open(&dir.path());
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     let sound = speech(2);
     let mut rec = takes.begin(Aim::default());
     rec.keep(&sound[..32000]);
@@ -68,7 +68,7 @@ fn a_take_goes_from_recording_to_heard_to_sent_and_is_deleted_only_when_his_comp
 #[test]
 fn a_take_that_was_not_heard_keeps_all_its_sound_and_says_why() {
     let dir = Folder::new();
-    let (takes, _) = Takes::open(&dir.path());
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     let (id, heard) = recorded(&takes, &speech(1), Got::Failed(Unheard::Dropped));
     assert!(matches!(heard, Listened::Unheard { ref take, why: Unheard::Dropped } if *take == id));
     assert_eq!((stage(&takes, &id), on_disk(&dir, &id)), (Some(Stage::Unheard { why: Unheard::Dropped }), Some(32000)));
@@ -84,7 +84,7 @@ fn a_take_that_was_not_heard_keeps_all_its_sound_and_says_why() {
 #[test]
 fn trying_again_hears_what_was_not_heard_and_sends_what_was_never_listened_to_twice() {
     let dir = Folder::new();
-    let (takes, _) = Takes::open(&dir.path());
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     let (id, _) = recorded(&takes, &speech(1), Got::Failed(Unheard::Unreachable));
     assert_eq!(takes.again(&id, false), Again::Hear { aim: Aim { re: Some("q1".into()), ..Aim::default() } });
     assert_eq!(stage(&takes, &id), Some(Stage::Hearing { was: Unheard::Unreachable }));
@@ -118,7 +118,7 @@ fn trying_again_hears_what_was_not_heard_and_sends_what_was_never_listened_to_tw
 fn what_was_left_partway_when_the_app_closed_is_found_again() {
     let dir = Folder::new();
     let (recording, heard, sent, gone, hearing, wordy) = {
-        let (takes, _) = Takes::open(&dir.path());
+        let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
         // still recording when the app was killed: the file has what was captured
         let mut rec = takes.begin(Aim::default());
         rec.keep(&speech(1));
@@ -140,7 +140,7 @@ fn what_was_left_partway_when_the_app_closed_is_found_again() {
     // sound that belongs to no take (its list was lost), and a file begun with nothing in it
     std::fs::write(Path::new(&takes_folder(dir.path())).join("stray.pcm"), speech(1)).unwrap();
     std::fs::write(Path::new(&takes_folder(dir.path())).join("empty.pcm"), b"").unwrap();
-    let (takes, damaged) = Takes::open(&dir.path());
+    let (takes, damaged) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     assert!(damaged.is_none());
     assert_eq!(stage(&takes, &recording), Some(Stage::Unheard { why: Unheard::Interrupted }));
     assert_eq!(on_disk(&dir, &recording), Some(32000));
@@ -153,7 +153,7 @@ fn what_was_left_partway_when_the_app_closed_is_found_again() {
     assert_eq!(on_disk(&dir, "stray"), Some(32000));
     assert!(!Path::new(&takes_folder(dir.path())).join("empty.pcm").exists());
     // what was found is kept as found
-    let (again, _) = Takes::open(&dir.path());
+    let (again, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     assert_eq!(again.all().len(), 6);
 }
 
@@ -161,15 +161,15 @@ fn what_was_left_partway_when_the_app_closed_is_found_again() {
 fn sound_is_never_deleted_for_having_no_take_even_after_its_list_was_set_aside() {
     let dir = Folder::new();
     let id = {
-        let (takes, _) = Takes::open(&dir.path());
+        let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
         recorded(&takes, &speech(1), Got::Failed(Unheard::Unreachable)).0
     };
     // the list cannot be read: set aside, and the app opens twice
     std::fs::write(crate::kept::file(&dir.path(), "takes.json").unwrap(), b"{ not a list").unwrap();
-    let (first, damaged) = Takes::open(&dir.path());
+    let (first, damaged) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     assert!(damaged.is_some());
     drop(first);
-    let (takes, _) = Takes::open(&dir.path());
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     assert_eq!(on_disk(&dir, &id), Some(32000), "the sound is still there");
     assert_eq!(stage(&takes, &id), Some(Stage::Unheard { why: Unheard::Interrupted }), "and shown to him");
 }
@@ -178,7 +178,7 @@ fn sound_is_never_deleted_for_having_no_take_even_after_its_list_was_set_aside()
 fn a_take_the_app_closed_on_is_looked_at_for_speech_again_before_an_empty_answer_could_let_it_go() {
     let dir = Folder::new();
     let id = {
-        let (takes, _) = Takes::open(&dir.path());
+        let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
         let mut rec = takes.begin(Aim::default());
         rec.keep(&speech(1));
         let id = rec.id.clone();
@@ -186,7 +186,7 @@ fn a_take_the_app_closed_on_is_looked_at_for_speech_again_before_an_empty_answer
         std::mem::forget(rec);
         id
     };
-    let (takes, _) = Takes::open(&dir.path());
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     assert!(matches!(takes.again(&id, false), Again::Hear { .. }));
     assert!(takes.replay(&id).is_some());
     // the service gives back nothing: he did speak, so it is kept as not heard
@@ -222,7 +222,7 @@ fn past_the_limit_nothing_is_deleted_and_he_is_told_once() {
 fn only_his_computer_taking_it_deletes_the_recording() {
     use airband_core::radio::{Outcome, Rejected};
     let dir = Folder::new();
-    let (takes, _) = Takes::open(&dir.path());
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     let store = Store::open("", None);
     let host = crate::ears_stream::Tape::of(&[], false);
     let (id, _) = recorded(&takes, &speech(1), Got::Words(Some("ship it".into())));

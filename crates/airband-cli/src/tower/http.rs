@@ -228,6 +228,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Project, _, _>(r, project);
     let r = serve::<at::TakeOver, _, _>(r, takeover);
     let r = serve::<at::GiveBack, _, _>(r, giveback);
+    let r = serve::<at::Move, _, _>(r, move_here);
     let r = serve::<at::Stop, _, _>(r, stop_agent);
     let r = serve::<at::Unsend, _, _>(r, unsend);
     let r = serve::<at::Dismiss, _, _>(r, dismiss);
@@ -241,10 +242,12 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Settings, _, _>(r, agent_settings);
     let r = serve::<at::SetSetting, _, _>(r, set_setting);
     let r = serve::<at::Archive, _, _>(r, archive);
+    let r = serve::<at::Hide, _, _>(r, hide);
     let r = serve::<at::Peer, _, _>(r, peer_change);
     let r = serve::<at::Thread, _, _>(r, peer_thread);
     let r = serve::<agent::at::Send, _, _>(r, agent_send);
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
+    let r = serve::<agent::at::Move, _, _>(r, agent_move);
     let r = serve::<agent::at::Task, _, _>(r, agent_task);
     let r = serve::<agent::at::Cancel, _, _>(r, agent_cancel);
     let r = serve::<agent::at::Share, _, _>(r, agent_share);

@@ -106,6 +106,12 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
                 case DeskMenuItem.Unarchive:
                     menu.Items.Add(Item(W.Unarchive, "", () => radio.Archive(id, false)));
                     break;
+                case DeskMenuItem.Hide:
+                    menu.Items.Add(Item(W.Hide, "", () => radio.Hide(id, true)));
+                    break;
+                case DeskMenuItem.Show:
+                    menu.Items.Add(Item(W.Show, "", () => radio.Hide(id, false)));
+                    break;
                 case DeskMenuItem.End:
                     menu.Items.Add(Item(W.End, "", () => { if (Agent() is { } a) End(a); }));
                     break;

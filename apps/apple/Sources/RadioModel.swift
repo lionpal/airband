@@ -20,7 +20,7 @@ import AppKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, unreachable: .reached, feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], held: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], files: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, unreachable: .reached, feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], held: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], hidden: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], files: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -110,6 +110,14 @@ import AppKit
         #endif
         // the desk keeps each team's colour and what the tile holds in the folder the extensions read
         if let folder = Together.folder { desk.useShared(folder: folder) }
+        #if DEBUG
+        // development only: `-airband.devForget YES` deletes what a trial kept in the Keychain (the pairing links
+        // and his keys) before anything is read, so a script that paired a test link leaves nothing behind
+        if Dev.flag("devForget") {
+            let gone = Keychain.delete("airband.links", in: .shared) && Keychain.delete("airband.keys", in: .appOnly)
+            NSLog("airband dev: the Keychain items %@", gone ? "are gone" : "could not be deleted")
+        }
+        #endif
         var kept = Keychain.links()
         #if DEBUG
         // development only: `xcrun simctl launch <sim> dev.airband.app -airband.devLink <pairing link>` pairs without the
@@ -235,7 +243,7 @@ import AppKit
     nonisolated static var ownFolder: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         #if os(macOS)
-        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.airband.mac")
+        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.airband.app")
         #else
         return support
         #endif
@@ -389,7 +397,7 @@ import AppKit
     var micReadying: Readying? {
         #if DEBUG
         // development only: `-airband.devReadying download|compiling|talking` shows the microphone at that step, for a screenshot
-        if let dev = Dev.text("devReadying") { return readyingShown(step: dev == "download" ? .downloading(got: 141_000_000, of: 345_000_000) : .preparing(done: 1, of: 3)) }
+        if let dev = Dev.text("devReadying") { return readyingShown(step: dev == "download" ? .downloading(got: 141_000_000, of: 345_000_000) : .preparing(done: 1, of: 3), device: .here) }
         #endif
         return view.micReadying
     }

@@ -7,13 +7,26 @@ import SwiftUI
 import UIKit
 #endif
 
+extension DeviceKind {
+    /// The kind of device this build runs on: what the core and the screens call it.
+    static var here: DeviceKind {
+        #if os(macOS)
+        .mac
+        #else
+        .phone
+        #endif
+    }
+    /// What he calls it, in the core's words: "phone", "Mac".
+    var word: String { deviceWord(kind: self) }
+}
+
 extension RadioModel {
     /// Where the core keeps the keys he has given this phone: the Keychain group only the app can read, on this
     /// phone only. Only the core reads a key, to use it: no screen is ever handed one.
     nonisolated func vault() -> Vault { KeychainVault.shared }
 
     nonisolated func device() -> HostDevice {
-        HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: Self.systemVersion, osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count))
+        HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: Self.systemVersion, osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count), kind: .here)
     }
 
     /// The system's major version, as the catalogue's rows count it: by the phone's. A Mac runs what the phone of

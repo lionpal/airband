@@ -81,13 +81,13 @@ impl DeskHost for Phone {
 /// A listening model the host runs, chosen and not ready yet: what he says is recorded whole and kept.
 fn listening_chosen(desk: &Desk) {
     let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
-    desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
+    desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone))));
 }
 
 /// A listening model the host runs, chosen and ready: it hears what the phone's engine says.
 fn ready_listening_chosen(desk: &Desk) {
     let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() };
-    desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into()))));
+    desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone))));
 }
 
 /// A desk that keeps what he says in `dir`, its computers stand-ins that do not answer.
@@ -96,7 +96,7 @@ fn keeping(phone: Arc<Phone>, dir: &str) -> Desk {
 }
 /// The same, its computers all reached through `tower`.
 fn keeping_through(phone: Arc<Phone>, dir: &str, tower: Arc<FakeTower>) -> Desk {
-    let (takes, _) = crate::takes::Takes::open(dir);
+    let (takes, _) = crate::takes::Takes::open(dir, crate::engines::DeviceKind::Phone);
     let dial: Dial = Arc::new(move |_: &str| tower.clone() as Arc<dyn crate::link::Transport>);
     let chooser = crate::choices::Chooser::open(dir, phone.device());
     Desk { shared: Arc::new(Shared::new(State::default(), phone, chooser, Arc::new(Senses { takes, ..Senses::default() }), crate::keys::pretend, Some(dial))), data_dir: dir.into() }
@@ -420,7 +420,7 @@ fn talk_over(delay: Duration, never: bool) -> (u128, u128, Desk, Arc<Timed>, Arc
     let tower = Arc::new(FakeTower::default());
     tower.answers::<at::Utterance>(&airband_core::radio::Outcome::Taken);
     let link = Arc::new(SlowLink { tower, delay, never: std::sync::atomic::AtomicBool::new(never) });
-    let (takes, _) = crate::takes::Takes::open(&dir.path());
+    let (takes, _) = crate::takes::Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
     let to = link.clone();
     let dial: Dial = Arc::new(move |_: &str| to.clone() as Arc<dyn crate::link::Transport>);
     let chooser = crate::choices::Chooser::open(&dir.path(), phone.device());
@@ -554,7 +554,7 @@ fn a_calls_reply_and_a_recording_the_app_closed_on_are_heard_by_themselves() {
 /// His computers with their agents (`two`), their connections stopped so nothing he says leaves their outboxes,
 /// a listening model ready that hears "ship it", and what he says kept in `dir`.
 fn agents_desk(phone: Arc<Phone>, dir: &str) -> Desk {
-    let (takes, _) = crate::takes::Takes::open(dir);
+    let (takes, _) = crate::takes::Takes::open(dir, crate::engines::DeviceKind::Phone);
     let chooser = crate::choices::Chooser::open(dir, phone.device());
     let desk = Desk { shared: Arc::new(Shared::new(two(), phone, chooser, Arc::new(Senses { takes, ..Senses::default() }), crate::keys::pretend, None)), data_dir: dir.into() };
     ready_listening_chosen(&desk);
@@ -870,7 +870,7 @@ fn an_earlier_turns_microphone_stopping_late_leaves_the_turn_he_is_on_drawn_open
 /// A desk on these computers, as `agents_desk` makes one.
 fn desk_of(state: State, dir: &str) -> Desk {
     let phone = Arc::new(Phone::default());
-    let (takes, _) = crate::takes::Takes::open(dir);
+    let (takes, _) = crate::takes::Takes::open(dir, crate::engines::DeviceKind::Phone);
     let chooser = crate::choices::Chooser::open(dir, phone.device());
     Desk { shared: Arc::new(Shared::new(state, phone, chooser, Arc::new(Senses { takes, ..Senses::default() }), crate::keys::pretend, None)), data_dir: dir.into() }
 }

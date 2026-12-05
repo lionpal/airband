@@ -23,6 +23,8 @@ pub(super) struct Facts<'a> {
     pub(super) paired: &'a [StationId],
     /// The model this job starts with, when this device cannot run it, and why.
     pub(super) cannot: Option<(Arc<Model>, crate::engines::CannotRun)>,
+    /// The kind of device this is, as he is told it.
+    pub(super) on: DeviceKind,
 }
 
 pub(super) fn megabytes(m: &Model) -> u32 {
@@ -31,8 +33,8 @@ pub(super) fn megabytes(m: &Model) -> u32 {
 
 /// The line under a model's name: where it runs, its download while it is not here, and, before he picks one
 /// that the phone gets ready before first use, how long that takes the first time.
-pub(crate) fn model_line(m: &Model, fetched: bool, prepared: bool) -> String {
-    let mut line = format!("Runs on this {}", crate::device_words::Device::here().word());
+pub(crate) fn model_line(m: &Model, fetched: bool, prepared: bool, on: DeviceKind) -> String {
+    let mut line = format!("Runs on {}", on.this());
     if !fetched {
         line += &format!(". {}\u{a0}MB download", megabytes(m));
     }
@@ -203,13 +205,13 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
             action,
             // what it has heard so far is read again while he talks
             live: job == ChoiceJob::Ears,
-            ..of_model(m, model_line(m, fetched, (facts.prepared)(m)), chosen, state)
+            ..of_model(m, model_line(m, fetched, (facts.prepared)(m), facts.on), chosen, state)
         });
     }
     // the model this job starts with, when this device cannot run it: shown, with why, so he knows to pick
     // something else; never chosen, and nothing is chosen for him in its place
     if let Some((m, why)) = &facts.cannot {
-        out.push(of_model(m, why.said().into(), false, ChoiceState::CannotRun { why: why.said().into() }));
+        out.push(of_model(m, why.said(facts.on), false, ChoiceState::CannotRun { why: why.said(facts.on) }));
     }
     // a backup hears him only while a model he chose for this phone is not ready: shown with that alone
     let backs_up = job == ChoiceJob::Ears && pick.as_ref().is_some_and(|p| p.place == ChoicePlace::Phone);

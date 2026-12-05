@@ -95,6 +95,9 @@ pub struct DeskMember {
     /// Why it cannot move to any team shown, in one sentence, when that is so: every other team is on another
     /// computer, and an agent joins only a team of its own computer's. Empty otherwise.
     pub cannot_move: String,
+    /// His other computers it can be moved to, session and all ([`Desk::move_to_computer`]): those there now,
+    /// while his computers may talk to each other. Each says yes or no for itself when asked.
+    pub move_to_computers: Vec<DeskComputer>,
     /// How many things it has said that he has not had in front of him.
     pub unread: u32,
     /// What it is waiting on him for: the short form of its newest question still open. Empty when it is
@@ -253,6 +256,8 @@ pub struct DeskView {
     pub agent_menu: Option<super::agent_menu::DeskAgentMenu>,
     /// The agents he put away, listed apart at the foot of the agents list.
     pub archived: Vec<DeskArchived>,
+    /// The agents he hid: not followed at all, listed apart from the ones he put away, for him to follow again.
+    pub hidden: Vec<DeskArchived>,
     /// Looking at one team or agent: the end of everyone's chat, the way back, drawn behind as he swipes back
     /// to it. Empty on the view of everyone.
     pub behind: Vec<ChatMessage>,
@@ -447,6 +452,8 @@ pub enum IntentKind {
     Peers,
     /// Whether an agent can have one started on another of his computers without asking him (experimental).
     PeersStart,
+    /// Whether one of his computers can take a session from another (experimental).
+    PeersMove,
     /// His choices about his teams: what he called each, and where he put the agents of a folder. Never listed
     /// among what his computers do not have yet.
     Teams,

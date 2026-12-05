@@ -3,7 +3,8 @@
 # Then: open apps/apple/Airband.xcodeproj and run it on a phone, or  scripts/build-apple.sh --device  to
 # compile the app for a device from here (unsigned, as a check), or  --simulator  for the simulator.
 # --mac  builds the core for the Mac instead (Apple silicon) and compiles the Mac app (unsigned, into
-# apps/apple/build), the same screens over the same core.
+# apps/apple/build), the same screens over the same core. --mac-core does the same up to the Xcode project and
+# compiles nothing (scripts/testflight-mac.sh archives it).
 set -e
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -13,7 +14,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=18.0
 # where cargo builds, whole: the generator and the app read the libraries from there, not from a stale target/
 rust="${CARGO_TARGET_DIR:-target}"
 case "$rust" in /*) ;; *) rust="$PWD/$rust" ;; esac
-if [ "$1" = "--mac" ]; then
+if [ "$1" = "--mac" ] || [ "$1" = "--mac-core" ]; then
   # the oldest macOS the Mac app runs on: the listening model needs 15, as on the phone it needs iOS 18
   export MACOSX_DEPLOYMENT_TARGET=15.0
   # Apple silicon only: the listening model's package (PhononCoreML) uses Float16, which an Intel Mac has not

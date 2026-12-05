@@ -6,6 +6,7 @@
 use airband_io::kept::{Keepable, Keeper, Loaded, NotWritten, Saved};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use crate::engines::DeviceKind;
 
 /// The file `name` in the host's folder `dir`: none when the host keeps nothing (a test).
 pub(crate) fn file(dir: &str, name: &str) -> Option<PathBuf> {
@@ -14,14 +15,14 @@ pub(crate) fn file(dir: &str, name: &str) -> Option<PathBuf> {
 
 /// What `path` holds, or the default, and where to keep it. One that could not be read is told in the log, and
 /// in words for him naming `what` it held: the caller tells him once.
-pub(crate) fn open<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -> (T, Keeper, Option<String>) {
+pub(crate) fn open<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -> (T, Keeper, Option<Damaged>) {
     let (value, keeper, _, told) = opened(path, what);
     (value, keeper, told)
 }
 
 /// The same, with what was found: for a file whose value starts otherwise when nothing was kept yet
 /// ([`Loaded::Fresh`]) than when what was kept is not known.
-pub(crate) fn opened<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -> (T, Keeper, Loaded, Option<String>) {
+pub(crate) fn opened<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -> (T, Keeper, Loaded, Option<Damaged>) {
     let (value, keeper, loaded) = Keeper::open(path);
     if let Some(trouble) = loaded.trouble() {
         crate::log::line(trouble);
@@ -30,14 +31,43 @@ pub(crate) fn opened<T: Keepable + Default>(path: Option<PathBuf>, what: &str) -
     (value, keeper, loaded, told)
 }
 
-/// In words for him, what came of a file that could not be read. Nothing when it read, or was not there yet.
-pub(crate) fn damaged(loaded: &Loaded, what: &str) -> Option<String> {
-    match loaded {
-        Loaded::Fresh | Loaded::Read => None,
-        Loaded::SetAside { .. } => Some(format!("{what} could not be read on this {}, so it starts again. The old copy is kept beside it.", crate::device_words::Device::here().word())),
-        Loaded::LeftInPlace { .. } => Some(format!("{what} could not be read on this {} and is left as it was. Nothing new is kept until it can be.", crate::device_words::Device::here().word())),
-        Loaded::Newer { .. } => Some(format!("{what} was kept by a newer Airband and is left as it was. Nothing new is kept until this app is updated.")),
+/// A file that could not be read, and what came of it: told to him once, in words for the device it is on
+/// ([`Damaged::told`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Damaged {
+    came: Came,
+    /// What it held, as he knows it.
+    what: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Came {
+    SetAside,
+    LeftInPlace,
+    Newer,
+}
+
+impl Damaged {
+    /// In words for him, on this kind of device.
+    pub(crate) fn told(&self, on: DeviceKind) -> String {
+        let (what, this) = (&self.what, on.this());
+        match self.came {
+            Came::SetAside => format!("{what} could not be read on {this}, so it starts again. The old copy is kept beside it."),
+            Came::LeftInPlace => format!("{what} could not be read on {this} and is left as it was. Nothing new is kept until it can be."),
+            Came::Newer => format!("{what} was kept by a newer Airband and is left as it was. Nothing new is kept until this app is updated."),
+        }
     }
+}
+
+/// What came of a file that could not be read, for him. Nothing when it read, or was not there yet.
+pub(crate) fn damaged(loaded: &Loaded, what: &str) -> Option<Damaged> {
+    let came = match loaded {
+        Loaded::Fresh | Loaded::Read => return None,
+        Loaded::SetAside { .. } => Came::SetAside,
+        Loaded::LeftInPlace { .. } => Came::LeftInPlace,
+        Loaded::Newer { .. } => Came::Newer,
+    };
+    Some(Damaged { came, what: what.into() })
 }
 
 /// How a kept value takes back what its file held once the file can be read again: `self` is what the file
@@ -79,7 +109,7 @@ pub(crate) struct File<T> {
     /// The number of the newest save written, held while one is written.
     written: Arc<Mutex<u64>>,
     /// What he is to be told about the file when it is first opened: it could not be read.
-    pub(crate) opened: Option<String>,
+    pub(crate) opened: Option<Damaged>,
     of: std::marker::PhantomData<fn() -> T>,
 }
 
@@ -91,7 +121,7 @@ impl<T> Default for File<T> {
 }
 
 impl<T> File<T> {
-    fn of(keeper: Keeper, lost: &'static str, opened: Option<String>) -> Self {
+    fn of(keeper: Keeper, lost: &'static str, opened: Option<Damaged>) -> Self {
         File { keeper: Arc::new(keeper), lost, taken: Default::default(), written: Arc::default(), opened, of: std::marker::PhantomData }
     }
     /// Where it is kept.
@@ -171,11 +201,12 @@ impl Save {
     pub(crate) fn saved(self) -> Saved {
         (self.write)()
     }
-    /// Write it: the words to tell him when this is the first save in a row that could not be kept.
-    pub(crate) fn write(self) -> Option<String> {
+    /// Write it: the words to tell him when this is the first save in a row that could not be kept, on this
+    /// kind of device.
+    pub(crate) fn write(self, on: DeviceKind) -> Option<String> {
         crate::desk::not_held("a kept file's write");
         let lost = self.lost;
-        told(self.saved(), lost)
+        told(self.saved(), lost, on)
     }
 }
 
@@ -210,44 +241,53 @@ impl Unkept {
             NotWritten::Refused { kind, .. } => Unkept::of_kind(*kind),
         }
     }
-    /// In words for him.
-    pub(crate) fn said(self) -> String {
-        let this = crate::device_words::Device::here().word();
+    /// In words for him, on this kind of device.
+    pub(crate) fn said(self, on: DeviceKind) -> String {
+        let this = on.this_capital();
         match self {
-            Unkept::NoRoom => format!("This {this} could not keep it: it is out of room."),
-            Unkept::NotAllowed => format!("This {this} could not keep it: the app may not write to its folder."),
-            Unkept::InTheWay => format!("This {this} could not keep it: the copy already there could not be read, and is kept as it was."),
-            Unkept::Other => format!("This {this} could not keep it."),
+            Unkept::NoRoom => format!("{this} could not keep it: it is out of room."),
+            Unkept::NotAllowed => format!("{this} could not keep it: the app may not write to its folder."),
+            Unkept::InTheWay => format!("{this} could not keep it: the copy already there could not be read, and is kept as it was."),
+            Unkept::Other => format!("{this} could not keep it."),
         }
     }
 }
 
 /// The words for him when a save failed. What the system said goes to the log.
-pub(crate) fn not_kept(why: &NotWritten) -> String {
+pub(crate) fn not_kept(why: &NotWritten, on: DeviceKind) -> String {
     crate::log::line(why);
-    Unkept::of(why).said()
+    Unkept::of(why).said(on)
 }
 
 /// The same, for a file the phone could not open or write to as it went.
-pub(crate) fn not_kept_io(e: &std::io::Error) -> String {
+pub(crate) fn not_kept_io(e: &std::io::Error, on: DeviceKind) -> String {
     crate::log::line(format_args!("a file could not be written ({e})"));
-    Unkept::of_kind(e.kind()).said()
+    Unkept::of_kind(e.kind()).said(on)
 }
 
 /// For a file kept again and again (the saved chat, the team colours, what he has read): the words to tell him
 /// when this save is the first in a row to fail, with `lost`, what that costs him.
-pub(crate) fn told(saved: Saved, lost: &str) -> Option<String> {
-    saved.news().map(|why| format!("{} {lost}", not_kept(why)))
+pub(crate) fn told(saved: Saved, lost: &str, on: DeviceKind) -> Option<String> {
+    saved.news().map(|why| format!("{} {lost}", not_kept(why, on)))
 }
 
 /// For a save he asked for: Err in words for him whenever it failed.
-pub(crate) fn said(saved: Saved) -> Result<(), String> {
-    saved.into_result().map_err(|why| not_kept(&why))
+pub(crate) fn said(saved: Saved, on: DeviceKind) -> Result<(), String> {
+    saved.into_result().map_err(|why| not_kept(&why, on))
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_a_mac_what_could_not_be_read_or_kept_is_said_as_this_mac() {
+        let set_aside = damaged(&Loaded::SetAside { why: String::new() }, "This computer\u{2019}s chat").unwrap();
+        assert_eq!(set_aside.told(DeviceKind::Phone), "This computer\u{2019}s chat could not be read on this phone, so it starts again. The old copy is kept beside it.");
+        assert_eq!(set_aside.told(DeviceKind::Mac), "This computer\u{2019}s chat could not be read on this Mac, so it starts again. The old copy is kept beside it.");
+        assert_eq!(Unkept::NoRoom.said(DeviceKind::Phone), "This phone could not keep it: it is out of room.");
+        assert_eq!(Unkept::NoRoom.said(DeviceKind::Mac), "This Mac could not keep it: it is out of room.");
+    }
 
     #[test]
     fn an_unreadable_file_that_cannot_be_moved_aside_is_never_saved_over() {
@@ -259,11 +299,11 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         let (got, keeper, told): (crate::AnswerSets, _, _) = open(Some(file.clone()), "Test");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let saved = said(keeper.save(&crate::AnswerSets { rev: 1, sets: vec![vec!["new".to_string()]] }));
+        let saved = said(keeper.save(&crate::AnswerSets { rev: 1, sets: vec![vec!["new".to_string()]] }), DeviceKind::Phone);
         let left = std::fs::read(&file).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(got, crate::AnswerSets::default());
-        assert!(told.is_some_and(|t| t.contains("left as it was")), "he is not told");
+        assert!(told.is_some_and(|t| t.told(DeviceKind::Phone).contains("left as it was")), "he is not told");
         assert!(saved.is_err(), "it was saved over");
         assert_eq!(left, b"{ half written");
     }
@@ -289,7 +329,7 @@ mod tests {
         }
         // readable again: the next change is made to what it holds, and it is saved
         store.change(|s| s.rev = 9);
-        let _ = paint.see(["garden".to_string()]).map(crate::kept::Save::write);
+        let _ = paint.see(["garden".to_string()]).map(|s| s.write(crate::engines::DeviceKind::Phone));
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&chat).unwrap()).unwrap();
         let painted = (paint.of("shop"), paint.of("garden").is_some());
         let _ = std::fs::remove_dir_all(&dir);

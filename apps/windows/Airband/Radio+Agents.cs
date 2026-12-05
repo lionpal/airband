@@ -67,6 +67,10 @@ sealed partial class Radio
     public void Archive(string agent, bool archived) =>
         Tell(archived ? "It was not archived." : "It was not brought back.", () => Desk.ArchiveAgent(agent, archived));
 
+    /// Stop following it, without ending it, or follow it again ([`Desk.HideAgent`]).
+    public void Hide(string agent, bool hidden) =>
+        Tell(hidden ? "It was not hidden." : "It was not shown again.", () => Desk.HideAgent(agent, hidden));
+
     public void End(DeskMember agent) => Ask<bool>("It did not end.", () => { Desk.EndAgent(agent.Id); return true; }, (done, wrong) =>
     {
         if (wrong != null) Problem?.Invoke(wrong);

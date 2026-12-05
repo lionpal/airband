@@ -106,7 +106,7 @@ struct FeedView: View {
             Text(RadioModel.mainComputerNote)
         }
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
-        .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model) }
+        .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
@@ -149,9 +149,9 @@ struct FeedView: View {
         liveOpen = open
     }
 
-    /// The box he types in; in the chat of an agent he put away, the way to bring it back instead.
+    /// The box he types in; in the chat of an agent he put away or hid, the way to bring it back instead.
     @ViewBuilder private var foot: some View {
-        if let menu = model.view.agentMenu, menu.archived { ArchivedFoot(agent: menu.agent) } else { bar }
+        if let menu = model.view.agentMenu, menu.hidden { HiddenFoot(agent: menu.agent) } else if let menu = model.view.agentMenu, menu.archived { ArchivedFoot(agent: menu.agent) } else { bar }
     }
 
     /// What is under the header: pairing, or the teams, the chat and the bar, one under another.

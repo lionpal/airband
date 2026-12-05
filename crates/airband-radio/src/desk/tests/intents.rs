@@ -145,7 +145,7 @@ fn what_each_computer_was_told_is_still_known_after_the_app_opens_again() {
             i.push.as_mut().unwrap().record(&StationId::new("laptop"), &Reach::<()>::Refused("No.".into()));
             changed
         });
-        assert!(changed && lost.write().is_none());
+        assert!(changed && lost.write(crate::engines::DeviceKind::Phone).is_none());
     }
     let mut again = super::super::intents::KeptIntents::open(dir.to_str().unwrap());
     let push = again.now.push.clone().unwrap();

@@ -79,10 +79,25 @@ fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_alread
 }
 
 #[test]
+fn on_a_mac_the_desk_says_mac_where_the_phone_says_phone() {
+    // the kind is the host's, taken once as the desk is made
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let mac = HostDevice { kind: DeviceKind::Mac, ..HostDevice::default() };
+    let desk = Desk { shared: Arc::new(Shared::new(State::default(), host, crate::choices::Chooser::open("", mac), Arc::default(), crate::keys::pretend, None)), data_dir: String::new() };
+    let unread = desk.links_read(KeptLinks::Unread);
+    assert_eq!(unread.told.as_deref(), Some("Can\u{2019}t read your pairings yet. Unlock your Mac."));
+    assert_eq!(unread.not_kept, "Couldn\u{2019}t save your pairings on this Mac.");
+    // the phone's words are as they were
+    let phone = desk_of(State::default()).links_read(KeptLinks::Unread);
+    assert_eq!(phone.told.as_deref(), Some("Can\u{2019}t read your pairings yet. Unlock your phone."));
+    assert_eq!(phone.not_kept, "Couldn\u{2019}t save your pairings on this phone.");
+}
+
+#[test]
 fn pairing_writes_nothing_over_links_it_has_not_read_and_keeps_each_link_once() {
     let desk = desk_of(State::default());
-    let told = |why: &str| LinksNow { keep: None, told: Some(why.into()), not_kept: super::super::pairing::not_kept() };
-    let unread = told(super::super::pairing::links_unread());
+    let told = |why: &str| LinksNow { keep: None, told: Some(why.into()), not_kept: super::super::pairing::not_kept(DeviceKind::Phone) };
+    let unread = told(&super::super::pairing::links_unread(DeviceKind::Phone));
     // what is not a link is said so, whatever else
     assert_eq!(desk.pair("hello".into()), told(super::super::pairing::NOT_A_LINK));
     // until the kept links are read, nothing is kept in their place

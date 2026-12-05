@@ -323,7 +323,7 @@ with Suite("peers-e2e") as s:
         s.check("and its channel closes", until(lambda: next(iter(win.status().get("peers", [])), {}).get("link") is None, 15), win.status().get("peers"))
         heard = len(given(w1))
         t = send(mac, "m1", "win/site", "anyone there?")
-        s.check("nothing reaches it from the other computer", t.get("state") == "TASK_STATE_REJECTED" and len(given(w1)) == heard, t)
+        s.check("nothing reaches it from the other computer", t.get("state") == "TASK_STATE_REJECTED" and len(given(w1)) == heard, (t, given(w1)[heard:]))
         t = send(win, "w1", "mac/shop", "and back?")
         s.check("and nothing goes out from it", refused(t) == {"refused": "off"}, t)
         s.check("airband's server stays in its coding tools for sending him files, and nothing else changed", registered(win), servers(win))

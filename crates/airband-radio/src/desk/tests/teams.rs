@@ -154,11 +154,11 @@ fn a_team_he_renames_and_an_agent_he_moves_are_told_to_every_computer_and_one_aw
 fn a_team_keeps_its_colour_when_it_moves_into_its_projects_room_and_a_notification_finds_it() {
     let dir = temp("colour");
     let mut colours = super::super::colours::Colours::open(dir.to_str().unwrap(), 6);
-    let _ = colours.see(["mini//w/garden".to_string(), "mini//w/shop".to_string()]).map(crate::kept::Save::write);
+    let _ = colours.see(["mini//w/garden".to_string(), "mini//w/shop".to_string()]).map(|s| s.write(crate::engines::DeviceKind::Phone));
     let was = colours.of("mini//w/shop");
     let room = format!("team:{}", shop().line());
-    let _ = colours.alias(&[(room.clone(), "mini//w/shop".into())]).map(crate::kept::Save::write);
-    let _ = colours.see([room.clone()]).map(crate::kept::Save::write);
+    let _ = colours.alias(&[(room.clone(), "mini//w/shop".into())]).map(|s| s.write(crate::engines::DeviceKind::Phone));
+    let _ = colours.see([room.clone()]).map(|s| s.write(crate::engines::DeviceKind::Phone));
     let _ = std::fs::remove_dir_all(&dir);
     assert!(was.is_some());
     assert_eq!(colours.of(&room), was, "the project's room has the colour its team had");

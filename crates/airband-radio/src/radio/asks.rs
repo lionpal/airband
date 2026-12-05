@@ -100,6 +100,10 @@ impl Radio {
     pub(crate) fn archive(&self, agent: String, archived: bool) -> Result<(), RadioError> {
         self.done::<at::Archive>(&airband_core::radio::ArchiveAgent { agent: agent.into(), archived })
     }
+    /// Stop following an agent, or follow it again (`POST hide`).
+    pub(crate) fn hide(&self, agent: String, hidden: bool) -> Result<(), RadioError> {
+        self.done::<at::Hide>(&airband_core::radio::HideAgent { agent: agent.into(), hidden })
+    }
     /// The folders the coding tools on this computer have had sessions in, newest first. Blocks.
     pub(crate) fn recent(&self) -> Result<airband_core::radio::Recent, RadioError> {
         Ok(self.link.call::<at::Recent>(None, &Nothing {}, &Nothing {})?)
@@ -125,6 +129,12 @@ impl Radio {
     /// Blocks: call it off the main thread.
     pub(crate) fn give_back(&self, agent: String) -> Result<airband_core::radio::GivenBack, RadioError> {
         Ok(self.link.call::<at::GiveBack>(None, &Nothing {}, &airband_core::radio::GiveBack { agent: agent.into() })?)
+    }
+
+    /// Have this computer bring an agent here from another of his computers (`POST /v1/radio/move`). It answers
+    /// once it has asked, before the agent has moved: what comes of it is said in the agent's chat.
+    pub(crate) fn move_here(&self, ask: &airband_core::peer::local::Move) -> Result<(), RadioError> {
+        self.done::<at::Move>(ask)
     }
 
     /// Tell the tower which coding tools he uses, the one he uses most first.

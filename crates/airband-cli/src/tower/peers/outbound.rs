@@ -14,13 +14,18 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 /// Why a call did not come back answered.
 #[derive(Debug)]
-enum NotCalled {
+pub(super) enum NotCalled {
     Unreachable(String),
     OtherVersion,
 }
 
 /// One request to another computer over the pair's channel toward it: its status and body.
-async fn call(_app: &App, to: &config::Peer, method: Method, path: &str, body: Value) -> Result<(u16, Value), NotCalled> {
+pub(super) async fn call(_app: &App, to: &config::Peer, method: Method, path: &str, body: Value) -> Result<(u16, Value), NotCalled> {
+    #[cfg(test)]
+    if let Some(other) = in_process::other(&to.name) {
+        let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() };
+        return Ok(Box::pin(inbound::answer(&other, &to.pair(), &call)).await);
+    }
     let keys = Keys::derive_peer(&to.secret, to.side.other()).map_err(NotCalled::Unreachable)?;
     // where the other computer pulls; one that said none is reached at no relay this build knows of
     let relay = to.relay.clone().ok_or_else(|| NotCalled::Unreachable("it pulls at no relay".into()))?;
@@ -141,7 +146,12 @@ async fn follow(app: &Arc<App>, id: &str) {
             tokio::time::sleep(LONGEST_PAUSE).await;
             continue;
         }
-        match rpc::<a2a::StreamResponse>(app, &to, a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: id.into() })).await {
+        // a few at a time: each holds a call open through the relay, which lets a channel have only so many
+        let room = app.peers.with(|st| st.following(&pair));
+        let Ok(_one) = room.acquire().await else { return };
+        let followed = rpc::<a2a::StreamResponse>(app, &to, a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: id.into() })).await;
+        drop(_one);
+        match followed {
             Ok(a2a::StreamResponse::Task(task)) => {
                 pause = FIRST_PAUSE;
                 if taken(app, id, task) {
@@ -269,4 +279,18 @@ pub(in crate::tower) async fn list(app: &App) -> PeersList {
         computers.push(Computer { name: p.name.clone(), agents });
     }
     PeersList { off: !cfg.peers_on, computers }
+}
+
+/// Another tower in the same test, reached by its name in place of through a relay.
+#[cfg(test)]
+pub(in crate::tower) mod in_process {
+    use super::*;
+    static OTHERS: std::sync::Mutex<Vec<(String, Arc<App>)>> = std::sync::Mutex::new(Vec::new());
+    /// Calls to a computer of this name reach this tower.
+    pub(in crate::tower) fn link(name: &str, app: &Arc<App>) {
+        crate::lock::held(&OTHERS).push((name.to_string(), app.clone()));
+    }
+    pub(super) fn other(name: &str) -> Option<Arc<App>> {
+        crate::lock::held(&OTHERS).iter().find(|(n, _)| n == name).map(|(_, a)| a.clone())
+    }
 }

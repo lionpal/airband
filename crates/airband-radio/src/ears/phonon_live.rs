@@ -166,7 +166,7 @@ fn phonon_live() {
         other => panic!("PHONON_LIVE_UNITS is gpu or ane, not {other}"),
     };
     let folder = env("AIRBAND_MODEL_DIR");
-    let device = crate::engines::HostDevice { engines: vec!["phonon-coreml".into()], os: "ios".into(), os_version: 18, os_build: String::new(), team_colours: 0 };
+    let device = crate::engines::HostDevice { engines: vec!["phonon-coreml".into()], os: "ios".into(), os_version: 18, os_build: String::new(), team_colours: 0, kind: crate::engines::DeviceKind::Phone };
     let m = crate::models::model(&env("AIRBAND_MODEL"), &device).expect("a listening model of the catalogue's that the phone runs");
     assert_eq!(m.job, Job::Ears);
     // Getting it ready, as the core does once after download (`choices.rs`, run_once): a second of quiet,
@@ -196,10 +196,10 @@ fn dictate(phonon: &Phonon, m: &crate::models::Model, folder: &str, wav: &str) {
     let sound_ms = pcm.len() as u128 / 32;
     println!();
     println!("{wav}");
-    let held = crate::engines::Held::of(m, folder.into());
+    let held = crate::engines::Held::of(m, folder.into(), crate::engines::DeviceKind::Phone);
     held.set_ready(true);
     let dir = Folder::new();
-    let ears = Ears::new(Arc::new(Senses { takes: crate::takes::Takes::open(&dir.path()).0, ..Senses::default() }));
+    let ears = Ears::new(Arc::new(Senses { takes: crate::takes::Takes::open(&dir.path(), crate::engines::DeviceKind::Phone).0, ..Senses::default() }));
     let mic = Spoken { phonon, left: Mutex::new(pcm.chunks(3200).map(<[u8]>::to_vec).collect()), read: Mutex::new(0), opened: Mutex::new(None), shown: Mutex::new(Vec::new()), readings: Mutex::new(Vec::new()) };
     // dictation: he opened the microphone himself and taps send as he finishes (`call.rs`)
     let heard = ears.hear_way(&mic, super::Mic::Model(held), true, Aim::default());

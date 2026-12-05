@@ -30,7 +30,7 @@ impl Radio {
         if kept.is_file() {
             return Ok(kept.display().to_string());
         }
-        airband_io::files::make_folder(&self.store.videos()).map_err(|_| RadioError::here("keep that video"))?;
+        airband_io::files::make_folder(&self.store.videos()).map_err(|_| RadioError::here("keep that video", self.host.device_kind()))?;
         self.fetch::<at::Video>(id, bytes, &kept, "video", got)?;
         self.store.prune_videos(Some(&kept));
         Ok(kept.display().to_string())
@@ -47,7 +47,7 @@ impl Radio {
         if kept.is_file() {
             return Ok(kept.display().to_string());
         }
-        airband_io::files::make_folder(&self.store.files()).map_err(|_| RadioError::here("keep that file"))?;
+        airband_io::files::make_folder(&self.store.files()).map_err(|_| RadioError::here("keep that file", self.host.device_kind()))?;
         self.fetch::<at::File>(id, bytes, &kept, "file", got)?;
         self.store.prune_files(Some(&kept));
         Ok(kept.display().to_string())
@@ -59,7 +59,7 @@ impl Radio {
     where
         E: airband_core::wire::Endpoint<Query = wire::PartQuery, Body = Nothing, Answer = airband_core::radio::PicturePart>,
     {
-        let unkept = |_| RadioError::here(&format!("keep that {what}"));
+        let unkept = |_| RadioError::here(&format!("keep that {what}"), self.host.device_kind());
         let partial = airband_io::files::beside(kept, ".part");
         let mut out = airband_io::files::for_writing(&partial).map_err(unkept)?;
         let part = airband_core::radio::PICTURE_PART as u64;
@@ -69,7 +69,7 @@ impl Radio {
             let starts: Vec<u64> = (0..AT_ONCE as u64).map(|k| from + k * part).filter(|s| *s == from || *s < bytes).collect();
             let parts: Vec<Result<airband_core::radio::PicturePart, RadioError>> = thread::scope(|scope| {
                 let asks: Vec<_> = starts.iter().map(|s| scope.spawn(move || self.link.call::<E>(Some(id), &wire::PartQuery { from: *s as u32 }, &Nothing {}).map_err(RadioError::from))).collect();
-                asks.into_iter().map(|a| a.join().unwrap_or_else(|_| Err(RadioError::here(&format!("fetch that {what}"))))).collect()
+                asks.into_iter().map(|a| a.join().unwrap_or_else(|_| Err(RadioError::here(&format!("fetch that {what}"), self.host.device_kind())))).collect()
             });
             for (start, answer) in starts.into_iter().zip(parts) {
                 let answer = match answer {
@@ -82,7 +82,7 @@ impl Radio {
                     break 'parts Err(crate::choices::told(format!("Your computer sent only part of that {what}.")));
                 }
                 if std::io::Write::write_all(&mut out, &data).is_err() {
-                    break 'parts Err(RadioError::here(&format!("keep that {what}")));
+                    break 'parts Err(RadioError::here(&format!("keep that {what}"), self.host.device_kind()));
                 }
                 from = answer.next as u64;
                 got(from);

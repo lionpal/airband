@@ -1,8 +1,9 @@
 //! What another of his computers asks of this one, opened with the pair's key by the relay link: A2A's methods on
-//! `POST /v1/peer/a2a`, and the agents' cards on `GET /v1/peer/cards`. Nothing else. Every other path, every
-//! radio route among them, is refused `not_allowed`, so a peer can never send an utterance, answer a permission
-//! card, change a setting, start an agent by itself, take one over or switch an account. The rule is which key
-//! opened the request, never what it says.
+//! `POST /v1/peer/a2a`, the agents' cards on `GET /v1/peer/cards`, and a session moving to it on
+//! `/v1/peer/move…` (`moving`, refused unless he lets this computer give sessions away). Nothing else. Every
+//! other path, every radio route among them, is refused `not_allowed`, so a peer can never send an utterance,
+//! answer a permission card, change a setting, start an agent by itself, take one over or switch an account. The
+//! rule is which key opened the request, never what it says.
 use super::*;
 use airband_core::radio::wire::{Endpoint, Refusal};
 use airband_core::relay::Call;
@@ -21,6 +22,10 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     let route = (call.method, call.path.as_str());
     let a2a_route = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
     let cards_route = (<peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH);
+    // a session moving to the computer that asks: answered only while he lets this one give them away
+    if let Some(answer) = moving::answer(app, pair, call).await {
+        return (200, answer);
+    }
     if route != a2a_route && route != cards_route {
         return refused(Refusal::NotAllowed);
     }

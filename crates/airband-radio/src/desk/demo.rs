@@ -58,7 +58,7 @@ impl Desk {
             let mut state = self.shared.state.lock().unwrap();
             if state.computers.is_empty() { state.demo.set(true) } else { None }
         };
-        if let Some(lost) = lost.and_then(crate::kept::Save::write) {
+        if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
             self.shared.host.note(lost);
         }
         self.resume_demo();
@@ -133,7 +133,7 @@ impl Desk {
             let forgotten = demo.map(|demo| forget(&mut state, demo));
             kept.into_iter().chain(forgotten.into_iter().flatten()).collect()
         };
-        let lost: Vec<String> = saves.into_iter().filter_map(crate::kept::Save::write).collect();
+        let lost: Vec<String> = saves.into_iter().filter_map(|s| s.write(self.shared.chooser.kind())).collect();
         if let Some(Computer { origin: Origin::Demo(tower), .. }) = demo {
             tower.leave();
         }

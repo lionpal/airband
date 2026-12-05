@@ -214,7 +214,7 @@ struct Question: View {
             }
         }
         .contextMenu { LineMenu(m: m) }
-        .sheet(isPresented: $showContext) { ContextView(m: m).environmentObject(model) }
+        .sheet(isPresented: $showContext) { ContextView(m: m).environmentObject(model).windowButtons() }
         #if DEBUG
         // development only: `-airband.devContext <callsign>` opens that agent's question, for a screenshot,
         // and `-airband.devPick <callsign>` picks it, as a tap on the sentence would

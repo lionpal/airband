@@ -22,14 +22,14 @@ pub(crate) struct Kept {
     /// The record of how requests went, beside the saved chat on this device.
     pub(crate) trail: Arc<crate::link::Trail>,
 }
-/// What he is told of an answer his computer could not take yet, after why.
-pub(crate) fn kept_for_later() -> String {
-    format!("It is on this {} and goes when it can.", crate::device_words::Device::here().word())
+/// What he is told of an answer his computer could not take yet, after why, on this kind of device.
+pub(crate) fn kept_for_later(on: DeviceKind) -> String {
+    format!("It is on {} and goes when it can.", on.this())
 }
 
 impl Kept {
     pub(crate) fn open(data_dir: &str, host: Arc<dyn RadioHost>) -> Kept {
-        let trail = crate::link::Trail::open((!data_dir.is_empty()).then(|| std::path::Path::new(data_dir).join("trail.json")));
+        let trail = crate::link::Trail::open((!data_dir.is_empty()).then(|| std::path::Path::new(data_dir).join("trail.json")), host.device_kind());
         Kept { session: Arc::default(), store: Arc::new(Store::open(data_dir, Some(host))), trail }
     }
 }
@@ -647,7 +647,7 @@ impl Radio {
         }
         self.enqueue(out);
         let failed = failed.expect("every try that did not return failed");
-        AnswerOutcome::KeptForLater { why: format!("{} {}", failed.said(), kept_for_later()) }
+        AnswerOutcome::KeptForLater { why: format!("{} {}", failed.said(), kept_for_later(self.host.device_kind())) }
     }
 
 }

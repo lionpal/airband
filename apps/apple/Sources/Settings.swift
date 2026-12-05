@@ -61,6 +61,8 @@ struct SetupView: View {
                         // off until he turns it on; on, an agent there is started without a card (his chat still says so)
                         if model.settings?.peers == true {
                             Toggle("Agents can start agents", isOn: Binding(get: { model.settings?.peersStart == true }, set: { model.desk.setPeersStart(on: $0); model.refresh() }))
+                            // off until he turns it on; on, a session can be moved from one computer to another
+                            Toggle("Computers can take sessions from each other", isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() }))
                         }
                     } header: {
                         Text("Experimental")
@@ -118,7 +120,7 @@ struct SetupView: View {
                 .confirmationDialog(forgetting.map { "Forget \($0.name)?" } ?? "", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible, presenting: forgetting) { c in
                     Button("Forget", role: .destructive) { model.forget(c.id) }
                 } message: { _ in
-                    Text("Its agents leave this phone. Pair it again any time.")
+                    Text("Its agents leave this \(DeviceKind.here.word). Pair it again any time.")
                 }
                 if model.paired && !model.view.demo {
                     Section {
