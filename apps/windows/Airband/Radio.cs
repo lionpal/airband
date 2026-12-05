@@ -169,7 +169,7 @@ sealed partial class Radio : DeskHost
         // Windows 11 still says 10: its builds from 22000 on are 11
         var major = (uint)(v.Major == 10 && v.Build >= 22000 ? 11 : v.Major);
         // no engine of its own: the listening model runs in the core (its phonon-onnx engine)
-        return new HostDevice(Engines: [], Os: "windows", OsVersion: major, OsBuild: v.Build.ToString(), TeamColours: (byte)Colours.Teams.Length, Kind: DeviceKind.Pc);
+        return new HostDevice(Engines: [], Os: "windows", OsVersion: major, OsBuild: v.Build.ToString(), TeamColours: (byte)Colours.Teams.Length, Arch: "", Kind: DeviceKind.Pc);
     }
 
     void DeskHost.Changed() => ui.TryEnqueue(Refresh);
