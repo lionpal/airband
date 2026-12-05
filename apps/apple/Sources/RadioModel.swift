@@ -107,6 +107,14 @@ import AppKit
         #endif
         // the desk keeps each team's colour and what the tile holds in the folder the extensions read
         if let folder = Together.folder { desk.useShared(folder: folder) }
+        #if DEBUG
+        // development only: `-airband.devForget YES` deletes what a trial kept in the Keychain (the pairing links
+        // and his keys) before anything is read, so a script that paired a test link leaves nothing behind
+        if Dev.flag("devForget") {
+            let gone = Keychain.delete("airband.links", in: .shared) && Keychain.delete("airband.keys", in: .appOnly)
+            NSLog("airband dev: the Keychain items %@", gone ? "are gone" : "could not be deleted")
+        }
+        #endif
         var kept = Keychain.links()
         #if DEBUG
         // development only: `xcrun simctl launch <sim> dev.airband.app -airband.devLink <pairing link>` pairs without the
@@ -232,7 +240,7 @@ import AppKit
     nonisolated static var ownFolder: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         #if os(macOS)
-        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.airband.mac")
+        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.airband.app")
         #else
         return support
         #endif

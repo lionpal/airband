@@ -29,8 +29,23 @@ enum Keychain {
     enum Place { case shared, appOnly }
     private static func named(_ place: Place) -> String? {
         let name = place == .shared ? group : privateGroup
+        #if os(macOS)
+        // a Mac build is signed with its groups or with none (one compiled here unsigned, to try): a group the
+        // app is not signed with is no place for it
+        return name.flatMap { signedGroups.contains($0) ? $0 : nil }
+        #else
         return name.flatMap { $0.isEmpty ? nil : $0 }
+        #endif
     }
+
+    #if os(macOS)
+    /// The Keychain groups this build was signed with, read from its own entitlements.
+    private static let signedGroups: Set<String> = {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let value = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) else { return [] }
+        return Set((value as? [String]) ?? [])
+    }()
+    #endif
 
     #if os(macOS)
     /// A Mac build signed with no group (one made here, to try) keeps what it is given for as long as it runs,

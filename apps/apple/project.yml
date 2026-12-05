@@ -151,18 +151,19 @@ targets:
         product: PhononCoreML
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.airband.mac
+        # the iPhone app's id: one app in App Store Connect, bought once for both (universal purchase), and the
+        # same Keychain groups by name. What it keeps stays in its own sandbox's container.
+        PRODUCT_BUNDLE_IDENTIFIER: dev.airband.app
         # Apple silicon only: the listening model's package uses Float16, which an Intel Mac has not
         ARCHS: arm64
         PRODUCT_NAME: Airband
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
-        # not in a sandbox yet, and so with no Keychain group or App Group of the phone's: the pairing links are
-        # kept only once the Mac app is signed with them (Shared.swift says why nothing is kept until then)
+        # in the App Sandbox, as the Mac App Store has it (Mac/Airband.entitlements). The Keychain groups are the
+        # phone's (set above for every target), kept in the data protection keychain, so the pairing links stay
+        # across a relaunch. No App Group: a Mac app has no extension to share a folder with.
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_ENTITLEMENTS: Mac/Airband.entitlements
-        AIRBAND_KEYCHAIN_GROUP: ""
-        AIRBAND_KEYCHAIN_PRIVATE: ""
         AIRBAND_APP_GROUP: ""
         DEAD_CODE_STRIPPING: YES
     info:
