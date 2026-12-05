@@ -269,6 +269,5 @@ public sealed partial class MainWindow : Window
     }
 
     void GridClicked(object sender, RoutedEventArgs e) => GridShown.On = GridButton.IsChecked == true;
-    void PairTapped(object sender, TappedRoutedEventArgs e) => pairing.Ask(Root.XamlRoot);
     void LeaveDemoTapped(object sender, TappedRoutedEventArgs e) => radio.LeaveDemo();
 }
