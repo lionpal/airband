@@ -8,7 +8,7 @@ using uniffi.airband_radio;
 
 namespace Airband;
 
-sealed class Radio : DeskHost
+sealed partial class Radio : DeskHost
 {
     static Radio? shared;
     /// Opened once, on the window's thread, before the window.
@@ -16,7 +16,10 @@ sealed class Radio : DeskHost
 
     /// The app's own folder: %LOCALAPPDATA%\dev.airband.windows. The core keeps the chat and what he chose in
     /// `radio` there; the sealed keys and links are in `vault`.
-    public static string Folder { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "dev.airband.windows");
+    public static string Folder { get; } = Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DIR") is { Length: > 0 } dev
+        // development only: a copy built elsewhere runs on a folder of its own, beside the one he uses
+        ? dev
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "dev.airband.windows");
 
     public Desk Desk { get; }
     /// What the window shows, as the desk last gave it. Nothing until the first refresh.
@@ -166,6 +169,8 @@ sealed class Radio : DeskHost
     void DeskHost.Changed() => ui.TryEnqueue(Refresh);
     public void Status(RadioStatus status) { }
     public void Note(string text) => ui.TryEnqueue(() => Problem?.Invoke(text));
+    /// Tell him something, on the window's thread.
+    public void Say(string text) => ui.TryEnqueue(() => Problem?.Invoke(text));
     public void Hearing(string text) { }
     public void Words(string text, uint[] starts, uint[] atMs) { }
     public bool Watching() => front;

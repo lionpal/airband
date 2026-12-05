@@ -12,7 +12,7 @@ public static class Program
     static int Main(string[] args)
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
-        var main = AppInstance.FindOrRegisterForKey("dev.airband.windows");
+        var main = AppInstance.FindOrRegisterForKey("dev.airband.windows " + Radio.Folder.ToLowerInvariant());
         if (!main.IsCurrent)
         {
             var opened = AppInstance.GetCurrent().GetActivatedEventArgs();

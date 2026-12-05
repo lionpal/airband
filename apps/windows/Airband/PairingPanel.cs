@@ -10,7 +10,7 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace Airband;
 
-sealed class PairingPanel : Grid
+sealed partial class PairingPanel : Grid
 {
     readonly Radio radio;
     readonly ProgressRing ring = new() { IsActive = true, Width = 28, Height = 28 };

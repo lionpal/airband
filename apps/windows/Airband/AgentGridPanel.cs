@@ -12,7 +12,7 @@ using uniffi.airband_radio;
 
 namespace Airband;
 
-sealed class AgentGridPanel : Grid
+sealed partial class AgentGridPanel : Grid
 {
     /// How many of an agent's newest lines a box draws: more than fit, so it is always full to its top.
     const uint Lines = 8;

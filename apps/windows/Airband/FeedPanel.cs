@@ -10,7 +10,7 @@ using Windows.System;
 
 namespace Airband;
 
-sealed class FeedPanel : Grid
+sealed partial class FeedPanel : Grid
 {
     readonly Radio radio;
     readonly ListView list = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = false, Padding = new Thickness(12, 0, 12, 8) };
