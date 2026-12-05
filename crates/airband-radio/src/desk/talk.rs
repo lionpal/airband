@@ -82,13 +82,13 @@ impl State {
 /// (an outbox, or for files to arrive) they are taken back and never sent. Words already handed to a request
 /// may still arrive.
 fn take_back(shared: &Arc<Shared>, take: &str) {
-    let radios: Vec<Arc<Radio>> = {
+    let (radios, leaving) = {
         let mut state = shared.state.lock().unwrap();
-        if state.after_files.as_ref().is_some_and(|w| w.said.as_deref() == Some(take)) {
-            state.after_files = None;
-        }
-        state.computers.iter().map(|c| c.radio.clone()).collect()
+        let waiting = state.after_files.iter().find(|w| w.said.as_deref() == Some(take)).map(|w| w.id.clone());
+        let leaving = waiting.and_then(|id| super::uploads::let_go(&mut state, &id)).map(|_| super::uploads::settled(&mut state)).unwrap_or_default();
+        (state.computers.iter().map(|c| c.radio.clone()).collect::<Vec<_>>(), leaving)
     };
+    super::uploads::go(shared, leaving);
     for radio in radios {
         radio.withdraw(take);
     }

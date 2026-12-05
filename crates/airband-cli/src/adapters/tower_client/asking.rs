@@ -84,6 +84,9 @@ pub(crate) fn put_each<T: Send + 'static>(asking: &std::sync::Arc<std::sync::Mut
 pub(crate) enum Answer {
     /// He answered: yes or no, and with a no the reason he gave, if any.
     Said(bool, String),
+    /// He picked these of the answers a question that takes several offered ([`airband_core::agent::Asked::multiple`]),
+    /// in the order it offered them.
+    Picked(Vec<String>),
     /// Nobody was there to ask (no tower, or no radio), so nothing was put in front of anyone.
     Nobody,
     /// It was put to him and he did not answer in the time the tower allows, or it was answered elsewhere.
@@ -121,6 +124,8 @@ fn withdrawn_for(heard: Still, ran_out: bool) -> airband_core::agent::LeaveWithd
 pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
     match ask_him_while(request, None) {
         Answer::Said(allow, reason) => Some((allow, reason)),
+        // a tool that takes words takes several picked as one line of them
+        Answer::Picked(picked) => Some((false, Answered::Picked(picked).said())),
         Answer::Nobody | Answer::Unanswered | Answer::Lost => None,
     }
 }
@@ -131,26 +136,62 @@ pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
 /// one (`one_reply`), or each answer on its own for one that takes them so. Nothing when any of them goes
 /// unanswered, and then the tool asks all of them at its keyboard as it always has. For any tool whose adapter
 /// gives its questions.
-pub(crate) fn ask_each(request: &PermissionAsk, questions: &[airband_core::agent::Asked]) -> Option<Vec<String>> {
+pub(crate) fn ask_each(request: &PermissionAsk, questions: &[airband_core::agent::Asked]) -> Option<Vec<Answered>> {
     ask_each_while(request, questions, None).ok()
 }
 
 /// The same, for questions that can also be answered somewhere else meanwhile (at the tool's own screen), as
 /// `ask_him_while`: `still` is asked whether the tool still waits. Why it stopped when it did not get all his
 /// answers (never `Answer::Said`): nobody there, unanswered or settled elsewhere, or the tool no longer heard.
-pub(crate) fn ask_each_while(request: &PermissionAsk, questions: &[airband_core::agent::Asked], still: Option<&dyn Fn() -> Still>) -> Result<Vec<String>, Answer> {
+pub(crate) fn ask_each_while(request: &PermissionAsk, questions: &[airband_core::agent::Asked], still: Option<&dyn Fn() -> Still>) -> Result<Vec<Answered>, Answer> {
     ask_each_with(request, questions, |one| ask_him_while(one, still))
 }
 
 /// The same, with the way one question is put to him given: the tower, or a stand-in in a test.
-fn ask_each_with(request: &PermissionAsk, questions: &[airband_core::agent::Asked], mut ask: impl FnMut(&PermissionAsk) -> Answer) -> Result<Vec<String>, Answer> {
+fn ask_each_with(request: &PermissionAsk, questions: &[airband_core::agent::Asked], mut ask: impl FnMut(&PermissionAsk) -> Answer) -> Result<Vec<Answered>, Answer> {
     (0..questions.len())
         .map(|at| match ask(&one_of(request, questions, at)) {
-            // a question's answer comes back as his words, whichever way he gave them
-            Answer::Said(_, said) => Ok(said.trim().to_string()),
+            // a question's answer comes back as his words, whichever way he gave them, or as the several he picked
+            Answer::Said(_, said) => Ok(Answered::Words(said.trim().to_string())),
+            Answer::Picked(picked) => Ok(Answered::Picked(picked)),
             not => Err(not),
         })
         .collect()
+}
+
+/// His answer to one question an agent asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Answered {
+    /// His own words, or the one answer he tapped.
+    Words(String),
+    /// The answers he picked of a question that takes several, in the order it offered them.
+    Picked(Vec<String>),
+}
+
+/// Words he gave, in a test.
+#[cfg(test)]
+impl From<&str> for Answered {
+    fn from(words: &str) -> Self {
+        Answered::Words(words.into())
+    }
+}
+
+impl Answered {
+    /// As words, for a tool that takes words: several picked are one line, comma-separated, as Claude Code's own
+    /// screen gives a multiSelect answer.
+    pub(crate) fn said(&self) -> String {
+        match self {
+            Answered::Words(words) => words.clone(),
+            Answered::Picked(picked) => picked.join(", "),
+        }
+    }
+    /// The answers it holds one by one: the several he picked, or his words as the one.
+    pub(crate) fn each(&self) -> Vec<String> {
+        match self {
+            Answered::Words(words) => vec![words.clone()],
+            Answered::Picked(picked) => picked.clone(),
+        }
+    }
 }
 
 /// The request as it is put to him for one of the questions: that question alone, with its own answers, and,
@@ -158,12 +199,12 @@ fn ask_each_with(request: &PermissionAsk, questions: &[airband_core::agent::Aske
 fn one_of(request: &PermissionAsk, questions: &[airband_core::agent::Asked], at: usize) -> PermissionAsk {
     let q = &questions[at];
     let text = if questions.len() > 1 { format!("{} of {}: {}", at + 1, questions.len(), q.text.trim()) } else { q.text.trim().to_string() };
-    PermissionAsk { question: Some(airband_core::agent::Asked { text, choices: q.choices.clone() }), ..request.clone() }
+    PermissionAsk { question: Some(airband_core::agent::Asked { text, choices: q.choices.clone(), multiple: q.multiple }), ..request.clone() }
 }
 
 /// His answers to several questions as one reply, for a tool that takes one: each question, then what he said to it.
-pub(crate) fn one_reply(questions: &[airband_core::agent::Asked], answers: &[String]) -> String {
-    questions.iter().zip(answers).map(|(q, a)| format!("\"{}\": {}", q.text.trim(), a.trim())).collect::<Vec<_>>().join("\n")
+pub(crate) fn one_reply(questions: &[airband_core::agent::Asked], answers: &[Answered]) -> String {
+    questions.iter().zip(answers).map(|(q, a)| format!("\"{}\": {}", q.text.trim(), a.said().trim())).collect::<Vec<_>>().join("\n")
 }
 
 /// The same, for a request that can also be answered somewhere else meanwhile (at the tool's own screen):
@@ -198,6 +239,8 @@ pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> 
         use airband_core::agent::Leave;
         match now.state {
             Leave::Allow => return Answer::Said(true, String::new()),
+            // several he picked of a question that takes several: the typed list, not the words that say them
+            Leave::Deny if !now.picked.is_empty() => return Answer::Picked(now.picked),
             Leave::Deny => return Answer::Said(false, now.message),
             Leave::Pending => {}
             Leave::Nobody | Leave::Gone => return Answer::Unanswered,
@@ -233,7 +276,7 @@ mod tests {
     }
 
     fn several() -> (PermissionAsk, Vec<airband_core::agent::Asked>) {
-        let asked = |text: &str, choices: &[&str]| airband_core::agent::Asked { text: text.into(), choices: choices.iter().map(|c| c.to_string()).collect() };
+        let asked = |text: &str, choices: &[&str]| airband_core::agent::Asked { text: text.into(), choices: choices.iter().map(|c| c.to_string()).collect(), multiple: false };
         let questions = vec![asked("Which disk?", &["The NAS", "The internal disk"]), asked("How often?", &["Daily", "Weekly"])];
         let request = PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: crate::adapters::agent_with("a1", "test"), what: "ask you something".into(), detail: String::new(), question: Some(asked("Which disk?\n\nHow often?", &[])), until: None, settled_in: None };
         (request, questions)
@@ -254,8 +297,26 @@ mod tests {
         assert_eq!(put.iter().map(|q| (q.text.as_str(), q.choices.len())).collect::<Vec<_>>(), [("1 of 2: Which disk?", 2), ("2 of 2: How often?", 2)]);
         // an answer for each, in order; and as one reply, for a tool that takes one, each with its question
         let Ok(answers) = reply else { panic!("not every question was answered") };
-        assert_eq!(answers, ["The NAS", "said out loud: every Sunday"]);
+        assert_eq!(answers, [Answered::Words("The NAS".into()), Answered::Words("said out loud: every Sunday".into())]);
         assert_eq!(one_reply(&questions, &answers), "\"Which disk?\": The NAS\n\"How often?\": said out loud: every Sunday");
+    }
+
+    #[test]
+    fn a_question_that_takes_several_is_put_as_one_and_comes_back_as_all_he_picked() {
+        let (request, mut questions) = several();
+        questions[1].multiple = true;
+        let mut put = Vec::new();
+        let reply = ask_each_with(&request, &questions, |one| {
+            put.push(one.question.clone().unwrap());
+            if put.len() == 1 { Answer::Said(false, "The NAS".into()) } else { Answer::Picked(vec!["Daily".into(), "Weekly".into()]) }
+        });
+        // the card says it takes several
+        assert_eq!(put.iter().map(|q| q.multiple).collect::<Vec<_>>(), [false, true]);
+        let Ok(answers) = reply else { panic!("not every question was answered") };
+        assert_eq!(answers[1], Answered::Picked(vec!["Daily".into(), "Weekly".into()]));
+        assert_eq!(answers[1].each(), ["Daily", "Weekly"]);
+        // a tool that takes words gets them comma-separated, as Claude Code's own screen gives a multiSelect answer
+        assert_eq!(one_reply(&questions, &answers), "\"Which disk?\": The NAS\n\"How often?\": Daily, Weekly");
     }
 
     #[test]

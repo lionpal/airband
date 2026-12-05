@@ -1,5 +1,6 @@
 //! The menu at the top of one agent's own chat, in place of its Stop button: Stop, each of its settings with
-//! what it is now (a submenu to pick another), Take over, Archive and End; or, for one he put away, Unarchive.
+//! what it is now (a submenu to pick another), Rename, Move to another team, Take over, Archive and End; or,
+//! for one he put away, Unarchive.
 //! What it holds, what can be picked and what asks him first is all decided here (by the core's rules,
 //! `airband_core::settings`); the host only draws [`DeskAgentMenu`]. A setting is changed at once
 //! ([`Desk::set_setting`]) and never kept for later: while its computer is away the values are shown as last
@@ -26,6 +27,11 @@ pub enum DeskMenuItem {
     /// Stop what it is doing, asked first ([`Desk::ask_stop`]).
     Stop,
     Setting { setting: DeskSetting },
+    /// Give it a name of its own ([`Desk::rename_agent`]), asked in a box holding the name it has.
+    Rename,
+    /// Put it in another team: the teams on its own computer ([`DeskMember::move_to`]), or a new one
+    /// ([`Desk::move_agent`]). Why it can go to none shown is [`DeskMember::cannot_move`].
+    Move,
     /// Take it over from his terminal (asked first, as everywhere).
     TakeOver,
     /// Hand a session the tower runs back to a terminal of his own: its computer answers with the command to run.
@@ -112,6 +118,12 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
             .collect();
         let now = s.shown.clone().unwrap_or_else(|| airband_core::settings::NOT_KNOWN.into());
         items.push(DeskMenuItem::Setting { setting: DeskSetting { id: s.id.clone(), name: s.name.clone(), now, choices, editable, note } });
+    }
+    if agent.renames && online {
+        items.push(DeskMenuItem::Rename);
+    }
+    if online {
+        items.push(DeskMenuItem::Move);
     }
     if agent.take_over && online {
         items.push(DeskMenuItem::TakeOver);
@@ -211,7 +223,7 @@ mod tests {
     use airband_core::settings::{Role, Setting, SettingChoice};
 
     fn agent(archived: bool) -> ChatAgent {
-        ChatAgent { gives_back: false, id: "a1".into(), callsign: "shop one".into(), badge: String::new(), group: String::new(), team: "t".into(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: true, terminal: false, ends: true, stops: Some(true), model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), taking_over: None, settings: 0, archived }
+        ChatAgent { renames: true, gives_back: false, id: "a1".into(), callsign: "shop one".into(), badge: String::new(), group: String::new(), team: "t".into(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: true, terminal: false, ends: true, stops: Some(true), model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), taking_over: None, settings: 0, archived, team_key: None, folder_key: None }
     }
     fn settings(changes: Changes) -> AgentSettings {
         let choice = |id: &str, widest: bool| SettingChoice { id: id.into(), name: id.into(), widest };
@@ -225,9 +237,9 @@ mod tests {
     }
 
     #[test]
-    fn a_held_agents_menu_is_stop_its_settings_archive_and_end_and_only_the_widest_asks_first() {
+    fn a_held_agents_menu_is_stop_its_settings_rename_move_archive_and_end_and_only_the_widest_asks_first() {
         let m = menu(&agent(false), true, Some(&settings(Changes::Live)), true);
-        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Archive, DeskMenuItem::End]));
+        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::Move, DeskMenuItem::Archive, DeskMenuItem::End]));
         let DeskMenuItem::Setting { setting: model } = &m.items[1] else { unreachable!() };
         assert_eq!((model.now.as_str(), model.editable, model.note.as_deref()), ("Big", true, None));
         assert_eq!(model.choices.iter().map(|c| c.chosen).collect::<Vec<_>>(), [true, false]);
@@ -237,13 +249,16 @@ mod tests {
         assert_eq!(asks, [None, Some(DeskConfirm { title: "Let shop one run everything without asking?".into(), yes: "Allow everything".into() })]);
         // one that cannot be stopped now has no Stop
         let idle = menu(&agent(false), false, None, true);
-        assert!(matches!(idle.items.as_slice(), [DeskMenuItem::Archive, DeskMenuItem::End]));
+        assert!(matches!(idle.items.as_slice(), [DeskMenuItem::Rename, DeskMenuItem::Move, DeskMenuItem::Archive, DeskMenuItem::End]));
+        // one whose computer is too old to rename it has no Rename
+        let old = menu(&ChatAgent { renames: false, ..agent(false) }, false, None, true);
+        assert!(matches!(old.items.as_slice(), [DeskMenuItem::Move, DeskMenuItem::Archive, DeskMenuItem::End]));
     }
 
     #[test]
     fn one_taken_over_from_a_terminal_can_be_given_back_from_its_menu() {
         let given = ChatAgent { gives_back: true, ..agent(false) };
-        assert!(matches!(menu(&given, false, None, true).items.as_slice(), [DeskMenuItem::GiveBack, DeskMenuItem::Archive, DeskMenuItem::End]));
+        assert!(matches!(menu(&given, false, None, true).items.as_slice(), [DeskMenuItem::Rename, DeskMenuItem::Move, DeskMenuItem::GiveBack, DeskMenuItem::Archive, DeskMenuItem::End]));
         // not while its computer is offline
         assert!(!menu(&given, false, None, false).items.contains(&DeskMenuItem::GiveBack));
     }
@@ -252,7 +267,7 @@ mod tests {
     fn a_watched_agents_settings_are_shown_and_changed_by_taking_it_over() {
         let watched = ChatAgent { held: false, ends: false, take_over: true, ..agent(false) };
         let m = menu(&watched, false, Some(&settings(Changes::TakeOver)), true);
-        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::TakeOver, DeskMenuItem::Archive]));
+        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::Move, DeskMenuItem::TakeOver, DeskMenuItem::Archive]));
         let DeskMenuItem::Setting { setting } = &m.items[0] else { unreachable!() };
         assert_eq!((setting.editable, setting.note.as_deref()), (false, Some("Take over to change")));
     }

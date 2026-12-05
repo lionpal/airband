@@ -181,7 +181,8 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
 /// certain, and it goes to the agent that said it, whatever that agent is called now. When that agent has gone,
 /// his words are read against the room like any others.
 fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>) -> Result<Scene, Box<Session>> {
-    let within = |s: &Session| s.in_room(room);
+    // an agent he put away is meant only when he answers it, never by a guess
+    let within = |s: &Session| !s.archived && s.in_room(room);
     let inner = app.read();
     if let Some(target) = re.and_then(|id| inner.log.iter().find(|e| e.id == id)).and_then(|e| inner.sender(e)) {
         return Err(Box::new(target.clone()));
@@ -541,6 +542,22 @@ mod tests {
         assert!(settled_without_a_model(&one, false, true).is_none());
         // with nothing else they could mean, the one agent anywhere
         assert!(sure(settled_without_a_model(&one, false, false)));
+    }
+
+    /// An agent he archived is never one his words are guessed to be for: in its group the one left gets them.
+    #[tokio::test]
+    async fn an_archived_agent_is_never_guessed() {
+        use airband_core::agent::Event;
+        let app = crate::tower::http::tests::app("route-archived");
+        for id in ["a", "b"] {
+            let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with(id, "claude-code") };
+            crate::tower::intake::take(&app, airband_core::agent::AgentEvent::new(agent, Event::Checkin)).unwrap();
+        }
+        app.change().session("b").unwrap().archived = true;
+        let team = app.read().find("a").unwrap().team.to_string();
+        let Ok(scene) = scene(&app, "r", None, Some(&team)) else { panic!("no reply was tapped") };
+        assert_eq!(scene.all.iter().map(|s| s.agent.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert!(matches!(settled_without_a_model(&scene.all, true, true), Some(Routed::Sure(to)) if to[0].agent.id.as_str() == "a"));
     }
 
     #[tokio::test]

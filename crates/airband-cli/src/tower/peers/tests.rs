@@ -31,7 +31,12 @@ fn call(method: Method, path: &str, body: Value) -> Call {
 }
 
 fn send(to: &str, hop: u8, words: &str, thread: &str) -> Call {
-    let from = Teammate { computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()) };
+    send_as(to, hop, words, thread, false)
+}
+
+/// The same, or a request to start a new agent there (`start_agent`).
+fn send_as(to: &str, hop: u8, words: &str, thread: &str, start: bool) -> Call {
+    let from = Teammate { computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start };
     let message = a2a::Message { message_id: config::random_hex(8), context_id: Some(thread.into()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &from);
     let request = a2a::Request::new("r1", a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None })));
     call(Method::Post, "/v1/peer/a2a", serde_json::to_value(request).unwrap())
@@ -71,7 +76,7 @@ async fn a_peer_never_settles_a_card_even_naming_it() {
     agent(&app, "a1", "/w/shop");
     // a card open on his phone, as a tool's request puts it there
     let permit = "p1".to_string();
-    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, until: None, asker: None });
+    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
     // what a radio would send to answer it, sent by a peer
     let body = serde_json::json!({ "text": "allow", "re": permit });
     for (_, method, path) in radio_at::ALL {
@@ -151,6 +156,10 @@ async fn off_by_default_nothing_is_answered_or_introduced() {
     assert!(app.cfg().peers_on);
     assert_eq!(introduce(intro).await, 200);
     assert_eq!(app.cfg().peers.len(), 2);
+    // agents starting agents is off until his own switch for it, which the phone sends the same way
+    assert!(!app.cfg().peers_start);
+    assert_eq!(introduce(serde_json::json!({ "change": "starts", "on": true })).await, 200);
+    assert!(app.cfg().peers_start);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -160,7 +169,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th2".into(), asker: "a1".into(), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     turned_off(&app);
     assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
@@ -176,7 +185,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
 }
 
 async fn send_local(app: &Arc<App>, from: &str) -> peer::local::TaskView {
-    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None };
+    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false };
     outbound::send(app, ask).await
 }
 
@@ -205,10 +214,57 @@ async fn a_message_for_a_team_with_no_agent_puts_a_card_to_him_that_names_who_as
     let permit = card.permit.clone().unwrap();
     assert_eq!(app.read().permits.get(&permit).and_then(|p| p.asker.clone()).as_deref(), Some("windows · airband one"));
     // he says no: the task ends rejected, and nothing was delivered or started
-    app.change().close_permit(&permit, permit::Ended::Answered { allow: false, reason: String::new(), radio: "phone".into() });
+    app.change().close_permit(&permit, permit::Ended::Answered { allow: false, reason: String::new(), picked: Vec::new(), radio: "phone".into() });
     let rejected = || app.peers.look(|st| st.inbound.get(&t.id).map(|t| (t.state, t.note.refused.clone())));
     until(|| rejected() == Some((TaskState::Rejected, Some(Refused::NotStarted)))).await;
     assert!(crate::lock::held(&ways.0).is_empty());
+}
+
+/// A tower that lets agents start agents, with a usual launcher that hands an agent off, and a team whose agent
+/// has gone, in a folder that is there.
+fn tower_that_starts(name: &str, starts: bool) -> (Arc<App>, Arc<FakeWays>, std::path::PathBuf) {
+    let ways = Arc::new(FakeWays::default());
+    let folder = std::env::temp_dir().join(format!("airband-peer-start-{}", config::random_hex(4))).join("shop");
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings = serde_json::json!({ "station": "mac", "peers_on": true, "peers_start": starts, "peers": [{ "name": "windows", "side": "a", "secret": SECRET }], "launcher": "mine", "launchers": { "mine": { "harness": "tool-one", "argv": ["true"] } } });
+    let app = app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
+    (app, ways, folder)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_agents_starting_agents_on_one_is_started_at_once_with_a_line_that_says_so_and_no_card() {
+    let (app, _ways, folder) = tower_that_starts("peer-starts", true);
+    agent(&app, "a1", &folder.display().to_string());
+    app.change().remove("a1");
+    let t = sent_task(&app, send("shop", 2, WORDS, "th")).await;
+    assert_eq!(t.said_by::<Note>(peer::TEAMMATE).and_then(|n| n.waiting), None, "nothing waits on him");
+    // started by his usual launcher, which hands it off with the message as its task
+    let state = || app.peers.look(|st| st.inbound.get(&t.id).map(|t| t.state));
+    until(|| state() == Some(TaskState::Completed)).await;
+    let inner = app.read();
+    assert!(inner.log.iter().all(|e| e.permit.is_none()) && inner.permits.is_empty(), "no card");
+    let said = inner.log.iter().find(|e| e.full == cards::started_line("shop", "airband one", "windows")).expect("a line in his chat");
+    assert_eq!((said.from.as_str(), said.kind), ("windows · airband one", Some(Kind::Fyi)));
+    drop(inner);
+    // the hop limit still holds before anything starts
+    let past = sent_task(&app, send("shop", peer::HOP_MOST + 1, WORDS, "th2")).await;
+    assert_eq!(refused_of(&past), Some(Refused::HopLimit { hop: peer::HOP_MOST + 1 }));
+    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_to_start_an_agent_puts_his_card_while_he_has_not_let_agents_start_agents() {
+    let (app, _ways, folder) = tower_that_starts("peer-start-asks", false);
+    // an agent is running in that team: a start asks for a new one all the same, by the team's folder name
+    agent(&app, "a1", &folder.display().to_string());
+    let t = sent_task(&app, send_as("shop", 1, WORDS, "th", true)).await;
+    assert_eq!(t.said_by::<Note>(peer::TEAMMATE).and_then(|n| n.waiting), Some(Waiting::StartCard));
+    let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).cloned().expect("a card");
+    assert_eq!(card.leave.as_ref().unwrap().line().as_deref(), Some("Wants to start an agent in shop for airband one on windows. Allow?"));
+    // a team that is not here is refused with the teams there are
+    let none = sent_task(&app, send_as("nowhere", 1, WORDS, "th3", true)).await;
+    assert!(matches!(refused_of(&none), Some(Refused::NoSuchAgent { names }) if names == ["shop"]));
+    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }
 
 async fn until(what: impl Fn() -> bool) {
@@ -246,4 +302,92 @@ async fn radio_post(router: axum::Router, body: serde_json::Value) -> u16 {
         .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
         .unwrap();
     router.oneshot(ask).await.unwrap().status().as_u16()
+}
+
+#[test]
+fn his_coding_tools_are_given_airbands_server_and_keep_it_while_messages_between_computers_are_off() {
+    let home = std::env::temp_dir().join(format!("airband-peer-tools-{}", config::random_hex(4)));
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude.json"), "{\"numStartups\":1}").unwrap();
+    config::tests_home::set(home.clone());
+    let (app, _) = tower("peer-tools");
+    let server = || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap()["mcpServers"]["airband"].clone();
+    let mut was = ToolsTold::default();
+    tell_tools(&app, &mut was);
+    assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
+    assert_eq!(server()["command"].as_str().map(std::path::PathBuf::from), std::env::current_exe().ok());
+    // his switch for other computers changes what the server lists, not whether it is there: sending him files stays
+    app.settings.change(|cfg| cfg.peers_on = false).unwrap();
+    tell_tools(&app, &mut was);
+    assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
+    // nothing more is done once it is there
+    std::fs::write(home.join(".claude.json"), "{}").unwrap();
+    tell_tools(&app, &mut was);
+    assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{}");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// A radio's `GET` of one of the tower's routes: its status and body.
+async fn radio_get(router: axum::Router, path: &str) -> (u16, Value) {
+    use ::tower::ServiceExt;
+    let ask = axum::http::Request::builder()
+        .method("GET")
+        .uri(path)
+        .header("authorization", "Bearer radio")
+        .header(airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA)
+        .extension(crate::tower::http::RadioId("phone".into()))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let answer = router.oneshot(ask).await.unwrap();
+    let status = answer.status().as_u16();
+    let bytes = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_tasks_state() {
+    use airband_core::radio::{PeerParty, PeerState, PeerThread};
+    let (app, ways) = tower("peer-thread");
+    agent(&app, "a1", "/w/shop");
+    logged::take();
+    // the other computer asks the agent here, and it answers
+    let t = sent_task(&app, send("shop", 1, WORDS, "th1")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(3)).await;
+    turn_ended(&app, "a1", TurnEnd::Said("Shipped 0.9.19".into()));
+    tokio::time::sleep(Duration::from_millis(3)).await;
+    // then it asks back in the same conversation, and is still waiting on the answer
+    {
+        let mut inner = app.change();
+        line(&mut inner, "m-out", "mac · shop → windows · airband".into(), None, "Did the build pass?", peer_line("th1", Some("a1"), false));
+    }
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    // and a conversation of its own, which is not in it
+    sent_task(&app, send("shop", 1, "elsewhere", "th2")).await;
+
+    let router = crate::tower::http::router(app.clone());
+    let (status, body) = radio_get(router.clone(), "/v1/radio/thread/th1").await;
+    assert_eq!(status, 200, "{body}");
+    let thread: PeerThread = serde_json::from_value(body).unwrap();
+    let here = PeerParty { computer: "mac".into(), agent: here_name(&app.read(), "a1").unwrap() };
+    let there = PeerParty { computer: "windows".into(), agent: "airband one".into() };
+    let windows = PeerParty { computer: "windows".into(), agent: "airband".into() };
+    let said: Vec<(&str, &PeerParty, &PeerParty, bool, PeerState)> = thread.turns.iter().map(|t| (t.text.as_str(), &t.from, &t.to, t.answer, t.state)).collect();
+    assert_eq!(said, vec![(WORDS, &there, &here, false, PeerState::Done), ("Shipped 0.9.19", &here, &there, true, PeerState::Done), ("Did the build pass?", &here, &windows, false, PeerState::Working)]);
+    assert_eq!(thread.turns[0].task, t.id);
+    // each of its lines in the chat says which conversation it is, and which agent here; the answer is that
+    // agent's own, which its chat already has
+    let peer_of = |id: &str| {
+        let inner = app.read();
+        inner.entry(id).and_then(|e| inner.message(e).peer)
+    };
+    let asked = peer_of(thread.turns[0].id.as_str()).unwrap();
+    assert_eq!((asked.thread.as_str(), asked.agent.as_ref().map(|a| a.as_str()), asked.own_answer), ("th1", Some("a1"), false));
+    assert!(peer_of(thread.turns[1].id.as_str()).unwrap().own_answer);
+    // one this computer has none of is gone
+    let (status, _) = radio_get(router, "/v1/radio/thread/nothing").await;
+    assert_eq!(status, Refusal::Gone.status());
+    // and the log never has the words
+    let log = logged::take();
+    assert!(!log.iter().any(|l| l.contains("secret-plan") || l.contains("Shipped") || l.contains("build pass")), "{log:?}");
 }

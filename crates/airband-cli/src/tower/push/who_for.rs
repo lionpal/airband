@@ -98,7 +98,7 @@ pub(super) fn who_for_notice(inner: &Inner, station: &str, question: &QuestionId
     let candidates = options.iter().map(|s| Candidate { agent: s.agent.id.as_str().into(), name: inner.called(s).shown, badge: s.callsign.badge(), computer: station.into() }).collect();
     let cut = words.chars().count() > WORDS_MOST;
     let who_for = WhoFor { held: question.clone(), words: airband_core::prose::cut(words, WORDS_MOST), cut, candidates };
-    Notice { id: question.to_string(), station: station.into(), text: Say::WhoFor(&said).said(), who_for: Some(who_for), ..Notice::default() }
+    Notice { id: question.to_string(), station: station.into(), text: Say::WhoFor(&said).said(), who_for: Some(who_for), asking: Some(super::asking_now(inner)), ..Notice::default() }
 }
 
 /// A "Who is that for?" is settled: the notification that asked it, if one did, is taken down.

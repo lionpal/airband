@@ -20,7 +20,8 @@ struct AirbandMacApp: App {
     var body: some Scene {
         // one window, as the phone has one screen: a second would be a second chat of the same desk
         Window("airband", id: "main") {
-            FeedView()
+            // the chat, or the grid of agents at work in its place (MacRoot.swift)
+            MacRoot()
                 .environmentObject(model)
                 .onAppear { Timings.mark("shown") }
                 .onOpenURL { model.open($0) }
@@ -49,12 +50,18 @@ extension FocusedValues {
     @Entry var feedActions: FeedActions?
 }
 
-/// The menus: a new agent, Settings, and talking, each with its key.
+/// The menus: the grid, a new agent, Settings, and talking, each with its key.
 struct MacCommands: Commands {
     @ObservedObject var model: RadioModel
     @FocusedValue(\.feedActions) private var actions
+    @ObservedObject var grid = GridShown.shared
 
     var body: some Commands {
+        CommandGroup(before: .toolbar) {
+            Button(grid.on ? "Show Chat" : "Show Grid") { grid.on.toggle() }
+                .keyboardShortcut("g")
+                .disabled(!model.paired)
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Agent") { actions?.newAgent() }
                 .keyboardShortcut("n")

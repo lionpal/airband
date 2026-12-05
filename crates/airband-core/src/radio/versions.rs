@@ -53,7 +53,7 @@ impl InVersion for Feed {
 
 impl InVersion for Message {
     fn in_version(self, version: u32) -> Self {
-        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, read, own_session, delivery, seen, permission, pictures, agent, rev, links, open, not_read, news, note } = self;
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer } = self;
         Message {
             seq,
             id,
@@ -70,6 +70,8 @@ impl InVersion for Message {
             long,
             options,
             recommended,
+            // a question that takes several answers is new within 9
+            multiple: version >= 9 && multiple,
             read,
             own_session,
             delivery,
@@ -77,6 +79,8 @@ impl InVersion for Message {
             permission,
             // a picture's video is new in 9
             pictures: pictures.into_iter().map(|p| if version >= 9 { p } else { Picture { video: None, ..p } }).collect(),
+            // a file with no picture is new within 9
+            files: if version >= 9 { files } else { Vec::new() },
             agent,
             rev,
             links,
@@ -84,14 +88,16 @@ impl InVersion for Message {
             not_read: not_read.in_version(version),
             news,
             note: note.in_version(version),
+            // a message between his computers' agents is new within 9
+            peer: if version >= 9 { peer } else { None },
         }
     }
 }
 
 impl InVersion for RosterEntry {
     fn in_version(self, version: u32) -> Self {
-        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops, taking_over, gives_back, settings, archived } = self;
-        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, taking_over: if version >= 9 { taking_over } else { None }, gives_back: if version >= 9 { gives_back } else { None }, settings: if version >= 9 { settings } else { 0 }, archived: version >= 9 && archived }
+        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops, taking_over, gives_back, settings, archived, renames, takes_over, team_key, folder_key } = self;
+        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, taking_over: if version >= 9 { taking_over } else { None }, gives_back: if version >= 9 { gives_back } else { None }, settings: if version >= 9 { settings } else { 0 }, archived: version >= 9 && archived, renames: if version >= 9 { renames } else { None }, takes_over: if version >= 9 { takes_over } else { None }, team_key: if version >= 9 { team_key } else { None }, folder_key: if version >= 9 { folder_key } else { None } }
     }
 }
 

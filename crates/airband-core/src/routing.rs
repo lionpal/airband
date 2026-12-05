@@ -1,9 +1,14 @@
 //! Callsigns: what an agent is called on the radio, read and written. Team names are in `team`, typed tags in `tags`.
 
+mod project;
 mod tags;
 mod team;
+pub use project::TeamKey;
 pub use tags::*;
 pub use team::*;
+
+/// The most letters a name he gives an agent has, after its team's name.
+pub const AGENT_NAME_MOST: usize = 32;
 
 const WORDS: [&str; 13] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 
@@ -49,6 +54,22 @@ impl Callsign {
         let lead = (1..=words.len()).rev().find(|&n| leads.contains(&words[..n].concat())).unwrap_or(0);
         let rest: Vec<String> = words[lead..].iter().take(4).map(|w| number_word(w)).collect();
         (!rest.is_empty()).then(|| Callsign { project, number: rest.join(" "), named: true })
+    }
+    /// The callsign a name he typed for an agent gives it, in its team: what follows the team's name. Typed with
+    /// the team's name in front ("shop refunds" in shop) or without ("refunds"), it is shop refunds; the team's
+    /// name alone names it that ("shop", shown once). A number alone is a number ("4" is shop four). The one
+    /// check every name he types for an agent goes through; `Err` says what a name must be.
+    pub fn given(team: &str, typed: &str) -> Result<Callsign, String> {
+        let typed = norm(typed);
+        let words: Vec<&str> = typed.split(' ').filter(|w| !w.is_empty()).collect();
+        let lead = team.replace(' ', "");
+        let skip = (1..words.len()).rev().find(|&n| words[..n].concat() == lead).unwrap_or(0);
+        let number = words[skip..].iter().map(|w| number_word(w)).collect::<Vec<_>>().join(" ");
+        if number.is_empty() || number.chars().count() > AGENT_NAME_MOST {
+            return Err(format!("An agent\u{2019}s name is letters and numbers, {AGENT_NAME_MOST} at most."));
+        }
+        let named = figure(&number).is_none();
+        Ok(Callsign { project: team.to_string(), number, named })
     }
     /// As a screen shows it: a number as a figure ("shop 3"), a name he gave as he gave it ("warehouse
     /// removals").
@@ -247,6 +268,24 @@ pub fn agent_called(agents: &[Listed], named: &str) -> Found<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_name_he_types_for_an_agent_is_what_follows_its_team_however_he_types_it() {
+        let given = |team: &str, typed: &str| Callsign::given(team, typed).map(|c| (c.text(), c.named));
+        assert_eq!(given("shop", "Refunds"), Ok(("shop refunds".into(), true)));
+        // with the team in front, or spaced out, or with stray marks: the same
+        assert_eq!(given("shop", "  shop  refunds! "), Ok(("shop refunds".into(), true)));
+        assert_eq!(given("companies airband", "companies airband login fix"), Ok(("companies airband login fix".into(), true)));
+        // the team's name alone names it that
+        assert_eq!(given("shop", "shop"), Ok(("shop shop".into(), true)));
+        // a number alone is a number, as the tower writes it
+        assert_eq!(given("shop", "4"), Ok(("shop four".into(), false)));
+        assert_eq!(given("shop", "shop 13"), Ok(("shop 13".into(), false)));
+        // nothing, or too long, is refused with what a name must be
+        assert_eq!(given("shop", " !! "), Err("An agent\u{2019}s name is letters and numbers, 32 at most.".into()));
+        assert!(given("shop", &"a".repeat(AGENT_NAME_MOST + 1)).is_err());
+        assert!(given("shop", &"a".repeat(AGENT_NAME_MOST)).is_ok());
+    }
+
     #[test]
     fn an_agent_goes_by_its_own_name_alone_unless_that_would_not_tell_it_apart() {
         let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named };

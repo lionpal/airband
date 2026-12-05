@@ -91,6 +91,10 @@ pub enum Change {
     /// computer before any introduction, and again whenever he changes it. Off, a computer is introduced to
     /// nothing and answers no other.
     Switch { on: bool },
+    /// His switch for agents starting agents (experimental, off until he turns it on): on, a message for a team
+    /// with no agent running here starts one with his usual launcher, and a line in his chat says so; off, a card
+    /// on his phone asks him first. A tower that does not know it refuses it, and asks as before.
+    Starts { on: bool },
     Introduce(Introduction),
     /// The pair this tower knows by [`pair_of`] is over: both its channels close.
     Stop { pair: String },
@@ -143,6 +147,11 @@ pub struct Teammate {
     /// The agent asked for, as the asking agent named it (`<computer>/<agent>`'s second part).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+    /// The asking agent wants a new agent started in the team or folder `to` names, whether or not one is
+    /// running there (`start_agent`). Started as any other start is: by his card, or by itself when he lets
+    /// agents start agents. A tower that does not know it reads it as a message for that team.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start: bool,
 }
 
 /// The hop of a message an agent sends: 1 on its own or for him, one more than the message that started its
@@ -335,11 +344,15 @@ pub mod local {
         /// The thread it goes on (A2A's `contextId`): a new one when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub thread: Option<String>,
+        /// Start a new agent in the team or folder `to` names, with `text` as its first message
+        /// ([`super::Teammate::start`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub start: bool,
     }
 
     impl std::fmt::Debug for Send {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("Send").field("from", &self.from).field("to", &self.to).field("text", &crate::redact::Withheld(&self.text)).field("thread", &self.thread).finish()
+            f.debug_struct("Send").field("from", &self.from).field("to", &self.to).field("text", &crate::redact::Withheld(&self.text)).field("thread", &self.thread).field("start", &self.start).finish()
         }
     }
 
@@ -446,6 +459,17 @@ mod tests {
         assert_eq!((written["change"].as_str(), written["side"].as_str()), (Some("introduce"), Some("b")));
         assert_eq!(serde_json::from_value::<Change>(written).unwrap(), intro);
         assert_eq!(serde_json::from_str::<Change>(r#"{"change":"stop","pair":"0011"}"#).unwrap(), Change::Stop { pair: "0011".into() });
+        assert_eq!(serde_json::to_value(Change::Starts { on: true }).unwrap(), serde_json::json!({ "change": "starts", "on": true }));
+    }
+
+    #[test]
+    fn a_request_to_start_an_agent_rides_with_the_teammate_and_an_ordinary_message_says_nothing_of_it() {
+        let plain = Teammate { computer: "mac".into(), agent: "a1".into(), callsign: "airband one".into(), hop: 1, to: Some("airband".into()), start: false };
+        assert!(serde_json::to_value(&plain).unwrap().get("start").is_none(), "what an older tower reads, as before");
+        let start = Teammate { start: true, ..plain };
+        assert_eq!(serde_json::from_value::<Teammate>(serde_json::to_value(&start).unwrap()).unwrap(), start);
+        let older: Teammate = serde_json::from_str(r#"{"computer":"mac","agent":"a1","callsign":"x","hop":1}"#).unwrap();
+        assert!(!older.start);
     }
 
     #[test]

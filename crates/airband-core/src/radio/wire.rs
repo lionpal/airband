@@ -125,7 +125,7 @@ pub struct Asked {
     pub words: String,
 }
 
-/// `GET picture/{id}` and `GET video/{id}`: the part starting at this byte.
+/// `GET picture/{id}`, `GET video/{id}` and `GET file/{id}`: the part starting at this byte.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartQuery {
     #[serde(default)]
@@ -176,6 +176,8 @@ pub mod at {
         Picture: Get "/v1/radio/picture/{id}", PartQuery, Nothing => PicturePart;
         /// New in `airband.radio/9`: a video he attached, in parts, as [`Picture`]'s are.
         Video: Get "/v1/radio/video/{id}", PartQuery, Nothing => PicturePart;
+        /// New within `airband.radio/9`: a file an agent sent him ([`crate::radio::SentFile::id`]), in parts.
+        File: Get "/v1/radio/file/{id}", PartQuery, Nothing => PicturePart;
         ReadsOffered: Get "/v1/radio/reads", Nothing, Nothing => crate::radio::ReadsOffered;
         Reads: Post "/v1/radio/reads", Nothing, SetReads => ReadsSet;
         Message: Get "/v1/radio/message/{id}", MessageQuery, Nothing => MessageText;
@@ -208,6 +210,12 @@ pub mod at {
         Archive: Post "/v1/radio/archive", Nothing, ArchiveAgent => Done;
         /// New in `airband.radio/9`: introduce this computer to another of his, or end that ([`crate::peer`]).
         Peer: Post "/v1/radio/peer", Nothing, crate::peer::Change => Done;
+        /// New in `airband.radio/9`: give an agent a name of its own.
+        RenameAgent: Post "/v1/radio/agent/rename", Nothing, crate::radio::RenameAgent => AgentRenamed;
+        /// New in `airband.radio/9`: a conversation between agents on two of his computers, whole.
+        Thread: Get "/v1/radio/thread/{id}", Nothing, Nothing => crate::radio::PeerThread;
+        /// New in `airband.radio/9`: his choices about his teams, the same for every computer.
+        Teams: Post "/v1/radio/teams", Nothing, crate::radio::TeamChoices => Done;
     }
 }
 

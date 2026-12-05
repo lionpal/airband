@@ -26,6 +26,8 @@ pub(super) enum Say<'a> {
     SettingsUnread(&'a str),
     /// A team of this name is already here or on another of his computers.
     TeamNameTaken(&'a str),
+    /// Another agent here or on another of his computers is called this.
+    AgentNameTaken(&'a str),
     /// The team is not on this computer any more.
     TeamGone,
     /// The team is not on this computer any more, or its folder is gone.
@@ -38,6 +40,8 @@ pub(super) enum Say<'a> {
     PictureUnread,
     /// A video he attached could not be read.
     VideoUnread,
+    /// A file an agent sent him could not be read.
+    FileUnread,
     /// Who his words reached, and who they did not, by name.
     SentTo { sent: &'a [String], failed: &'a [String] },
     /// What to say to start an agent with work to do: in this project, or with none named.
@@ -93,6 +97,7 @@ impl Say<'_> {
             Say::RecordsUnchecked => "This computer could not check its records just now. It is sent again in a moment.".into(),
             Say::SettingsUnread(why) => format!("This computer's settings cannot be read right now: {why}"),
             Say::TeamNameTaken(name) => format!("There is already a team called {name}, here or on another of your computers."),
+            Say::AgentNameTaken(name) => airband_core::radio::rules::agent_name_taken(name),
             Say::TeamGone => "That team is not on this computer any more.".into(),
             Say::TeamOrFolderGone => "That team is not on this computer any more, or its folder is gone.".into(),
             Say::NoTeam(what) => match what {
@@ -101,6 +106,7 @@ impl Say<'_> {
             Say::FolderUnopened => "That folder cannot be opened from here.".into(),
             Say::PictureUnread => "airband could not read that picture.".into(),
             Say::VideoUnread => "airband could not read that video.".into(),
+            Say::FileUnread => "airband could not read that file.".into(),
             Say::SentTo { sent, failed } => airband_core::radio::rules::sent_to(sent, failed),
             Say::HowToLaunch(Some(project)) => format!("What should it do? Say launch {project}, then the task."),
             Say::HowToLaunch(None) => "What should it do? Say launch, then the task.".into(),

@@ -78,6 +78,13 @@ with Suite("scenarios") as s:
         question = s.must("its question is in the chat", until(lambda: said_by("b1", "Is the guide to go out today?")))
         team = next((a.get("team") for a in tower.roster() if a["id"] == "b1"), None)
         renamed = tower.http("POST", wire.path("RenameTeam"), {"team": team, "to": "handbook"})
+        # an agent he names from his phone: told what it is called now, and every radio says so
+        a1_was = next((a.get("callsign") for a in tower.roster() if a["id"] == "a1"), {})
+        named = tower.http("POST", wire.path("RenameAgent"), {"agent": "a1", "to": "  Invoices "})
+        a1 = next((a for a in tower.roster() if a["id"] == "a1"), {})
+        s.check("an agent he renames is called that at once, after its team's name", named[0] == 200 and (named[1] or {}).get("callsign", {}).get("number") == "invoices" and a1.get("callsign", {}).get("number") == "invoices" and a1.get("callsign", {}).get("named") and a1.get("renames") is True, (named, a1))
+        bad = tower.http("POST", wire.path("RenameAgent"), {"agent": "a1", "to": "!!"})[1]
+        s.check("a name with no letters is refused with why, and nothing is renamed", wire.refusal(bad) == "told" and wire.reason(bad) and next((a.get("callsign", {}).get("number") for a in tower.roster() if a["id"] == "a1"), None) == "invoices", (bad, a1_was))
         before = [m["id"] for m in tower.messages()]
         tower.restart()
         after = [m["id"] for m in tower.messages()]
@@ -85,6 +92,8 @@ with Suite("scenarios") as s:
         s.check("both agents are still on the radio", {"a1", "b1"} <= roster_ids(), roster_ids())
         b1 = next((a for a in tower.roster() if a["id"] == "b1"), {})
         s.check("a team he renamed keeps its name", renamed[0] == 200 and b1.get("callsign", {}).get("project") == "handbook", (renamed, b1.get("callsign"), b1.get("team")))
+        a1 = next((a for a in tower.roster() if a["id"] == "a1"), {})
+        s.check("an agent he renamed keeps its name", a1.get("callsign", {}).get("number") == "invoices", a1.get("callsign"))
         still = next((m for m in tower.messages() if m["id"] == question["id"]), {})
         s.check("a question that was open is still open", still.get("open") or still.get("needs_you"), still)
         # N12: an agent that has gone is let go, and that is kept: it does not come back with the next restart

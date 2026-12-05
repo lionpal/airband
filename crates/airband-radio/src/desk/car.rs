@@ -211,7 +211,7 @@ pub struct CarVoice {
     /// The agents he is talking with (the one, its team, or everyone), those working first: the picture the
     /// screen shows while it waits. No more than [`CAR_FACES`].
     pub faces: Vec<CarFace>,
-    /// Who of them is working, in a few words for the top of the screen ("Tama is working…", "6 working…"), which
+    /// Who of them is working, in a few words for the top of the screen ("Tama is working…", "6 agents are working…"), which
     /// can change while the screen is up. Empty when nobody is.
     pub busy: String,
     /// The agent he is talking with, by id, when it is one.
@@ -250,15 +250,17 @@ pub struct CarView {
     pub voice: CarVoice,
 }
 
-/// Who is working, in a few words: the one or two by name, more by how many. The phone's foot and the car's
+/// Who is working, in a few words: the one or two by name, more by how many, with the subagents they have
+/// running after a plus ("airband+3 is working", "7+3 agents are working"). The phone's foot and the car's
 /// voice screen both say it.
 #[uniffi::export]
-pub fn working_words(callsigns: Vec<String>) -> String {
+pub fn working_words(callsigns: Vec<String>, subagents: u32) -> String {
+    let plus = if subagents > 0 { format!("+{subagents}") } else { String::new() };
     match callsigns.as_slice() {
         [] => String::new(),
-        [one] => format!("{one} is working"),
-        [one, two] => format!("{one} and {two} are working"),
-        all => format!("{} working", all.len()),
+        [one] => format!("{one}{plus} is working"),
+        [one, two] if plus.is_empty() => format!("{one} and {two} are working"),
+        all => format!("{}{plus} agents are working", all.len()),
     }
 }
 
@@ -423,7 +425,8 @@ fn voice(view: &DeskView) -> CarVoice {
         .collect();
     faces.sort_by_key(|f| !f.working);
     let working: Vec<&str> = faces.iter().filter(|f| f.working).map(|f| f.callsign.as_str()).collect();
-    let busy = if working.is_empty() { String::new() } else { format!("{}\u{2026}", working_words(working.iter().map(|w| w.to_string()).collect())) };
+    let subagents = view.working.iter().map(|w| w.subagents).sum();
+    let busy = if working.is_empty() { String::new() } else { format!("{}\u{2026}", working_words(working.iter().map(|w| w.to_string()).collect(), subagents)) };
     faces.truncate(CAR_FACES);
     let with = member.map(|m| m.callsign.clone());
     let button = |action, title: &str, symbol: &str| CarVoiceButton { action, title: title.into(), symbol: symbol.into() };
@@ -449,18 +452,30 @@ fn voice(view: &DeskView) -> CarVoice {
 mod tests {
     use super::*;
 
+    #[test]
+    fn who_is_working_says_their_subagents_after_a_plus() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(working_words(names(&[]), 3), "");
+        assert_eq!(working_words(names(&["airband"]), 0), "airband is working");
+        assert_eq!(working_words(names(&["airband"]), 3), "airband+3 is working");
+        assert_eq!(working_words(names(&["shop", "site"]), 0), "shop and site are working");
+        assert_eq!(working_words(names(&["shop", "site"]), 1), "2+1 agents are working");
+        assert_eq!(working_words(names(&["a", "b", "c", "d", "e", "f", "g"]), 0), "7 agents are working");
+        assert_eq!(working_words(names(&["a", "b", "c", "d", "e", "f", "g"]), 3), "7+3 agents are working");
+    }
+
     fn member(id: &str, state: AgentState, question: &str) -> DeskMember {
-        DeskMember { pinned: false, tasks: Vec::new(), taking_over: None, id: id.into(), callsign: id.into(), state, subagents: 0, doing: None, badge: id[..2].to_uppercase(), model: String::new(), effort: String::new(), number: String::new(), station: None, held: true, terminal: false, ends: false, gives_back: false, can_stop: false, move_to: Vec::new(), cannot_move: String::new(), unread: 0, question: String::new(), question_id: question.into(), harness: "h".into(), tool_name: String::new(), take_over: false }
+        DeskMember { pinned: false, tasks: Vec::new(), taking_over: None, id: id.into(), callsign: id.into(), state, subagents: 0, doing: None, badge: id[..2].to_uppercase(), model: String::new(), effort: String::new(), number: String::new(), station: None, held: true, terminal: false, ends: false, gives_back: false, renames: false, archives: false, can_stop: false, move_to: Vec::new(), cannot_move: String::new(), unread: 0, question: String::new(), question_id: question.into(), harness: "h".into(), tool_name: String::new(), take_over: false }
     }
     fn room(id: &str, members: Vec<DeskMember>) -> DeskRoom {
         let state = members.iter().map(|m| m.state).min_by_key(|s| CarState::of(*s)).unwrap_or(AgentState::Idle);
         DeskRoom { id: id.into(), name: id.into(), state, agents: members.len() as u32, subagents: 0, doing: None, members, colour: Some(1), unread: 0, working: false }
     }
     fn view(rooms: Vec<DeskRoom>, focus: Option<&str>) -> DeskView {
-        DeskView { mic: MicState::Shut, calling: false, banners: Vec::new(), latest: None, opening: None, paired: true, demo: false, online: true, connecting: false, no_agents: false, near: false, away: Vec::new(), feed: Vec::new(), rooms, pinned: Vec::new(), listed: Vec::new(), unread: 0, several_computers: false, unread_elsewhere: 0, poked: Vec::new(), quick: Vec::new(), sending: Vec::new(), takes: Vec::new(), stations: Vec::new(), colours: HashMap::new(), main_computer: None, choose_main: false, uploads: Vec::new(), asking: None, intents: Vec::new(), commands: None, mentions: None, focus: DeskFocus { room: None, agent: focus.map(str::to_string) }, stoppable: None, stopping: None, agent_menu: None, archived: Vec::new(), poking: None, behind: Vec::new(), agents_open: false, whole: HashMap::new(), videos: HashMap::new(), working: Vec::new(), live: Vec::new(), new_agent: NewAgentDefaults::default(), tools: Vec::new(), cannot_reach: "Can\u{2019}t reach your computer.".into(), update: Vec::new(), no_way_in: None, composer: DeskComposer::default(), mic_readying: None, mic_opens: true, settings: None, tile: DeskTile::default(), context: None, reach: None }
+        DeskView { mic: MicState::Shut, calling: false, banners: Vec::new(), latest: None, opening: None, paired: true, demo: false, online: true, connecting: false, no_agents: false, near: false, unreachable: DeskUnreachable::Reached, feed: Vec::new(), rooms, pinned: Vec::new(), listed: Vec::new(), unread: 0, several_computers: false, waiting_on_you: Default::default(), badge: None, unread_elsewhere: 0, poked: Vec::new(), quick: Vec::new(), sending: Vec::new(), takes: Vec::new(), stations: Vec::new(), colours: HashMap::new(), main_computer: None, choose_main: false, uploads: Vec::new(), held: Vec::new(), asking: None, intents: Vec::new(), commands: None, mentions: None, focus: DeskFocus { room: None, agent: focus.map(str::to_string) }, stoppable: None, stopping: None, agent_menu: None, archived: Vec::new(), poking: None, behind: Vec::new(), agents_open: false, whole: HashMap::new(), videos: HashMap::new(), working: Vec::new(), live: Vec::new(), new_agent: NewAgentDefaults::default(), tools: Vec::new(), cannot_reach: "Can\u{2019}t reach your computer.".into(), update: Vec::new(), no_way_in: None, composer: DeskComposer::default(), mic_readying: None, mic_opens: true, settings: None, tile: DeskTile::default(), context: None, reach: None, thread: None, files: HashMap::new() }
     }
     fn said(id: &str, agent: &str, at: u64) -> ChatMessage {
-        ChatMessage { seq: at, id: id.into(), at, his: false, from: agent.into(), group: String::new(), team: String::new(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: false, fyi: false, marks: Vec::new(), stalled: false, text: format!("**{id}** said"), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(agent.into()), station: None, computer_name: None, open: false, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
+        ChatMessage { seq: at, id: id.into(), at, his: false, from: agent.into(), group: String::new(), team: String::new(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: false, fyi: false, marks: Vec::new(), stalled: false, text: format!("**{id}** said"), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(agent.into()), station: None, computer_name: None, open: false, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None }
     }
     fn computer(id: &str) -> DeskComputer {
         DeskComputer { id: id.into(), name: id.into(), shape: MachineShape::Mini, picture: ComputerPicture::Mini }
@@ -649,7 +664,7 @@ mod tests {
         assert_eq!(car_view(&two, &[], &[], None, ROOM).voice.busy, "shop one and shop two are working…");
         let many = view(vec![room("big", (0..12).map(|n| member(&format!("ag{n}"), AgentState::Working, "")).collect())], None);
         let car = car_view(&many, &[], &[], None, ROOM);
-        assert_eq!(car.voice.busy, "12 working…");
+        assert_eq!(car.voice.busy, "12 agents are working…");
         assert_eq!(car.voice.faces.len(), CAR_FACES);
         // talking with one: only that one
         let car = car_view(&view(team().rooms, Some("shop two")), &[], &[], None, ROOM);

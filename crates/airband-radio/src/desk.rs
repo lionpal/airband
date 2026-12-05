@@ -38,6 +38,7 @@ mod pins;
 mod pairing;
 pub use pairing::{KeptLinks, LinksNow};
 mod reading;
+mod recent;
 mod records;
 mod rules;
 mod send;
@@ -57,6 +58,7 @@ mod poke;
 pub use poke::DeskPoking;
 pub use takeover::DeskTakeOver;
 mod tell;
+mod conversation;
 mod tile;
 #[cfg(test)]
 mod tests;
@@ -170,6 +172,9 @@ pub(crate) struct Computer {
     quick: Vec<QuickMessage>,
     /// This computer's recent chat, oldest first.
     messages: Vec<ChatMessage>,
+    /// Which project each of its teams is, by the team's id, as its roster has said since the app opened: a
+    /// line of a team no agent of it is in now is still in that project's room.
+    team_keys: HashMap<String, airband_core::routing::TeamKey>,
 }
 /// What he is told when what he acted on is on a computer he is no longer paired with.
 pub(super) const UNPAIRED: &str = "That computer is no longer paired.";
@@ -212,6 +217,7 @@ impl Computer {
             open: HashSet::new(),
             landing: Vec::new(),
             quick: Vec::new(),
+            team_keys: HashMap::new(),
         };
         // the lines kept on the phone are in their rooms before any computer answers
         computer.settle_rooms();
@@ -229,15 +235,28 @@ impl Computer {
     pub(crate) fn his(&self) -> bool {
         self.origin.his()
     }
-    /// Each of its agents and messages is put in its room on his screen: this computer and its team, as one id.
+    /// Each of its agents and messages is put in its room on his screen: its team's project, the same room as
+    /// that project's team on his other computers, or, from a computer older than keys, this computer and its
+    /// team as one id.
     pub(crate) fn settle_rooms(&mut self) {
         let sid = self.id();
+        for a in &self.agents {
+            if let Some(key) = &a.team_key {
+                self.team_keys.insert(a.team.clone(), key.clone());
+            }
+        }
+        let keys = &self.team_keys;
         for a in &mut self.agents {
-            a.room = room_id(&sid, &a.team);
+            a.room = room_of(&sid, &a.team, keys);
         }
         for m in &mut self.messages {
-            m.room = room_id(&sid, &m.team);
+            m.room = room_of(&sid, &m.team, keys);
         }
+    }
+    /// The room a team of this computer was in before teams were keyed: this computer and the team, as one id.
+    /// What a notification names it by, and what its colour was kept under.
+    pub(crate) fn own_room(&self, team: &str) -> String {
+        room_id(&self.id(), team)
     }
 }
 /// Words of his that no tower could place, with who the asked tower thought they might be for.
@@ -281,9 +300,9 @@ pub(crate) struct State {
     /// The files that went, or wait to go, with each of his messages, by its id, as they look on the phone
     /// ([`uploads::keep_looks`]).
     looks: HashMap<String, Vec<uploads::Going>>,
-    /// Words of his waiting for the files he attached to reach another computer: sent when the last of them
-    /// has got there, failed, or been taken off ([`uploads::move_files`]).
-    after_files: Option<AfterFiles>,
+    /// Words of his waiting for the files he sent with them, oldest first: each goes once all of its files have
+    /// got there ([`uploads::settled`]).
+    after_files: Vec<AfterFiles>,
     /// Each team's colour, chosen here across every computer.
     pub(crate) colours: Colours,
     /// What every computer is to be told about this device, with how each stands with it.
@@ -333,8 +352,13 @@ pub(crate) struct State {
     /// Long messages he opened, by id: all of what each wrote, or how fetching it stands
     /// ([`Desk::open_whole`]).
     whole: HashMap<String, DeskWhole>,
+    /// The conversation between agents he opened, while it is open ([`Desk::open_thread`]).
+    thread: Option<DeskThread>,
     /// Videos he played, by their id on his computer: the file, or how fetching it stands ([`Desk::open_video`]).
     videos: HashMap<String, DeskVideo>,
+    /// Files agents sent him that he opened, by their id on his computer: the file, or how fetching it stands, as
+    /// for a video ([`Desk::open_file`]).
+    files: HashMap<String, DeskVideo>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
     fetched: agent_menu::Fetched,
     /// The live panel's lines, while it is open ([`Desk::show_live`]). Nothing while it is shut.
@@ -355,6 +379,12 @@ impl State {
     /// Keep what he is looking at valid. A team he has just made stays open until its first agent shows; any
     /// other team or agent that is no longer there is let go, once a computer can be reached to say so.
     fn keep_focus(&mut self) {
+        // a room he made or looked at by the id it had before its team was keyed is the room it is in now
+        for room in [self.focus.made.as_mut(), self.focus.room.as_mut()].into_iter().flatten() {
+            if let Some(now) = Self::room_now_in(&self.computers, room) {
+                *room = now;
+            }
+        }
         let rooms: HashSet<String> = self.computers.iter().flat_map(|s| s.agents.iter().map(|a| a.room.clone())).collect();
         if self.focus.made.as_ref().is_some_and(|m| rooms.contains(m)) {
             self.focus.made = None;
@@ -469,12 +499,20 @@ impl State {
     /// all but those its radio still holds for the next thing (`still`). True when any left.
     pub(super) fn files_went(&mut self, computer: &StationId, still: &[String]) -> bool {
         let before = self.uploads.len();
-        self.uploads_mut().retain(|u| !(u.station == *computer && u.shown.state == UploadState::Ready && !still.contains(&u.shown.id)));
+        self.uploads_mut().retain(|u| !(u.message.is_none() && u.station == *computer && u.shown.state == UploadState::Ready && !still.contains(&u.shown.id)));
         self.uploads.len() != before
     }
-    /// Which computer a room on his screen is on, by its id.
-    fn room_computer(&self, room: &str) -> Option<StationId> {
-        self.computers.iter().find(|s| s.agents.iter().any(|a| a.room == room)).map(|s| s.id())
+    /// The room on his screen a room id means now: itself, or, for the id a room had before teams were keyed
+    /// (a notification's, a team just made), the room its team is in now. Nothing for a room no agent is in.
+    pub(crate) fn room_now(&self, room: &str) -> Option<String> {
+        Self::room_now_in(&self.computers, room)
+    }
+    fn room_now_in(computers: &[Computer], room: &str) -> Option<String> {
+        let all = || computers.iter().flat_map(|s| s.agents.iter().map(move |a| (s, a)));
+        if all().any(|(_, a)| a.room == room) {
+            return Some(room.to_string());
+        }
+        all().find(|(s, a)| s.own_room(&a.team) == room).map(|(_, a)| a.room.clone())
     }
     /// The computer a message is in.
     fn owner(&self, message: &str) -> Option<&Computer> {
@@ -518,16 +556,30 @@ impl State {
                         // his files, as they looked from the moment he sent them
                         // and a video kept on this phone plays from here
                         pictures: if m.his { uploads::looks_of(self, &m.id, &m.pictures) } else { None }.unwrap_or_else(|| uploads::videos_on_phone(&s.radio, &m.pictures)),
+                        // and those with no picture, by name and size
+                        files: if m.his { uploads::files_of(self, &m.id) } else { None }.unwrap_or_else(|| m.files.clone()),
                         ..m.clone()
                     }
                 })
             })
             .collect();
         all.sort_by_key(|m| m.at);
+        // a message between agents on two computers is on both, under the same id: shown once, in the chat of
+        // the agent on each that asked or was asked
+        let mut peers: HashMap<String, Vec<String>> = HashMap::new();
+        for (id, p) in all.iter().filter_map(|m| Some((&m.id, m.peer.as_ref()?))) {
+            let agents = peers.entry(id.clone()).or_default();
+            agents.extend(p.agents.iter().filter(|a| !agents.contains(a)).cloned().collect::<Vec<_>>());
+        }
         // one computer paired by two links (one through the relay, one straight to it) is still one computer:
         // each of its messages is shown once
         let mut seen = HashSet::new();
         all.retain(|m| seen.insert(m.id.clone()));
+        for m in &mut all {
+            if let (Some(p), Some(agents)) = (m.peer.as_mut(), peers.remove(&m.id)) {
+                p.agents = agents;
+            }
+        }
         all
     }
     /// What every agent on every computer is called, short, worked out across all of them: its name of its own
@@ -736,9 +788,10 @@ impl Desk {
                 (kept, was) = (demo, others);
             }
             let paired: HashSet<StationId> = kept.iter().map(|s| s.id()).collect();
-            // files on a computer he no longer has, and words that reached it, go nowhere else
+            // files in the tray on a computer he no longer has, and words that reached it, go nowhere else. Files
+            // that went with a message stay that message's: it says it was not delivered, to try again or delete
             state.uploads_mut().retain(|u| {
-                let keep = paired.contains(&u.station);
+                let keep = paired.contains(&u.station) || u.message.is_some();
                 if !keep {
                     u.dropped.store(true, Ordering::SeqCst);
                 }

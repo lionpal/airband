@@ -14,6 +14,8 @@ struct AgentsMenu: View {
     /// The team he is renaming, and the name he is typing for it.
     @State private var renaming: DeskRoom?
     @State private var newName = ""
+    /// The agent he is renaming; its name is typed in `newName` too.
+    @State private var naming: DeskMember?
     /// The agent he is about to have its computer take over.
     @State private var taking: DeskMember?
     /// The agent he is about to end.
@@ -96,6 +98,9 @@ struct AgentsMenu: View {
                         .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
                         .contextMenu {
                             Button { model.pin(agent.id, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: agent.pinned ? "pin.slash" : "pin") }
+                            if agent.renames {
+                                Button { newName = agent.callsign; naming = agent } label: { Label("Rename", systemImage: "pencil") }
+                            }
                             ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
                                 Button("Move to \(other.name)") { model.moveAgent(agent, to: .room(room: other.id)) }
                             }
@@ -109,6 +114,9 @@ struct AgentsMenu: View {
                             }
                             if agent.givesBack {
                                 Button { model.giveBack(agent) { givenBack = $0 } } label: { Label("Give back to the terminal", systemImage: "arrow.up.to.line") }
+                            }
+                            if agent.archives {
+                                Button { model.archive(agent.id, true) } label: { Label("Archive", systemImage: "archivebox") }
                             }
                             if agent.ends {
                                 Button(role: .destructive) { ending = agent } label: { Label("End this agent", systemImage: "xmark.circle") }
@@ -195,6 +203,13 @@ struct AgentsMenu: View {
             Button("Cancel", role: .cancel) { renaming = nil }
         } message: {
             Text("Its agents keep working in it.")
+        }
+        .alert("Rename agent", isPresented: $naming.isSet()) {
+            TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Rename") { if let agent = naming { model.renameAgent(agent.id, to: newName, was: agent.callsign) }; naming = nil }
+            Button("Cancel", role: .cancel) { naming = nil }
+        } message: {
+            Text("Say this name to talk to it.")
         }
     }
 

@@ -48,7 +48,7 @@ impl ChatAgent {
 }
 
 pub(crate) fn chat(m: airband_core::radio::Message) -> ChatMessage {
-    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false }
+    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, multiple: m.multiple, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None, id: f.id }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer) }
 }
 
 pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
@@ -56,7 +56,7 @@ pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
         seq: feed.seq,
         messages: feed.messages.into_iter().map(chat).collect(),
         agents: feed.roster.into_iter().map(|r| {
-            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true }, commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived };
+            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true } || (r.reach == airband_core::radio::Reach::Reaches && r.takes_over == Some(true)), commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, renames: r.renames == Some(true), team_key: r.team_key, folder_key: r.folder_key };
             agent.call(r.callsign);
             agent
         }).collect(),
@@ -114,11 +114,17 @@ pub struct ChatMessage {
     pub options: Vec<String>,
     /// Which of `options` the agent itself recommended, if it said. Mark only that one; with none, mark none.
     pub recommended: Option<u32>,
+    /// He may pick several of `options`: each toggles a mark, and [`crate::desk::Desk::pick_several`] sends all he
+    /// marked at once. His own words still answer it.
+    pub multiple: bool,
     /// A request for permission to do one thing on his computer. Offer its two answers and his own words, and
     /// never a "do what you think best".
     pub permission: bool,
     /// Pictures that go with it, the ones the agent meant him to see first. `picture(id)` fetches one.
     pub pictures: Vec<ChatPicture>,
+    /// For his own line: the files he attached that have no picture (a PDF, a spreadsheet), each shown as a chip
+    /// by its name and size.
+    pub files: Vec<ChatFile>,
     /// The things at web addresses that go with it (a pull request, an artifact, a plain link). The short text
     /// leaves them out: show each as a card that opens its address.
     pub links: Vec<ChatLink>,
@@ -151,6 +157,23 @@ pub struct ChatMessage {
     /// His, on its way: his computer's chat does not have it yet. It is drawn as it will be once it does,
     /// under the same id, so nothing moves when it arrives. A [`Desk`] fills this in; false otherwise.
     pub sending: bool,
+    /// It is a message between agents on two of his computers: tapping it opens their whole conversation
+    /// ([`Desk::open_thread`]). Nothing for any other line.
+    pub peer: Option<ChatPeer>,
+}
+
+/// What a line that is a message between agents on two computers says of it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatPeer {
+    /// The conversation it is part of.
+    pub thread: String,
+    /// The agents whose chat it shows in, by id: the one on each computer that asked or was asked. None when it
+    /// is an agent's own answer, which its chat already has as its own line.
+    pub agents: Vec<String>,
+}
+
+pub(crate) fn chat_peer(p: airband_core::radio::PeerLine) -> ChatPeer {
+    ChatPeer { thread: p.thread, agents: p.agent.filter(|_| !p.own_answer).map(|a| a.into_string()).into_iter().collect() }
 }
 
 /// Something at a web address that goes with a message. One whose maker's tool said what it is has a `kind`
@@ -191,6 +214,18 @@ pub struct ChatPicture {
     pub sent: Option<f64>,
     /// The picture is a video's first frame: the video, to play. Nothing for a picture.
     pub video: Option<ChatVideo>,
+}
+
+/// A file he attached that has no picture, as his line shows it: its name and how large it is.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatFile {
+    /// What it is called: as he picked it while the phone holds his line, then as his computer keeps it.
+    pub name: String,
+    pub bytes: u64,
+    /// While it is on its way to his computer: how much of it has got there, from 0 to 1.
+    pub sent: Option<f64>,
+    /// For a file an agent sent him: its id on his computer, to open it by ([`crate::Desk::open_file`]).
+    pub id: Option<String>,
 }
 
 /// A video in the chat, to play ([`crate::Desk::open_video`]).
@@ -262,6 +297,15 @@ pub struct ChatAgent {
     pub settings: u64,
     /// He put it away: left out of the chat and its team, and listed apart.
     pub archived: bool,
+    /// He can give it a name of its own ([`crate::Desk::rename_agent`]): its computer says so. False when its
+    /// computer is older, and then no Rename is offered.
+    pub renames: bool,
+    /// Which project its team is, the same on every computer ([`airband_core::routing::TeamKey`]): agents of every
+    /// computer whose teams have the same one are in one room. Nothing from a computer older than keys.
+    pub team_key: Option<airband_core::routing::TeamKey>,
+    /// Which project the folder it was opened in is: what a move of his names, so the agents opened there go
+    /// where he put it. Nothing from a computer older than keys, and then it moves only on its own computer.
+    pub folder_key: Option<airband_core::routing::TeamKey>,
 }
 
 /// Something he says all the time, as a button: `label` is what the button says, `text` what is sent.
@@ -305,6 +349,17 @@ mod tests {
         let with = chat_feed(feed(entry(r#","tasks":[{"id":"1","title":"write a","status":"done"},{"id":"2","title":"write b","status":"active"},{"id":"3","title":"write c","status":"todo"}]"#)));
         assert_eq!(with.agents[0].tasks, [AgentTask { title: "write a".into(), status: TaskStatus::Done }, AgentTask { title: "write b".into(), status: TaskStatus::Active }, AgentTask { title: "write c".into(), status: TaskStatus::Todo }]);
         assert!(chat_feed(feed(entry(""))).agents[0].tasks.is_empty());
+    }
+
+    /// One he started in a terminal that airband reaches can still be taken over when its computer says so; one it
+    /// runs, or a computer that says nothing of it, is not offered it.
+    #[test]
+    fn an_agent_airband_reaches_but_does_not_run_can_be_taken_over_when_its_computer_says_so() {
+        let entry = |held: bool, more: &str| format!(r#"{{"id":"a1","callsign":{{"project":"shop","number":"2","named":false}},"team":"shop","harness":"claude-code","waiting":false,"state":"working","held":{held},"reach":{{"kind":"reaches"}}{more}}}"#);
+        let feed = |roster: String| -> Feed { serde_json::from_str(&format!(r#"{{"schema":"airband.radio/9","messages":[],"roster":[{roster}],"seq":1}}"#)).unwrap() };
+        assert!(chat_feed(feed(entry(false, r#","takes_over":true"#))).agents[0].take_over);
+        assert!(!chat_feed(feed(entry(false, r#","takes_over":false"#))).agents[0].take_over);
+        assert!(!chat_feed(feed(entry(false, ""))).agents[0].take_over);
     }
 
     #[test]

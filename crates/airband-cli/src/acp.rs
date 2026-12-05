@@ -20,6 +20,11 @@
 //! is what it runs on and `thought_level` how hard it thinks. Those two lists go to the tower as they are
 //! (`hold::State::Ready`), and the model and effort he asked for are set from them before the agent is said
 //! to be there.
+//!
+//! What it says can carry more than words: the protocol's content blocks (agentclientprotocol.com/protocol/content)
+//! of `image` (the picture's bytes), `resource_link` (a file by its address) and `resource` (a file's contents)
+//! in its `agent_message_chunk`s. Each is sent to him as `send_to_user` sends a file (`tower/sent.rs`), and goes
+//! with what the turn says.
 #![expect(clippy::disallowed_macros, reason = "speaks another tool's JSON-RPC protocol")]
 use crate::adapters;
 use crate::hold::{Held, Msg, Tell};
@@ -467,7 +472,15 @@ fn cut_short(said: &mut String) -> Event {
 /// Part of a turn as it goes: words of what it says, or a step it is taking.
 fn on_update(update: &Value, said: &mut String, me: &Agent) {
     match update["sessionUpdate"].as_str() {
-        Some("agent_message_chunk") => said.push_str(update["content"]["text"].as_str().unwrap_or_default()),
+        Some("agent_message_chunk") => match serde_json::from_value::<Block>(update["content"].clone()) {
+            Ok(Block::Text { text }) => said.push_str(&text),
+            Ok(block) => {
+                if let Some(sent) = sent_of(block) {
+                    send_to_him(me, sent);
+                }
+            }
+            Err(_) => {}
+        },
         // what it is doing right now, in the agent's own few words for the step
         Some("tool_call") => {
             // what it writes after a step is a new paragraph of what it says
@@ -482,6 +495,97 @@ fn on_update(update: &Value, said: &mut String, me: &Agent) {
         // again when they change
         Some("available_commands_update") => post(me, Event::Commands { list: listed(&update["availableCommands"]) }),
         _ => {}
+    }
+}
+
+/// A piece of what the agent says, as the protocol has it (`ContentBlock`): words, or something to show him.
+/// `audio`, and any kind the protocol gains, is passed over.
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Block {
+    Text {
+        text: String,
+    },
+    Image {
+        data: String,
+        #[serde(rename = "mimeType")]
+        mime_type: String,
+    },
+    ResourceLink {
+        uri: String,
+    },
+    Resource {
+        resource: Embedded,
+    },
+    #[serde(other)]
+    Other,
+}
+
+/// A file's contents, as a `resource` block carries them: its bytes, or its text.
+#[derive(Debug, serde::Deserialize)]
+#[serde(untagged)]
+enum Embedded {
+    Blob { uri: String, blob: String },
+    Text { uri: String, text: String },
+}
+
+/// What a block sends him: a file on this computer, or the contents of one, with the name to give it.
+#[derive(Debug, PartialEq, Eq)]
+enum ToSend {
+    File(String),
+    Contents { name: String, bytes: Vec<u8> },
+}
+
+/// What a block that is not words sends him, if anything: a link to a file on this computer, a picture's bytes,
+/// or a file's contents. A link to anything else (a web address) is not a file of this computer's.
+fn sent_of(block: Block) -> Option<ToSend> {
+    match block {
+        Block::Image { data, mime_type } => {
+            let kind = mime_type.strip_prefix("image/").map(|k| if k == "jpeg" { "jpg" } else { k }).filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("img");
+            Some(ToSend::Contents { name: format!("picture.{kind}"), bytes: airband_core::encode::unbase64(&data)? })
+        }
+        Block::ResourceLink { uri } => adapters::file_path(&uri).map(ToSend::File),
+        Block::Resource { resource: Embedded::Blob { uri, blob } } => Some(ToSend::Contents { name: name_in(&uri), bytes: airband_core::encode::unbase64(&blob)? }),
+        Block::Resource { resource: Embedded::Text { uri, text } } => Some(ToSend::Contents { name: name_in(&uri), bytes: text.into_bytes() }),
+        Block::Text { .. } | Block::Other => None,
+    }
+}
+
+/// The name a resource's address gives its file: its last part, made plain (letters, digits, dot, dash and
+/// underscore, never a leading dot), or `file`.
+fn name_in(uri: &str) -> String {
+    let last = uri.split(['?', '#']).next().unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
+    let plain: String = last.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
+    let plain = plain.trim_start_matches(['.', '-']).to_string();
+    if plain.is_empty() { "file".into() } else { plain }
+}
+
+/// How long the tower has to keep what is sent.
+const SHARE_WITHIN: Duration = Duration::from_secs(120);
+
+/// Send him what a block carries, as `send_to_user` does: a file by its path, or contents written to a folder of
+/// their own in the system's temporary folder first, cleared away once the tower has kept its copy. It goes with
+/// what this turn says.
+fn send_to_him(me: &Agent, sent: ToSend) {
+    let (path, written) = match sent {
+        ToSend::File(path) => (path, None),
+        ToSend::Contents { name, bytes } => {
+            let dir = std::env::temp_dir().join(format!("airband-sent-{}", crate::config::random_hex(6)));
+            let path = dir.join(name);
+            if airband_io::files::make_folder(&dir).and_then(|()| airband_io::files::write_atomic(&path, &bytes)).is_err() {
+                airband_io::files::remove_folder(&dir).ok();
+                return;
+            }
+            (path.display().to_string(), Some(dir))
+        }
+    };
+    if let Ok(Some(reach)) = crate::config::reach() {
+        let ask = airband_core::agent::Share { from: airband_core::peer::local::Sender { agent: Some(me.id.clone()), ..Default::default() }, files: vec![path], caption: None };
+        // what became of it is the tower's to say in its log; the turn goes on either way
+        adapters::TowerHere::reached(&reach, SHARE_WITHIN).call::<airband_core::agent::at::Share>(None, &Default::default(), Some(&ask)).ok();
+    }
+    if let Some(dir) = written {
+        airband_io::files::remove_folder(&dir).ok();
     }
 }
 
@@ -567,7 +671,7 @@ enum Takes {
     Words,
     /// One of these, each as he reads it and as it is sent back.
     One(Vec<(String, String)>),
-    /// Some of these (he gives one from the phone).
+    /// Some of these: he picks any of them from the phone.
     Several(Vec<(String, String)>),
     /// Yes or no.
     YesNo,
@@ -614,7 +718,8 @@ fn form_fields(params: &Value) -> Option<Vec<Field>> {
                 Takes::YesNo => vec!["Yes".to_string(), "No".to_string()],
                 Takes::Words | Takes::Number { .. } => Vec::new(),
             };
-            Some(Field { key: key.clone(), takes, asked: airband_core::agent::Asked { text, choices }, note: None })
+            let multiple = matches!(takes, Takes::Several(_));
+            Some(Field { key: key.clone(), takes, asked: airband_core::agent::Asked { text, choices, multiple }, note: None })
         })
         .collect::<Option<_>>()?;
     // an optional field for words right after a field of choices is that choice's note: where his own words go
@@ -634,12 +739,20 @@ fn form_fields(params: &Value) -> Option<Vec<Field>> {
 /// its value; his own words go as they are where the field takes words, and, in place of a choice, into that
 /// choice's note (the choice itself then left unsaid). Nothing when an answer is not of the kind its field takes
 /// (words for a number, a yes or no, or a choice that has no note): the form is then not filled.
-fn form_content(fields: &[Field], answers: &[String]) -> Option<serde_json::Map<String, Value>> {
+fn form_content(fields: &[Field], answers: &[adapters::Answered]) -> Option<serde_json::Map<String, Value>> {
     let chosen = |each: &[(String, String)], said: &str| each.iter().find(|(label, value)| label == said || value == said).map(|(_, value)| value.clone());
     fields
         .iter()
         .zip(answers)
-        .map(|(f, said)| {
+        .map(|(f, answered)| {
+            let said = match answered {
+                // the several he picked of a field that takes several: each as its value
+                adapters::Answered::Picked(picked) => match &f.takes {
+                    Takes::Several(each) => return Some((f.key.clone(), json!(picked.iter().map(|p| chosen(each, p)).collect::<Option<Vec<_>>>()?))),
+                    _ => return None,
+                },
+                adapters::Answered::Words(said) => said,
+            };
             let value = match &f.takes {
                 Takes::Words => json!(said),
                 Takes::One(each) | Takes::Several(each) if chosen(each, said).is_none() => return Some((f.note.clone()?, json!(said))),
@@ -724,6 +837,27 @@ mod tests {
     }
 
     #[test]
+    fn a_field_that_takes_several_is_a_question_that_takes_several_and_gets_all_he_picked() {
+        // an array of choices, as the protocol's elicitation schema has a multi-select (`items` with `enum` or `anyOf`)
+        let form = json!({ "mode": "form", "message": "Pick extras", "requestedSchema": { "type": "object", "properties": {
+            "extras": { "type": "array", "title": "Which extras?", "items": { "anyOf": [{ "const": "redis", "title": "Redis" }, { "const": "kafka", "title": "Kafka" }, { "const": "s3", "title": "S3" }] } },
+            "tags": { "type": "array", "title": "Which tags?", "items": { "type": "string", "enum": ["a", "b"] } },
+            "db": { "type": "string", "title": "Which database?", "enum": ["pg", "sqlite"] }
+        } } });
+        let fields = form_fields(&form).unwrap();
+        assert_eq!(fields.iter().map(|f| f.asked.multiple).collect::<Vec<_>>(), [true, true, false]);
+        let picked = |p: &[&str]| adapters::Answered::Picked(p.iter().map(|s| s.to_string()).collect());
+        let content = form_content(&fields, &[picked(&["Redis", "S3"]), picked(&["a", "b"]), "pg".into()]).unwrap();
+        assert_eq!(Value::Object(content), json!({ "extras": ["redis", "s3"], "tags": ["a", "b"], "db": "pg" }));
+        // one he tapped alone is still a list of one
+        let content = form_content(&fields, &["Kafka".into(), "a".into(), "sqlite".into()]).unwrap();
+        assert_eq!(Value::Object(content), json!({ "extras": ["kafka"], "tags": ["a"], "db": "sqlite" }));
+        // several for a field that takes one, or one it did not offer, fill nothing
+        assert!(form_content(&fields, &[picked(&["Redis"]), picked(&["a"]), picked(&["pg", "sqlite"])]).is_none());
+        assert!(form_content(&fields, &[picked(&["Redis", "Memcached"]), picked(&["a"]), "pg".into()]).is_none());
+    }
+
+    #[test]
     fn an_optional_field_for_words_after_a_choice_is_its_note_not_a_question_of_its_own() {
         // as codex-acp 2.8.0 builds one for two questions that take an answer of his own
         let form = json!({ "mode": "form", "message": "Codex needs your input to continue.", "requestedSchema": { "type": "object", "properties": {
@@ -756,6 +890,26 @@ mod tests {
         // a link to open is not a form it fills, nor a field of a kind the protocol does not have
         assert!(form_fields(&json!({ "mode": "url", "message": "Sign in", "url": "https://example.com" })).is_none());
         assert!(form_fields(&json!({ "mode": "form", "message": "x", "requestedSchema": { "type": "object", "properties": { "f": { "type": "object" } } } })).is_none());
+    }
+
+    /// The content blocks of an `agent_message_chunk`, in the protocol's own shapes: words are words, and a
+    /// picture, a link to a file here and a file's contents are each something to send him.
+    #[test]
+    fn the_blocks_an_agent_says_are_read_as_the_protocol_has_them() {
+        let block = |v: Value| sent_of(serde_json::from_value::<Block>(v).unwrap());
+        let png = airband_core::encode::base64(b"\x89PNG\r\n\x1a\n");
+        assert_eq!(block(json!({ "type": "image", "mimeType": "image/png", "data": png, "uri": "file:///x/shot.png" })), Some(ToSend::Contents { name: "picture.png".into(), bytes: b"\x89PNG\r\n\x1a\n".to_vec() }));
+        assert!(matches!(block(json!({ "type": "image", "mimeType": "image/jpeg", "data": png })), Some(ToSend::Contents { name, .. }) if name == "picture.jpg"));
+        assert_eq!(block(json!({ "type": "image", "mimeType": "image/png", "data": "not base64!" })), None);
+        assert_eq!(block(json!({ "type": "resource_link", "uri": "file:///home/ada/shop/out/Q3%20report.pdf", "name": "Q3 report.pdf", "mimeType": "application/pdf", "size": 1024 })), Some(ToSend::File("/home/ada/shop/out/Q3 report.pdf".into())));
+        assert_eq!(block(json!({ "type": "resource_link", "uri": "https://example.com/report.pdf", "name": "report.pdf" })), None, "not a file of this computer's");
+        assert_eq!(block(json!({ "type": "resource", "resource": { "uri": "file:///x/data.zip", "blob": airband_core::encode::base64(b"PK"), "mimeType": "application/zip" } })), Some(ToSend::Contents { name: "data.zip".into(), bytes: b"PK".to_vec() }));
+        assert_eq!(block(json!({ "type": "resource", "resource": { "uri": "file:///x/.env", "text": "notes" } })), Some(ToSend::Contents { name: "env".into(), bytes: b"notes".to_vec() }), "never named as a dotfile");
+        assert_eq!(block(json!({ "type": "audio", "mimeType": "audio/wav", "data": "AAAA" })), None);
+        assert!(matches!(serde_json::from_value::<Block>(json!({ "type": "text", "text": "hi" })), Ok(Block::Text { text }) if text == "hi"));
+        assert_eq!(name_in("file:///x/y/chart%201.png?v=2"), "chart-201.png");
+        assert_eq!(name_in("urn:"), "urn-");
+        assert_eq!(name_in("file:///"), "file");
     }
 
     #[test]

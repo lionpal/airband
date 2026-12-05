@@ -28,6 +28,18 @@
     "command": "command"
   },
   "with": {
+    "mcp_servers": {
+      "file": "opencode.json",
+      "grammar": "json",
+      "at": [
+        "mcp",
+        "servers"
+      ],
+      "command": "joined",
+      "with": {
+        "type": "local"
+      }
+    },
     "home": ".local/state",
     "home_env": "XDG_STATE_HOME",
     "state": "opencode",

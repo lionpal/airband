@@ -60,7 +60,7 @@ async fn rpc<T: serde::de::DeserializeOwned>(app: &App, to: &config::Peer, reque
 
 /// Which agent here is asking: the id a holder gave it, the id its delivery command runs with, or a session whose
 /// process it runs under. One known by none of them is not named.
-fn sender(inner: &Inner, from: &Sender) -> Option<(String, String, TeamId)> {
+pub(in crate::tower) fn sender(inner: &Inner, from: &Sender) -> Option<(String, String, TeamId)> {
     let by_id = |id: &str| inner.find(id).map(|s| (s.agent.id.clone(), s.callsign.text(), s.team.clone()));
     from.held.as_deref().and_then(by_id).or_else(|| from.agent.as_deref().and_then(by_id)).or_else(|| from.ancestors.iter().find_map(|pid| inner.sessions.iter().find(|s| s.agent.pid == Some(*pid)).map(|s| (s.agent.id.clone(), s.callsign.text(), s.team.clone()))))
 }
@@ -79,7 +79,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
     let refused = |refused: Refused| -> TaskView {
         let id = airband_core::encode::uuid_v4();
         log(format!("a message for another computer was not sent ({refused:?}, hop {hop})"));
-        let t = Outbound { pair: to.as_ref().map(|p| p.pair()).unwrap_or_default(), to: ask.to.clone(), thread: thread.clone(), asker: asker.as_ref().map(|a| a.0.clone()).unwrap_or_default(), state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, rev: 0 };
+        let t = Outbound { pair: to.as_ref().map(|p| p.pair()).unwrap_or_default(), to: ask.to.clone(), thread: thread.clone(), asker: asker.as_ref().map(|a| a.0.clone()).unwrap_or_default(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, rev: 0 };
         let view = view_of(&id, &t);
         app.peers.with(|st| st.outbound.insert(id, t));
         view
@@ -99,7 +99,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
         return refused(Refused::Paused { why });
     }
     let station = config::station(&cfg);
-    let teammate = Teammate { computer: station.clone(), agent: asker_id.clone(), callsign: callsign.clone(), hop, to: Some(ask.to.agent.clone()) };
+    let teammate = Teammate { computer: station.clone(), agent: asker_id.clone(), callsign: callsign.clone(), hop, to: Some(ask.to.agent.clone()), start: ask.start };
     let message = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(thread.clone()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(ask.text.clone())], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &teammate);
     let message_id = message.message_id.clone();
     let sent = rpc::<a2a::SendMessageResponse>(app, &to_peer, a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None }))).await;
@@ -114,11 +114,11 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
     };
     {
         let mut inner = app.change();
-        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", to_peer.name, ask.to.agent), Some(team), &ask.text);
+        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", to_peer.name, ask.to.agent), Some(team), &ask.text, peer_line(&thread, Some(&asker_id), false));
     }
     let note = task.said_by::<Note>(peer::TEAMMATE).unwrap_or(Note { hop, ..Note::default() });
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}): {:?}", tag(&to_peer.pair()), short_id(&asker_id), short_id(&task.id), ask.text.chars().count(), task.status.state));
-    let t = Outbound { pair: to_peer.pair(), to: ask.to.clone(), thread, asker: asker_id, state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 };
+    let t = Outbound { pair: to_peer.pair(), to: ask.to.clone(), thread, asker: asker_id, line: Some(message_id), state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 };
     let view = view_of(&task.id, &t);
     let ended = t.state.ended();
     app.peers.with(|st| st.outbound.insert(task.id.clone(), t));
@@ -185,7 +185,7 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
     if let (Some(reply), Some(reply_line)) = (&reply, &reply_line) {
         let mut inner = app.change();
         let (name, team) = (here_name(&inner, &asker).unwrap_or_default(), inner.find(&asker).map(|s| s.team.clone()));
-        line(&mut inner, reply_line, format!("{} · {} → {station} · {name}", to.computer, to.agent), team, reply);
+        line(&mut inner, reply_line, format!("{} · {} → {station} · {name}", to.computer, to.agent), team, reply, peer_line(&turn.thread, Some(&asker), false));
     }
     if told {
         return;

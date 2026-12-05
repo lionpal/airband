@@ -76,18 +76,23 @@ fn a_notification_answer_goes_only_to_the_computer_it_came_from() {
     assert!(!answered.contains("m1") && !answered.contains("m2"), "an answer that never went was taken as given");
 }
 
-// Words waiting for his files to reach another computer go when the last file has got there or failed, not
-// on a clock.
+// Words waiting for their files go when the last file has got there, not on a clock. One that failed holds them
+// (they are not delivered, to try again); words he sent after them to the same computer wait behind them.
 #[test]
-fn words_waiting_for_files_go_once_no_file_is_still_on_its_way() {
+fn words_waiting_for_files_go_once_every_file_has_got_there() {
     let mut state = State::default();
-    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: StationId::new("s"), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None };
+    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: StationId::new("s"), message: Some("w1".into()), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None };
+    let words = |id: &str, text: &str| AfterFiles { id: id.into(), station: StationId::new("s"), out: Outgoing { id: id.into(), ..Outgoing::of(text.into()) }, said: None };
     state.uploads.push(upload(UploadState::Sending));
-    state.after_files = Some(AfterFiles { id: "w1".into(), at: 0, text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
-    assert!(settled(&mut state).is_none(), "the words went before the file got there");
+    state.after_files = vec![words("w1", "look"), words("w2", "and this")];
+    assert!(settled(&mut state).is_empty(), "words went before the file got there");
     state.uploads[0].shown.state = UploadState::Failed;
-    assert_eq!(settled(&mut state).map(|w| w.text).as_deref(), Some("look"));
-    assert!(state.after_files.is_none());
+    assert!(settled(&mut state).is_empty(), "words went without a file that failed");
+    assert!(why_held(&state, "w1").is_some_and(|why| why.starts_with("Not delivered.")));
+    state.uploads[0].shown.state = UploadState::Ready;
+    let went: Vec<(String, Vec<String>)> = settled(&mut state).into_iter().map(|l| (l.words.out.text, l.files)).collect();
+    assert_eq!(went, [("look".to_string(), vec!["f1".to_string()]), ("and this".to_string(), Vec::new())]);
+    assert!(state.after_files.is_empty() && state.uploads.is_empty());
 }
 
 // A message his computer took half an hour ago and keeps answering "taken" for ends, he is told, and it no longer
@@ -190,28 +195,32 @@ fn the_trail_never_holds_the_id_a_request_names() {
 }
 
 // Words he sends while a file he attached is still on its way wait for it, shown in the chat as waiting, and
-// are never sent ahead of it. More words meanwhile go back where he typed them, never lost.
+// are never sent ahead of it. More words meanwhile wait behind them, in the order he said them, and never take
+// that file.
 #[test]
 fn words_sent_while_a_file_is_on_its_way_wait_for_it() {
     let desk = desk_with(vec![(link(1), Arc::default())]);
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
     let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: None });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.mov".into(), sent: 0, total: 9, state: UploadState::Sending, why: None, part: None }, station, message: None, dropped: Arc::default(), file_path: String::new(), name: "a.mov".into(), look: None });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
     assert!(radio.unsent().is_empty(), "the words went ahead of the file");
     // shown as his line, on its way, from the moment he sent them
     let waiting = desk.view().feed.into_iter().filter(|m| m.sending).map(|m| m.text).collect::<Vec<_>>();
     assert_eq!(waiting, ["look at this"]);
-    assert_eq!(desk.send("and this".into(), None, None, None).as_deref(), Some("and this"), "words were lost while others waited");
-    // the file gets there: the words go, and nothing is left waiting
-    let words = {
+    assert_eq!(desk.send("and this".into(), None, None, None), None, "words were put back while others waited");
+    assert!(radio.unsent().is_empty(), "later words went ahead of earlier ones");
+    // the file gets there: both go, in order, the file with the first alone, and nothing is left waiting
+    let leaving = {
         let mut state = desk.shared.state.lock().unwrap();
         state.uploads[0].shown.state = UploadState::Ready;
-        settled(&mut state).expect("the words were let go")
+        settled(&mut state)
     };
-    assert_eq!(words.text, "look at this");
-    assert!(desk.shared.state.lock().unwrap().after_files.is_none());
+    go(&desk.shared, leaving);
+    let went: Vec<(String, Vec<String>)> = radio.unsent().into_iter().map(|o| (o.text, o.attachments)).collect();
+    assert_eq!(went, [("look at this".to_string(), vec!["f1".to_string()]), ("and this".to_string(), Vec::new())]);
+    assert!(desk.shared.state.lock().unwrap().after_files.is_empty());
     desk.stop();
 }
 
@@ -237,7 +246,7 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     let up = airband_core::encode::random_hex(12);
     let kept = radio.store.video(&up);
     let look = DeskLook { still: "/phone/clip.jpg".into(), width: 1080, height: 1920, seconds: Some(12.5), video: true };
-    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, dropped: Arc::default(), file_path: source.display().to_string(), name: "a.mov".into(), look: Some(look.clone()) });
+    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "a.mov".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, message: None, dropped: Arc::default(), file_path: source.display().to_string(), name: "a.mov".into(), look: Some(look.clone()) });
     assert_eq!(desk.send("look at this".into(), None, None, None), None);
     // waiting for the file: his line, with the video as the phone has it, a quarter of the way there, and the
     // video itself kept on the phone
@@ -247,13 +256,14 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     assert_eq!(line.pictures, [ChatPicture { id: up.clone(), width: 1080, height: 1920, on_phone: Some("/phone/clip.jpg".into()), seconds: Some(12.5), sent: Some(0.25), video: Some(video.clone()) }]);
     assert_eq!(std::fs::read(&kept).unwrap(), b"twelve bytes");
     // the file gets there and the words go: the same line, under the same id, with the same picture
-    let words = {
+    let leaving = {
         let mut state = desk.shared.state.lock().unwrap();
         state.changed();
         state.uploads[0].shown.state = UploadState::Ready;
-        settled(&mut state).expect("the words were let go")
+        settled(&mut state)
     };
-    words.go(&desk.shared);
+    assert_eq!(leaving.len(), 1, "the words were not let go");
+    go(&desk.shared, leaving);
     let o = radio.unsent().into_iter().find(|o| o.text == "look at this").expect("the words did not go");
     assert_eq!(o.id, id, "the words went under another id than the line he saw");
     let line = desk.view().feed.into_iter().find(|m| m.id == id).unwrap();
@@ -271,6 +281,45 @@ fn what_he_attaches_shows_in_his_line_at_its_shape_from_the_moment_he_sends_it()
     desk.stop();
     let _ = std::fs::remove_file(&source);
     let _ = std::fs::remove_file(&kept);
+}
+
+// A file with no picture (a PDF) shows in his line as a chip, by the name he picked it under and its size, with
+// how far it has got, from the moment he sends it; once the phone lets go of it, by the name his computer's chat
+// gives it.
+#[test]
+fn a_file_with_no_picture_shows_in_his_line_by_name_and_size() {
+    let desk = desk_with(vec![(link(1), Arc::default())]);
+    desk.set_links(vec![link(1)]);
+    let station = desk.shared.state.lock().unwrap().computers[0].id().clone();
+    let up = airband_core::encode::random_hex(12);
+    desk.shared.state.lock().unwrap().changing().uploads.push(Upload { shown: DeskUpload { id: up.clone(), name: "Q3 report.pdf".into(), sent: 3, total: 12, state: UploadState::Sending, why: None, part: None }, station, message: None, dropped: Arc::default(), file_path: String::new(), name: "Q3 report.pdf".into(), look: None });
+    assert_eq!(desk.send("see the report".into(), None, None, None), None);
+    let line = desk.view().feed.into_iter().find(|m| m.sending).expect("his line is not shown");
+    assert!(line.pictures.is_empty(), "a file with no picture is shown with none");
+    assert_eq!(line.files, [ChatFile { name: "Q3 report.pdf".into(), bytes: 12, sent: Some(0.25), id: None }]);
+    // his computer's chat has the line, the file by the name it keeps it under; the phone still holds its own
+    let id = line.id.clone();
+    let theirs = ChatFile { name: "Q3-report.pdf".into(), bytes: 12, sent: None, id: None };
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { his: true, files: vec![theirs.clone()], ..msg(&id, 50, "you", "", false) });
+    assert_eq!(desk.view().feed.into_iter().find(|m| m.id == id).unwrap().files[0].name, "Q3 report.pdf");
+    // let go of by the phone: as his computer has it
+    desk.shared.state.lock().unwrap().changing().looks_mut().clear();
+    assert_eq!(desk.view().feed.into_iter().find(|m| m.id == id).unwrap().files, [theirs]);
+    desk.stop();
+}
+
+#[test]
+fn a_file_larger_than_his_computer_takes_is_refused_before_any_of_it_goes() {
+    let desk = desk_with(vec![(link(1), Arc::default())]);
+    desk.set_links(vec![link(1)]);
+    let big = std::env::temp_dir().join(format!("airband-big-{}.zip", airband_core::encode::random_hex(6)));
+    // sparse: as large as it says, with nothing written
+    std::fs::File::create(&big).unwrap().set_len(airband_core::radio::rules::ATTACHMENT_MOST + 1).unwrap();
+    let refused = desk.attach(big.display().to_string(), "big.zip".into(), None, None, None, None).unwrap_err();
+    assert_eq!(refused.said(), "This file is over 600 MB, too big to send.");
+    assert!(desk.view().uploads.is_empty(), "nothing of it was shown as on its way");
+    desk.stop();
+    let _ = std::fs::remove_file(&big);
 }
 
 /// Wait until the view says the video `id` is no longer on its way.
@@ -325,6 +374,51 @@ fn a_video_that_stops_coming_part_way_is_not_kept_and_says_why() {
     desk.stop();
     assert!(!radio.store.video(&vid).exists(), "part of a video was kept as the whole");
     assert!(!airband_io::files::beside(&radio.store.video(&vid), ".part").exists(), "what came of it was left behind");
+}
+
+/// Wait until the view says the file `id` is no longer on its way.
+fn file_settled(desk: &Desk, id: &str) -> Option<DeskVideo> {
+    for _ in 0..300 {
+        match desk.view().files.get(id) {
+            Some(DeskVideo::Loading { .. }) | None => std::thread::sleep(Duration::from_millis(10)),
+            Some(v) => return Some(v.clone()),
+        }
+    }
+    None
+}
+
+// A file an agent sent him is fetched from his computer when he opens it, kept under its own name (so what opens
+// it knows its kind), and opens from the phone from then on; one he attached has no id, and nothing is asked.
+#[test]
+fn a_file_an_agent_sent_is_fetched_from_his_computer_once_and_kept_and_a_broken_one_says_why() {
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::File>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"%PDF report"), next: 11, done: true });
+    let desk = desk_with(vec![(link(1), tower.clone())]);
+    desk.set_links(vec![link(1)]);
+    let radio = radio_of(&desk, &link(1));
+    let id = airband_core::encode::random_hex(12);
+    let file = ChatFile { name: "Q3-report.pdf".into(), bytes: 11, sent: None, id: Some(id.clone()) };
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.push(ChatMessage { files: vec![file.clone()], ..msg("m1", 50, "shop one", "shop", false) });
+    assert_eq!(desk.view().feed.into_iter().find(|m| m.id == "m1").unwrap().files, std::slice::from_ref(&file), "the line has it, with its id");
+    desk.open_file("m1".into(), file.clone());
+    let kept = radio.store.file(&id, "Q3-report.pdf");
+    assert!(kept.display().to_string().ends_with(".pdf"));
+    assert_eq!(file_settled(&desk, &id), Some(DeskVideo::Here { path: kept.display().to_string() }));
+    assert_eq!(std::fs::read(&kept).unwrap(), b"%PDF report");
+    desk.open_file("m1".into(), file.clone());
+    assert_eq!(file_settled(&desk, &id), Some(DeskVideo::Here { path: kept.display().to_string() }));
+    assert_eq!(tower.asked_on::<at::File>(), 1, "a file on the phone was asked for again");
+    desk.open_file("m1".into(), ChatFile { id: None, ..file });
+    assert_eq!(tower.asked_on::<at::File>(), 1, "one he attached is his phone's own");
+    let _ = std::fs::remove_file(&kept);
+    // parts that leave a hole: not kept, and he is told
+    tower.answers::<at::File>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"half"), next: 4, done: false });
+    let broken = airband_core::encode::random_hex(12);
+    let file = ChatFile { name: "big.zip".into(), bytes: 400_000, sent: None, id: Some(broken.clone()) };
+    desk.open_file("m1".into(), file);
+    assert_eq!(file_settled(&desk, &broken), Some(DeskVideo::Failed { why: "Your computer sent only part of that file.".into() }));
+    desk.stop();
+    assert!(!radio.store.file(&broken, "big.zip").exists(), "part of a file was kept as the whole");
 }
 
 // Where a video plays from is decided by what is on the phone: the file the line says, else one fetched before,

@@ -1,5 +1,6 @@
 // The tray of what he attached, above the composer.
 import AVFoundation
+import QuickLook
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -19,15 +20,17 @@ struct Tray: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(model.tray) { item in
-                        TrayThumb(item: item, upload: model.view.uploads.first { $0.id == item.attachment })
+                        TrayEntry(item: item, upload: model.view.uploads.first { $0.id == item.attachment })
                             .transition(.scale(scale: 0.6).combined(with: .opacity))
-                            // one that did not go says why; a video opens to be watched and trimmed
+                            // one not downloaded is tried again; one that did not go says why; a video opens to
+                            // be watched and trimmed
                             .onTapGesture {
+                                if item.retries { return model.getAgain(item) }
                                 if let why = item.why ?? model.view.uploads.first(where: { $0.id == item.attachment })?.why { model.problem = why }
                                 if item.source != nil { trimming = item }
                             }
-                            .accessibilityAddTraits(item.source != nil ? .isButton : [])
-                            .accessibilityHint(item.source != nil ? "Watch and trim" : "")
+                            .accessibilityAddTraits(item.source != nil || item.retries ? .isButton : [])
+                            .accessibilityHint(item.retries ? "Try again" : item.source != nil ? "Watch and trim" : "")
                     }
                 }
                 .padding(.leading, 16).padding(.vertical, 8)
@@ -50,15 +53,106 @@ struct Tray: View {
     }
 }
 
-private struct TrayThumb: View {
+/// One thing in the tray: a file sent as it is by its chip, anything else by its picture.
+private struct TrayEntry: View {
+    let item: TrayItem
+    let upload: DeskUpload?
+    var body: some View {
+        if let file = item.file { TrayFile(item: item, file: file, upload: upload) } else { TrayThumb(item: item, upload: upload) }
+    }
+}
+
+/// How far one thing in the tray has got, over it: a ring that fills as it reaches his computer, a spinner while
+/// the phone still makes it ready, a warning when it did not go. Nothing once it is there.
+private struct TrayProgress: View {
+    let item: TrayItem
+    let upload: DeskUpload?
+    var side: CGFloat = 30
+    private var failed: Bool { item.failed || upload?.state == .failed }
+
+    var body: some View {
+        if upload?.state == .ready {
+            EmptyView()
+        } else if item.retries {
+            Image(systemName: "arrow.clockwise").font(.system(size: side * 0.66, weight: .bold)).foregroundStyle(Palette.ink)
+        } else if failed {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: side * 0.66, weight: .semibold)).foregroundStyle(Palette.ask)
+        } else if let progress = upload?.part {
+            ZStack {
+                Circle().stroke(.white.opacity(0.25), lineWidth: 3)
+                Circle().trim(from: 0, to: max(0.04, progress)).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90)).animation(.linear(duration: 0.25), value: progress)
+            }
+            .frame(width: side, height: side)
+        } else {
+            ProgressView().tint(.white)
+        }
+    }
+}
+
+/// The cross on a thing in the tray that takes it off again.
+private struct TrayRemove: View {
     @EnvironmentObject var model: RadioModel
+    let item: TrayItem
+    var body: some View {
+        Button { model.detach(item) } label: {
+            RoundIcon("xmark", side: 22, glyph: 10, weight: .heavy).foregroundStyle(Palette.ink)
+                .overlay(Circle().strokeBorder(Palette.ground, lineWidth: 2))
+                .frame(width: 36, height: 36) // a finger's worth to hit
+        }
+        .buttonStyle(.plain).offset(x: 13, y: -13).accessibilityLabel("Remove")
+    }
+}
+
+/// A file sent as it is (a PDF, a zip), in the tray: a document mark, its name cut in the middle so its ending
+/// shows, and its size, as tall as a picture beside it.
+private struct TrayFile: View {
+    let item: TrayItem
+    let file: Picked
+    let upload: DeskUpload?
+    private var ready: Bool { upload?.state == .ready }
+    private var failed: Bool { item.failed || upload?.state == .failed }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Image(systemName: "doc.fill").font(.system(size: 22, weight: .semibold)).foregroundStyle(Palette.soft)
+                    .opacity(ready ? 1 : 0.35)
+                TrayProgress(item: item, upload: upload, side: 24)
+            }
+            .frame(width: 30)
+            FileLabel(file: file, below: item.retries ? "Tap to try again" : nil)
+        }
+        .padding(.leading, 12).padding(.trailing, 18)
+        .frame(maxWidth: 220, minHeight: 68, maxHeight: 68)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+        .overlay(alignment: .topTrailing) { TrayRemove(item: item) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("File, \(file.name), \(file.size)")
+        .accessibilityValue(item.retries ? item.why ?? "" : failed ? "did not send" : ready ? "ready" : "sending")
+    }
+}
+
+/// A file's name, cut in the middle so its ending shows, over its size (or, given one, what to do with it).
+struct FileLabel: View {
+    let file: Picked
+    var below: String?
+    var ink: Color = Palette.ink
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(file.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
+            Text(below ?? file.size).font(.system(size: 13, weight: .medium)).foregroundStyle(ink.opacity(0.6)).lineLimit(1)
+        }
+    }
+}
+
+private struct TrayThumb: View {
     let item: TrayItem
     let upload: DeskUpload?
     private var ready: Bool { upload?.state == .ready }
     private var failed: Bool { item.failed || upload?.state == .failed }
-    /// How much of it has reached his computer, from 0 to 1, as the core says. Nothing while the phone is still
-    /// preparing it.
-    private var progress: Double? { upload?.part }
 
     var body: some View {
         ZStack {
@@ -70,15 +164,7 @@ private struct TrayThumb: View {
             // dimmed until it has arrived, with the ring over it
             if !ready {
                 Color.black.opacity(0.45)
-                if failed {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.ask)
-                } else if let progress {
-                    Circle().stroke(.white.opacity(0.25), lineWidth: 3).frame(width: 30, height: 30)
-                    Circle().trim(from: 0, to: max(0.04, progress)).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .frame(width: 30, height: 30).rotationEffect(.degrees(-90)).animation(.linear(duration: 0.25), value: progress)
-                } else {
-                    ProgressView().tint(.white)
-                }
+                TrayProgress(item: item, upload: upload)
             }
             if item.video, ready {
                 Image(systemName: "play.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 3)
@@ -87,16 +173,103 @@ private struct TrayThumb: View {
         .frame(width: 68, height: 68).clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.08), lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-        .overlay(alignment: .topTrailing) {
-            Button { model.detach(item) } label: {
-                RoundIcon("xmark", side: 22, glyph: 10, weight: .heavy).foregroundStyle(Palette.ink)
-                    .overlay(Circle().strokeBorder(Palette.ground, lineWidth: 2))
-                    .frame(width: 36, height: 36) // a finger's worth to hit
-            }
-            .buttonStyle(.plain).offset(x: 13, y: -13).accessibilityLabel("Remove")
-        }
+        .overlay(alignment: .topTrailing) { TrayRemove(item: item) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(item.video ? "Video" : "Photo")
-        .accessibilityValue(failed ? "did not send" : ready ? "ready" : "sending")
+        .accessibilityValue(item.retries ? item.why ?? "" : failed ? "did not send" : ready ? "ready" : "sending")
+    }
+}
+
+/// The files with no picture that went with one of his messages, each a chip by its name and size, as the tray
+/// showed it, with a ring while it is still on its way to his computer.
+struct SentFiles: View {
+    let files: [ChatFile]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(files.enumerated()), id: \.offset) { _, file in
+                let picked = Picked(name: file.name, bytes: file.bytes)
+                HStack(spacing: 10) {
+                    ZStack {
+                        Image(systemName: "doc.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.soft)
+                            .opacity(file.sent == nil ? 1 : 0.35)
+                        if let sent = file.sent {
+                            Circle().trim(from: 0, to: max(0.04, sent)).stroke(Palette.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                .frame(width: 22, height: 22).rotationEffect(.degrees(-90)).animation(.linear(duration: 0.25), value: sent)
+                        }
+                    }
+                    .frame(width: 26)
+                    FileLabel(file: picked)
+                }
+                .padding(.leading, 12).padding(.trailing, 16).frame(maxWidth: 260, minHeight: 56, alignment: .leading)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("File, \(picked.name), \(picked.size)")
+                .accessibilityIdentifier("file")
+            }
+        }
+    }
+}
+
+/// The files an agent sent him that have no picture (a PDF, a zip, a log), each a chip by its name and size. A tap
+/// fetches it from his computer, with a ring while it comes, and opens it on the phone; once fetched it opens at
+/// once.
+struct AgentFiles: View {
+    @EnvironmentObject var model: RadioModel
+    let m: ChatMessage
+    /// The file he tapped, while it is fetched: opened once the core has it on the phone.
+    @State private var opening: String?
+    @State private var shown: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(m.files.enumerated()), id: \.offset) { _, file in
+                let picked = Picked(name: file.name, bytes: file.bytes)
+                let fetching = file.id.flatMap { model.view.files[$0] }
+                Button { open(file) } label: {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            Image(systemName: "doc.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.soft)
+                            if case .loading(let got) = fetching {
+                                Circle().trim(from: 0, to: max(0.04, got)).stroke(Palette.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                    .frame(width: 22, height: 22).rotationEffect(.degrees(-90)).animation(.linear(duration: 0.25), value: got)
+                            }
+                        }
+                        .frame(width: 26)
+                        VStack(alignment: .leading, spacing: 2) {
+                            FileLabel(file: picked)
+                            if case .failed(let why) = fetching {
+                                Text(why).font(.system(size: 13)).foregroundStyle(Palette.ask).lineLimit(2)
+                            }
+                        }
+                    }
+                    .padding(.leading, 12).padding(.trailing, 16).frame(maxWidth: 260, minHeight: 56, alignment: .leading)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(file.id == nil)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("File, \(picked.name), \(picked.size)")
+                .accessibilityHint("Opens it")
+                .accessibilityIdentifier("file")
+            }
+        }
+        .onChange(of: model.view.files) { _, now in
+            guard let id = opening, case .here(let path) = now[id] else { return }
+            opening = nil
+            shown = URL(fileURLWithPath: path)
+        }
+        .quickLookPreview($shown)
+    }
+
+    private func open(_ file: ChatFile) {
+        guard let id = file.id else { return }
+        if case .here(let path) = model.view.files[id] {
+            shown = URL(fileURLWithPath: path)
+            return
+        }
+        opening = id
+        model.openFile(m, file)
     }
 }

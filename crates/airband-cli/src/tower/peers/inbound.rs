@@ -92,6 +92,33 @@ pub(super) fn find(inner: &Inner, named: &str) -> Found {
     }
 }
 
+/// Where a request to start an agent finds a place here (`start_agent`): the team it names, by the team's name,
+/// its agents' callsigns, or its folder's name, whether or not an agent is running there. By typed lookup, never
+/// guessed.
+pub(super) fn find_start(inner: &Inner, named: &str) -> Found {
+    let named = named.trim().to_lowercase();
+    let place = |team: &TeamId| inner.teams.get(team).and_then(|t| Some(Place { name: t.name.as_str().to_string(), folder: t.live_folder(&inner.missing)? }));
+    let folder_name = |p: &Place| std::path::Path::new(&p.folder).file_name().map(|n| n.to_string_lossy().to_lowercase());
+    let by_name: Vec<(TeamId, Place)> = inner.teams.keys().filter_map(|id| Some((id.clone(), place(id)?))).filter(|(_, p)| p.name.to_lowercase() == named).collect();
+    let found = if by_name.is_empty() {
+        let mut teams: Vec<TeamId> = Vec::new();
+        for s in inner.sessions.iter().filter(|s| s.callsign.project == named) {
+            if !teams.contains(&s.team) {
+                teams.push(s.team.clone());
+            }
+        }
+        let by_callsign: Vec<(TeamId, Place)> = teams.into_iter().filter_map(|id| Some((id.clone(), place(&id)?))).collect();
+        if by_callsign.is_empty() { inner.teams.keys().filter_map(|id| Some((id.clone(), place(id)?))).filter(|(_, p)| folder_name(p).as_deref() == Some(named.as_str())).collect() } else { by_callsign }
+    } else {
+        by_name
+    };
+    match found.as_slice() {
+        [(team, place)] => Found::Start(place.clone(), team.clone()),
+        [] => Found::Refused(Refused::NoSuchAgent { names: inner.teams.keys().filter_map(place).map(|p| p.name).collect() }),
+        several => Found::Refused(Refused::Several { names: several.iter().map(|(_, p)| p.name.clone()).collect() }),
+    }
+}
+
 /// `SendMessage`: answered at once with the task; it is delivered on a task of its own.
 async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Result<a2a::Task, RpcError> {
     let Some(from) = message.said_by::<Teammate>(peer::TEAMMATE) else {
@@ -124,7 +151,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     if let Err(why) = app.peers.with(|st| st.limits_in.entry(pair.to_string()).or_default().admit(&thread, now_ms())) {
         return rejected(Refused::Paused { why });
     }
-    let found = find(&app.read(), &to);
+    let found = if from.start { find_start(&app.read(), &to) } else { find(&app.read(), &to) };
     let (agent, start) = match found {
         Found::Refused(no) => return rejected(no),
         Found::Agent(agent) => (Some(agent), None),
@@ -138,10 +165,12 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
             (None, Some((place, team))) => (format!("a new agent in {}", place.name), Some(team.clone())),
             (None, None) => (String::new(), None),
         };
-        line(&mut inner, &message.message_id, format!("{} · {} → {station} · {name}", from.computer, from.callsign), team, &words);
+        line(&mut inner, &message.message_id, format!("{} · {} → {station} · {name}", from.computer, from.callsign), team, &words, peer_line(&thread, agent.as_deref(), false));
     }
     let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
-    let note = Note { hop: from.hop, agent: callsign, waiting: start.as_ref().map(|_| Waiting::StartCard), ..Note::default() };
+    // started by itself when he lets agents start agents; otherwise his card asks him first
+    let by_itself = app.cfg().peers_start;
+    let note = Note { hop: from.hop, agent: callsign, waiting: start.as_ref().filter(|_| !by_itself).map(|_| Waiting::StartCard), ..Note::default() };
     log(format!("{}: a message from another computer, task {} ({} characters, hop {})", tag(pair), short_id(&id), words.chars().count(), from.hop));
     let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
     app.peers.with(|st| {
@@ -157,7 +186,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
                 handed(&app2, &id2, how);
             });
         }
-        (None, Some((place, team))) => cards::ask_to_start(app, &id, place, team, &from, &thread, framed, message.message_id.clone()),
+        (None, Some((place, team))) => cards::start_for(app, &id, cards::Start { place, team, by_itself }, &from, &thread, framed, message.message_id.clone()),
         (None, None) => {}
     }
     Ok(t)

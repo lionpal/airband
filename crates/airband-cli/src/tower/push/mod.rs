@@ -29,11 +29,13 @@ use super::*;
 use airband_core::radio::{Notice, PushTarget, Pushed, Withdrawn, deserves_notice};
 use airband_core::relay::{Direction, Keys, NotPushed, PUSH_MOST, PushAnswer, PushRequest, Route};
 
+mod badge;
 mod send;
 #[cfg(test)]
 mod tests;
 mod who_for;
 mod withdraw;
+pub(super) use badge::badge_drops;
 pub(super) use who_for::{who_for, who_for_settled};
 pub(super) use send::{channel_of, radio_name};
 use send::send;
@@ -81,6 +83,9 @@ pub(super) struct Wake {
     /// The radios woken for each line still news, by the line's id. Kept across a restart, so a line that stops
     /// being news after one still has its notification taken down.
     shown: Mutex<BTreeMap<String, Woken>>,
+    /// For each radio, the most agents its icon badge may show as waiting on him (`badge`): what the last
+    /// notification it was sent said, or more if more have waited on him since.
+    badges: Mutex<BTreeMap<String, u32>>,
     /// Every notification asked for, by radio, as the relay was handed it: what the tests look at.
     #[cfg(test)]
     pub(super) asked: Mutex<Vec<(String, PushRequest)>>,
@@ -117,6 +122,7 @@ impl Wake {
             keeper,
             targets: Mutex::new(store.push_targets()?),
             shown: Mutex::new(store.notified()?),
+            badges: Mutex::default(),
             #[cfg(test)]
             asked: Mutex::default(),
             #[cfg(test)]
@@ -214,7 +220,12 @@ pub(super) fn notice(inner: &Inner, e: &Entry, station: &str) -> Notice {
     let cut = m.permission && m.text.chars().count() > MOST;
     // an agent waits on his answer to it: a request for leave or a question through its tool, not yet over
     let held = e.permit.as_ref().and_then(|id| inner.permits.get(id)).filter(|p| p.decided.is_none());
-    Notice { id: m.id.into_string(), from: m.from, agent: m.agent.map(|a| a.into_string()), badge: m.badge, group: m.group, team: m.team, station: station.into(), text, kind: m.kind, options: if m.permission { Vec::new() } else { m.options }, permission: m.permission, cut, holding: held.is_some(), rev: m.rev, until: held.and_then(|p| p.until), replacing: false, state: agent_state(inner, e), who_for: None }
+    Notice { id: m.id.into_string(), from: m.from, agent: m.agent.map(|a| a.into_string()), badge: m.badge, group: m.group, team: m.team, station: station.into(), text, kind: m.kind, options: if m.permission || m.multiple { Vec::new() } else { m.options }, permission: m.permission, cut, holding: held.is_some(), rev: m.rev, until: held.and_then(|p| p.until), replacing: false, state: agent_state(inner, e), who_for: None, asking: Some(asking_now(inner)) }
+}
+
+/// How many of the agents here wait on him now: what each notification carries for his phone's icon badge.
+pub(super) fn asking_now(inner: &Inner) -> u32 {
+    u32::try_from(inner.asking().len()).unwrap_or(u32::MAX)
 }
 
 /// What the line's agent is doing now, as the roster says it. Nothing for a line no agent on the roster said.

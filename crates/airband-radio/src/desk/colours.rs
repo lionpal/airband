@@ -60,6 +60,27 @@ impl Colours {
         }
         changed.then(|| self.file.save(&self.by_team))
     }
+    /// Rooms that were others before (`(room, was)`: a project's room, and the id its team's room had on one
+    /// computer before teams were keyed). A room with no colour yet takes the one it had; the old id then has
+    /// the room's colour, so a notification naming it shows the colour the chat does. The save, when any changed.
+    pub(crate) fn alias(&mut self, rooms: &[(String, String)]) -> Option<crate::kept::Save> {
+        self.again();
+        let mut changed = false;
+        for (room, was) in rooms {
+            let colours = &mut self.by_team.colours;
+            if let (None, Some(c)) = (colours.get(room), colours.get(was).copied()) {
+                colours.insert(room.clone(), c);
+                changed = true;
+            }
+            if let Some(c) = colours.get(room).copied()
+                && colours.get(was) != Some(&c)
+            {
+                colours.insert(was.clone(), c);
+                changed = true;
+            }
+        }
+        changed.then(|| self.file.save(&self.by_team))
+    }
     /// Let go of the colour of every room not in `rooms`: what every paired computer has now, once each has
     /// answered, so the file holds only teams that are still there. The save, when any was let go.
     pub(crate) fn keep_only(&mut self, rooms: &std::collections::BTreeSet<String>) -> Option<crate::kept::Save> {

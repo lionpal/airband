@@ -20,12 +20,14 @@ fn full() -> Feed {
         long: true,
         options: vec!["yes".into()],
         recommended: Some(0),
+        multiple: true,
         read: Some("the plan".into()),
         own_session: true,
         delivery: crate::radio::Delivery::Queued,
         seen: Some(1),
         permission: true,
         pictures: vec![Picture { id: "p1".into(), width: 1, height: 1, bytes: 1, video: Some(PictureVideo { id: "v1".into(), bytes: 1 }) }],
+        files: vec![SentFile { name: "report.pdf".into(), bytes: 1, id: None }],
         agent: Some("a1".into()),
         rev: 1,
         links: vec![crate::links::Link { address: "https://example.com".into(), kind: "k".into(), name: "n".into(), symbol: "s".into(), host: "example.com".into(), title: Some("t".into()) }],
@@ -33,6 +35,7 @@ fn full() -> Feed {
         not_read: Some(NotRead::Routine),
         news: true,
         note: Some(Note::Moved),
+        peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true }),
     };
     let roster = RosterEntry {
         id: "a1".into(),
@@ -56,6 +59,10 @@ fn full() -> Feed {
         settings: 2,
         archived: true,
         gives_back: Some(true),
+        renames: Some(true),
+        takes_over: Some(true),
+        team_key: Some(crate::routing::TeamKey::Remote("github.com/him/shop".into())),
+        folder_key: Some(crate::routing::TeamKey::Folder("work/shop".into())),
     };
     let reply = Reply {
         say: "x".into(),
@@ -140,7 +147,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived"] {
+    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].renames", "roster[].takes_over", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }

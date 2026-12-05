@@ -11,8 +11,8 @@ use airband_core::radio::AttachmentPart;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-/// The most one file may be.
-const MOST: u64 = 600 * 1024 * 1024;
+/// The most one file may be: the radio protocol's rule, which the phone keeps to before sending.
+const MOST: u64 = airband_core::radio::rules::ATTACHMENT_MOST;
 /// How many frames are pulled from a video, one a second from its start.
 const FRAMES: usize = 30;
 /// Attachments older than this are cleared when the tower starts.
@@ -246,14 +246,81 @@ impl Attachments {
         pictures::part_of(&path, from, Say::VideoUnread)
     }
 
-    /// What an agent is told about the files that came with a message, and the pictures to show beside his words
-    /// in the chat (an image itself; for a video, its first frame).
+    /// One part of a file an agent sent him ([`Attachments::adopt`]), from byte `from`, for the phone to open: one
+    /// that is not all here, or was cleared away, is gone.
+    pub(super) fn file_part(&self, id: &str, from: usize) -> Result<airband_core::radio::PicturePart, airband_core::radio::wire::Refusal> {
+        use airband_core::radio::wire::Refusal;
+        if !hex(id) {
+            return Err(Refusal::Gone);
+        }
+        let dir = self.root.join(id);
+        let name = airband_io::files::read_text(&dir.join(".whole")).ok().flatten().filter(|n| !n.is_empty()).ok_or(Refusal::Gone)?;
+        pictures::part_of(&dir.join(safe(&name)), from, Say::FileUnread)
+    }
+
+    /// A file an agent sent him, kept to show him: a picture as a small copy (as one it looked at is), a video
+    /// copied here with its frames pulled out and shown by the first, and any other file copied here under a new
+    /// id for his phone to fetch. Copied, so what he is shown is what was sent, whatever the agent does with its
+    /// file after. `path` is real and was found fit to send (`sent::fit`). Slow: a copy, a shrink, frames.
+    pub(super) async fn adopt(self: &Arc<Self>, path: &Path) -> Result<Adopted, airband_core::agent::NotShared> {
+        use airband_core::agent::NotShared;
+        let bytes = airband_io::files::metadata(path).map_err(|_| NotShared::Unreadable)?.len();
+        if bytes > MOST {
+            return Err(NotShared::TooLarge);
+        }
+        let kind = {
+            let path = path.to_path_buf();
+            tokio::task::spawn_blocking(move || what(&path)).await.unwrap_or(What::Other)
+        };
+        if kind == What::Image {
+            let p = path.to_path_buf();
+            // a picture the image reader cannot open (a format it does not know) is sent as a file
+            if let Ok(Some(picture)) = tokio::task::spawn_blocking(move || pictures::keep(&p)).await {
+                return Ok(Adopted::Picture(picture));
+            }
+        }
+        let id = config::random_hex(12);
+        let dir = self.root.join(&id);
+        let name = safe(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        let copied = {
+            let (from, dir, name) = (path.to_path_buf(), dir.clone(), name.clone());
+            tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                airband_io::files::make_folder(&dir)?;
+                airband_io::files::copy(&from, &dir.join(&name))?;
+                airband_io::files::write_atomic(&dir.join(".whole"), &name)
+            })
+            .await
+        };
+        if !matches!(copied, Ok(Ok(()))) {
+            airband_io::files::remove_folder(&dir).ok();
+            return Err(NotShared::Unreadable);
+        }
+        let kept = dir.join(&name);
+        if kind == What::Video {
+            self.frames(&kept);
+            self.frames_done(&dir, &kept).await;
+            let mut frames = airband_io::files::entries(&dir.join("frames")).unwrap_or_default();
+            frames.sort();
+            if let Some(first) = frames.first().cloned()
+                && let Ok(Some(p)) = tokio::task::spawn_blocking(move || pictures::keep(&first)).await
+            {
+                return Ok(Adopted::Video(airband_core::radio::Picture { video: Some(airband_core::radio::PictureVideo { id, bytes }), ..p }));
+            }
+        } else {
+            airband_io::files::write_atomic(&dir.join(".ready"), "").ok();
+        }
+        // any other file, and a video with no frame to show: a chip he opens
+        Ok(Adopted::File(airband_core::radio::SentFile { name, bytes, id: Some(id) }))
+    }
+
+    /// What an agent is told about the files that came with a message, the pictures to show beside his words in
+    /// the chat (an image itself; for a video, its first frame), and each file with no picture by its name and size.
     /// A file that has not all arrived is not left out without a word: his words wait, and he is told.
-    pub(super) async fn describe(self: &Arc<Self>, ids: &[String]) -> Result<(String, Vec<airband_core::radio::Picture>), String> {
+    pub(super) async fn describe(self: &Arc<Self>, ids: &[String]) -> Result<Described, String> {
         if ids.len() > MOST_AT_ONCE {
             return Err(format!("Send at most {MOST_AT_ONCE} files at once."));
         }
-        let (mut lines, mut pictures) = (Vec::new(), Vec::new());
+        let (mut lines, mut pictures, mut files) = (Vec::new(), Vec::new(), Vec::new());
         for id in ids {
             let Some(a) = self.find(id).await else {
                 return Err(if ids.len() == 1 { "Your file had not arrived. Send it again.".into() } else { "One of your files had not arrived. Send them again.".into() });
@@ -275,19 +342,36 @@ impl Attachments {
                     // the first frame stands for the video in the chat, and says where the video itself is
                     pictures.extend(pictures::keep(&a.frames[0]).map(|p| airband_core::radio::Picture { video: Some(airband_core::radio::PictureVideo { id: id.clone(), bytes: a.bytes }), ..p }));
                 }
-                What::Video => lines.push(match airband_core::catalog::frames_programs().iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(" or ") {
-                    with if with.is_empty() => format!("- {} (a video, {size}). You cannot watch it: pull frames out of it to look at.", a.path.display()),
-                    with => format!("- {} (a video, {size}). You cannot watch it: pull frames out of it to look at, with {with} if it is installed.", a.path.display()),
-                }),
-                What::Other => lines.push(format!("- {} ({size})", a.path.display())),
+                What::Video => {
+                    lines.push(match airband_core::catalog::frames_programs().iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(" or ") {
+                        with if with.is_empty() => format!("- {} (a video, {size}). You cannot watch it: pull frames out of it to look at.", a.path.display()),
+                        with => format!("- {} (a video, {size}). You cannot watch it: pull frames out of it to look at, with {with} if it is installed.", a.path.display()),
+                    });
+                    files.push(a.sent());
+                }
+                // any other kind: the agent opens it by its path, and his line shows it by name and size
+                What::Other => {
+                    lines.push(format!("- {} (a file, {size})", a.path.display()));
+                    files.push(a.sent());
+                }
             }
         }
         if lines.is_empty() {
-            return Ok((String::new(), pictures));
+            return Ok(Described { told: String::new(), pictures, files });
         }
-        Ok((format!("\n\nThe user attached {}, saved on this computer:\n{}", if lines.len() == 1 { "a file" } else { "files" }, lines.join("\n")), pictures))
+        let told = format!("\n\nThe user attached {}, saved on this computer:\n{}", if lines.len() == 1 { "a file" } else { "files" }, lines.join("\n"));
+        Ok(Described { told, pictures, files })
     }
 
+}
+
+/// A file an agent sent him, as it is kept to show him ([`Attachments::adopt`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Adopted {
+    Picture(airband_core::radio::Picture),
+    /// A video, by its first frame.
+    Video(airband_core::radio::Picture),
+    File(airband_core::radio::SentFile),
 }
 
 pub(super) struct Attached {
@@ -295,6 +379,23 @@ pub(super) struct Attached {
     pub(super) what: What,
     pub(super) bytes: u64,
     pub(super) frames: Vec<PathBuf>,
+}
+impl Attached {
+    /// The file as his line shows it: by the name it is kept under, which is the one the agent is given.
+    fn sent(&self) -> airband_core::radio::SentFile {
+        airband_core::radio::SentFile { name: self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), bytes: self.bytes, id: None }
+    }
+}
+
+/// The files that came with one message, as [`Attachments::describe`] makes them out.
+#[derive(Debug, Default)]
+pub(super) struct Described {
+    /// What the agent is told of them, to go after his words: where each is on this computer, and what it is.
+    pub(super) told: String,
+    /// The pictures shown beside his words in the chat.
+    pub(super) pictures: Vec<airband_core::radio::Picture>,
+    /// Each file with no picture, by its name and size, shown in his line as a chip.
+    pub(super) files: Vec<airband_core::radio::SentFile>,
 }
 
 /// The most files one message can carry.
@@ -317,7 +418,7 @@ mod tests {
     #[tokio::test]
     async fn a_file_that_has_not_arrived_holds_his_words_back_and_says_so() {
         let kept = at(&root());
-        assert!(kept.describe(&[]).await.unwrap().0.is_empty(), "no files, nothing to say");
+        assert!(kept.describe(&[]).await.unwrap().told.is_empty(), "no files, nothing to say");
         assert!(kept.describe(&["not-one-of-ours".into()]).await.is_err());
         assert!(kept.describe(&vec!["x".to_string(); MOST_AT_ONCE + 1]).await.is_err(), "more than one message carries");
     }
@@ -352,6 +453,25 @@ mod tests {
         assert_eq!(kept.video_part(&arriving, 0).unwrap_err(), Refusal::Gone, "a video still arriving is not offered");
         assert_eq!(kept.video_part(&other, 0).unwrap_err(), Refusal::Gone, "a file that is not a video is not served as one");
         assert_eq!(kept.video_part("../etc", 0).unwrap_err(), Refusal::Gone);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A file that is no picture (a PDF) keeps its name, made safe; the agent is told it is a file, where it is and
+    /// how large, and never that it is an image or a photo; his line has it by that name and size.
+    #[tokio::test]
+    async fn a_file_of_any_kind_keeps_its_safe_name_and_is_called_a_file() {
+        let root = std::env::temp_dir().join(format!("airband-anyfile-{}", config::random_hex(4)));
+        let kept = at(&root);
+        let id = "be".repeat(8);
+        let bytes = b"%PDF-1.7\n1 0 obj << >> endobj\n%%EOF\n";
+        let part = AttachmentPart { id: id.clone(), name: "Q3 report (final).pdf".into(), from: 0, total: bytes.len() as u64, data: airband_core::encode::base64(bytes) };
+        assert_eq!(kept.take(part), Ok(bytes.len() as u64));
+        let described = kept.describe(std::slice::from_ref(&id)).await.unwrap();
+        let path = root.join(&id).join("Q3-report--final-.pdf");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes, "kept whole under its safe name");
+        assert_eq!(described.told, format!("\n\nThe user attached a file, saved on this computer:\n- {} (a file, 1 KB)", path.display()));
+        assert!(described.pictures.is_empty(), "a file with no picture shows none");
+        assert_eq!(described.files, [airband_core::radio::SentFile { name: "Q3-report--final-.pdf".into(), bytes: bytes.len() as u64, id: None }]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

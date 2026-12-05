@@ -2,14 +2,22 @@
 // `DeskAgentMenu`, which decides what is in it, what can be picked and what asks him first.
 import SwiftUI
 
-struct AgentMenuButton: View {
+struct AgentMenuButton<Look: View>: View {
     @EnvironmentObject var model: RadioModel
     let menu: DeskAgentMenu
+    /// What opens it: the chip of the agent he is looking at, so it is plain whose menu it is.
+    @ViewBuilder var look: () -> Look
     /// A choice that asks him first, until he answers.
     @State private var confirming: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
     @State private var ending = false
     @State private var taking: DeskMember?
     @State private var givenBack: DeskGivenBack?
+    /// The name he is typing for it, while the box to rename it is open.
+    @State private var renaming = false
+    @State private var newName = ""
+    /// The name he is typing for a new team to move it to, while that box is open.
+    @State private var founding = false
+    @State private var newTeam = ""
 
     private var callsign: String { model.member(menu.agent)?.agent.callsign ?? "" }
 
@@ -33,6 +41,20 @@ struct AgentMenuButton: View {
                     } label: {
                         Text("\(setting.name) \u{00B7} \(setting.now)")
                     }
+                case .rename:
+                    Button { newName = callsign; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                case .move:
+                    Menu {
+                        if let agent = model.member(menu.agent)?.agent {
+                            ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
+                                Button(other.name) { model.moveAgent(agent, to: .room(room: other.id)) }
+                            }
+                            if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
+                        }
+                        Button { newTeam = ""; founding = true } label: { Label("New team", systemImage: "plus") }
+                    } label: {
+                        Label("Move to", systemImage: "arrow.right.square")
+                    }
                 case .takeOver:
                     Button { taking = model.member(menu.agent)?.agent } label: { Label("Take over", systemImage: "arrow.down.to.line") }
                 case .giveBack:
@@ -50,9 +72,11 @@ struct AgentMenuButton: View {
                 }
             }
         } label: {
-            RoundIcon("ellipsis", side: 40, glyph: 16, weight: .bold).foregroundStyle(Palette.ink)
+            look()
         }
-        .accessibilityLabel(callsign)
+        .buttonStyle(.plain)
+        .accessibilityLabel(callsign).accessibilityHint("Its menu")
+        .accessibilityIdentifier("agent menu")
         .alert(confirming?.ask.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
             Button(confirming?.ask.yes ?? "") {
                 if let c = confirming { model.setSetting(menu.agent, c.setting, c.choice.id, confirmed: true) }
@@ -63,6 +87,20 @@ struct AgentMenuButton: View {
         .alert("End \(callsign)?", isPresented: $ending) {
             Button("End", role: .destructive) { if let agent = model.member(menu.agent)?.agent { model.end(agent) } }
             Button("Cancel", role: .cancel) {}
+        }
+        .alert("Rename agent", isPresented: $renaming) {
+            TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Rename") { model.renameAgent(menu.agent, to: newName, was: callsign) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Say this name to talk to it.")
+        }
+        .alert("New team", isPresented: $founding) {
+            TextField("Name", text: $newTeam).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Move") { if let agent = model.member(menu.agent)?.agent { model.moveAgent(agent, to: .new(name: newTeam)) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(callsign) moves to it.")
         }
         .takeOverAlert($taking)
         .alert("Carry it on in a terminal", isPresented: $givenBack.isSet()) {

@@ -107,6 +107,11 @@ pub struct Notice {
     /// shows `text`, which asks the same in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who_for: Option<WhoFor>,
+    /// How many of this computer's agents wait on him as this is sent (the roster's `asking`, archived ones
+    /// left out): the phone adds it to the last count of each of his other computers for its icon badge. Added
+    /// within `airband.radio/9`: nothing from an older tower, and then the badge is left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking: Option<u32>,
 }
 
 /// "Who is that for?" put to him in a notification. He answers it as he would in the app: an utterance with
@@ -147,7 +152,15 @@ pub enum Pushed {
     Show { notice: Notice },
     /// Take down what was shown for the line with this id: it is no longer news, for this reason. Nothing is
     /// shown in its place.
-    Withdraw { id: String, why: Withdrawn },
+    Withdraw {
+        id: String,
+        why: Withdrawn,
+        /// How many of this computer's agents wait on him now, as on [`Notice::asking`]. Added within
+        /// `airband.radio/9`. A withdrawal is also how the badge is brought down when fewer wait on him and no
+        /// notification was taken down for it: then `id` is the line that stopped asking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asking: Option<u32>,
+    },
 }
 
 impl Pushed {
@@ -156,6 +169,13 @@ impl Pushed {
         match self {
             Pushed::Show { notice } => &notice.id,
             Pushed::Withdraw { id, .. } => id,
+        }
+    }
+    /// How many of its computer's agents wait on him, as it says. Nothing from an older tower.
+    pub fn asking(&self) -> Option<u32> {
+        match self {
+            Pushed::Show { notice } => notice.asking,
+            Pushed::Withdraw { asking, .. } => *asking,
         }
     }
 }
@@ -196,6 +216,20 @@ pub struct Picture {
     /// New in `airband.radio/9`; left out by an older tower.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<PictureVideo>,
+}
+
+/// A file with no picture to show (a PDF, a spreadsheet, a zip), that he attached or an agent sent him: what it is
+/// called on his computer and how large it is. A client shows it as a chip in its line. Added within
+/// `airband.radio/9`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentFile {
+    /// Its name as the tower keeps it, made safe: the name the agent was given.
+    pub name: String,
+    pub bytes: u64,
+    /// For a file an agent sent him: its id on the tower, where `file/<id>` has it, in parts as a picture's are.
+    /// Nothing for one he attached, which his phone has. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// The video a picture is the first frame of.
@@ -260,6 +294,11 @@ pub struct Message {
     /// make one answer look preferred just because it is listed first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<u32>,
+    /// He may pick several of `options`, not just one: a question its tool put that takes several answers, while
+    /// it still waits on him. A client lets him mark any of them and sends all he marked at once, as an utterance
+    /// with `re` set to this message and `picks` their places. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
     /// The message holds something he asked to see or has to read whole before he can decide (a draft email, a
     /// plan, a list): what it is, in two or three words ("the refund email"). A client offers the whole message
     /// to read under that name. Nothing when a line is enough.
@@ -286,6 +325,11 @@ pub struct Message {
     /// Pictures that go with it, the ones the agent meant him to see first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<Picture>,
+    /// The files that went with it that have no picture, each by its name and size: ones he attached to
+    /// something he said, or ones an agent sent him (which carry an id to fetch them by). Added within
+    /// `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<SentFile>,
     /// The agent that said it: the same id as in the roster, and the same for as long as that agent runs.
     /// `from` is only what it is called, which can change and can later belong to another agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -314,6 +358,10 @@ pub struct Message {
     /// its keyboard, or its turn failed. `text` already starts with it; a client may mark the line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
+    /// It is a message between agents on two of his computers: the conversation it is part of, which
+    /// `thread/{id}` has whole, and the agent here it is about. New within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<PeerLine>,
 }
 
 /// Something airband says about an agent in its own voice, never in the agent's.
@@ -423,7 +471,23 @@ pub struct RosterEntry {
     /// He put it away (`POST archive`): it is left out of the chat and its teams, and kept for him to find. One
     /// that ended is still listed while it is archived. New in `airband.radio/9`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub archived: bool,
+    pub archived: bool,    /// He can give it a name of its own from a radio (`POST agent/rename`). Not said by a tower from before it,
+    /// and then a radio offers no Rename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renames: Option<bool>,
+    /// One it reaches that he can still take over from where it runs (`POST agent/take-over`): one with no way in
+    /// says so in its `reach`. Not said by a tower from before it, and then a radio offers it only for those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes_over: Option<bool>,
+    /// Which project its team is, the same on every computer of his ([`crate::routing::TeamKey`]): a radio shows
+    /// the agents of every computer whose teams have the same key in one room. New in `airband.radio/9`; not said
+    /// by a tower from before it, and then its team is that computer's alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_key: Option<crate::routing::TeamKey>,
+    /// Which project the folder it was opened in is: what a radio names when he moves it, so every agent opened
+    /// there goes where he put it ([`crate::radio::TeamMove`]). New in `airband.radio/9`, as `team_key` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_key: Option<crate::routing::TeamKey>,
 }
 
 fn is_zero(n: &u64) -> bool {

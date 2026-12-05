@@ -35,8 +35,9 @@ pub(in crate::tower) fn asked_leave(app: &App, re: Option<&str>) -> Leave {
 
 /// His answer to a request, said in reply to it. `verdict` is what his words came to for a request for leave:
 /// yes, no, or (None) his own words that are not a yes, which refuse it and go back as the reason. `said` is the
-/// id the radio sent his answer under: his line in the chat takes it.
-pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, re: Option<&str>, verdict: Option<bool>) -> Option<Reply> {
+/// id the radio sent his answer under: his line in the chat takes it. `picks` are the places of the answers he
+/// picked of a question that takes several (`Utterance::picks`).
+pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, re: Option<&str>, verdict: Option<bool>, picks: &[u32]) -> Option<Reply> {
     let say = |s: &str| Some(reply(s, false));
     let mut inner = app.change();
     let waiting = |p: &Permit| p.decided.is_none();
@@ -49,7 +50,8 @@ pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, r
         None => (false, text.trim().to_string()),
     };
     let (agent_id, entry, asker) = (inner.permits[&id].agent_id.clone(), inner.permits[&id].entry.clone(), inner.permits[&id].asker.clone());
-    inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), radio: radio.to_string() });
+    let picked = if inner.permits[&id].multiple { picked(inner.log.iter().find(|e| e.id == entry).map(|e| e.options.as_slice()).unwrap_or_default(), picks) } else { Vec::new() };
+    inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), picked, radio: radio.to_string() });
     // a request to start an agent for another computer's has no agent here yet: his answer is to the request
     let session = inner.find(&agent_id).cloned();
     if session.is_none() && asker.is_none() {
@@ -67,4 +69,14 @@ pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, r
     // his answer was taken as he gave it, and is in the chat as his own line: the words only confirm it
     let effect = if question { Effect::Answered } else { Effect::Leave { allow } };
     say(&if question { Say::SentToIt } else { Say::Answered { allow } }.said()).map(|r| Reply { came: airband_core::radio::Came::Done, effect: Some(Box::new(effect)), ..r })
+}
+
+/// The answers he picked, by their places among those a question offered: in the order it offered them, each
+/// once. Nothing when any place is not one it offered: his words are then the answer, as they are for anything
+/// else he says to it.
+pub(super) fn picked(offered: &[String], picks: &[u32]) -> Vec<String> {
+    let mut places: Vec<u32> = picks.to_vec();
+    places.sort_unstable();
+    places.dedup();
+    places.iter().map(|&at| offered.get(at as usize).cloned()).collect::<Option<Vec<_>>>().unwrap_or_default()
 }

@@ -163,7 +163,7 @@ fn questions_of(form: &Value) -> Vec<airband_core::agent::Asked> {
         .filter_map(|f| {
             let text = [&f["description"], &f["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|t| !t.is_empty())?.to_string();
             let choices = f["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str().or(o["value"].as_str())).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-            Some(airband_core::agent::Asked { text, choices })
+            Some(airband_core::agent::Asked { text, choices, multiple: f["type"] == "multiselect" })
         })
         .collect();
     // a field that asks nothing he could answer leaves the whole form on OpenCode's screen
@@ -173,15 +173,19 @@ fn questions_of(form: &Value) -> Vec<airband_core::agent::Asked> {
 /// His answers as OpenCode takes a form's back (`POST …/form/<id>/reply`): by each field's key, an answer it offered
 /// as that answer's value, anything else as his own words (its question fields take them); a field that takes
 /// several answers as a list.
-fn form_reply(form: &Value, answers: &[String]) -> Value {
+fn form_reply(form: &Value, answers: &[crate::adapters::Answered]) -> Value {
     let fields = form["fields"].as_array().map(Vec::as_slice).unwrap_or_default();
     let answer: serde_json::Map<String, Value> = fields
         .iter()
         .zip(answers)
-        .filter_map(|(f, said)| {
-            let offered = f["options"].as_array().into_iter().flatten().find(|o| o["label"].as_str().or(o["value"].as_str()).is_some_and(|l| l.trim() == said.as_str()));
-            let value = offered.and_then(|o| o["value"].as_str()).unwrap_or(said).to_string();
-            Some((f["key"].as_str()?.to_string(), if f["type"] == "multiselect" { json!([value]) } else { json!(value) }))
+        .filter_map(|(f, answered)| {
+            let value_of = |said: &str| {
+                let offered = f["options"].as_array().into_iter().flatten().find(|o| o["label"].as_str().or(o["value"].as_str()).is_some_and(|l| l.trim() == said));
+                offered.and_then(|o| o["value"].as_str()).unwrap_or(said).to_string()
+            };
+            let values: Vec<String> = answered.each().iter().map(|said| value_of(said)).collect();
+            let value = if f["type"] == "multiselect" { json!(values) } else { json!(value_of(&answered.said())) };
+            Some((f["key"].as_str()?.to_string(), value))
         })
         .collect();
     json!({ "answer": answer })
@@ -196,7 +200,7 @@ fn questions_of_request(request: &Value) -> Vec<airband_core::agent::Asked> {
         .filter_map(|q| {
             let text = [&q["question"], &q["header"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|t| !t.is_empty())?.to_string();
             let choices = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-            Some(airband_core::agent::Asked { text, choices })
+            Some(airband_core::agent::Asked { text, choices, multiple: q["multiple"].as_bool() == Some(true) })
         })
         .collect();
     if questions.len() == asked.len() { questions } else { Vec::new() }
@@ -222,10 +226,10 @@ impl Asks {
             Asks::Form => questions_of(what),
         }
     }
-    fn reply(self, session: &str, id: &str, what: &Value, answers: &[String]) -> (String, Value) {
+    fn reply(self, session: &str, id: &str, what: &Value, answers: &[crate::adapters::Answered]) -> (String, Value) {
         match self {
             // one list of answers for each question, in its order: his own words where he gave them
-            Asks::Request => (format!("/api/session/{session}/question/{id}/reply"), json!({ "answers": answers.iter().map(|a| vec![a]).collect::<Vec<_>>() })),
+            Asks::Request => (format!("/api/session/{session}/question/{id}/reply"), json!({ "answers": answers.iter().map(crate::adapters::Answered::each).collect::<Vec<_>>() })),
             Asks::Form => (format!("/api/session/{session}/form/{id}/reply"), form_reply(what, answers)),
         }
     }
@@ -442,6 +446,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     acp: Some(&crate::adapters::Acp { leave: None, record: Some(|session| Box::new(record::Record::of(session))) }),
     ran: Some(ran),
     commands: Some(commands::commands),
+    mcp: Some(commands::mcp_folder),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };
@@ -458,12 +463,16 @@ mod tests {
         ] })
     }
 
+    fn words(said: &str) -> crate::adapters::Answered {
+        crate::adapters::Answered::Words(said.into())
+    }
+
     #[test]
     fn its_agents_questions_come_from_its_question_forms_each_with_its_answers() {
         let asked = questions_of(&question_form());
         assert_eq!(asked, [
-            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()] },
-            airband_core::agent::Asked { text: "Which extras?".into(), choices: vec!["Redis".into()] },
+            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()], multiple: false },
+            airband_core::agent::Asked { text: "Which extras?".into(), choices: vec!["Redis".into()], multiple: true },
         ]);
         // any other form stays on OpenCode's screen
         let mut other = question_form();
@@ -484,19 +493,26 @@ mod tests {
             { "question": "", "header": "Extras", "options": [{ "label": "Redis" }], "multiple": true }
         ], "tool": { "messageID": "msg_1", "id": "call_1" } });
         assert_eq!(Asks::Request.questions(&request), [
-            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()] },
-            airband_core::agent::Asked { text: "Extras".into(), choices: vec!["Redis".into()] },
+            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()], multiple: false },
+            airband_core::agent::Asked { text: "Extras".into(), choices: vec!["Redis".into()], multiple: true },
         ]);
-        let (at, body) = Asks::Request.reply("ses_1", "que_1", &request, &["Postgres".into(), "Memcached".into()]);
+        let (at, body) = Asks::Request.reply("ses_1", "que_1", &request, &[words("Postgres"), words("Memcached")]);
         assert_eq!((at.as_str(), body), ("/api/session/ses_1/question/que_1/reply", json!({ "answers": [["Postgres"], ["Memcached"]] })));
+        // several he picked of the question that takes several go back as its list
+        let (_, body) = Asks::Request.reply("ses_1", "que_1", &request, &[words("SQLite"), crate::adapters::Answered::Picked(vec!["Redis".into(), "Kafka".into()])]);
+        assert_eq!(body, json!({ "answers": [["SQLite"], ["Redis", "Kafka"]] }));
         assert_eq!(Asks::Request.listed("ses_1"), "/api/session/ses_1/question");
     }
 
     #[test]
     fn his_answers_go_back_by_field_as_the_value_offered_or_his_own_words() {
         // an answer it offered goes back as its value; his own words as they are; a multiselect field takes a list
-        assert_eq!(form_reply(&question_form(), &["Postgres".into(), "Memcached please".into()]), json!({ "answer": { "q0": "pg", "q1": ["Memcached please"] } }));
-        assert_eq!(form_reply(&question_form(), &["SQLite".into(), "Redis".into()]), json!({ "answer": { "q0": "SQLite", "q1": ["Redis"] } }));
+        assert_eq!(form_reply(&question_form(), &[words("Postgres"), words("Memcached please")]), json!({ "answer": { "q0": "pg", "q1": ["Memcached please"] } }));
+        assert_eq!(form_reply(&question_form(), &[words("SQLite"), words("Redis")]), json!({ "answer": { "q0": "SQLite", "q1": ["Redis"] } }));
+        // all he picked of a multiselect field, each as its value
+        let mut two = question_form();
+        two["fields"][1]["options"] = json!([{ "value": "redis", "label": "Redis" }, { "value": "kafka", "label": "Kafka" }]);
+        assert_eq!(form_reply(&two, &[words("SQLite"), crate::adapters::Answered::Picked(vec!["Redis".into(), "Kafka".into()])]), json!({ "answer": { "q0": "SQLite", "q1": ["redis", "kafka"] } }));
     }
 
     /// What an OpenCode session runs with is what its server keeps with it (a real answer of `GET

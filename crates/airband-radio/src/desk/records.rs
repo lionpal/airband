@@ -52,6 +52,8 @@ pub struct DeskWorker {
     pub badge: String,
     pub colour: Option<u8>,
     pub doing: Option<String>,
+    /// How many subagents it has running, as its computer last said.
+    pub subagents: u32,
 }
 
 /// One agent, as a row in a list of them.
@@ -83,6 +85,10 @@ pub struct DeskMember {
     pub can_stop: bool,
     /// He can give it back to a terminal of his own ([`Desk::give_back`]), as its computer says.
     pub gives_back: bool,
+    /// He can give it a name of its own ([`Desk::rename_agent`]): its computer says so and is there.
+    pub renames: bool,
+    /// He can put it away ([`Desk::archive_agent`]): its computer is there.
+    pub archives: bool,
     /// The teams it can be moved to, by their [`DeskRoom::id`], in the order they are shown: the others on its
     /// computer.
     pub move_to: Vec<String>,
@@ -166,9 +172,8 @@ pub struct DeskView {
     /// Every computer that can be reached is being reached straight, on its own network: he is at home with
     /// them, and nothing is going by the relay.
     pub near: bool,
-    /// The computers that cannot be reached right now, by name, when he is paired with more than one: so he is
-    /// told which. Empty with one computer (then `online` says it all).
-    pub away: Vec<String>,
+    /// Which of his computers cannot be reached right now, and whether any can: how loudly the screens say so.
+    pub unreachable: DeskUnreachable,
     /// The feed: reports, questions and what he said, oldest first, without the chatter not worth his attention.
     /// A message with `open` is a question still waiting on him; one with `stalled` is from an agent that stopped.
     pub feed: Vec<ChatMessage>,
@@ -184,6 +189,14 @@ pub struct DeskView {
     /// How many things agents have said that he has not had in front of him, over all of them. While the chat
     /// is on screen none of these are in what he is looking at.
     pub unread: u32,
+    /// How many agents wait on him (a question, a request for leave, or blocked on his reply), on each of his
+    /// computers that has answered since the app started, by its [`DeskComputer::id`]: what the host keeps for
+    /// the icon badge ([`crate::SharedFolder::keep_asking`]). None he put away, and none on the pretend computer.
+    pub waiting_on_you: HashMap<String, u32>,
+    /// The number on the app's icon: the agents waiting on him over all his computers, each computer not heard
+    /// from yet as last kept ([`crate::SharedFolder::keep_asking`]). Nothing before the desk has the shared
+    /// folder ([`Desk::use_shared`]) or when it could not be kept there: the icon is left as it is.
+    pub badge: Option<u32>,
     /// He has more than one computer: the screens say which one a thing is on, and ask which when it matters.
     pub several_computers: bool,
     /// How many of those are outside the team he is in (the one he picked, or the team of the agent he is
@@ -212,6 +225,9 @@ pub struct DeskView {
     /// Files he has attached and not yet sent, in the order he added them: on their way to the computer, there
     /// and waiting for his words, or failed.
     pub uploads: Vec<DeskUpload>,
+    /// Files, by id, that went with a message of his that has not left the phone yet: still being made ready,
+    /// on their way, or failed. Each is that message's alone, and the phone keeps its file until the message goes.
+    pub held: Vec<String>,
     /// Something he said that could not be placed: who is it for? Shown until he picks one or lets it go.
     pub asking: Option<DeskAsk>,
     /// What his computers are to be told and not all have yet, each with the computers still without it.
@@ -248,6 +264,9 @@ pub struct DeskView {
     pub whole: HashMap<String, DeskWhole>,
     /// Each video he played, by its id on his computer ([`ChatVideo::id`]): the file, or how fetching it stands.
     pub videos: HashMap<String, DeskVideo>,
+    /// Each file an agent sent him that he opened, by its id on his computer ([`ChatFile::id`]): the file on this
+    /// phone, or how fetching it stands.
+    pub files: HashMap<String, DeskVideo>,
     /// Who is at work now in what he is looking at, each with its team's colour: shown at the foot of the chat,
     /// where a chat shows who is typing.
     pub working: Vec<DeskWorker>,
@@ -283,6 +302,41 @@ pub struct DeskView {
     pub context: Option<Vec<ChatMessage>>,
     /// How each computer was last reached, while the connection page is open ([`Desk::connection_open`]).
     pub reach: Option<Vec<DeskReach>>,
+    /// The conversation between agents on his computers he opened from one of its messages, while it is open
+    /// ([`Desk::open_thread`]).
+    pub thread: Option<DeskThread>,
+}
+/// A conversation between agents on two of his computers, open on his screen ([`Desk::open_thread`]).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DeskThread {
+    pub id: String,
+    pub state: DeskThreadState,
+}
+/// How a conversation he opened stands on his screen.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum DeskThreadState {
+    /// Being fetched from his computers.
+    Loading,
+    /// Each message, oldest first.
+    Here { turns: Vec<ThreadTurn> },
+    /// It could not be had: why. He can ask again.
+    Failed { why: String },
+}
+/// One message of a conversation between agents: one asking another, or its answer.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ThreadTurn {
+    pub id: String,
+    /// Milliseconds since 1970.
+    pub at: u64,
+    pub from: airband_core::radio::PeerParty,
+    pub to: airband_core::radio::PeerParty,
+    /// It answers what was asked before it.
+    pub answer: bool,
+    /// Its words, whole.
+    pub text: String,
+    /// Where its task stands, under the last message of a task that has no answer: still waiting or at work,
+    /// or ended without one. Nothing under the rest.
+    pub state: Option<airband_core::radio::PeerState>,
 }
 /// How a file he attaches looks, as the phone made it ready: what the chat shows of it from the moment he sends
 /// it, at its own shape.
@@ -389,10 +443,24 @@ pub enum IntentKind {
     Tools,
     /// How his summaries are to be written, in his words.
     Brief,
-    /// Whether new agent sessions are told to write for his phone.
-    ForPhone,
     /// Whether agents on his computers can message each other (experimental).
     Peers,
+    /// Whether an agent can have one started on another of his computers without asking him (experimental).
+    PeersStart,
+    /// His choices about his teams: what he called each, and where he put the agents of a folder. Never listed
+    /// among what his computers do not have yet.
+    Teams,
+}
+/// Which of his computers cannot be reached right now. With some of them still answering he can go on with
+/// their agents, so it is a small sign he can open; with none answering he can do nothing, so it is said aloud.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DeskUnreachable {
+    /// Every computer that has been asked answers, or none has been asked yet (still connecting).
+    Reached,
+    /// These cannot be reached, by name, and at least one other can.
+    SomeAway { computers: Vec<String> },
+    /// None can be reached: these, by name. One paired computer that is down is all of them.
+    AllAway { computers: Vec<String> },
 }
 /// One thing his computers are to be told, and the computers that do not have it yet.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -447,6 +515,8 @@ pub struct DeskUpload {
 /// How far a file he attached has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum UploadState {
+    /// The phone is still making it ready to send (shrinking a photo, making a video smaller, copying a file).
+    Preparing,
     /// On its way to his computer.
     Sending,
     /// His computer has it: it goes with the next thing he says.
@@ -644,6 +714,9 @@ pub struct DeskOutgoing {
     pub trying_since: Option<u64>,
     /// He said it aloud and its recording is kept: once it has failed, it can be played ([`Desk::take_sound`]).
     pub recording: bool,
+    /// The pictures and files he sent with it, as the phone has them.
+    pub pictures: Vec<ChatPicture>,
+    pub files: Vec<ChatFile>,
 }
 
 /// Something he said aloud that is not on its way: it was not heard, or it was heard and could not be sent.
@@ -672,6 +745,6 @@ impl From<&crate::Outgoing> for DeskOutgoing {
         let trying = still_trying(o)
             .then(|| o.trail.join(" "));
         let trying_since = trying.is_some().then_some(o.at);
-        DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, trying_since, recording: false }
+        DeskOutgoing { id: o.id.clone(), shown: o.shown(), text: o.text.clone(), stage: o.stage, not_delivered: None, take_over: None, pick: false, trying, trying_since, recording: false, pictures: Vec::new(), files: Vec::new() }
     }
 }

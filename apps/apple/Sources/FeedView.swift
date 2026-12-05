@@ -72,6 +72,15 @@ struct FeedView: View {
     /// A Mac's window is always wide: the teams and agents stay open down the left, and the chat has the rest.
     var wide: Bool { model.paired }
     #endif
+    /// The grid of agents at work, shown on an iPad in place of the chat (a Mac shows it in its window, MacRoot).
+    @ObservedObject var grid = GridShown.shared
+    #if os(iOS)
+    /// An iPad, not a phone: it has the grid, and the button at the top that turns it.
+    var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    var padGrid: Bool { pad && grid.on && model.paired }
+    #else
+    var padGrid: Bool { false }
+    #endif
 
     var body: some View {
         HStack(spacing: 0) {
@@ -98,6 +107,7 @@ struct FeedView: View {
         }
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
         .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model).windowButtons() }
+        .conversationSheet(model)
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
         .focusedSceneValue(\.feedActions, FeedActions(newAgent: { showNewAgent = true }, settings: { showSetup = true }))
@@ -144,61 +154,83 @@ struct FeedView: View {
         if let menu = model.view.agentMenu, menu.archived { ArchivedFoot(agent: menu.agent) } else { bar }
     }
 
+    /// What is under the header: pairing, or the teams, the chat and the bar, one under another.
+    private var below: some View {
+        VStack(spacing: 0) { belowParts }
+    }
+    @ViewBuilder private var belowParts: some View {
+        if !model.paired {
+            unpaired
+        } else {
+            // above the feed, so what a team is doing can hang down over the top of it
+            if model.view.rooms.count > 1 || model.only != nil || model.room != nil { teams.zIndex(1) }
+            // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
+            // or no agents at all: the chat of everyone is the way to start one
+            if model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents {
+                VStack(spacing: 0) {
+                    blank
+                    foot
+                }
+                .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
+            } else {
+                // The chat runs on under the buttons: they sit over it, frosted, and it fades towards the bottom
+                // edge. The room they take is a margin at the chat's end, so its end always comes to rest above
+                // them however it was scrolled there.
+                swipeable.overlay(alignment: .bottom) {
+                    VStack(spacing: 0) {
+                        // the chat he already has stays readable with the computer out of reach; this says why it is still
+                        if model.connecting {
+                            HStack(spacing: 7) {
+                                ProgressView().controlSize(.small).tint(Palette.quiet)
+                                Text(Words.connecting).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 5).frosted(Capsule())
+                        } else if case .allAway = model.view.unreachable {
+                            // none of his computers can be reached, so nothing can be done: said here, and a tap
+                            // tries again at once. With several it says which. Some away is the sign in the header
+                            Button { model.reconnect() } label: {
+                                HStack(spacing: 6) {
+                                    Text(model.cannotReach).foregroundStyle(Palette.ask)
+                                    Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.soft)
+                                }
+                                .font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(minHeight: 30).frosted(Capsule())
+                            }
+                            .buttonStyle(.plain).accessibilityLabel("\(model.cannotReach) Try again.")
+                        }
+                        foot
+                    }
+                    .frame(maxWidth: .infinity)
+                    .background(GeometryReader { g in Color.clear.preference(key: BarHeight.self, value: g.size.height) })
+                    .background(alignment: .bottom) {
+                        LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 0.97 : 0.5), location: typingOpen || !model.tray.isEmpty ? 0.12 : 0.4), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 1 : 0.82), location: 1)], startPoint: .top, endPoint: .bottom)
+                            .ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+                    }
+                }
+                .onPreferenceChange(BarHeight.self) { h in
+                    // the chat's room under it grows and shrinks with it, so the chat glides rather than jumps
+                    // when the + panel or a card above the buttons opens or closes
+                    withAnimation(.snappy(duration: 0.25)) { barHeight = h }
+                }
+                .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
+            }
+        }
+    }
+
     private var column: some View {
         VStack(spacing: 0) {
             header
-            if !model.paired {
-                unpaired
-            } else {
-                // above the feed, so what a team is doing can hang down over the top of it
-                if model.view.rooms.count > 1 || model.only != nil || model.room != nil { teams.zIndex(1) }
-                // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
-                // or no agents at all: the chat of everyone is the way to start one
-                if model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents {
-                    VStack(spacing: 0) {
-                        blank
-                        foot
+            ZStack {
+                below
+                    .opacity(padGrid ? 0 : 1)
+                    .allowsHitTesting(!padGrid)
+                    .accessibilityHidden(padGrid)
+                // an iPad's grid of agents at work, in place of the chat (AgentGrid.swift); the chat stays under
+                // it, so its place is as he left it when he comes back
+                if padGrid {
+                    AgentGrid { agent in
+                        model.look(agent: agent)
+                        grid.on = false
                     }
-                    .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
-                } else {
-                    // The chat runs on under the buttons: they sit over it, frosted, and it fades towards the bottom
-                    // edge. The room they take is a margin at the chat's end, so its end always comes to rest above
-                    // them however it was scrolled there.
-                    swipeable.overlay(alignment: .bottom) {
-                        VStack(spacing: 0) {
-                            // the chat he already has stays readable with the computer out of reach; this says why it is still
-                            if model.connecting {
-                                HStack(spacing: 7) {
-                                    ProgressView().controlSize(.small).tint(Palette.quiet)
-                                    Text(Words.connecting).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
-                                }
-                                .padding(.horizontal, 12).padding(.vertical, 5).frosted(Capsule())
-                            } else if !model.online || !model.view.away.isEmpty {
-                                // a tap tries again at once. With several computers it says which
-                                Button { model.reconnect() } label: {
-                                    HStack(spacing: 6) {
-                                        Text(model.cannotReach).foregroundStyle(Palette.ask)
-                                        Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.soft)
-                                    }
-                                    .font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(minHeight: 30).frosted(Capsule())
-                                }
-                                .buttonStyle(.plain).accessibilityLabel("\(model.cannotReach) Try again.")
-                            }
-                            foot
-                        }
-                        .frame(maxWidth: .infinity)
-                        .background(GeometryReader { g in Color.clear.preference(key: BarHeight.self, value: g.size.height) })
-                        .background(alignment: .bottom) {
-                            LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 0.97 : 0.5), location: typingOpen || !model.tray.isEmpty ? 0.12 : 0.4), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 1 : 0.82), location: 1)], startPoint: .top, endPoint: .bottom)
-                                .ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
-                        }
-                    }
-                    .onPreferenceChange(BarHeight.self) { h in
-                        // the chat's room under it grows and shrinks with it, so the chat glides rather than jumps
-                        // when the + panel or a card above the buttons opens or closes
-                        withAnimation(.snappy(duration: 0.25)) { barHeight = h }
-                    }
-                    .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
                 }
             }
         }

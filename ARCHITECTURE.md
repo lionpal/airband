@@ -137,7 +137,7 @@ relay lends nothing.
 
 | | Interface | Where | Providers |
 |---|---|---|---|
-| Outbound: text to audio | `Synth` (text in, PCM out a piece at a time), one file for each under `airband-radio/src/voices/` | `airband-radio/src/mouth.rs` makes the calls, on the phone | Any service that speaks OpenAI's `/audio/speech` (a row); services with a route of their own by the protocol's name (`generate-content`, `ssml`, `timed-stream`), every address and header from the row |
+| Outbound: text to audio | `Synth` (text in, PCM out a piece at a time), one file for each under `airband-radio/src/voices/` | `airband-radio/src/mouth.rs` makes the calls, on the phone | Any service that speaks OpenAI's `/audio/speech` (a row); services with a route of their own by the protocol's name (`generate-content`, `ssml`, `timed-stream`, `bidi`), every address and header from the row |
 | Outbound, made on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by its engine (`engines/ptts.rs`) | Phonon (Gradium, open weights, no key) |
 | Inbound, on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by the host's engine `phonon-coreml` (`run_model`) | Phonon 2.5 English (Fermion Research, open weights, no key) |
 | Inbound, live as he speaks | a dialect: a file under `airband-radio/src/ears/` and a line of `LISTENERS` | `airband-radio/src/ears.rs` | by the protocol's name (`usp`, `bidi`, `chunks`); which company speaks it is the row's to say |
@@ -265,7 +265,7 @@ The interfaces, and what adding one touches:
 | Reading | `command`: a program on his computer, prompt on standard input, answer on standard output | a row with its arguments, compiled in | |
 | Reading | `on-this-computer`: a model the tower fetches and runs itself | a row naming the model and the program that runs it, compiled in | |
 | Speaking | `speech`: OpenAI's speech endpoint (`POST {url}/audio/speech`, raw PCM) | a row | a file under `airband-radio/src/voices/` and a line of `VOICES`; an app release |
-| Speaking | `generate-content`, `ssml`, `timed-stream`: a wire protocol that is one service's own, named for the protocol, for what the common one lacks (word timings, SSML). The row says where it is reached (`url`, which may name his settings in braces), how the key is presented (`auth`), what else is sent (`headers`) and the rate of the sound (`rate`) | a row | |
+| Speaking | `generate-content`, `ssml`, `timed-stream`, `bidi`: a wire protocol that is one service's own, named for the protocol, for what the common one lacks (word timings, SSML, a model reached only over a live stream). `bidi` is reached at the row's `stream` and told how to say the words (`style`). The row says where it is reached (`url`, which may name his settings in braces), how the key is presented (`auth`), what else is sent (`headers`) and the rate of the sound (`rate`) | a row | |
 | Speaking or listening, on the phone | a file in `catalog/models/` | the row, with what its engine is told (`with`: rate, language, form, device, the system it needs, what to say while it is made ready), and the files under `airband.dev/models/<name>/<version>/` | a new engine: one module and one row of `HERE` in `airband-radio/src/engines.rs`, or one entry in the host's own table (`RadioModel.engines`), and an app release |
 | Listening, a finished recording | `transcribe`: OpenAI's transcription endpoint (`POST {url}/audio/transcriptions`) | a row | a function and a line of `UPLOADS` in `airband-radio/src/hears.rs` |
 | Listening, live as he speaks | `usp`, `bidi`, `chunks`: no common interface exists, so each is a dialect the phone speaks, named for its wire protocol. The row says where the stream is (`stream`), where its pass is asked for (`pass`) and how the key is presented (`auth`) | a row naming it | a file under `airband-radio/src/ears/` and a line of `LISTENERS`; an app release, because the phone talks to the service itself |
@@ -312,7 +312,11 @@ answers A2A's methods and the agents' cards and refuses every other path, so a p
 change a setting, start, take over or switch anything. An agent sends with `airband send <computer>/<agent>` or
 `airband mcp`; the message is delivered framed as another agent's, and its answer comes back as a task's end.
 The tower keeps the hop limit, per-pair limits and his off switch (`airband peers off`) from its own records. A
-team with no agent running gets a card on his phone first, naming who asked.
+team with no agent running gets a card on his phone first, naming who asked, unless he lets agents start agents
+(a second switch under the first, or `airband peers start on`): then it starts at once and his chat says so.
+The tower puts `airband mcp` in each coding tool's own settings (`adapters/mcp_servers.rs`, by the shape each
+tool's row gives) whether or not the feature is on; the server lists the tools that ask other computers only
+while it is on, so agents know they can ask.
 
 ## Pictures
 
@@ -320,7 +324,15 @@ The tower copies only a picture an agent sent him (`picture` with `shown`), or o
 lies in its own folder or a temporary one. One the agent only looked at is never opened. A picture he pastes
 into Claude Code comes through with his typed message. The tower (`tower/pictures.rs`) keeps a small JPEG copy
 in `~/.airband/pictures` for 30 days and attaches up to four to a message. The radio core fetches a copy when
-the screen needs it (`Radio.picture`), in parts, and keeps the file for 14 days. There is no video.
+the screen needs it (`Radio.picture`), in parts, and keeps the file for 14 days.
+
+An agent sends him files on purpose with `send_to_user` (`airband mcp`, in every coding tool), or, over the Agent
+Client Protocol, with `image`, `resource_link` and `resource` blocks in what it says (`acp.rs`). Both reach
+`POST /v1/agent/share` (`tower/sent.rs`), which refuses anything where his keys live (dotfiles, hidden folders of
+his home, `~/Library`, `~/AppData`, airband's own folder) and keeps the rest: a picture as above, a video or any
+other file copied into the attachments folder (`tower/attachments.rs`). They go with the agent's next message or
+question, at once with a caption, or alone after a minute of silence. The phone fetches a file only when he opens
+it (`GET file/{id}`, in parts, sealed like everything else).
 
 ## Who is who
 
@@ -456,7 +468,9 @@ against the one compiled into the build being released (`scripts/publish-catalog
 
 The tower is the daemon on your computer. A radio is a client. An agent is anything that does work on your
 behalf and reports when it stops; the code also calls one a session. A room is one project: every agent working
-in the same folder. Rooms and callsigns make themselves from where agents run and what he named their sessions.
+in it, on any of his computers, by the project's team key (its git remote, else its folder under his home;
+`routing::TeamKey`). Rooms and callsigns make themselves from where agents run and what he named their sessions;
+what he renames or moves is kept on the phone and told to every computer (`POST teams`).
 
 ## For contributors
 

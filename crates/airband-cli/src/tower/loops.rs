@@ -217,6 +217,38 @@ mod tests {
 
     const MINUTE: u64 = 60 * 1000;
 
+    /// The subagents the roster counts are only those at work: the ones its turn waits on, and those in the
+    /// background while one was heard from lately; none for an agent not at work itself.
+    #[tokio::test]
+    async fn only_subagents_at_work_are_counted() {
+        let app = crate::tower::http::tests::app("subagents-at-work");
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "claude-code") };
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(&app, ev(&agent, Event::Working)).unwrap();
+        let counted = |at: u64| {
+            let inner = app.read();
+            let s = inner.find("a").unwrap();
+            inner.subagents_at(s, inner.state_at(s, &HashSet::new(), at), at)
+        };
+        for _ in 0..3 {
+            intake::take(&app, ev(&agent, Event::Subagent { done: false, what: "look".into() })).unwrap();
+        }
+        intake::take(&app, ev(&agent, Event::Subagent { done: true, what: "look".into() })).unwrap();
+        let heard = app.read().find("a").unwrap().helper_at;
+        assert_eq!(counted(heard), 2, "two still running in its turn");
+        // its turn is over: the ones it waited on are done, and two it left in the background count while heard from
+        intake::take(&app, ev(&agent, Event::Said { text: "On it.".into(), kind: None, turn: None })).unwrap();
+        {
+            let mut inner = app.change();
+            let s = inner.session("a").unwrap();
+            s.helpers = 2;
+            s.helper_at = heard;
+        }
+        assert_eq!(counted(heard + MINUTE), 2);
+        // not heard from for sixteen minutes: they are only there, and count for nothing
+        assert_eq!(counted(heard + 16 * MINUTE), 0);
+    }
+
     /// An agent is at work only while something is happening: a tool call open however long it runs, or anything
     /// heard from it in the last fifteen minutes. A turn its tool never said was over is not work by itself, and
     /// it is at work again the moment it is heard from.

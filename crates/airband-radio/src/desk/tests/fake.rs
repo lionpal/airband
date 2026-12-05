@@ -24,6 +24,8 @@ pub(crate) struct FakeTower {
     pub(crate) reads: Mutex<Option<airband_core::schema::Range>>,
     /// The version each request was asked in, in order.
     pub(crate) spoken: Mutex<Vec<u32>>,
+    /// What each request it was asked carried, in order: its path and its body.
+    pub(crate) bodies: Mutex<Vec<(String, Value)>>,
 }
 
 impl FakeTower {
@@ -69,6 +71,7 @@ impl Transport for FakeTower {
         }
         self.asked.lock().unwrap().push((method.to_string(), path.to_string()));
         self.spoken.lock().unwrap().push(asked.speaks);
+        self.bodies.lock().unwrap().push((path.to_string(), asked.body.clone()));
         if let Some(reads) = *self.reads.lock().unwrap()
             && !reads.reads(asked.speaks) {
                 let speaks = airband_core::radio::SPEAKS.at(reads.newest);

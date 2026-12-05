@@ -162,6 +162,11 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     }
     {
         let app = on(app);
+        let mut told = peers::ToolsTold::default();
+        tasks.thread("airband's tools in the coding tools", every::RELAY_LINKS, move || peers::tell_tools(&app, &mut told));
+    }
+    {
+        let app = on(app);
         tasks.thread("permission records", every::PERMISSION_RECORDS, move || permit::look_at_records(&app));
     }
     {
@@ -180,6 +185,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
         });
     }
     tasks.run("notifications taken down", push::withdraw_ended(on(app)));
+    tasks.run("the icon badge brought down", push::badge_drops(on(app)));
     log(format!("running: {}", tasks.names().join(", ")));
 }
 
@@ -189,7 +195,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let (saved, entries) = store.load(LOG_KEEP)?;
     let (seq, rev) = store.last_counts()?;
     let mut inner = Inner::default();
-    (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived);
+    (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.given, inner.team_choices) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.given, saved.team_choices);
     inner.counted_before(seq, rev);
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);

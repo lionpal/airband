@@ -11,6 +11,10 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
             app.settings.change(|cfg| cfg.peers_on = on).map_err(no)?;
             log(format!("messages between his computers turned {} from his phone", if on { "on" } else { "off" }));
         }
+        Change::Starts { on } => {
+            app.settings.change(|cfg| cfg.peers_start = on).map_err(no)?;
+            log(format!("agents starting agents turned {} from his phone", if on { "on" } else { "off" }));
+        }
         // off, as it is until he turns it on: not introduced to anything
         Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Refusal::NotAllowed)),
         Change::Introduce(intro) => {
@@ -45,6 +49,14 @@ pub(super) async fn agent_send(State(app): State<Arc<App>>, Sent(ask): Sent<agen
     Ok(Json(super::super::peers::send(&app, ask).await))
 }
 
+/// An agent here sends him files ([`crate::tower::sent`]).
+pub(super) async fn agent_share(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Share>) -> Answer<agent::at::Share> {
+    if ask.files.is_empty() {
+        return Err(bad("name at least one file to send"));
+    }
+    Ok(Json(super::super::sent::share(&app, ask).await))
+}
+
 /// His other computers and their agents.
 pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
     Ok(Json(super::super::peers::list(&app).await))
@@ -58,4 +70,9 @@ pub(super) async fn agent_task(State(app): State<Arc<App>>, Path(id): Path<Strin
 /// Cancel a task an agent here asked for.
 pub(super) async fn agent_cancel(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answer<agent::at::Cancel> {
     super::super::peers::cancel(&app, &id).await.map(Json).ok_or(No(Refusal::Gone))
+}
+
+/// A conversation between agents on his computers, whole, for his phone: gone when this computer has none of it.
+pub(super) async fn peer_thread(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answer<at::Thread> {
+    super::super::peers::thread(&app, &id).filter(|t| !t.turns.is_empty()).map(Json).ok_or(No(Refusal::Gone))
 }

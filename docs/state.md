@@ -100,7 +100,11 @@ sessions are found, and that an account switch reaches a running Claude Code ses
 An agent's questions to him, by tool. Every one of the four lets its agent ask several multiple-choice questions
 at once. Each question is put to him on its own, with its answers as buttons, by the shared `adapters::ask_each`
 (`ask_each_while` where the tool's own screen can answer meanwhile), and his answers go back in the shape the
-tool takes. Each tool's adapter only reads its questions and writes his answers back. What each tool sends was
+tool takes. Each tool's adapter only reads its questions and writes his answers back. A question that takes
+several answers (`Asked::multiple`: Claude Code's `multiSelect`, OpenCode's `multiple`/`multiselect`, an ACP form
+field of `type: "array"`) is shown on the phone with each answer to mark and one Send; what he picked comes back
+as a typed list (`PermissionState::picked`), sent as a list where the tool takes one, and comma-separated where
+it takes words (as Claude Code's own screen gives a multiSelect answer). Not yet seen on a real agent. What each tool sends was
 read from its own source in December 2026, and each was then seen working on Windows on 4 December 2026 (two
 questions in one call, each answered from the phone, the agent then saying back what he chose):
 - Claude Code: `AskUserQuestion` through the `PermissionRequest` hook; his answers go back as one reply

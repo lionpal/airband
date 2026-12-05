@@ -46,11 +46,11 @@ extension FeedView {
                     typing = true
                 }
             }
-            // the agents he can send to, while the word he types starts with "@": a pick takes him to that agent
+            // the agents he can send to, while the word he types starts with "@": a pick puts its tag in the box,
+            // and he stays where he is; the tag sends his words to it
             if typingOpen, let list = model.view.mentions {
                 MentionList(list: list, most: chatRoom - 96) { picked in
-                    model.look(room: picked.agent.room, agent: picked.agent.id)
-                    draft = picked.rest
+                    draft = picked.insert
                     typing = true
                 }
             }
@@ -58,6 +58,10 @@ extension FeedView {
                 typingRow
             } else {
                 talkingStatus
+                // what the speaker does, once: a line of its own above the buttons, so it covers none of them
+                if speakerHint && !model.listening {
+                    speakerPop.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .bottom)))
+                }
                 buttonRow
             }
         }
@@ -293,7 +297,7 @@ extension FeedView {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frosted(RoundedRectangle(cornerRadius: 14), strength: 0.95)
         }
-        .buttonStyle(.plain).frame(width: 250)
+        .buttonStyle(.plain).frame(maxWidth: 320)
         .accessibilityIdentifier("speaker-hint")
     }
 
@@ -334,13 +338,6 @@ extension FeedView {
             .buttonStyle(.plain).disabled(model.listening).opacity(model.listening ? 0.35 : 1)
             .accessibilityLabel(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud))
             .accessibilityAddTraits(model.calling ? .isSelected : [])
-            // what it does, once, over it
-            .overlay(alignment: .top) {
-                if speakerHint && !model.listening {
-                    speakerPop.fixedSize(horizontal: true, vertical: true).alignmentGuide(.top) { $0[.bottom] + 2 }
-                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
-                }
-            }
             Spacer(minLength: 0)
             Button { showQuick = false; Task { await model.talk() } } label: {
                 ZStack {
@@ -394,7 +391,7 @@ extension FeedView {
     private var quickGrid: some View {
         VStack(spacing: 8) {
             RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
-            AttachTile { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
+            AttachTiles { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             // the quick messages ("Ship it", "Status?") are left out for now: he asked
             // what is in the box would be lost to a "/": the way in is there while the box is empty or names one
             if draft.isBlank || draft.hasPrefix("/") {

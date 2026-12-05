@@ -13,11 +13,14 @@
 use super::*;
 use airband_core::peer::{self, Limits, Note, Refused, Teammate, Waiting, a2a};
 use a2a::TaskState;
+use airband_core::radio::PeerLine;
 
 mod cards;
 pub(super) mod inbound;
 mod outbound;
-pub(super) use outbound::{cancel, list, send, view};
+mod thread;
+pub(super) use outbound::{cancel, list, send, sender, view};
+pub(super) use thread::thread;
 
 /// What the log calls another computer: the start of the pair's name, never the computer's.
 pub(super) fn tag(pair: &str) -> String {
@@ -53,6 +56,9 @@ pub(super) struct Outbound {
     thread: String,
     /// The agent here that sent it.
     asker: String,
+    /// The chat's line for what it sent (its A2A `messageId`, the same on the other computer). Nothing for one
+    /// that never went.
+    line: Option<String>,
     state: TaskState,
     note: Note,
     reply: Option<String>,
@@ -167,13 +173,18 @@ fn here_name(inner: &Inner, agent: &str) -> Option<String> {
 }
 
 /// A quiet line in the chat for a message between computers: under its A2A id, in the team it is about, read by
-/// nobody aloud and waking nobody.
-fn line(inner: &mut access::Changing<'_>, id: &str, from: String, team: Option<TeamId>, words: &str) {
+/// nobody aloud and waking nobody, and carrying its conversation, so his phone opens all of it from there.
+fn line(inner: &mut access::Changing<'_>, id: &str, from: String, team: Option<TeamId>, words: &str, peer: PeerLine) {
     if inner.entry(id).is_some() {
         return;
     }
-    inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), ..Entry::default() });
+    inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), peer: Some(peer), ..Entry::default() });
     inner.tell();
+}
+
+/// What a line of a conversation carries: the conversation, and the agent here it is about.
+fn peer_line(thread: &str, agent: Option<&str>, own_answer: bool) -> PeerLine {
+    PeerLine { thread: thread.into(), agent: agent.map(Into::into), own_answer }
 }
 
 /// How a delivery to an agent here went.
@@ -332,14 +343,14 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
         };
         t.state = state;
         t.reply = words.map(|w| a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() });
-        Some((id.clone(), state, t.reply.clone(), t.from.clone()))
+        Some((id.clone(), state, t.reply.clone(), t.from.clone(), t.thread.clone()))
     });
-    if let Some((id, state, reply, from)) = answered {
+    if let Some((id, state, reply, from, thread)) = answered {
         log(format!("{}: task {} {state:?}{}", short_id(agent), short_id(&id), reply.as_ref().map(|r| format!(", answered in {} characters", r.words().chars().count())).unwrap_or_default()));
         if let Some(reply) = reply {
             let mut inner = app.change();
             let (name, team) = (here_name(&inner, agent).unwrap_or_default(), inner.find(agent).map(|s| s.team.clone()));
-            line(&mut inner, &reply.message_id, format!("{station} · {name} → {} · {}", from.computer, from.callsign), team, &reply.words());
+            line(&mut inner, &reply.message_id, format!("{station} · {name} → {} · {}", from.computer, from.callsign), team, &reply.words(), peer_line(&thread, Some(agent), true));
         }
     }
     let next = app.peers.with(|st| st.waiting.iter().position(|p| p.agent == agent).map(|at| st.waiting.remove(at)));
@@ -400,6 +411,40 @@ pub(super) fn turned_off(app: &Arc<App>) {
         let app2 = app.clone();
         app.tasks.now("telling an agent messages between computers are off", async move { outbound::finish(&app2, &id).await });
     }
+}
+
+/// Keep airband's MCP server in each of his coding tools' own settings (by `adapters::mcp_servers`, the one way
+/// they are written), so their agents can send him files, and while messages between computers are on, ask agents
+/// there: the server itself lists those tools only while they are on (`mcp.rs`), so his switch needs nothing
+/// written. Done once as the tower starts, and tried again while a file could not be written.
+pub(in crate::tower) fn tell_tools(_app: &App, told: &mut ToolsTold) {
+    let on = true;
+    if told.done == Some(on) {
+        return;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return log(format!("the coding tools could not be told of the other computers: where airband runs from is not known ({e})")),
+    };
+    let set = crate::adapters::mcp_servers::set_all(on, &exe);
+    // what it said is logged once, however often a file that cannot be written is tried again
+    if set.said != told.said {
+        for line in &set.said {
+            log(line);
+        }
+    }
+    // a file a tool was writing at that moment is tried again on the next look
+    if !set.failed {
+        told.done = Some(on);
+    }
+    told.said = set.said;
+}
+
+/// What [`tell_tools`] last did: whether it was done, and what it said.
+#[derive(Default)]
+pub(in crate::tower) struct ToolsTold {
+    done: Option<bool>,
+    said: Vec<String>,
 }
 
 /// His radio's own words started a turn of this agent's: that turn is not a peer's.

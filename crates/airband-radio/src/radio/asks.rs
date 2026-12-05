@@ -15,6 +15,12 @@ impl Radio {
         Ok(self.link.call::<at::Message>(Some(&id), &wire::MessageQuery { form, part: None }, &Nothing {})?.text)
     }
 
+    /// A conversation between agents on his computers, as much of it as this computer was part of. Blocks:
+    /// call it off the main thread.
+    pub(crate) fn thread(&self, id: &str) -> Result<airband_core::radio::PeerThread, RadioError> {
+        Ok(self.link.call::<at::Thread>(Some(id), &Nothing {}, &Nothing {})?)
+    }
+
     /// The accounts the agents on this computer can run under, and how much of each is used. `fresh` asks the
     /// tower to check again now. Blocks: call it off the main thread.
     pub(crate) fn accounts(&self, fresh: bool) -> Result<airband_core::radio::Accounts, RadioError> {
@@ -42,8 +48,14 @@ impl Radio {
         self.done::<at::End>(&airband_core::radio::EndAgent { agent: agent.into() })
     }
     /// Tell this computer which names his other computers' agents go by. Blocks.
-    pub(crate) fn taken(&self, callsigns: &[airband_core::routing::Callsign]) -> bool {
-        self.done::<at::Taken>(&airband_core::radio::Taken { callsigns: callsigns.to_vec() }).is_ok()
+    pub(crate) fn taken(&self, callsigns: &[airband_core::routing::Callsign], teams: &[airband_core::radio::KeyedTeam]) -> bool {
+        self.done::<at::Taken>(&airband_core::radio::Taken { callsigns: callsigns.to_vec(), teams: teams.to_vec() }).is_ok()
+    }
+
+    /// Tell the tower his choices about his teams, whole (`POST /v1/radio/teams`). A computer too old to have the
+    /// route says so (not found), and is not asked again until they change.
+    pub(crate) fn team_choices(&self, choices: &airband_core::radio::TeamChoices) -> Result<(), RadioError> {
+        self.done::<at::Teams>(choices)
     }
     /// Let a question go without answering it. Blocks: call it off the main thread.
     pub(crate) fn dismiss(&self, message: String) -> Result<(), RadioError> {
@@ -63,6 +75,10 @@ impl Radio {
     /// Rename one of his teams on this computer. Answers with the name it now has. Blocks.
     pub(crate) fn rename_team(&self, team: String, to: String) -> Result<String, RadioError> {
         Ok(self.link.call::<at::RenameTeam>(None, &Nothing {}, &airband_core::radio::RenameTeam { team: airband_core::ids::TeamId::new(team), to })?.team)
+    }
+    /// Give one of the agents on this computer a name of its own. Answers with what it is called now. Blocks.
+    pub(crate) fn rename_agent(&self, agent: String, to: String) -> Result<airband_core::routing::Callsign, RadioError> {
+        Ok(self.link.call::<at::RenameAgent>(None, &Nothing {}, &airband_core::radio::RenameAgent { agent: agent.into(), to })?.callsign)
     }
     /// The folders inside one of his on this computer. Blocks.
     pub(crate) fn folders(&self, under: String) -> Result<airband_core::radio::Folders, RadioError> {
@@ -125,11 +141,6 @@ impl Radio {
     /// Tell the tower how his summaries are to be written, in his words, or with nothing to use the usual text.
     pub(crate) fn summary_brief(&self, text: Option<String>) -> Result<(), RadioError> {
         self.done::<at::Brief>(&airband_core::radio::SummaryBrief { text })
-    }
-
-    /// Tell the tower whether each new agent session there is to be told that he reads it on his phone.
-    pub(crate) fn for_phone(&self, on: bool) -> Result<(), RadioError> {
-        self.done::<at::ForPhone>(&airband_core::radio::ForPhone { on })
     }
 
     /// Tell the tower where this radio can be woken with a notification (its address at a push service), or

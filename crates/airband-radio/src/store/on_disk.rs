@@ -152,6 +152,8 @@ pub(crate) struct KeptOutgoing {
     #[serde(default)]
     spoken: bool,
     #[serde(default)]
+    picks: Vec<u32>,
+    #[serde(default)]
     tries: u32,
     #[serde(default)]
     last_tried: u64,
@@ -271,14 +273,14 @@ enum KeptNotReachable {
 
 impl From<&Outgoing> for KeptOutgoing {
     fn from(o: &Outgoing) -> Self {
-        let Outgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o.clone();
-        KeptOutgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(KeptOther::from).collect(), to, act: act.map(KeptAct::from), answers, spoken, tries, last_tried, trail, undelivered: undelivered.map(KeptNotDelivered::from), sent_from, stage, taken_at }
+        let Outgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o.clone();
+        KeptOutgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(KeptOther::from).collect(), to, act: act.map(KeptAct::from), answers, spoken, picks, tries, last_tried, trail, undelivered: undelivered.map(KeptNotDelivered::from), sent_from, stage, taken_at }
     }
 }
 impl From<KeptOutgoing> for Outgoing {
     fn from(o: KeptOutgoing) -> Self {
-        let KeptOutgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o;
-        Outgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(Into::into).collect(), to, act: act.map(Into::into), answers, spoken, tries, last_tried, trail, undelivered: undelivered.map(Into::into), sent_from, stage, taken_at }
+        let KeptOutgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o;
+        Outgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(Into::into).collect(), to, act: act.map(Into::into), answers, spoken, picks, tries, last_tried, trail, undelivered: undelivered.map(Into::into), sent_from, stage, taken_at }
     }
 }
 

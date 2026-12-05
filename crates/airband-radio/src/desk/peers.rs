@@ -16,6 +16,11 @@ impl Desk {
     pub(crate) fn peers_on(&self) -> bool {
         self.shared.state.lock().unwrap().intents.now.peers.as_ref().is_some_and(|i| i.wanted)
     }
+    /// Whether an agent can have one started on another of his computers without asking him. Off until he turns
+    /// it on.
+    pub(crate) fn peers_start_on(&self) -> bool {
+        self.shared.state.lock().unwrap().intents.now.peers_start.as_ref().is_some_and(|i| i.wanted)
+    }
 }
 
 #[uniffi::export]
@@ -33,6 +38,13 @@ impl Desk {
             changed
         });
     }
+
+    /// Let an agent on one of his computers have one started on another without asking him first, or ask him
+    /// again each time (experimental). Every computer is told, now and whenever one is reached; a line in his chat
+    /// still says each time one is started, and the hop and rate limits still hold.
+    pub fn set_peers_start(&self, on: bool) {
+        self.want(|i| i.want_peers_start(on));
+    }
 }
 
 /// Tell one computer whether his computers can message each other, if it has not taken it yet; on, introduce
@@ -41,6 +53,10 @@ pub(super) fn tell_peers(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
     if let Some((rev, on)) = owed(shared, IntentKind::Peers, station, epoch, |i| &i.peers) {
         let reach = Reach::of(radio.peer(&Change::Switch { on }));
         settle(shared, IntentKind::Peers, station, rev, |i| &mut i.peers, &reach);
+    }
+    if let Some((rev, on)) = owed(shared, IntentKind::PeersStart, station, epoch, |i| &i.peers_start) {
+        let reach = Reach::of(radio.peer(&Change::Starts { on }));
+        settle(shared, IntentKind::PeersStart, station, rev, |i| &mut i.peers_start, &reach);
     }
     introduce_owed(shared, station);
 }

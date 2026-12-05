@@ -9,7 +9,7 @@ private struct Speaker: View {
     let m: ChatMessage
 
     var body: some View {
-        Button { model.look(agent: m.agent) } label: {
+        Button { if m.peer != nil { model.openThread(m) } else { model.look(agent: m.agent) } } label: {
             HStack(spacing: 7) {
                 if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 20) }
                 Text(model.fromAndComputer(m)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet)
@@ -20,7 +20,7 @@ private struct Speaker: View {
                 }
             }
         }
-        .buttonStyle(.plain).accessibilityLabel("\(m.from). Show only this agent.")
+        .buttonStyle(.plain).accessibilityLabel(m.peer != nil ? "\(m.from). See the whole conversation." : "\(m.from). Show only this agent.")
     }
 }
 /// Something an agent reported: who, one line, and any pictures and links that came with it. Tap it to answer
@@ -48,14 +48,15 @@ struct Report: View {
             // a tap picks it as the message he is answering, and nothing else: it does not change size under his
             // finger. Seeing all of what it wrote is the small button beside it.
             HStack(alignment: .bottom, spacing: 6) {
-                Button { model.pick(picked ? nil : m.id) } label: {
+                // a message between agents on two of his computers opens their whole conversation instead
+                Button { if m.peer != nil { model.openThread(m) } else { model.pick(picked ? nil : m.id) } } label: {
                     // words are laid out once for their width and never moved by an animation: a change to them
                     // (opened, closed, made shorter) is drawn at once, never word by word across the line
                     Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
                         .lineLimit(cut ? 5 : nil)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
+                .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
                 if m.long || unshortened {
                     Button {
                         expanded.toggle()
@@ -85,6 +86,7 @@ struct Report: View {
                 }
             }
             if !m.pictures.isEmpty { PictureStrip(m: m, height: 150).padding(.top, 3) }
+            if !m.files.isEmpty { AgentFiles(m: m).padding(.top, 3) }
             if !m.links.isEmpty { LinkRow(m: m).padding(.top, 3) }
         }
         .padding(.horizontal, 6)
@@ -184,6 +186,7 @@ struct Question: View {
                 .buttonStyle(.plain)
             }
             if !m.pictures.isEmpty { PictureStrip(m: m, height: m.open ? 150 : 96) }
+            if !m.files.isEmpty { AgentFiles(m: m) }
             if !m.links.isEmpty { LinkRow(m: m) }
             if m.open { Answers(m: m) }
         }
@@ -279,6 +282,7 @@ struct Mine: View {
             if beside { PictureStrip(m: m, height: 104, still: true).accessibilityIdentifier("picture") }
             VStack(alignment: .leading, spacing: 6) {
             if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: true).accessibilityIdentifier("picture") }
+            if !m.files.isEmpty { SentFiles(files: m.files) }
             VStack(alignment: .trailing, spacing: 4) {
                 Text(whole ? model.whole(m) : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                     .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
@@ -352,6 +356,15 @@ struct Unsent: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
+            // what he sent with it, as the phone has it
+            if !o.pictures.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(o.pictures, id: \.id) { p in UnsentPicture(path: p.onPhone) }
+                }
+                .opacity(o.notDelivered == nil ? 1 : 0.6)
+                .accessibilityElement(children: .ignore).accessibilityLabel(o.pictures.count == 1 ? "Picture" : "\(o.pictures.count) pictures")
+            }
+            if !o.files.isEmpty { SentFiles(files: o.files) }
             Text(o.shown).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                 .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
                 .padding(.horizontal, 14).padding(.vertical, 9)
@@ -392,6 +405,23 @@ struct Unsent: View {
     }
 }
 
+
+/// A picture he sent with something not delivered: small, from the phone's own copy.
+private struct UnsentPicture: View {
+    let path: String?
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill) } else { Palette.raised }
+        }
+        .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 12))
+        .task(id: path) {
+            guard let path else { return }
+            image = await Task.detached(priority: .userInitiated) { PictureLoader.image(path, side: 192) }.value
+        }
+    }
+}
 
 /// Something he said aloud that was not heard, or was heard and not sent: where his message would be, one line
 /// from the core, and what he can do with it. The recording is kept until it goes or he lets it go.

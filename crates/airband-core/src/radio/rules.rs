@@ -16,6 +16,11 @@ pub fn sent_to<S: AsRef<str>>(sent: &[S], failed: &[S]) -> String {
     }
 }
 
+/// A name he typed for an agent is another agent's, here or on another of his computers (`POST agent/rename`).
+pub fn agent_name_taken(name: &str) -> String {
+    format!("Another agent is already called {name}, here or on another of your computers.")
+}
+
 /// He is asked who his words are for, among these, by what each is called.
 pub fn who_for<S: AsRef<str>>(names: &[S]) -> String {
     format!("Who is that for? {}.", either(names))
@@ -31,6 +36,16 @@ pub const REQUEST_OVER: &str = "That request isn't waiting anymore. Nothing was 
 
 /// What he is told when what he acts on is not there (any more).
 pub const GONE: &str = "That message is gone.";
+
+/// The most one file he attaches may be, in bytes: the tower takes nothing larger, and the phone refuses it before
+/// sending any of it.
+pub const ATTACHMENT_MOST: u64 = 600 * 1024 * 1024;
+
+/// Why a file of `bytes` cannot be attached, in words for him: it is larger than [`ATTACHMENT_MOST`]. Nothing when
+/// it can.
+pub fn too_large(bytes: u64) -> Option<String> {
+    (bytes > ATTACHMENT_MOST).then(|| format!("This file is over {} MB, too big to send.", ATTACHMENT_MOST / (1024 * 1024)))
+}
 
 /// A line as it is read out: who said it, then the line in the very words the chat shows.
 pub fn aloud(from: &str, line: &str) -> String {
@@ -126,6 +141,13 @@ mod tests {
         assert_eq!(sent_to(&[], two), "Could not reach a and b.");
         assert_eq!(sent_to(one, two), "Sent to shop one. Could not reach a and b.");
         assert_eq!(who_for(&["shop one", "shop two", "site one"]), "Who is that for? shop one, shop two or site one.");
+    }
+
+    #[test]
+    fn a_file_over_the_most_is_refused_in_plain_words() {
+        assert_eq!(too_large(ATTACHMENT_MOST), None, "exactly the most is taken");
+        assert_eq!(too_large(ATTACHMENT_MOST + 1).as_deref(), Some("This file is over 600 MB, too big to send."));
+        assert_eq!(too_large(0), None);
     }
 
     #[test]

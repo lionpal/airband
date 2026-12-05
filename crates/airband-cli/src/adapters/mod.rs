@@ -20,6 +20,7 @@ pub(crate) mod commands;
 pub(crate) mod hooks;
 pub(crate) mod leave;
 pub(crate) mod lines;
+pub(crate) mod mcp_servers;
 pub(crate) mod report;
 pub(crate) mod socket;
 pub(crate) mod words;
@@ -82,6 +83,9 @@ pub(crate) struct Harness {
     /// session, for a tool that lists them that way (held through the Agent Client Protocol). Nothing when the
     /// tool cannot say. Blocks: it may start the tool for a moment to ask it.
     pub(crate) commands: Option<Commands>,
+    /// For a tool whose own user-level settings can list MCP servers for its agents: the folder its row's
+    /// `mcp_servers.file` is under, when the tool is on this computer (`mcp_servers.rs`).
+    pub(crate) mcp: Option<fn() -> Option<std::path::PathBuf>>,
     /// What its row says that only its own code reads, by name: each tool's `Row`. A row is held to these and
     /// `airband_core::catalog::ToolKey` by a test, which is all that reads it.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -91,7 +95,7 @@ pub(crate) struct Harness {
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, commands: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, commands: None, mcp: None, row: &[] }
     }
 }
 
@@ -107,10 +111,6 @@ pub(crate) struct Hooked {
     pub(crate) quiet: Option<&'static str>,
     /// For a tool that lets something else answer its permission prompts.
     pub(crate) permission: Option<&'static Permission>,
-    /// For a tool whose hook can give its agent words to read as a session starts: what the hook prints to do
-    /// that, for this notification and these words, or nothing when the notification is not a session's start
-    /// (or one that is no session of his, such as a script's). A tool with no such way has nothing here.
-    pub(crate) context: Option<fn(&Value, &str) -> Option<String>>,
     /// For a tool with a setting of his own that keeps what he says from the phone from reaching its sessions:
     /// what to tell him to set, and where, while it is not set. Said by `airband install` after the tool's own
     /// line. Nothing when all is set, or for a tool with no such setting.
@@ -621,6 +621,31 @@ pub(crate) fn stand_in(k: &str) -> Option<String> {
     if cfg!(feature = "stand-ins") || cfg!(test) { env(k) } else { None }
 }
 
+/// The path a `file://` address names (RFC 8089, on this computer: no host, or `localhost`), its escapes undone.
+/// Nothing for any other address, or one whose path is not text.
+pub(crate) fn file_path(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    path.starts_with('/').then_some(())?;
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let path = String::from_utf8(out).ok().filter(|p| p.len() > 1)?;
+    // on Windows a drive's path is written after the slash (`file:///C:/x`)
+    let drive = path.as_bytes().get(1).is_some_and(u8::is_ascii_alphabetic) && path.as_bytes().get(2) == Some(&b':');
+    Some(if cfg!(windows) && drive { path[1..].to_string() } else { path })
+}
+
 #[cfg(test)]
 pub(crate) mod test_env {
     use std::cell::RefCell;
@@ -704,32 +729,9 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
         as_held(&mut event.agent);
         post(&event);
     }
-    if let Some(said) = at_start(adapter, &notification) {
-        println!("{said}");
-        return Ok(());
-    }
     quiet();
     Ok(())
 }
-
-/// What a tool's hook prints for its agent to read as a session starts: how to write for his phone, when he has
-/// asked for that and the tool has a way to give it (`Hooked::context`). Nothing otherwise.
-fn at_start(adapter: &Hooked, notification: &Value) -> Option<String> {
-    let context = adapter.context?;
-    config::for_phone().then(|| context(notification, FOR_PHONE)).flatten()
-}
-
-/// What an agent is told as its session starts when he has asked for agents to write for his phone
-/// (`Config::for_phone`): how to write for someone who reads on a phone, away from the computer. Read by the
-/// agent at the start of every session, so it is kept short. It says "the user", as agents call him.
-pub(crate) const FOR_PHONE: &str = "The user reads and answers your messages on a phone, often away from the computer. Write each message for that:
-- Lead with what you need from the user, or with what happened.
-- Ask one question at a time, with its choices.
-- Say concretely what now works.
-- Give an error as its cause, and its fix if you know it.
-- No preamble and no closing lines.
-- At most five items in a list.
-If the user reads only your first and last lines, they know what happened and what to do next.";
 
 use crate::vars::{HELD, HELD_ID};
 
@@ -770,57 +772,6 @@ mod held_tests {
         assert_eq!((agent.id.as_str(), agent.title.as_deref()), ("given", None));
         assert!(matches!(agent.deliver, Some(airband_core::agent::Deliver::Held)));
         test_env::clear();
-    }
-}
-
-#[cfg(test)]
-mod for_phone_tests {
-    use super::*;
-
-    /// Each tool's own start notification, as it sends it, with what its hook prints for it with the setting
-    /// off and on. A tool with no way to give its agent words (Antigravity CLI) prints nothing either way.
-    #[test]
-    fn a_new_session_is_told_to_write_for_his_phone_only_once_he_turned_it_on_and_only_by_a_tool_that_can() {
-        test_env::clear();
-        let home = std::env::temp_dir().join(format!("airband-for-phone-{}", crate::config::random_hex(4)));
-        std::fs::create_dir_all(home.join(".airband")).unwrap();
-        crate::config::tests_home::set(home.clone());
-        let started = |tool: &str| match tool {
-            "antigravity-cli" => serde_json::json!({ "conversationId": "c1", "cwd": "/x/shop", "hookEventName": "SessionStart" }),
-            _ => serde_json::json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "SessionStart", "source": "startup" }),
-        };
-        let printed = |tool: &str, notification: &Value| at_start(harness(tool).unwrap().hooks.unwrap(), notification);
-        let tools = ["claude-code", "codex", "antigravity-cli"];
-        // no settings, and settings with it off: nothing for any tool
-        assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
-        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t"}"#).unwrap();
-        assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
-        // on
-        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","for_phone":true}"#).unwrap();
-        for tool in ["claude-code", "codex"] {
-            let said: Value = serde_json::from_str(&printed(tool, &started(tool)).unwrap_or_else(|| panic!("{tool} printed nothing"))).unwrap();
-            assert_eq!(said["hookSpecificOutput"]["hookEventName"], "SessionStart", "{tool}");
-            assert_eq!(said["hookSpecificOutput"]["additionalContext"], FOR_PHONE, "{tool}");
-            // only as a session starts
-            let stopped = serde_json::json!({ "session_id": "s1", "hook_event_name": "Stop", "last_assistant_message": "done" });
-            assert!(printed(tool, &stopped).is_none(), "{tool}");
-        }
-        assert!(printed("antigravity-cli", &started("antigravity-cli")).is_none());
-        // a script's `claude -p` is no session of his
-        test_env::set(&row_says("claude-code", tools::claude_code::Row::EntryEnv), &row_says("claude-code", tools::claude_code::Row::HeadlessEntry));
-        assert!(printed("claude-code", &started("claude-code")).is_none());
-        test_env::clear();
-        // turned off again: the next session is told nothing
-        std::fs::write(home.join(".airband/config.json"), r#"{"token":"t","for_phone":false}"#).unwrap();
-        assert!(tools.iter().all(|t| printed(t, &started(t)).is_none()));
-        std::fs::remove_dir_all(&home).ok();
-    }
-
-    #[test]
-    fn what_a_session_is_told_is_short_and_names_nobody() {
-        assert!(FOR_PHONE.starts_with("The user reads"));
-        // read by the agent as every session starts: kept short
-        assert!(FOR_PHONE.split_whitespace().count() < 100);
     }
 }
 

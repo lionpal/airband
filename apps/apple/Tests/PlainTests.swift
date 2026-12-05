@@ -48,12 +48,12 @@ import XCTest
         let first = model.tray.first { $0.id == item.id }!.making
         model.trim(item, to: 0...2)
         let second = model.tray.first { $0.id == item.id }!.making
+        let reserved = model.tray.first { $0.id == item.id }!.attachment
         XCTAssertNotEqual(first, second)
         let late = FileManager.default.temporaryDirectory.appendingPathComponent("late-\(UUID().uuidString).mp4")
         FileManager.default.createFile(atPath: late.path, contents: Data())
         model.prepared(item.id, .success((late, "video-99.mp4", nil)), source: source, making: first)
-        XCTAssertNil(model.tray.first { $0.id == item.id }!.attachment, "the older trim's clip was sent")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: late.path), "the older trim's clip was kept")
+        XCTAssertEqual(model.tray.first { $0.id == item.id }!.attachment, reserved, "the older trim's clip was sent")        XCTAssertFalse(FileManager.default.fileExists(atPath: late.path), "the older trim's clip was kept")
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "the video to trim again was let go")
     }
 

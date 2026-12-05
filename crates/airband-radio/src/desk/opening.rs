@@ -121,8 +121,10 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         seen: None,
         options: Vec::new(),
         recommended: None,
+        multiple: false,
         permission: false,
         pictures: Vec::new(),
+        files: Vec::new(),
         links: Vec::new(),
         agent: Some(o.agent.clone()).filter(|a| !a.is_empty()),
         station: several.then(|| o.station.to_string()),
@@ -134,6 +136,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         answer_apart: false,
         news: false,
         sending: false,
+        peer: None,
     })
 }
 
@@ -169,7 +172,9 @@ impl Desk {
         let ask = {
             let mut state = self.shared.state.lock().unwrap();
             let made = state.focus.made.clone();
-            state.focus = Focus { room: Some(room.clone()).filter(|r| !r.is_empty()), agent: Some(agent.clone()).filter(|a| !a.is_empty()), made };
+            // a notification names the room its team had before teams were keyed
+            let looking = Some(room.clone()).filter(|r| !r.is_empty()).map(|r| state.room_now(&r).unwrap_or(r));
+            state.focus = Focus { room: looking, agent: Some(agent.clone()).filter(|a| !a.is_empty()), made };
             let opening = Opening { station: station.clone(), message, rev, room, agent, from, words, at: airband_core::clock::now_ms() };
             let all = state.merged();
             let ask = behind(&state, &all, &opening);

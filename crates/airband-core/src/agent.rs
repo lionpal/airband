@@ -179,6 +179,9 @@ pub struct Asked {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    /// He may pick several of `choices`, not just one: all he picks go back as his answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
 }
 
 /// Where a request for leave stands, for the harness that asked.
@@ -212,6 +215,11 @@ pub struct PermissionState {
     /// With `pending`: how many seconds in all the harness should keep waiting before asking in its own way.
     #[serde(default)]
     pub wait_seconds: u64,
+    /// With `deny`, for a question that takes several answers ([`Asked::multiple`]): the answers he picked, in
+    /// the order the question offered them. `message` then says them together, for a harness that takes words.
+    /// Empty when he answered in his own words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picked: Vec<String>,
 }
 
 /// How a turn ended that ended with nothing said ([`Event::Stopped`]).
@@ -389,6 +397,78 @@ pub struct WaitQuery {
     pub wait: u64,
 }
 
+/// `POST share`: files an agent sends him on purpose, to see on his phone (the `send_to_user` tool of `airband
+/// mcp`, and the files an agent driven over the Agent Client Protocol puts in what it says). Each is named by its
+/// path on this computer: a whole path, or one from the agent's own folder. A picture is shown as one, a video
+/// by its first frame and plays, and any other file is a chip he can open. With `caption` they go to him at once,
+/// as a line of their own with those words; without, they go with the next thing the agent says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Share {
+    pub from: crate::peer::local::Sender,
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+}
+
+/// What came of a [`Share`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "said", rename_all = "snake_case")]
+pub enum Shared {
+    /// Taken: what became of each file, in the order given, and when what was taken reaches him.
+    Taken { files: Vec<ShareOutcome>, goes: ShareGoes },
+    /// The tower knows no agent by what the asker gave: nothing is sent.
+    UnknownSender,
+}
+
+/// When the files that were taken reach him.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareGoes {
+    /// Now, in a line of their own.
+    Now,
+    /// With the next thing the agent says; in a line of their own if it says nothing for a while
+    /// ([`SHARE_ALONE_AFTER_SECS`]) or ends its turn with nothing said.
+    WithNextMessage,
+    /// Nothing was taken.
+    Nothing,
+}
+
+/// How long files sent with no caption wait for the agent's next words before they go to him alone.
+pub const SHARE_ALONE_AFTER_SECS: u64 = 60;
+/// The most files one [`Share`] takes.
+pub const SHARE_MOST: usize = 8;
+
+/// What became of one file of a [`Share`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "as", rename_all = "snake_case")]
+pub enum ShareOutcome {
+    /// Shown as a picture.
+    Picture,
+    /// Shown by its first frame, and plays.
+    Video,
+    /// Shown as a file he can open.
+    File,
+    /// Not sent, and why.
+    Refused { why: NotShared },
+}
+
+/// Why a file was not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotShared {
+    /// No file is there (or a path from the agent's folder, when its folder is not known).
+    NotThere,
+    /// It is where his keys and secrets live: a dotfile, a hidden folder in his home folder, his
+    /// Library or AppData, or airband's own folder. Never sent, whoever asks.
+    Private,
+    /// Larger than a file he can be sent ([`crate::radio::rules::ATTACHMENT_MOST`]).
+    TooLarge,
+    /// More than one share takes ([`SHARE_MOST`]).
+    TooMany,
+    /// It is there and could not be read or kept.
+    Unreadable,
+}
+
 /// The agent protocol's routes, one type each.
 pub mod at {
     use super::*;
@@ -408,6 +488,8 @@ pub mod at {
         Task: Get "/v1/agent/task/{id}", crate::peer::local::TaskQuery, Nothing => crate::peer::local::TaskView;
         /// Cancel a task this computer's agents asked for.
         Cancel: Delete "/v1/agent/task/{id}", Nothing, Nothing => crate::peer::local::TaskView;
+        /// Files an agent sends him on purpose ([`Share`]).
+        Share: Post "/v1/agent/share", Nothing, super::Share => super::Shared;
     }
 }
 

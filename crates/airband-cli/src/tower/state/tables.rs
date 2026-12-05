@@ -11,6 +11,11 @@ pub(in crate::tower) struct Team {
     /// team on another of his computers has it. A name the tower, the configuration or a model gave is not his.
     #[serde(default)]
     pub(in crate::tower) named: bool,
+    /// Which project it is, the same on every computer of his ([`TeamKey`]): what a phone puts its agents in
+    /// one room by, with those of the same project on his other computers, and what his choices about it are
+    /// kept by. Nothing in a team kept before keys, until the tower starts again and works it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::tower) key: Option<TeamKey>,
 }
 impl Team {
     /// Its folder, when it has one that was not among the `missing` when the disk was last looked at.
@@ -35,12 +40,16 @@ pub(crate) struct Saved {
     pub(in crate::tower) links: links::Book,
     #[serde(default)]
     pub(in crate::tower) archived: Vec<sessions::Archived>,
+    #[serde(default)]
+    pub(in crate::tower) given: BTreeMap<AgentId, sessions::Given>,
+    #[serde(default)]
+    pub(in crate::tower) team_choices: airband_core::radio::TeamChoices,
 }
 
 /// The tables kept from one run to the next, each under its own key in the database's state table, so one that
 /// cannot be read is set aside alone and a change to one writes only that one.
 #[cfg(test)]
-pub(in crate::tower) const KEPT: [&str; 8] = ["sessions", "teams", "held", "menus", "tools", "placed", "links", "archived"];
+pub(in crate::tower) const KEPT: [&str; 10] = ["sessions", "teams", "held", "menus", "tools", "placed", "links", "archived", "given", "team_choices"];
 
 /// What is to be written after a change to the state: the kept tables whose contents changed, and the messages
 /// that are new or changed. Made while the state is held, written by the saver after it is let go.
@@ -84,6 +93,8 @@ impl Inner {
             ("placed", serde_json::to_string(&self.placed)),
             ("links", serde_json::to_string(&self.links)),
             ("archived", serde_json::to_string(&self.archived)),
+            ("given", serde_json::to_string(&self.given)),
+            ("team_choices", serde_json::to_string(&self.team_choices)),
         ];
         let mut changed = Vec::new();
         for (key, text) in tables {

@@ -70,6 +70,9 @@ pub(super) struct Entry {
     /// Pictures that go with it.
     #[serde(default)]
     pub(super) pictures: Vec<airband_core::radio::Picture>,
+    /// For his messages: the files he attached that have no picture, by name and size.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) files: Vec<airband_core::radio::SentFile>,
     /// The id of the agent that said it. Nothing for his own messages.
     #[serde(default)]
     pub(super) agent: Option<String>,
@@ -96,6 +99,10 @@ pub(super) struct Entry {
     /// What airband says about the agent around the tool's words (`full`), when it says something.
     #[serde(default)]
     pub(super) note: Option<airband_core::radio::Note>,
+    /// It is a message between agents on two of his computers: its conversation and the agent here it is about.
+    /// Kept only while the tower runs, as the conversations themselves are (`peers::State`).
+    #[serde(default, skip)]
+    pub(super) peer: Option<airband_core::radio::PeerLine>,
 }
 /// Where a line stands, as the `waiting` column keeps it.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -387,6 +394,8 @@ impl Inner {
             text,
             options: e.options.clone(),
             recommended: e.recommended,
+            // several of its answers can be picked while its tool still waits on him
+            multiple: e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.multiple && p.decided.is_none())),
             read: e.read.clone(),
             own_session: e.own_session,
             seen: e.seen,
@@ -400,6 +409,7 @@ impl Inner {
             // only while the harness is still waiting on it
             permission: e.leave.is_some() && e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.decided.is_none())),
             pictures: e.pictures.clone(),
+            files: e.files.clone(),
             links: if e.his { Vec::new() } else { self.links.links(&airband_core::catalog::current().links, &e.id, &e.full) },
             agent: e.agent.as_deref().map(Into::into),
             rev: e.rev,
@@ -407,6 +417,7 @@ impl Inner {
             not_read: e.aloud.not_read(),
             note: e.note,
             news: super::push::news(e),
+            peer: e.peer.clone(),
         }
     }
     /// Does this line belong in one team's view (`team`), or one agent's (`agent`, its id)? With neither, every

@@ -10,12 +10,15 @@ It covers: the introduction (a radio of the newest version, over the route a pho
 `airband send` and its answer read with `airband task --wait`, an answer delivered back to the agent that asked,
 the agents' cards (`airband peers`), a message for a team with no agent running (a card on the phone that names
 who asked; he denies it, or the asker cancels it), a loop of agents stopped at the hop limit, a thread paused at
-its limit, his off switch on either computer, a peer key that reaches no radio route, and that neither the
+its limit, his off switch on either computer, a peer key that reaches no radio route, airband's MCP server put in
+each coding tool's own settings in the throwaway home while it is on (and taken out exactly when off), agents
+starting agents (his second switch: started at once with a line in his chat, no card; and `start_agent` through
+the MCP server those settings name), and that neither the
 relay's stored bytes nor either tower's log has the words or the pair's secret. What each tower did is read from
 its own page (`/v1/status`) and from the commands' JSON, never from its log. Never his real tower, phone or
 `~/.airband`.
 """
-import json, os, sys, time
+import json, os, subprocess, sys, time
 import wire
 from harness import Suite, Radio, ask, until
 
@@ -34,6 +37,60 @@ def given(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
+# what each coding tool's own settings hold before airband touches them, in each throwaway home: his own keys,
+# and a server of his own beside where airband's goes
+SEEDED = {
+    ".claude.json": '{\n  "numStartups": 3,\n  "mcpServers": {\n    "his": {\n      "type": "stdio",\n      "command": "npx",\n      "args": [\n        "his-server"\n      ],\n      "env": {}\n    }\n  }\n}',
+    ".codex/config.toml": '# his comment\nmodel = "x"\n\n[mcp_servers.his]\ncommand = "npx"\nargs = ["his-server"]\n',
+    ".config/opencode/opencode.json": '{\n  "$schema": "https://opencode.ai/config.json",\n  "model": "x"\n}\n',
+}
+MARK = ["mcp", "--put-there-by-airband"]
+
+
+def seed(tower):
+    """Each coding tool's settings in a tower's throwaway home, as he has them, before it starts."""
+    os.makedirs(os.path.join(tower.home, ".claude"), exist_ok=True)
+    for name, text in SEEDED.items():
+        path = os.path.join(tower.home, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+
+def read(tower, name):
+    with open(os.path.join(tower.home, name)) as f:
+        return f.read()
+
+
+def servers(tower):
+    """airband's entry in each tool's settings, as each holds it: (Claude Code, Codex's text, OpenCode)."""
+    claude = json.loads(read(tower, ".claude.json")).get("mcpServers", {}).get("airband")
+    opencode = json.loads(read(tower, ".config/opencode/opencode.json")).get("mcp", {}).get("servers", {}).get("airband")
+    return claude, read(tower, ".codex/config.toml"), opencode
+
+
+def registered(tower):
+    claude, codex, opencode = servers(tower)
+    return (claude == {"type": "stdio", "env": {}, "command": BIN, "args": MARK}
+            and codex == SEEDED[".codex/config.toml"] + f'\n[mcp_servers.airband]\ncommand = {json.dumps(BIN)}\nargs = ["mcp", "--put-there-by-airband"]\n'
+            and opencode == {"type": "local", "command": [BIN, *MARK]})
+
+
+def as_seeded(tower):
+    return all(read(tower, name) == text for name, text in SEEDED.items())
+
+
+def mcp_session(tower, agent_id, calls):
+    """Run airband's MCP server as the tower's Claude Code settings name it, as agent `agent_id`, and send it
+    `calls` (method, params) after initialize: each answer's result, in order."""
+    entry = json.loads(read(tower, ".claude.json"))["mcpServers"]["airband"]
+    lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "1"}}}]
+    lines += [{"jsonrpc": "2.0", "id": n + 1, "method": m, "params": p} for n, (m, p) in enumerate(calls)]
+    r = subprocess.run([entry["command"], *entry["args"]], input="".join(json.dumps(l) + "\n" for l in lines), env={**tower.env, "AIRBAND_AGENT_ID": agent_id}, capture_output=True, text=True, timeout=120)
+    answers = {a.get("id"): a for a in (json.loads(l) for l in r.stdout.splitlines() if l.strip())}
+    return [answers.get(n, {}).get("result") for n in range(len(lines))]
+
+
 def answer_of(text):
     """What the stand-in says back to `text` (agent.py's `answer`)."""
     return "Done: " + (text.strip().splitlines() or [""])[-1][:60]
@@ -41,12 +98,16 @@ def answer_of(text):
 
 with Suite("peers-e2e") as s:
     relay = s.relay().start()
-    mac = s.tower("mac", station="mac", relay=relay.base).start()
+    mac = s.tower("mac", station="mac", relay=relay.base)
+    seed(mac)
+    mac.start()
     started_got = os.path.join(s.work, "win-started.jsonl")
     # an agent started on his say-so is the stand-in, held by the tower, never a real coding tool
     win = s.tower("win", station="win", relay=relay.base, launcher="stand-in", launchers={
         "stand-in": {"argv": [sys.executable, AGENT, "held", BIN, "{id}", "{cwd}", started_got],
-                     "held": {"by": "lines", "fresh": [], "resume": [], "line": '{"text":{text}}', "stop": '{"stop":"{id}"}'}}}).start()
+                     "held": {"by": "lines", "fresh": [], "resume": [], "line": '{"text":{text}}', "stop": '{"stop":"{id}"}'}}})
+    seed(win)
+    win.start()
 
     def agent(tower, ident, folder, mode="deliver", *more):
         """A stand-in agent checked in at `folder` (its team is the folder's), reached by a delivery command."""
@@ -105,6 +166,12 @@ with Suite("peers-e2e") as s:
         r = mac.run("send", "win/site", WORDS, env={"AIRBAND_AGENT_ID": "m1"})
         s.check("in the words he chose for it", r.stdout.strip().splitlines()[-1] == "Messages between computers are off. Turn them on in airband's Settings, under Experimental.", r.stdout)
         s.check("and nothing was delivered", not given(w1))
+        time.sleep(1)
+        # its server is there for sending him files whatever this says; nothing else of his is changed
+        s.check("each coding tool has airband's server and nothing else of its settings changed", until(lambda: registered(mac) and registered(win), 30), servers(mac))
+        _, off = mcp_session(mac, "m1", [("tools/list", {})])
+        off_names = [t["name"] for t in (off or {}).get("tools", [])]
+        s.check("while it is off, agents get only the way to send him files", off_names == ["send_to_user"], off_names)
 
     with s.section("He turns it on on his phone, and it introduces the two computers"):
         for tower in (mac, win):
@@ -117,6 +184,14 @@ with Suite("peers-e2e") as s:
         s.must("each serves the channel toward itself through the relay", until(lambda: served(mac) and served(win), 40), (mac.status() or {}).get("peers"))
         s.check("the pair is named alike on both, and the secret is in neither's settings file", mac.status()["peers"][0]["pair"] == win.status()["peers"][0]["pair"]
                 and SECRET not in open(mac.config_path).read() and SECRET not in open(win.config_path).read())
+
+    with s.section("His coding tools are told, so agents know they can ask"):
+        s.must("airband's MCP server is put in each tool's own settings on both computers", until(lambda: registered(mac) and registered(win), 30), servers(mac))
+        claude = json.loads(read(mac, ".claude.json"))
+        s.check("beside his own server and settings", claude["numStartups"] == 3 and claude["mcpServers"]["his"]["command"] == "npx")
+        init, listed = mcp_session(mac, "m1", [("tools/list", {})])
+        names = [t["name"] for t in (listed or {}).get("tools", [])]
+        s.check("the server the settings name answers, with words that say when to use it", "start_agent" in names and "send_to_agent" in names and "other computer" in (init or {}).get("instructions", ""), (init, names))
 
     with s.section("A peer's key opens nothing of a radio's"):
         toward_win = wire.Pairing.peer(SECRET, "b")
@@ -145,6 +220,16 @@ with Suite("peers-e2e") as s:
         s.check("the other computer has the same task, with the hop", (on_win or {}).get("inbound") is True and on_win["note"]["hop"] == 1, on_win)
         lines = {m["id"] for m in mac.messages()} & {m["id"] for m in win.messages()}
         s.check("the message and its answer are a line in each computer's chat, under one id", {on_win["line"], on_win["reply_line"]} <= lines, (on_win, lines))
+        asked_line = next((m for m in mac.messages() if m["id"] == on_win["line"]), {})
+        s.check("the line says which conversation it is, and which agent here asked", asked_line.get("peer", {}).get("thread") == on_win["thread"] and asked_line["peer"].get("agent") == "m1", asked_line)
+        answer_line = next((m for m in win.messages() if m["id"] == on_win["reply_line"]), {})
+        s.check("the answer there is the agent's own, which its chat already has", answer_line.get("peer", {}).get("own_answer") is True, answer_line)
+        for tower in (mac, win):
+            code, body = tower.http("GET", wire.path("Thread", id=on_win["thread"]))
+            said = [(t["from"]["computer"], t["to"]["computer"], t.get("answer", False), t["text"], t["state"]) for t in (body or {}).get("turns", [])] if code == 200 else body
+            s.check(f"his phone reads the whole conversation from {tower.name}: who asked whom, in order, and done", said == [("mac", "win", False, WORDS, "done"), ("win", "mac", True, answer_of(WORDS), "done")], (code, said))
+        code, body = mac.http("GET", wire.path("Thread", id="no-such-conversation"))
+        s.check("one neither computer has is gone", wire.refusal(body) == "gone", (code, body))
 
         again = send(mac, "m1", "win/site", "Tag the release")
         s.must("a second is sent", again.get("id"), again)
@@ -184,6 +269,35 @@ with Suite("peers-e2e") as s:
         ended = task(mac, asked["id"], wait=True)
         s.check("its answer ends the task", ended.get("state") == "TASK_STATE_COMPLETED" and ended.get("reply") == answer_of("Start on the changelog"), ended)
 
+    with s.section("He lets agents start agents"):
+        s.check("off until he turns it on", (win.status() or {}).get("peers_start") is False)
+        code, body = win.http("POST", wire.path("Peer"), {"change": "starts", "on": True})
+        s.must("win takes his second switch", code == 200 and (win.status() or {}).get("peers_start") is True, (code, body))
+        spare = s.folder("win", "spare")
+        win.run("report", "--id", "gone2", "--harness", "script", "--cwd", spare, "checkin")
+        win.run("report", "--id", "gone2", "--harness", "script", "--cwd", spare, "signoff")
+        s.must("another team with nobody in it", until(lambda: not any(a.get("id") == "gone2" for a in win.roster()), 10))
+        before = {m["id"] for m in win.messages()}
+        asked = send(mac, "m1", "win/spare", "Start on the benchmarks")
+        s.check("the task waits on nothing of his", asked.get("state") != "TASK_STATE_REJECTED" and not asked.get("note", {}).get("waiting"), asked)
+        s.check("an agent is started there at once and given the message", until(lambda: any(g["heard"].strip().splitlines()[-1] == "Start on the benchmarks" for g in given(started_got)), 30), given(started_got))
+        new = [m for m in win.messages() if m["id"] not in before]
+        s.check("no card was put to him", not any(m.get("permission") for m in new), new)
+        s.check("and a line in his chat says it started one, and for whom", any(m.get("from") == "mac · shop one" and m.get("text") == "Started an agent in spare for shop one on mac" for m in new), new)
+        ended = task(mac, asked["id"], wait=True)
+        s.check("its answer ends the task", ended.get("state") == "TASK_STATE_COMPLETED" and ended.get("reply") == answer_of("Start on the benchmarks"), ended)
+
+        # start_agent, through the MCP server his Claude Code settings name, as agent m1 asks: a new agent in a team
+        # that already has one running (the changelog's)
+        before = {m["id"] for m in win.messages()}
+        _, called = mcp_session(mac, "m1", [("tools/call", {"name": "start_agent", "arguments": {"computer": "win", "team": "empty", "text": "Write the release notes"}})])
+        started = json.loads(((called or {}).get("content") or [{}])[0].get("text") or "{}")
+        s.check("start_agent answers with a task", (called or {}).get("isError") is False and started.get("id"), called)
+        s.check("and a new agent is started there with its first instruction", until(lambda: any(g["heard"].strip().splitlines()[-1] == "Write the release notes" for g in given(started_got)), 30), given(started_got))
+        s.check("said in his chat, with no card", any(m.get("text") == "Started an agent in empty for shop one on mac" for m in win.messages() if m["id"] not in before) and not any(m.get("permission") for m in win.messages() if m["id"] not in before))
+        code, body = win.http("POST", wire.path("Peer"), {"change": "starts", "on": False})
+        s.check("he turns it off again", code == 200 and (win.status() or {}).get("peers_start") is False, (code, body))
+
     with s.section("A loop of agents is stopped at the hop limit"):
         fwd_got = agent(win, "w-fwd", fwd, "forward", "mac/loop")
         loop_got = agent(mac, "m-loop", loop, "forward", "win/fwd")
@@ -212,8 +326,11 @@ with Suite("peers-e2e") as s:
         s.check("nothing reaches it from the other computer", t.get("state") == "TASK_STATE_REJECTED" and len(given(w1)) == heard, t)
         t = send(win, "w1", "mac/shop", "and back?")
         s.check("and nothing goes out from it", refused(t) == {"refused": "off"}, t)
+        s.check("airband's server stays in its coding tools for sending him files, and nothing else changed", registered(win), servers(win))
+        s.check("while the other computer keeps it", registered(mac))
         win.run("peers", "on")
         s.must("back on", until(lambda: (win.status() or {}).get("peers_on") is True, 10))
+        s.check("and its coding tools have airband's server again", until(lambda: registered(win), 30), servers(win))
         s.must("its channel opens again", until(lambda: next(iter(win.status().get("peers", [])), {}).get("link") == {"state": "relay"}, 40), win.status().get("peers"))
         t = send(mac, "m1", "win/site", "back again")
         s.check("messages go through again", t.get("state") != "TASK_STATE_REJECTED", t)

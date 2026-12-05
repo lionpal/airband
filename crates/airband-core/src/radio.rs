@@ -20,17 +20,21 @@
 //! - `GET message/<id>?form=detail|full` → [`wire::MessageText`]: the fuller spoken version, or exactly what the agent wrote;
 //!   `part=asked` ([`Part::Asked`]): its line as a call reads it, who said it in front of the chat's words.
 //! - `POST utterance` is also how chat sends: leading `@tags` say who it is for (`@shop2`, `@shop`, `@all`).
+//! - `GET thread/<id>` → [`PeerThread`]: a conversation between agents on two of his computers, whole; a line that
+//!   is one of its messages says which ([`Message::peer`]).
 //! - Starting a new agent is `POST project` ([`NewProject`]), in a folder from `GET recent` or `POST folders`.
 use serde::{Deserialize, Serialize};
 
 mod asks;
 mod feed;
+mod thread;
 pub mod contract;
 pub mod rules;
 mod versions;
 pub mod wire;
 pub use asks::*;
 pub use feed::*;
+pub use thread::*;
 pub use versions::InVersion;
 
 /// The versions of this protocol this build reads and answers in. A tower answers a radio in the version the
@@ -173,6 +177,11 @@ pub struct Utterance {
     /// with `/`, and are passed on as they are.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spoken: bool,
+    /// The answers he picked of a message that takes several (`Message::multiple`), each by its place in the
+    /// message's `options`; `re` names the message. `text` is their words together, which is what the chat
+    /// shows and what a tower that does not read this passes on. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<u32>,
 }
 
 /// His words, and the label of the button he tapped, are left out of its debug form: their length only.
@@ -191,6 +200,7 @@ impl std::fmt::Debug for Utterance {
             .field("act", &self.act)
             .field("answers", &self.answers)
             .field("spoken", &self.spoken)
+            .field("picks", &self.picks)
             .finish()
     }
 }
@@ -697,6 +707,35 @@ mod tests {
         assert_eq!(serde_json::from_str::<Reply>(r#"{"say":"Sent to shop two.","done":true}"#).unwrap().undelivered, None);
         assert_eq!(serde_json::to_value(Undelivered::NobodyRunning).unwrap(), serde_json::json!({ "why": "nobody_running" }));
     }
+    #[test]
+    fn team_choices_come_to_the_same_on_every_tower_whatever_order_they_are_told_in() {
+        use crate::routing::TeamKey;
+        let (shop, garden) = (TeamKey::Remote("github.com/him/shop".into()), TeamKey::Folder("work/garden".into()));
+        let phone = |name: &str, at: u64| TeamChoices { teams: vec![TeamChoice { key: shop.clone(), name: Some(name.into()), at }], moves: vec![TeamMove { from: garden.clone(), to: shop.clone(), agent: None, at }] };
+        let (older, newer, same_moment) = (phone("store", 1), phone("front", 2), phone("shopfront", 2));
+        let mut one = TeamChoices::default();
+        let mut two = TeamChoices::default();
+        for told in [older.clone(), newer.clone(), same_moment.clone()] {
+            one.take(told);
+        }
+        for told in [same_moment, newer, older] {
+            two.take(told);
+        }
+        assert_eq!(one, two);
+        assert_eq!(one.name_of(&shop), Some("shopfront"), "at the same moment the greater counts");
+        assert_eq!(one.move_of(&garden).map(|m| &m.to), Some(&shop));
+        // what was kept before reads the same, and a tower that knows none of it reads `{}`
+        assert_eq!(serde_json::from_str::<TeamChoices>("{}").unwrap(), TeamChoices::default());
+        assert!(!format!("{one:?}").contains("shop"), "his words are not in its debug form");
+        // only the newest are kept
+        let mut many = TeamChoices::default();
+        for at in 0..(TEAM_CHOICES_KEEP as u64 + 5) {
+            many.name(TeamKey::Named(format!("t{at}")), "x".into(), at);
+        }
+        assert_eq!(many.teams.len(), TEAM_CHOICES_KEEP);
+        assert!(many.name_of(&TeamKey::Named("t0".into())).is_none());
+    }
+
     #[test]
     fn a_summary_brief_says_its_text_even_when_it_is_the_usual_one() {
         assert_eq!(serde_json::from_str::<SummaryBrief>(r#"{"text":null}"#).unwrap().text, None);

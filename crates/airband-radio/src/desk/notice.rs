@@ -50,6 +50,17 @@ pub struct OpenedNotice {
     /// It asks who his words are for (his computer could not tell): the agents they could be for, likeliest
     /// first, are its buttons, in that order. Nothing for any other notification.
     pub who_for: Option<NoticeWhoFor>,
+    /// How many of its computer's agents wait on him as it was sent: what the host keeps for its icon badge
+    /// ([`crate::SharedFolder::keep_asking_heard`]). Nothing from a computer whose airband is older.
+    pub asking: Option<u32>,
+}
+
+/// How many of one computer's agents wait on him, as a notification from it said.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoticeAsking {
+    /// The computer, by its [`DeskComputer::id`].
+    pub computer: String,
+    pub asking: u32,
 }
 
 /// A notification asking who his words are for: the words, and the agents to pick from.
@@ -199,7 +210,9 @@ pub enum NoticeOpening {
     Opened { notice: OpenedNotice },
     /// It takes down what was shown for `message`, which is no longer news: the host removes the notification
     /// kept under `tag` and shows nothing for this one.
-    Withdrawn { message: String, tag: String, why: airband_core::radio::Withdrawn },
+    /// `asking` is how many of its computer's agents wait on him now, when it says: a withdrawal also brings
+    /// the icon badge down when fewer do.
+    Withdrawn { message: String, tag: String, why: airband_core::radio::Withdrawn, asking: Option<NoticeAsking> },
     /// Shown as delivered, with why.
     Plain { why: NoticeTrouble },
 }
@@ -235,7 +248,7 @@ fn opened(links: Vec<String>, sealed: Option<String>, colours: std::collections:
     };
     let n = match serde_json::from_slice(&plain).map_err(|_| NoticeTrouble::NotANotice)? {
         airband_core::radio::Pushed::Show { notice } => notice,
-        airband_core::radio::Pushed::Withdraw { id, why } => return Ok(NoticeOpening::Withdrawn { tag: keys.notice_tag(&id), message: id, why }),
+        airband_core::radio::Pushed::Withdraw { id, why, asking } => return Ok(NoticeOpening::Withdrawn { tag: keys.notice_tag(&id), message: id, why, asking: asking.map(|asking| NoticeAsking { computer: keys.channel.clone(), asking }) }),
     };
     let room = n.team.as_ref().map(|t| room_id(&StationId::new(keys.channel.as_str()), t.as_ref())).unwrap_or_default();
     let level = NoticeLevel::of(&n);
@@ -278,6 +291,7 @@ fn opened(links: Vec<String>, sealed: Option<String>, colours: std::collections:
         replacing: n.replacing,
         state: n.state.map(Into::into),
         who_for,
+        asking: n.asking,
     } })
 }
 

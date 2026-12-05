@@ -381,7 +381,7 @@ pub(super) fn calling_in(tail: &str) -> bool {
         match entry["type"].as_str() {
             // the turn is over: nothing it made is still open
             Some("system") if entry["subtype"] == "turn_duration" => open.clear(),
-            Some("history-suppression") => open.clear(),
+            Some("history-suppression") if taken(&entry) => open.clear(),
             Some("assistant") if entry["isApiErrorMessage"] == true => open.clear(),
             Some("assistant") => open.extend(parts.iter().filter(|p| p["type"] == "tool_use").filter_map(|p| p["id"].as_str()).map(str::to_string)),
             Some("user") => {
@@ -398,13 +398,31 @@ pub(super) fn calling_in(tail: &str) -> bool {
 /// Where the latest turn stands, by the newest record in `tail` that says, its helpers' records left out:
 /// - Claude Code's own mark of a turn's end (`system`, `turn_duration`): it ended.
 /// - an answer that is an error the API gave (`isApiErrorMessage`): it failed.
-/// - the session's history taken from it (`history-suppression`: signed in to another account, or moved to
-///   another device): it was taken away.
+/// - the session's history taken from it (`history-suppression` whose `cause` says another account or device
+///   owns it now): it was taken away. Claude Code writes the same record with other causes as a matter of
+///   course in a turn that is going (`migration`, at each step): those say nothing.
 /// - an answer with a tool call in it, or one that stopped for a call: going, since the call's result is not there yet, however long it runs.
 /// - a tool's result, or his words: going, as the model has yet to answer.
 /// - an answer that is finished (`stop_reason`) with no call in it: it ended.
 ///
 /// A part of an answer still being written has no `stop_reason`: that says nothing.
+/// Why Claude Code took a session's history from it, as its `history-suppression` record says (`cause`). Only
+/// those listed are known; any other says nothing.
+#[derive(serde::Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Suppressed {
+    /// Its owner, as kept with the session, is not who is signed in now.
+    RestoredOwnerMismatch,
+    /// The owner the environment names is not the session's.
+    EnvOwnerMismatch,
+}
+
+/// Whether a `history-suppression` record says the session was taken from under it: owned now by another
+/// account or device. A routine one (`migration`, written as a turn goes on) or a cause not known says nothing.
+fn taken(entry: &Value) -> bool {
+    serde_json::from_value::<Suppressed>(entry["cause"].clone()).is_ok()
+}
+
 pub(super) fn turn_in(tail: &str) -> crate::adapters::Turn {
     use crate::adapters::Turn;
     use airband_core::agent::TurnEnded;
@@ -415,7 +433,7 @@ pub(super) fn turn_in(tail: &str) -> crate::adapters::Turn {
         }
         let said = match entry["type"].as_str() {
             Some("system") if entry["subtype"] == "turn_duration" => Turn::Ended(TurnEnded::Unsaid),
-            Some("history-suppression") => Turn::Ended(TurnEnded::Disconnected),
+            Some("history-suppression") if taken(&entry) => Turn::Ended(TurnEnded::Disconnected),
             Some("assistant") if entry["isApiErrorMessage"] == true => Turn::Ended(TurnEnded::Failed),
             Some("assistant") => {
                 let calls = entry["message"]["content"].as_array().is_some_and(|parts| parts.iter().any(|p| p["type"] == "tool_use"));
@@ -498,6 +516,9 @@ mod tests {
         assert_eq!(turn_in(include_str!("fixtures/turns/ended.jsonl")), Turn::Ended(TurnEnded::Unsaid));
         // a command with no result yet runs however long it takes; a helper's records after it change nothing
         assert_eq!(turn_in(include_str!("fixtures/turns/long-tool.jsonl")), Turn::Going);
+        // the record Claude Code writes at each step of a turn that is going (cause `migration`) is no ending
+        assert_eq!(turn_in(include_str!("fixtures/turns/going-past-migration.jsonl")), Turn::Going);
+        assert!(!calling_in(include_str!("fixtures/turns/going-past-migration.jsonl")));
         // stopped with Esc: the record reads as his line, so the Interrupt hook is what ends it
         assert_eq!(turn_in(include_str!("fixtures/turns/interrupted.jsonl")), Turn::Going);
         // an answer still being written, a line cut off part way, and nothing at all say nothing

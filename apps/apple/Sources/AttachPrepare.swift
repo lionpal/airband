@@ -1,19 +1,32 @@
-// What he attached, made ready to send: a photo or video picked, copied and shrunk, and handed to the core.
+// What he attached, made ready to send: a photo or video picked, copied and shrunk, or any other file copied as
+// it is, and handed to the core.
 import AVFoundation
 import ImageIO
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #endif
 
-/// A photo or video he has attached and not yet sent: its small picture for the tray, and the id it travels
-/// under once the phone has made it ready to send.
+/// A photo, video or other file he has attached and not yet sent: its small picture for the tray (or, for a file
+/// with none, its name and size), and the id it travels under once the phone has made it ready to send.
 struct TrayItem: Identifiable, Equatable {
     let id = UUID()
     var thumb: UIImage?
     var video = false
-    /// The id the desk gave it. Nothing while the phone is still shrinking the photo or the video.
+    /// A file sent as it is (a PDF, a zip): what it is called and how large it is, for its chip. Nothing for a
+    /// photo or a video.
+    var file: Picked?
+    /// The app's own copy of a file he picked from Files, kept until it is sent or taken off.
+    var copy: URL?
+    /// The file he picked in Files, where it is (often only in iCloud), until the app has its own copy: kept so a
+    /// download that failed can be tried again. Never removed by the app: it is his.
+    var picked: URL?
+    /// The download of a file he picked failed, and a tap tries again.
+    var retries: Bool { picked != nil && failed }
+    /// The id the desk gave it the moment he picked it, while the phone still makes it ready: what he sends next
+    /// takes it, even before it is ready. Nothing when the desk could not take it (the tray says why).
     var attachment: String?
     /// Why the phone could not make it ready to send, in words for him.
     var why: String?
@@ -26,6 +39,14 @@ struct TrayItem: Identifiable, Equatable {
     /// For a video: the part of it he kept, in seconds. Nothing means all of it.
     var kept: ClosedRange<Double>?
     let number: Int
+}
+
+/// A file he picked from Files, by what it is called and how large it is.
+struct Picked: Equatable {
+    let name: String
+    let bytes: UInt64
+    /// Its size as the system says one: "2.4 MB".
+    var size: String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
 }
 
 /// A video picked from the library, copied to somewhere the app can read it.
@@ -92,6 +113,67 @@ enum Prepare {
         let why: String
         static let notSmaller = "This video could not be made small enough to send."
         static let unread = "This could not be read on the phone."
+        static let notDownloaded = "This could not be downloaded from iCloud. Tap to try again."
+        static let notOpened = "This could not be opened. Tap to try again."
+    }
+
+    /// A file he picked from Files (or, on a Mac, an open panel), copied into a folder of the app's own so it can
+    /// be read until it is sent: opened under the leave the picker gave, and read through the system's file
+    /// coordination, which first downloads one that is only in iCloud (asked to start at once) and hands a
+    /// package (a Keynote file) over as one zip. The copy keeps the name the coordination gives it. Waits as long
+    /// as `patience` for a slow download on a poor connection, then gives up so he can try again; never blocks a
+    /// thread while it waits.
+    static func copy(_ picked: URL, patience: Duration = .seconds(600)) async -> Result<URL, Unmade> {
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+        let cloud = (try? picked.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
+        let failed = Unmade(why: cloud ? Unmade.notDownloaded : Unmade.notOpened)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("picked-\(UUID().uuidString)", isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return .failure(Unmade(why: Unmade.unread)) }
+        // the download asked for now, so it is under way at once; the coordinated read waits for it either way
+        if cloud { try? FileManager.default.startDownloadingUbiquitousItem(at: picked) }
+        let coordinator = NSFileCoordinator()
+        let intent = NSFileAccessIntent.readingIntent(with: picked, options: [.forUploading])
+        let timeout = Task {
+            try await Task.sleep(for: patience)
+            coordinator.cancel()
+        }
+        let copied: URL? = await withCheckedContinuation { done in
+            coordinator.coordinate(with: [intent], queue: reading) { refused in
+                guard refused == nil else { return done.resume(returning: nil) }
+                let copy = folder.appendingPathComponent(intent.url.lastPathComponent)
+                done.resume(returning: (try? FileManager.default.copyItem(at: intent.url, to: copy)) != nil ? copy : nil)
+            }
+        }
+        timeout.cancel()
+        guard let copied else {
+            try? FileManager.default.removeItem(at: folder)
+            return .failure(failed)
+        }
+        return .success(copied)
+    }
+    /// Where a picked file is copied once the system lets it be read: off the main thread.
+    private static let reading: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    /// How large a file is, as the system says, when it can say.
+    static func bytes(_ file: URL) -> UInt64? {
+        (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(UInt64.init)
+    }
+
+    /// What kind of thing a file he picked is, by the type the system gives it: a photo or a video when the core
+    /// makes that kind ready to send itself (`attachRules().kinds`), else a file to send as it is.
+    static func kind(of type: UTType?) -> AttachKind? {
+        guard let type else { return nil }
+        return rules.kinds.first { kind in
+            switch kind {
+            case .photo: type.conforms(to: .image)
+            case .video: type.conforms(to: .movie)
+            }
+        }
     }
 
     /// The system's name for a size the core says a video is made.
@@ -146,6 +228,7 @@ extension RadioModel {
         tray[i].why = nil
         tray[i].kept = range
         tray[i].making = UUID()
+        reserve(&tray[i])
         let (ident, number, making) = (item.id, item.number, tray[i].making)
         Task {
             let made = await Prepare.video(source, number: number, kept: range)
@@ -153,13 +236,26 @@ extension RadioModel {
         }
     }
 
-    /// What has gone with a message has left the desk's list: it leaves the tray too, with the video it was
-    /// trimmed from.
+    /// What went with a message is that message's, as the desk says: it leaves the tray at once. Its files stay on
+    /// the phone while the desk still holds it for that message (being made ready, on its way, or failed), and
+    /// are let go of after, with the video it was trimmed from and the copy of a file from Files.
     func letGoOfSent() {
-        guard !tray.isEmpty else { return }
-        let gone = tray.filter { item in item.attachment.map { id in !view.uploads.contains { $0.id == id } } ?? false }
-        gone.forEach { if let source = $0.source { try? FileManager.default.removeItem(at: source) } }
-        tray.removeAll { item in gone.contains { $0.id == item.id } }
+        guard !tray.isEmpty || !sentFiles.isEmpty else { return }
+        let sent = tray.filter { item in item.attachment.map { id in !view.uploads.contains { $0.id == id } } ?? false }
+        if !sent.isEmpty {
+            tray.removeAll { item in sent.contains { $0.id == item.id } }
+            sentFiles.append(contentsOf: sent)
+        }
+        let done = sentFiles.filter { item in !view.held.contains(item.attachment ?? "") }
+        guard !done.isEmpty else { return }
+        done.forEach { item in [item.source, item.copy?.deletingLastPathComponent()].compactMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) } }
+        sentFiles.removeAll { item in done.contains { $0.id == item.id } }
+    }
+
+    /// The desk gives it its id at once, while the phone makes it ready: from now on it goes with whatever he
+    /// sends next, ready or not.
+    func reserve(_ item: inout TrayItem) {
+        do { item.attachment = try desk.attachLater(re: nil, room: room, agent: only) } catch { item.why = Self.words(for: error, else: "It was not sent.") }
     }
 
     /// The number the next thing he attaches is called by: one past the highest in the tray, so a removal
@@ -183,9 +279,94 @@ extension RadioModel {
         }
     }
 
+    /// He picked these in Files (on a Mac, in an open panel): as many as he can pick at once, each in the tray at
+    /// once, by its name and size, while the phone downloads it when it is only in iCloud. One larger than his
+    /// computer takes is refused with why before anything of it is copied. Each is copied into the app's own
+    /// folder; a photo or a video then goes the way one from his photos does, when the phone can make it ready,
+    /// and anything else is sent as it is, under its own name.
+    func attach(files picked: [URL]) {
+        for url in picked.prefix(Int(Prepare.rules.mostAtOnce)) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            let values = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            if let why = values?.fileSize.flatMap({ attachRefusal(bytes: UInt64($0)) }) {
+                problem = why
+                continue
+            }
+            let kind = Prepare.kind(of: values?.contentType)
+            let item = newItem(video: kind == .video, file: kind == nil ? Picked(name: url.lastPathComponent, bytes: UInt64(values?.fileSize ?? 0)) : nil, picked: url)
+            get(item, from: url, kind: kind)
+        }
+    }
+
+    /// One whose download failed, tried again: back to the spinner while the phone downloads it.
+    @MainActor func getAgain(_ item: TrayItem) {
+        guard let i = tray.firstIndex(where: { $0.id == item.id }), let url = tray[i].picked, tray[i].failed else { return }
+        tray[i].why = nil
+        tray[i].making = UUID()
+        // the desk was told it could not be made: it starts again under a new id, still in the tray
+        if let old = tray[i].attachment { desk.detach(id: old) }
+        reserve(&tray[i])
+        get(tray[i], from: url, kind: tray[i].file != nil ? nil : tray[i].video ? .video : .photo)
+    }
+
+    /// A file he picked, downloaded when it is only in iCloud and copied into the app's own folder, then made
+    /// ready and sent. One that could not be got stays in the tray, to be tried again with a tap.
+    private func get(_ item: TrayItem, from url: URL, kind: AttachKind?) {
+        Task.detached(priority: .userInitiated) {
+            let copied = await Prepare.copy(url)
+            let copy = try? copied.get()
+            let kept = await MainActor.run { () -> Bool in
+                guard let i = self.tray.firstIndex(where: { $0.id == item.id }), self.tray[i].making == item.making else { return false }
+                guard let copy else { return true }
+                self.tray[i].copy = copy
+                self.tray[i].picked = nil
+                self.tray[i].file = self.tray[i].file.map { Picked(name: copy.lastPathComponent, bytes: Prepare.bytes(copy) ?? $0.bytes) }
+                return true
+            }
+            guard kept, let copy else {
+                // taken off while it was copied: its copy goes. Not got: it stays in the tray, to be tried again
+                if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+                if kept, case .failure(let unmade) = copied { await MainActor.run { self.prepared(item.id, .failure(unmade), source: nil, making: item.making) } }
+                return
+            }
+            // its size only now known for one that was in iCloud: refused all the same
+            if let why = Prepare.bytes(copy).flatMap({ attachRefusal(bytes: $0) }) {
+                await MainActor.run { self.prepared(item.id, .failure(Prepare.Unmade(why: why)), source: nil, making: item.making) }
+                return
+            }
+            switch kind {
+            case .photo:
+                if let data = try? Data(contentsOf: copy), let photo = Prepare.photo(data, number: item.number) {
+                    await MainActor.run { self.prepared(item.id, .success((photo.0, photo.1, photo.2)), source: nil, making: item.making) }
+                    return
+                }
+            case .video:
+                if case .success(let made) = await Prepare.video(copy, number: item.number) {
+                    await MainActor.run { self.prepared(item.id, .success(made), source: copy, making: item.making) }
+                    return
+                }
+            case nil: break
+            }
+            // a file, or a photo or video the phone could not make ready: sent as it is
+            await MainActor.run { self.asFile(item.id, copy) }
+        }
+    }
+
+    /// One he picked from Files is sent as it is, under its own name, shown in the tray by its name and size.
+    @MainActor private func asFile(_ item: UUID, _ copy: URL) {
+        guard let i = tray.firstIndex(where: { $0.id == item }) else { return }
+        tray[i].video = false
+        tray[i].file = Picked(name: copy.lastPathComponent, bytes: Prepare.bytes(copy) ?? 0)
+        prepared(item, .success((copy, copy.lastPathComponent, nil)), source: nil, making: tray[i].making)
+    }
+
     /// A new item in the tray, shown at once while it is made ready.
-    private func newItem(video: Bool) -> TrayItem {
-        let item = TrayItem(video: video, number: nextNumber)
+    private func newItem(video: Bool, file: Picked? = nil, picked: URL? = nil) -> TrayItem {
+        var item = TrayItem(video: video, number: nextNumber)
+        item.file = file
+        item.picked = picked
+        reserve(&item)
         tray.append(item)
         return item
     }

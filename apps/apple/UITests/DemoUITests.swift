@@ -151,6 +151,62 @@ final class ChatUITests: DemoTestCase {
     }
 }
 
+/// The menu at the top of an agent's chat: Rename opens a box holding the name it has, and the name he types
+/// is what the chat calls it at once; Move to offers a new team.
+final class AgentMenuUITests: DemoTestCase {
+    func testRenameFromTheAgentsMenu() {
+        launch(["-airband.devLook", "demo-shop-1"])
+        let menu = app.buttons["agent menu"]
+        XCTAssert(menu.waitForExistence(timeout: 20), "the agent's chat has no menu")
+        menu.tap()
+        XCTAssert(app.buttons["Move to"].waitForExistence(timeout: 5), "the menu has no Move to")
+        let rename = app.buttons["Rename"]
+        XCTAssert(rename.exists, "the menu has no Rename")
+        rename.tap()
+        let alert = app.alerts["Rename agent"]
+        let field = alert.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5), "Rename did not ask for a name")
+        XCTAssertEqual(field.value as? String, "demo shop 1", "the box does not hold the name it has")
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "invoices")
+        alert.buttons["Rename"].tap()
+        XCTAssert(until(10) { menu.label == "invoices" }, "the chat does not call it by the new name (it says \(menu.label))")
+        // the box again: Cancel leaves the name as it is
+        menu.tap()
+        app.buttons["Rename"].tap()
+        XCTAssert(alert.waitForExistence(timeout: 5), "Rename did not ask again")
+        XCTAssertEqual(alert.textFields.firstMatch.value as? String, "invoices")
+        alert.buttons["Cancel"].tap()
+        XCTAssert(steady(1) { menu.label == "invoices" }, "Cancel changed the name")
+        // Move to: a new team is one of the ways
+        menu.tap()
+        app.buttons["Move to"].tap()
+        XCTAssert(app.buttons["New team"].waitForExistence(timeout: 5), "Move to offers no new team")
+    }
+}
+
+/// Whose menu it is shows in where it is: the chip of the agent he is looking at opens it, in the row of its team,
+/// and the end of that row starts a new agent in the team.
+final class AgentChipUITests: DemoTestCase {
+    func testTheAgentsOwnChipOpensItsMenuAndTheRowEndsInANewAgent() {
+        launch(["-airband.devLook", "demo-shop-1"])
+        let menu = app.buttons["agent menu"]
+        XCTAssert(menu.waitForExistence(timeout: 20), "the agent's chat has no menu")
+        let back = app.buttons["All teams"]
+        XCTAssert(back.waitForExistence(timeout: 5), "no way back to all the teams")
+        XCTAssertEqual(menu.frame.midY, back.frame.midY, accuracy: 6, "the menu is not in the row of the team's agents: \(menu.frame) \(back.frame)")
+        let new = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New agent in'")).firstMatch
+        XCTAssert(new.exists, "the row has no new agent button")
+        XCTAssertEqual(new.frame.midY, back.frame.midY, accuracy: 6, "the new agent button is not in the row")
+        XCTAssertGreaterThan(new.frame.minX, menu.frame.maxX, "the new agent button is not at the row's end")
+        if let shots = ProcessInfo.processInfo.environment["AIRBAND_UI_SHOTS"] {
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: shots + "/agent.png"))
+        }
+        menu.tap()
+        XCTAssert(app.buttons["Rename"].waitForExistence(timeout: 5), "the chip did not open the agent's menu")
+    }
+}
+
 /// The paste button by the + button, and the way to add an account.
 final class ComposerUITests: DemoTestCase {
     func testPasteButtonClearsThePlusButton() throws {
@@ -168,6 +224,25 @@ final class ComposerUITests: DemoTestCase {
         // and it pastes: what was copied shows by the box
         paste.tap()
         XCTAssert(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "airband.dev")).firstMatch.waitForExistence(timeout: 5), "tapping the paste button pasted nothing")
+    }
+
+    /// The + opens his photos and any file, side by side as two tiles of one height; File opens the system's
+    /// file picker.
+    func testPlusOffersPhotosAndAFileSideBySide() {
+        launch()
+        let plus = app.buttons["Attach"]
+        XCTAssert(plus.waitForExistence(timeout: 10), "no + button")
+        plus.tap()
+        let photos = app.buttons["Photo or video"], file = app.buttons["File"]
+        XCTAssert(file.waitForExistence(timeout: 5), "the + panel has no File")
+        XCTAssert(photos.exists, "the + panel has no Photo or video")
+        XCTAssertEqual(photos.frame.midY, file.frame.midY, accuracy: 1, "the two are not in one row: \(photos.frame) \(file.frame)")
+        XCTAssertEqual(photos.frame.height, file.frame.height, accuracy: 1)
+        XCTAssertEqual(photos.frame.width, file.frame.width, accuracy: 2, "the two are not half the panel each")
+        XCTAssertLessThan(photos.frame.maxX, file.frame.minX, "Photo or video is not left of File")
+        file.tap()
+        // the system's document picker, which runs apart from the app: its Cancel button is in the app's tree
+        XCTAssert(app.buttons["Cancel"].waitForExistence(timeout: 10), "File did not open the file picker")
     }
 
     /// The demo's Settings list has no Accounts row (it is for a paired computer): the page is opened as that row

@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "airband-cli"
-version = "0.9.22"
+version = "0.9.26"
 dependencies = [
  "airband-core",
  "airband-io",
@@ -65,6 +65,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "toml_edit",
  "tower",
  "tungstenite",
  "uds_windows",
@@ -73,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "airband-core"
-version = "0.9.22"
+version = "0.9.26"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -92,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "airband-io"
-version = "0.9.22"
+version = "0.9.26"
 dependencies = [
  "airband-core",
  "libc",
@@ -104,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "airband-radio"
-version = "0.9.22"
+version = "0.9.26"
 dependencies = [
  "airband-core",
  "airband-io",
@@ -123,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "airband-relay"
-version = "0.9.22"
+version = "0.9.26"
 dependencies = [
  "airband-core",
  "airband-io",
@@ -3322,10 +3323,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+name = "toml_edit"
+version = "0.25.21+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+dependencies = [
+ "indexmap",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.7+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
@@ -3532,7 +3546,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.9.22"
+version = "0.9.26"
 dependencies = [
  "uniffi",
 ]

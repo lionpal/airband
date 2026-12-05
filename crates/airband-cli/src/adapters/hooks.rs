@@ -67,16 +67,8 @@ pub(crate) fn permission_hook<'a, K: Kind>(list: &[(K, On)], hook: &'a Value) ->
     Some((hook["tool_name"].as_str()?, &hook["tool_input"]))
 }
 
-/// What a tool of this kind is to print from its hook as a session starts, for its agent to read before
-/// anything else (`additionalContext`): `words`, under the name the tool gave the event. Nothing for any other
-/// event.
-pub(crate) fn start_context<K: Kind>(list: &[(K, On)], hook: &Value, words: &str) -> Option<String> {
-    (which(list, named(hook))?.common()? == Common::Start).then_some(())?;
-    Some(json!({ "hookSpecificOutput": { "hookEventName": named(hook)?, "additionalContext": words } }).to_string())
-}
-
 /// The mark on a hook airband put in a tool's settings: an argument the hook command passes over.
-const OURS: &str = "--put-there-by-airband";
+pub(crate) const OURS: &str = "--put-there-by-airband";
 
 /// One event a tool is asked to run `airband hook <name>` on, by the name the tool gives it. A tool lists each
 /// with what it is to its own reading (`[(K, On)]`), and that list is the one place the name is written.
@@ -377,14 +369,7 @@ mod tests {
         assert_eq!(permission_hook(LIST, &hook("MayI")).map(|(t, _)| t), Some("Frob"));
         assert_eq!(permission_hook(LIST, &hook("PermissionRequest")), None);
         assert_eq!(wanted(LIST).iter().map(|on| on.event).collect::<Vec<_>>(), ["Hello", "MayI", "Tick"]);
-        // words for the agent go with its own start event, under its own name, and with no other
-        let given: Value = serde_json::from_str(&start_context(LIST, &hook("Hello"), "Write short.").unwrap()).unwrap();
-        assert_eq!(given, json!({ "hookSpecificOutput": { "hookEventName": "Hello", "additionalContext": "Write short." } }));
-        assert_eq!(start_context(LIST, &hook("SessionStart"), "Write short."), None);
-        assert_eq!(start_context(LIST, &hook("Tick"), "Write short."), None);
     }
-
-
 
     // N41: a hooks file that is there and cannot be read is not taken as no file: installing says so and
     // leaves his file as it was.

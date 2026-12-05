@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, permission: false, pictures: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None }
 }
 fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -44,13 +44,14 @@ fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMes
         failing_since: None,
         reading: None,
         reads_failed: None,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { taking_over: None, settings: 0, archived: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new() }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
         landing: Vec::new(),
         quick: Vec::new(),
         messages,
+        team_keys: HashMap::new(),
     };
     station.settle_rooms();
     station
@@ -328,7 +329,7 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let keys = Keys::derive(&laptop).unwrap();
     let seal_as = |p: &Pushed| airband_core::encode::base64(&keys.seal(Direction::Push, &serde_json::to_vec(p).unwrap()));
     let seal = |n: &Notice| seal_as(&Pushed::Show { notice: n.clone() });
-    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking), who_for: None };
+    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking), who_for: None, asking: Some(2) };
     let open = |links: Vec<String>, sealed: String, colours: HashMap<String, u8>| match open_notice(links, Some(sealed), colours) {
         NoticeOpening::Opened { notice } => Ok(notice),
         NoticeOpening::Plain { why } => Err(why),
@@ -344,6 +345,9 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     // what its agent is doing, as its computer says; from one that does not say, not known
     assert_eq!(got.state, Some(AgentState::Asking));
     assert_eq!(open(vec![link(&laptop)], seal(&Notice { state: None, ..question.clone() }), Default::default()).unwrap().state, None);
+    // how many of its computer's agents wait on him, for the icon badge; from one that does not say, not known
+    assert_eq!(got.asking, Some(2));
+    assert_eq!(open(vec![link(&laptop)], seal(&Notice { asking: None, ..question.clone() }), Default::default()).unwrap().asking, None);
     // one computer: its name says nothing he does not know
     assert_eq!(open(vec![link(&laptop)], seal(&question), Default::default()).unwrap().subtitle, "");
     // a permission card offers its own two answers, not the tower's list
@@ -377,7 +381,10 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     assert_eq!((got.tag.clone(), got.rev), (keys.notice_tag("m1"), 7));
     // one that takes it down when it is no longer news names the same tag, and shows nothing
     let why = Withdrawn::NotRead { reason: NotRead::Superseded };
-    assert_eq!(open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why })), Default::default()), NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why });
+    assert_eq!(open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why, asking: None })), Default::default()), NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why, asking: None });
+    // and says how many wait on him there now, by that computer, when it says
+    let fewer = open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why, asking: Some(1) })), Default::default());
+    assert_eq!(fewer, NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why, asking: Some(NoticeAsking { computer: keys.channel.clone(), asking: 1 }) });
     // not by another pairing, not as an ordinary answer from the tower, not when it is not base64 at all: each
     // with its own reason
     assert_eq!(open(vec![link(&mini), link(&stranger)], seal(&question), Default::default()), Err(NoticeTrouble::NoPairingOpensIt));
@@ -909,7 +916,7 @@ fn files_on_a_computer_he_unpaired_are_not_sent_with_words_to_the_one_now_in_its
     let mini = state.computers[0].id();
     let macbook_link = state.computers[1].origin.link().unwrap().to_string();
     let desk = desk_of(state);
-    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None }, station: mini, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None });
+    desk.shared.state.lock().unwrap().uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.png".into(), sent: 1, total: 1, state: UploadState::Ready, why: None, part: None }, station: mini, message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None });
     // he unpairs the first computer: the second is now the only one
     desk.set_links(vec![macbook_link]);
     desk.send("hi".into(), None, None, None);
@@ -962,14 +969,17 @@ fn a_question_he_opens_the_microphone_for_still_waits_until_his_words_go() {
 }
 
 #[test]
-fn a_question_whose_answer_was_put_back_where_he_typed_it_still_waits_on_him() {
+fn a_question_whose_answer_waits_behind_earlier_words_still_waits_on_him() {
     let mut state = two();
-    // a file still on its way, and words already waiting for it: what he types now goes back where he typed it
-    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None }, station: state.computers[0].id(), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None });
-    state.after_files = Some(AfterFiles { id: "w1".into(), at: 0, text: "look".into(), label: None, re: None, room: None, agent: None, said: None });
+    // a file still on its way, and words already waiting for it: what he answers now waits behind them
+    let station = state.computers[0].id();
+    state.uploads.push(Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state: UploadState::Sending, why: None, part: None }, station: station.clone(), message: Some("w1".into()), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None });
+    state.after_files = vec![AfterFiles { id: "w1".into(), station: station.clone(), out: Outgoing { id: "w1".into(), ..Outgoing::of("look".into()) }, said: None }];
     let desk = desk_of(state);
-    assert_eq!(desk.send("yes".into(), Some("q1".into()), None, None).as_deref(), Some("yes"));
-    assert!(desk.shared.state.lock().unwrap().is_open("q1"), "an answer that never went hid the question");
+    assert_eq!(desk.send("yes".into(), Some("q1".into()), None, None), None);
+    let state = desk.shared.state.lock().unwrap();
+    assert_eq!(state.after_files.len(), 2, "the answer went ahead of the words before it");
+    assert!(state.is_open("q1"), "an answer that has not gone yet hid the question");
 }
 
 #[test]
@@ -1194,6 +1204,7 @@ fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
     assert_eq!(laptop.problem.as_deref(), Some("Could not read it."));
 }
 
+mod bound;
 mod demo;
 mod fake;
 mod host_decides;
@@ -1205,12 +1216,15 @@ mod mic;
 mod opening;
 mod paste;
 mod pins;
+mod recent;
 mod reopen;
 mod scenarios;
 mod sending;
+mod teams;
+mod unreachable;
 
 fn upload_on(computer: &StationId, id: &str, state: UploadState) -> Upload {
-    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }
+    Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }
 }
 
 #[test]
@@ -1398,27 +1412,6 @@ fn his_summary_brief_starts_as_the_usual_text_is_kept_and_reset() {
 }
 
 #[test]
-fn writing_for_his_phone_is_off_until_he_turns_it_on_and_every_computer_is_owed_each_change() {
-    let dir = std::env::temp_dir().join(format!("airband-for-phone-{}", random_hex(4)));
-    std::fs::create_dir_all(&dir).unwrap();
-    let at = dir.display().to_string();
-    let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
-    desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
-    assert!(!desk.for_phone(), "off until he turns it on");
-    assert!(desk.shared.state.lock().unwrap().intents.now.for_phone.is_none(), "no computer is told anything until then");
-    desk.set_for_phone(true);
-    assert!(desk.for_phone());
-    let kept = crate::desk::intents::KeptIntents::open(&at).now.for_phone.unwrap();
-    assert!(kept.wanted && kept.owed(&StationId::new("mini")), "kept, and owed to a computer not told yet");
-    // turned off: a new one, owed again to every computer
-    desk.set_for_phone(false);
-    let kept = crate::desk::intents::KeptIntents::open(&at).now.for_phone.unwrap();
-    assert!(!kept.wanted && kept.rev == 2);
-    assert!(!desk.for_phone());
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
 fn agents_messaging_each_other_is_off_until_he_turns_it_on_and_turned_off_his_computers_let_go() {
     let dir = std::env::temp_dir().join(format!("airband-peers-{}", random_hex(4)));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1436,6 +1429,24 @@ fn agents_messaging_each_other_is_off_until_he_turns_it_on_and_turned_off_his_co
     desk.set_peers(false);
     let kept = crate::desk::intents::KeptIntents::open(&at).now;
     assert!(!kept.peers.unwrap().wanted && kept.introduced.is_empty(), "off: introduced afresh when turned on again");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn agents_starting_agents_is_off_until_he_turns_it_on_and_every_computer_is_owed_it() {
+    let dir = std::env::temp_dir().join(format!("airband-peers-start-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.display().to_string();
+    let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
+    desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
+    assert!(!desk.peers_start_on() && !desk.view().settings.is_some_and(|s| s.peers_start), "off until he turns it on");
+    assert!(desk.shared.state.lock().unwrap().intents.now.peers_start.is_none(), "no computer is told anything until then");
+    desk.set_peers_start(true);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(kept.peers_start.as_ref().unwrap().wanted && kept.peers_start.unwrap().owed(&StationId::new("mini")));
+    assert!(kept.peers.is_none(), "its own setting: messages between computers stay as they were");
+    desk.set_peers_start(false);
+    assert!(!crate::desk::intents::KeptIntents::open(&at).now.peers_start.unwrap().wanted);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -2326,12 +2337,102 @@ fn what_is_kept_about_a_computer_he_unpaired_goes() {
     let (mini, macbook) = (state.computers[0].id(), state.computers[1].id());
     state.read.marks.pictures.insert(mini.to_string(), ComputerPicture::Laptop);
     state.read.marks.pictures.insert(macbook.to_string(), ComputerPicture::Laptop);
-    let _ = state.intents.change(|i| i.want_for_phone(true));
-    state.intents.now.for_phone.as_mut().unwrap().per.extend([(mini.clone(), Delivery::Done), (macbook.clone(), Delivery::Done)]);
+    let _ = state.intents.change(|i| i.want_peers(true));
+    state.intents.now.peers.as_mut().unwrap().per.extend([(mini.clone(), Delivery::Done), (macbook.clone(), Delivery::Done)]);
     let saves = super::forget_unpaired(&mut state, &HashSet::from([mini.clone()]));
     assert_eq!(saves.len(), 2);
     assert_eq!(state.read.marks.pictures.keys().cloned().collect::<Vec<_>>(), [mini.to_string()]);
-    assert_eq!(state.intents.now.for_phone.as_ref().unwrap().per.keys().collect::<Vec<_>>(), [&mini]);
+    assert_eq!(state.intents.now.peers.as_ref().unwrap().per.keys().collect::<Vec<_>>(), [&mini]);
     // the same again lets go of nothing
     assert!(super::forget_unpaired(&mut state, &HashSet::from([mini])).is_empty());
+}
+
+#[test]
+fn several_answers_he_marked_go_together_by_their_places_with_their_words_shown() {
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let mut state = two();
+    state.computers[0].messages[0].options = vec!["Redis".into(), "Kafka".into(), "S3".into()];
+    state.computers[0].messages[0].multiple = true;
+    let desk = Desk { shared: Arc::new(Shared::new(state, host, crate::choices::Chooser::open("", HostDevice::default()), Arc::default(), crate::keys::pretend, None)), data_dir: String::new() };
+    let sent = |desk: &Desk| desk.shared.state.lock().unwrap().computers[0].radio.unsent().into_iter().map(|o| (o.text, o.re, o.act, o.picks)).collect::<Vec<_>>();
+    // none marked, or one it did not offer: nothing goes
+    desk.pick_several("q1".into(), Vec::new()).unwrap();
+    desk.pick_several("q1".into(), vec![0, 9]).unwrap();
+    assert!(sent(&desk).is_empty());
+    // marked in any order, one twice: in the question's order, each once, their words what the chat shows
+    desk.pick_several("q1".into(), vec![2, 0, 2]).unwrap();
+    assert_eq!(sent(&desk), [("Redis, S3".to_string(), Some("q1".to_string()), None, vec![0, 2])]);
+    // and the tower is sent their places
+    let utterance = desk.shared.state.lock().unwrap().computers[0].radio.unsent()[0].utterance();
+    assert_eq!((utterance.picks, utterance.re.map(|r| r.into_string())), (vec![0, 2], Some("q1".to_string())));
+    assert_eq!(desk.pick_several("gone".into(), vec![0]), Err(RadioError::gone("message")));
+}
+
+/// A message between agents on two computers is on both under one id: it shows once, in the chat of the agent
+/// on each that asked or was asked, and nowhere as an agent's own answer its chat already has. Other notes on
+/// the way stay out of the chat.
+#[test]
+fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conversation() {
+    let peer = |agents: &[&str]| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect() });
+    let line = |id: &str, seq: u64, agents: &[&str]| ChatMessage { agent: None, fyi: true, peer: peer(agents), ..msg(id, seq, "mini · shop one → win · web one", "shop", false) };
+    let note = ChatMessage { fyi: true, ..msg("f1", 4, "shop one", "shop", false) };
+    let state = State {
+        computers: vec![
+            station("mini", 1, &[("shop one", "shop")], vec![line("ask", 1, &["shop one"]), note]),
+            station("win", 2, &[("web one", "web")], vec![line("ask", 1, &["web one"]), ChatMessage { group: "web".into(), team: "web".into(), ..line("own", 2, &[]) }]),
+        ],
+        ..State::default()
+    };
+    let desk = desk_of(state);
+    let ids = |v: &DeskView| v.feed.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&looked(&desk, None, Some("shop one".into()))), ["ask"]);
+    assert_eq!(ids(&looked(&desk, None, Some("web one".into()))), ["ask"]);
+    let everyone = looked(&desk, None, None);
+    assert_eq!(ids(&everyone), ["ask"]);
+    assert_eq!(everyone.feed[0].peer.as_ref().map(|p| p.thread.as_str()), Some("th"));
+    // he taps it: the conversation is on its way, and closed it is let go
+    desk.open_thread("th".into());
+    assert_eq!(desk.view().thread.map(|t| t.id), Some("th".into()));
+    desk.close_thread();
+    assert_eq!(desk.view().thread, None);
+}
+
+/// The icon badge counts the agents waiting on him on each computer that has answered: not working ones, not
+/// unread ones, not ones he put away, and nothing for a computer not heard from yet (its last count is kept).
+#[test]
+fn the_agents_waiting_on_him_are_counted_by_computer_for_the_icon_badge() {
+    let desk = desk_of(two());
+    let (mini, macbook) = {
+        let mut state = desk.shared.state.lock().unwrap();
+        let ids = (state.computers[0].id().to_string(), state.computers[1].id().to_string());
+        state.computers[0].answered_at = Some(std::time::Instant::now());
+        state.computers[0].agents[0].state = AgentState::Asking;
+        state.computers[0].agents[1].state = AgentState::Asking;
+        // the macbook has not answered since the app started: its agents may be what it last kept
+        state.computers[1].agents[0].state = AgentState::Asking;
+        ids
+    };
+    let view = desk.view();
+    assert_eq!(view.waiting_on_you, HashMap::from([(mini.clone(), 2)]));
+    assert!(view.unread > 0, "unread lines do not count");
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers[0].agents[1].archived = true;
+        state.computers[1].answered_at = Some(std::time::Instant::now());
+        state.computers[1].agents[0].state = AgentState::Working;
+    }
+    assert_eq!(desk.view().waiting_on_you, HashMap::from([(mini.clone(), 1), (macbook.clone(), 0)]));
+    // with no shared folder the icon is left as it is
+    assert_eq!(desk.view().badge, None);
+    // kept in the folder the notification extension shares: a count a notification brought from the macbook
+    // stands until the desk hears from it
+    let dir = temp_dir("badge-shared");
+    let folder = crate::SharedFolder::new(dir.display().to_string());
+    assert_eq!(folder.keep_asking(HashMap::from([(macbook.clone(), 3)]), vec![mini.clone(), macbook.clone()]), Some(3));
+    desk.shared.state.lock().unwrap().computers[1].answered_at = None;
+    desk.use_shared(folder.clone());
+    assert_eq!(desk.view().badge, Some(4));
+    desk.shared.state.lock().unwrap().computers[1].answered_at = Some(std::time::Instant::now());
+    assert_eq!(desk.view().badge, Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -290,7 +290,7 @@ fn questions_of(request: &Value) -> Vec<airband_core::agent::Asked> {
         .filter_map(|q| {
             let text = q["question"].as_str().map(str::trim).filter(|t| !t.is_empty())?.to_string();
             let choices = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-            Some(airband_core::agent::Asked { text, choices })
+            Some(airband_core::agent::Asked { text, choices, multiple: false })
         })
         .collect();
     // one that asks nothing he could answer leaves all of them at the keyboard
@@ -299,12 +299,14 @@ fn questions_of(request: &Value) -> Vec<airband_core::agent::Asked> {
 
 /// His answers as Codex's server takes them: by each question's id, a list of answers. One it offered is that
 /// label; his own words go as Codex's own screen gives them, a note after the label (here with no label).
-fn answers_reply(request: &Value, answers: &[String]) -> Value {
+fn answers_reply(request: &Value, answers: &[crate::adapters::Answered]) -> Value {
     let asked = request["params"]["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
     let by_id: serde_json::Map<String, Value> = asked
         .iter()
         .zip(answers)
-        .filter_map(|(q, said)| {
+        .filter_map(|(q, answered)| {
+            // its questions take one answer each: nothing it asks takes several
+            let said = &answered.said();
             let offered = q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).any(|l| l.trim() == said.as_str());
             let answer = if offered { said.clone() } else { format!("user_note: {said}") };
             Some((q["id"].as_str()?.to_string(), serde_json::json!({ "answers": [answer] })))
@@ -584,13 +586,14 @@ fn home() -> PathBuf {
 /// hook's `additionalContext`) and put its permission prompts to him, be watched through its own
 /// server, list its open threads and take his words into them.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None }), context: Some(|hook, words| crate::adapters::hooks::start_context(HOOKS, hook, words)), advice: None }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None }), advice: None }),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
     glance: Some(glance),
     ran: Some(ran),
     commands: Some(commands::commands),
+    mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };
@@ -773,8 +776,8 @@ mod tests {
     fn its_agents_questions_are_each_put_to_him_and_his_answers_go_back_by_question() {
         assert_eq!(waits_on(&json!({ "status": { "type": "active", "activeFlags": ["waitingOnUserInput"] } })), Waits { leave: false, questions: true });
         assert_eq!(questions_of(&user_input()), [
-            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()] },
-            airband_core::agent::Asked { text: "Migrate now?".into(), choices: vec!["Yes".into(), "Later".into()] },
+            airband_core::agent::Asked { text: "Which database?".into(), choices: vec!["Postgres".into(), "SQLite".into()], multiple: false },
+            airband_core::agent::Asked { text: "Migrate now?".into(), choices: vec!["Yes".into(), "Later".into()], multiple: false },
         ]);
         // an answer it offered goes back as its label; his own words as Codex's screen gives them, a note
         assert_eq!(answers_reply(&user_input(), &["Postgres".into(), "after lunch".into()]), json!({ "answers": { "db": { "answers": ["Postgres"] }, "when": { "answers": ["user_note: after lunch"] } } }));

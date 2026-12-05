@@ -79,6 +79,18 @@ impl Inner {
     pub(in crate::tower) fn state_of(&self, s: &Session, open: &HashSet<String>) -> AgentState {
         self.state_at(s, open, now_ms())
     }
+    /// How many subagents of its own an agent has at work at `now`, from what every tool reports alike: the ones
+    /// it is waiting on in its turn (`Event::Subagent`), and the ones it set going in the background while one
+    /// of them was heard from lately (`Event::Helpers`). None while it is not at work itself: ones that are only
+    /// there count for nothing.
+    pub(in crate::tower) fn subagents_at(&self, s: &Session, state: AgentState, now: u64) -> u32 {
+        if state != AgentState::Working {
+            return 0;
+        }
+        let lately = s.helper_at != 0 && now.saturating_sub(s.helper_at) < ACTIVE_FOR_MS;
+        let in_turn = if s.waiting { 0 } else { s.subagents };
+        in_turn + if lately { s.helpers } else { 0 }
+    }
     /// What an agent is doing at `now` (milliseconds since 1970).
     ///
     /// It is at work only while something is happening: a turn the tower runs itself is going, a tool call it
@@ -134,6 +146,16 @@ impl Inner {
         let open = self.open_ids();
         self.sessions.iter().filter(|s| self.state_of(s, &open) == AgentState::Stalled).cloned().collect()
     }
+    /// The agents waiting on him, as the roster says it (`AgentState::Asking`), each by its id with the line it
+    /// asks in: what his phone's icon badge counts. One he put away is left out, as the phone leaves it out.
+    pub(in crate::tower) fn asking(&self) -> BTreeMap<String, String> {
+        let open = self.open_ids();
+        self.sessions
+            .iter()
+            .filter(|s| !s.archived && self.state_of(s, &open) == AgentState::Asking)
+            .filter_map(|s| self.last_said(&s.agent.id).map(|e| (s.agent.id.clone(), e.id.clone())))
+            .collect()
+    }
     /// Every agent on the radio. `carried`: the coding tools a launcher here carries on, which says whether
     /// one with no way in can be taken over.
     pub(in crate::tower) fn roster_entries(&self, holding: &crate::tower::held::Holding) -> Vec<RosterEntry> {
@@ -142,9 +164,9 @@ impl Inner {
             Some(_) => Reach::Reaches,
             None => Reach::NoWayIn { take_over: crate::tower::held::can_take_over(self, s, &holding.carried) },
         };
-        self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: s.subagents, doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived })
+        self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)) })
             // and the ones he put away that have ended since: listed for him to find, and nothing more
-            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true }))
+            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None }))
             .collect()
     }
     /// Put an agent away (`archived`), or bring it back. One that is on the radio is marked; it is also kept

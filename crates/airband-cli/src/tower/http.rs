@@ -212,6 +212,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Feed, _, _>(r, feed);
     let r = serve::<at::Picture, _, _>(r, picture_part);
     let r = serve::<at::Video, _, _>(r, video_part);
+    let r = serve::<at::File, _, _>(r, file_part);
     let r = serve::<at::ReadsOffered, _, _>(r, reads_offered);
     let r = serve::<at::Reads, _, _>(r, feed::reads);
     let r = serve::<at::Message, _, _>(r, message);
@@ -220,6 +221,8 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::UseAccount, _, _>(r, accounts_use);
     let r = serve::<at::Team, _, _>(r, team);
     let r = serve::<at::RenameTeam, _, _>(r, team_rename);
+    let r = serve::<at::RenameAgent, _, _>(r, agent_rename);
+    let r = serve::<at::Teams, _, _>(r, team_choices);
     let r = serve::<at::Folders, _, _>(r, folders);
     let r = serve::<at::Recent, _, _>(r, recent);
     let r = serve::<at::Project, _, _>(r, project);
@@ -239,10 +242,12 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::SetSetting, _, _>(r, set_setting);
     let r = serve::<at::Archive, _, _>(r, archive);
     let r = serve::<at::Peer, _, _>(r, peer_change);
+    let r = serve::<at::Thread, _, _>(r, peer_thread);
     let r = serve::<agent::at::Send, _, _>(r, agent_send);
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
     let r = serve::<agent::at::Task, _, _>(r, agent_task);
     let r = serve::<agent::at::Cancel, _, _>(r, agent_cancel);
+    let r = serve::<agent::at::Share, _, _>(r, agent_share);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(app.clone(), presence_said))
@@ -434,17 +439,10 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn writing_for_his_phone_is_off_until_a_radio_turns_it_on_and_off_again() {
+    async fn an_older_phone_saying_agents_write_for_it_is_answered_so_it_stops_sending_it() {
         let app = app("for-phone");
-        assert!(!app.cfg().for_phone);
         let post = |body: &str| Request::builder().method("POST").uri("/v1/radio/for-phone").header("authorization", "Bearer radio").header(SCHEMA_HEADER, airband_core::radio::SCHEMA).header("content-type", "application/json").extension(RadioId("kitchen".into())).body(axum::body::Body::from(body.to_string())).unwrap();
         assert_eq!(router(app.clone()).oneshot(post(r#"{"on":true}"#)).await.unwrap().status(), 200);
-        assert!(app.cfg().for_phone);
-        assert_eq!(router(app.clone()).oneshot(post(r#"{"on":false}"#)).await.unwrap().status(), 200);
-        assert!(!app.cfg().for_phone);
-        // a body that does not say is refused, and changes nothing
-        assert!(router(app.clone()).oneshot(post("{}")).await.unwrap().status().is_client_error());
-        assert!(!app.cfg().for_phone);
     }
 
     #[tokio::test]

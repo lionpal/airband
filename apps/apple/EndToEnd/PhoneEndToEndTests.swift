@@ -39,6 +39,35 @@ final class PhoneEndToEndTests: XCTestCase {
         XCTAssertEqual(phone.desk.view().feed.filter { !$0.his && $0.text == answer }.count, 1)
     }
 
+    /// A file of any kind (a PDF) goes through the relay in parts, reaches his computer, and goes with his words:
+    /// the agent is told it is a file, by the name it is kept under, where it is and how large; his line shows it
+    /// by its name and size, with no picture.
+    func testAFileOfAnyKindReachesTheAgentByItsNameAndShowsInHisLine() throws {
+        let tower = try Tower()
+        let pairing = try tower.pair()
+        let phone = Phone()
+        defer { phone.unpair() }
+        XCTAssertEqual(phone.desk.setLinks(links: [pairing.link]).links, [pairing.link])
+        let agent = try phone.agentOnline()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("airband-e2e-file-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("Q3 report.pdf")
+        let bytes = Data("%PDF-1.7\n1 0 obj << >> endobj\n%%EOF\n".utf8)
+        try bytes.write(to: file)
+        let id = try phone.desk.attach(filePath: file.path, name: file.lastPathComponent, look: nil, re: nil, room: nil, agent: agent)
+        _ = try phone.until("the file reached his computer", seconds: 60) { view in view.uploads.first { $0.id == id }?.state == .ready ? true : nil }
+        let words = "the report " + UUID().uuidString.prefix(8)
+        XCTAssertNil(phone.desk.send(text: words, re: nil, room: nil, agent: agent), "it had somewhere to go")
+        let given = try phone.until("the agent was given his words and the file", seconds: 120) { _ in (try? tower.heard())?.first { $0.heard.contains(words) } }
+        XCTAssertTrue(given.heard.contains("The user attached a file, saved on this computer:"), given.heard)
+        XCTAssertTrue(given.heard.contains("/Q3-report.pdf (a file, 1 KB)"), given.heard)
+        let line = try phone.until("his line has the file by its name and size", seconds: 60) { view in view.feed.first { $0.his && $0.text == words && !$0.files.isEmpty } }
+        XCTAssertEqual(line.files.map(\.bytes), [UInt64(bytes.count)])
+        XCTAssertTrue(["Q3 report.pdf", "Q3-report.pdf"].contains(line.files[0].name), line.files[0].name)
+        XCTAssertTrue(line.pictures.isEmpty, "a file with no picture shows none")
+    }
+
     /// Two sessions he starts in a terminal while the phone is following, in a team that had nobody in it, and one
     /// of them renamed by him: both are in the phone's list within a moment, the renamed one by its new name, as
     /// the tower has them. Nothing waits for a timer: the request the phone holds open ends when they arrive.
@@ -224,7 +253,7 @@ final class PhonePushTests: XCTestCase {
         let briefTag = try XCTUnwrap(carried(brief.content.userInfo)?.tag)
         XCTAssertEqual(brief.push.collapse, briefTag, "kept under its line's tag, for what follows to take its place")
         XCTAssertNotEqual(brief.push.collapse, briefLine, "never its line's id")
-        let over = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(briefLine, _, _) = opening($0, pairing) { true } else { false } })
+        let over = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(briefLine, _, _, _) = opening($0, pairing) { true } else { false } })
         XCTAssertEqual(over.collapse, briefTag)
         XCTAssertNil(over.payload.aps.sound, "Apple is asked for no sound")
         XCTAssertEqual(over.payload.aps.interruptionLevel, "passive", "and to light nothing, if the phone cannot open it")
@@ -245,7 +274,7 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(shows.map(\.payload.aps.alert.body), [report.push.payload.aps.alert.body] + Array(repeating: question.push.payload.aps.alert.body, count: 4))
         XCTAssertTrue(shows.allSatisfy { $0.payload.aps.sound != nil && $0.payload.aps.interruptionLevel == nil }, "each one shown is heard")
         // the report, which the question from its agent took the place of, and the brief request, once over
-        let downs = pushes.compactMap { if case .withdrawn(let line, _, let why) = opening($0, pairing) { (line, why) } else { nil } }
+        let downs = pushes.compactMap { if case .withdrawn(let line, _, let why, _) = opening($0, pairing) { (line, why) } else { nil } }
         XCTAssertEqual(downs.map(\.1), [.notRead(reason: .superseded), .notRead(reason: .permissionEnded)])
         XCTAssertEqual(downs.first?.0, carried(report.content.userInfo)?.message)
         for push in pushes {
@@ -327,7 +356,7 @@ final class PhonePushTests: XCTestCase {
 
         try tower.ask("news-question")
         let question = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .opened(let n) = opening($0, pairing) { n.message != reportLine } else { false } }, "the question woke the phone")
-        let down = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(reportLine, _, _) = opening($0, pairing) { true } else { false } }, "the report it took the place of is taken down")
+        let down = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(reportLine, _, _, _) = opening($0, pairing) { true } else { false } }, "the report it took the place of is taken down")
         XCTAssertEqual(down.collapse, report.collapse, "under the tag it was shown under")
         XCTAssertNil(down.payload.aps.sound)
         let (nothing, how) = try deliver(down)

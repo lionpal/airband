@@ -61,6 +61,14 @@
     "command": "command"
   },
   "with": {
+    "mcp_servers": {
+      "file": "config.toml",
+      "grammar": "toml",
+      "at": [
+        "mcp_servers"
+      ],
+      "command": "split"
+    },
     "program": "codex",
     "home": ".codex",
     "home_env": "CODEX_HOME",

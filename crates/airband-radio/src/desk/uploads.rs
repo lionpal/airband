@@ -1,21 +1,34 @@
-//! Files he adds to what he says: sent to a computer ahead of his words, and shown in the tray meanwhile.
+//! Files he adds to what he says: sent to a computer ahead of his words, and shown in the tray meanwhile. When he
+//! sends, everything in the tray becomes that message's, and the tray is empty.
 use super::*;
 
 pub(super) struct Upload {
     pub(super) shown: DeskUpload,
     /// Which computer it is going to, by its id: what he sends next goes there too.
     pub(super) station: StationId,
+    /// The message he sent it with, by that message's id, from the moment he sent it; nothing while it is in
+    /// the tray. From then on it is that message's alone: the tray no longer has it, taking things off the tray
+    /// never touches it, and nothing he sends later takes it. Being made ready, getting there, failing and
+    /// trying again all change that message.
+    pub(super) message: Option<String>,
     /// He took it off, or it is being sent somewhere else instead: stop sending.
     pub(super) dropped: Arc<AtomicBool>,
     /// The file on the device and what to call it, kept so it can be sent to another computer if his words turn
-    /// out to be for an agent there.
+    /// out to be for an agent there, or sent again after it failed. No file yet while the phone makes it ready.
     pub(super) file_path: String,
     pub(super) name: String,
     /// How it looks, as the phone made it ready: shown in his line from the moment he sends it.
     pub(super) look: Option<DeskLook>,
 }
-/// Send one attached file to a computer, keeping the tray's picture of it up to date. When it is there it is
-/// armed on that computer's radio: the next thing he sends there takes it along.
+impl Upload {
+    /// Whether it went with message `id`.
+    pub(super) fn with(&self, id: &str) -> bool {
+        self.message.as_deref() == Some(id)
+    }
+}
+/// Send one attached file to a computer, keeping the tray's picture of it, or the line of the message it went
+/// with, up to date. One still in the tray is armed on that computer's radio when it is there: the next thing he
+/// says there takes it along. One that went with a message waits for that message alone.
 pub(super) fn send_file(shared: Arc<Shared>, radio: Arc<Radio>, id: String, file_path: String, name: String, dropped: Arc<AtomicBool>) {
     thread::spawn(move || {
         let last_told = Mutex::new(std::time::Instant::now());
@@ -36,7 +49,7 @@ pub(super) fn send_file(shared: Arc<Shared>, radio: Arc<Radio>, id: String, file
             true
         };
         let outcome = radio.upload(&id, &file_path, &name, step);
-        let after = {
+        let leaving = {
             let mut state = shared.state.lock().unwrap();
             // only if this is still the sending that counts: it may have been taken off, or started again elsewhere
             if let Some(u) = state.uploads_mut().iter_mut().find(|u| u.shown.id == id && Arc::ptr_eq(&u.dropped, &dropped)) {
@@ -44,73 +57,158 @@ pub(super) fn send_file(shared: Arc<Shared>, radio: Arc<Radio>, id: String, file
                 u.shown.state = if arrived { UploadState::Ready } else { UploadState::Failed };
                 // why it did not get there stays with it, for him to see
                 u.shown.why = outcome.as_ref().err().map(RadioError::said);
-                if arrived {
+                if arrived && u.message.is_none() {
                     radio.arm(id.clone());
                 }
             }
             settled(&mut state)
         };
         shared.host.changed();
-        if let Some(after) = after {
-            after.go(&shared);
-        }
+        go(&shared, leaving);
     });
 }
-/// Words of his that wait for his files to reach the computer they are going to.
+/// Words of his waiting for the files he sent with them: made ready on the phone, then on their way to the
+/// computer the words go to. Shown as his line meanwhile; sent, with every one of the files, once each has got
+/// there. One that failed holds them, shown as not delivered, to try again or delete: nothing of his is let go.
+/// Words with no files of their own wait as well while words he sent before them to the same computer wait, so
+/// they reach it in the order he said them.
 pub(super) struct AfterFiles {
     /// The id they go under, given as he sent them: his line in the chat has it from then on.
     pub(super) id: String,
-    /// When he sent them, in milliseconds since 1970.
-    pub(super) at: u64,
-    pub(super) text: String,
-    pub(super) label: Option<String>,
-    pub(super) re: Option<String>,
-    pub(super) room: Option<String>,
-    pub(super) agent: Option<String>,
+    /// The computer they go to, which is where their files go.
+    pub(super) station: StationId,
+    /// What goes, as it will go, but for the files.
+    pub(super) out: Outgoing,
     /// Words he said aloud: the take they were heard from.
     pub(super) said: Option<String>,
 }
-impl AfterFiles {
-    pub(super) fn go(self, shared: &Arc<Shared>) {
-        // they had a computer to go to when he sent them, which is where the files went: it is still there
-        let _back = deliver(shared, self.text, self.label, self.re, self.room, self.agent, self.said, Some(self.id));
+/// Words that have stopped waiting, with the files that go with them, and the radio of the computer they go to:
+/// nothing when that computer is no longer paired.
+pub(super) struct Leaving {
+    pub(super) words: AfterFiles,
+    pub(super) files: Vec<String>,
+    radio: Option<Arc<Radio>>,
+}
+/// Words that have stopped waiting go, each with the files he sent with it.
+pub(super) fn go(shared: &Arc<Shared>, leaving: Vec<Leaving>) {
+    if leaving.is_empty() {
+        return;
     }
+    for Leaving { words, files, radio } in leaving {
+        let AfterFiles { out, said, .. } = words;
+        let Some(radio) = radio else {
+            // the computer they were for was let go meanwhile: said aloud, they wait in the chat to send again
+            match &said {
+                Some(take) => shared.senses.takes.unsent(take),
+                None => shared.host.note(format!("Not sent: that computer is no longer paired. \u{201c}{}\u{201d}", out.label.as_deref().unwrap_or(&out.text))),
+            }
+            continue;
+        };
+        if let Some(take) = &said {
+            shared.senses.takes.sent(take);
+        }
+        // its own files, by id. What is in the tray now is for something he has not sent yet, and stays there
+        files.iter().for_each(|f| radio.disarm(f.clone()));
+        let tray: Vec<String> = shared.state.lock().unwrap().uploads.iter().map(|u| u.shown.id.clone()).collect();
+        radio.queue_his(Outgoing { attachments: files, ..out }, &tray);
+    }
+    shared.host.changed();
 }
-/// The words waiting for his files, taken, once none of the files is still on its way: each has got there,
-/// failed (the tray says which), or been taken off.
-pub(super) fn settled(state: &mut State) -> Option<AfterFiles> {
-    if state.uploads.iter().any(|u| u.shown.state == UploadState::Sending) { None } else { state.after_files.take() }
+/// The words that wait for nothing any more, taken, oldest first: each of their files has got there, and no
+/// words he sent before them to the same computer still wait. Their files leave the phone's list with them.
+pub(super) fn settled(state: &mut State) -> Vec<Leaving> {
+    let mut held: Vec<StationId> = Vec::new();
+    let mut going = Vec::new();
+    for w in std::mem::take(&mut state.after_files) {
+        let waits = held.contains(&w.station) || state.uploads.iter().any(|u| u.with(&w.id) && u.shown.state != UploadState::Ready);
+        if waits {
+            held.push(w.station.clone());
+            state.after_files.push(w);
+        } else {
+            going.push(w);
+        }
+    }
+    going
+        .into_iter()
+        .map(|words| {
+            let files: Vec<String> = state.uploads.iter().filter(|u| u.with(&words.id)).map(|u| u.shown.id.clone()).collect();
+            if !files.is_empty() {
+                state.uploads_mut().retain(|u| !u.with(&words.id));
+            }
+            // the message he answers stops waiting on him only now that his answer goes
+            if let Some(re) = &words.out.re {
+                state.answered.insert(re.clone());
+            }
+            let radio = state.computer(&words.station).map(|s| s.radio.clone());
+            Leaving { words, files, radio }
+        })
+        .collect()
 }
-/// His words are for a computer other than the one his files went to: each file is sent there afresh (the tray
-/// shows how each one does), and the words go when the last has got there or failed.
-pub(super) fn move_files(shared: &Arc<Shared>, state: &mut State, from: &StationId, to: &StationId, words: AfterFiles) -> bool {
-    let (Some(to_radio), Some(from_radio)) = (state.computer(to).map(|s| s.radio.clone()), state.computer(from).map(|s| s.radio.clone())) else { return false };
-    let mut moved = Vec::new();
-    for u in state.uploads_mut().iter_mut() {
-        u.dropped.store(true, Ordering::SeqCst);
-        u.dropped = Arc::new(AtomicBool::new(false));
-        moved.push((u.shown.id.clone(), u.file_path.clone(), u.name.clone(), u.dropped.clone()));
+/// Everything in the tray is message `id`'s from now on, to go with it to computer `to`: out of the tray, and
+/// never taken by anything he sends later. One on another computer is sent to `to` afresh; one that failed is
+/// tried again, now that he has sent it; one still being made ready goes to `to` once it is.
+pub(super) fn bind(shared: &Arc<Shared>, state: &mut State, id: &str, to: &StationId) {
+    if state.uploads.iter().all(|u| u.message.is_some()) {
+        return;
+    }
+    let radio = |state: &State, at: &StationId| state.computer(at).map(|s| s.radio.clone());
+    let to_radio = radio(state, to);
+    let mut armed = Vec::new();
+    let mut again = Vec::new();
+    for u in state.uploads_mut().iter_mut().filter(|u| u.message.is_none()) {
+        u.message = Some(id.to_string());
+        armed.push((u.station.clone(), u.shown.id.clone()));
+        let moved = u.station != *to;
         u.station = to.clone();
-        u.shown.sent = 0;
-        u.shown.state = UploadState::Sending;
+        if (moved || u.shown.state == UploadState::Failed) && !u.file_path.is_empty() {
+            u.dropped.store(true, Ordering::SeqCst);
+            u.dropped = Arc::new(AtomicBool::new(false));
+            u.shown.sent = 0;
+            u.shown.state = UploadState::Sending;
+            u.shown.why = None;
+            again.push((u.shown.id.clone(), u.file_path.clone(), u.name.clone(), u.dropped.clone()));
+        }
     }
-    // words that were waiting already wait no more: said aloud, they wait in the chat to be sent again
-    if let Some(take) = state.after_files.replace(words).and_then(|was| was.said) {
-        shared.senses.takes.unsent(&take);
+    // armed on a radio, a file would go with whatever is said there next: it goes with this message by its id
+    for (at, file) in armed {
+        if let Some(r) = radio(state, &at) {
+            r.disarm(file);
+        }
     }
-    for (id, file_path, name, dropped) in moved {
-        from_radio.disarm(id.clone());
-        send_file(shared.clone(), to_radio.clone(), id, file_path, name, dropped);
+    if let Some(to_radio) = to_radio {
+        for (file, path, name, dropped) in again {
+            send_file(shared.clone(), to_radio.clone(), file, path, name, dropped);
+        }
     }
-    true
 }
-/// A file of his going with a message: its id as it was sent, how it looks on the phone, and for a video the
-/// video, kept on this phone to play.
+/// Why words waiting for their files are held, as the line that says they are not delivered: a file of theirs
+/// did not get there. Nothing while none failed.
+pub(super) fn why_held(state: &State, id: &str) -> Option<String> {
+    let failed = state.uploads.iter().find(|u| u.with(id) && u.shown.state == UploadState::Failed)?;
+    let what = match &failed.look {
+        Some(look) if look.video => "The video".to_string(),
+        Some(_) => "The photo".to_string(),
+        None => failed.name.clone(),
+    };
+    Some(match (&failed.shown.why, failed.file_path.is_empty()) {
+        // never made ready on the phone: why, as the phone said it
+        (Some(why), true) => format!("Not delivered. {why}"),
+        (Some(why), false) => format!("Not delivered. {what} did not reach your computer. {why}"),
+        (None, _) => format!("Not delivered. {what} did not reach your computer."),
+    })
+}
+/// A file of his going with a message: its id as it was sent, and how his line shows it.
 #[derive(Clone)]
 pub(super) struct Going {
     upload: String,
-    look: DeskLook,
-    video: Option<ChatVideo>,
+    shown: Shown,
+}
+/// How his line shows a file of his: by how it looks on the phone, with for a video the video kept on this phone
+/// to play; or, when the phone has no picture of it (a PDF, a spreadsheet), by its name and size.
+#[derive(Clone)]
+enum Shown {
+    Look { look: DeskLook, video: Option<ChatVideo> },
+    File { name: String, bytes: u64 },
 }
 /// The files of his going with the message `id` now, kept by it: his line shows them as they look on the phone
 /// ([`DeskLook`]), from the moment he sends it and after his computer has it. What is kept of lines the chat has
@@ -122,36 +220,80 @@ pub(super) fn keep_looks(state: &mut State, id: &str, going: Vec<Going>) {
         state.looks_mut().insert(id.to_string(), going);
     }
 }
-/// How each of these files looks, by its id, for those the phone said. A video is kept on this phone, by the
-/// computer it goes to, under the id it goes there by.
+/// How each of these files shows, by its id: as it looks, for those the phone gave a look; by name and size, for
+/// the rest. A video is kept on this phone, by the computer it goes to, under the id it goes there by.
+/// One the phone is still making ready has no look yet: it shows once it is made ([`Desk::attach_made`]).
 pub(super) fn looks<'a>(state: &State, going: impl Iterator<Item = &'a Upload>) -> Vec<Going> {
     going
-        .filter_map(|u| {
-            let look = u.look.clone()?;
-            let video = look.video.then(|| ChatVideo { id: u.shown.id.clone(), bytes: u.shown.total, on_phone: state.computer(&u.station).and_then(|s| s.radio.keep_video(&u.shown.id, &u.file_path)) });
-            Some(Going { upload: u.shown.id.clone(), look, video })
+        .filter(|u| u.shown.state != UploadState::Preparing)
+        .map(|u| {
+            let shown = match u.look.clone() {
+                Some(look) => {
+                    let video = look.video.then(|| ChatVideo { id: u.shown.id.clone(), bytes: u.shown.total, on_phone: state.computer(&u.station).and_then(|s| s.radio.keep_video(&u.shown.id, &u.file_path)) });
+                    Shown::Look { look, video }
+                }
+                None => Shown::File { name: u.name.clone(), bytes: u.shown.total },
+            };
+            Going { upload: u.shown.id.clone(), shown }
         })
         .collect()
+}
+/// How far one of his files going with a message has got, from 0 to 1, while it is still on its way: none of it
+/// while the phone still makes it ready.
+fn sent_of(state: &State, upload: &str) -> Option<f64> {
+    state.uploads.iter().find(|u| u.shown.id == upload).and_then(|u| match u.shown.state {
+        UploadState::Preparing => Some(0.0),
+        UploadState::Sending => Some(if u.shown.total == 0 { 0.0 } else { u.shown.sent as f64 / u.shown.total as f64 }),
+        UploadState::Ready | UploadState::Failed => None,
+    })
 }
 
 /// His files with message `id`, as the chat shows them: each as it looks on the phone, with how far it has got
 /// while it is on its way. `given` are the pictures his computer's chat has for it, whose ids are used in turn
 /// when there are as many.
 pub(super) fn looks_of(state: &State, id: &str, given: &[ChatPicture]) -> Option<Vec<ChatPicture>> {
-    let looks = state.looks.get(id)?;
+    let looks: Vec<(&String, &DeskLook, &Option<ChatVideo>)> = state
+        .looks
+        .get(id)?
+        .iter()
+        .filter_map(|g| match &g.shown {
+            Shown::Look { look, video } => Some((&g.upload, look, video)),
+            Shown::File { .. } => None,
+        })
+        .collect();
+    // none of his files had a picture: the pictures are his computer's
+    if looks.is_empty() {
+        return None;
+    }
     let same = given.len() == looks.len();
     Some(
         looks
             .iter()
             .enumerate()
-            .map(|(i, Going { upload, look, video })| {
-                let sent = state.uploads.iter().find(|u| u.shown.id == *upload && u.shown.state == UploadState::Sending).map(|u| if u.shown.total == 0 { 0.0 } else { u.shown.sent as f64 / u.shown.total as f64 });
+            .map(|(i, (upload, look, video))| {
+                let sent = sent_of(state, upload);
                 // a video kept here and since let go is fetched from his computer, by what its chat says of it
-                let video = video.clone().map(|v| ChatVideo { on_phone: v.on_phone.filter(|f| std::path::Path::new(f).is_file()), ..v });
-                ChatPicture { id: if same { given[i].id.clone() } else { upload.clone() }, width: look.width, height: look.height, on_phone: Some(look.still.clone()), seconds: look.seconds, sent, video }
+                let video = Option::clone(video).map(|v| ChatVideo { on_phone: v.on_phone.filter(|f| std::path::Path::new(f).is_file()), ..v });
+                ChatPicture { id: if same { given[i].id.clone() } else { (*upload).clone() }, width: look.width, height: look.height, on_phone: Some(look.still.clone()), seconds: look.seconds, sent, video }
             })
             .collect(),
     )
+}
+
+/// His files with no picture going with message `id`, as the chat shows them: by the name he picked them under
+/// and their size, with how far each has got while it is on its way. Nothing when the phone keeps no such file for
+/// it: then they are as his computer's chat has them.
+pub(super) fn files_of(state: &State, id: &str) -> Option<Vec<ChatFile>> {
+    let files: Vec<ChatFile> = state
+        .looks
+        .get(id)?
+        .iter()
+        .filter_map(|g| match &g.shown {
+            Shown::File { name, bytes } => Some(ChatFile { name: name.clone(), bytes: *bytes, sent: sent_of(state, &g.upload), id: None }),
+            Shown::Look { .. } => None,
+        })
+        .collect();
+    (!files.is_empty()).then_some(files)
 }
 
 /// A computer's pictures as the chat shows them: a video kept on this phone (sent from here, or fetched
@@ -169,52 +311,195 @@ pub(super) fn videos_on_phone(radio: &Radio, given: &[ChatPicture]) -> Vec<ChatP
         .collect()
 }
 
-/// Where the files he attached are, among his computers now: everything attached to one message goes to one
-/// computer, the first file's.
+/// Where the files in the tray are, among his computers now: everything attached to one message goes to one
+/// computer, the first file's. What went with a message already is that message's, wherever it is.
 pub(super) fn files_at(state: &State) -> Option<StationId> {
-    state.uploads.first().filter(|u| state.computer(&u.station).is_some()).map(|u| u.station.clone())
+    state.uploads.iter().find(|u| u.message.is_none()).filter(|u| state.computer(&u.station).is_some()).map(|u| u.station.clone())
+}
+/// A file that went with message `id` and was never made ready on the phone is let go of from it: there is
+/// nothing of it to send. His line no longer shows it.
+fn let_go_unmade(state: &mut State, id: &str) {
+    let unmade: Vec<String> = state.uploads.iter().filter(|u| u.with(id) && u.shown.state == UploadState::Failed && u.file_path.is_empty()).map(|u| u.shown.id.clone()).collect();
+    if unmade.is_empty() {
+        return;
+    }
+    state.uploads_mut().retain(|u| !unmade.contains(&u.shown.id));
+    if let Some(going) = state.looks_mut().get_mut(id) {
+        going.retain(|g| !unmade.contains(&g.upload));
+    }
+}
+/// Words waiting for their files under `id`, let go of with those files. Nothing when none wait under it.
+pub(super) fn let_go(state: &mut State, id: &str) -> Option<AfterFiles> {
+    let i = state.after_files.iter().position(|w| w.id == id)?;
+    let words = state.after_files.remove(i);
+    let armed: Vec<(StationId, String)> = state.uploads.iter().filter(|u| u.with(id)).map(|u| (u.station.clone(), u.shown.id.clone())).collect();
+    if !armed.is_empty() {
+        state.uploads_mut().retain(|u| {
+            let theirs = u.with(id);
+            if theirs {
+                u.dropped.store(true, Ordering::SeqCst);
+            }
+            !theirs
+        });
+    }
+    for (at, file) in armed {
+        if let Some(c) = state.computer(&at) {
+            c.radio.disarm(file);
+        }
+    }
+    Some(words)
+}
+impl Desk {
+    /// Words waiting for their files, sent again: each file of theirs that failed is sent again; one the phone
+    /// never made ready is let go of, having nothing to send. False when no words of his wait under `id`.
+    pub(super) fn files_again(&self, id: &str) -> bool {
+        let leaving = {
+            let mut state = self.shared.state.lock().unwrap();
+            let Some(station) = state.after_files.iter().find(|w| w.id == id).map(|w| w.station.clone()) else { return false };
+            let_go_unmade(&mut state, id);
+            let radio = state.computer(&station).map(|s| s.radio.clone());
+            let mut again = Vec::new();
+            if radio.is_some() {
+                for u in state.uploads_mut().iter_mut().filter(|u| u.with(id) && u.shown.state == UploadState::Failed) {
+                    u.dropped.store(true, Ordering::SeqCst);
+                    u.dropped = Arc::new(AtomicBool::new(false));
+                    u.shown.sent = 0;
+                    u.shown.state = UploadState::Sending;
+                    u.shown.why = None;
+                    u.station = station.clone();
+                    again.push((u.shown.id.clone(), u.file_path.clone(), u.name.clone(), u.dropped.clone()));
+                }
+            }
+            if let Some(radio) = radio {
+                for (file, path, name, dropped) in again {
+                    send_file(self.shared.clone(), radio.clone(), file, path, name, dropped);
+                }
+            }
+            settled(&mut state)
+        };
+        go(&self.shared, leaving);
+        self.shared.host.changed();
+        true
+    }
+    /// Words waiting for their files, let go of with their files. Their words, for putting back where he types;
+    /// nothing when no words of his wait under `id`.
+    pub(super) fn files_discarded(&self, id: &str) -> Option<Outgoing> {
+        let (words, leaving) = {
+            let mut state = self.shared.state.lock().unwrap();
+            let words = let_go(&mut state, id)?;
+            // words he sent after them to the same computer no longer wait for them
+            (words, settled(&mut state))
+        };
+        go(&self.shared, leaving);
+        self.shared.host.changed();
+        Some(words.out)
+    }
 }
 #[uniffi::export]
 impl Desk {
-    /// Attach a file from the device (a photo, a video): it starts on its way to the computer at once, and goes
-    /// to whoever his next words go to. `name` is what to call it there; its extension says what it is. Returns
-    /// its id straight away; [`DeskView::uploads`] shows how far it has got. Err when there is no computer for
-    /// it to go to: none is paired, or several are and none is chosen as the main one.
-    /// `look` is how it looks, as the phone made it ready: his line shows it from the moment he sends it.
+    /// Attach a file from the device (a photo, a video, any other file) that the phone has made ready already:
+    /// [`Desk::attach_later`] and [`Desk::attach_made`] at once. Returns its id straight away.
     #[allow(clippy::too_many_arguments)]
     pub fn attach(&self, file_path: String, name: String, look: Option<DeskLook>, re: Option<String>, room: Option<String>, agent: Option<String>) -> Result<String, RadioError> {
-        let id = random_hex(12);
-        let dropped = Arc::new(AtomicBool::new(false));
         let total = airband_io::files::metadata(std::path::Path::new(&file_path)).map(|m| m.len()).unwrap_or(0);
-        let radio = {
+        // larger than his computer takes: refused before any of it goes, and never shown
+        if let Some(why) = crate::attach_refusal(total) {
+            return Err(crate::choices::told(why));
+        }
+        let id = self.attach_later(re, room, agent)?;
+        self.attach_made(id.clone(), file_path, name, look)?;
+        Ok(id)
+    }
+    /// Something he attached is in the tray from the moment he picks it, while the phone makes it ready to send
+    /// (shrinks a photo, makes a video smaller, copies a file): its id, straight away. Sent with his next words
+    /// even while it is still being made ready: it goes with them, and they wait for it. [`Desk::attach_made`]
+    /// gives its file once there is one, [`Desk::attach_unmade`] says why there is none. Err when there is no
+    /// computer for it to go to: none is paired, or several are and none is chosen as the main one.
+    pub fn attach_later(&self, re: Option<String>, room: Option<String>, agent: Option<String>) -> Result<String, RadioError> {
+        let id = random_hex(12);
+        {
             let mut state = self.shared.state.lock().unwrap();
             // everything attached to one message goes to one computer: the first file's, else where his next
             // words go, which the message he picked says
             let re = re.or_else(|| state.picked.clone());
             let station = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref())).ok_or_else(RadioError::no_computer)?;
-            let radio = state.computer(&station).map(|s| s.radio.clone()).ok_or_else(RadioError::no_computer)?;
-            state.uploads_mut().push(Upload { shown: DeskUpload { id: id.clone(), name: name.clone(), sent: 0, total, state: UploadState::Sending, why: None, part: None }, station, dropped: dropped.clone(), file_path: file_path.clone(), name: name.clone(), look });
-            radio
-        };
+            state.computer(&station).ok_or_else(RadioError::no_computer)?;
+            let shown = DeskUpload { id: id.clone(), name: String::new(), sent: 0, total: 0, state: UploadState::Preparing, why: None, part: None };
+            state.uploads_mut().push(Upload { shown, station, message: None, dropped: Arc::default(), file_path: String::new(), name: String::new(), look: None });
+        }
         self.shared.host.changed();
-        send_file(self.shared.clone(), radio, id.clone(), file_path, name, dropped);
         Ok(id)
     }
-    /// Take an attached file off again before it is sent.
+    /// The phone has made ready what [`Desk::attach_later`] gave `id` for: it starts on its way to the computer at
+    /// once, whether it is still in the tray or went with a message already. `name` is what to call it there;
+    /// its extension says what it is. `look` is how it looks: his line shows it from the moment he sends it. Err
+    /// when it is larger than his computer takes (it shows as failed, with why), or it was taken off meanwhile
+    /// (nothing of it is kept: the phone lets go of its file).
+    pub fn attach_made(&self, id: String, file_path: String, name: String, look: Option<DeskLook>) -> Result<(), RadioError> {
+        let total = airband_io::files::metadata(std::path::Path::new(&file_path)).map(|m| m.len()).unwrap_or(0);
+        let refused = crate::attach_refusal(total);
+        let (radio, dropped, leaving) = {
+            let mut state = self.shared.state.lock().unwrap();
+            let Some(u) = state.uploads.iter().find(|u| u.shown.id == id && u.shown.state == UploadState::Preparing) else { return Err(RadioError::gone("file")) };
+            let (station, message) = (u.station.clone(), u.message.clone());
+            let radio = state.computer(&station).map(|s| s.radio.clone());
+            let dropped = Arc::new(AtomicBool::new(false));
+            let u = state.uploads_mut().iter_mut().find(|u| u.shown.id == id).expect("found above");
+            u.file_path = file_path.clone();
+            u.name = name.clone();
+            u.look = look;
+            u.dropped = dropped.clone();
+            u.shown.name = name.clone();
+            u.shown.total = total;
+            // larger than his computer takes, or its computer let go of meanwhile: failed, with why
+            match (&refused, &radio) {
+                (Some(why), _) => (u.shown.state, u.shown.why) = (UploadState::Failed, Some(why.clone())),
+                (None, None) => (u.shown.state, u.shown.why) = (UploadState::Failed, Some(RadioError::no_computer().said())),
+                (None, Some(_)) => u.shown.state = UploadState::Sending,
+            }
+            // a message it went with shows it as it looks now
+            if let Some(message) = &message {
+                let going = looks(&state, state.uploads.iter().filter(|u| u.with(message)));
+                state.looks_mut().insert(message.clone(), going);
+            }
+            (radio.filter(|_| refused.is_none()), dropped, settled(&mut state))
+        };
+        self.shared.host.changed();
+        go(&self.shared, leaving);
+        match (refused, radio) {
+            (Some(why), _) => Err(crate::choices::told(why)),
+            (None, None) => Err(RadioError::no_computer()),
+            (None, Some(radio)) => {
+                send_file(self.shared.clone(), radio, id, file_path, name, dropped);
+                Ok(())
+            }
+        }
+    }
+    /// The phone could not make ready what [`Desk::attach_later`] gave `id` for: `why`, in words for him. In the
+    /// tray it shows as failed; with a message, the message shows as not delivered, with why.
+    pub fn attach_unmade(&self, id: String, why: String) {
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            if let Some(u) = state.uploads_mut().iter_mut().find(|u| u.shown.id == id && u.shown.state == UploadState::Preparing) {
+                u.shown.state = UploadState::Failed;
+                u.shown.why = Some(why);
+            }
+        }
+        self.shared.host.changed();
+    }
+    /// Take an attached file off the tray again before it is sent. One that went with a message is that
+    /// message's: taking things off the tray never touches it.
     pub fn detach(&self, id: String) {
         let radio = {
             let mut state = self.shared.state.lock().unwrap();
-            let Some(i) = state.uploads.iter().position(|u| u.shown.id == id) else { return };
+            let Some(i) = state.uploads.iter().position(|u| u.shown.id == id && u.message.is_none()) else { return };
             let gone = state.uploads_mut().remove(i);
             gone.dropped.store(true, Ordering::SeqCst);
-            (state.computer(&gone.station).map(|s| s.radio.clone()), settled(&mut state))
+            state.computer(&gone.station).map(|s| s.radio.clone())
         };
-        if let (Some(radio), _) = &radio {
+        if let Some(radio) = radio {
             radio.disarm(id);
         }
         self.shared.host.changed();
-        if let (_, Some(after)) = radio {
-            after.go(&self.shared);
-        }
     }
 }

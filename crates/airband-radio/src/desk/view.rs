@@ -129,7 +129,9 @@ impl Desk {
         {
             let mut state = self.shared.state.lock().unwrap();
             let made = state.focus.made.clone();
-            state.focus = Focus { room: room.filter(|r| !r.is_empty()), agent: agent.filter(|a| !a.is_empty()), made };
+            // a notification names the room its team had before teams were keyed
+            let room = room.filter(|r| !r.is_empty()).map(|r| state.room_now(&r).unwrap_or(r));
+            state.focus = Focus { room, agent: agent.filter(|a| !a.is_empty()), made };
             // he looks somewhere else: a message opened from a notification is no longer what he is on, and the
             // message he picked may no longer be in view
             state.opening = None;
@@ -176,9 +178,21 @@ impl Desk {
         let mut view = self.view_now();
         self.looking(&mut view);
         // the colours and the tile, kept where the app's extensions read them, as this view has them
-        view.tile = self.keep_shared(&view.colours);
+        let paired = view.stations.iter().map(|s| s.id.clone()).collect();
+        (view.tile, view.badge) = self.keep_shared(&view.colours, &view.waiting_on_you, paired);
         view
     }
+}
+
+/// How many agents wait on him on each computer of his that has answered since the app started: the ones he
+/// has not put away whose state is [`AgentState::Asking`], as the list of his agents shows them.
+fn waiting_on_you(state: &State) -> HashMap<String, u32> {
+    state
+        .computers
+        .iter()
+        .filter(|s| !s.is_demo() && s.answered_at.is_some())
+        .map(|s| (s.id().to_string(), s.agents.iter().filter(|a| !a.archived && a.state == AgentState::Asking).count().try_into().unwrap_or(u32::MAX)))
+        .collect()
 }
 
 /// How many of the last lines of everyone's chat are drawn behind a team's or an agent's as he swipes back.
@@ -210,8 +224,13 @@ impl Desk {
             if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) } else { !from_archived && room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
         };
         // a question his answer to is on its way is answered: the card and his answer change together, once
-        let answering: HashSet<String> = state.computers.iter().flat_map(|s| s.radio.unsent()).filter(|o| o.undelivered.is_none()).filter_map(|o| o.re).collect();
-        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| !m.fyi && here(m)).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
+        let answering = state.answering();
+        // a message between agents on two computers: in the chat of each agent it is about, and their teams'
+        let shown = |m: &ChatMessage| match &m.peer {
+            Some(p) => !p.agents.is_empty() && agent.as_ref().is_none_or(|a| p.agents.contains(a)) && room.as_ref().is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && p.agents.contains(&x.id))),
+            None => !m.fyi && here(m),
+        };
+        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| shown(m)).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
         let extra = feed.len().saturating_sub(FEED_SHOWN);
         feed.drain(..extra);
         // what the notifications brought while the app was away, in their words until the chat has it
@@ -246,7 +265,7 @@ impl Desk {
                 .filter(|r| room.as_ref().is_none_or(|x| r.id == *x))
                 .flat_map(|r| r.members.iter().map(move |m| (r.colour, m)))
                 .filter(|(_, m)| m.state == state && one.is_none_or(|a| m.id == *a))
-                .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone() })
+                .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone(), subagents: m.subagents })
                 .collect()
         };
         let working = in_state(AgentState::Working, agent.as_ref());
@@ -261,7 +280,6 @@ impl Desk {
         }
         let tools = crate::services::coding_tools();
         let used: Vec<crate::services::CodingTool> = self.shared.chooser.tools().iter().filter_map(|id| tools.iter().find(|t| t.id == *id).cloned()).collect();
-        let away: Vec<String> = if state.computers.len() > 1 { state.computers.iter().filter(|s| s.tried && !s.online).map(|s| state.computer_name(&s.id())).collect() } else { Vec::new() };
         let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
         let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: m.seen, sending: m.sending });
         let composer = super::compose::composer(&state, &all, &rooms, &listed, &agents);
@@ -283,6 +301,7 @@ impl Desk {
             listed,
             whole,
             videos: state.videos.clone(),
+            files: state.files.clone(),
             working,
             live: state.live.as_ref().map(|l| l.shown(&state, room.as_deref(), agent.as_deref())).unwrap_or_default(),
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
@@ -296,13 +315,14 @@ impl Desk {
             no_agents: rooms.is_empty() && state.computers.iter().any(|s| s.online) && state.computers.iter().all(|s| s.tried),
             demo: state.computers.iter().any(Computer::is_demo),
             near: !state.computers.iter().any(Computer::is_demo) && state.computers.iter().any(|s| s.online) && state.computers.iter().filter(|s| s.online).all(|s| s.radio.near()),
-            away,
+            unreachable: unreachable(&state),
             poked,
             feed,
             rooms,
             pinned,
             unread: unread_from.values().sum(),
             several_computers: state.computers.len() > 1,
+            waiting_on_you: waiting_on_you(&state),
             unread_elsewhere: {
                 // the team he is in: the one he picked, or the one of the agent he is looking at
                 let team = room.clone().or_else(|| agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map(|a| a.room.clone()));
@@ -316,7 +336,9 @@ impl Desk {
             main_computer: state.main().map(|s| s.id().to_string()),
             // asked only once every computer can be named to him: each is, from its pairing link on
             choose_main: state.computers.len() > 1 && state.main().is_none() && state.computers.iter().all(|s| !state.computer_name(&s.id()).trim().is_empty()),
-            uploads: state.uploads.iter().map(|u| DeskUpload { part: (u.shown.total > 0).then(|| (u.shown.sent as f64 / u.shown.total as f64).min(1.0)), ..u.shown.clone() }).collect(),
+            // the tray: only what is attached and not yet sent. What went with a message is that message's
+            uploads: state.uploads.iter().filter(|u| u.message.is_none()).map(|u| DeskUpload { part: (u.shown.total > 0).then(|| (u.shown.sent as f64 / u.shown.total as f64).min(1.0)), ..u.shown.clone() }).collect(),
+            held: state.uploads.iter().filter(|u| u.message.is_some()).map(|u| u.shown.id.clone()).collect(),
             intents: self.intents_view(&state),
             commands: super::slash::view(&state),
             mentions: super::mention::view(&state),
@@ -326,8 +348,10 @@ impl Desk {
             mic_opens,
             settings,
             tile: DeskTile::default(),
+            badge: None,
             context: None,
             reach: None,
+            thread: state.thread.clone(),
         };
         if keep.is_some() {
             state.listed_as = keep;
@@ -388,7 +412,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     // what an agent is waiting on him for: its newest question still open
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
-        let member = DeskMember { pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, move_to: Vec::new(), cannot_move: String::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None } };
+        let member = DeskMember { pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && state.with_agent(&a.id).is_some_and(|c| c.online), archives: state.with_agent(&a.id).is_some_and(|c| c.online), move_to: Vec::new(), cannot_move: String::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None } };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -410,12 +434,16 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     }
     rooms.sort_by(|a, b| a.name.cmp(&b.name));
     rooms.iter_mut().for_each(|r| r.members.sort_by(|a, b| a.callsign.cmp(&b.callsign)));
-    // an agent moves only to another team on its own computer
+    // an agent moves to another team on its own computer, and to a project's team on any computer when its own
+    // computer knows projects
     let on: Vec<(String, Vec<Option<String>>)> = rooms.iter().map(|r| (r.id.clone(), r.members.iter().map(|m| m.station.clone()).collect())).collect();
+    let projects: HashSet<&str> = agents.iter().filter(|a| a.team_key.is_some()).map(|a| a.room.as_str()).collect();
+    let roams: HashSet<&str> = agents.iter().filter(|a| a.folder_key.is_some()).map(|a| a.id.as_str()).collect();
     for r in rooms.iter_mut() {
         let id = r.id.clone();
         for m in r.members.iter_mut() {
-            m.move_to = on.iter().filter(|(other, stations)| *other != id && stations.contains(&m.station)).map(|(other, _)| other.clone()).collect();
+            let roaming = roams.contains(m.id.as_str());
+            m.move_to = on.iter().filter(|(other, stations)| *other != id && (stations.contains(&m.station) || (roaming && projects.contains(other.as_str())))).map(|(other, _)| other.clone()).collect();
             // other teams are shown and none is on its computer: he is told why it goes to none of them
             if m.move_to.is_empty() && on.len() > 1
                 && let Some(computer) = m.station.as_deref()
@@ -494,8 +522,13 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
             let take_over = o.undelivered.iter().flat_map(|u| u.missed()).filter(|m| m.why == airband_core::radio::NotReachable::NoWayIn).map(|m| m.agent.to_string()).find(|id| agents.iter().any(|a| a.id == *id && a.take_over));
             let not_delivered = o.undelivered.is_some().then(|| format!("Not delivered. {}", whys.join(" ")).trim_end().to_string());
             let pick = matches!(o.undelivered, Some(crate::NotDelivered::WhoFor { .. } | crate::NotDelivered::Elsewhere { .. }));
-            DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, ..DeskOutgoing::from(o) }
+            DeskOutgoing { recording: takes.kept(&o.id), not_delivered, take_over, pick, pictures: super::uploads::looks_of(state, &o.id, &[]).unwrap_or_default(), files: super::uploads::files_of(state, &o.id).unwrap_or_default(), ..DeskOutgoing::from(o) }
         })
+        // words waiting for a file of theirs that did not get there: not delivered, with why, to try again
+        .chain(state.after_files.iter().filter(|w| here(&w.out)).filter_map(|w| {
+            let not_delivered = super::uploads::why_held(state, &w.id)?;
+            Some(DeskOutgoing { recording: takes.kept(&w.id), not_delivered: Some(not_delivered), pictures: super::uploads::looks_of(state, &w.id, &[]).unwrap_or_default(), files: super::uploads::files_of(state, &w.id).unwrap_or_default(), ..DeskOutgoing::from(&w.out) })
+        }))
         .collect()
 }
 
@@ -523,10 +556,12 @@ fn on_its_way(state: &State, agents: &[&ChatAgent]) -> Vec<ChatMessage> {
         let to_agents: Vec<String> = if o.to.is_empty() { o.sent_from.agent.iter().cloned().collect() } else { o.to.clone() };
         out.push(his_line(state, agents, &o.id, o.at, o.shown(), to_agents, o.sent_from.room.clone()));
     }
-    // words waiting for his files to get there: his line all the same, with the files as they look on the phone
-    if let Some(w) = &state.after_files {
-        let to_agents: Vec<String> = w.agent.iter().filter(|_| w.re.is_none()).cloned().collect();
-        out.push(his_line(state, agents, &w.id, w.at, w.label.clone().unwrap_or_else(|| w.text.clone()), to_agents, w.room.clone()));
+    // words waiting for his files to get there: his line all the same, with the files as they look on the phone.
+    // One whose file did not get there is not delivered, in [`DeskView::sending`]
+    for w in state.after_files.iter().filter(|w| super::uploads::why_held(state, &w.id).is_none()) {
+        let o = &w.out;
+        let to_agents: Vec<String> = if o.to.is_empty() { o.sent_from.agent.iter().filter(|_| o.re.is_none()).cloned().collect() } else { o.to.clone() };
+        out.push(his_line(state, agents, &o.id, o.at, o.shown(), to_agents, o.sent_from.room.clone()));
     }
     out.sort_by_key(|m| m.at);
     out
@@ -558,8 +593,10 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         seen: None,
         options: Vec::new(),
         recommended: None,
+        multiple: false,
         permission: false,
         pictures: super::uploads::looks_of(state, id, &[]).unwrap_or_default(),
+        files: super::uploads::files_of(state, id).unwrap_or_default(),
         links: Vec::new(),
         agent: None,
         station: None,
@@ -572,6 +609,7 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         answer_apart: false,
         news: false,
         sending: true,
+        peer: None,
     }
 }
 
@@ -626,6 +664,19 @@ fn cannot_reach(state: &State) -> String {
         _ => Some(crate::UNREACHED.to_string()),
     };
     refusing.into_iter().chain(silent).collect::<Vec<_>>().join(" ")
+}
+
+/// Which of his computers cannot be reached, and whether another still can. Nothing while none has answered and
+/// one is still being asked for the first time: that is connecting, not out of reach.
+fn unreachable(state: &State) -> DeskUnreachable {
+    let away: Vec<String> = state.computers.iter().filter(|c| c.tried && !c.online).map(|c| state.computer_name(&c.id())).collect();
+    let connecting = state.computers.iter().any(|c| !c.tried);
+    match (away.is_empty(), state.computers.iter().any(|c| c.online)) {
+        (true, _) => DeskUnreachable::Reached,
+        (false, true) => DeskUnreachable::SomeAway { computers: away },
+        (false, false) if connecting => DeskUnreachable::Reached,
+        (false, false) => DeskUnreachable::AllAway { computers: away },
+    }
 }
 
 /// The computers that cannot talk to this phone until one of the two is updated, and which.

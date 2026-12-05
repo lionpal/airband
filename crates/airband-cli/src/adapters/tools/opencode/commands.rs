@@ -24,6 +24,15 @@ pub(super) fn commands(agent: &Agent, listed: Option<&[Listed]>) -> Option<Found
     Some(Found { items: from_listed(listed, &written, runs_by(agent.deliver.as_ref())), watch })
 }
 
+/// Where its user-level settings list MCP servers (its config folder), when OpenCode is on this computer: the
+/// folder is there, or OpenCode has kept its record.
+pub(super) fn mcp_folder() -> Option<PathBuf> {
+    let data = crate::adapters::env(&crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::DataEnv)).map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::DataHome)));
+    let record = data.join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::Record));
+    let config = config_folder();
+    (config.is_dir() || record.is_file()).then_some(config)
+}
+
 /// His OpenCode config folder: under the folder his system names for settings, or its usual place.
 fn config_folder() -> PathBuf {
     let base = crate::adapters::env(&crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::ConfigEnv)).map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::ConfigHome)));

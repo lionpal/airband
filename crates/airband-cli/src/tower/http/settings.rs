@@ -26,10 +26,9 @@ pub(super) async fn uses_tools(State(app): State<Arc<App>>, Sent(said): Sent<at:
     done()
 }
 
-/// A radio says whether each new agent session here is to be told, as it starts, that he reads it on his phone.
-/// Kept in this computer's settings, where every hook reads it (`config::for_phone`).
-pub(super) async fn for_phone(State(app): State<Arc<App>>, Sent(said): Sent<at::ForPhone>) -> Answer<at::ForPhone> {
-    app.settings.change(|cfg| cfg.for_phone = said.on).map_err(no)?;
+/// A phone from before the setting was taken away still sends whether agents write for it: taken, and nothing
+/// changes, so it does not keep sending it.
+pub(super) async fn for_phone(Sent(_): Sent<at::ForPhone>) -> Answer<at::ForPhone> {
     done()
 }
 

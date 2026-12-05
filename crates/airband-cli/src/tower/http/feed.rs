@@ -52,6 +52,15 @@ pub(super) async fn video_part(State(app): State<Arc<App>>, Path(id): Path<Strin
     }
 }
 
+/// One part of a file an agent sent him.
+pub(super) async fn file_part(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(wire::PartQuery { from }): Ask<at::File>) -> Answer<at::File> {
+    let kept = app.attachments.clone();
+    match tokio::task::spawn_blocking(move || kept.file_part(&id, from as usize)).await {
+        Ok(part) => part.map(Json).map_err(No),
+        Err(_) => Err(No(Refusal::NotNow { reason: Say::FileUnread.said() })),
+    }
+}
+
 /// What can read for this tower, and what does now: the tower's own list, for a radio that offers the choice.
 pub(super) async fn reads_offered(State(app): State<Arc<App>>) -> Answer<at::ReadsOffered> {
     Ok(Json(judge::offered(&app.settings)))

@@ -36,6 +36,10 @@ extension RadioModel {
     func tap(_ m: ChatMessage, _ tapped: Tapped) {
         tell("It was not sent.") { try self.desk.tap(messageId: m.id, tapped: tapped) }
     }
+    /// The answers he marked of a question that takes several, sent together, by their places.
+    func pickSeveral(_ m: ChatMessage, _ picks: [UInt32]) {
+        tell("It was not sent.") { try self.desk.pickSeveral(messageId: m.id, picks: picks) }
+    }
     /// Words sent as the answer to that message.
     func answer(_ m: ChatMessage, _ words: String) {
         tell("It was not sent.") { try self.desk.answer(messageId: m.id, text: words) }
@@ -146,41 +150,52 @@ extension RadioModel {
         tell("It was not sent.") { try self.desk.resend(messageId: m.id, agentId: agent.id) }
     }
 
-    /// The phone has made a picked photo or video ready (or could not): hand it to the desk, which sends it to
-    /// whoever he is looking at, and remember the id it travels under.
+    /// Something he attached, by its id, in the tray or gone with a message he sent while it was made ready.
+    private func attached(_ item: UUID) -> TrayItem? {
+        tray.first { $0.id == item } ?? sentFiles.first { $0.id == item }
+    }
+    /// Change something he attached, wherever it is now.
+    private func change(_ item: UUID, _ edit: (inout TrayItem) -> Void) {
+        if let i = tray.firstIndex(where: { $0.id == item }) { edit(&tray[i]) } else if let i = sentFiles.firstIndex(where: { $0.id == item }) { edit(&sentFiles[i]) }
+    }
+
+    /// The phone has made a picked photo or video ready (or could not): hand it to the desk under the id it gave
+    /// it when he picked it. It goes with the message he sent it with, or, still in the tray, with his next one.
     /// `making` is which making-ready this was ([`TrayItem.making`]): one a newer trim has replaced is thrown away.
     @MainActor func prepared(_ item: UUID, _ made: Prepare.Made, source: URL?, making: UUID) {
         let file = try? made.get().0
-        guard let i = tray.firstIndex(where: { $0.id == item }) else {
-            // he took it off while it was being made
+        guard let now = attached(item) else {
+            // he took it off while it was being made, or let go of the message it went with
             if let file { try? FileManager.default.removeItem(at: file) }
             if let source { try? FileManager.default.removeItem(at: source) }
             return
         }
-        guard tray[i].making == making else {
+        guard now.making == making else {
             // trimmed again meanwhile: the newer clip is the one that goes, and the source stays for it
             if let file { try? FileManager.default.removeItem(at: file) }
             return
         }
-        tray[i].source = source
+        change(item) { $0.source = source }
         let result = made
         let made: (URL, String, UIImage?)
         switch result {
         case .success(let got): made = got
         case .failure(let unmade):
-            tray[i].why = unmade.why
+            change(item) { $0.why = unmade.why }
+            // the message it went with says why it was not delivered
+            if let id = now.attachment { desk.attachUnmade(id: id, why: unmade.why) }
             return
         }
-        tray[i].thumb = made.2
-        let video = tray[i].video
+        change(item) { $0.thumb = made.2 }
+        let video = now.video
         Task { @MainActor in
             let look = await Self.look(of: made.0, thumb: made.2, video: video)
-            // taken off, or trimmed again, while its look was made
-            guard let i = tray.firstIndex(where: { $0.id == item }), tray[i].making == making else { return }
+            // taken off, or trimmed again, while its look was made; one the desk never took says why in the tray
+            guard let now = attached(item), now.making == making, let id = now.attachment else { return }
             do {
-                tray[i].attachment = try desk.attach(filePath: made.0.path, name: made.1, look: look, re: nil, room: room, agent: only)
+                try desk.attachMade(id: id, filePath: made.0.path, name: made.1, look: look)
             } catch {
-                tray[i].why = Self.words(for: error, else: "It was not sent.")
+                change(item) { $0.why = Self.words(for: error, else: "It was not sent.") }
             }
         }
     }
@@ -237,6 +252,7 @@ extension RadioModel {
     func detach(_ item: TrayItem) {
         if let id = item.attachment { desk.detach(id: id) }
         if let source = item.source { try? FileManager.default.removeItem(at: source) }
+        if let copy = item.copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
         tray.removeAll { $0.id == item.id }
     }
 
@@ -257,6 +273,22 @@ extension RadioModel {
     func loadFull(_ m: ChatMessage) {
         guard m.long else { return }
         desk.openWhole(messageId: m.id)
+    }
+
+    /// Open the whole conversation a message between agents on two of his computers is part of. The core
+    /// fetches it and keeps it current while it is open (`view.thread`).
+    func openThread(_ m: ChatMessage) {
+        guard let peer = m.peer else { return }
+        openThread(id: peer.thread)
+    }
+
+    /// The same by the conversation's id: asked again after it could not be had.
+    func openThread(id: String) {
+        desk.openThread(thread: id)
+    }
+
+    func closeThread() {
+        desk.closeThread()
     }
 
     /// Read one message aloud, by its id, as a call reads it: who said it, then its line in the chat's words.
@@ -315,6 +347,16 @@ extension RadioModel {
         }
     }
 
+    /// Give an agent a name of its own. Nothing typed, or the name it has, changes nothing; what its computer
+    /// says against the name goes to the line at the foot of the chat.
+    func renameAgent(_ agent: String, to typed: String, was: String) {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != was else { return }
+        ask("It was not renamed.", { try self.desk.renameAgent(agent: agent, to: name) }) { _, wrong in
+            if let wrong { self.problem = wrong }
+        }
+    }
+
     /// Put an agent in another team: a room on screen, or a new team of the name he typed.
     /// Move an agent to another team. What stopped it, in the core's words, goes to `refused` when given (the
     /// list of agents says it where he dragged), else to the line at the foot of the chat.
@@ -330,6 +372,12 @@ extension RadioModel {
     /// (`view.videos`); asked again only after a failure.
     func openVideo(_ m: ChatMessage, _ video: ChatVideo) {
         desk.openVideo(messageId: m.id, video: video)
+    }
+
+    /// Open a file an agent sent him: the core fetches it from his computer and keeps it, saying how that stands
+    /// (`view.files`); asked again only after a failure.
+    func openFile(_ m: ChatMessage, _ file: ChatFile) {
+        desk.openFile(messageId: m.id, file: file)
     }
 
     /// Fetch a picture, once. The core keeps the file, so after the first time this is immediate and works offline.
