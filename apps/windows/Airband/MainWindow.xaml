@@ -13,11 +13,33 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid x:Name="TitleBar" Height="40" Padding="14,0,0,0">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Image Source="Assets/airband-256.png" Width="18" Height="18" />
-                <TextBlock Text="airband" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                <FontIcon x:Name="AwaySign" Glyph="&#xEB5E;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+        <!-- the logo opens Settings, and the sign by it says which computers are out of reach: both take clicks in the
+             title bar (MainWindow.TitleBar.cs). The logo is not a tab stop, as a title bar's icon is not, so the window
+             does not open with it in focus: Ctrl+, opens Settings from the keyboard, and a screen reader still has it -->
+        <Grid x:Name="TitleBar" Height="40" Padding="8,0,0,0">
+            <StackPanel x:Name="TitleItems" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Left">
+                <Button x:Name="LogoButton" Click="LogoClicked" IsTabStop="False" Padding="6,4,8,4" Background="Transparent" BorderThickness="0">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Grid Width="18" Height="18">
+                            <Image x:Name="LogoMark" Source="Assets/airband-256.png" />
+                            <Border x:Name="HomeMarkHost" CornerRadius="4" Visibility="Collapsed" />
+                        </Grid>
+                        <TextBlock Text="airband" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="AwaySign" Padding="8,4" Background="Transparent" BorderThickness="0" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xEB5E;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                    <Button.Flyout>
+                        <Flyout x:Name="AwayFlyout" Placement="BottomEdgeAlignedLeft">
+                            <Button x:Name="AwayTryAgain" Click="AwayTryAgainClicked" Background="Transparent" BorderThickness="0" MaxWidth="300">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <TextBlock x:Name="AwayWords" TextWrapping="Wrap" MaxWidth="250" VerticalAlignment="Center" />
+                                    <FontIcon Glyph="&#xE72C;" FontSize="13" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
             </StackPanel>
         </Grid>
 
@@ -30,7 +52,8 @@
             IsPaneToggleButtonVisible="True"
             OpenPaneLength="290"
             IsTitleBarAutoPaddingEnabled="False"
-            SelectionChanged="NavSelected">
+            SelectionChanged="NavSelected"
+            ItemInvoked="NavInvoked">
             <NavigationView.PaneFooter>
                 <StackPanel Padding="4,0,4,8">
                     <NavigationViewItem x:Name="PairItem" Content="Pair a computer" Tapped="PairTapped">

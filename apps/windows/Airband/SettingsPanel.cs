@@ -32,10 +32,12 @@ sealed partial class SettingsPanel : Grid
     BriefPage? brief;
     ConnectionPage? connection;
     AccountsPage? accounts;
+    /// What was wrong with the link he pasted here, under the way to pair, as the Mac's Settings shows it.
+    readonly TextBlock pairWrong = PairingPanel.Told();
 
     /// It is open, and the core has been told so.
     public bool Open { get; private set; }
-    /// He closed it (only when there is no list to go back to: before he has paired).
+    /// He closed it (with its button before he has paired, when there is no list to go back to), or paired from it.
     public event Action? Closing;
 
     public SettingsPanel(Radio radio)
@@ -290,7 +292,10 @@ sealed partial class SettingsPanel : Grid
         paste.Click += async (_, _) =>
         {
             var content = Clipboard.GetContent();
-            radio.Pair(content.Contains(StandardDataFormats.Text) ? await content.GetTextAsync() : "");
+            var wrong = radio.Pair(content.Contains(StandardDataFormats.Text) ? await content.GetTextAsync() : "");
+            // paired: Settings closes, onto the chat, as on the Mac; if not, it says why where he pasted
+            if (wrong == null) Closing?.Invoke();
+            else PairingPanel.Show(pairWrong, wrong);
         };
         var how = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = SettingsKit.Quiet };
         how.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = Radio.Wording.HowToPairBefore });
@@ -299,6 +304,9 @@ sealed partial class SettingsPanel : Grid
         var pairRow = SettingsKit.Row(Radio.Said.PairAnother, null, paste, "\uE710");
         ((Grid)pairRow.Child).Children.OfType<StackPanel>().First().Children.Add(how);
         body.Children.Add(pairRow);
+        pairWrong.HorizontalAlignment = HorizontalAlignment.Left;
+        pairWrong.Margin = new Thickness(14, 0, 14, 4);
+        body.Children.Add(pairWrong);
 
         if (view.Demo)
         {

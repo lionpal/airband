@@ -39,6 +39,8 @@ pub use kept_shared::DeskTile;
 mod mention;
 mod notice;
 mod opening;
+mod opened;
+pub use opened::*;
 mod paste;
 pub use paste::DeskPasted;
 mod peers;
