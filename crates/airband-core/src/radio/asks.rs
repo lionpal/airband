@@ -264,6 +264,15 @@ pub struct ArchiveAgent {
     pub archived: bool,
 }
 
+/// `POST hide`: stop following an agent at all, or follow it again (`hidden: false`). It is never ended: it goes on
+/// running wherever it runs, and what it asks him stays at its own keyboard. Added within `airband.radio/9`; a
+/// tower that does not know it refuses it. `Done`, or a [`wire::Refusal`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HideAgent {
+    pub agent: crate::ids::AgentId,
+    pub hidden: bool,
+}
+
 /// `POST end`: end an agent the tower runs itself. Its input is closed and it finishes and signs off; what it
 /// has done stays done. `Done`, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]

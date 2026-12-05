@@ -81,6 +81,11 @@ extension RadioModel {
     func archive(_ agent: String, _ archived: Bool) {
         tell(archived ? "It was not archived." : "It was not brought back.") { try self.desk.archiveAgent(agent: agent, archived: archived) }
     }
+    /// Stop following an agent, or follow it again. It is never ended: it runs on, and what it asks stays at its own
+    /// keyboard.
+    func hide(_ agent: String, _ hidden: Bool) {
+        tell(hidden ? "It was not hidden." : "It was not shown again.") { try self.desk.hideAgent(agent: agent, hidden: hidden) }
+    }
 
     /// End an agent its computer runs: it finishes and leaves the radio.
     /// Give an agent its computer runs back to a terminal of his: with what carries it on there, to copy.

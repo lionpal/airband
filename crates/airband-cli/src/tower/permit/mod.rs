@@ -84,6 +84,8 @@ pub(super) enum NotAsked {
     NoAgent,
     /// The time the tool gave it was over before it came.
     PastItsTime,
+    /// He hid the agent it is for: nothing of it reaches his radio.
+    Hidden,
 }
 
 impl NotAsked {
@@ -93,6 +95,7 @@ impl NotAsked {
             NotAsked::NobodyToAsk => "no radio is there and no phone can be woken",
             NotAsked::NoAgent => "the agent it is for could not be put on the radio",
             NotAsked::PastItsTime => "the time its tool gave it was over before it came",
+            NotAsked::Hidden => "the agent it is for is hidden",
         }
     }
 }
@@ -124,6 +127,9 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
         return Err(NotAsked::PastItsTime);
     }
     let mut inner = app.change();
+    if inner.is_hidden(Some(ask.agent.id.as_str())) {
+        return Err(NotAsked::Hidden);
+    }
     // no radio is following the chat or on a call, and no phone can be woken to be told: there is nobody to ask
     if !inner.following() && !inner.connected() && !app.push.can_wake(&app.cfg()) {
         return Err(NotAsked::NobodyToAsk);

@@ -67,6 +67,10 @@ struct AgentMenuButton<Look: View>: View {
                     Button { model.archive(menu.agent, true) } label: { Label("Archive", systemImage: "archivebox") }
                 case .unarchive:
                     Button { model.archive(menu.agent, false) } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
+                case .hide:
+                    Button { model.hide(menu.agent, true) } label: { Label("Hide", systemImage: "eye.slash") }
+                case .show:
+                    Button { model.hide(menu.agent, false) } label: { Label("Show", systemImage: "eye") }
                 case .end:
                     Button(role: .destructive) { ending = true } label: { Label("End\u{2026}", systemImage: "xmark.circle") }
                 }
@@ -109,6 +113,19 @@ struct AgentMenuButton<Look: View>: View {
         } message: {
             Text(givenBack?.command ?? "")
         }
+    }
+}
+
+/// Where the box he types in would be, in the chat of an agent he hid: the way to follow it again.
+struct HiddenFoot: View {
+    @EnvironmentObject var model: RadioModel
+    let agent: String
+    var body: some View {
+        Button { model.hide(agent, false) } label: {
+            Label("Show", systemImage: "eye").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ground)
+                .padding(.horizontal, 22).frame(minHeight: 48).background(Palette.ink, in: RoundedRectangle(cornerRadius: 15))
+        }
+        .buttonStyle(.plain).padding(.vertical, 12)
     }
 }
 

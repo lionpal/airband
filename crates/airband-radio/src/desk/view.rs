@@ -191,7 +191,7 @@ fn waiting_on_you(state: &State) -> HashMap<String, u32> {
         .computers
         .iter()
         .filter(|s| !s.is_demo() && s.answered_at.is_some())
-        .map(|s| (s.id().to_string(), s.agents.iter().filter(|a| !a.archived && a.state == AgentState::Asking).count().try_into().unwrap_or(u32::MAX)))
+        .map(|s| (s.id().to_string(), s.agents.iter().filter(|a| !a.archived && !a.hidden && a.state == AgentState::Asking).count().try_into().unwrap_or(u32::MAX)))
         .collect()
 }
 
@@ -213,9 +213,11 @@ impl Desk {
             *unread_from.entry(m.agent.as_deref().unwrap_or_default()).or_default() += 1;
             *unread_in.entry(m.room.as_str()).or_default() += 1;
         }
-        // the ones he put away are listed apart, and left out of everything else
-        let (archived, agents): (Vec<&ChatAgent>, Vec<&ChatAgent>) = state.everyone().into_iter().partition(|a| a.archived);
-        let put_away: HashSet<&str> = archived.iter().map(|a| a.id.as_str()).collect();
+        // the ones he hid, and the ones he put away, are each listed apart, and left out of everything else
+        let (hidden, followed): (Vec<&ChatAgent>, Vec<&ChatAgent>) = state.everyone().into_iter().partition(|a| a.hidden);
+        let (archived, agents): (Vec<&ChatAgent>, Vec<&ChatAgent>) = followed.into_iter().partition(|a| a.archived);
+        let put_away: HashSet<&str> = archived.iter().chain(hidden.iter()).map(|a| a.id.as_str()).collect();
+        let unfollowed: HashSet<&str> = hidden.iter().map(|a| a.id.as_str()).collect();
         // his own messages belong to the room or agent they went to
         let here = |m: &ChatMessage| {
             let about = |id: &String| agent.as_ref().is_none_or(|a| id == a) && room.as_ref().is_none_or(|r| agents.iter().any(|x| x.id == *id && x.room == *r));
@@ -243,7 +245,7 @@ impl Desk {
         let behind: Vec<ChatMessage> = if room.is_none() && agent.is_none() {
             Vec::new()
         } else {
-            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
+            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
             behind.extend(on_its_way(&state, &agents));
             behind.drain(..behind.len().saturating_sub(BEHIND_SHOWN));
             behind
@@ -258,6 +260,7 @@ impl Desk {
         let agent_menu = state.agent_menu(&rooms);
         let pinned = state.pinned(&rooms);
         let archived: Vec<DeskArchived> = archived.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
+        let hidden: Vec<DeskArchived> = hidden.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         // the agents in what he is looking at that are in this state, each with its team's colour
         let in_state = |state: AgentState, one: Option<&String>| -> Vec<DeskWorker> {
             rooms
@@ -295,6 +298,7 @@ impl Desk {
             stopping,
             agent_menu,
             archived,
+            hidden,
             poking: super::poke::poking(&state),
             behind,
             agents_open: state.agents_open,

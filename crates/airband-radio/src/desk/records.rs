@@ -253,6 +253,8 @@ pub struct DeskView {
     pub agent_menu: Option<super::agent_menu::DeskAgentMenu>,
     /// The agents he put away, listed apart at the foot of the agents list.
     pub archived: Vec<DeskArchived>,
+    /// The agents he hid: not followed at all, listed apart from the ones he put away, for him to follow again.
+    pub hidden: Vec<DeskArchived>,
     /// Looking at one team or agent: the end of everyone's chat, the way back, drawn behind as he swipes back
     /// to it. Empty on the view of everyone.
     pub behind: Vec<ChatMessage>,

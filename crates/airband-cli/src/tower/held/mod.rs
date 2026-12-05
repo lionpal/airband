@@ -313,6 +313,20 @@ pub(super) async fn archive(app: &Arc<App>, id: &str, archived: bool) -> Result<
     Ok(())
 }
 
+/// He stopped following an agent, or followed it again. Nothing about the agent changes: it is never ended, and
+/// goes on running wherever it runs; only what reaches his radio does.
+pub(super) fn hide(app: &Arc<App>, id: &str, hidden: bool) -> Result<(), String> {
+    {
+        let mut inner = app.change();
+        if !inner.hide(id, hidden) {
+            return Err(Say::NotRunning.said());
+        }
+        inner.tell();
+    }
+    log(format!("{}: {}", short_id(id), if hidden { "hidden" } else { "followed again" }));
+    Ok(())
+}
+
 /// An agent has signed off: if the tower held it, it holds it no more.
 pub(super) fn forget(inner: &mut Inner, id: &str) {
     inner.held.retain(|k| k.id != id);
@@ -359,6 +373,29 @@ mod tests {
         assert!(inner.archive("h1", false));
         assert_eq!(roster(&inner), [("t1".to_string(), false)]);
         assert!(!inner.archive("nobody", true));
+    }
+
+    #[test]
+    fn a_hidden_agent_runs_on_unfollowed_and_its_questions_never_bring_it_back() {
+        let mut inner = Inner::default();
+        let held = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("h1", "test") };
+        inner.check_in(&held).expect("taken in");
+        let roster = |inner: &Inner| inner.roster_entries(&Holding::default()).into_iter().map(|e| (e.id.to_string(), e.hidden, e.archived)).collect::<Vec<_>>();
+        assert!(inner.hide("h1", true));
+        // still on the radio, as it runs: nothing about it was ended
+        assert!(inner.find("h1").is_some());
+        assert_eq!(roster(&inner), [("h1".to_string(), true, false)]);
+        // what it says is not read out, and a question from it keeps it hidden and is not counted as waiting on him
+        let s = inner.find("h1").cloned().unwrap();
+        inner.record(Entry { aloud: crate::tower::aloud::Aloud::Waiting, ..Entry::said("q1".into(), &s, Some(airband_core::radio::Kind::NeedsYou), "which one?".into()) });
+        assert!(inner.is_hidden(Some("h1")) && !inner.log.iter().any(|e| e.aloud.unheard()));
+        assert!(inner.asking().is_empty());
+        // once it has ended it is still listed, hidden, until he follows it again
+        inner.sessions.retain(|s| s.agent.id != "h1");
+        assert_eq!(roster(&inner), [("h1".to_string(), true, false)]);
+        assert!(inner.hide("h1", false));
+        assert!(roster(&inner).is_empty());
+        assert!(!inner.hide("nobody", true));
     }
 
     #[test]

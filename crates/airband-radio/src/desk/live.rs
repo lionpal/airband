@@ -119,7 +119,7 @@ impl Live {
 
     /// Each agent at work whose step has changed since it was last seen gives a line.
     fn doings(&mut self, state: &State, now: u64) {
-        for a in state.everyone().into_iter().filter(|a| !a.archived && a.state == AgentState::Working) {
+        for a in state.everyone().into_iter().filter(|a| !a.archived && !a.hidden && a.state == AgentState::Working) {
             let Some(doing) = a.doing.as_ref().filter(|d| !d.trim().is_empty()) else { continue };
             self.push(Line { agent: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), room: a.room.clone(), kind: LiveKind::Doing, text: airband_core::prose::clip(doing, LINE_MOST), at: now });
         }
@@ -159,7 +159,7 @@ fn line_of(state: &State, m: &ChatMessage) -> Option<Line> {
     }
     let id = m.agent.as_ref()?;
     let agent = state.everyone().into_iter().find(|a| a.id == *id);
-    if agent.is_some_and(|a| a.archived) {
+    if agent.is_some_and(|a| a.archived || a.hidden) {
         return None;
     }
     let kind = if m.needs_you {
