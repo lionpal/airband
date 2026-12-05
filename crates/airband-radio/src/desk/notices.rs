@@ -1,36 +1,29 @@
 //! The notifications a device shows of the chat it is following itself, with no push to wake it (a Mac app, which
 //! runs while it could show one): the same notification the phone opens from a push, made from the chat as this
-//! device has it, and taken down when its line stops being news.
+//! device has it. What was shown stays, as the phone's do: the history of what his agents said is kept, and only
+//! he puts a notification away.
 use super::*;
 
-/// What to show and what to take down, since the last time the host asked ([`Desk::notices`]).
-#[derive(Clone, PartialEq, Eq, uniffi::Record)]
-pub struct DeskNotices {
-    /// Each line new to the host that is news, as the phone would open it from its push. One that is
-    /// [`OpenedNotice::replacing`] is the same line in newer words: shown in place of the one under its tag, and
-    /// not at all once that is gone.
-    pub show: Vec<OpenedNotice>,
-    /// The tags of those shown before that are no longer news: the host takes them down.
-    pub take_down: Vec<String>,
-}
-
-/// What the host has been given, by tag: the words each was shown in. Nothing before it first asked.
+/// What the host has been given, by tag, while it is news: the words each was shown in. Nothing before it first
+/// asked. A line that stops being news is let go of here, and its notification left where it is.
 pub(crate) type Noticed = Option<HashMap<String, String>>;
 
 #[uniffi::export]
 impl Desk {
     /// What a host that follows the chat itself is to show as notifications now: each agent's line that is news
-    /// and new since it last asked, and what to take down. `in_front`: the chat is in front of him, so nothing
+    /// and new since it last asked, as the phone would open it from its push. One that is
+    /// [`OpenedNotice::replacing`] is the same line in newer words: shown in place of the one under its tag, and not
+    /// at all once he has put that one away. Nothing is ever taken down. `in_front`: the chat is in front of him, so nothing
     /// is shown (what is news now is taken as shown). The first time it asks, what is news already is taken as
     /// shown too: it was there before the host could have said so. A line older than a notification is worth
     /// ([`airband_core::radio::NOTICE_STALE_MS`]) is never shown.
-    pub fn notices(&self, in_front: bool) -> DeskNotices {
+    pub fn notices(&self, in_front: bool) -> Vec<OpenedNotice> {
         self.notices_at(in_front, airband_core::clock::now_ms())
     }
 }
 
 impl Desk {
-    pub(super) fn notices_at(&self, in_front: bool, now: u64) -> DeskNotices {
+    pub(super) fn notices_at(&self, in_front: bool, now: u64) -> Vec<OpenedNotice> {
         // each with when it was said
         let news: Vec<(OpenedNotice, u64)> = {
             let state = self.shared.state.lock().unwrap();
@@ -41,10 +34,8 @@ impl Desk {
         let first = noticed.is_none();
         let kept = noticed.get_or_insert_with(HashMap::new);
         let now_news: HashSet<&str> = news.iter().map(|(n, _)| n.tag.as_str()).collect();
-        let take_down: Vec<String> = kept.keys().filter(|t| !now_news.contains(t.as_str())).cloned().collect();
-        for tag in &take_down {
-            kept.remove(tag);
-        }
+        // what stopped being news is forgotten here; what was shown for it stays shown
+        kept.retain(|t, _| now_news.contains(t.as_str()));
         let mut show = Vec::new();
         for (mut n, at) in news {
             match kept.insert(n.tag.clone(), n.body.clone()) {
@@ -62,7 +53,7 @@ impl Desk {
             }
             show.push(n);
         }
-        DeskNotices { show, take_down }
+        show
     }
 }
 
@@ -142,29 +133,28 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_becomes_news_is_shown_once_as_the_phone_opens_it_and_taken_down_when_it_stops_being_news() {
+    fn a_line_that_becomes_news_is_shown_once_as_the_phone_opens_it_and_is_never_taken_down() {
         let desk = desk(vec![news("old", "shop three", false)]);
         // what was news before the host first asked is not shown
-        assert!(desk.notices_at(false, NOW).show.is_empty());
+        assert!(desk.notices_at(false, NOW).is_empty());
         set(&desk, |m| m.push(ChatMessage { options: vec!["Ship it".into(), "Wait".into()], ..news("q1", "shop two", true) }));
         let now = desk.notices_at(false, NOW);
-        let q = &now.show[0];
-        assert_eq!((now.show.len(), q.message.as_str(), q.title.as_str(), q.buttons, q.level, q.question), (1, "q1", "shop two", NoticeButtonSet::Answers, NoticeLevel::TimeSensitive, true));
+        let q = &now[0];
+        assert_eq!((now.len(), q.message.as_str(), q.title.as_str(), q.buttons, q.level, q.question), (1, "q1", "shop two", NoticeButtonSet::Answers, NoticeLevel::TimeSensitive, true));
         assert_eq!(q.options, ["Ship it", "Wait"]);
         // its carry answers that message on that computer
         assert!(matches!(notice_carry_of(q.clone()), NoticeCarry::Message { ref message, ref station, .. } if message == "q1" && *station == q.station));
         // asked again with nothing new: nothing
-        assert!(desk.notices_at(false, NOW).show.is_empty());
+        assert!(desk.notices_at(false, NOW).is_empty());
         // newer words for it: in its place, quietly
         set(&desk, |m| m.last_mut().unwrap().text = "Ship it now?".into());
         let again = desk.notices_at(false, NOW);
-        assert_eq!(again.show.iter().map(|n| (n.body.as_str(), n.replacing, n.level)).collect::<Vec<_>>(), [("Ship it now?", true, NoticeLevel::Passive)]);
-        // no longer news: taken down, the old one too
+        assert_eq!(again.iter().map(|n| (n.body.as_str(), n.replacing, n.level)).collect::<Vec<_>>(), [("Ship it now?", true, NoticeLevel::Passive)]);
+        // no longer news (answered, read elsewhere, a newer line): nothing more is shown, and nothing says to take
+        // what was shown down; it stays, as history
         set(&desk, |m| m.iter_mut().for_each(|m| m.news = false));
-        let down = desk.notices_at(false, NOW);
-        let mut tags = down.take_down.clone();
-        tags.sort();
-        assert!(down.show.is_empty() && tags.len() == 2 && tags.contains(&q.tag));
+        assert!(desk.notices_at(false, NOW).is_empty());
+        assert!(desk.shared.noticed.lock().unwrap().as_ref().is_some_and(HashMap::is_empty), "what is no longer news is let go of");
     }
 
     #[test]
@@ -173,20 +163,20 @@ mod tests {
         desk.notices_at(false, NOW);
         set(&desk, |m| m.push(news("r1", "shop three", false)));
         // in front of him: taken as shown, and never shown after
-        assert!(desk.notices_at(true, NOW).show.is_empty());
-        assert!(desk.notices_at(false, NOW).show.is_empty());
+        assert!(desk.notices_at(true, NOW).is_empty());
+        assert!(desk.notices_at(false, NOW).is_empty());
         // history by the time it is news
         set(&desk, |m| m.push(ChatMessage { at: NOW - airband_core::radio::NOTICE_STALE_MS, ..news("r2", "shop three", false) }));
-        assert!(desk.notices_at(false, NOW).show.is_empty());
+        assert!(desk.notices_at(false, NOW).is_empty());
         // a request for leave: Allow only when all of it is in the notification
         set(&desk, |m| m.push(ChatMessage { permission: true, options: vec!["x".into()], ..news("p1", "shop two", true) }));
         set(&desk, |m| m.push(ChatMessage { permission: true, long: true, ..news("p2", "shop two", true) }));
-        let shown = desk.notices_at(false, NOW).show;
+        let shown = desk.notices_at(false, NOW);
         let sets: Vec<(&str, NoticeButtonSet, bool)> = shown.iter().map(|n| (n.message.as_str(), n.buttons, n.options.is_empty())).collect();
         assert_eq!(sets, [("p1", NoticeButtonSet::Permit, true), ("p2", NoticeButtonSet::PermitAfterReading, true)]);
         // a report is not held on him
         set(&desk, |m| m.push(news("r3", "shop three", false)));
-        assert_eq!(desk.notices_at(false, NOW).show.iter().map(|n| (n.level, n.buttons)).collect::<Vec<_>>(), [(NoticeLevel::Active, NoticeButtonSet::Reply)]);
+        assert_eq!(desk.notices_at(false, NOW).iter().map(|n| (n.level, n.buttons)).collect::<Vec<_>>(), [(NoticeLevel::Active, NoticeButtonSet::Reply)]);
     }
 
     #[test]

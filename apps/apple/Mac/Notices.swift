@@ -1,20 +1,18 @@
 // What the phone is told by a notification from his computer, a Mac is told by the core as it runs: nothing wakes
 // a Mac app (it has no address to be woken at), and it is running whenever it could show one. So the core says,
-// from the chat as the Mac has it, which lines to show and which to take down (`Desk.notices`), each as the phone
-// would open it from its push, and it is shown the way the phone's extension shows one (Shared/Opening.swift):
-// the same words, buttons, thread and level, and an answer given on it goes the same way (Sources/Push.swift).
-// While he is on a call, each agent waiting on him also has a notification of its own with Answer, in place of
-// the phone's lock screen banner. The Dock's number, and the Mac kept awake during a call, are here too.
+// from the chat as the Mac has it, which lines to show (`Desk.notices`), each as the phone would open it from its
+// push, and it is shown the way the phone's extension shows one (Shared/Opening.swift): the same words, buttons,
+// thread and level, and an answer given on it goes the same way (Sources/Push.swift). What is shown stays, as his
+// history. While he is on a call, each agent waiting on him also has a notification of its own with Answer, in
+// place of the phone's lock screen banner: that one is the call's, and comes down with it. The Dock's number, and the Mac kept awake during a call, are here too.
 import AppKit
 import UserNotifications
 
 extension RadioModel {
-    /// After the desk's view changed: what the core says to show, and to take down, as notifications.
+    /// After the desk's view changed: what the core says to show as notifications. None is taken down when its
+    /// line stops being news: they are his history, as on the phone, and only he puts them away.
     func syncNotices() {
-        let now = desk.notices(inFront: watching())
-        let center = UNUserNotificationCenter.current()
-        if !now.takeDown.isEmpty { center.removeDeliveredNotifications(withIdentifiers: now.takeDown) }
-        for note in now.show { MacNotices.show(note) }
+        for note in desk.notices(inFront: watching()) { MacNotices.show(note) }
     }
 
     /// While he is on a call, each agent waiting on him has a notification that answers it aloud; each comes down

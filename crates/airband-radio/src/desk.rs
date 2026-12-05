@@ -67,7 +67,6 @@ mod uploads;
 mod view;
 
 pub use notice::*;
-pub use notices::DeskNotices;
 pub use opening::*;
 pub use car::*;
 use demo::*;
