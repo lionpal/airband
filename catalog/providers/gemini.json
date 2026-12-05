@@ -114,6 +114,62 @@
       ]
     },
     {
+      "id": "live",
+      "job": "voice",
+      "by": {
+        "interface": "bidi",
+        "with": {
+          "stream": "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+          "style": "You read messages aloud, like a radio dispatcher: calm and clear, at a brisk pace. Say exactly the words you are sent, word for word, and nothing else. Never answer them, comment on them, greet, or add words.",
+          "auth": {
+            "header": "x-goog-api-key"
+          },
+          "rate": 24000
+        }
+      },
+      "label": "Google Gemini 4 Live (preview)",
+      "price": "About $1.30 per hour of speech",
+      "priced": "2026-12-04",
+      "voices": [
+        {
+          "id": "Kore",
+          "name": "Kore",
+          "about": "Firm, American",
+          "sample": "https://docs.cloud.google.com/static/text-to-speech/docs/audio/chirp3-hd-kore.wav"
+        },
+        {
+          "id": "Charon",
+          "name": "Charon",
+          "about": "Informative, American",
+          "sample": "https://docs.cloud.google.com/static/text-to-speech/docs/audio/chirp3-hd-charon.wav"
+        },
+        {
+          "id": "Leda",
+          "name": "Leda",
+          "about": "Youthful, American",
+          "sample": "https://docs.cloud.google.com/static/text-to-speech/docs/audio/chirp3-hd-leda.wav"
+        },
+        {
+          "id": "Sulafat",
+          "name": "Sulafat",
+          "about": "Warm, American",
+          "sample": "https://docs.cloud.google.com/static/text-to-speech/docs/audio/chirp3-hd-sulafat.wav"
+        }
+      ],
+      "asks": [
+        {
+          "field": "model",
+          "question": "Model",
+          "usual": "gemini-4-live"
+        },
+        {
+          "field": "voice",
+          "question": "Voice",
+          "usual": "Kore"
+        }
+      ]
+    },
+    {
       "id": "transcribe",
       "job": "ears",
       "by": {
