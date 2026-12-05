@@ -45,6 +45,8 @@ sealed partial class FeedPanel : Grid
 
         // the box he types in and all around it (Composer.cs)
         var composer = Composer();
+        // talking, listening and reading aloud (FeedVoice.cs)
+        HookVoice(composer);
         SetRow(composer, 2);
         Children.Add(composer);
     }
@@ -111,6 +113,7 @@ sealed partial class FeedPanel : Grid
         working.Visibility = names.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
         DrawComposer(view);
+        DrawVoice(view);
     }
 
     /// The list made to hold these lines in this order, moving as little as it can: a line already there stays.
