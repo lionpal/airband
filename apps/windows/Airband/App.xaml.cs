@@ -19,7 +19,8 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Notices.Start();
-        Scheme.Register();
+        // development only: a copy being driven while he uses the computer leaves airband:// links to his own app
+        if (Environment.GetEnvironmentVariable("AIRBAND_DEV_BEHIND") is not { Length: > 0 }) Scheme.Register();
         window = new MainWindow(Radio.Shared);
         Notices.Forward = () => window.Forward();
         // opened at sign-in: put away from the start, in the notification area (Presence.cs)
