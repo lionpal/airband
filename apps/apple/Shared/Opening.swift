@@ -52,6 +52,14 @@ enum Opening {
         guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
             return hand(request.content, .plain(why: .notChangeable))
         }
+        let opened = NoticeHow.opened(message: note.message, buttons: note.buttons, permission: note.permission)
+        dress(content, note) { shown, registered in hand(shown, registered ? opened : .answersNotRegistered(message: note.message)) }
+    }
+
+    /// An opened notification's sender, words, badge, buttons and level, put on `content`, then handed over with
+    /// whether its buttons are registered. The phone's extension does this to what a push brought; a Mac, which
+    /// has no push, to a notification of its own (`Desk.notices`, Mac/Notices.swift).
+    static func dress(_ content: UNMutableNotificationContent, _ note: OpenedNotice, then done: @escaping (UNNotificationContent, Bool) -> Void) {
         content.title = note.title
         content.subtitle = note.subtitle
         content.body = note.body
@@ -70,13 +78,12 @@ enum Opening {
             content.sound = nil
         }
         let picture = badgeImage(note.badge, colour: note.colour)
-        let opened = NoticeHow.opened(message: note.message, buttons: note.buttons, permission: note.permission)
         // a question's own answers have to be registered as buttons before it is shown. Where they could not
         // be, it carries the reply box alone: no button there stands for an answer it does not give
-        guard note.buttons == .answers else { return hand(fromAgent(content, note, picture) ?? content, opened) }
+        guard note.buttons == .answers else { return done(fromAgent(content, note, picture) ?? content, true) }
         NoticeButtons.register(adding: note.options) { registered in
             if !registered { content.categoryIdentifier = NoticeButtons.reply }
-            hand(fromAgent(content, note, picture) ?? content, registered ? opened : .answersNotRegistered(message: note.message))
+            done(fromAgent(content, note, picture) ?? content, registered)
         }
     }
 
