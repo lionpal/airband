@@ -422,6 +422,7 @@ impl Chooser {
         let facts = Facts {
             models: crate::models::models(&self.device).collect(),
             here: &|m| (crate::models::fetched(&self.dir, m), crate::models::current(&self.dir, m)),
+            owed: &|m| crate::models::owed(&self.dir, m),
             prepared: &|m| crate::models::prepared(&self.dir, m, &self.device.os_build),
             unready: &|m| self.unready.lock().unwrap_or_else(|e| e.into_inner()).get(&m.kind).cloned(),
             has_key: &|id| kept_key(host, id).is_some(),
@@ -605,11 +606,11 @@ mod tests {
     use super::*;
 
     fn facts<'a>(here: &'a dyn Fn(&Model) -> (bool, bool), has_key: &'a dyn Fn(&str) -> bool) -> Facts<'a> {
-        Facts { models: crate::models::models(&phone()).collect(), here, prepared: &|_| true, unready: &|_| None, has_key, failed: None, work: None, readying: None, paired: &[], cannot: None, on: DeviceKind::Phone }
+        Facts { models: crate::models::models(&phone()).collect(), here, owed: &|m| m.files.iter().map(|f| f.size).sum(), prepared: &|_| true, unready: &|_| None, has_key, failed: None, work: None, readying: None, paired: &[], cannot: None, on: DeviceKind::Phone }
     }
     /// A phone whose host runs every engine the catalogue names.
     fn phone() -> HostDevice {
-        HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone }
+        HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, arch: String::new(), os_build: String::new(), kind: crate::engines::DeviceKind::Phone }
     }
     fn chosen(list: &[Choice]) -> Vec<&str> {
         list.iter().filter(|c| c.chosen).map(|c| c.id.as_str()).collect()
@@ -1118,7 +1119,7 @@ mod ready_tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.bin"), "abc").unwrap();
         std::fs::write(folder.join(crate::models::WHOLE), "").unwrap();
-        Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() }
+        Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), by_arch: None, with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() }
     }
 
     #[test]
@@ -1178,11 +1179,11 @@ mod ready_tests {
 
     #[test]
     fn the_chosen_card_says_how_it_stands_and_offers_the_one_button_that_gets_it_ready() {
-        let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone };
+        let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, arch: String::new(), os_build: String::new(), kind: crate::engines::DeviceKind::Phone };
         let Some(m) = crate::models::models(&device).find(|m| m.job == Job::Ears) else { return };
         let saved = Saved { ears: Some(Pick { place: ChoicePlace::Phone, id: m.kind.clone(), offer: String::new(), set: BTreeMap::new(), voice: String::new() }), ..Saved::default() };
         let card = |here: &dyn Fn(&Model) -> (bool, bool), unready: &dyn Fn(&Model) -> Option<String>, failed: Option<String>, work: Option<(String, String, Option<f64>)>| {
-            let facts = Facts { models: vec![m.clone()], here, prepared: &|_| true, unready, has_key: &|_| false, failed, work, readying: None, paired: &[], cannot: None, on: DeviceKind::Phone };
+            let facts = Facts { models: vec![m.clone()], here, owed: &|m| m.files.iter().map(|f| f.size).sum(), prepared: &|_| true, unready, has_key: &|_| false, failed, work, readying: None, paired: &[], cannot: None, on: DeviceKind::Phone };
             list(ChoiceJob::Ears, &saved, &facts).into_iter().find(|c| c.id == m.kind).unwrap()
         };
         let size = list::megabytes(&m);

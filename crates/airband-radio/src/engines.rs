@@ -124,6 +124,10 @@ pub struct HostDevice {
     /// The operating system, as a model's row names it under `min_os` ("ios"), and its major version.
     pub os: String,
     pub os_version: u32,
+    /// What the system calls the chip's architecture where a model's files are made for one ("h16g": Core AI's
+    /// `AIModel.deviceArchitectureName`), from iOS and macOS 27; empty before, or when it gives none. It picks
+    /// which of a model's sets of files for one chip this device fetches (`airband_core::catalog::ArchFiles`).
+    pub arch: String,
     /// What a model got ready for this device was got ready for: the build of that system ("23A341"), and on
     /// the phone the app's own build too. Work an engine keeps for a model (Core ML's compiled models) can be
     /// dropped when either is updated, and is then done again.
@@ -294,12 +298,12 @@ mod tests {
     use airband_core::providers::Job;
 
     fn row(engine: &str, with: serde_json::Value) -> Model {
-        Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Ears, engine: engine.into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: serde_json::from_value(with).unwrap() }
+        Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Ears, engine: engine.into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), by_arch: None, with: serde_json::from_value(with).unwrap() }
     }
 
     #[test]
     fn a_model_is_offered_only_where_its_engine_and_its_system_are() {
-        let phone = HostDevice { engines: vec!["host-new".into()], os: "ios".into(), os_version: 18, team_colours: 0, os_build: String::new(), kind: DeviceKind::Phone };
+        let phone = HostDevice { engines: vec!["host-new".into()], os: "ios".into(), os_version: 18, team_colours: 0, arch: String::new(), os_build: String::new(), kind: DeviceKind::Phone };
         // an engine nobody here has: not offered
         assert!(!runs(&row("unheard-of", serde_json::json!({})), &phone));
         // the host's own, with nothing said about the system

@@ -6,6 +6,9 @@ import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
+#if canImport(CoreAI)
+import CoreAI
+#endif
 
 extension DeviceKind {
     /// The kind of device this build runs on: what the core and the screens call it.
@@ -26,7 +29,7 @@ extension RadioModel {
     nonisolated func vault() -> Vault { KeychainVault.shared }
 
     nonisolated func device() -> HostDevice {
-        HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: Self.systemVersion, osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count), kind: .here)
+        HostDevice(engines: engines.keys.sorted(), os: "ios", osVersion: Self.systemVersion, arch: Self.chipArchitecture, osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count), kind: .here)
     }
 
     /// The system's major version, as the catalogue's rows count it: by the phone's. A Mac runs what the phone of
@@ -39,6 +42,16 @@ extension RadioModel {
         #else
         return UInt32(major)
         #endif
+    }
+
+    /// What Core AI calls this device's chip ("h16g"), from iOS and macOS 27: the core fetches a model's files
+    /// compiled for that chip when its row has them (`CoreAIListening.asset` picks them by the same name). Empty
+    /// before 27.
+    nonisolated static var chipArchitecture: String {
+        #if canImport(CoreAI)
+        if #available(iOS 27, macOS 27, *) { return AIModel.deviceArchitectureName }
+        #endif
+        return ""
     }
 
     /// The core asks for a model to be run by one of the engines above.

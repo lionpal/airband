@@ -174,7 +174,12 @@ The phone can also do both jobs itself, with a model on the device (`models.rs`)
 through `run_model`; a model is listed only where its engine is and on a system its row allows. What is chosen
 and loaded belongs to the desk (`Senses`), not to the process. The model is fetched late: he chooses it on the Voice or Listening page and only then is it fetched, once, from
 `airband.dev/models/<name>/<version>/`, already in the form the phone runs, each file checked against its
-hash. `scripts/host-model.sh` puts a model there. The voice (Gradium's Phonon, 65 MB) runs in the core and
+hash. `scripts/host-model.sh` puts a model there. A row may also list files only some devices fetch
+(`by_arch`): for the systems it names from the version it gives, the set made for the phone's chip (the host
+says it, `HostDevice::arch`; the compiled sets are iOS builds, so a Mac never takes one), else the one for any chip; the listening model's Core AI form for iOS/macOS 27 is
+that (an `.aimodelc` compiled ahead of time for each chip, else the portable `.aimodel`). A device's own copy of
+the row (`models::for_device`) lists only what it fetches, so the download, its size and the checks go by that;
+an older build reads past `by_arch` and fetches `files` alone. The voice (Gradium's Phonon, 65 MB) runs in the core and
 stays loaded while it is chosen. The listening model (Fermion Research's Phonon 2.5 English, 345 MB, iOS 18) runs on the Neural Engine
 through the host (`run_model`): the core records, has the recording so far read again about twice a second
 to show his words as he talks (each reading starts on all he has said by then, never queued behind another),

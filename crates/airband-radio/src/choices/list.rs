@@ -8,6 +8,9 @@ pub(super) struct Facts<'a> {
     pub(super) models: Vec<Arc<Model>>,
     /// For a model's kind: is it on this device, and is that the version the catalogue names?
     pub(super) here: &'a dyn Fn(&Model) -> (bool, bool),
+    /// For a model: how many bytes of the files this device runs it from are still to come, so an update says
+    /// what it will download and not the whole model again.
+    pub(super) owed: &'a dyn Fn(&Model) -> u64,
     /// For a model: the work this device does with it before first use is done, or there is none.
     pub(super) prepared: &'a dyn Fn(&Model) -> bool,
     /// Why this device could not get a model ready the last time it tried, if it could not.
@@ -193,7 +196,7 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
             (false, _) => ChoiceState::NeedsDownload { megabytes: size },
             _ if let Some(why) = (facts.unready)(m) => ChoiceState::NotReady { why },
             _ if let Some(failed) = failed(chosen) => failed,
-            (true, false) => ChoiceState::Stale { megabytes: size },
+            (true, false) => ChoiceState::Stale { megabytes: crate::models::megabytes((facts.owed)(m)) },
             (true, true) => ChoiceState::Ready,
         });
         let action = action(&state).filter(|_| chosen);

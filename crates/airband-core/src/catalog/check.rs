@@ -289,7 +289,8 @@ pub(super) fn weigh(text: &str, now: u64, have: &Catalog) -> Result<(Option<Cata
 ///   added to a known provider, and a key he gave is sent nowhere new. A provider this build does not know
 ///   cannot bring a program either.
 /// - Whether a known provider takes a key does not change, nor where and how its key is sent to be tested.
-/// - A version of a model this build knows keeps its files. New files are a new version.
+/// - A version of a model this build knows keeps its files, and each set of them only some devices fetch
+///   ([`ArchFiles`]); a set for a chip new since it may be added. Other new files are a new version.
 /// - A model's files come from airband's address.
 pub(super) fn allowed(newer: &Catalog, built: &Catalog) -> Result<(), Forbidden> {
     for p in &newer.providers {
@@ -333,11 +334,19 @@ pub(super) fn allowed(newer: &Catalog, built: &Catalog) -> Result<(), Forbidden>
         if !ours {
             return Err(Forbidden::NotOurs(m.kind.clone()));
         }
-        if built.models.iter().any(|b| b.kind == m.kind && b.version == m.version && b.files != m.files) {
+        if built.models.iter().any(|b| b.kind == m.kind && b.version == m.version && (b.files != m.files || !keeps_sets(b, m))) {
             return Err(Forbidden::Files(m.kind.clone()));
         }
     }
     Ok(())
+}
+
+/// Every set of files only some devices fetch that this build has for a version of a model is in the copy as it
+/// is: a set for a chip new since this build may be added, and none of the ones here changed or taken away.
+fn keeps_sets(built: &PhoneModel, newer: &PhoneModel) -> bool {
+    let Some(had) = &built.by_arch else { return true };
+    let Some(has) = &newer.by_arch else { return false };
+    had.min_os == has.min_os && had.other == has.other && had.arch.iter().all(|(a, files)| has.arch.get(a) == Some(files))
 }
 
 /// Where an offer is reached: the usual of each of its settings that says so.
