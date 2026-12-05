@@ -30,6 +30,8 @@ sealed partial class FirstRunPanel : Grid
     readonly Button go = new() { HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 52, CornerRadius = new CornerRadius(14), FontSize = 17, FontWeight = FontWeights.SemiBold };
     readonly HyperlinkButton back = new() { Content = Radio.Said.Back };
     readonly HyperlinkButton paste = new() { Content = Radio.Wording.PasteLink, HorizontalAlignment = HorizontalAlignment.Right };
+    /// On the last screen, for someone with no computer to pair yet: at its foot, where it is always in view.
+    readonly HyperlinkButton demo = new() { Content = Radio.Wording.TryDemo, HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed };
     ToolsPicker? tools;
     ChoicePicker? picker;
     /// The screen drawn, by its place: drawn anew only when he moves.
@@ -60,6 +62,8 @@ sealed partial class FirstRunPanel : Grid
         paste.Click += async (_, _) => await Paste();
         links.Children.Add(back);
         links.Children.Add(paste);
+        demo.Click += (_, _) => radio.TryDemo();
+        links.Children.Add(demo);
         foot.Children.Add(links);
         SetRow(foot, 2);
         column.Children.Add(foot);
@@ -92,6 +96,7 @@ sealed partial class FirstRunPanel : Grid
             drawnAt = run.At;
             wrong.Text = "";
             page.Children.Clear();
+            demo.Visibility = Visibility.Collapsed;
             (tools, picker) = (null, null);
             switch (run.Page)
             {
@@ -143,10 +148,7 @@ sealed partial class FirstRunPanel : Grid
         site.Children.Add(buttons);
         page.Children.Add(new Border { Child = site, Padding = new Thickness(16), CornerRadius = new CornerRadius(16), Background = Palette.Brush(Palette.Card), BorderBrush = Palette.Brush(Palette.Raised), BorderThickness = new Thickness(1) });
         page.Children.Add(new TextBlock { Text = Radio.Said.ComputerThen, FontSize = 15, Foreground = Palette.Brush(Palette.Soft), TextWrapping = TextWrapping.Wrap });
-        // for someone with no computer to pair yet
-        var demo = new HyperlinkButton { Content = Radio.Wording.TryDemo };
-        demo.Click += (_, _) => radio.TryDemo();
-        page.Children.Add(demo);
+        demo.Visibility = Visibility.Visible;
     }
 
     void Next()
