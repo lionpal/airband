@@ -52,12 +52,23 @@ fn agent_of(hook: &Value) -> Option<Agent> {
         title: session_name(hook),
         pid: row_env(crate::adapters::tools::claude_code::Row::PidEnv).and_then(|p| p.parse().ok()),
         // one the tower started and holds is reached through the input it holds, and no other way (`crate::adapters::as_held`)
-        deliver: row_env(crate::adapters::tools::claude_code::Row::InboxEnv).and_then(|s| s.strip_prefix(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::InboxScheme).as_str()).map(|path| inbox(path.to_string(), row_env(crate::adapters::tools::claude_code::Row::InboxTokenEnv), &claude_home()))),
+        deliver: row_env(crate::adapters::tools::claude_code::Row::InboxEnv).and_then(|s| inbox_path(&s)).map(|path| inbox(path, row_env(crate::adapters::tools::claude_code::Row::InboxTokenEnv), &claude_home())),
         // where its transcript is, so the tower can ask what it is doing without a hook on every step; and the
         // permission mode it runs in, which every hook but SessionStart says, for a take-over to carry on in
         meta: [("transcript", text(hook, "transcript_path")), (MODE, text(hook, "permission_mode"))].into_iter().filter_map(|(k, v)| Some((k.to_string(), Value::String(v?)))).collect(),
         ..crate::adapters::agent_with(text(hook, "session_id")?, HARNESS)
     })
+}
+
+/// The socket a session takes messages on, from what it says in its environment: an address with the row's
+/// scheme in front (`uds:/tmp/…` on a Mac and on Linux), or on Windows the name of its pipe by itself, which
+/// is how Claude Code says it there (`\\.\pipe\LOCAL\cc-msg-…`). Anything else is no way in.
+fn inbox_path(said: &str) -> Option<String> {
+    let scheme = crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::InboxScheme);
+    match said.strip_prefix(scheme.as_str()) {
+        Some(path) => Some(path.to_string()),
+        None => (cfg!(windows) && said.starts_with(r"\\.\pipe\")).then(|| said.to_string()),
+    }
 }
 
 /// Claude Code is about to show a permission prompt (its `PermissionRequest` hook): the request to put to him.
@@ -618,6 +629,14 @@ fn inbound_advice(settings: &Value, here: Option<&[u32]>, path: &std::path::Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_says_its_socket_with_the_scheme_and_on_windows_its_pipe_by_name() {
+        assert_eq!(inbox_path("uds:/tmp/cc-socks/1.sock").as_deref(), Some("/tmp/cc-socks/1.sock"));
+        let pipe = r"\\.\pipe\LOCAL\cc-msg-eb00ee214e8141132c8da568d659c434";
+        assert_eq!(inbox_path(pipe).as_deref(), if cfg!(windows) { Some(pipe) } else { None }, "how Claude Code says it on Windows");
+        assert_eq!(inbox_path("/tmp/cc-socks/1.sock"), None, "a path with no scheme is not taken for one");
+    }
 
     /// A turn an error or he ended, as Claude Code 2.1.335 sends its hooks for them in place of `Stop`.
     #[test]
