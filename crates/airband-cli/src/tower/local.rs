@@ -81,18 +81,22 @@ fn dir() -> PathBuf {
 fn server_row(id: &str) -> Result<&'static airband_core::catalog::Server, String> {
     airband_core::catalog::built().servers.iter().find(|s| s.id == id).ok_or_else(|| format!("This version of airband has no program called \"{id}\" to run a model with."))
 }
-fn program(server: &airband_core::catalog::Server) -> PathBuf {
-    dir().join(&server.program)
+/// The archive of the server program published for this kind of computer.
+fn archive(server: &airband_core::catalog::Server) -> Result<&airband_core::catalog::Archive, String> {
+    server.archive_for(std::env::consts::OS, std::env::consts::ARCH).ok_or_else(|| "A model cannot be run on this kind of computer yet. Choose another way to read.".to_string())
+}
+/// Where its program is once unpacked: under the folder it was unpacked into, as its archive says.
+fn program(server: &airband_core::catalog::Server, archive: &airband_core::catalog::Archive) -> PathBuf {
+    server.program_in(archive).split('/').fold(dir(), |at, part| at.join(part))
 }
 
-
-/// Fetch the server program, if it is not here yet. Blocks while it downloads (about 17 MB).
+/// Fetch the server program, if it is not here yet. Blocks while it downloads (some tens of MB).
 fn fetch(server: &airband_core::catalog::Server) -> Result<PathBuf, String> {
-    let program = program(server);
+    let archive = archive(server)?;
+    let program = program(server, archive);
     if program.is_file() {
         return Ok(program);
     }
-    let archive = server.archives.iter().find(|a| a.os == std::env::consts::OS && a.arch == std::env::consts::ARCH).ok_or("A model cannot be run on this kind of computer yet. Choose another way to read.")?;
     airband_io::files::make_folder(&dir()).map_err(|e| e.to_string())?;
     let url = format!("{}/{}", server.base, archive.file);
     log(format!("local model: fetching the program that runs it ({})", archive.file));
@@ -109,7 +113,10 @@ fn fetch(server: &airband_core::catalog::Server) -> Result<PathBuf, String> {
     }
     let packed = dir().join(&archive.file);
     airband_io::files::write_atomic(&packed, &bytes).map_err(|e| e.to_string())?;
-    let unpacked = edges::procs::Procs::run_here(&edges::procs::SystemProcs, edges::procs::Run::of(crate::platform::TAR, [std::ffi::OsString::from("-xzf"), packed.clone().into(), "-C".into(), dir().into()]));
+    // into a folder of its own where it has none; `tar -xf` reads how it is packed (gzip, or a zip on Windows)
+    let into = archive.into.split('/').filter(|p| !p.is_empty()).fold(dir(), |at, part| at.join(part));
+    airband_io::files::make_folder(&into).map_err(|e| e.to_string())?;
+    let unpacked = edges::procs::Procs::run_here(&edges::procs::SystemProcs, edges::procs::Run::of(crate::platform::tar(), [std::ffi::OsString::from("-xf"), packed.clone().into(), "-C".into(), into.into()]));
     airband_io::files::remove(&packed).ok();
     if !unpacked || !program.is_file() {
         return Err("the program that runs the model could not be unpacked".into());
@@ -205,12 +212,18 @@ impl Local {
                 self.end_the_last_one();
                 log(format!("local model: starting {model} (the model is fetched the first time)"));
                 let out = airband_io::files::for_writing(&dir().join("server.log")).map_err(|e| e.to_string())?;
-                // The server is started under a small shell that ends it when this tower is gone, however the tower
-                // went: a model left running by itself would hold gigabytes of memory for nobody. The same shell
-                // ends it when it is told to stop.
-                const KEEPER: &str = "trap 'kill \"$c\" \"$w\" 2>/dev/null' TERM INT; \"$@\" & c=$!; ( while kill -0 \"$AIRBAND_TOWER_PID\" 2>/dev/null; do sleep 2; done; kill \"$c\" 2>/dev/null ) & w=$!; wait \"$c\"";
-                let mut run = edges::procs::Run::of(crate::platform::SH, ["-c", KEEPER, "sh"]);
-                run.arg(&program);
+                // The server ends when this tower is gone, however the tower went: a model left running by itself
+                // would hold gigabytes of memory for nobody. On a Mac or Linux a small shell it is started under
+                // ends it, and ends it when it is told to stop; on Windows a job it is put in ends with the tower.
+                #[cfg(unix)]
+                let mut run = {
+                    const KEEPER: &str = "trap 'kill \"$c\" \"$w\" 2>/dev/null' TERM INT; \"$@\" & c=$!; ( while kill -0 \"$AIRBAND_TOWER_PID\" 2>/dev/null; do sleep 2; done; kill \"$c\" 2>/dev/null ) & w=$!; wait \"$c\"";
+                    let mut run = edges::procs::Run::of(crate::platform::SH, ["-c", KEEPER, "sh"]);
+                    run.arg(&program);
+                    run
+                };
+                #[cfg(windows)]
+                let mut run = edges::procs::Run::of(program.clone(), std::iter::empty::<&str>());
                 // what it is started with and in is its row's to say
                 for a in &server.args {
                     run.arg(airband_core::template::filled(a, &[("model", model), ("port", &port.to_string())]));
@@ -219,6 +232,10 @@ impl Local {
                     .chain(server.env.iter().map(|(name, value)| (name.clone(), airband_core::template::filled(value, &[("models", &dir().join("models").display().to_string())]))))
                     .collect();
                 let child = edges::procs::start_beside(&run, out).map_err(|e| format!("the program that runs the model did not start: {e}"))?;
+                #[cfg(windows)]
+                if let Err(e) = crate::win::ends_with_me(child.id()) {
+                    log(format!("the model program may outlive the tower: {e}"));
+                }
                 // with the moment it started; one whose start cannot be read is not noted, and so is never ended later
                 if let Some(began) = crate::platform::started(child.id()) {
                     // a note that cannot be kept means a later start cannot end this one: said, and the model still runs

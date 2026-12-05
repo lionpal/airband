@@ -375,3 +375,37 @@ pub(crate) fn ancestors() -> Vec<u32> {
     }
     chain
 }
+
+/// Put process `pid` in a job of its own that ends it when this process ends, however this process ends: the
+/// job's handle is left open on purpose, and Windows closes it, and ends the job's processes, only then.
+pub(crate) fn ends_with_me(pid: u32) -> Result<(), String> {
+    use windows_sys::Win32::System::Threading::PROCESS_SET_QUOTA;
+    // SAFETY: the job and the process's handle are opened here; the process's is closed, the job's kept
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(failed("cannot make a job"));
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
+            let why = failed("cannot set up a job");
+            CloseHandle(job);
+            return Err(why);
+        }
+        let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+        if process.is_null() {
+            let why = failed("cannot open the process");
+            CloseHandle(job);
+            return Err(why);
+        }
+        let put = AssignProcessToJobObject(job, process);
+        let why = (put == 0).then(|| failed("cannot put it in a job"));
+        CloseHandle(process);
+        if let Some(why) = why {
+            CloseHandle(job);
+            return Err(why);
+        }
+    }
+    Ok(())
+}

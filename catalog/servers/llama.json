@@ -9,6 +9,22 @@
       "arch": "aarch64",
       "file": "llama-b12589-bin-macos-arm64.tar.gz",
       "sha256": "711006321bbac464624da19f2333b49e8e0d5e6aa75c867b5323d88818abff2f"
+    },
+    {
+      "os": "windows",
+      "arch": "x86_64",
+      "file": "llama-b12589-bin-win-vulkan-x64.zip",
+      "sha256": "c1f318725dbad0bc85134b4dfd14ac147001bccbaec3694fc4931b4c99c05f0b",
+      "into": "llama-b12589",
+      "program": "llama-b12589/llama-server.exe"
+    },
+    {
+      "os": "windows",
+      "arch": "aarch64",
+      "file": "llama-b12589-bin-win-vulkan-arm64.zip",
+      "sha256": "9f59ccf66e0186691a0571108caabc52d88e54d5362464c8290d1f173716c8f1",
+      "into": "llama-b12589",
+      "program": "llama-b12589/llama-server.exe"
     }
   ],
   "args": [

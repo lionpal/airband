@@ -63,8 +63,8 @@ irm https://airband.dev/install.ps1 | iex
 It puts airband in `%USERPROFILE%\.airband\bin`, adds that folder to your PATH (open a new window for `airband`
 to work by name), starts it each time you sign in to Windows through the task scheduler (a task named `airband`,
 run as you, with no window) and shows the QR code. Its log is `%USERPROFILE%\.airband\airband.log`. It starts at
-sign-in, not at power-on: with no one signed in, it is not running. Running the summaries on the computer itself
-(Qwen, below) does not work on Windows yet.
+sign-in, not at power-on: with no one signed in, it is not running.
+
 
 `airband start` connects the coding tools it finds, starts airband at login (macOS, Linux with systemd, and Windows through its task scheduler) and shows a QR code for your phone's
 camera. What writes the summaries, what speaks and what listens are chosen in the app, on first run and later
@@ -74,7 +74,8 @@ Listening and the voice are the phone's: a model that runs on it, or a service i
 enter in the app. Nothing about either is set on the computer. What writes the summaries can also be chosen
 at the computer, with `airband setup`, which tries the choice with a real call. One of the choices for
 summaries is Alibaba Qwen 3.5 4B, which airband downloads (2.7 GB) and runs on the computer itself, so no
-message leaves it. Run `airband setup` again to change it.
+message leaves it: on a Mac with Apple silicon, and on Windows (on its graphics card, through Vulkan). Run
+`airband setup` again to change it.
 
 Then start your coding agent the way you always do. Each session shows up in the app under its project.
 In Codex, type `/hooks` once and trust airband's hooks.
