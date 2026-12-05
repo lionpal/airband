@@ -20,7 +20,7 @@ struct AirbandMacApp: App {
     var body: some Scene {
         // one window, as the phone has one screen: a second would be a second chat of the same desk
         Window("airband", id: "main") {
-            // the chat, or the grid of agents at work in its place (Grid.swift)
+            // the chat, or the grid of agents at work in its place (MacRoot.swift)
             MacRoot()
                 .environmentObject(model)
                 .onAppear { Timings.mark("shown") }
@@ -54,7 +54,7 @@ extension FocusedValues {
 struct MacCommands: Commands {
     @ObservedObject var model: RadioModel
     @FocusedValue(\.feedActions) private var actions
-    @ObservedObject var grid = MacGrid.shared
+    @ObservedObject var grid = GridShown.shared
 
     var body: some Commands {
         CommandGroup(before: .toolbar) {

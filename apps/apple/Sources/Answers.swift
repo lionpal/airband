@@ -42,6 +42,11 @@ struct AskCard: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
+extension AnswerButton {
+    /// Drawn green: Allow on a request for leave (as `Answers.leave` draws it), or the answer the agent itself
+    /// recommended (as `Answers.choice` does). The grid's small answers colour themselves by it.
+    var green: Bool { tapped == .allow || recommended }
+}
 /// The answer row under a question, as the core gives it: the agent's choices, then a small one that hands the
 /// decision back to the agent.
 struct Answers: View {

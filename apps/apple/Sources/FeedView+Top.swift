@@ -62,6 +62,17 @@ extension FeedView {
                 .accessibilityLabel(model.view.poked.isEmpty ? "Poke" : "Poke " + model.view.poked.map(\.callsign).joined(separator: ", "))
                 .accessibilityHint("Tells every agent that has stopped without finishing to keep going") }
             }
+            #if os(iOS)
+            if pad && model.paired {
+                // an iPad's way to the grid of agents at work, and back to the chat; Command-G with a keyboard
+                Button { grid.on.toggle() } label: {
+                    RoundIcon(padGrid ? "bubble.left.and.bubble.right" : "square.grid.2x2", side: 40, glyph: 17, weight: .semibold)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("g", modifiers: .command)
+                .accessibilityLabel(padGrid ? "Chat" : "Grid")
+            }
+            #endif
         }
         .padding(.leading, 8).padding(.trailing, 12).padding(.top, 2).padding(.bottom, 6)
     }

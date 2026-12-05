@@ -1,45 +1,20 @@
-// The Mac's grid: every agent at work or waiting on him, each a small live window on its own chat, grouped by
-// team, the way a wall of cameras shows every room at once. One click opens that agent's chat. Who is shown is the
-// core's typed state alone (`AgentState`): working, or asking him. The grid lays itself out by the window's width.
+// The grid: every agent at work or waiting on him, each a small live window on its own chat, grouped by team, the
+// way a wall of cameras shows every room at once. One tap opens that agent's chat. Who is shown is the core's typed
+// state alone (`AgentState`): working, or asking him. The grid lays itself out by the width it has. The Mac shows
+// it in place of the window's chat (Mac/MacRoot.swift); an iPad in place of the chat beside its list (FeedView).
 import SwiftUI
 
-/// Whether the grid is up in place of the chat: the toolbar's button and the View menu's item both turn it.
-final class MacGrid: ObservableObject {
-    static let shared = MacGrid()
-    @Published var on = UserDefaults.standard.bool(forKey: "airband.mac.grid") {
-        didSet { UserDefaults.standard.set(on, forKey: "airband.mac.grid") }
-    }
-}
-
-/// The window's screen: the chat, with the grid over it while it is up. The chat stays underneath, so its menus,
-/// sheets and place are as he left them when he comes back.
-struct MacRoot: View {
-    @EnvironmentObject var model: RadioModel
-    @ObservedObject var grid = MacGrid.shared
-    private var showing: Bool { grid.on && model.paired }
-
-    var body: some View {
-        ZStack {
-            FeedView()
-                .opacity(showing ? 0 : 1)
-                .allowsHitTesting(!showing)
-                .accessibilityHidden(showing)
-            if showing {
-                AgentGrid { agent in
-                    model.look(agent: agent)
-                    grid.on = false
-                }
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { grid.on.toggle() } label: {
-                    Image(systemName: showing ? "bubble.left.and.bubble.right" : "square.grid.2x2")
-                }
-                .help(showing ? "Chat" : "Grid")
-                .disabled(!model.paired)
-            }
-        }
+/// Whether the grid is up in place of the chat: on a Mac the toolbar's button and the View menu's item turn it, on
+/// an iPad the button at the top and Command-G.
+final class GridShown: ObservableObject {
+    static let shared = GridShown()
+    #if os(macOS)
+    private static let key = "airband.mac.grid"
+    #else
+    private static let key = "airband.grid"
+    #endif
+    @Published var on = UserDefaults.standard.bool(forKey: GridShown.key) {
+        didSet { UserDefaults.standard.set(on, forKey: GridShown.key) }
     }
 }
 
@@ -72,7 +47,7 @@ struct AgentGrid: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.ground)
         .foregroundStyle(Palette.ink)
-        #if DEBUG
+        #if DEBUG && os(macOS)
         // development only: `-airband.devGridShot <file>` draws the grid into a PNG a few seconds after it opens,
         // for a screenshot (the window's own picture, DevShot, comes out blank with a lazy grid in it)
         .task {
@@ -214,8 +189,8 @@ private struct GridLine: View {
             Button { model.tap(m, b.tapped) } label: {
                 Text(b.words).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                     .padding(.horizontal, 10).frame(minHeight: 26)
-                    .background(b.recommended ? Palette.signal : Palette.raised, in: Capsule())
-                    .foregroundStyle(b.recommended ? Palette.ground : Palette.ink)
+                    .background(b.green ? Palette.signal : Palette.raised, in: Capsule())
+                    .foregroundStyle(b.green ? Palette.ground : Palette.ink)
             }
             .buttonStyle(.plain)
         }
