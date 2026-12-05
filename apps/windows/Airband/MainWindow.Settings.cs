@@ -88,6 +88,9 @@ public sealed partial class MainWindow
     /// the core names it to him.
     async void AskMain()
     {
+        // drawn before the window is laid out (paired with several at launch): a dialog has nowhere to show yet, and
+        // showing it anyway ends the app. The next draw asks.
+        if (Root.XamlRoot is null) return;
         askingMain = true;
         var list = new StackPanel { Spacing = 6 };
         var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = Radio.Said.MainComputer, Content = list };
