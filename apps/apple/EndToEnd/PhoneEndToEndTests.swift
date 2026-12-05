@@ -209,7 +209,7 @@ final class PhonePushTests: XCTestCase {
         func ask(_ kind: String, asking: Bool = true) throws -> (push: Tower.Push, plain: UNNotificationContent, content: UNNotificationContent, how: NoticeHow, line: ChatMessage) {
             let (pushes, added) = (try tower.pushes().count, shown.added.count)
             if asking { try tower.ask(kind) }
-            // the next that shows a line on this phone: one taking another down may come before it
+            // the next that shows a line on this phone: a count of those waiting may come before it
             let push = try XCTUnwrap(tower.next(after: pushes, to: address, within: 60, shown) { if case .opened = opening($0, pairing) { true } else { false } }, "the tower woke the phone for the \(kind)")
             let plain = try XCTUnwrap(shown.plain(of: push, within: 30), "the simulator showed the push for the \(kind)")
             let (content, how) = try openedNotice(UNNotificationRequest(identifier: UUID().uuidString, content: push.came(), trigger: nil)) { content, how in
@@ -220,7 +220,7 @@ final class PhonePushTests: XCTestCase {
             XCTAssertEqual(folder.notices().dropFirst(kept).last?.how, how, "and how is kept for the connection record")
             XCTAssertEqual(shown.added.dropFirst(added).first?.categoryIdentifier, content.categoryIdentifier)
             // with no extension run, the simulator shows the few words Apple was handed, and no more
-            XCTAssertEqual([plain.title, plain.body], [push.payload.aps.alert.title, push.payload.aps.alert.body], kind)
+            XCTAssertEqual([plain.title, plain.body], [push.payload.aps.alert?.title, push.payload.aps.alert?.body], kind)
             // opened, it is the chat's line: by whom, under its id
             let line = try phone.line(try XCTUnwrap(carried(content.userInfo)?.message, kind))
             XCTAssertEqual(content.title, line.from, kind)
@@ -257,42 +257,49 @@ final class PhonePushTests: XCTestCase {
         guard case .opened(_, .permitAfterReading, true) = long.how else { return XCTFail("\(long.how)") }
         XCTAssertEqual(categories[NoticeButtons.permitAfterReading], [noticeDenyId(), NoticeButtons.typed])
 
-        // a request whose tool gives it 8 seconds: when they are up its line is no longer news, and a quiet
-        // notification under the same tag takes it down, showing nothing
+        // a request whose tool gives it 8 seconds: when they are up its line is no longer news, and its
+        // notification stays where it is, in his history: nothing is sent to take it down
         let brief = try ask("brief-permission")
         XCTAssertEqual(brief.content.interruptionLevel, .timeSensitive)
         guard case .opened(let briefLine, .permit, true) = brief.how else { return XCTFail("\(brief.how)") }
         let briefTag = try XCTUnwrap(carried(brief.content.userInfo)?.tag)
-        XCTAssertEqual(brief.push.collapse, briefTag, "kept under its line's tag, for what follows to take its place")
+        XCTAssertEqual(brief.push.collapse, briefTag, "kept under its line's tag, for newer words to take its place")
         XCTAssertNotEqual(brief.push.collapse, briefLine, "never its line's id")
-        let over = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(briefLine, _, _, _) = opening($0, pairing) { true } else { false } })
-        XCTAssertEqual(over.collapse, briefTag)
-        XCTAssertNil(over.payload.aps.sound, "Apple is asked for no sound")
-        XCTAssertEqual(over.payload.aps.interruptionLevel, "passive", "and to light nothing, if the phone cannot open it")
-        let (nothing, takenHow) = try openedNotice(UNNotificationRequest(identifier: UUID().uuidString, content: over.came(), trigger: nil))
-        XCTAssertEqual([nothing.title, nothing.body], ["", ""], "nothing is shown in its place")
-        XCTAssertEqual(takenHow, .withdrawn(message: briefLine, why: .notRead(reason: .permissionEnded)))
+        _ = try phone.until("the brief request is over", seconds: 60) { view in view.feed.first { $0.id == briefLine && $0.options.isEmpty } }
+        // what the computer would send for it comes within moments of its end: none comes
+        XCTAssertFalse(shown.until(10) { ((try? tower.pushes()) ?? []).dropFirst(start).contains { if case .withdrawn = opening($0, pairing) { true } else { false } } }, "nothing takes a notification down")
 
         // what reached the push service, as Apple is handed it: an alert, at once, for this app, that the
-        // phone may change, carrying nothing readable but the same few words
+        // phone may change, carrying nothing readable but the same few words; or a count of those waiting on him,
+        // to the app in the background, carrying nothing readable at all and never shown
         // each is handed to the simulator after the push service took it: the last may still be on its way
         XCTAssertTrue(shown.until(60) { ((try? tower.pushes()) ?? []).dropFirst(start).allSatisfy { $0.to != address || $0.delivered } }, "every push reached the simulator")
         let pushes = try tower.pushes().dropFirst(start).filter { $0.to == address }
         let shows = pushes.filter { if case .opened = opening($0, pairing) { true } else { false } }
         XCTAssertEqual(shows.count, 5, "one each")
         // unopened, the report in its few words, and each of the four that need him in the same other few
-        XCTAssertEqual(shows.map(\.payload.aps.alert.body), [report.push.payload.aps.alert.body] + Array(repeating: question.push.payload.aps.alert.body, count: 4))
+        XCTAssertEqual(shows.map(\.payload.aps.alert?.body), [report.push.payload.aps.alert?.body] + Array(repeating: question.push.payload.aps.alert?.body, count: 4))
         XCTAssertTrue(shows.allSatisfy { $0.payload.aps.sound != nil && $0.payload.aps.interruptionLevel == nil }, "each one shown is heard")
-        // the report, which the question from its agent took the place of, and the brief request, once over
-        let downs = pushes.compactMap { if case .withdrawn(let line, _, let why, _) = opening($0, pairing) { (line, why) } else { nil } }
-        XCTAssertEqual(downs.map(\.1), [.notRead(reason: .superseded), .notRead(reason: .permissionEnded)])
-        XCTAssertEqual(downs.first?.0, carried(report.content.userInfo)?.message)
-        for push in pushes {
+        // the report the question took the place of, and the brief request once over, keep their notifications
+        XCTAssertFalse(pushes.contains { if case .withdrawn = opening($0, pairing) { true } else { false } }, "nothing is taken down")
+        for push in shows {
             XCTAssertEqual([push.to, push.pushType, push.priority, push.topic], [address, "alert", "10", "dev.airband.app"])
             XCTAssertTrue(push.delivered)
             XCTAssertEqual(push.payload.aps.mutableContent, 1)
-            XCTAssertEqual(push.payload.aps.alert.title, report.push.payload.aps.alert.title, "the same few words above each")
+            XCTAssertEqual(push.payload.aps.alert?.title, report.push.payload.aps.alert?.title, "the same few words above each")
             XCTAssertNotNil(push.collapse, "every one is kept under its line's tag")
+        }
+        for push in pushes where push.pushType != "alert" {
+            guard case .counted = opening(push, pairing) else { return XCTFail("only a count goes unshown: \(opening(push, pairing))") }
+            XCTAssertEqual([push.to, push.pushType, push.priority, push.topic], [address, "background", "5", "dev.airband.app"])
+            XCTAssertNil(push.payload.aps.alert, "no words of the relay's to show")
+            XCTAssertNil(push.payload.aps.sound)
+            XCTAssertEqual(push.payload.aps.contentAvailable, 1)
+            XCTAssertNil(push.collapse, "about no line")
+            // were the extension ever handed one, it shows nothing
+            let (nothing, how) = try openedNotice(UNNotificationRequest(identifier: UUID().uuidString, content: push.came(), trigger: nil))
+            XCTAssertEqual([nothing.title, nothing.body], ["", ""])
+            XCTAssertEqual(how, .counted)
         }
 
         // one no pairing here opens is still shown, in the push service's few words, and why is kept
@@ -304,13 +311,13 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(folder.notices().last?.how, .plain(why: .noPairingOpensIt), "and why, for the connection record")
     }
 
-    /// A notification's life: a report wakes the phone; a question from the same agent takes its place, and the
-    /// report's notification is taken down under the tag it was shown under, with nothing in its place. Opened
-    /// from the question's notification, the app follows the chat to it and shows it, in the words the
-    /// notification had; turned on, reading aloud reads those words, with only who said it in front, and never
-    /// the report it took the place of. A question heard and not answered is read again as a reminder in its
-    /// notification's words, and read before he answers it in them too.
-    func testWhatANotificationSaysIsTheChatsLineUntilItIsTakenDown() throws {
+    /// A notification's life: a report wakes the phone; a question from the same agent takes its place in the
+    /// reading queue, and the report's notification stays on the phone, in his history. Opened from the
+    /// question's notification, the app follows the chat to it and shows it, in the words the notification had;
+    /// turned on, reading aloud reads those words, with only who said it in front, and never the report it took
+    /// the place of. A question heard and not answered is read again as a reminder in its notification's words,
+    /// and read before he answers it in them too.
+    func testWhatANotificationSaysIsTheChatsLineAndItStaysInHisHistory() throws {
         let tower = try Tower()
         let pairing = try tower.pair()
         let before = Keychain.links()
@@ -359,15 +366,11 @@ final class PhonePushTests: XCTestCase {
 
         try tower.ask("news-question")
         let question = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .opened(let n) = opening($0, pairing) { n.message != reportLine } else { false } }, "the question woke the phone")
-        let down = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(reportLine, _, _, _) = opening($0, pairing) { true } else { false } }, "the report it took the place of is taken down")
-        XCTAssertEqual(down.collapse, report.collapse, "under the tag it was shown under")
-        XCTAssertNil(down.payload.aps.sound)
-        let (nothing, how) = try deliver(down)
-        XCTAssertEqual([nothing.title, nothing.body], ["", ""], "nothing in its place")
-        XCTAssertEqual(how, .withdrawn(message: reportLine, why: .notRead(reason: .superseded)))
-        XCTAssertTrue(shown.until(20) { !delivered().contains(report.collapse ?? "") }, "it is no longer on the phone")
         let (asked, _) = try deliver(question)
         XCTAssertTrue(delivered().contains(question.collapse ?? ""))
+        // the report is no longer news: what the computer would send for it comes within moments, and none comes
+        XCTAssertFalse(shown.until(10) { ((try? tower.pushes()) ?? []).dropFirst(start).contains { $0.to == address && $0.collapse == report.collapse && $0.payload.sealed != report.payload.sealed } }, "nothing more is sent under the report's tag")
+        XCTAssertTrue(delivered().contains(report.collapse ?? ""), "the report's notification is still on the phone")
 
         // he taps the question's notification: the chat is followed to it, then it is there, in its words
         let info = try XCTUnwrap(carried(asked.userInfo))

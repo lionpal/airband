@@ -1,4 +1,4 @@
-//! The tests of waking his phone and taking its notifications down.
+//! The tests of waking his phone, and of leaving what he was woken with where it is.
 use super::*;
 
 fn line(inner: &mut Inner, id: &str, kind: Option<Kind>, short: Option<&str>) -> Entry {
@@ -133,35 +133,35 @@ fn news(inner: &mut Inner, id: &str, kind: Kind, short: &str) {
     let s = inner.sessions[0].clone();
     inner.record(Entry { short: Some(short.into()), aloud: Aloud::Waiting, ..Entry::said(id.into(), &s, Some(kind), "the whole message".into()) });
 }
-fn endings(inner: &mut Inner) -> Vec<(String, Withdrawn)> {
-    std::mem::take(&mut inner.ended).into_iter().map(|e| (e.id, e.why)).collect()
+fn endings(inner: &mut Inner) -> Vec<String> {
+    std::mem::take(&mut inner.ended)
 }
 
-/// Every way a line stops being news ends it once, typed with why, whatever kind of line it is: what a
-/// notification it woke a phone with is taken down by. Nothing else ends one.
+/// Every way a line stops being news ends it once, whatever kind of line it is: the tower stops counting its
+/// notification as shown (it is not sent again in newer words). Nothing else ends one.
 #[test]
-fn every_way_a_line_stops_being_news_ends_its_notification_once() {
+fn every_way_a_line_stops_being_news_ends_it_once() {
     use airband_core::radio::NotRead;
     let mut inner = tower();
     let agent = inner.sessions[0].agent.id.clone();
     // a newer line from its agent: the older one is superseded
     news(&mut inner, "r1", Kind::Report, "Shipped.");
     inner.supersede(&agent, false);
-    assert_eq!(endings(&mut inner), [("r1".to_string(), Withdrawn::NotRead { reason: NotRead::Superseded })]);
+    assert_eq!(endings(&mut inner), ["r1"]);
     // he answered its agent
     news(&mut inner, "q1", Kind::NeedsYou, "Ship it?");
     inner.no_longer_waiting(&agent);
-    assert_eq!(endings(&mut inner), [("q1".to_string(), Withdrawn::NotRead { reason: NotRead::Answered })]);
+    assert_eq!(endings(&mut inner), ["q1"]);
     // heard aloud
     news(&mut inner, "r2", Kind::Report, "Merged.");
     inner.set_aloud("r2", Aloud::Handed { radio: "car".into(), at: 1 });
     assert!(endings(&mut inner).is_empty(), "handed to a radio is still on its way to him");
     inner.set_aloud("r2", Aloud::Heard { radio: "car".into(), at: 2 });
-    assert_eq!(endings(&mut inner), [("r2".to_string(), Withdrawn::Heard)]);
+    assert_eq!(endings(&mut inner), ["r2"]);
     // a request for leave that is over, the same way as any other line
     news(&mut inner, "c1", Kind::NeedsYou, "Wants to run `ls`. Allow?");
     inner.close_line("c1", permit::RequestEnded::RanOut);
-    assert_eq!(endings(&mut inner), [("c1".to_string(), Withdrawn::NotRead { reason: NotRead::PermissionEnded })]);
+    assert_eq!(endings(&mut inner), ["c1"]);
     // once over, it is over: nothing ends it a second time
     inner.set_aloud("r1", Aloud::dropped(NotRead::Stale));
     inner.set_aloud("r2", Aloud::dropped(NotRead::Superseded));
@@ -176,9 +176,9 @@ fn every_way_a_line_stops_being_news_ends_its_notification_once() {
 }
 
 /// The chat says whether a line is news, and sends it again the moment that changes, so a phone's tile
-/// follows the line as its notification does.
+/// follows the line.
 #[test]
-fn the_chat_says_a_line_is_news_until_its_notification_is_taken_down() {
+fn the_chat_says_a_line_is_news_until_it_is_not() {
     let mut inner = tower();
     news(&mut inner, "r1", Kind::Report, "Shipped.");
     let line = |inner: &Inner| inner.message(inner.log.iter().find(|e| e.id == "r1").unwrap());
@@ -194,28 +194,31 @@ fn the_chat_says_a_line_is_news_until_its_notification_is_taken_down() {
     assert!(!inner.message(inner.log.iter().find(|e| e.id == "f1").unwrap()).news);
 }
 
-/// What the relay is handed: sealed with the pairing's key, under the line's tag and never its id, for what
-/// shows a line and for what takes it down alike; the second quiet, and opening to nothing but the line's id
-/// and why.
+/// What the relay is handed: sealed with the pairing's key. A line is shown under its tag and never its id, and
+/// newer words for it under the same tag, softly; a count goes under no tag, quiet (to the app in the background,
+/// never shown), and opens to the count alone. Nothing in the clear names the line or says its words.
 #[test]
-fn a_notification_and_what_takes_it_down_go_under_one_tag_that_says_nothing_of_the_line() {
+fn a_notification_goes_under_a_tag_that_says_nothing_of_the_line_and_a_count_under_none() {
     let mut inner = tower();
     news(&mut inner, "line1", Kind::NeedsYou, "Rewrite or leave?");
     let keys = Keys::derive(&airband_core::relay::new_secret()).unwrap();
     let target = PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) };
     let shown = Pushed::Show { notice: notice(&inner, &inner.log[0], "mini") };
-    let why = Withdrawn::NotRead { reason: airband_core::radio::NotRead::Superseded };
+    let again = Pushed::Show { notice: Notice { replacing: true, ..notice(&inner, &inner.log[0], "mini") } };
     let [show] = requests(&keys, shown.clone(), std::slice::from_ref(&target)).unwrap().try_into().unwrap();
-    let [down] = requests(&keys, Pushed::Withdraw { id: "line1".into(), why, asking: Some(1) }, std::slice::from_ref(&target)).unwrap().try_into().unwrap();
+    let [newer] = requests(&keys, again, std::slice::from_ref(&target)).unwrap().try_into().unwrap();
+    let [count] = requests(&keys, Pushed::Count { asking: 1 }, std::slice::from_ref(&target)).unwrap().try_into().unwrap();
     let tag = keys.notice_tag("line1");
-    assert_eq!((show.replaces.as_deref(), down.replaces.as_deref()), (Some(tag.as_str()), Some(tag.as_str())));
-    assert!(show.well_formed() && down.well_formed());
-    assert!((show.question, show.quiet) == (true, false) && (down.question, down.quiet) == (false, true));
+    assert_eq!((show.replaces.as_deref(), newer.replaces.as_deref(), count.replaces.as_deref()), (Some(tag.as_str()), Some(tag.as_str()), None));
+    assert!(show.well_formed() && newer.well_formed() && count.well_formed());
+    assert_eq!((show.question, show.quiet, show.passive), (true, false, false), "a question, shown");
+    assert_eq!((newer.question, newer.quiet, newer.passive), (true, false, true), "shown softly, and still a question if the phone cannot open it");
+    assert_eq!((count.question, count.quiet, count.passive), (false, true, false), "never shown");
     let open = |r: &PushRequest| serde_json::from_slice::<Pushed>(&keys.open(Direction::Push, &airband_core::encode::unbase64(&r.sealed).unwrap()).unwrap()).unwrap();
     assert_eq!(open(&show), shown);
-    assert_eq!(open(&down), Pushed::Withdraw { id: "line1".into(), why, asking: Some(1) });
+    assert_eq!(open(&count), Pushed::Count { asking: 1 });
     // nothing in the clear names the line or says its words
-    let plain = serde_json::to_string(&PushRequest { sealed: String::new(), ..down }).unwrap() + &serde_json::to_string(&PushRequest { sealed: String::new(), ..show }).unwrap();
+    let plain = serde_json::to_string(&PushRequest { sealed: String::new(), ..count }).unwrap() + &serde_json::to_string(&PushRequest { sealed: String::new(), ..show }).unwrap();
     assert!(!plain.contains("line1") && !plain.contains("Rewrite"), "{plain}");
 }
 
@@ -274,13 +277,13 @@ fn a_question_its_answers_and_its_reminder_say_the_chats_words() {
 #[tokio::test(flavor = "multi_thread")]
 async fn watching_for_ended_lines_does_not_wake_the_tower_itself() {
     let app = super::super::http::tests::app_with("push-still", serde_json::json!({}));
-    let watcher = tokio::spawn(withdraw_ended(app.clone()));
+    let watcher = tokio::spawn(forget_ended(app.clone()));
     tokio::time::sleep(Duration::from_millis(200)).await;
     let was = *app.changed.borrow();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(*app.changed.borrow(), was, "the tower changed with nothing to change");
     // one that does stop is still taken, and the watch goes still again after
-    app.change().ended.push(Ending { id: "a".into(), why: Withdrawn::Heard, by: None });
+    app.change().ended.push("a".into());
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(app.read().ended.is_empty(), "taken once there was one");
     let was = *app.changed.borrow();
@@ -289,63 +292,51 @@ async fn watching_for_ended_lines_does_not_wake_the_tower_itself() {
     watcher.abort();
 }
 
-/// A line that stops being news has its notification taken down on each phone woken for it, but the one
-/// that has it done with; one that stops while its notification is still on the way is taken down once that
-/// is sent; and a line on screen on one device is taken down on the others.
+/// A line that stops being news, however it ended, leaves its notification on every phone woken for it: nothing
+/// is sent to any phone. It is only no longer counted as shown, so it is never sent again in newer words; one
+/// that stops while its notification is on its way is let go once that is sent. A line on screen on one
+/// device is not sent there again, and stays counted as shown on the others.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_notification_is_taken_down_on_every_phone_but_the_one_done_with_it() {
+async fn a_line_no_longer_news_leaves_its_notification_on_every_phone() {
     let (phone, pad) = (config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() }, config::PairedRadio { name: "pad".into(), secret: airband_core::relay::new_secret().into() });
     let (p, d) = (channel_of(&phone).unwrap(), channel_of(&pad).unwrap());
-    let app = super::super::http::tests::app_with("push-down", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear(), pad.in_the_clear()] }));
+    let app = super::super::http::tests::app_with("push-kept", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear(), pad.in_the_clear()] }));
     for radio in [&p, &d] {
         register(&app, radio, PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
     }
-    // which of the two each line's notification was taken down on, as the log says it
-    let (pt, dt) = (radio_tag(&p), radio_tag(&d));
-    let taken_down = |id: &str| {
-        let lines: Vec<String> = super::super::logged::take().into_iter().filter(|l| l.contains(&format!("for line {id} (no longer news)"))).collect();
-        [&pt, &dt].into_iter().filter(|t| lines.iter().any(|l| l.contains(&format!("wake {t} ")))).cloned().collect::<Vec<_>>()
-    };
-    // the relay named answers nothing; how long that takes to be known differs by system (on Windows a
-    // refused connection is tried again for seconds), so each pass is awaited to its end, never timed
-    super::super::logged::take();
-    // shown on both, then superseded: taken down on both
+    let counted = |id: &str| crate::lock::held(&app.push.shown).get(id).map(|w| w.radios.clone());
+    // shown on both, then superseded: nothing sent, and no longer counted as shown
     shown(&app, "a", vec![p.clone(), d.clone()], 1, 1);
-    assert!(matches!(sent(&app, "a"), Sent::Kept));
-    app.change().ended.push(Ending { id: "a".into(), why: Withdrawn::NotRead { reason: airband_core::radio::NotRead::Superseded }, by: None });
-    withdraw_now(&app).await;
-    assert_eq!(taken_down("a"), [pt.clone(), dt.clone()], "taken down on each phone woken for it");
-    // answered from the phone: taken down on the pad alone
-    shown(&app, "b", vec![p.clone(), d.clone()], 2, 2);
-    sent(&app, "b");
-    app.change().ended.push(Ending { id: "b".into(), why: Withdrawn::NotRead { reason: airband_core::radio::NotRead::Answered }, by: Some(p.clone()) });
-    withdraw_now(&app).await;
-    assert_eq!(taken_down("b"), std::slice::from_ref(&dt));
-    // it stops being news while its notification is on its way: taken down once that is sent, not before
+    assert_eq!(sent(&app, "a"), Sent::Done);
+    app.change().ended.push("a".into());
+    forget_now(&app);
+    assert_eq!(counted("a"), None);
+    // it stops being news while its notification is on its way: let go once that is sent, not before
     shown(&app, "c", vec![p.clone()], 3, 3);
-    app.change().ended.push(Ending { id: "c".into(), why: Withdrawn::Heard, by: None });
-    withdraw_now(&app).await;
-    assert!(taken_down("c").is_empty(), "nothing to take down before it is there");
-    let Sent::Ended(w, ending) = sent(&app, "c") else { panic!("handed back to be taken down once sent") };
-    assert_eq!((w.radios, ending.why), (vec![p.clone()], Withdrawn::Heard));
-    // on screen on the phone: the pad's is taken down, and the phone's own app has its own
+    app.change().ended.push("c".into());
+    forget_now(&app);
+    assert_eq!(counted("c"), Some(vec![p.clone()]), "still on its way");
+    assert_eq!(sent(&app, "c"), Sent::Done);
+    assert_eq!(counted("c"), None);
+    // on screen on the phone: not sent there again; still counted on the pad
     let mut inner = tower();
     news(&mut inner, "d", Kind::Report, "Done.");
     let rev = inner.log[0].rev;
     shown(&app, "d", vec![p.clone(), d.clone()], 4, 4);
     sent(&app, "d");
     inner.call(&p).has = rev;
-    read_on(&app, &mut inner, &p);
-    assert_eq!(inner.ended, [Ending { id: "d".into(), why: Withdrawn::Read, by: Some(p.clone()) }]);
-    assert_eq!(crate::lock::held(&app.push.shown).get("d").map(|w| w.radios.clone()), Some(vec![d.clone()]));
-    // and on the one phone woken, on screen there: nothing to send anyone
+    read_on(&app, &inner, &p);
+    assert!(inner.ended.is_empty(), "on screen is not the end of it as news on his other phones");
+    assert_eq!(counted("d"), Some(vec![d.clone()]));
+    // and on the one phone woken, on screen there: on no phone now, let go
     news(&mut inner, "e", Kind::Report, "Done again.");
-    inner.ended.clear();
     shown(&app, "e", vec![p.clone()], 5, 5);
     sent(&app, "e");
     inner.call(&p).has = inner.rev();
-    read_on(&app, &mut inner, &p);
-    assert!(inner.ended.iter().all(|e| e.id != "e") && !crate::lock::held(&app.push.shown).contains_key("e"));
+    read_on(&app, &inner, &p);
+    assert_eq!(counted("e"), None);
+    // none of it asked the relay for anything
+    assert!(crate::lock::held(&app.push.asked).is_empty(), "{:?}", crate::lock::held(&app.push.asked));
     // what is shown is kept across a restart
     app.flush();
     assert!(app.store.notified().unwrap().contains_key("d"));
@@ -409,8 +400,8 @@ const HIS_WORDS: &str = "move the umbrella order to friday";
 /// The tower could not tell who his words were for while he was away from the app: his phone is woken once,
 /// with the question, its candidates in the tower's order and his words, all sealed; nothing in what the relay
 /// and Apple are handed names an agent or says a word of his. His answer from the notification sends the
-/// words held to the agent he picked, once; a second answer sends nothing and says why; and the notification is
-/// taken down once the question is settled.
+/// words held to the agent he picked, once; a second answer sends nothing and says why; and the notification
+/// stays: nothing is sent to take it down once the question is settled.
 #[tokio::test(flavor = "multi_thread")]
 async fn words_he_has_to_say_who_they_are_for_reach_him_as_one_sealed_notification_and_go_once() {
     let (app, radio, keys, ways) = asking_tower("who-for-away");
@@ -455,8 +446,8 @@ async fn words_he_has_to_say_who_they_are_for_reach_him_as_one_sealed_notificati
     assert_eq!((answered.settles.as_ref(), answered.stale_answer.as_ref()), (Some(&question), None));
     let delivered = crate::lock::held(&ways.0).clone();
     assert!(matches!(delivered.as_slice(), [(agent, words)] if *agent == asked.ask[1].as_str() && words.ends_with(HIS_WORDS)), "the words held, to the agent picked");
-    // and the notification is taken down: there is nothing left to answer
-    assert!(app.read().ended.iter().any(|e| e.id == question.as_str() && e.why == Withdrawn::NotRead { reason: airband_core::radio::NotRead::Answered }));
+    // settled: no longer counted as shown, and nothing goes to his phone for it
+    assert!(app.read().ended.iter().any(|e| e == question.as_str()));
     // a second answer, for the other: nothing goes, and he is told why by kind
     let again = said(&app, &radio, pick("u3", &asked.ask[0])).await;
     assert_eq!(again.stale_answer, Some(airband_core::radio::StaleAnswer { question: question.clone(), why: airband_core::radio::Stale::Sent }));
@@ -598,10 +589,10 @@ fn a_radio_is_behind_while_its_badge_may_show_more_than_wait_now() {
     assert_eq!(crate::lock::held(&app.push.badges).get(&d), Some(&0));
 }
 
-/// Fewer agents wait on him and no notification was taken down for it: each phone that may show more is sent a
-/// withdrawal of the line that stopped asking, quiet, carrying the new count.
+/// Fewer agents wait on him: each phone that may show more is sent the new count alone, quiet (to its app in the
+/// background, never shown), under no tag. Nothing takes down the notification he was woken with.
 #[tokio::test(flavor = "multi_thread")]
-async fn fewer_waiting_on_him_brings_the_badge_down_with_a_quiet_withdrawal() {
+async fn fewer_waiting_on_him_brings_the_badge_down_with_a_quiet_count() {
     let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
     let (radio, keys) = (channel_of(&phone).unwrap(), Keys::derive(&phone.secret).unwrap());
     let app = super::super::http::tests::app_with("push-badge-down", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()] }));
@@ -634,9 +625,9 @@ async fn fewer_waiting_on_him_brings_the_badge_down_with_a_quiet_withdrawal() {
     watcher.abort();
     let [(to, ask)] = asked.try_into().expect("one push");
     assert_eq!(to, radio);
-    // quiet, under the tag of the line that stopped asking, and sealed: neither the relay nor Apple learns a count
-    assert!(ask.quiet && !ask.question);
-    assert_eq!(ask.replaces, Some(keys.notice_tag("q")));
+    // quiet, under no tag, and sealed: neither the relay nor Apple learns a count, and no notification is touched
+    assert!(ask.quiet && !ask.question && !ask.passive);
+    assert_eq!(ask.replaces, None);
     let opened: Pushed = serde_json::from_slice(&keys.open(Direction::Push, &airband_core::encode::unbase64(&ask.sealed).unwrap()).unwrap()).unwrap();
-    assert_eq!(opened, Pushed::Withdraw { id: "q".into(), why: Withdrawn::NotRead { reason: airband_core::radio::NotRead::Answered }, asking: Some(0) });
+    assert_eq!(opened, Pushed::Count { asking: 0 });
 }

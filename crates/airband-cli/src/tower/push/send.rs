@@ -10,16 +10,14 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
     let (Some(relay), Some(pairing)) = (cfg.relay.clone(), cfg.pairings.iter().find(|p| channel_of(p).as_deref() == Some(radio))) else { return };
     let Ok(keys) = Keys::derive(&pairing.secret) else { return };
     let what = match &pushed {
-        Pushed::Withdraw { id, asking, .. } => format!("line {id} (no longer news){}", asking.map_or_else(String::new, |n| format!(", {n} agents waiting here"))),
+        // never sent by this tower: what an older one sent to take a notification down
+        Pushed::Withdraw { id, .. } => format!("line {id} (no longer news)"),
+        Pushed::Count { asking } => format!("its badge ({asking} agents waiting here), in the background"),
         Pushed::Show { notice: n } if n.who_for.is_some() => format!("question {} (who the words are for)", n.id),
         Pushed::Show { notice: n } => format!("line {} ({}{})", n.id, if n.permission { "permission" } else if n.kind == Some(Kind::NeedsYou) { "question" } else { "report" }, if n.replacing { ", in newer words, quietly in place of the one shown" } else { "" }),
     };
-    let (line, withdraw) = match &pushed {
-        Pushed::Withdraw { id, .. } => (id.clone(), true),
-        Pushed::Show { notice: n } => (n.id.clone(), false),
-    };
-    let asking = pushed.asking();
-    let record = |came: super::super::status::Pushed| app.trail.pushed(super::super::status::PushAsked { radio: radio.to_string(), line: line.clone(), withdraw, came });
+    let (line, asking) = (pushed.line().map(String::from), pushed.asking());
+    let record = |came: super::super::status::Pushed| app.trail.pushed(super::super::status::PushAsked { radio: radio.to_string(), line: line.clone(), came });
     let Some(asks) = requests(&keys, pushed, targets) else {
         record(super::super::status::Pushed::TooLong);
         return log(format!("push: {what} is too long to send to {}", radio_tag(radio)));
@@ -101,14 +99,15 @@ pub(super) fn requests(keys: &Keys, mut pushed: Pushed, targets: &[PushTarget]) 
         note.cut |= note.permission;
     };
     let sealed = airband_core::encode::base64(&sealed);
-    // every notification about a line is kept under its tag: what takes one down takes its place
-    let replaces = Some(keys.notice_tag(pushed.line()));
-    // newer words in place of one shown are as quiet as what takes one down: he was woken for it once
-    let (question, quiet, until) = match &pushed {
-        Pushed::Show { notice } => (notice.kind == Some(Kind::NeedsYou), notice.replacing, notice.until),
-        Pushed::Withdraw { .. } => (false, true, None),
+    // every notification about a line is kept under its tag: newer words for it take its place
+    let replaces = pushed.line().map(|line| keys.notice_tag(line));
+    // Newer words in place of one shown are shown softly: he was woken for it once. A count is quiet: it goes to
+    // the app in the background and nothing is shown for it, so no stand-in words can appear in his notifications.
+    let (question, quiet, passive, until) = match &pushed {
+        Pushed::Show { notice } => (notice.kind == Some(Kind::NeedsYou), false, notice.replacing, notice.until),
+        Pushed::Count { .. } | Pushed::Withdraw { .. } => (false, true, false, None),
     };
-    Some(targets.iter().map(|t| PushRequest { provider: t.provider, to: t.token.clone(), sealed: sealed.clone(), question, replaces: replaces.clone(), quiet, until }).collect())
+    Some(targets.iter().map(|t| PushRequest { provider: t.provider, to: t.token.clone(), sealed: sealed.clone(), question, replaces: replaces.clone(), quiet, passive, until }).collect())
 }
 
 /// What a radio is called where he reads about it (the log, `airband status`): the name its pairing was given,

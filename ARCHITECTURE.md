@@ -383,9 +383,10 @@ offer. All of it is worked out in the core, so every host shows the same thing.
 What deserves a notification is the tower's decision (`tower/push/`): a question, a report, a message no model read (`unjudged`), a permission card,
 when the phone is neither on a call nor showing the chat, and only while the line is news. The tower seals it and
 the relay hands it to the push service, so neither can read it. One line, one notification, in the chat's words,
-kept under the line's tag: when the line stops being news (its place in the reading queue ends for any reason, the
-one change `Inner::set_aloud`, or he has it on screen on another device) the phone is sent a sealed withdrawal
-under the same tag and the notification is removed (`push::withdraw_ended`). Opened from a notification, the app
+kept under the line's tag. Once shown it stays in his notification history: when the line stops being news (its
+place in the reading queue ends for any reason, the one change `Inner::set_aloud`) nothing is sent to the phone,
+and the tower only stops counting it as shown (`push::forget_ended`). When fewer agents wait on him, a phone is
+sent the new count alone for its icon badge, quiet: to the app in the background, never shown. Opened from a notification, the app
 shows the line at once in the notification's words and asks that computer for its chat afresh; the chat's own line
 takes its place when the chat reaches the line's change count, and a computer that is not answering is said to be
 (`Desk::open_message`, `DeskView::opening`). Each push also asks iOS to give the app a moment behind the lock

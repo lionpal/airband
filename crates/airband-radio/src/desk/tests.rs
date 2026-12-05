@@ -333,7 +333,7 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let open = |links: Vec<String>, sealed: String, colours: HashMap<String, u8>| match open_notice(links, Some(sealed), colours) {
         NoticeOpening::Opened { notice } => Ok(notice),
         NoticeOpening::Plain { why } => Err(why),
-        NoticeOpening::Withdrawn { .. } => panic!("a notification to show was taken as one taking another down"),
+        NoticeOpening::Withdrawn { .. } | NoticeOpening::Counted { .. } => panic!("a notification to show was taken as one that shows nothing"),
     };
     let got = open(vec![link(&mini), link(&laptop)], seal(&question), [(format!("{}//work/shop", keys.channel), 2)].into()).unwrap();
     assert_eq!(got.buttons, NoticeButtonSet::Answers);
@@ -379,12 +379,15 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     // kept under the line's tag, which the tower gave the push service too; with the line's change count, for
     // the app to follow the chat to before it shows it
     assert_eq!((got.tag.clone(), got.rev), (keys.notice_tag("m1"), 7));
-    // one that takes it down when it is no longer news names the same tag, and shows nothing
+    // what an older computer sends when the line is no longer news names the same tag; nothing is shown for it,
+    // and the host leaves the notification it names where it is
     let why = Withdrawn::NotRead { reason: NotRead::Superseded };
     assert_eq!(open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why, asking: None })), Default::default()), NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why, asking: None });
     // and says how many wait on him there now, by that computer, when it says
     let fewer = open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why, asking: Some(1) })), Default::default());
     assert_eq!(fewer, NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why, asking: Some(NoticeAsking { computer: keys.channel.clone(), asking: 1 }) });
+    // a count alone, by that computer: about no line
+    assert_eq!(open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Count { asking: 2 })), Default::default()), NoticeOpening::Counted { asking: NoticeAsking { computer: keys.channel.clone(), asking: 2 } });
     // not by another pairing, not as an ordinary answer from the tower, not when it is not base64 at all: each
     // with its own reason
     assert_eq!(open(vec![link(&mini), link(&stranger)], seal(&question), Default::default()), Err(NoticeTrouble::NoPairingOpensIt));

@@ -22,10 +22,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// A notification arrived and the system gave the app a moment behind the lock screen: every computer is asked
     /// for its chat, so it is current when he opens the app. The system decides whether this runs at all (never
     /// for an app he swiped away, seldom in Low Power Mode), so nothing depends on it: a notification he taps
-    /// shows its message from its own words, and the chat is asked for again as the app comes forward.
+    /// shows its message from its own words, and the chat is asked for again as the app comes forward. One that
+    /// comes only here, never shown (fewer agents wait on him), sets the icon badge from the count it carries
+    /// first; the system may hold such a one back, so the badge can come down late.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        // in front of him the chat is being followed already
+        // in front of him the chat is being followed already, and sets the badge itself
         guard application.applicationState != .active else { return completionHandler(.noData) }
+        Opening.heardInBackground(userInfo) { _ in self.catchUp(completionHandler) }
+    }
+    /// Every computer is asked for its chat, for as long as the system allows a notification's moment.
+    private func catchUp(_ completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         let model = RadioModel.shared
         // a model not ready (after an update of the app, always) is got ready meanwhile, and later from the system
         Preparing.whileAway()

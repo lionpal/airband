@@ -37,7 +37,7 @@ pub(in crate::tower) fn asked_leave(app: &App, re: Option<&str>) -> Leave {
 /// yes, no, or (None) his own words that are not a yes, which refuse it and go back as the reason. `said` is the
 /// id the radio sent his answer under: his line in the chat takes it. `picks` are the places of the answers he
 /// picked of a question that takes several (`Utterance::picks`).
-pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, re: Option<&str>, verdict: Option<bool>, picks: &[u32]) -> Option<Reply> {
+pub(in crate::tower) fn answer(app: &App, text: &str, said: &str, re: Option<&str>, verdict: Option<bool>, picks: &[u32]) -> Option<Reply> {
     let say = |s: &str| Some(reply(s, false));
     let mut inner = app.change();
     let waiting = |p: &Permit| p.decided.is_none();
@@ -51,7 +51,7 @@ pub(in crate::tower) fn answer(app: &App, radio: &str, text: &str, said: &str, r
     };
     let (agent_id, entry, asker) = (inner.permits[&id].agent_id.clone(), inner.permits[&id].entry.clone(), inner.permits[&id].asker.clone());
     let picked = if inner.permits[&id].multiple { picked(inner.log.iter().find(|e| e.id == entry).map(|e| e.options.as_slice()).unwrap_or_default(), picks) } else { Vec::new() };
-    inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), picked, radio: radio.to_string() });
+    inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), picked });
     // a request to start an agent for another computer's has no agent here yet: his answer is to the request
     let session = inner.find(&agent_id).cloned();
     if session.is_none() && asker.is_none() {

@@ -266,9 +266,8 @@ pub(super) fn withdraw(app: &App, id: &str, why: airband_core::agent::LeaveWithd
 
 /// How a request ended (`Inner::close_permit`).
 pub(super) enum Ended {
-    /// He answered: yes or no, his reason with a no, the several he picked of a question that takes several, and
-    /// the radio he answered from.
-    Answered { allow: bool, reason: String, picked: Vec<String>, radio: String },
+    /// He answered: yes or no, his reason with a no, and the several he picked of a question that takes several.
+    Answered { allow: bool, reason: String, picked: Vec<String> },
     /// The harness stopped waiting for the phone and is asking at its keyboard.
     AtKeyboard,
     /// The tool says it was settled at its keyboard: answered there, or refused by the tool itself.
@@ -363,7 +362,6 @@ impl Inner {
     /// answer (and, unanswered, says where the question went), it leaves the call queue, and the agent is
     /// waiting on him from now only if it is asking at its keyboard.
     pub(super) fn close_permit(&mut self, id: &str, ended: permit::Ended) {
-        let ended_before = self.ended.len();
         let (agent_id, entry) = match &ended {
             // his answer waits here for the harness to collect it
             permit::Ended::Answered { allow, reason, picked, .. } => {
@@ -392,11 +390,6 @@ impl Inner {
                     self.close_line(&entry, how);
                 }
             }
-        }
-        // answered from a radio: that radio has it done with already, and only the others have its
-        // notification taken down
-        if let permit::Ended::Answered { radio, .. } = &ended {
-            super::push::done_on(self, ended_before, radio);
         }
         if let Some(s) = self.session(&agent_id) {
             s.waiting = ended.still_waits();

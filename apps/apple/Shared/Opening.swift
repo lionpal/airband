@@ -2,8 +2,10 @@
 // with the pairing that sealed it (the Rust core does), fill in who it is from, what it says, the agent's
 // badge and the buttons, and say how it is to be shown, for the shared folder's record (`keep`). What cannot be
 // opened is shown as the push service delivered it, in the same few words for every notification, and why is
-// said beside it. Something is always shown. Each one says how many agents wait on him on its computer: the icon
-// badge is set to that added to the last count of each of his other computers, before it is handed over.
+// said beside it. Something is always shown for a message; a count alone, or what an older computer sends when a
+// line is no longer news, shows nothing, and no notification already shown is ever taken down: they are his
+// history. Each one says how many agents wait on him on its computer: the icon badge is set to that added to the
+// last count of each of his other computers, before it is handed over.
 import Intents
 import UserNotifications
 
@@ -31,10 +33,11 @@ enum Opening {
         let note: OpenedNotice
         switch opening {
         case .plain(let why): return hand(request.content, .plain(why: why))
-        case .withdrawn(let message, let tag, let why, _):
-            // the message is no longer news: what was shown for it is taken down, and nothing takes its place
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [tag])
+        case .withdrawn(let message, _, let why, _):
+            // an older computer says the message is no longer news: what was shown for it stays, and nothing is shown
             return hand(UNNotificationContent(), .withdrawn(message: message, why: why))
+        case .counted:
+            return hand(UNNotificationContent(), .counted)
         case .opened(let opened): note = opened
         }
         guard note.replacing else { return show(request, note, hand) }
@@ -85,6 +88,22 @@ enum Opening {
             if !registered { content.categoryIdentifier = NoticeButtons.reply }
             done(fromAgent(content, note, picture) ?? content, registered)
         }
+    }
+
+    /// What came to the app in the background (a count of the agents waiting on him, or what an older computer
+    /// sends when a line is no longer news): the tile, the chat kept for the app and the icon badge take it, and
+    /// nothing is shown. False when it carried nothing this phone opens, or nothing of that kind.
+    static func heardInBackground(_ userInfo: [AnyHashable: Any], done: @escaping (Bool) -> Void) {
+        guard case .found(let links) = Keychain.links() else { return done(false) }
+        let opening = openNotice(links: links, sealed: userInfo["sealed"] as? String, colours: [:])
+        switch opening {
+        case .counted, .withdrawn: break
+        case .opened, .plain: return done(false)
+        }
+        Opening.tile(opening)
+        _ = Together.folder?.keepArrived(opening: opening, at: UInt64(Date().timeIntervalSince1970 * 1000))
+        guard let badge = Together.folder?.keepAskingHeard(opening: opening) else { return done(true) }
+        UNUserNotificationCenter.current().setBadgeCount(Int(badge)) { _ in done(true) }
     }
 
     /// What an opened notification changes on the tile (the core decides), drawn again when what it shows changed.

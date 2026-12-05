@@ -37,9 +37,9 @@ async fn a_phone_that_can_be_woken_is_someone_to_ask_with_no_radio_there() {
     assert_eq!((line.short.as_deref(), line.options.is_empty()), (Some("Wants to run `ls`. Settled at the keyboard."), true));
     assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request for leave is taken back: it was settled at the keyboard")));
     assert!(matches!(super::asked_leave(&app, Some(&card)), Leave::Over));
-    // the phone woken for each request that ended without his answer from it is to be told: the one replaced
-    // by a newer request, and the one settled at the keyboard
-    let ended = |id: &str| app.read().ended.iter().any(|e| e.id == id && e.by.is_none() && e.why == airband_core::radio::Withdrawn::NotRead { reason: Dropped::PermissionEnded });
+    // each request that ended without his answer is no longer news: the one replaced by a newer request, and the
+    // one settled at the keyboard
+    let ended = |id: &str| app.read().ended.iter().any(|e| e == id);
     assert!(ended(&entry) && ended(&card), "{:?}", app.read().ended);
     let lines = app.read().log.len();
     // once nothing is waiting on his phone, the nudge is how he learns the keyboard wants him
@@ -59,7 +59,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let his = || app.read().log.iter().filter(|e| e.his).map(|e| (e.id.clone(), e.full.clone())).collect::<Vec<_>>();
     let card = card_of(&super::ask(&app, ask()).id);
-    let reply = super::answer(&app, "radio", ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true), &[]).expect("it answers the request");
+    let reply = super::answer(&app, ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true), &[]).expect("it answers the request");
     assert!((reply.came == airband_core::radio::Came::Done));
     assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: true }), "what came of it, as data");
     // and the tower's page has it as data: what it asked to do, and that he allowed it
@@ -69,7 +69,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     assert_eq!(his(), [("d0af0c1603f65c0760ed2abc".to_string(), ALLOW.to_string())]);
     // an id already in the chat is never taken twice: the line gets one of its own
     let card = card_of(&super::ask(&app, ask()).id);
-    let reply = super::answer(&app, "radio", DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false), &[]).expect("it answers the request");
+    let reply = super::answer(&app, DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false), &[]).expect("it answers the request");
     assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: false }));
     let lines = his();
     assert_eq!(lines.len(), 2);
@@ -127,7 +127,7 @@ async fn a_request_its_tool_refused_itself_is_over_as_that() {
     let line = app.read().log.iter().find(|e| e.id == card).cloned().unwrap();
     assert_eq!((line.short.as_deref(), line.options.is_empty()), (Some("Wants to run `rm -rf build`. Its tool refused it."), true));
     assert_eq!(line.leave.as_ref().and_then(|r| r.ended), Some(RequestEnded::RefusedByTool));
-    assert!(app.read().ended.iter().any(|e| e.id == card && e.by.is_none()), "the phones woken for it have its notification taken down");
+    assert!(app.read().ended.contains(&card), "no longer news: its notification stays, and is not counted as shown");
     assert!(super::super::logged::take().iter().any(|l| l.ends_with("a1: its request for leave is taken back: its tool refused it itself")));
     assert!(matches!(super::asked_leave(&app, Some(&card)), Leave::Over));
     assert_eq!(super::state(&app, &asked.id, 0).await.state, agent::Leave::Gone, "and the harness, asking after it, is told it is gone");
@@ -271,7 +271,7 @@ async fn several_answers_he_picks_go_back_to_the_harness_as_a_list() {
     };
     assert!(notice.options.is_empty(), "no single answer to tap from the lock screen");
     // picked out of order, one twice: the list is in the question's order, each once
-    super::answer(&app, "radio", "S3, Redis", "u1", Some(&card), None, &[2, 0, 2]).expect("it answers the question");
+    super::answer(&app, "S3, Redis", "u1", Some(&card), None, &[2, 0, 2]).expect("it answers the question");
     let state = super::state(&app, &asked.id, 0).await;
     assert_eq!((state.state, state.picked), (agent::Leave::Deny, vec!["Redis".to_string(), "S3".to_string()]));
     // a place it did not offer: his words are the answer, as for anything else he says
@@ -280,7 +280,7 @@ async fn several_answers_he_picks_go_back_to_the_harness_as_a_list() {
     let one = super::ask(&app, ask(airband_core::agent::Asked { multiple: false, ..question }));
     let card = card_of(&one.id);
     assert!(!message_of(&card).multiple);
-    super::answer(&app, "radio", "Kafka", "u2", Some(&card), None, &[1]).expect("it answers the question");
+    super::answer(&app, "Kafka", "u2", Some(&card), None, &[1]).expect("it answers the question");
     let state = super::state(&app, &one.id, 0).await;
     assert_eq!((state.message.as_str(), state.picked.len()), ("Kafka", 0));
 }

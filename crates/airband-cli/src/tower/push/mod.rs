@@ -8,43 +8,45 @@
 //! A report is not sent to a radio on a call either (it is read out there); something that needs him is,
 //! because a call can be held, or quiet, or in his pocket with the screen off.
 //!
-//! A notification lives as long as its line is news, and no longer. One line, one notification, kept by the
-//! push service and the phone under the line's tag (`Keys::notice_tag`), which says nothing of the line. The
-//! words are the line's as the chat shows them. The moment the line stops being news (its place in the reading
-//! queue ends: heard, a newer line from its agent, his answer, the request being over, and every other reason,
-//! or he has it on screen on another device) each phone woken for it is sent a sealed notification under the
-//! same tag that takes it down. There is one way this happens for every line, whatever said it.
+//! One line, one notification, kept by the push service and the phone under the line's tag
+//! (`Keys::notice_tag`), which says nothing of the line. The words are the line's as the chat shows them. Once
+//! shown, a notification stays in his history: the tower never takes one down, whatever ends the line (heard, a
+//! newer line from its agent, his answer, the request being over, or he has it on screen on another device). An
+//! Allow or an answer given on one whose request is over does nothing, and he is told so (`permit::Leave::Over`).
 //!
 //! A line whose summary was not made in time for its notification (`judge::NOTICE_DEADLINE`) wakes him with
-//! the message as written. When the summary comes, each phone still showing that notification is sent the
-//! line again in its new words, under the same tag, quietly: it takes the place of the one shown without a
-//! sound or a banner, and the phone shows nothing for it once he has put that one away (`Notice::replacing`).
+//! the message as written. When the summary comes, each phone still showing that notification and still news is
+//! sent the line again in its new words, under the same tag, softly: it takes the place of the one shown without
+//! a sound or a banner, and the phone shows nothing for it once he has put that one away (`Notice::replacing`).
 //!
-//! Here: whom to wake for which line, and when. `send` seals and sends one; `withdraw` takes them down.
+//! The icon badge counts the agents waiting on him; when fewer do, a phone is sent the new count alone, to its
+//! app in the background, and nothing is shown for it (`badge`).
+//!
+//! Here: whom to wake for which line, and when. `send` seals and sends one; `ended` lets go of lines no longer
+//! news.
 //!
 //! Nothing here knows which push service a phone uses: an address is a provider's name and a token, as the
 //! phone gave them. The log says when a notification was asked for and what came back, and never an address or
 //! a message's words.
 use super::*;
-use airband_core::radio::{Notice, PushTarget, Pushed, Withdrawn, deserves_notice};
+use airband_core::radio::{Notice, PushTarget, Pushed, deserves_notice};
 use airband_core::relay::{Direction, Keys, NotPushed, PUSH_MOST, PushAnswer, PushRequest, Route};
 
 mod badge;
+mod ended;
 mod send;
 #[cfg(test)]
 mod tests;
 mod who_for;
-mod withdraw;
 pub(super) use badge::badge_drops;
 pub(super) use who_for::{who_for, who_for_settled};
 pub(super) use send::{channel_of, radio_name};
 use send::send;
 #[cfg(test)]
 use send::requests;
-use withdraw::take_down;
-pub(super) use withdraw::{done_on, read_on, withdraw_ended};
+pub(super) use ended::{forget_ended, read_on};
 #[cfg(test)]
-use withdraw::withdraw_now;
+use ended::forget_now;
 
 /// The longest the tower waits for a radio that says it is showing the chat to ask for what follows a message
 /// it was just handed. That request is the fact waited on: a radio that has it asks again at once (the phone's
@@ -65,23 +67,14 @@ const ADDRESSES: usize = 3;
 /// every line does; this bounds what one that left the log meanwhile could hold.
 const SHOWN_MOST: usize = 1000;
 
-/// A line that stopped being news: the notifications it woke phones with are taken down.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Ending {
-    pub(super) id: String,
-    pub(super) why: Withdrawn,
-    /// The radio that has it done with itself (he answered from it, or has it on screen there): not sent one.
-    pub(super) by: Option<String>,
-}
-
 /// Where each paired radio can be woken, by the radio's id: its pairing's relay channel; and the lines each
-/// was woken for that are still news.
+/// was woken for that are still news, which may yet be sent again in newer words.
 pub(super) struct Wake {
     /// Where what changes here is written.
     keeper: super::saver::Keeper,
     pub(super) targets: Mutex<BTreeMap<String, Vec<PushTarget>>>,
-    /// The radios woken for each line still news, by the line's id. Kept across a restart, so a line that stops
-    /// being news after one still has its notification taken down.
+    /// The radios woken for each line still news, by the line's id. Kept across a restart, so a line whose
+    /// summary comes after one is still sent again in it.
     shown: Mutex<BTreeMap<String, Woken>>,
     /// For each radio, the most agents its icon badge may show as waiting on him (`badge`): what the last
     /// notification it was sent said, or more if more have waited on him since.
@@ -104,9 +97,9 @@ pub(super) struct Woken {
     /// Its notification is being sent.
     #[serde(skip)]
     sending: bool,
-    /// It stopped being news while that was being sent: taken down once it is.
+    /// It stopped being news, or is on no phone, while that was being sent: let go once it is.
     #[serde(skip)]
-    ended: Option<Ending>,
+    over: bool,
     /// The line's change count as its notification last showed it.
     #[serde(default)]
     pub(super) rev: u64,
@@ -336,14 +329,13 @@ pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
 }
 
 /// A line's short version was made after he was woken with the message as written: each phone still showing
-/// that notification is sent the line again in its new words, quietly, in its place. Nothing for a line
-/// never notified, one whose notification has been taken down or is on its way down, one he has on screen
-/// (`read_on`), or one no longer waiting to be heard: he is never woken for it again.
+/// that notification is sent the line again in its new words, softly, in its place. Nothing for a line never
+/// notified, one he has on screen (`read_on`), or one no longer news: he is never woken for it again.
 pub(super) fn replace(app: &Arc<App>, inner: &Inner, id: &str) {
     let Some(e) = inner.log.iter().find(|e| e.id == id) else { return };
     {
         let mut shown = crate::lock::held(&app.push.shown);
-        let Some(w) = shown.get_mut(id).filter(|w| w.ended.is_none() && w.rev < e.rev) else { return };
+        let Some(w) = shown.get_mut(id).filter(|w| !w.over && w.rev < e.rev) else { return };
         if !e.aloud.unheard() {
             return;
         }
@@ -361,8 +353,8 @@ pub(super) fn replace(app: &Arc<App>, inner: &Inner, id: &str) {
     });
 }
 
-/// Send the line's notification again, in the words it has now and quietly in place of the one shown, to the
-/// radios still showing it. Nothing once it is no longer waiting to be heard: what takes it down follows.
+/// Send the line's notification again, in the words it has now and softly in place of the one shown, to the
+/// radios still showing it. Nothing once it is no longer news.
 async fn again(app: &Arc<App>, id: &str) {
     let station = config::station(&app.cfg());
     let to: Vec<(String, Vec<PushTarget>)>;
@@ -387,22 +379,18 @@ async fn again(app: &Arc<App>, id: &str) {
     }
 }
 
-/// A line's notification has been sent: kept as shown; taken down now if its line stopped being news
-/// meanwhile; sent again in its newer words if it has them.
+/// A line's notification has been sent: kept as shown, or let go if its line stopped being news meanwhile; sent
+/// again in its newer words if it has them.
 async fn settle(app: &Arc<App>, id: &str) {
-    loop {
-        match sent(app, id) {
-            Sent::Kept => return,
-            Sent::Ended(w, ending) => return take_down(app, w, ending).await,
-            Sent::Changed => again(app, id).await,
-        }
+    while let Sent::Changed = sent(app, id) {
+        again(app, id).await;
     }
 }
 
 /// A line's notification is on its way to these radios, showing the line at change count `rev`.
 fn shown(app: &App, id: &str, radios: Vec<String>, at: u64, rev: u64) {
     let mut shown = crate::lock::held(&app.push.shown);
-    shown.insert(id.to_string(), Woken { radios, at, sending: true, ended: None, rev, changed: false });
+    shown.insert(id.to_string(), Woken { radios, at, sending: true, over: false, rev, changed: false });
     let extra = shown.len().saturating_sub(SHOWN_MOST);
     if extra > 0 {
         let mut by_age: Vec<(u64, String)> = shown.iter().map(|(id, w)| (w.at, id.clone())).collect();
@@ -414,11 +402,10 @@ fn shown(app: &App, id: &str, radios: Vec<String>, at: u64, rev: u64) {
 }
 
 /// What follows a line's notification being sent.
+#[derive(Debug, PartialEq, Eq)]
 enum Sent {
-    /// It is kept as shown.
-    Kept,
-    /// The line stopped being news meanwhile: handed back with how, to be taken down.
-    Ended(Woken, Ending),
+    /// It is kept as shown, or let go: its line stopped being news meanwhile.
+    Done,
     /// The line has newer words meanwhile: still on its way, to be sent again in them.
     Changed,
 }
@@ -427,16 +414,19 @@ enum Sent {
 fn sent(app: &App, id: &str) -> Sent {
     let mut shown = crate::lock::held(&app.push.shown);
     let next = match shown.get_mut(id) {
-        Some(w) if w.ended.is_some() => shown.remove(id).and_then(|w| w.ended.clone().map(|e| Sent::Ended(w, e))).unwrap_or(Sent::Kept),
+        Some(w) if w.over => {
+            shown.remove(id);
+            Sent::Done
+        }
         Some(w) if w.changed => {
             w.changed = false;
             Sent::Changed
         }
         Some(w) => {
             w.sending = false;
-            Sent::Kept
+            Sent::Done
         }
-        None => Sent::Kept,
+        None => Sent::Done,
     };
     app.push.keep_shown(&shown);
     next
