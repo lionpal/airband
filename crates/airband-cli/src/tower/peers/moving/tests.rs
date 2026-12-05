@@ -88,6 +88,8 @@ async fn a_computer_he_has_not_let_give_sessions_away_gives_none_and_says_how() 
     assert!(Refused::Off.said("mac").contains("airband peers move on"));
     // he may have asked from his phone: its own chat says why it stayed, and how to let it go
     assert_eq!(said_of(&app, "s1"), [format!("Didn't move to mac-closed-to: {}", Refused::Off.said("this computer"))]);
+    // as a report: chatter is left out of every chat, so as chatter he would never see it
+    assert!(app.read().log.iter().filter(|e| e.agent.as_deref() == Some("s1")).all(|e| e.kind == Some(airband_core::radio::Kind::Report)));
     // a name that is no agent here says nothing, and does not learn which agents there are
     assert_eq!(offer(&app, &pair(), "nobody-here").await, Offer::Refused { why: Refused::Off });
     assert_eq!(said_of(&app, "s1").len(), 1);

@@ -56,11 +56,7 @@
             ItemInvoked="NavInvoked">
             <NavigationView.PaneFooter>
                 <StackPanel Padding="4,0,4,8">
-                    <NavigationViewItem x:Name="PairItem" Content="Pair a computer" Tapped="PairTapped">
-                        <NavigationViewItem.Icon>
-                            <FontIcon Glyph="&#xE710;" />
-                        </NavigationViewItem.Icon>
-                    </NavigationViewItem>
+                    <!-- pairing another computer is in Settings, under his computers: here it was a second "+" beside New agent -->
                     <NavigationViewItem x:Name="LeaveDemoItem" Content="Leave the demo" Tapped="LeaveDemoTapped" Visibility="Collapsed">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE89F;" />
