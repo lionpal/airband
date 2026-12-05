@@ -290,23 +290,8 @@ sealed class NewAgentDialog
     {
         var lines = new List<string>();
         if (r.Tools.Length > 0) lines.Add(string.Join(", ", r.Tools));
-        if (r.At > 0) lines.Add(Ago(DateTimeOffset.FromUnixTimeMilliseconds((long)r.At)));
+        if (r.At > 0) lines.Add(AirbandRadioMethods.AgoWords(r.At));
         return string.Join("\n", lines);
-    }
-
-    /// How long ago, as a date is said in a list: "5 minutes ago", "yesterday", "3 weeks ago".
-    static string Ago(DateTimeOffset at)
-    {
-        var gone = DateTimeOffset.Now - at;
-        static string Of(int n, string unit) => n == 1 ? $"1 {unit} ago" : $"{n} {unit}s ago";
-        if (gone.TotalMinutes < 1) return "now";
-        if (gone.TotalHours < 1) return Of((int)gone.TotalMinutes, "minute");
-        if (gone.TotalDays < 1) return Of((int)gone.TotalHours, "hour");
-        if (gone.TotalDays < 2) return "yesterday";
-        if (gone.TotalDays < 7) return Of((int)gone.TotalDays, "day");
-        if (gone.TotalDays < 31) return Of((int)(gone.TotalDays / 7), "week");
-        if (gone.TotalDays < 365) return Of((int)(gone.TotalDays / 30.4), "month");
-        return Of((int)(gone.TotalDays / 365), "year");
     }
 
     void Load()

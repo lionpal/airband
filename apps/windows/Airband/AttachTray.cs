@@ -11,6 +11,12 @@ namespace Airband;
 
 sealed partial class FeedPanel
 {
+    /// What attaching says beyond the box's own words, from the core.
+    static readonly AttachWords AttachSaid = AirbandRadioMethods.AttachWords();
+
+    /// Something he attached is still on its way to his computer, and none of it failed: what is sent waits for it.
+    bool Waiting(DeskView view) => tray.Items.Count > 0 && !tray.Ready(view) && tray.Items.All(i => !i.Failed && Upload(view, i)?.State != UploadState.Failed);
+
     /// What the tray shows, said as text: drawn again only when this changes.
     string TrayShape(DeskView view) => string.Join("\u0001", tray.Items.Select(i =>
     {
@@ -24,7 +30,13 @@ sealed partial class FeedPanel
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Padding = new Thickness(0, 10, 12, 4) };
         foreach (var item in tray.Items) row.Children.Add(TrayEntry(item, Upload(view, item)));
-        return new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled };
+        var strip = new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled };
+        if (!Waiting(view)) return strip;
+        // why Send is greyed while it is: said quietly under the tray, as well as on Send
+        var column = new StackPanel { Spacing = 2 };
+        column.Children.Add(strip);
+        column.Children.Add(new TextBlock { Text = AttachSaid.StillOnItsWay, FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), TextTrimming = TextTrimming.CharacterEllipsis });
+        return column;
     }
 
     FrameworkElement TrayEntry(TrayItem item, DeskUpload? upload)

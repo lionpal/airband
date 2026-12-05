@@ -42,7 +42,7 @@ sealed partial class FeedPanel
         Height = 26,
         Padding = new Thickness(14, 0, 14, 0),
         CornerRadius = new CornerRadius(13),
-        Background = Palette.Brush(Palette.Raised, 0.92),
+        Background = Frost.Brush(),
         BorderThickness = new Thickness(0),
         Visibility = Visibility.Collapsed,
     };

@@ -205,6 +205,9 @@ static class MessageCard
             old.Margin = text.Margin;
             return old;
         }));
+        // cut: it fades out at the foot, with the way to see the rest under it, so nothing is hidden unsaid
+        var fade = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 56, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false, Visibility = Visibility.Collapsed, Fill = Fade(Palette.Card) };
+        holder.Children.Add(fade);
         column.Children.Add(holder);
         var toggle = new HyperlinkButton { Padding = new Thickness(0), Visibility = Visibility.Collapsed, FontSize = 13 };
         toggle.Content = opened ? Radio.Wording.ShowLess : Radio.Wording.ShowAll;
@@ -217,7 +220,9 @@ static class MessageCard
                 if (tall || e.NewSize.Height <= cap + 40) return;
                 tall = true;
                 toggle.Visibility = Visibility.Visible;
-                if (!opened) holder.MaxHeight = cap;
+                if (opened) return;
+                holder.MaxHeight = cap;
+                fade.Visibility = Visibility.Visible;
             };
 
         if (m.Pictures.Length > 0) column.Children.Add(Pictures.Strip(radio, m, m.Open ? 150 : 96));
@@ -260,6 +265,15 @@ static class MessageCard
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(card, m.Open ? (picked ? "Stop answering this one" : "Answer this one: what you type next goes to it") : "Show what was behind this question");
         return card;
+    }
+
+    /// From nothing at the top to `colour` at the foot: over the end of something cut to a height.
+    static Microsoft.UI.Xaml.Media.LinearGradientBrush Fade(Windows.UI.Color colour)
+    {
+        var brush = new Microsoft.UI.Xaml.Media.LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
+        brush.GradientStops.Add(new Microsoft.UI.Xaml.Media.GradientStop { Color = Windows.UI.Color.FromArgb(0, colour.R, colour.G, colour.B), Offset = 0 });
+        brush.GradientStops.Add(new Microsoft.UI.Xaml.Media.GradientStop { Color = colour, Offset = 1 });
+        return brush;
     }
 
     static Button Round(string glyph, string name, Action act)

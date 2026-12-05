@@ -42,8 +42,9 @@ sealed partial class FeedPanel
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pictures, AirbandRadioMethods.PicturesWords((uint)o.Pictures.Length));
             foreach (var p in o.Pictures)
             {
-                var frame = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(10), Background = Palette.Brush(Palette.Raised) };
-                if (p.OnPhone is { } path && File.Exists(path)) frame.Child = new Image { Source = new BitmapImage(new Uri(path)), Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill };
+                var frame = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(12), Background = Palette.Brush(Palette.Raised) };
+                // read at the size it is drawn (three pixels to each of its points at the most), never the whole photo
+                if (p.OnPhone is { } path && File.Exists(path)) frame.Child = new Image { Source = new BitmapImage { DecodePixelWidth = 192, DecodePixelType = DecodePixelType.Logical, UriSource = new Uri(path) }, Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill };
                 pictures.Children.Add(frame);
             }
             column.Children.Add(pictures);
@@ -56,14 +57,14 @@ sealed partial class FeedPanel
             chip.Children.Add(new TextBlock { Text = f.Sent is { } sent and < 1 ? $"{sent:P0}" : Prepare.Size(f.Bytes), FontSize = 12, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center });
             column.Children.Add(chip);
         }
-        // cut to five lines, from the start: a click opens it, another closes it
-        var words = new TextBlock { Text = o.Shown, TextWrapping = TextWrapping.Wrap, FontSize = 14, MaxLines = 5, TextTrimming = TextTrimming.CharacterEllipsis };
+        // his own words, drawn as his sent lines are but faint until they have gone: fainter still when they did not.
+        // Cut to five lines, from the start: a click opens it, another closes it
+        var words = new TextBlock { Text = o.Shown, TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Ground), MaxLines = 5, TextTrimming = TextTrimming.CharacterEllipsis };
         var bubble = new Border
         {
             Child = words,
-            Background = Palette.Brush(Palette.Raised),
-            Opacity = o.NotDelivered == null ? 0.75 : 0.6,
-            CornerRadius = new CornerRadius(16),
+            Background = Palette.Brush(Palette.Ink, o.NotDelivered == null ? 0.45 : 0.3),
+            CornerRadius = new CornerRadius(18),
             Padding = new Thickness(14, 9, 14, 9),
             HorizontalAlignment = HorizontalAlignment.Right,
         };

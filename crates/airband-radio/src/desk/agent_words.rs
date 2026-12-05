@@ -72,6 +72,8 @@ pub struct DeskAgentWords {
     pub answer_apart: String,
     /// The agents he put away, at the foot of the list.
     pub archived: String,
+    /// The agents he hid, under those.
+    pub hidden: String,
     /// Poke: its button, once it went, and what it does.
     pub poke: String,
     pub poked: String,
@@ -140,6 +142,7 @@ pub fn agent_words() -> DeskAgentWords {
         take_over_and_send: "Take over and send".into(),
         answer_apart: "Answer this on your computer, or take it over and answer here.".into(),
         archived: "Archived".into(),
+        hidden: "Hidden".into(),
         poke: "Poke".into(),
         poked: "Poked".into(),
         poke_hint: "Tells every agent that has stopped without finishing to keep going".into(),

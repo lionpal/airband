@@ -10,7 +10,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Condvar;
 pub(crate) use airband_core::ids::StationId;
 mod agent_menu;
+mod alerts;
+mod presence;
+pub use presence::*;
+pub use alerts::*;
 mod agent_words;
+mod attach_words;
+pub use attach_words::*;
 pub use agent_words::*;
 mod agents;
 mod car;
@@ -19,9 +25,13 @@ mod compose;
 pub use compose::{DeskComposer, DeskMicHint};
 mod composer_words;
 pub use composer_words::*;
+mod computer_move;
+pub use computer_move::*;
 mod demo;
 mod desktop;
 pub use desktop::*;
+mod desktop_sound;
+pub use desktop_sound::*;
 mod fanout;
 mod feed;
 pub use feed::*;
@@ -651,6 +661,8 @@ pub(crate) struct Shared {
     pub(crate) dial: Option<Dial>,
     /// The folder shared with the app's extensions, and what was last kept there ([`Desk::use_shared`]).
     pub(crate) kept_shared: Mutex<kept_shared::KeptShared>,
+    /// What a desktop app's notifications were last told ([`Desk::alerts`]).
+    pub(crate) alerted: Mutex<alerts::Alerted>,
     /// What the host was last given of what the screens show ([`Desk::update`]): the next update gives it again
     /// only when it is different.
     pub(crate) given: Mutex<Option<DeskView>>,
@@ -659,7 +671,7 @@ impl Shared {
     /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
     /// ([`Unlocked`]).
     pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
-        Shared { kept_shared: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default() }
+        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default() }
     }
 }
 /// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how
@@ -713,6 +725,8 @@ impl Desk {
     pub fn open(data_dir: String, host: Arc<dyn DeskHost>) -> Arc<Self> {
         let device = host.device();
         let on = device.kind;
+        // what an error says this device is, wherever it is made
+        crate::link::runs_on(on);
         let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens

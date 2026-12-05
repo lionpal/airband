@@ -11,8 +11,13 @@ sealed partial class Radio
 {
     /// The speaker and the microphone.
     public Sound Sound { get; } = new();
+    /// The folder his recordings are kept in is his alone before the desk opens and writes any there
+    /// (TakesFolder.cs). Made as the radio is, before its constructor opens the desk.
+    readonly bool takesProtected = TakesFolder.Protect(Path.Combine(Folder, "radio"));
     /// The words of the talking and listening screens, from the core.
     public static readonly DeskVoiceWords VoiceWording = AirbandRadioMethods.VoiceWords();
+    /// The words of the sound around the rest of the computer's, from the core.
+    public static readonly DeskSoundWords SoundWording = AirbandRadioMethods.DeskSoundWords();
 
     /// What the radio is doing, as the core last said.
     public RadioStatus VoiceStatus { get; private set; } = new RadioStatus.Idle();
@@ -37,6 +42,8 @@ sealed partial class Radio
     /// the view changing.
     void VoiceRefresh()
     {
+        // on a call the computer stays awake, as the core says
+        StayAwake.Follow(View?.Calling == true);
         var now = Desk.ListeningBehind();
         if (now == Behind) return;
         Behind = now;
@@ -115,6 +122,7 @@ sealed partial class Radio
         if (!on) Sound.OffDuty();
         if (on) VoiceHints.SpeakerUsed();
         Refresh();
+        StayAwake.Follow(View?.Calling == true);
         Voiced();
     }
 
@@ -179,13 +187,15 @@ sealed partial class Radio
         Task.Run(() =>
         {
             var wav = Desk.TakeSound(id);
+            // the speaker is set up here, off the window's thread
+            var refused = wav == null ? Sound.ClipRefused.Unreadable : Sound.PlayClip(wav, () => ui.TryEnqueue(() =>
+            {
+                if (PlayingTake == id) { PlayingTake = null; Voiced(); }
+            }));
             ui.TryEnqueue(() =>
             {
-                if (PlayingTake != id) return;
-                var refused = wav == null ? Sound.ClipRefused.Unreadable : Sound.PlayClip(wav, () => ui.TryEnqueue(() =>
-                {
-                    if (PlayingTake == id) { PlayingTake = null; Voiced(); }
-                }));
+                // stopped while it was being fetched (another one asked for plays in its place by itself)
+                if (PlayingTake != id) { if (refused == null && PlayingTake == null) Sound.StopClip(); return; }
                 if (refused is { } why)
                 {
                     PlayingTake = null;

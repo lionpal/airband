@@ -93,16 +93,12 @@ static class SettingsKit
     };
 
     /// A text to the person who makes airband, as the core says it: Windows opens its own way of sending a text
-    /// (Phone Link), with the message filled in.
+    /// (Phone Link), with the message filled in, or it is copied (Contact.cs).
     public static HyperlinkButton? Contact(ContactNote? note)
     {
         if (note == null) return null;
         var link = new HyperlinkButton { Content = note.Label, Padding = new Thickness(2, 4, 2, 4) };
-        link.Click += async (_, _) =>
-        {
-            var uri = "sms:" + Uri.EscapeDataString(note.To) + (note.Body.Length > 0 ? "?body=" + Uri.EscapeDataString(note.Body) : "");
-            await Windows.System.Launcher.LaunchUriAsync(new Uri(uri));
-        };
+        link.Click += (_, _) => Airband.Contact.Open(note, link);
         return link;
     }
 

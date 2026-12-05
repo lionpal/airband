@@ -90,8 +90,8 @@ sealed partial class Radio : DeskHost
         if (change.View is not { } now) return;
         View = now;
         Changed?.Invoke();
-        // nothing wakes a desktop app: it tells him itself of an agent that starts waiting on him
-        foreach (var notice in Desk.Notices(now.Rooms)) Notices.Show(notice);
+        // nothing wakes a desktop app: it tells him itself what would have woken his phone
+        Notices.Tell(Desk.Alerts(now.Rooms));
     }
 
     /// The window came forward or went behind another.

@@ -43,7 +43,7 @@ pub struct DeskNotice {
 }
 
 /// An agent waiting on him, in a notification's title.
-fn needs_you(callsign: &str) -> String {
+pub(super) fn needs_you(callsign: &str) -> String {
     format!("{callsign} needs you")
 }
 

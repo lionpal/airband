@@ -170,7 +170,7 @@ sealed partial class SettingsPanel : Grid
     {
         var s = view.Settings;
         var computers = view.Stations;
-        var now = string.Join("|", s?.Jobs.Select(j => j.Job + j.Chosen) ?? [], string.Join(",", s?.Tools ?? []), s?.Peers, s?.PeersStart, ShowWhole.On, view.Demo, view.Paired,
+        var now = string.Join("|", s?.Jobs.Select(j => j.Job + j.Chosen) ?? [], string.Join(",", s?.Tools ?? []), s?.Peers, s?.PeersStart, s?.PeersMove, ShowWhole.On, view.Demo, view.Paired,
             view.SeveralComputers, view.MainComputer, string.Join(",", computers.Select(c => c.Id + c.Name + c.Picture)), s?.Contact, Notifications());
         if (now == shape) return;
         shape = now;
@@ -185,11 +185,13 @@ sealed partial class SettingsPanel : Grid
             body.Children.Add(SettingsKit.Link(words.Title, j.Chosen, () => Go(Page.Job, j.Job), JobGlyph(j.Job)));
         }
         body.Children.Add(SettingsKit.Link(Radio.Said.SummaryBrief, "", () => Go(Page.Brief), "\uE8A5"));
+        body.Children.Add(SettingsKit.Row(Radio.SoundWording.PauseMusic, Radio.SoundWording.PauseMusicNote, SettingsKit.Switch(Radio.SoundWording.PauseMusic, OtherSound.PausesMusic, on => OtherSound.PausesMusic = on), "\uE769"));
 
         body.Children.Add(SettingsKit.Heading(Radio.Said.CodingAgents));
         var used = (s?.CodingTools ?? []).Where(t => s!.Tools.Contains(t.Id)).Select(t => t.Name);
         body.Children.Add(SettingsKit.Link(Radio.Said.CodingAgents, string.Join(", ", used), () => Go(Page.Tools), "\uE943"));
         body.Children.Add(SettingsKit.Row(Radio.Said.ShowWhole, Radio.Said.ShowWholeNote, SettingsKit.Switch(Radio.Said.ShowWhole, ShowWhole.On, on => ShowWhole.On = on), "\uE8A4"));
+        Outside();
 
         if (computers.Length > 0 && !view.Demo && s != null)
         {
@@ -198,6 +200,8 @@ sealed partial class SettingsPanel : Grid
             body.Children.Add(SettingsKit.Row(Radio.Said.Peers, null, SettingsKit.Switch(Radio.Said.Peers, s.Peers, radio.SetPeers), "\uE8F2"));
             // off until he turns it on; on, an agent there is started without a card (his chat still says so)
             if (s.Peers) body.Children.Add(SettingsKit.Row(Radio.Said.PeersStart, null, SettingsKit.Switch(Radio.Said.PeersStart, s.PeersStart, radio.SetPeersStart), "\uE768"));
+            // off until he turns it on; on, a session can be moved from one computer to another
+            if (s.Peers) body.Children.Add(SettingsKit.Row(Radio.Said.PeersMove, null, SettingsKit.Switch(Radio.Said.PeersMove, s.PeersMove, radio.SetPeersMove), "\uE8AB"));
         }
 
         Computers(view);

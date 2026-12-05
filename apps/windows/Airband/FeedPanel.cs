@@ -53,6 +53,9 @@ sealed partial class FeedPanel : Grid
         // where he is in each chat, and the way back to its newest line (FeedPlace.cs)
         HookPlace();
         HookTakes();
+        // back with the mouse's back button and Alt+Left (FeedBack.cs)
+        HookBack();
+        HookArrive();
     }
 
     static KeyboardAccelerator Accelerator(VirtualKey key, Action act)
@@ -86,6 +89,8 @@ sealed partial class FeedPanel : Grid
             drawn.Clear();
         }
         Sync(Lines(view));
+        // new lines come in, rising a little (FeedArrive.cs)
+        Arrive(view, switched);
         DrawAround(view);
         Follow(view, switched);
 
