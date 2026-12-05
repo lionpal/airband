@@ -20,6 +20,9 @@ static class LineState
     public static readonly HashSet<string> Command = [];
     /// He turned one: the chat is drawn again.
     public static event Action? Changed;
+    /// Whether a line shows all it said: every line does with "Show whole messages" on (Settings), and a line he
+    /// turned is the other way round from that.
+    public static bool Shown(string id) => ShowWhole.On != Whole.Contains(id);
     public static void Toggle(HashSet<string> set, string id)
     {
         if (!set.Remove(id)) set.Add(id);
@@ -41,7 +44,7 @@ static class MessageCard
             string.Join("\u0002", m.Options), m.Recommended, m.Permission, m.Multiple, m.NeedsYou, string.Join("\u0002", m.To), m.AnswerApart, taking, m.Peer?.Thread,
             string.Join("\u0002", m.Pictures.Select(p => p.Id + p.OnPhone + p.Sent + p.Video?.Id)), files,
             string.Join("\u0002", m.Links.Select(l => l.Address + l.Title + l.Kind)), whole, picked, latest?.ReadAt, latest?.Sending, follows, opened,
-            LineState.Whole.Contains(m.Id), LineState.Command.Contains(m.Id), string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)));
+            LineState.Shown(m.Id), LineState.Command.Contains(m.Id), string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)));
     }
 
     public static FrameworkElement Build(Radio radio, ChatMessage m, DeskView view, bool picked, DeskLatest? latest, bool follows)
@@ -115,7 +118,7 @@ static class MessageCard
     static FrameworkElement Report(Radio radio, ChatMessage m, DeskView view, bool picked)
     {
         var words = Radio.Feed;
-        var whole = LineState.Whole.Contains(m.Id);
+        var whole = LineState.Shown(m.Id);
         var cut = AirbandRadioMethods.FeedCut(m) && !whole;
         view.Whole.TryGetValue(m.Id, out var fetched);
         var column = new StackPanel { Spacing = 5, Padding = new Thickness(6, 0, 6, 0) };
@@ -314,7 +317,7 @@ static class MessageCard
         var stack = new StackPanel { Spacing = 6 };
         if (m.Pictures.Length > 0 && !beside) stack.Children.Add(Pictures.Strip(radio, m, 120, still: true));
         if (m.Files.Length > 0) stack.Children.Add(Pictures.SentFiles(m.Files));
-        var whole = LineState.Whole.Contains(m.Id);
+        var whole = LineState.Shown(m.Id);
         var said = new StackPanel { Spacing = 4 };
         var text = new TextBlock { Text = whole ? radio.Whole(m) : m.Text, FontSize = 16, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Ground), TextWrapping = TextWrapping.Wrap, MaxLines = whole ? 0 : 5, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
         said.Children.Add(text);

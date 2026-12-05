@@ -24,11 +24,12 @@ and publishes the app into `apps/windows/build`, self-contained: copy that folde
 
 `%LOCALAPPDATA%\dev.airband.windows`: the core's chat and choices in `radio`, and the pairing links and keys in
 `vault`, each file sealed for him alone on this computer by the Data Protection API. A copy on another computer
-opens nothing.
+opens nothing. Beside them, empty files say how he left the window: `grid-on`, `show-whole` (Settings' "Show whole
+messages"), and `first-run-done` once he has been through the first run.
 
 ## Not yet
 
 - Talking and listening: the core is told this host cannot record or play, so typing and the buttons are the way in.
-- Attaching files, starting a new agent, Settings, and the slash and @ pickers: the core has them; the window does
-  not draw them yet.
+- Attaching files, starting a new agent, and the slash and @ pickers: the core has them; the window does not draw
+  them yet.
 - A push service: as on the Mac, notifications come from the app while it runs, never when it is closed.

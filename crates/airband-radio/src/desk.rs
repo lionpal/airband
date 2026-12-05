@@ -52,6 +52,8 @@ mod rules;
 mod send;
 mod settings;
 pub use settings::{DeskJob, DeskSettings, FirstRun, FirstRunGo, FirstRunNext, FirstRunPage};
+mod settings_words;
+pub use settings_words::*;
 mod slash;
 mod speaking;
 pub use speaking::*;

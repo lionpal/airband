@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
 
         Keys();
         KeepRunning();
+        SetUpSettings();
         Activated += (_, e) => radio.SetFront(e.WindowActivationState != WindowActivationState.Deactivated);
         radio.Changed += Draw;
         radio.Problem += Tell;
@@ -75,8 +76,8 @@ public sealed partial class MainWindow : Window
             accelerator.Invoked += (_, e) => { act(); e.Handled = true; };
             Root.KeyboardAccelerators.Add(accelerator);
         }
-        Key(VirtualKey.G, () => { if (radio.View?.Paired == true) GridShown.On = !GridShown.On; });
-        Key(VirtualKey.Number0, () => { if (radio.View?.Paired == true) { radio.Look(); GridShown.On = false; } });
+        Key(VirtualKey.G, () => { if (radio.View?.Paired == true) { CloseSettings(); GridShown.On = !GridShown.On; } });
+        Key(VirtualKey.Number0, () => { if (radio.View?.Paired == true) { CloseSettings(); radio.Look(); GridShown.On = false; } });
         AgentKeys(Key);
         // Talk, as the Mac's Option-Space (FeedVoice.cs)
         Root.KeyboardAccelerators.Add(feed.TalkKey());
@@ -90,6 +91,7 @@ public sealed partial class MainWindow : Window
         Nav.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
         PairingHost.Visibility = paired ? Visibility.Collapsed : Visibility.Visible;
         pairing.Draw(view);
+        DrawSettings(view);
         if (!paired) return;
 
         DrawNav(view);
@@ -100,8 +102,8 @@ public sealed partial class MainWindow : Window
         var showGrid = GridShown.On;
         GridButton.IsChecked = showGrid;
         ToolTipService.SetToolTip(GridButton, (showGrid ? Radio.Wording.ShowChat : Radio.Wording.ShowGrid) + " (Ctrl+G)");
-        feed.Visibility = showGrid ? Visibility.Collapsed : Visibility.Visible;
-        grid.Visibility = showGrid ? Visibility.Visible : Visibility.Collapsed;
+        feed.Visibility = showGrid || SettingsOn ? Visibility.Collapsed : Visibility.Visible;
+        grid.Visibility = showGrid && !SettingsOn ? Visibility.Visible : Visibility.Collapsed;
         if (showGrid) grid.Draw(view); else feed.Draw(view);
         LeaveDemoItem.Visibility = view.Demo ? Visibility.Visible : Visibility.Collapsed;
         if (view.Stopping is { } stopping && !asking) AskStop(stopping);
@@ -148,7 +150,7 @@ public sealed partial class MainWindow : Window
                 child.InfoBadge = Count(m.Unread);
             }
         }
-        Nav.SelectedItem = Selected(view.Focus);
+        Nav.SelectedItem = SettingsOn ? Nav.SettingsItem : Selected(view.Focus);
         drawingNav = false;
     }
 
@@ -177,7 +179,10 @@ public sealed partial class MainWindow : Window
 
     void NavSelected(NavigationView sender, NavigationViewSelectionChangedEventArgs e)
     {
-        if (drawingNav || e.SelectedItem is not NavigationViewItem { Tag: string tag }) return;
+        if (drawingNav) return;
+        if (e.IsSettingsSelected) { OpenSettings(); return; }
+        if (e.SelectedItem is not NavigationViewItem { Tag: string tag }) return;
+        CloseSettings();
         if (tag.StartsWith("agent:")) radio.Look(radio.Member(tag[6..])?.team.Id, tag[6..]);
         else if (tag.StartsWith("room:")) radio.Look(tag[5..]);
         else radio.Look();
