@@ -79,6 +79,9 @@ public sealed partial class MainWindow
         settings.Visibility = SettingsOn ? Visibility.Visible : Visibility.Collapsed;
         SettingsHost.Visibility = SettingsOn && !view.Paired ? Visibility.Visible : Visibility.Collapsed;
         if (SettingsOn && !view.Paired) PairingHost.Visibility = Visibility.Collapsed;
+        // the first run covers the whole window, as the phone's does: what is under it is out of reach of Tab and
+        // of a screen reader too, not only hidden from sight
+        if (firstRun.Open) Nav.Visibility = PairingHost.Visibility = Visibility.Collapsed;
         Header.Visibility = SettingsOn ? Visibility.Collapsed : Visibility.Visible;
         settings.Draw();
         if (view.ChooseMain && !firstRun.Open && !askingMain) AskMain();
