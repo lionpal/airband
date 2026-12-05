@@ -53,8 +53,17 @@ static class Notices
         var shown = builder.BuildNotification();
         // one question, one notification: told again it takes the place of the first
         shown.Tag = Tag(notice.Question);
-        AppNotificationManager.Default.Show(shown);
+        Present(shown);
         Log.Line($"notice: {toast.Buttons.Length} buttons, reply {toast.Reply is not null}");
+    }
+
+    /// Shown in his notification centre. Development only: a copy being driven while he uses the computer
+    /// (AIRBAND_DEV_BEHIND) keeps its demo notifications out of it, where a click on one would open that copy's
+    /// chat under the agent testing it; the log says what it would have shown.
+    static void Present(AppNotification shown)
+    {
+        if (Environment.GetEnvironmentVariable("AIRBAND_DEV_BEHIND") is { Length: > 0 }) { Log.Line($"notice not shown (development): {shown.Tag}"); return; }
+        AppNotificationManager.Default.Show(shown);
     }
 
     /// The tag a notification is known by: Windows keeps it to 64 characters.
@@ -112,7 +121,7 @@ static class Notices
                     .AddText(told.Body)
                     .BuildNotification();
                 shown.Tag = Tag(notice);
-                AppNotificationManager.Default.Show(shown);
+                Present(shown);
             });
         });
     }
