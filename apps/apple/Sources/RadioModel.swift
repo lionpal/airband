@@ -20,7 +20,7 @@ import AppKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, away: [], feed: [], rooms: [], pinned: [], listed: [], unread: 0, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, away: [], feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -356,6 +356,10 @@ import AppKit
             // the desk wrote the tile's file again: it is given its protection; what it shows changed: drawn again
             if now.tile.written != view.tile.written, let folder = Together.folder { Board.protect(folder.tilePath()) }
             if now.tile.shown != view.tile.shown { Board.redraw() }
+            #if os(iOS)
+            // the icon's number: the agents waiting on him, whenever the core's count of them changes
+            if now.badge != view.badge, let badge = now.badge { Push.setBadge(badge) }
+            #endif
             #if DEBUG
             var now = now
             // development only: `-airband.devPicture upright|wide|two` gives what he says in the demo pictures of

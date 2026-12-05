@@ -52,7 +52,11 @@ pub(super) async fn take_down(app: &Arc<App>, w: Woken, ending: Ending) {
         let targets = crate::lock::held(&app.push.targets);
         w.radios.into_iter().filter(|r| ending.by.as_ref() != Some(r)).filter_map(|r| targets.get(&r).map(|t| (r, t.clone()))).collect()
     };
-    let pushed = Pushed::Withdraw { id: ending.id, why: ending.why };
+    if to.is_empty() {
+        return;
+    }
+    let asking = Some(asking_now(&app.read()));
+    let pushed = Pushed::Withdraw { id: ending.id, why: ending.why, asking };
     for (radio, targets) in to {
         let (app, pushed) = (app.clone(), pushed.clone());
         tokio::task::spawn_blocking(move || send(&app, &radio, &targets, pushed)).await.ok();

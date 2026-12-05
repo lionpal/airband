@@ -107,6 +107,11 @@ pub struct Notice {
     /// shows `text`, which asks the same in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who_for: Option<WhoFor>,
+    /// How many of this computer's agents wait on him as this is sent (the roster's `asking`, archived ones
+    /// left out): the phone adds it to the last count of each of his other computers for its icon badge. Added
+    /// within `airband.radio/9`: nothing from an older tower, and then the badge is left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking: Option<u32>,
 }
 
 /// "Who is that for?" put to him in a notification. He answers it as he would in the app: an utterance with
@@ -147,7 +152,15 @@ pub enum Pushed {
     Show { notice: Notice },
     /// Take down what was shown for the line with this id: it is no longer news, for this reason. Nothing is
     /// shown in its place.
-    Withdraw { id: String, why: Withdrawn },
+    Withdraw {
+        id: String,
+        why: Withdrawn,
+        /// How many of this computer's agents wait on him now, as on [`Notice::asking`]. Added within
+        /// `airband.radio/9`. A withdrawal is also how the badge is brought down when fewer wait on him and no
+        /// notification was taken down for it: then `id` is the line that stopped asking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asking: Option<u32>,
+    },
 }
 
 impl Pushed {
@@ -156,6 +169,13 @@ impl Pushed {
         match self {
             Pushed::Show { notice } => &notice.id,
             Pushed::Withdraw { id, .. } => id,
+        }
+    }
+    /// How many of its computer's agents wait on him, as it says. Nothing from an older tower.
+    pub fn asking(&self) -> Option<u32> {
+        match self {
+            Pushed::Show { notice } => notice.asking,
+            Pushed::Withdraw { asking, .. } => *asking,
         }
     }
 }

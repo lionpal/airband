@@ -190,6 +190,14 @@ pub struct DeskView {
     /// How many things agents have said that he has not had in front of him, over all of them. While the chat
     /// is on screen none of these are in what he is looking at.
     pub unread: u32,
+    /// How many agents wait on him (a question, a request for leave, or blocked on his reply), on each of his
+    /// computers that has answered since the app started, by its [`DeskComputer::id`]: what the host keeps for
+    /// the icon badge ([`crate::SharedFolder::keep_asking`]). None he put away, and none on the pretend computer.
+    pub waiting_on_you: HashMap<String, u32>,
+    /// The number on the app's icon: the agents waiting on him over all his computers, each computer not heard
+    /// from yet as last kept ([`crate::SharedFolder::keep_asking`]). Nothing before the desk has the shared
+    /// folder ([`Desk::use_shared`]) or when it could not be kept there: the icon is left as it is.
+    pub badge: Option<u32>,
     /// He has more than one computer: the screens say which one a thing is on, and ask which when it matters.
     pub several_computers: bool,
     /// How many of those are outside the team he is in (the one he picked, or the team of the agent he is

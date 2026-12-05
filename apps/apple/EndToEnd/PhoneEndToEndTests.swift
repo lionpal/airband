@@ -253,7 +253,7 @@ final class PhonePushTests: XCTestCase {
         let briefTag = try XCTUnwrap(carried(brief.content.userInfo)?.tag)
         XCTAssertEqual(brief.push.collapse, briefTag, "kept under its line's tag, for what follows to take its place")
         XCTAssertNotEqual(brief.push.collapse, briefLine, "never its line's id")
-        let over = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(briefLine, _, _) = opening($0, pairing) { true } else { false } })
+        let over = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(briefLine, _, _, _) = opening($0, pairing) { true } else { false } })
         XCTAssertEqual(over.collapse, briefTag)
         XCTAssertNil(over.payload.aps.sound, "Apple is asked for no sound")
         XCTAssertEqual(over.payload.aps.interruptionLevel, "passive", "and to light nothing, if the phone cannot open it")
@@ -274,7 +274,7 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(shows.map(\.payload.aps.alert.body), [report.push.payload.aps.alert.body] + Array(repeating: question.push.payload.aps.alert.body, count: 4))
         XCTAssertTrue(shows.allSatisfy { $0.payload.aps.sound != nil && $0.payload.aps.interruptionLevel == nil }, "each one shown is heard")
         // the report, which the question from its agent took the place of, and the brief request, once over
-        let downs = pushes.compactMap { if case .withdrawn(let line, _, let why) = opening($0, pairing) { (line, why) } else { nil } }
+        let downs = pushes.compactMap { if case .withdrawn(let line, _, let why, _) = opening($0, pairing) { (line, why) } else { nil } }
         XCTAssertEqual(downs.map(\.1), [.notRead(reason: .superseded), .notRead(reason: .permissionEnded)])
         XCTAssertEqual(downs.first?.0, carried(report.content.userInfo)?.message)
         for push in pushes {
@@ -356,7 +356,7 @@ final class PhonePushTests: XCTestCase {
 
         try tower.ask("news-question")
         let question = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .opened(let n) = opening($0, pairing) { n.message != reportLine } else { false } }, "the question woke the phone")
-        let down = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(reportLine, _, _) = opening($0, pairing) { true } else { false } }, "the report it took the place of is taken down")
+        let down = try XCTUnwrap(tower.next(after: start, to: address, within: 60, shown) { if case .withdrawn(reportLine, _, _, _) = opening($0, pairing) { true } else { false } }, "the report it took the place of is taken down")
         XCTAssertEqual(down.collapse, report.collapse, "under the tag it was shown under")
         XCTAssertNil(down.payload.aps.sound)
         let (nothing, how) = try deliver(down)

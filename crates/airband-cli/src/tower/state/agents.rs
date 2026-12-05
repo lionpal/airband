@@ -146,6 +146,16 @@ impl Inner {
         let open = self.open_ids();
         self.sessions.iter().filter(|s| self.state_of(s, &open) == AgentState::Stalled).cloned().collect()
     }
+    /// The agents waiting on him, as the roster says it (`AgentState::Asking`), each by its id with the line it
+    /// asks in: what his phone's icon badge counts. One he put away is left out, as the phone leaves it out.
+    pub(in crate::tower) fn asking(&self) -> BTreeMap<String, String> {
+        let open = self.open_ids();
+        self.sessions
+            .iter()
+            .filter(|s| !s.archived && self.state_of(s, &open) == AgentState::Asking)
+            .filter_map(|s| self.last_said(&s.agent.id).map(|e| (s.agent.id.clone(), e.id.clone())))
+            .collect()
+    }
     /// Every agent on the radio. `carried`: the coding tools a launcher here carries on, which says whether
     /// one with no way in can be taken over.
     pub(in crate::tower) fn roster_entries(&self, holding: &crate::tower::held::Holding) -> Vec<RosterEntry> {

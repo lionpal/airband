@@ -10,7 +10,7 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
     let (Some(relay), Some(pairing)) = (cfg.relay.clone(), cfg.pairings.iter().find(|p| channel_of(p).as_deref() == Some(radio))) else { return };
     let Ok(keys) = Keys::derive(&pairing.secret) else { return };
     let what = match &pushed {
-        Pushed::Withdraw { id, .. } => format!("line {id} (no longer news)"),
+        Pushed::Withdraw { id, asking, .. } => format!("line {id} (no longer news){}", asking.map_or_else(String::new, |n| format!(", {n} agents waiting here"))),
         Pushed::Show { notice: n } if n.who_for.is_some() => format!("question {} (who the words are for)", n.id),
         Pushed::Show { notice: n } => format!("line {} ({}{})", n.id, if n.permission { "permission" } else if n.kind == Some(Kind::NeedsYou) { "question" } else { "report" }, if n.replacing { ", in newer words, quietly in place of the one shown" } else { "" }),
     };
@@ -18,6 +18,7 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
         Pushed::Withdraw { id, .. } => (id.clone(), true),
         Pushed::Show { notice: n } => (n.id.clone(), false),
     };
+    let asking = pushed.asking();
     let record = |came: super::super::status::Pushed| app.trail.pushed(super::super::status::PushAsked { radio: radio.to_string(), line: line.clone(), withdraw, came });
     let Some(asks) = requests(&keys, pushed, targets) else {
         record(super::super::status::Pushed::TooLong);
@@ -26,6 +27,7 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
     #[cfg(test)]
     crate::lock::held(&app.push.asked).extend(asks.iter().map(|a| (radio.to_string(), a.clone())));
     let client = airband_io::http::Client::new(PUSH_WITHIN);
+    let mut any_sent = false;
     for (target, ask) in targets.iter().zip(asks) {
         let res = client.send(airband_io::http::Ask::post(keys.to(&relay, Route::Push)).header("authorization", keys.as_tower()).json(&ask));
         use super::super::status::Pushed as Came;
@@ -54,8 +56,13 @@ pub(super) fn send(app: &App, radio: &str, targets: &[PushTarget], pushed: Pushe
                 }
             }
         };
+        any_sent |= matches!(came, Came::Sent);
         record(came);
         log(format!("push: asked the relay to wake {} for {what}: {outcome}", radio_tag(radio)));
+    }
+    // what its icon badge shows now
+    if let (true, Some(asking)) = (any_sent, asking) {
+        badge::told(app, radio, asking);
     }
 }
 

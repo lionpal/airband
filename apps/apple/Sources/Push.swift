@@ -40,7 +40,7 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
         center.getNotificationSettings { settings in
             switch settings.authorizationStatus {
             case .notDetermined:
-                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                center.requestAuthorization(options: Self.asked) { granted, _ in
                     DispatchQueue.main.async {
                         self.denied = !granted
                         if granted { Self.askAddress() }
@@ -48,12 +48,23 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
                 }
             case .denied: DispatchQueue.main.async { self.denied = true }
             default:
+                // allowed before the icon badge was asked for: asked once more with it, which the system answers
+                // without asking him again when it will not (he can turn badges on in Settings)
+                if settings.badgeSetting == .notSupported { center.requestAuthorization(options: Self.asked) { _, _ in } }
                 DispatchQueue.main.async {
                     self.denied = false
                     Self.askAddress()
                 }
             }
         }
+    }
+
+    /// What notifications are asked to do: show, sound, and number the icon with the agents waiting on him.
+    private static let asked: UNAuthorizationOptions = [.alert, .sound, .badge]
+
+    /// The number on the app's icon: the agents waiting on him over all his computers, as the core counts them.
+    static func setBadge(_ count: UInt32) {
+        UNUserNotificationCenter.current().setBadgeCount(Int(count))
     }
 
     /// Ask Apple for the address the phone is woken at. A Mac app is not woken: it is running, or he opened it

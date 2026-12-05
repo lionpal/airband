@@ -328,7 +328,7 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let keys = Keys::derive(&laptop).unwrap();
     let seal_as = |p: &Pushed| airband_core::encode::base64(&keys.seal(Direction::Push, &serde_json::to_vec(p).unwrap()));
     let seal = |n: &Notice| seal_as(&Pushed::Show { notice: n.clone() });
-    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking), who_for: None };
+    let question = Notice { id: "m1".into(), from: "shop 3".into(), agent: Some("a3".into()), badge: "S3".into(), group: "shop".into(), team: Some(TeamId::new("/work/shop")), station: "laptop".into(), text: "Rewrite or leave?".into(), kind: Some(Kind::NeedsYou), options: vec!["Rewrite".into(), "Leave".into()], permission: false, cut: false, holding: false, rev: 7, until: None, replacing: false, state: Some(airband_core::radio::AgentState::Asking), who_for: None, asking: Some(2) };
     let open = |links: Vec<String>, sealed: String, colours: HashMap<String, u8>| match open_notice(links, Some(sealed), colours) {
         NoticeOpening::Opened { notice } => Ok(notice),
         NoticeOpening::Plain { why } => Err(why),
@@ -344,6 +344,9 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     // what its agent is doing, as its computer says; from one that does not say, not known
     assert_eq!(got.state, Some(AgentState::Asking));
     assert_eq!(open(vec![link(&laptop)], seal(&Notice { state: None, ..question.clone() }), Default::default()).unwrap().state, None);
+    // how many of its computer's agents wait on him, for the icon badge; from one that does not say, not known
+    assert_eq!(got.asking, Some(2));
+    assert_eq!(open(vec![link(&laptop)], seal(&Notice { asking: None, ..question.clone() }), Default::default()).unwrap().asking, None);
     // one computer: its name says nothing he does not know
     assert_eq!(open(vec![link(&laptop)], seal(&question), Default::default()).unwrap().subtitle, "");
     // a permission card offers its own two answers, not the tower's list
@@ -377,7 +380,10 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     assert_eq!((got.tag.clone(), got.rev), (keys.notice_tag("m1"), 7));
     // one that takes it down when it is no longer news names the same tag, and shows nothing
     let why = Withdrawn::NotRead { reason: NotRead::Superseded };
-    assert_eq!(open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why })), Default::default()), NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why });
+    assert_eq!(open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why, asking: None })), Default::default()), NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why, asking: None });
+    // and says how many wait on him there now, by that computer, when it says
+    let fewer = open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why, asking: Some(1) })), Default::default());
+    assert_eq!(fewer, NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why, asking: Some(NoticeAsking { computer: keys.channel.clone(), asking: 1 }) });
     // not by another pairing, not as an ordinary answer from the tower, not when it is not base64 at all: each
     // with its own reason
     assert_eq!(open(vec![link(&mini), link(&stranger)], seal(&question), Default::default()), Err(NoticeTrouble::NoPairingOpensIt));
@@ -2382,4 +2388,44 @@ fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conv
     assert_eq!(desk.view().thread.map(|t| t.id), Some("th".into()));
     desk.close_thread();
     assert_eq!(desk.view().thread, None);
+}
+
+/// The icon badge counts the agents waiting on him on each computer that has answered: not working ones, not
+/// unread ones, not ones he put away, and nothing for a computer not heard from yet (its last count is kept).
+#[test]
+fn the_agents_waiting_on_him_are_counted_by_computer_for_the_icon_badge() {
+    let desk = desk_of(two());
+    let (mini, macbook) = {
+        let mut state = desk.shared.state.lock().unwrap();
+        let ids = (state.computers[0].id().to_string(), state.computers[1].id().to_string());
+        state.computers[0].answered_at = Some(std::time::Instant::now());
+        state.computers[0].agents[0].state = AgentState::Asking;
+        state.computers[0].agents[1].state = AgentState::Asking;
+        // the macbook has not answered since the app started: its agents may be what it last kept
+        state.computers[1].agents[0].state = AgentState::Asking;
+        ids
+    };
+    let view = desk.view();
+    assert_eq!(view.waiting_on_you, HashMap::from([(mini.clone(), 2)]));
+    assert!(view.unread > 0, "unread lines do not count");
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers[0].agents[1].archived = true;
+        state.computers[1].answered_at = Some(std::time::Instant::now());
+        state.computers[1].agents[0].state = AgentState::Working;
+    }
+    assert_eq!(desk.view().waiting_on_you, HashMap::from([(mini.clone(), 1), (macbook.clone(), 0)]));
+    // with no shared folder the icon is left as it is
+    assert_eq!(desk.view().badge, None);
+    // kept in the folder the notification extension shares: a count a notification brought from the macbook
+    // stands until the desk hears from it
+    let dir = temp_dir("badge-shared");
+    let folder = crate::SharedFolder::new(dir.display().to_string());
+    assert_eq!(folder.keep_asking(HashMap::from([(macbook.clone(), 3)]), vec![mini.clone(), macbook.clone()]), Some(3));
+    desk.shared.state.lock().unwrap().computers[1].answered_at = None;
+    desk.use_shared(folder.clone());
+    assert_eq!(desk.view().badge, Some(4));
+    desk.shared.state.lock().unwrap().computers[1].answered_at = Some(std::time::Instant::now());
+    assert_eq!(desk.view().badge, Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
 }

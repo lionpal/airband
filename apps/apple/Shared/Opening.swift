@@ -2,13 +2,14 @@
 // with the pairing that sealed it (the Rust core does), fill in who it is from, what it says, the agent's
 // badge and the buttons, and say how it is to be shown, for the shared folder's record (`keep`). What cannot be
 // opened is shown as the push service delivered it, in the same few words for every notification, and why is
-// said beside it. Something is always shown.
+// said beside it. Something is always shown. Each one says how many agents wait on him on its computer: the icon
+// badge is set to that added to the last count of each of his other computers, before it is handed over.
 import Intents
 import UserNotifications
 
 enum Opening {
     /// Open `request` and hand over what to show, once, with how it is shown.
-    static func open(_ request: UNNotificationRequest, show hand: @escaping (UNNotificationContent, NoticeHow) -> Void) {
+    static func open(_ request: UNNotificationRequest, show handOver: @escaping (UNNotificationContent, NoticeHow) -> Void) {
         let sealed = request.content.userInfo["sealed"] as? String
         let opening: NoticeOpening
         switch Keychain.links() {
@@ -20,10 +21,17 @@ enum Opening {
         Opening.tile(opening)
         // and the chat: what it says is on screen the moment the app opens, before the computer is asked
         _ = Together.folder?.keepArrived(opening: opening, at: UInt64(Date().timeIntervalSince1970 * 1000))
+        // and the icon badge: the agents waiting on him over all his computers, set before it is handed over, as
+        // the extension may be stopped once it is. Left as it is when the notification says no count
+        let badge = Together.folder?.keepAskingHeard(opening: opening)
+        let hand: (UNNotificationContent, NoticeHow) -> Void = { content, how in
+            guard let badge else { return handOver(content, how) }
+            UNUserNotificationCenter.current().setBadgeCount(Int(badge)) { _ in handOver(content, how) }
+        }
         let note: OpenedNotice
         switch opening {
         case .plain(let why): return hand(request.content, .plain(why: why))
-        case .withdrawn(let message, let tag, let why):
+        case .withdrawn(let message, let tag, let why, _):
             // the message is no longer news: what was shown for it is taken down, and nothing takes its place
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [tag])
             return hand(UNNotificationContent(), .withdrawn(message: message, why: why))
