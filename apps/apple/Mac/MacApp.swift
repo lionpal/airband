@@ -37,6 +37,35 @@ struct AirbandMacApp: App {
         .defaultSize(width: 1100, height: 760)
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .commands { MacCommands(model: model) }
+        // in the menu bar, with the window away: how many wait on him, Talk, and the speaker
+        MenuBarExtra {
+            MenuBarItems(model: model)
+        } label: {
+            MenuBarLabel(model: model)
+        }
+    }
+}
+
+/// The menu bar's icon, with the number of agents waiting on him beside it, as the Dock's.
+struct MenuBarLabel: View {
+    @ObservedObject var model: RadioModel
+    var body: some View {
+        let count = model.view.badge ?? 0
+        HStack(spacing: 3) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+            if count > 0 { Text(String(count)) }
+        }
+    }
+}
+
+/// The menu bar's menu: Talk, as the big button (again sends), and the speaker, as its button beside it.
+struct MenuBarItems: View {
+    @ObservedObject var model: RadioModel
+    var body: some View {
+        Button(model.listening ? "Send" : labelWords(label: .talk)) { Task { await model.talk() } }
+            .disabled(!model.paired || (!model.micOpens && !model.listening))
+        Toggle("Speaker", isOn: Binding(get: { model.calling }, set: { on in Task { await model.setCalling(on) } }))
+            .disabled(!model.paired || model.listening)
     }
 }
 
@@ -93,6 +122,8 @@ final class MacDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         DevShot.listen()
         #endif
+        TalkKey.register()
+        MacNotices.putOnDock()
     }
     /// The window closed is the app put away, as on the phone: it goes on, and the Dock brings the window back.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

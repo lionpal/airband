@@ -72,7 +72,7 @@ struct Report: View {
                         }
                         .frame(width: 30, height: 30).background(Palette.field, in: Circle())
                     }
-                    .buttonStyle(.plain).accessibilityLabel(whole ? "Show the short version" : "Show everything it wrote")
+                    .buttonStyle(.plain).accessibilityLabel(whole ? "Show the short version" : "Show everything it wrote").tip(whole ? "Show the short version" : "Show everything it wrote")
                 }
             }
             // when he reads everything by default, the whole of it is fetched as the line comes on screen
@@ -208,12 +208,12 @@ struct Question: View {
                         RoundIcon("info", side: 28, glyph: 13, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("More about this question")
+                    .buttonStyle(.plain).accessibilityLabel("More about this question").tip("More about this question")
                     Button { model.dismiss(m) } label: {
                         RoundIcon("xmark", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Ignore this question")
+                    .buttonStyle(.plain).accessibilityLabel("Ignore this question").tip("Ignore this question")
                 }
                 .padding(.trailing, 4)
             }
@@ -472,7 +472,7 @@ struct PlayTake: View {
             Image(systemName: playing ? "stop.fill" : "play.fill").font(.system(size: 13, weight: .bold))
         }
         .foregroundStyle(Palette.ink)
-        .accessibilityLabel(playing ? "Stop" : "Play")
+        .accessibilityLabel(playing ? "Stop" : "Play").tip(playing ? "Stop" : "Play")
     }
 }
 

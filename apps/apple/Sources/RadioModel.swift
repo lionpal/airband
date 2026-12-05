@@ -385,7 +385,9 @@ import AppKit
             #endif
             view = now
             #if os(macOS)
-            noticeNewQuestions()
+            // what the phone is told by its notifications and its icon, a Mac says itself (Mac/Notices.swift)
+            syncNotices()
+            followOnMac(now)
             #endif
         }
         letGoOfSent()
@@ -459,11 +461,9 @@ import AppKit
     }
 
     #if os(iOS)
-    /// The banners up now, by the agent each is for (`RadioModel+Banners.swift`).
+    /// The banners up now, by the agent each is for (`RadioModel+Banners.swift`). A Mac has no lock screen: its
+    /// banners are notifications (Mac/Notices.swift).
     var banners: [String: Activity<NeedsYouAttributes>] = [:]
-    #else
-    /// The lock screen's banners are a phone's: on a Mac the chat and its notifications say who is waiting.
-    func syncBanners() {}
     #endif
 
     /// The coding tools he uses, by id, as the core says while Settings or the first run is open. The core keeps

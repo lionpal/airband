@@ -360,6 +360,12 @@ pub fn notice_allow_id() -> String {
 pub fn notice_deny_id() -> String {
     DENY_ID.into()
 }
+/// The id of the Answer button on an agent waiting during a call ([`NoticeCarry::Waiting`]).
+#[uniffi::export]
+pub fn notice_aloud_id() -> String {
+    ALOUD_ID.into()
+}
+const ALOUD_ID: &str = "aloud";
 const ALLOW_ID: &str = "allow";
 const DENY_ID: &str = "deny";
 const OPTION: &str = "option.";
@@ -418,6 +424,10 @@ pub enum NoticeCarry {
     /// A notification asking who his words are for (version 2): the id they are held under, and the agents its
     /// buttons stand for, by id, in the order of its buttons.
     WhoFor { station: String, held: String, agents: Vec<String>, tag: String },
+    /// An agent waiting on him while he is on a call, shown by a device with no lock screen banner for it (a
+    /// Mac): its Answer, or a tap on it, answers aloud. Added within version 2: a build that does not read it
+    /// takes it as nothing to act on, as it would a newer version.
+    Waiting { agent: String },
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Carried {
@@ -507,6 +517,8 @@ pub enum NoticeResponse {
     WhoFor { station: String, held: String, agent: String, notice: String },
     /// He tapped what the app said of an answer: open on that agent.
     Look { room: String, agent: String },
+    /// Answer this agent aloud: its question read out again, then the microphone open ([`NoticeCarry::Waiting`]).
+    AnswerAloud { agent: String },
     /// Nothing to do: a notification this build cannot read, a button it did not make, or nothing typed.
     Nothing,
 }
@@ -519,6 +531,7 @@ pub fn notice_response(carry: Option<String>, action: Option<String>, typed: Opt
     let Some(carry) = carried(carry) else { return NoticeResponse::Nothing };
     let (station, message, rev, room, agent, options, from, words) = match carry {
         NoticeCarry::Told { room, agent } => return if action.is_none() { NoticeResponse::Look { room, agent } } else { NoticeResponse::Nothing },
+        NoticeCarry::Waiting { agent } => return if action.is_none() || action.as_deref() == Some(ALOUD_ID) { NoticeResponse::AnswerAloud { agent } } else { NoticeResponse::Nothing },
         NoticeCarry::Message { station, message, rev, room, agent, options, from, words, tag: _ } => (station, message, rev, room, agent, options, from, words),
         // a button stands for an agent, by its place; anything else (a tap on it, a reply typed) is the app's to
         // open, where he can say it there
@@ -565,6 +578,8 @@ pub enum ButtonWords {
     ReadAloud,
     /// Open the microphone.
     Talk,
+    /// Answer an agent aloud.
+    Answer,
 }
 /// The words of one of those.
 #[uniffi::export]
@@ -575,6 +590,7 @@ pub fn label_words(label: ButtonWords) -> String {
         ButtonWords::Reply => "Reply",
         ButtonWords::ReadAloud => "Read aloud",
         ButtonWords::Talk => "Talk",
+        ButtonWords::Answer => "Answer",
     }
     .into()
 }

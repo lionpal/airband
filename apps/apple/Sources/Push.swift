@@ -101,6 +101,12 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
                 done()
             }
             return
+        case .answerAloud(let agent):
+            DispatchQueue.main.async {
+                model.answer(agent)
+                done()
+            }
+            return
         case .nothing: return done()
         case .answer, .whoFor: break
         }

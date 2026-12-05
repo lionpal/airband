@@ -72,7 +72,7 @@ struct PinToggle: View {
                 .frame(width: Marks.slot + 4, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(agent.pinned ? "Unpin \(agent.callsign)" : "Pin \(agent.callsign)")
+        .accessibilityLabel(agent.pinned ? "Unpin \(agent.callsign)" : "Pin \(agent.callsign)").tip(agent.pinned ? "Unpin \(agent.callsign)" : "Pin \(agent.callsign)")
     }
 }
 /// How many things have been said somewhere he is not looking: a small count. Nothing when there are none.

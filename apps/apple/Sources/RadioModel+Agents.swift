@@ -459,8 +459,9 @@ extension RadioModel {
             #if os(iOS)
             voice.openMic(onScreen: UIApplication.shared.applicationState == .active)
             #else
-            // the Mac in front of him: its own microphone, as the phone in his hand
-            voice.openMic(onScreen: NSApplication.shared.isActive)
+            // he pressed it at the Mac (the window, the menu bar or Option-Space from another app): he is at it,
+            // so its own microphone, as the phone in his hand
+            voice.openMic(onScreen: true)
             // the listening model, let go after a quiet while, is loading again as he starts to speak
             ownListening.warm()
             #endif

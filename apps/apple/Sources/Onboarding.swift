@@ -78,8 +78,14 @@ struct OnboardingView: View {
             if !typing {
             Button(action: next) {
                 HStack(spacing: 10) {
+                    #if os(iOS)
                     if run.go == .scan { Image(systemName: "qrcode.viewfinder").font(.system(size: 19, weight: .semibold)) }
                     Text(run.go == .scan ? "Scan the code" : "Continue").font(.system(size: 18, weight: .semibold))
+                    #else
+                    // a Mac has no camera: the one way in is the link, pasted
+                    if run.go == .scan { Image(systemName: "doc.on.clipboard").font(.system(size: 19, weight: .semibold)) }
+                    Text(run.go == .scan ? Words.pasteLink : "Continue").font(.system(size: 18, weight: .semibold))
+                    #endif
                 }
                 .foregroundStyle(Palette.ground).frame(maxWidth: .infinity, minHeight: 56)
                 .background(run.canGo ? Palette.ink : Palette.dim, in: RoundedRectangle(cornerRadius: 18))
@@ -88,7 +94,13 @@ struct OnboardingView: View {
             HStack {
                 if run.back { Button("Back") { withAnimation(.snappy(duration: 0.2)) { model.desk.firstRunBack(); model.refresh() } } }
                 Spacer()
-                if run.paste {
+                // on a Mac the big button pastes it already
+                #if os(iOS)
+                let paste = run.paste
+                #else
+                let paste = false
+                #endif
+                if paste {
                     Button(Words.pasteLink) {
                         wrong = model.pairPasted()
                     }
@@ -112,11 +124,23 @@ struct OnboardingView: View {
             Text("On the computer where your agents work, open").font(.system(size: 16)).foregroundStyle(Palette.soft)
             VStack(alignment: .leading, spacing: 14) {
                 Text("airband.dev").font(.system(size: 26, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.signal).textSelection(.enabled)
+                #if os(iOS)
                 ShareLink(item: URL(string: "https://airband.dev")!) { tile("Send to your computer") }.buttonStyle(.plain)
+                #else
+                // this may be that computer: open it here, or copy it for another
+                HStack(spacing: 10) {
+                    Link(destination: URL(string: "https://airband.dev")!) { tile("Open airband.dev") }.buttonStyle(.plain)
+                    Button { UIPasteboard.general.string = "https://airband.dev" } label: { tile("Copy") }.buttonStyle(.plain)
+                }
+                #endif
             }
             .padding(16).background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.raised, lineWidth: 1))
+            #if os(iOS)
             Text("It shows how to install airband on that computer, then a code to scan.").font(.system(size: 15)).foregroundStyle(Palette.soft)
+            #else
+            Text("It shows how to install airband on that computer, then a link to paste here.").font(.system(size: 15)).foregroundStyle(Palette.soft)
+            #endif
             // for someone with no computer to pair yet
             Button(Words.tryDemo) { model.tryDemo() }
                 .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
@@ -131,7 +155,12 @@ struct OnboardingView: View {
         switch model.desk.firstRunGo() {
         case .moved: withAnimation(.snappy(duration: 0.2)) { model.refresh() }
         case .finish: finish()
-        case .scan: scanning = true
+        case .scan:
+            #if os(iOS)
+            scanning = true
+            #else
+            wrong = model.pairPasted()
+            #endif
         case .nothing: break
         }
     }

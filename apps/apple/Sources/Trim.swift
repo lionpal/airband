@@ -59,7 +59,7 @@ struct TrimView: View {
                 Button { dismiss() } label: {
                     RoundIcon("xmark", side: 40, glyph: 15, weight: .bold)
                 }
-                .buttonStyle(.plain).accessibilityLabel("Cancel")
+                .buttonStyle(.plain).accessibilityLabel("Cancel").tip("Cancel")
                 Spacer()
                 Text(length > 0 ? clock(end - start) : "").font(.system(size: 16, weight: .semibold, design: .monospaced)).foregroundStyle(Palette.soft)
                 Spacer()
@@ -82,7 +82,7 @@ struct TrimView: View {
                 Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 22, weight: .bold)).foregroundStyle(Palette.ground)
                     .frame(width: 60, height: 60).background(Palette.ink, in: Circle())
             }
-            .buttonStyle(.plain).accessibilityLabel(playing ? "Pause" : "Play from the start of what is kept").padding(.bottom, 16)
+            .buttonStyle(.plain).accessibilityLabel(playing ? "Pause" : "Play from the start of what is kept").tip(playing ? "Pause" : "Play from the start of what is kept").padding(.bottom, 16)
 
             strip.frame(height: 56).padding(.horizontal, 28).padding(.bottom, 26)
         }

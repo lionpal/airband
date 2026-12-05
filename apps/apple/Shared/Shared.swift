@@ -200,8 +200,17 @@ enum NoticeButtons {
                 UNNotificationAction(identifier: noticeDenyId(), title: labelWords(label: .deny), options: [.destructive]), type,
             ], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: failed, actions: [], intentIdentifiers: [], options: []),
-        ]
+        ] + waitingSet
     }
+    #if os(macOS)
+    /// An agent waiting on him during a call, on a Mac, which has no lock screen banner for it: Answer, aloud.
+    static let waiting = "airband.waiting"
+    private static var waitingSet: [UNNotificationCategory] {
+        [UNNotificationCategory(identifier: waiting, actions: [UNNotificationAction(identifier: noticeAloudId(), title: labelWords(label: .answer), options: [.foreground])], intentIdentifiers: [], options: [])]
+    }
+    #else
+    private static var waitingSet: [UNNotificationCategory] { [] }
+    #endif
     /// The registered name of the set the core chose for a notification.
     static func name(for set: NoticeButtonSet, options: [String]) -> String {
         switch set {

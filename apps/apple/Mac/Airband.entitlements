@@ -13,6 +13,9 @@
 	<true/>
 	<key>com.apple.security.device.microphone</key>
 	<true/>
+	<!-- as on the phone: a request that holds an agent comes through a focus he has on -->
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
 	<!-- the pairing links and his service keys, in the same groups as on the phone (Shared/Shared.swift) -->
 	<key>keychain-access-groups</key>
 	<array>

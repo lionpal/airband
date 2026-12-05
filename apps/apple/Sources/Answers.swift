@@ -160,7 +160,7 @@ struct Answers: View {
                 .frame(maxWidth: wide ? .infinity : nil, minHeight: 46).frame(width: wide ? nil : 46)
                 .background(wide ? Palette.ink : Palette.raised, in: RoundedRectangle(cornerRadius: 16))
             }
-            .buttonStyle(.plain).accessibilityLabel("Answer by voice")
+            .buttonStyle(.plain).accessibilityLabel("Answer by voice").tip("Answer by voice")
             Button {
                 model.pick(m.id)
                 after()
@@ -169,7 +169,7 @@ struct Answers: View {
                 Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
                     .frame(width: 46, height: 46).background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
             }
-            .buttonStyle(.plain).accessibilityLabel("Type an answer")
+            .buttonStyle(.plain).accessibilityLabel("Type an answer").tip("Type an answer")
         }
     }
 
@@ -267,9 +267,14 @@ struct ContextView: View {
 
     var body: some View {
         page
+            #if os(iOS)
             // away with the thumb: the half button on his edge, or a swipe in from it
             .overlay { EdgeBack(label: "Close") { dismiss() } }
             .swipeInToClose { dismiss() }
+            #else
+            // on a Mac, Escape
+            .closesOnEscape { dismiss() }
+            #endif
     }
 
     private var page: some View {
@@ -280,7 +285,7 @@ struct ContextView: View {
                 Button { dismiss() } label: {
                     RoundIcon("xmark", side: 34, glyph: 14, weight: .bold)
                 }
-                .buttonStyle(.plain).accessibilityLabel("Close")
+                .buttonStyle(.plain).accessibilityLabel("Close").tip("Close")
             }
             .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 14)
             ScrollViewReader { proxy in

@@ -48,7 +48,7 @@ struct AccountsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if model.accountsLoading { ProgressView() } else {
-                    Button { model.loadAccounts(fresh: true) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Check again")
+                    Button { model.loadAccounts(fresh: true) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Check again").tip("Check again")
                 }
             }
         }

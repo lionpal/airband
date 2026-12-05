@@ -80,7 +80,7 @@ struct PastedChip: View {
                     RoundIcon("xmark", side: 22, glyph: 10, weight: .heavy).foregroundStyle(Palette.ink)
                         .frame(width: 36, height: 36) // a finger's worth to hit
                 }
-                .buttonStyle(.plain).accessibilityLabel("Remove")
+                .buttonStyle(.plain).accessibilityLabel("Remove").tip("Remove")
             }
             .padding(.leading, 14).padding(.trailing, 2).frame(height: 44)
             .frosted(Capsule(), strength: 0.8)
@@ -93,7 +93,7 @@ struct PastedChip: View {
                     Image(systemName: "arrow.up").font(.system(size: 19, weight: .bold)).foregroundStyle(Palette.ground)
                         .frame(width: 46, height: 46).background(Palette.ink, in: Circle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("Send what you pasted")
+                .buttonStyle(.plain).accessibilityLabel("Send what you pasted").tip("Send what you pasted")
             }
         }
         .padding(.horizontal, 16)
