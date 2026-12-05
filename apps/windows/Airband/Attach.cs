@@ -121,7 +121,7 @@ sealed class Tray(Radio radio)
     async void Get(TrayItem item, string path, AttachKind? kind)
     {
         var making = item.Making;
-        var copy = await Prepare.Copy(path);
+        var (copy, why) = await Prepare.Copy(path);
         if (!Items.Contains(item) || item.Making != making)
         {
             // taken off while it was copied: its copy goes
@@ -130,7 +130,8 @@ sealed class Tray(Radio radio)
         }
         if (copy == null)
         {
-            Prepared(item, Made.Not(Radio.Composing.NotOpened), null, making);
+            // not opened, or a cloud drive's that did not come down in time: a click tries again
+            Prepared(item, Made.Not(why ?? Radio.Composing.NotOpened), null, making);
             return;
         }
         item.Copy = Path.GetDirectoryName(copy);

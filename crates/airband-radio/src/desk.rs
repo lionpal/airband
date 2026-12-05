@@ -11,6 +11,8 @@ use std::sync::Condvar;
 pub(crate) use airband_core::ids::StationId;
 mod agent_menu;
 mod agent_words;
+mod attach_words;
+pub use attach_words::*;
 pub use agent_words::*;
 mod agents;
 mod car;

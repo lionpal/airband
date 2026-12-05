@@ -24,7 +24,18 @@ static class Context
         if (m.Files.Length > 0 && radio.View is { } now) page.Children.Add(Pictures.AgentFiles(radio, m, now));
         if (m.Links.Length > 0) page.Children.Add(Pictures.Links(m));
         page.Children.Add(question);
-        var scroll = new ScrollViewer { Content = page, Padding = new Thickness(0, 0, 12, 0) };
+        // Opened at the question, with what came before it above to scroll up to: brought to the top once, when the
+        // page is first laid out, and from then on held where it is on the screen as what came before arrives or the
+        // page is drawn again, so it never jumps under him (Answers.swift scrolls to it once, on appearing).
+        question.CanBeScrollAnchor = true;
+        var scroll = new ScrollViewer { Content = page, Padding = new Thickness(0, 0, 12, 0), VerticalAnchorRatio = 0 };
+        var placed = false;
+        question.SizeChanged += (_, _) =>
+        {
+            if (placed || question.ActualHeight == 0) return;
+            placed = true;
+            question.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
+        };
         var body = new Grid { RowSpacing = 12, MinWidth = 520 };
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -54,9 +65,6 @@ static class Context
             answers.Children.Clear();
             // the answers, and the keyboard for one of his own: each closes this and answers in the chat
             if (current.Open) answers.Children.Add(Answers.Full(radio, current, view, () => dialog.Hide()));
-            // opened at the question, with what came before it above
-            scroll.UpdateLayout();
-            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
         }
         void Changed() => Draw();
         radio.Changed += Changed;

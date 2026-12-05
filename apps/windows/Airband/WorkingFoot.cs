@@ -24,7 +24,8 @@ sealed class WorkingFoot : Grid
     readonly StackPanel line = new() { Orientation = Orientation.Horizontal, Spacing = 10, Height = 24 };
     readonly Grid pile = new();
     readonly TextBlock words = new() { FontSize = 14, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    readonly Border bubble;
+    /// The bubble and its tail, shown and moved together.
+    readonly Grid bubble = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0, IsHitTestVisible = false };
     readonly TextBlock doing = new() { FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Soft), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 280 };
     /// Whether he has animations on: with them off, the steps are not typed out.
     static readonly Windows.UI.ViewManagement.UISettings Settings = new();
@@ -57,19 +58,23 @@ sealed class WorkingFoot : Grid
         var inside = new StackPanel { Orientation = Orientation.Horizontal };
         inside.Children.Add(doing);
         inside.Children.Add(caret);
-        bubble = new Border
+        var face = Windows.UI.Color.FromArgb(255, 30, 33, 34);
+        bubble.Children.Add(new Border
         {
             Child = inside,
             Padding = new Thickness(9, 5, 9, 5),
             CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 30, 33, 34)),
+            Background = new SolidColorBrush(face),
             BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 46, 49, 51)),
             BorderThickness = new Thickness(1),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Opacity = 0,
-            IsHitTestVisible = false,
-        };
+        });
+        // its tail, down to the badge of the agent it comes out of (TeamTicker.swift's DoingBubble)
+        bubble.Children.Add(new Rectangle
+        {
+            Width = 7, Height = 7, Fill = new SolidColorBrush(face),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 0, -3.5),
+            RenderTransform = new RotateTransform { Angle = 45, CenterX = 3.5, CenterY = 3.5 },
+        });
         Children.Add(bubble);
 
         line.Children.Add(pile);

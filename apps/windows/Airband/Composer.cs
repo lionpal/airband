@@ -33,6 +33,8 @@ sealed partial class FeedPanel
     /// What the core was last told the box holds, and for whom.
     (string text, string? agent)? told;
     string trayShape = "", aboveShape = "";
+    /// Why Send waits, on hover over it: what he attached is still on its way, with nothing typed to send meanwhile.
+    readonly Border sendHolder = new() { Background = Palette.Clear, VerticalAlignment = VerticalAlignment.Bottom };
     bool devAttached;
 
     /// The composer: what is above the box, the line of whom his words go to, and the row he types in.
@@ -88,8 +90,10 @@ sealed partial class FeedPanel
         send.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         ToolTipService.SetToolTip(send, $"{Said.Send} (Enter)");
         AutomationName(send, Said.Send);
-        Grid.SetColumn(send, 3);
-        row.Children.Add(send);
+        // held in something of its own, so the reason it waits shows on hover even while it cannot be clicked
+        sendHolder.Child = send;
+        Grid.SetColumn(sendHolder, 3);
+        row.Children.Add(sendHolder);
         Grid.SetRow(row, 2);
         composer.Children.Add(row);
 
@@ -155,6 +159,8 @@ sealed partial class FeedPanel
         var photos = Tile("", Said.PhotoOrVideo, () => { flyout.Hide(); Pick(photos: true); });
         var file = Tile("", Said.File, () => { flyout.Hide(); Pick(photos: false); });
         Grid.SetColumn(file, 1);
+        // no kind the core makes ready: there is nothing to pick photos and videos for
+        if (!Prepare.Rules.Kinds.Any()) photos.Visibility = Visibility.Collapsed;
         tiles.Children.Add(photos);
         tiles.Children.Add(file);
         panel.Children.Add(tiles);
@@ -232,7 +238,8 @@ sealed partial class FeedPanel
         {
             picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary;
             picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail;
-            foreach (var ending in new[] { ".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".mp4", ".mov", ".m4v", ".wmv", ".avi", ".mkv" }) picker.FileTypeFilter.Add(ending);
+            // the kinds the core says he can attach, each as the files Windows reads as that kind (Attach.swift)
+            foreach (var ending in Prepare.Rules.Kinds.SelectMany(Endings).Distinct()) picker.FileTypeFilter.Add(ending);
         }
         else
         {
@@ -241,6 +248,14 @@ sealed partial class FeedPanel
         var picked = Prepare.Rules.MostAtOnce > 1 ? await picker.PickMultipleFilesAsync() : (await picker.PickSingleFileAsync() is { } one ? [one] : []);
         if (picked.Count > 0) tray.Files(picked.Select(f => f.Path).ToList());
     }
+
+    /// The files Windows' media and imaging read as one kind of thing the core makes ready to send.
+    static string[] Endings(AttachKind kind) => kind switch
+    {
+        AttachKind.Photo => [".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".bmp", ".webp", ".tif", ".tiff"],
+        AttachKind.Video => [".mp4", ".mov", ".m4v", ".wmv", ".avi", ".mkv"],
+        _ => [],
+    };
 
     /// Open the list of commands as if he had typed "/".
     void OpenCommands()
@@ -385,6 +400,10 @@ sealed partial class FeedPanel
         AutomationName(send, name);
         ToolTipService.SetToolTip(send, shows == BoxSend.None ? $"{Said.Send} (Enter)" : name);
         send.IsEnabled = shows == BoxSend.Failed || CanSend(view);
+        // nothing typed and what he attached still on its way: Send waits for it, and says so (AttachTray.swift)
+        var waits = !send.IsEnabled && Waiting(view);
+        ToolTipService.SetToolTip(sendHolder, waits ? AttachSaid.StillOnItsWay : null);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(send, waits ? AttachSaid.StillOnItsWay : "");
     }
 
     /// Above the box: who unplaced words are for, an agent they cannot reach, the tray and what he pasted, each

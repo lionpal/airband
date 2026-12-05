@@ -217,20 +217,58 @@ static class Prepare
     }
 
     /// A file he picked, copied into a folder of the app's own so it can be read until it is sent, whatever he
-    /// does with his own meanwhile. Its path, or nothing when it could not be read.
-    public static async Task<string?> Copy(string picked)
+    /// does with his own meanwhile. One only a cloud drive holds (OneDrive's "online only") is downloaded by the
+    /// reading, which Windows starts at once; that is waited for as long as the core says, for a large one on a poor
+    /// connection, then given up so he can try again (AttachPrepare.swift). Its path, or why not in words for him.
+    public static async Task<(string? copy, string? why)> Copy(string picked)
     {
+        var cloud = Cloud(picked);
         var folder = Path.Combine(Folder, "picked-" + Guid.NewGuid().ToString("N"));
+        void Drop() { try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        async Task<string> Why() => cloud ? AirbandRadioMethods.NotDownloaded(await CloudName(picked)) : Radio.Composing.NotOpened;
         try
         {
             Directory.CreateDirectory(folder);
             var copy = Path.Combine(folder, Path.GetFileName(picked));
-            await Task.Run(() => File.Copy(picked, copy));
-            return copy;
+            var copying = Task.Run(() => File.Copy(picked, copy));
+            if (await Task.WhenAny(copying, Task.Delay(TimeSpan.FromSeconds(AirbandRadioMethods.CloudPatienceSeconds()))) != copying)
+            {
+                // given up: the download may still end, and what it copied then goes
+                _ = copying.ContinueWith(_ => Drop(), TaskScheduler.Default);
+                return (null, await Why());
+            }
+            await copying;
+            return (copy, null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            Drop();
+            return (null, await Why());
+        }
+    }
+
+    /// Whether only a cloud drive holds this file, and reading it downloads it first: a placeholder (Windows' cloud
+    /// files, as OneDrive's "online only" are), not on this computer yet.
+    static bool Cloud(string path)
+    {
+        const System.IO.FileAttributes RecallOnOpen = (System.IO.FileAttributes)0x40000, RecallOnDataAccess = (System.IO.FileAttributes)0x400000;
+        try { return (File.GetAttributes(path) & (RecallOnOpen | RecallOnDataAccess | System.IO.FileAttributes.Offline)) != 0; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
+    }
+
+    /// The name of the cloud drive whose folder holds a file, as Windows shows it ("OneDrive"), when it says.
+    static async Task<string?> CloudName(string path)
+    {
+        try
+        {
+            var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(path));
+            var name = Windows.Storage.Provider.StorageProviderSyncRootManager.GetSyncRootInformationForFolder(folder).DisplayNameResource;
+            // a name to be looked up elsewhere ("@shell32.dll,-1") is no name to show
+            return string.IsNullOrWhiteSpace(name) || name.StartsWith('@') ? null : name.Split(" - ")[0];
+        }
+        catch (Exception e)
+        {
+            Log.Line($"cloud not named: {e.GetType().Name} {e.HResult:X}");
             return null;
         }
     }
