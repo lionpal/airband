@@ -8,6 +8,21 @@ import UserNotifications
 import XCTest
 @testable import Airband
 
+
+/// Open a notification as the extension does, and wait for what it hands over: it sets the icon badge first, so
+/// what it shows comes a moment later, not at once.
+func openedNotice(_ request: UNNotificationRequest, then: ((UNNotificationContent, NoticeHow) -> Void)? = nil) throws -> (UNNotificationContent, NoticeHow) {
+    var opened: (UNNotificationContent, NoticeHow)?
+    let done = XCTestExpectation(description: "handed over")
+    Opening.open(request) { content, how in
+        then?(content, how)
+        opened = (content, how)
+        done.fulfill()
+    }
+    _ = XCTWaiter.wait(for: [done], timeout: 20)
+    return try XCTUnwrap(opened, "the extension handed it over")
+}
+
 final class PhoneEndToEndTests: XCTestCase {
     /// Paired from a fresh link, the computer is shown by its name and picture at once; what he types to the agent
     /// reaches it once, and its answer is in the chat.
@@ -197,14 +212,11 @@ final class PhonePushTests: XCTestCase {
             // the next that shows a line on this phone: one taking another down may come before it
             let push = try XCTUnwrap(tower.next(after: pushes, to: address, within: 60, shown) { if case .opened = opening($0, pairing) { true } else { false } }, "the tower woke the phone for the \(kind)")
             let plain = try XCTUnwrap(shown.plain(of: push, within: 30), "the simulator showed the push for the \(kind)")
-            var opened: (UNNotificationContent, NoticeHow)?
-            Opening.open(UNNotificationRequest(identifier: UUID().uuidString, content: push.came(), trigger: nil)) { content, how in
+            let (content, how) = try openedNotice(UNNotificationRequest(identifier: UUID().uuidString, content: push.came(), trigger: nil)) { content, how in
                 Opening.keep(how)
-                opened = (content, how)
                 center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
             }
             XCTAssertTrue(shown.until(30) { shown.added.count > added }, "what the extension made of the \(kind) is shown")
-            let (content, how) = try XCTUnwrap(opened)
             XCTAssertEqual(folder.notices().dropFirst(kept).last?.how, how, "and how is kept for the connection record")
             XCTAssertEqual(shown.added.dropFirst(added).first?.categoryIdentifier, content.categoryIdentifier)
             // with no extension run, the simulator shows the few words Apple was handed, and no more
@@ -257,9 +269,7 @@ final class PhonePushTests: XCTestCase {
         XCTAssertEqual(over.collapse, briefTag)
         XCTAssertNil(over.payload.aps.sound, "Apple is asked for no sound")
         XCTAssertEqual(over.payload.aps.interruptionLevel, "passive", "and to light nothing, if the phone cannot open it")
-        var taken: (UNNotificationContent, NoticeHow)?
-        Opening.open(UNNotificationRequest(identifier: UUID().uuidString, content: over.came(), trigger: nil)) { content, how in taken = (content, how) }
-        let (nothing, takenHow) = try XCTUnwrap(taken)
+        let (nothing, takenHow) = try openedNotice(UNNotificationRequest(identifier: UUID().uuidString, content: over.came(), trigger: nil))
         XCTAssertEqual([nothing.title, nothing.body], ["", ""], "nothing is shown in its place")
         XCTAssertEqual(takenHow, .withdrawn(message: briefLine, why: .notRead(reason: .permissionEnded)))
 
@@ -288,12 +298,7 @@ final class PhonePushTests: XCTestCase {
         // one no pairing here opens is still shown, in the push service's few words, and why is kept
         let unopenable = UNMutableNotificationContent()
         (unopenable.title, unopenable.body, unopenable.userInfo) = ("airband", "An agent needs you", ["sealed": "c2VhbGVkIGJ5IG5vYm9keQ=="])
-        var plain: (UNNotificationContent, NoticeHow)?
-        Opening.open(UNNotificationRequest(identifier: UUID().uuidString, content: unopenable, trigger: nil)) { content, how in
-            Opening.keep(how)
-            plain = (content, how)
-        }
-        let (content, how) = try XCTUnwrap(plain)
+        let (content, how) = try openedNotice(UNNotificationRequest(identifier: UUID().uuidString, content: unopenable, trigger: nil)) { _, how in Opening.keep(how) }
         XCTAssertEqual([content.title, content.body], [unopenable.title, unopenable.body], "as it came")
         XCTAssertEqual(how, .plain(why: .noPairingOpensIt))
         XCTAssertEqual(folder.notices().last?.how, .plain(why: .noPairingOpensIt), "and why, for the connection record")
@@ -330,9 +335,7 @@ final class PhonePushTests: XCTestCase {
         /// Open a push as the extension does, and put what it shows where the system keeps it: under the tag it
         /// came with, as the system keeps a notification that has one.
         func deliver(_ push: Tower.Push) throws -> (UNNotificationContent, NoticeHow) {
-            var opened: (UNNotificationContent, NoticeHow)?
-            Opening.open(UNNotificationRequest(identifier: push.collapse ?? UUID().uuidString, content: push.came(), trigger: nil)) { content, how in opened = (content, how) }
-            let (content, how) = try XCTUnwrap(opened)
+            let (content, how) = try openedNotice(UNNotificationRequest(identifier: push.collapse ?? UUID().uuidString, content: push.came(), trigger: nil))
             if case .opened = how {
                 let added = expectation(description: "shown")
                 center.add(UNNotificationRequest(identifier: try XCTUnwrap(push.collapse), content: content, trigger: nil)) { _ in added.fulfill() }
