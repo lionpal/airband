@@ -1,0 +1,275 @@
+// An agent's menu and a team's, as the Mac's AgentMenu.swift and AgentsMenu.swift have them, and the questions they
+// put before doing something (TakeOver.swift). On an agent's row in the list (right-click, or its "…" button) the
+// menu is drawn from what the core says of the agent (`DeskMember`); at the top of one agent's chat, from the menu
+// the core builds for it (`DeskAgentMenu`): Stop, each setting, Rename, Move to, Take over, Give back, Pin, Archive,
+// End. Every question is a ContentDialog, one at a time.
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using uniffi.airband_core;
+using uniffi.airband_radio;
+using Windows.ApplicationModel.DataTransfer;
+
+namespace Airband;
+
+sealed class AgentActions(Radio radio, Func<XamlRoot> root)
+{
+    static DeskAgentWords W => Radio.AgentWording;
+    /// A dialog is open: the window shows one at a time.
+    static bool open;
+
+    /// A dialog, shown when no other is: what he answered, or nothing when it could not be shown.
+    public async Task<ContentDialogResult?> Show(ContentDialog dialog)
+    {
+        if (open) return null;
+        open = true;
+        try
+        {
+            dialog.XamlRoot = root();
+            return await dialog.ShowAsync();
+        }
+        finally { open = false; }
+    }
+
+    static MenuFlyoutItem Item(string text, string glyph, Action act, bool enabled = true)
+    {
+        var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+        if (glyph.Length > 0) item.Icon = new FontIcon { Glyph = glyph };
+        item.Click += (_, _) => act();
+        return item;
+    }
+    /// A line of the menu that only says something: why it cannot be moved, why a setting cannot change.
+    static MenuFlyoutItem Note(string text) => new() { Text = text, IsEnabled = false };
+
+    // The agent's menu on its row in the list: from what the core says it can do.
+
+    public MenuFlyout RowMenu(DeskMember agent)
+    {
+        var menu = new MenuFlyout();
+        var id = agent.Id;
+        menu.Items.Add(Item(agent.Pinned ? W.Unpin : W.Pin, agent.Pinned ? "" : "", () => radio.Pin(id, !agent.Pinned)));
+        if (agent.Renames) menu.Items.Add(Item(W.Rename, "", () => Rename(agent)));
+        var others = (radio.View?.Rooms ?? []).Where(r => agent.MoveTo.Contains(r.Id)).ToList();
+        foreach (var other in others)
+        {
+            var room = other.Id;
+            menu.Items.Add(Item(AirbandRadioMethods.MoveToTeam(other.Name), "", () => radio.MoveAgent(id, new DeskTeamPick.Room(room))));
+        }
+        if (agent.CannotMove.Length > 0) menu.Items.Add(Note(agent.CannotMove));
+        menu.Items.Add(Item(W.NewTeam, "", () => MoveToNewTeam(agent)));
+        if (!agent.Held && agent.TakingOver is not DeskTakeOver.Taking) menu.Items.Add(Item(W.TakeOverFromTerminal, "", () => TakeOver(agent)));
+        if (agent.CanStop) menu.Items.Add(Item(W.StopDoing, "", () => { radio.Desk.AskStop(id); radio.Refresh(); }));
+        if (agent.GivesBack) menu.Items.Add(Item(W.GiveBack, "", () => GiveBack(id)));
+        if (agent.Archives || agent.Ends) menu.Items.Add(new MenuFlyoutSeparator());
+        if (agent.Archives) menu.Items.Add(Item(W.Archive, "", () => radio.Archive(id, true)));
+        if (agent.Ends) menu.Items.Add(Item(W.EndAgent, "", () => End(agent)));
+        return menu;
+    }
+
+    // The menu at the top of one agent's chat: the core's, item by item.
+
+    public MenuFlyout ChatMenu(DeskAgentMenu built)
+    {
+        var menu = new MenuFlyout();
+        var id = built.Agent;
+        DeskMember? Agent() => radio.Member(id)?.agent;
+        foreach (var item in built.Items)
+        {
+            switch (item)
+            {
+                case DeskMenuItem.Stop:
+                    menu.Items.Add(Item(W.Stop, "", () => { radio.Desk.AskStop(id); radio.Refresh(); }));
+                    break;
+                case DeskMenuItem.Setting s:
+                    menu.Items.Add(Setting(id, s.SettingValue));
+                    break;
+                case DeskMenuItem.Rename:
+                    menu.Items.Add(Item(W.Rename, "", () => { if (Agent() is { } a) Rename(a); }));
+                    break;
+                case DeskMenuItem.Move:
+                    menu.Items.Add(MoveTo(Agent()));
+                    break;
+                case DeskMenuItem.TakeOver:
+                    menu.Items.Add(Item(W.TakeOver, "", () => { if (Agent() is { } a) TakeOver(a); }));
+                    break;
+                case DeskMenuItem.GiveBack:
+                    menu.Items.Add(Item(W.GiveBack, "", () => GiveBack(id)));
+                    break;
+                case DeskMenuItem.Pin:
+                    menu.Items.Add(Item(W.Pin, "", () => radio.Pin(id, true)));
+                    break;
+                case DeskMenuItem.Unpin:
+                    menu.Items.Add(Item(W.Unpin, "", () => radio.Pin(id, false)));
+                    break;
+                case DeskMenuItem.Archive:
+                    menu.Items.Add(Item(W.Archive, "", () => radio.Archive(id, true)));
+                    break;
+                case DeskMenuItem.Unarchive:
+                    menu.Items.Add(Item(W.Unarchive, "", () => radio.Archive(id, false)));
+                    break;
+                case DeskMenuItem.End:
+                    menu.Items.Add(Item(W.End, "", () => { if (Agent() is { } a) End(a); }));
+                    break;
+            }
+        }
+        return menu;
+    }
+
+    /// One setting: what it is now, and a submenu of its choices with the one it is on ticked. A choice that asks
+    /// first is picked only once he says yes.
+    MenuFlyoutSubItem Setting(string agent, DeskSetting setting)
+    {
+        var sub = new MenuFlyoutSubItem { Text = $"{setting.Name} · {setting.Now}" };
+        foreach (var choice in setting.Choices)
+        {
+            var line = new ToggleMenuFlyoutItem { Text = choice.Name, IsChecked = choice.Chosen, IsEnabled = setting.Editable && !choice.Chosen };
+            var c = choice;
+            line.Click += async (_, _) =>
+            {
+                if (c.AsksFirst is { } ask)
+                {
+                    var dialog = new ContentDialog { Title = ask.Title, PrimaryButtonText = ask.Yes, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Close };
+                    if (await Show(dialog) == ContentDialogResult.Primary) radio.SetSetting(agent, setting.Id, c.Id, confirmed: true);
+                }
+                else radio.SetSetting(agent, setting.Id, c.Id, confirmed: false);
+            };
+            sub.Items.Add(line);
+        }
+        if (setting.Note is { } note) sub.Items.Add(Note(note));
+        return sub;
+    }
+
+    /// Move to: the teams on its own computer, why none other when that is so, and a new team.
+    MenuFlyoutSubItem MoveTo(DeskMember? agent)
+    {
+        var sub = new MenuFlyoutSubItem { Text = W.MoveTo, Icon = new FontIcon { Glyph = "" } };
+        if (agent != null)
+        {
+            foreach (var other in (radio.View?.Rooms ?? []).Where(r => agent.MoveTo.Contains(r.Id)))
+            {
+                var room = other.Id;
+                sub.Items.Add(Item(other.Name, "", () => radio.MoveAgent(agent.Id, new DeskTeamPick.Room(room))));
+            }
+            if (agent.CannotMove.Length > 0) sub.Items.Add(Note(agent.CannotMove));
+            sub.Items.Add(Item(W.NewTeam, "", () => MoveToNewTeam(agent)));
+        }
+        return sub;
+    }
+
+    // A team's menu: rename it, and start another agent in it.
+
+    public MenuFlyout TeamMenu(DeskRoom room)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(Item(W.RenameTeam, "", () => RenameTeam(room)));
+        if (radio.View?.Online == true) menu.Items.Add(NewAgentIn(room));
+        return menu;
+    }
+
+    /// A new agent in a team, on the computer it is on: at once with one coding tool, else which tool.
+    public MenuFlyoutItemBase NewAgentIn(DeskRoom room)
+    {
+        var tools = radio.UsedTools;
+        if (radio.OnlyTool != null || tools.Length == 0) return Item(W.NewAgent, "", () => radio.NewAgent(room.Id));
+        var sub = new MenuFlyoutSubItem { Text = W.NewAgent, Icon = new FontIcon { Glyph = "" } };
+        foreach (var tool in tools)
+        {
+            var t = tool;
+            var item = Item(t.Name, "", () => radio.NewAgent(room.Id, t));
+            sub.Items.Add(item);
+        }
+        return sub;
+    }
+
+    /// The "+" at the end of a team's row: a new agent in that team.
+    public Button PlusFor(DeskRoom room)
+    {
+        var plus = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(6, 4, 6, 4), Background = Palette.Clear, BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
+        var said = AirbandRadioMethods.NewAgentIn(room.Name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(plus, said);
+        ToolTipService.SetToolTip(plus, said);
+        if (radio.OnlyTool != null || radio.UsedTools.Length == 0) plus.Click += (_, _) => radio.NewAgent(room.Id);
+        else
+        {
+            var menu = new MenuFlyout();
+            foreach (var tool in radio.UsedTools)
+            {
+                var t = tool;
+                menu.Items.Add(Item(t.Name, "", () => radio.NewAgent(room.Id, t)));
+            }
+            plus.Flyout = menu;
+        }
+        return plus;
+    }
+
+    // The questions.
+
+    /// A box to type a name in, holding `now`: what he typed, or nothing when he cancelled.
+    async Task<string?> AskName(string title, string line, string now, string yes)
+    {
+        var box = new TextBox { Text = now, PlaceholderText = W.Name, IsSpellCheckEnabled = false };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, W.Name);
+        var content = new StackPanel { Spacing = 10 };
+        content.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 });
+        content.Children.Add(box);
+        var dialog = new ContentDialog { Title = title, Content = content, PrimaryButtonText = yes, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Primary };
+        box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
+        return await Show(dialog) == ContentDialogResult.Primary ? box.Text : null;
+    }
+
+    public async void Rename(DeskMember agent)
+    {
+        if (await AskName(W.RenameAgent, W.RenameAgentLine, agent.Callsign, W.Rename) is { } typed) radio.RenameAgent(agent.Id, typed, agent.Callsign);
+    }
+
+    public async void RenameTeam(DeskRoom room)
+    {
+        if (await AskName(W.RenameTeam, W.RenameTeamLine, room.Name, W.Rename) is { } typed) radio.RenameTeam(room, typed);
+    }
+
+    async void MoveToNewTeam(DeskMember agent)
+    {
+        if (await AskName(W.NewTeam, AirbandRadioMethods.AgentNamed(agent.Callsign).MovesToIt, "", W.MoveYes) is { } typed) radio.MoveAgent(agent.Id, new DeskTeamPick.New(typed));
+    }
+
+    async void End(DeskMember agent)
+    {
+        var dialog = new ContentDialog { Title = AirbandRadioMethods.AgentNamed(agent.Callsign).EndTitle, PrimaryButtonText = W.EndYes, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Close };
+        if (await Show(dialog) == ContentDialogResult.Primary) radio.End(agent);
+    }
+
+    /// Asks before an agent he started in a terminal is taken over, and takes it over when he says so.
+    public async void TakeOver(DeskMember agent)
+    {
+        var dialog = new ContentDialog { Title = AirbandRadioMethods.AgentNamed(agent.Callsign).TakeOverTitle, Content = Line(W.TakeOverLine), PrimaryButtonText = W.TakeOver, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Primary };
+        if (await Show(dialog) == ContentDialogResult.Primary) radio.TakeOver(agent.Id);
+    }
+
+    /// The same before an answer that counts only once it is taken over: then it is given the answer he clicked.
+    public async void TakeOverAndAnswer(DeskMember agent, ChatMessage m, Tapped tapped)
+    {
+        var dialog = new ContentDialog { Title = AirbandRadioMethods.AgentNamed(agent.Callsign).TakeOverTitle, Content = Line(W.TakeOverAnswerLine), PrimaryButtonText = W.TakeOverAndAnswer, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Primary };
+        if (await Show(dialog) == ContentDialogResult.Primary) radio.TakeOverAndAnswer(m, tapped);
+    }
+
+    /// The same before a message that did not reach it: then it is sent there, once.
+    public async void TakeOverAndSend(DeskMember agent, DeskOutgoing o)
+    {
+        var dialog = new ContentDialog { Title = AirbandRadioMethods.AgentNamed(agent.Callsign).TakeOverTitle, Content = Line(W.TakeOverSendLine), PrimaryButtonText = W.TakeOverAndSend, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Primary };
+        if (await Show(dialog) == ContentDialogResult.Primary) radio.TakeOverAndSend(o);
+    }
+
+    /// Given back to a terminal: what carries it on there, shown for him to copy.
+    void GiveBack(string agent) => radio.GiveBack(agent, async given =>
+    {
+        var command = new TextBlock { Text = given.Command, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") };
+        var dialog = new ContentDialog { Title = W.CarryOn, Content = command, PrimaryButtonText = W.Copy, CloseButtonText = W.Done, DefaultButton = ContentDialogButton.Primary };
+        if (await Show(dialog) == ContentDialogResult.Primary)
+        {
+            var copied = new DataPackage();
+            copied.SetText(given.Command);
+            Clipboard.SetContent(copied);
+        }
+    });
+
+    static TextBlock Line(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+}

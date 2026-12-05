@@ -17,7 +17,7 @@ static class MessageCard
     public static string Shape(ChatMessage m, DeskWhole? whole, bool picked, DeskLatest? latest) =>
         string.Join("\u0001", m.Text, m.Open, m.Queued, m.HeldThere, m.Seen, m.Sending, m.Stalled, m.Long, m.From, m.ComputerName, m.Badge, m.Colour,
             string.Join("\u0002", m.Options), m.Recommended, m.Permission, m.Multiple, m.Pictures.Length, string.Join("\u0002", m.Pictures.Select(p => p.Id + p.OnPhone)),
-            string.Join("\u0002", m.Files.Select(f => f.Name + f.Sent)), m.Links.Length, whole, picked, latest?.ReadAt, latest?.Sending, string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)));
+            string.Join("\u0002", m.Files.Select(f => f.Name + f.Sent)), m.Links.Length, whole, picked, latest?.ReadAt, latest?.Sending, string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)), AgentAnswers.Shape(m));
 
     public static FrameworkElement Build(Radio radio, ChatMessage m, DeskWhole? whole, bool picked, DeskLatest? latest, bool several) =>
         m.His ? His(radio, m, latest) : Theirs(radio, m, whole, picked, several);
@@ -93,6 +93,8 @@ static class MessageCard
 
         Grid.SetColumn(column, 1);
         row.Children.Add(column);
+        // waiting on him: the way to let it go unanswered, in its corner
+        if (m.Open) { var ignore = AgentAnswers.Ignore(radio, m); Grid.SetColumn(ignore, 1); row.Children.Add(ignore); }
 
         // a question waiting on him stands out in amber; the line he picked to answer, in green
         var card = new Border
@@ -179,6 +181,8 @@ static class Answers
 {
     public static FrameworkElement Row(Radio radio, ChatMessage m, bool small)
     {
+        // an answer from here would not count: each takes the agent over first
+        if (AgentAnswers.Apart(radio, m, small) is { } apart) return apart;
         var buttons = AirbandRadioMethods.AnswerButtons(m.Permission, m.Options, m.Recommended);
         var panel = new StackPanel { Spacing = 6, Margin = new Thickness(0, 4, 0, 2) };
         if (m.Multiple)

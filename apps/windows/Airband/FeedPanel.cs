@@ -22,6 +22,8 @@ sealed partial class FeedPanel : Grid
     readonly TextBox box = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 160, MinHeight = 40, VerticalContentAlignment = VerticalAlignment.Center };
     readonly Button send = new() { Width = 40, Height = 40, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Bottom };
     string? lastLooked;
+    /// What one of those at work is doing now, typed out over the foot of the chat.
+    readonly Ticker ticker = new();
 
     public FeedPanel(Radio radio)
     {
@@ -37,6 +39,7 @@ sealed partial class FeedPanel : Grid
         list.ItemContainerStyle = Plain();
         Children.Add(list);
         Children.Add(empty);
+        Children.Add(ticker);
         SetRow(working, 1);
         Children.Add(working);
 
@@ -141,6 +144,7 @@ sealed partial class FeedPanel : Grid
         empty.Text = Radio.Wording.NoMessages;
         empty.Visibility = view.Feed.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
+        ticker.Feed(view.Working);
         var names = view.Working.Select(w => w.Callsign).ToArray();
         working.Text = names.Length == 0 ? "" : AirbandRadioMethods.WorkingWords(names, (uint)view.Working.Sum(w => w.Subagents));
         working.Visibility = names.Length == 0 ? Visibility.Collapsed : Visibility.Visible;

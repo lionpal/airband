@@ -41,6 +41,8 @@
     <Compile Include="..\Generated\*.cs" Link="Generated\%(Filename)%(Extension)" />
     <None Include="$(AirbandRustTarget)\airband_radio.dll" Link="airband_radio.dll" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- each coding tool's mark, the Mac's own drawings: one place for both apps -->
+    <Content Include="..\..\apple\Resources\Assets.xcassets\**\*.svg" Link="Tools\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="AirbandCore" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('..\Generated\airband_radio.cs')" Text="The core's C# module is not there: run scripts\build-windows.ps1, which makes it." />

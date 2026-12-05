@@ -57,11 +57,11 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center">
+                    <StackPanel x:Name="HeaderWords" VerticalAlignment="Center">
                         <TextBlock x:Name="HeaderTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="HeaderLine" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <CommandBar Grid.Column="1" DefaultLabelPosition="Right" Background="Transparent" IsDynamicOverflowEnabled="False">
+                    <CommandBar x:Name="HeaderBar" Grid.Column="1" DefaultLabelPosition="Right" Background="Transparent" IsDynamicOverflowEnabled="False">
                         <AppBarButton x:Name="StopButton" Label="Stop" Click="StopClicked" Visibility="Collapsed">
                             <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
                         </AppBarButton>
@@ -70,7 +70,7 @@
                         </AppBarToggleButton>
                     </CommandBar>
                 </Grid>
-                <StackPanel Grid.Row="1" Padding="16,0,16,4" Spacing="4">
+                <StackPanel x:Name="Bars" Grid.Row="1" Padding="16,0,16,4" Spacing="4">
                     <InfoBar x:Name="UnreachableBar" Severity="Warning" IsClosable="False">
                         <InfoBar.ActionButton>
                             <Button Content="Try again" Click="TryAgainClicked" />
