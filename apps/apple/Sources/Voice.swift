@@ -26,7 +26,8 @@
 // says from the moment he pressed is lost to the session, the route or the engine getting ready.
 //
 // On a Mac there is no audio session: the engines go straight to the Mac's own input and output, nothing has to be
-// held open for the app to keep running, and nothing else's sound is paused or ducked. The rest is the same: the
+// held open for the app to keep running, and nothing else's sound is paused or ducked. Its microphone is chosen
+// as the phone's is: pressed in front of him, the Mac's built-in one; hands free, its input as set. The rest is the same: the
 // same calls from the core, the same numbering of captures, voice processing only while listening hands free.
 import AVFoundation
 import os
@@ -464,6 +465,11 @@ final class Voice: NSObject, @unchecked Sendable {
         capture += 1
         recLock.lock(); captured.removeAll(); recLock.unlock()
         set(.listening(handsFree: handsFree, pressed: his))
+        #if os(macOS)
+        // a Mac has no audio session to say which microphone: pressed in front of him, its own, as the phone's in
+        // his hand; hands free, its input as set (Mac/Input.swift)
+        MacInput.choose(recEngine, builtIn: !handsFree)
+        #endif
         let input = recEngine.inputNode
         #if os(iOS)
         micLog.debug("session ready \(Voice.ms(since: pressed), privacy: .public) ms after the press, input \(self.session.currentRoute.inputs.first?.portType.rawValue ?? "none", privacy: .public)")
