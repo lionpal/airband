@@ -31,6 +31,8 @@ static class MessageCard
         if (m.Text.Length > 0) inside.Children.Add(new TextBlock { Text = m.Text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = 14 });
         foreach (var f in m.Files) inside.Children.Add(File(f));
         bubble.Child = inside;
+        // held: copy it, or send the same words to someone else (Outgoing.cs)
+        bubble.ContextFlyout = Mine.Menu(radio, m);
         // who it went to, over it
         if (m.To.Length > 0)
         {
