@@ -1208,6 +1208,7 @@ mod agent_words;
 mod attach_words;
 mod bound;
 mod composer_words;
+mod computer_move;
 mod demo;
 mod desktop;
 mod desktop_sound;

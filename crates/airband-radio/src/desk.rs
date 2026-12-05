@@ -21,6 +21,8 @@ mod compose;
 pub use compose::{DeskComposer, DeskMicHint};
 mod composer_words;
 pub use composer_words::*;
+mod computer_move;
+pub use computer_move::*;
 mod demo;
 mod desktop;
 pub use desktop::*;
@@ -717,6 +719,8 @@ impl Desk {
     pub fn open(data_dir: String, host: Arc<dyn DeskHost>) -> Arc<Self> {
         let device = host.device();
         let on = device.kind;
+        // what an error says this device is, wherever it is made
+        crate::link::runs_on(on);
         let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens

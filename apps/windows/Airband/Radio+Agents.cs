@@ -108,6 +108,14 @@ sealed partial class Radio
         Ask<bool>("It did not move.", () => { Desk.MoveAgent(agent, to); return true; }, (_, wrong) => { if (wrong != null) Problem?.Invoke(wrong); });
     }
 
+    /// Move an agent to another of his computers, its whole session and its work too when `workspace`. That
+    /// computer answers once it has asked; "Moved here from …", or why it stayed, then comes in the agent's chat.
+    public void MoveToComputer(string agent, string computer, bool workspace) =>
+        Tell("It did not move.", () => Desk.MoveToComputer(agent, computer, workspace));
+
+    /// Let his computers take sessions from each other (Settings, under Experimental, while they may talk).
+    public void SetPeersMove(bool on) { Desk.SetPeersMove(on); Refresh(); }
+
     /// Have its computer take over an agent he started in a terminal, so his words reach it as his own.
     public void TakeOver(string agent) => Tell("It was not taken over.", () => Desk.TakeOver(agent));
     /// Take over the agent that asked, then give it the answer he clicked.
