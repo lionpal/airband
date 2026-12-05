@@ -128,6 +128,8 @@ static class MessageCard
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         FrameworkElement text = whole ? ProseView.Blocks(Radio.Whole(m, view), 16, Palette.Soft) : ProseView.Plain(m.Text, 16, Palette.Soft, cut ? 5 : 0);
+        // written again: the old words fade out as the new come in (Rewritten.cs)
+        text = Rewritten.Words(m.Id, whole ? "" : m.Text, text, was => ProseView.Plain(was, 16, Palette.Soft, cut ? 5 : 0));
         body.Children.Add(text);
         if (m.Long || AirbandRadioMethods.FeedCut(m))
         {
@@ -195,7 +197,14 @@ static class MessageCard
         const double cap = 200;
         var opened = LineState.Command.Contains(m.Id);
         var holder = new Grid();
-        holder.Children.Add(text);
+        // written again: the old words fade out as the new come in (Rewritten.cs)
+        holder.Children.Add(Rewritten.Words(m.Id, m.Text, text, was =>
+        {
+            var old = Prose.Block(was, size, settled ? 3 : 0, m.Open ? Palette.Ink : Palette.Soft);
+            old.FontWeight = text.FontWeight;
+            old.Margin = text.Margin;
+            return old;
+        }));
         column.Children.Add(holder);
         var toggle = new HyperlinkButton { Padding = new Thickness(0), Visibility = Visibility.Collapsed, FontSize = 13 };
         toggle.Content = opened ? Radio.Wording.ShowLess : Radio.Wording.ShowAll;

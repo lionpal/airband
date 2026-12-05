@@ -125,7 +125,15 @@ public sealed partial class MainWindow : Window
             foreach (var room in view.Listed)
             {
                 var team = new NavigationViewItem { Tag = "room:" + room.Id, IsExpanded = open.Count == 0 || open.Contains("room:" + room.Id) };
-                foreach (var m in room.Members) team.MenuItems.Add(new NavigationViewItem { Tag = "agent:" + m.Id });
+                // an agent dragged onto another team moves there (MainWindow+Drag.cs)
+                var id = room.Id;
+                DropOn(team, () => id);
+                foreach (var m in room.Members)
+                {
+                    var row = new NavigationViewItem { Tag = "agent:" + m.Id };
+                    Draggable(row, m.Id);
+                    team.MenuItems.Add(row);
+                }
                 Nav.MenuItems.Add(team);
             }
         }

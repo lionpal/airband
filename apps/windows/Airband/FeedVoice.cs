@@ -1,7 +1,7 @@
 // The talking half of the box he types in, as the Mac's FeedView+Bar: the Talk button beside Send (open, it sends
 // what he said), the speaker that has what arrives read aloud, the way out while he talks, and above them what is
 // being said: the voice's words lit as it says them, his own as he says them, where they will go, how far the
-// listening model has got, and what he said that did not go.
+// listening model has got. What he said that did not go is drawn in the chat (FeedTakes.cs).
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -29,7 +29,6 @@ sealed partial class FeedPanel
     readonly FontIcon speakerGlyph = new() { FontSize = 16 };
     readonly Button cancelButton = new() { Width = 40, Height = 40, Padding = new Thickness(0), CornerRadius = new CornerRadius(20), VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed, Content = new FontIcon { Glyph = "", FontSize = 14 } };
     readonly StackPanel voiceArea = new() { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Stretch };
-    readonly StackPanel takes = new() { Spacing = 6 };
     readonly InfoBar micProblem = new() { Severity = InfoBarSeverity.Warning, IsClosable = true };
     readonly TextBlock micHint = new() { FontStyle = Windows.UI.Text.FontStyle.Italic, Opacity = 0.45, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     readonly TextBlock voiceLine = new() { FontSize = 13, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Soft), HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed };
@@ -43,7 +42,6 @@ sealed partial class FeedPanel
     readonly TextBlock joined = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Soft), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     readonly TeachingTip speakerTip = new() { IsLightDismissEnabled = true, PreferredPlacement = TeachingTipPlacementMode.Top };
     readonly DispatcherTimer captionTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
-    string takesShape = "";
     /// The microphone's hint is up: his first words, once they come, count as a turn spoken with it.
     bool micHintUp;
     /// The speaker's hint has been shown this run, and the newest line it was last looked for at.
@@ -81,9 +79,8 @@ sealed partial class FeedPanel
         };
         micProblem.ActionButton = open;
         micProblem.Closed += (_, _) => { radio.MicProblem = null; };
-        // many of them scroll, so the box stays in view
-        var takesView = new ScrollViewer { Content = takes, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        foreach (var e in new UIElement[] { micProblem, takesView, joined, micHint, caption, aimedAt, heard, catchingUp, voiceLine }) voiceArea.Children.Add(e);
+        // what he said that did not go is in the chat, after his lines on their way (FeedTakes.cs)
+        foreach (var e in new UIElement[] { micProblem, joined, micHint, caption, aimedAt, heard, catchingUp, voiceLine }) voiceArea.Children.Add(e);
         composer.Children.Add(voiceArea);
 
         micButton.Content = micGlyph;
@@ -191,7 +188,6 @@ sealed partial class FeedPanel
         micProblem.Message = radio.MicProblem ?? "";
         micProblem.IsOpen = radio.MicProblem != null;
 
-        DrawTakes(view);
         DrawSaying(view, listening, readying);
         SpeakerHint(view, listening);
     }
@@ -247,42 +243,6 @@ sealed partial class FeedPanel
         if (radio.CaptionNow() is not { } now) { captionTimer.Stop(); return; }
         captionSaid.Text = now.Said;
         captionComing.Text = now.Coming;
-    }
-
-    /// What he said aloud that was not heard, or was heard and not sent: one line from the core, and what he can
-    /// do with it. Each is kept until it goes or he lets it go.
-    void DrawTakes(DeskView view)
-    {
-        var shape = string.Join("\u0001", view.Takes.Select(t => $"{t.Id}\u0002{t.Line}\u0002{t.Busy}")) + "\u0001" + radio.PlayingTake;
-        if (shape == takesShape) return;
-        takesShape = shape;
-        takes.Children.Clear();
-        foreach (var t in view.Takes)
-        {
-            var banner = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(14, 8, 14, 8), Background = Palette.Brush(Palette.Ink, 0.08), CornerRadius = new CornerRadius(16) };
-            banner.Children.Add(new TextBlock { Text = t.Line, FontSize = 13, Foreground = Palette.Brush(Palette.Ask), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right, HorizontalAlignment = HorizontalAlignment.Right });
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
-            var playing = radio.PlayingTake == t.Id;
-            var id = t.Id;
-            var play = new Button { Content = new FontIcon { Glyph = playing ? "" : "", FontSize = 12 }, Padding = new Thickness(8, 4, 8, 4), Background = Palette.Clear, BorderThickness = new Thickness(0) };
-            AutomationProperties.SetName(play, playing ? Spoken.Stop : Spoken.Play);
-            ToolTipService.SetToolTip(play, playing ? Spoken.Stop : Spoken.Play);
-            play.Click += (_, _) => radio.PlayTake(id);
-            row.Children.Add(play);
-            // he can always let one go, even while it is being heard again
-            var discard = new HyperlinkButton { Content = Spoken.Discard, Foreground = Palette.Brush(Palette.Quiet), FontWeight = FontWeights.SemiBold };
-            discard.Click += (_, _) => radio.DiscardTake(id);
-            row.Children.Add(discard);
-            if (!t.Busy)
-            {
-                var again = new HyperlinkButton { Content = Spoken.TryAgain, Foreground = Palette.Brush(Palette.Ink), FontWeight = FontWeights.SemiBold };
-                again.Click += (_, _) => radio.TakeAgain(id);
-                row.Children.Add(again);
-            }
-            banner.Children.Add(row);
-            AutomationProperties.SetName(banner, t.Line);
-            takes.Children.Add(banner);
-        }
     }
 
     /// His first message this run answered: the moment to say what the speaker does, once, while he has not

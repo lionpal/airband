@@ -222,8 +222,9 @@ static class Pictures
 
 /// A line's pictures full size over the window: the arrows (and the arrow keys) go between them, a double-click
 /// zooms, a click beside the picture or Escape closes it. A video plays here, from the file the core has fetched,
-/// with Windows' own player controls. Under it, the way to answer the agent that sent it.
-sealed class Viewer : Grid
+/// with Windows' own player controls, and waits at its start once it ends. Under it, the talk button: what he says
+/// goes to the agent that sent it.
+sealed partial class Viewer : Grid
 {
     readonly Radio radio;
     readonly ChatMessage m;
@@ -262,14 +263,8 @@ sealed class Viewer : Grid
             Key(VirtualKey.Left, () => Step(-1));
             Key(VirtualKey.Right, () => Step(1));
         }
-        // what he thinks of it goes to the agent that sent it: what he types next answers this line
-        if (!m.His)
-        {
-            var tell = new Button { Content = AirbandRadioMethods.TellWords(m.From), FontSize = 15, Padding = new Thickness(20, 10, 20, 10), CornerRadius = new CornerRadius(22), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 26) };
-            tell.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
-            tell.Click += (_, _) => { radio.Pick(m.Id); close(); Answers.TypeWanted?.Invoke(); };
-            Children.Add(tell);
-        }
+        // what he thinks of it, said aloud, goes to the agent that sent it (ViewerTalk.cs)
+        Children.Add(TalkArea());
         radio.Changed += Changed;
         Unloaded += (_, _) => { radio.Changed -= Changed; Stop(); };
         Draw();
@@ -326,9 +321,11 @@ sealed class Viewer : Grid
             var state = radio.View?.Videos.TryGetValue(video.Id, out var s) == true ? s : null;
             if (state is DeskVideo.Here here)
             {
-                player = new MediaPlayerElement { AreTransportControlsEnabled = true, AutoPlay = true, Stretch = Stretch.Uniform, Margin = new Thickness(40, 64, 40, 90) };
-                player.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(here.Path));
+                player = new MediaPlayerElement { AreTransportControlsEnabled = true, Stretch = Stretch.Uniform, Margin = new Thickness(40, 64, 40, 140) };
+                var media = new Windows.Media.Playback.MediaPlayer { Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(here.Path)), AutoPlay = true };
                 // at its end it waits at the start, to play again
+                media.MediaEnded += (sender, _) => sender.PlaybackSession.Position = TimeSpan.Zero;
+                player.SetMediaPlayer(media);
                 player.TransportControls.IsRepeatButtonVisible = true;
                 playing = video.Id;
                 page.Children.Add(player);
@@ -353,7 +350,7 @@ sealed class Viewer : Grid
         page.Children.Clear();
         page.Tag = null;
         var picture = Still(p);
-        var zoom = new ScrollViewer { ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 6, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Auto, Content = picture, Margin = new Thickness(40, 64, 40, 90) };
+        var zoom = new ScrollViewer { ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 6, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Auto, Content = picture, Margin = new Thickness(40, 64, 40, 140) };
         zoom.DoubleTapped += (_, _) => zoom.ChangeView(null, null, zoom.ZoomFactor > 1 ? 1 : 2.5f);
         page.Children.Add(zoom);
     }
@@ -368,8 +365,11 @@ sealed class Viewer : Grid
 
     void Stop()
     {
-        if (player?.MediaPlayer is { } mp) mp.Pause();
+        var media = player?.MediaPlayer;
+        media?.Pause();
         player?.SetMediaPlayer(null);
+        // made here for the one video: let go with it
+        media?.Dispose();
         player = null;
         playing = null;
     }

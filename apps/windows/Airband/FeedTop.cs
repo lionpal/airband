@@ -90,7 +90,8 @@ sealed partial class FeedPanel
     static bool NoAgents(DeskView view) => view.NoAgents && !Inside(view) && view.Sending.Length == 0 && view.Takes.Length == 0 && view.Opening == null;
 
     /// The chat's lines, oldest first, then the one he opened from a notification while it is not here, then what
-    /// he sent that has not gone yet: each drawn again only when what it shows changed.
+    /// he sent that has not gone yet, then what he said that did not go: each drawn again only when what it shows
+    /// changed.
     List<FrameworkElement> Lines(DeskView view)
     {
         var picked = view.Composer.Picked;
@@ -120,6 +121,8 @@ sealed partial class FeedPanel
             fresh.Add(Kept("opening", opening.Message + opening.State, () => OpeningLine(opening)));
         // what he sent that has not reached the tower yet (Outgoing.cs)
         fresh.AddRange(Unsent(view));
+        // what he said aloud that did not go (FeedTakes.cs)
+        fresh.AddRange(Takes(view, Kept));
         foreach (var gone in drawn.Keys.Where(k => !keep.Contains(k)).ToList()) drawn.Remove(gone);
         return fresh;
     }

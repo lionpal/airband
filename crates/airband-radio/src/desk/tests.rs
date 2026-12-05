@@ -1221,6 +1221,7 @@ mod speaking;
 mod opening;
 mod paste;
 mod pins;
+mod reading_back;
 mod recent;
 mod reopen;
 mod scenarios;

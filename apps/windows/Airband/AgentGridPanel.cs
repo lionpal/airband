@@ -1,6 +1,7 @@
 // The grid, as on the Mac: every agent at work or waiting on him, each a small live window on its own chat, grouped
 // by team, the way a wall of cameras shows every room at once. Who is on it is the core's to say (`grid`); each box's
-// lines are the core's too (`Desk.recent`). A click opens that agent's chat. Columns follow the window's width.
+// lines are the core's too (`Desk.recent`). A click, Enter, or a screen reader's Open opens that agent's chat.
+// Columns follow the window's width.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -124,9 +125,12 @@ sealed partial class AgentGridPanel : Grid
         };
         box.PointerEntered += (_, _) => box.Background = Palette.Brush(Palette.Field);
         box.PointerExited += (_, _) => box.Background = Palette.Brush(Palette.Card);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, $"{agent.Callsign}, {AirbandRadioMethods.SpokenState(agent.State)}");
         ToolTipService.SetToolTip(box, "Open chat");
-        return box;
+        // reached and opened from the keyboard and a screen reader too (OpenableBox.cs)
+        var holder = new OpenableBox(() => open(agent.Id)) { Content = box };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(holder, $"{agent.Callsign}, {AirbandRadioMethods.SpokenState(agent.State)}");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(holder, "Open chat");
+        return holder;
     }
 
     /// One line of an agent's chat, small: what it said on the left, what he said on the right, and a question

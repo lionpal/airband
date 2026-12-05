@@ -30,7 +30,7 @@ sealed partial class FeedPanel : Grid
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // the newest stays in view as lines come, unless he scrolled up to read
+        // what he is reading stays where it is as lines come and go above and below it (FeedPlace.cs holds the end)
         var panel = new ItemsPanelTemplate();
         list.ItemsPanel = (ItemsPanelTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
             "<ItemsPanelTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><ItemsStackPanel ItemsUpdatingScrollMode='KeepLastItemInView' VerticalAlignment='Bottom'/></ItemsPanelTemplate>");
@@ -46,8 +46,13 @@ sealed partial class FeedPanel : Grid
         HookVoice(composer);
         SetRow(composer, 2);
         Children.Add(composer);
+        // in the chat of an agent he put away, the way to bring it back in its place (FeedArchived.cs)
+        HookArchived(composer);
         // the chat's top, foot and panels (FeedTop.cs)
         Around();
+        // where he is in each chat, and the way back to its newest line (FeedPlace.cs)
+        HookPlace();
+        HookTakes();
     }
 
     static KeyboardAccelerator Accelerator(VirtualKey key, Action act)
@@ -72,23 +77,21 @@ sealed partial class FeedPanel : Grid
     {
         view = DevSamples.With(view);
         var looked = $"{view.Focus.Room}|{view.Focus.Agent}";
-        if (looked != lastLooked)
+        var switched = looked != lastLooked;
+        if (switched)
         {
-            // another chat: start again, at its foot
+            // another chat: drawn afresh, and opened where he left it (FeedPlace.cs)
             lastLooked = looked;
             list.Items.Clear();
             drawn.Clear();
         }
-        var fresh = Lines(view);
-        var newest = list.Items.LastOrDefault();
-        Sync(fresh);
-        // something new at the foot: all of it in view, once it is laid out
-        if (fresh.Count > 0 && !ReferenceEquals(fresh[^1], newest) && view.Opening is null)
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => list.ScrollIntoView(fresh[^1], ScrollIntoViewAlignment.Leading));
+        Sync(Lines(view));
         DrawAround(view);
+        Follow(view, switched);
 
         DrawComposer(view);
         DrawVoice(view);
+        DrawArchived(view);
     }
 
     /// The list made to hold these lines in this order, moving as little as it can: a line already there stays.

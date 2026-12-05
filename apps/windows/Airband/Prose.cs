@@ -1,7 +1,8 @@
 // What an agent wrote, drawn: the core reads the Markdown (`prose`, the one reader every app uses) and this lays
 // its blocks out. `Blocks` draws everything as the Mac's Prose.swift does: headings, lists inside lists, tasks,
-// tables, quotes, rules and code, a wide table or block of code scrolling sideways by itself. `Block` is the compact
-// form a small box draws (the grid's), one RichTextBlock cut to a few lines; `Plain` is the short version of a line.
+// tables, quotes, rules and code (inside a line, on a raised ground), a wide table or block of code scrolling
+// sideways by itself. `Block` is the compact form a small box draws (the grid's), one RichTextBlock cut to a few
+// lines; `Plain` is the short version of a line.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,6 +16,8 @@ namespace Airband;
 static class Prose
 {
     static readonly FontFamily Mono = new("Cascadia Mono, Consolas");
+    /// The code in a line's words, gathered as the block is made: it is drawn on a raised ground.
+    [ThreadStatic] static List<Run>? code;
 
     public static RichTextBlock Block(string text, double size = 14, int maxLines = 0, Windows.UI.Color? colour = null)
     {
@@ -27,7 +30,10 @@ static class Prose
             TextTrimming = maxLines > 0 ? TextTrimming.CharacterEllipsis : TextTrimming.None,
             Foreground = Palette.Brush(colour ?? Palette.Ink),
         };
+        code = [];
         foreach (var b in AirbandRadioMethods.Prose(text)) Add(block.Blocks, b, 0, size);
+        Rewritten.RaiseCode(block, code);
+        code = null;
         return block;
     }
 
@@ -103,7 +109,7 @@ static class Prose
         if (s.Strong || bold) run.FontWeight = FontWeights.SemiBold;
         if (s.Emphasis) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
         if (s.Strike) run.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
-        if (s.Code) run.FontFamily = Mono;
+        if (s.Code) { run.FontFamily = Mono; code?.Add(run); }
         if (s.Link is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri.Scheme == "http"))
         {
             var a = new Hyperlink { NavigateUri = uri };
@@ -278,10 +284,11 @@ static class ProseView
         var block = new RichTextBlock { FontSize = size, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Palette.Brush(colour), LineHeight = size * 1.42 };
         if (weight is { } w) block.FontWeight = w;
         var p = new Paragraph();
+        var code = new List<Run>();
         foreach (var s in spans)
         {
             var run = new Run { Text = s.Text };
-            if (s.Code) { run.FontFamily = Mono; run.FontSize = size - 1.5; }
+            if (s.Code) { run.FontFamily = Mono; run.FontSize = size - 1.5; code.Add(run); }
             if (s.Strong) { run.FontWeight = FontWeights.SemiBold; run.Foreground = Palette.Brush(Palette.Ink); }
             if (s.Emphasis) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
             if (s.Strike) run.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
@@ -294,6 +301,8 @@ static class ProseView
             else p.Inlines.Add(run);
         }
         block.Blocks.Add(p);
+        // on a raised ground (Rewritten.cs)
+        Rewritten.RaiseCode(block, code);
         return block;
     }
 }
