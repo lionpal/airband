@@ -1,4 +1,4 @@
-// The window closed is the app put away, as on the Mac (Tray.cs): hidden, still running, back from its icon.
+// The window closed is the app put away, as on the Mac (TrayIcon.cs): hidden, still running, back from its icon.
 using Microsoft.UI.Xaml;
 using uniffi.airband_radio;
 
@@ -6,13 +6,13 @@ namespace Airband;
 
 public sealed partial class MainWindow
 {
-    Tray? tray;
+    TrayIcon? tray;
     bool quitting;
 
     void KeepRunning()
     {
         var handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        tray = new Tray(handle, Path.Combine(AppContext.BaseDirectory, "Assets", "airband.ico"), Forward, Quit);
+        tray = new TrayIcon(handle, Path.Combine(AppContext.BaseDirectory, "Assets", "airband.ico"), Forward, Quit);
         AppWindow.Closing += (_, e) =>
         {
             if (quitting) return;

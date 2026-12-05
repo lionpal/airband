@@ -6,7 +6,7 @@ using Microsoft.UI.Windowing;
 
 namespace Airband;
 
-sealed class Tray : IDisposable
+sealed class TrayIcon : IDisposable
 {
     const int CallbackMessage = 0x8000 + 1; // WM_APP + 1
     const int WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205, WM_CONTEXTMENU = 0x007B, WM_COMMAND = 0x0111;
@@ -21,7 +21,7 @@ sealed class Tray : IDisposable
     readonly IntPtr icon;
     bool added;
 
-    public Tray(IntPtr window, string iconPath, Action show, Action quit)
+    public TrayIcon(IntPtr window, string iconPath, Action show, Action quit)
     {
         this.window = window;
         this.show = show;

@@ -78,10 +78,6 @@ sealed partial class Radio
     public void PickFor(DeskOutgoing o) { Desk.PickFor(o.Id); Refresh(); }
     /// Let go of a message that was not sent.
     public void DiscardUnsent(DeskOutgoing o) { Desk.DiscardUnsent(o.Id); Refresh(); }
-    /// Take over the agent a message did not reach, then send it there once.
-    public void TakeOverAndSend(DeskOutgoing o) => Tell("It was not taken over.", () => Desk.TakeOverAndSend(o.Id));
-    /// Have its computer take over an agent he started in a terminal, so his words reach it as his own.
-    public void TakeOver(string agent) => Tell("It was not taken over.", () => Desk.TakeOver(agent));
     /// Send the words of one of his messages again, to another agent.
     public void Resend(ChatMessage m, string agent) => Tell("It was not sent.", () => Desk.Resend(m.Id, agent));
 
