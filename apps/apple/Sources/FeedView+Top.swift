@@ -11,7 +11,7 @@ extension FeedView {
                 Button { model.showAgents(true) } label: {
                     RoundIcon("line.3.horizontal", side: 40, glyph: 17, weight: .semibold)
                 }
-                .buttonStyle(.plain).accessibilityLabel("Agents")
+                .buttonStyle(.plain).accessibilityLabel("Agents").tip("Agents")
             }
             Button { showSetup = true } label: {
                 HStack(spacing: 10) {

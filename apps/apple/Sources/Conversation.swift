@@ -50,6 +50,8 @@ struct Conversation: View {
             .background(Palette.ground.ignoresSafeArea())
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.foregroundStyle(Palette.soft) } }
+            // on a Mac, Escape as well
+            .closesOnEscape { dismiss() }
             #if os(iOS)
             .toolbarBackground(Palette.ground, for: .navigationBar)
             #endif
