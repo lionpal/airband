@@ -15,10 +15,11 @@ sealed partial class Radio : DeskHost
     public static Radio Shared => shared ??= new Radio();
 
     /// The app's own folder: %LOCALAPPDATA%\dev.airband.windows. The core keeps the chat and what he chose in
-    /// `radio` there; the sealed keys and links are in `vault`.
+    /// `radio` there; the sealed keys and links are in `vault`. The Store's package keeps its own (Packaged.cs).
     public static string Folder { get; } = Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DIR") is { Length: > 0 } dev
         // development only: a copy built elsewhere runs on a folder of its own, beside the one he uses
         ? dev
+        : Packaged.Is ? Packaged.Folder
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "dev.airband.windows");
 
     public Desk Desk { get; }

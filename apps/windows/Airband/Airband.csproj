@@ -47,6 +47,14 @@
     <!-- each coding tool's mark, the Mac's own drawings: one place for both apps -->
     <Content Include="..\..\apple\Resources\Assets.xcassets\**\*.svg" Link="Tools\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The Store's package, which scripts\store-windows.ps1 builds with WindowsPackageType=MSIX: its manifest as the
+       script filled it in, its logos made from the app's icon, and the C++ runtime the core needs, which
+       build-windows.ps1 copies beside the program -->
+  <ItemGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <AppxManifest Include="$(AirbandAppxManifest)" />
+    <Content Include="$(AirbandStoreLogos)\*.png" Link="Assets\Store\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AirbandCrt)\msvcp140.dll;$(AirbandCrt)\msvcp140_1.dll;$(AirbandCrt)\vcruntime140.dll;$(AirbandCrt)\vcruntime140_1.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="AirbandCore" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('..\Generated\airband_radio.cs')" Text="The core's C# module is not there: run scripts\build-windows.ps1, which makes it." />
   </Target>

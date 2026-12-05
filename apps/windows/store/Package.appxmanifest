@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Store's package of the Windows app. scripts\store-windows.ps1 fills in each {{...}}: the identity Partner
+     Center gives the app (apps\windows\store\store.json), the version, and the processor. Each thing the program
+     installed by install-windows.ps1 does for itself is declared here instead, and the app leaves it to Windows when
+     it runs as this package (Packaged.cs): airband:// links, opening at sign-in, notifications that open the app. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  IgnorableNamespaces="uap uap5 rescap com desktop">
+
+  <Identity Name="{{Name}}" Publisher="{{Publisher}}" Version="{{Version}}" ProcessorArchitecture="{{Architecture}}" />
+
+  <Properties>
+    <DisplayName>airband</DisplayName>
+    <PublisherDisplayName>{{PublisherDisplayName}}</PublisherDisplayName>
+    <Logo>Assets\Store\StoreLogo.png</Logo>
+  </Properties>
+
+  <!-- the oldest Windows the app is built for (Airband.csproj's TargetPlatformMinVersion) -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="Airband.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="airband" Description="Voice-first squad comms for your coding agents"
+        BackgroundColor="transparent" Square150x150Logo="Assets\Store\Square150x150Logo.png" Square44x44Logo="Assets\Store\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Store\Wide310x150Logo.png" Square71x71Logo="Assets\Store\SmallTile.png" Square310x310Logo="Assets\Store\LargeTile.png" ShortName="airband" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- a pairing link, airband://talk and airband://answer open the app (Opened.cs): a running copy is handed it -->
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="airband">
+            <uap:DisplayName>airband</uap:DisplayName>
+          </uap:Protocol>
+        </uap:Extension>
+        <!-- opening at sign-in, put away (Presence.Packaged.cs). Off as installed: the app turns it on at its first
+             start, as the program does, and Settings turns it off -->
+        <uap5:Extension Category="windows.startupTask">
+          <uap5:StartupTask TaskId="airband" Enabled="false" DisplayName="airband" />
+        </uap5:Extension>
+        <!-- a click or a button on a notification starts the app, or reaches the one running (Notices.cs) -->
+        <desktop:Extension Category="windows.toastNotificationActivation">
+          <desktop:ToastNotificationActivation ToastActivatorCLSID="40acb66a-bbe9-4aa8-b357-e6ff8c0c06b7" />
+        </desktop:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="Airband.exe" Arguments="----AppNotificationActivated:" DisplayName="airband">
+              <com:Class Id="40acb66a-bbe9-4aa8-b357-e6ff8c0c06b7" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <!-- his computers on the same network or over Tailscale, reached directly -->
+    <Capability Name="privateNetworkClientServer" />
+    <!-- a desktop program: the window, the notification area's icon, the keys for Talk in every app -->
+    <rescap:Capability Name="runFullTrust" />
+    <!-- talking to his agents; Windows asks him once, and lists airband under Privacy, Microphone -->
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+</Package>

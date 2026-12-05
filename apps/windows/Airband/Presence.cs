@@ -8,7 +8,7 @@ using uniffi.airband_radio;
 
 namespace Airband;
 
-static class Presence
+static partial class Presence
 {
     /// The keys for Talk, as FeedVoice.cs has them in the window.
     public const string TalkKeysWritten = "Ctrl+Shift+Space";
@@ -17,7 +17,7 @@ static class Presence
     /// What the app is started with at sign-in: the window stays put away, the icon and notifications go on.
     const string BackgroundArg = "--background";
     /// It was started at sign-in.
-    public static bool Background { get; } = Environment.GetCommandLineArgs().Skip(1).Any(a => a.Equals(BackgroundArg, StringComparison.OrdinalIgnoreCase));
+    public static bool Background { get; } = Environment.GetCommandLineArgs().Skip(1).Any(a => a.Equals(BackgroundArg, StringComparison.OrdinalIgnoreCase)) || StartedByTask;
 
     /// Where Windows starts programs at sign-in, for him alone. A copy run in development keeps its choice in a key
     /// of its own that starts nothing: it never opens at his sign-in.
@@ -34,6 +34,7 @@ static class Presence
     {
         get
         {
+            if (Packaged.Is) return TaskOn;
             try
             {
                 using var run = Registry.CurrentUser.OpenSubKey(RunKey);
@@ -45,9 +46,13 @@ static class Presence
         {
             try
             {
-                using var run = Registry.CurrentUser.CreateSubKey(RunKey);
-                if (value && Command is { } command) run.SetValue(RunName, command);
-                else run.DeleteValue(RunName, false);
+                if (Packaged.Is) TaskOn = value;
+                else
+                {
+                    using var run = Registry.CurrentUser.CreateSubKey(RunKey);
+                    if (value && Command is { } command) run.SetValue(RunName, command);
+                    else run.DeleteValue(RunName, false);
+                }
                 File.WriteAllText(asked, "");
             }
             // a locked-down computer may not let it: the switch shows what is so
@@ -60,6 +65,8 @@ static class Presence
     public static void KeepAtSignIn()
     {
         if (!File.Exists(asked)) { AtSignIn = true; return; }
+        // the package's task opens the package wherever Windows put it: nothing to point again
+        if (Packaged.Is) return;
         try
         {
             using var run = Registry.CurrentUser.OpenSubKey(RunKey, true);
@@ -87,6 +94,7 @@ static class Presence
     /// address for talking, which a running copy is handed (Opened.cs).
     public static void TalkTask()
     {
+        if (Packaged.Is) { PackageTalkTask(); return; }
         if (Environment.ProcessPath is not { } exe) return;
         try
         {

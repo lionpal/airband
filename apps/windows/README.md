@@ -26,6 +26,9 @@ computers. A copy run from `apps\windows\build` in development (`apps\windows\to
 folder of its own and stays out of his way: behind his windows, with no notifications, airband:// links or start at
 sign-in.
 
+For the Microsoft Store, `scripts\store-windows.ps1` builds the same app as an MSIX package: what to do in Partner
+Center, and how the package differs, is in `apps/windows/store/README.md`.
+
 ## What it keeps
 
 `%LOCALAPPDATA%\dev.airband.windows`: the core's chat and choices in `radio`, and the pairing links and keys in
