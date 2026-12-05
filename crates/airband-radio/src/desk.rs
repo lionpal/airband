@@ -70,6 +70,8 @@ mod station_host;
 mod takes;
 pub(crate) use takes::hear_held_back;
 mod takeover;
+mod voice_host;
+pub use voice_host::*;
 mod poke;
 pub use poke::DeskPoking;
 pub use takeover::DeskTakeOver;

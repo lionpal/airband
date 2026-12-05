@@ -62,6 +62,13 @@ sealed partial class Radio
         Ask("The sample could not be fetched.", () => Desk.VoicePreview(choice.Preview), (data, wrong) =>
         {
             if (Previewing != choice.Name) return;
+            // nothing is played over what he is saying
+            if (data != null && Sound.MicBusy)
+            {
+                Previewing = null;
+                Problem?.Invoke(AirbandRadioMethods.CloseMicForSample());
+                return;
+            }
             if (data == null || !ClipPlayer.Play(data, () => Ended(choice.Name)))
             {
                 Previewing = null;

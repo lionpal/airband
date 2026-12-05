@@ -1,0 +1,5 @@
+Windows Speech Recognition, as airband offers it on Windows
+
+airband listens with the speech recogniser that is part of Windows itself (Microsoft Speech Recognizer 8.0
+for Windows, English), through System.Speech. This file is all that is fetched: the recogniser is already on
+the computer, and nothing it hears leaves it.
