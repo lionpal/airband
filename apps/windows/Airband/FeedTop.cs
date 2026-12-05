@@ -136,7 +136,7 @@ sealed partial class FeedPanel
 
         var inside = Inside(view);
         back.Visibility = inside ? Visibility.Visible : Visibility.Collapsed;
-        elsewhere.Value = (int)view.UnreadElsewhere;
+        Badges.Set(elsewhere, view.UnreadElsewhere);
         elsewhere.Visibility = inside && view.UnreadElsewhere > 0 ? Visibility.Visible : Visibility.Collapsed;
         elsewhere.Margin = new Thickness(10 + 40 - 14, 2, 0, 0);
         elsewhere.HorizontalAlignment = HorizontalAlignment.Left;
