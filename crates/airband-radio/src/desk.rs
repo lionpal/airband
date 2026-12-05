@@ -10,6 +10,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Condvar;
 pub(crate) use airband_core::ids::StationId;
 mod agent_menu;
+mod alerts;
+mod presence;
+pub use presence::*;
+pub use alerts::*;
 mod agent_words;
 mod attach_words;
 pub use attach_words::*;
@@ -657,6 +661,8 @@ pub(crate) struct Shared {
     pub(crate) dial: Option<Dial>,
     /// The folder shared with the app's extensions, and what was last kept there ([`Desk::use_shared`]).
     pub(crate) kept_shared: Mutex<kept_shared::KeptShared>,
+    /// What a desktop app's notifications were last told ([`Desk::alerts`]).
+    pub(crate) alerted: Mutex<alerts::Alerted>,
     /// What the host was last given of what the screens show ([`Desk::update`]): the next update gives it again
     /// only when it is different.
     pub(crate) given: Mutex<Option<DeskView>>,
@@ -665,7 +671,7 @@ impl Shared {
     /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
     /// ([`Unlocked`]).
     pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
-        Shared { kept_shared: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default() }
+        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default() }
     }
 }
 /// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how
