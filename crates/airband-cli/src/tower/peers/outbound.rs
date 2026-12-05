@@ -119,7 +119,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
     };
     {
         let mut inner = app.change();
-        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", to_peer.name, ask.to.agent), Some(team), &ask.text, peer_line(&thread, Some(&asker_id), false));
+        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", to_peer.name, ask.to.agent), Some(team), &ask.text, PeerLine { wrote: true, ..peer_line(&thread, Some(&asker_id), false) });
     }
     let note = task.said_by::<Note>(peer::TEAMMATE).unwrap_or(Note { hop, ..Note::default() });
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}): {:?}", tag(&to_peer.pair()), short_id(&asker_id), short_id(&task.id), ask.text.chars().count(), task.status.state));

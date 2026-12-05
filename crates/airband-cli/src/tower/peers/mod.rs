@@ -193,7 +193,7 @@ fn line(inner: &mut access::Changing<'_>, id: &str, from: String, team: Option<T
 
 /// What a line of a conversation carries: the conversation, and the agent here it is about.
 fn peer_line(thread: &str, agent: Option<&str>, own_answer: bool) -> PeerLine {
-    PeerLine { thread: thread.into(), agent: agent.map(Into::into), own_answer }
+    PeerLine { thread: thread.into(), agent: agent.map(Into::into), own_answer, wrote: false }
 }
 
 /// How a delivery to an agent here went.

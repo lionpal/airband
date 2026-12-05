@@ -1540,7 +1540,7 @@ fn he_is_offered_every_agent_for_words_that_reached_none_the_guesses_then_the_te
         state.focus.room = Some(site);
     }
     let host = ComputerHost { shared: desk.shared.clone(), station: at };
-    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop 3".into()], question: None }), ..Outgoing::of("ship it".into()) };
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop 3".into()], question: None, all: false }), ..Outgoing::of("ship it".into()) };
     radio.store.change(|s| s.outbox.push(unplaced.clone()));
     host.unplaced(unplaced, None, vec!["shop 3".into()]);
     let choices: Vec<String> = desk.view().asking.unwrap().choices.into_iter().map(|c| c.id).collect();
@@ -2453,7 +2453,7 @@ fn several_answers_he_marked_go_together_by_their_places_with_their_words_shown(
 /// the way stay out of the chat.
 #[test]
 fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conversation() {
-    let peer = |agents: &[&str]| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect() });
+    let peer = |agents: &[&str]| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect(), writer: None });
     let line = |id: &str, seq: u64, agents: &[&str]| ChatMessage { agent: None, fyi: true, peer: peer(agents), ..msg(id, seq, "mini · shop one → win · web one", "shop", false) };
     let note = ChatMessage { fyi: true, ..msg("f1", 4, "shop one", "shop", false) };
     let state = State {
@@ -2475,6 +2475,23 @@ fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conv
     assert_eq!(desk.view().thread.map(|t| t.id), Some("th".into()));
     desk.close_thread();
     assert_eq!(desk.view().thread, None);
+}
+
+/// What he types as the answer to a line an agent on one computer wrote to an agent on another goes to its
+/// writer, on the computer that has it, by id: the other computer has no such agent to place it with.
+#[test]
+fn his_answer_to_a_line_between_computers_goes_to_the_agent_that_wrote_it_on_its_own_computer() {
+    let line = |agent: &str, writer: Option<&str>| ChatMessage { agent: None, fyi: true, peer: Some(ChatPeer { thread: "th".into(), agents: vec![agent.into()], writer: writer.map(Into::into) }), ..msg("ask", 1, "win · web one → mini · shop one", "shop", false) };
+    let state = State {
+        computers: vec![station("mini", 1, &[("shop one", "shop")], vec![line("shop one", None)]), station("win", 2, &[("web one", "web")], vec![line("web one", Some("web one"))])],
+        ..State::default()
+    };
+    let desk = desk_of(state);
+    assert_eq!(desk.send("Use the other branch".into(), Some("ask".into()), None, None), None);
+    let state = desk.shared.state.lock().unwrap();
+    let unsent = |i: usize| state.computers[i].radio.unsent().into_iter().map(|o| (o.text, o.to, o.re)).collect::<Vec<_>>();
+    assert_eq!(unsent(0), []);
+    assert_eq!(unsent(1), [("Use the other branch".to_string(), vec!["web one".to_string()], None)]);
 }
 
 /// The icon badge counts the agents waiting on him on each computer that has answered: not working ones, not

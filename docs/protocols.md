@@ -468,9 +468,11 @@ moment the message stops being news (heard, seen, a newer line, his answer, the 
 again then (its `rev` moves on), so a radio's own copy of what is news (the phone's dashboard tile) follows it.
 
 `peer`, added within `airband.radio/9`, is on a quiet line that is a message between agents on two of his
-computers (`airband.peer/1`): `{ thread, agent?, own_answer? }`. `thread` is the conversation (A2A's `contextId`),
+computers (`airband.peer/1`): `{ thread, agent?, own_answer?, wrote? }`. `thread` is the conversation (A2A's `contextId`),
 which `GET thread/{id}` has whole; `agent` the agent on this computer that asked or was asked; `own_answer` says it
-is that agent's answer, which its chat already has as its own line. The same message is a line on both computers
+is that agent's answer, which its chat already has as its own line; `wrote` that it is the one that asked, where
+otherwise it is the one asked. With either, `agent` is who wrote the line, and what he answers to the line on his
+phone goes to that agent, on the computer that has it. The same message is a line on both computers
 under one id: the phone shows it once, in the chat of the agent on each that asked or was asked, and opens the
 conversation from it. Kept only while the tower runs, as the conversations are.
 

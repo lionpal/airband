@@ -569,18 +569,23 @@ impl State {
         all.sort_by_key(|m| m.at);
         // a message between agents on two computers is on both, under the same id: shown once, in the chat of
         // the agent on each that asked or was asked
-        let mut peers: HashMap<String, Vec<String>> = HashMap::new();
+        // and who wrote it, as the computer that has its writer says
+        let mut peers: HashMap<String, (Vec<String>, Option<String>)> = HashMap::new();
         for (id, p) in all.iter().filter_map(|m| Some((&m.id, m.peer.as_ref()?))) {
-            let agents = peers.entry(id.clone()).or_default();
+            let (agents, writer) = peers.entry(id.clone()).or_default();
             agents.extend(p.agents.iter().filter(|a| !agents.contains(a)).cloned().collect::<Vec<_>>());
+            if writer.is_none() {
+                *writer = p.writer.clone();
+            }
         }
         // one computer paired by two links (one through the relay, one straight to it) is still one computer:
         // each of its messages is shown once
         let mut seen = HashSet::new();
         all.retain(|m| seen.insert(m.id.clone()));
         for m in &mut all {
-            if let (Some(p), Some(agents)) = (m.peer.as_mut(), peers.remove(&m.id)) {
+            if let (Some(p), Some((agents, writer))) = (m.peer.as_mut(), peers.remove(&m.id)) {
                 p.agents = agents;
+                p.writer = writer;
             }
         }
         all

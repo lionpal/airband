@@ -35,7 +35,7 @@ fn full() -> Feed {
         not_read: Some(NotRead::Routine),
         news: true,
         note: Some(Note::Moved),
-        peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true }),
+        peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true, wrote: true }),
     };
     let roster = RosterEntry {
         id: "a1".into(),

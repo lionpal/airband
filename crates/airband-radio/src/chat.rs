@@ -170,10 +170,13 @@ pub struct ChatPeer {
     /// The agents whose chat it shows in, by id: the one on each computer that asked or was asked. None when it
     /// is an agent's own answer, which its chat already has as its own line.
     pub agents: Vec<String>,
+    /// The agent that wrote it, by id, when a computer that has that agent says: his answer to the line goes to it.
+    pub writer: Option<String>,
 }
 
 pub(crate) fn chat_peer(p: airband_core::radio::PeerLine) -> ChatPeer {
-    ChatPeer { thread: p.thread, agents: p.agent.filter(|_| !p.own_answer).map(|a| a.into_string()).into_iter().collect() }
+    let writer = p.agent.clone().filter(|_| p.wrote || p.own_answer).map(|a| a.into_string());
+    ChatPeer { thread: p.thread, agents: p.agent.filter(|_| !p.own_answer).map(|a| a.into_string()).into_iter().collect(), writer }
 }
 
 /// Something at a web address that goes with a message. One whose maker's tool said what it is has a `kind`

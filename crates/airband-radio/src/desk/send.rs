@@ -330,6 +330,14 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         let tagging = tagged_on(&state, &text);
         let tagged = !tagging.is_empty();
         let re = re.filter(|_| !tagged);
+        // a message he picked that an agent on one computer wrote to an agent on another: his answer is for its
+        // writer, addressed to it by id on the computer that has it. Either computer's copy of the line may be the
+        // one he picked, and only the writer's computer can place words for it
+        let writer = re.as_ref().and_then(|id| state.merged().iter().find(|m| m.id == *id).and_then(|m| m.peer.as_ref()?.writer.clone())).filter(|w| state.with_agent(w).is_some());
+        let (re, agent) = match writer {
+            Some(writer) => (None, Some(writer)),
+            None => (re, agent),
+        };
         // a tag that names agents on several computers (`@all`, a team on two of them) goes to each of them
         if tagging.len() > 1 {
             drop(state);

@@ -15,6 +15,11 @@ pub struct PeerLine {
     /// It is the answer that agent gave: its own line in the chat already says it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_answer: bool,
+    /// That agent wrote it (it asked the other computer's agent), where otherwise it is the one written to. With
+    /// `own_answer`, this is how a radio knows who a line is from by id: his answer to the line goes to its writer.
+    /// Nothing from a computer whose airband is older.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrote: bool,
 }
 
 /// `GET thread/{id}`: every message of one conversation this computer was part of, in the order they were
