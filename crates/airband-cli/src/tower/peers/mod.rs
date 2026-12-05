@@ -204,6 +204,9 @@ async fn hand(app: &Arc<App>, p: Pending) -> Handed {
         Some(s) => (s.agent.deliver.clone(), s.agent.deliver == Some(Deliver::Held) && !s.waiting),
         None => (None, false),
     };
+    // nor while a message from another computer (or an answer to its own) has started a turn not yet over: the
+    // turn is one at a time, so what it sends in it has that turn's hop, and its answer is that message's
+    let busy = busy || app.peers.look(|st| st.turns.contains_key(&p.agent));
     let Some(how) = how else { return Handed::Failed };
     if busy {
         log(format!("agent {}: a message from another computer waits for its turn to end", short_id(&p.agent)));
