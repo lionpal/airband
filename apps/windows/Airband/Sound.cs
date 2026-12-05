@@ -3,8 +3,10 @@
 // file only carries them out, with Windows' own audio (winmm's waveOut and waveIn, whose mapper turns any rate into
 // what the device plays or records).
 //
-//   Play(rate, pcm, last)   sound the voice he chose made, arriving in parts, played as it arrives
-//   Record…                 the microphone as 16-bit mono PCM at 16 kHz, for what he chose to listen with
+//   Play(rate, pcm, last)   sound the voice he chose made, arriving in parts, played as it arrives; after the line
+//                           stutters, a little faster to the end of the clip, its pitch held (TimeStretch.cs)
+//   Record…                 the microphone as 16-bit mono PCM at 16 kHz, for what he chose to listen with; hands
+//                           free, with echo cancellation and noise suppression where Windows has them (CommsInlet.cs)
 //
 // Starting and stopping the microphone runs one at a time, under `audio`, in the order it was asked for, as the
 // Mac's serial queue does. Two locks are left, each for one thing read across threads: what has been queued to
