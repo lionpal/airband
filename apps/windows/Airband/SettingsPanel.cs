@@ -190,6 +190,7 @@ sealed partial class SettingsPanel : Grid
         var used = (s?.CodingTools ?? []).Where(t => s!.Tools.Contains(t.Id)).Select(t => t.Name);
         body.Children.Add(SettingsKit.Link(Radio.Said.CodingAgents, string.Join(", ", used), () => Go(Page.Tools), "\uE943"));
         body.Children.Add(SettingsKit.Row(Radio.Said.ShowWhole, Radio.Said.ShowWholeNote, SettingsKit.Switch(Radio.Said.ShowWhole, ShowWhole.On, on => ShowWhole.On = on), "\uE8A4"));
+        Outside();
 
         if (computers.Length > 0 && !view.Demo && s != null)
         {

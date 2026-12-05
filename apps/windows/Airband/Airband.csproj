@@ -38,6 +38,9 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <!-- Windows' own speech recogniser, to listen on the computer itself (WindowsSpeech.cs) -->
     <PackageReference Include="System.Speech" Version="10.0.15" />
+    <!-- GDI+, to draw the pictures shown outside the window: a badge on a notification, a count on the taskbar
+         (NoticePictures.cs) -->
+    <PackageReference Include="System.Drawing.Common" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Generated\*.cs" Link="Generated\%(Filename)%(Extension)" />
