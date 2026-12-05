@@ -16,7 +16,7 @@
         <!-- the logo opens Settings, and the sign by it says which computers are out of reach: both take clicks in the
              title bar (MainWindow.TitleBar.cs). The logo is not a tab stop, as a title bar's icon is not, so the window
              does not open with it in focus: Ctrl+, opens Settings from the keyboard, and a screen reader still has it -->
-        <Grid x:Name="TitleBar" Height="40" Padding="8,0,0,0">
+        <Grid x:Name="TitleBar" Height="32" Padding="8,0,0,0">
             <StackPanel x:Name="TitleItems" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Left">
                 <Button x:Name="LogoButton" Click="LogoClicked" IsTabStop="False" Padding="6,4,8,4" Background="Transparent" BorderThickness="0">
                     <StackPanel Orientation="Horizontal" Spacing="10">

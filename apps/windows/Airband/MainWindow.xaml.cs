@@ -28,6 +28,8 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
+        // as short as Windows draws a title bar, its buttons too: the chat starts right under it
+        AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Standard;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "airband.ico"));
         FirstSize();
         if (AppWindow.Presenter is OverlappedPresenter window)
