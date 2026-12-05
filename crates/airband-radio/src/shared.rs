@@ -299,6 +299,7 @@ impl NoticeShown {
             }
             NoticeHow::AnswersNotRegistered { message } => format!("{when} notification {message} shown with a reply box: its answers could not be made buttons"),
             NoticeHow::Plain { why } => format!("{when} a notification shown without its words: {why}"),
+            // the phone's notification extension is given only so long; nothing else opens notifications
             NoticeHow::OutOfTime => format!("{when} a notification shown without its words: the phone ran out of time to open it"),
             NoticeHow::Withdrawn { message, why } => format!("{when} notification {message} taken down: {}", withdrawn(*why)),
             NoticeHow::NotReplaced { message } => format!("{when} notification {message} not shown again in its newer words: it had been put away"),

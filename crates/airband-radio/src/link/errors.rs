@@ -119,6 +119,7 @@ impl LinkError {
     }
     /// What happened, in words for him. No capital and no full stop: it is joined to others.
     pub(crate) fn told(&self) -> String {
+        let here = crate::device_words::Device::here;
         match self {
             LinkError::Unreachable(Way::Relay | Way::Kept) => "there was no connection to the relay".into(),
             LinkError::Unreachable(Way::Near) => "your computer did not answer on this network".into(),
@@ -128,7 +129,7 @@ impl LinkError {
             LinkError::Away => "the relay says your computer is not connected".into(),
             LinkError::Behind => "earlier messages are still on their way to your computer".into(),
             LinkError::TowerSilent => "your computer took it from the relay and has not answered yet".into(),
-            LinkError::Relay(401 | 403) | LinkError::HoldRefused(401 | 403) => "the relay does not know this phone for that computer".into(),
+            LinkError::Relay(401 | 403) | LinkError::HoldRefused(401 | 403) => here().says("the relay does not know this phone for that computer", "the relay does not know this computer for that one").into(),
             LinkError::Relay(413) | LinkError::HoldRefused(413) => "it is more than the relay carries in one message".into(),
             LinkError::Relay(429) | LinkError::HoldRefused(429) => "the relay was being asked too often".into(),
             LinkError::Relay(status) => format!("the relay answered {status}"),
@@ -143,14 +144,15 @@ impl LinkError {
             LinkError::Refused(Refusal::NotNow { reason }) => format!("your computer could not do it just now: {reason}"),
             LinkError::Refused(Refusal::TooBig) => "it is more than your computer takes in one message".into(),
             LinkError::Refused(Refusal::Gone) => "your computer no longer has what it names".into(),
-            LinkError::Refused(Refusal::NotAllowed) => "your computer does not let this phone do that".into(),
-            LinkError::Refused(Refusal::NotPaired) => "your computer no longer knows this phone; pair it again".into(),
+            // on a computer "your computer" could be this one: the other is the one it is paired with
+            LinkError::Refused(Refusal::NotAllowed) => here().says("your computer does not let this phone do that", "the computer this one is paired with does not let it do that").into(),
+            LinkError::Refused(Refusal::NotPaired) => here().says("your computer no longer knows this phone; pair it again", "the computer this one was paired with no longer knows it; pair it again").into(),
             // trouble of its own, which may pass: not a no
             LinkError::Trouble(status @ 500..=599) => format!("your computer ran into trouble with it ({status})"),
             LinkError::Trouble(status) => format!("your computer refused it ({status})"),
             LinkError::Rejected(airband_core::radio::Rejected::TooOld) => "your computer got it more than a week after you said it, and did nothing with it".into(),
-            LinkError::Ended => "the relay says this pairing was ended; pair this phone again".into(),
-            LinkError::Forgotten => "the relay no longer knows this phone for that computer; pair this phone again".into(),
+            LinkError::Ended => format!("the relay says this pairing was ended; pair this {} again", here().word()),
+            LinkError::Forgotten => here().says("the relay no longer knows this phone for that computer; pair this phone again", "the relay no longer knows this computer for that one; pair this computer again").into(),
         }
     }
 }

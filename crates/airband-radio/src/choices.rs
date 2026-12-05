@@ -31,6 +31,8 @@ const TRIAL_SILENCE: usize = crate::ears::RATE as usize * 2;
 mod contact;
 mod desk;
 mod list;
+#[cfg(test)]
+pub(crate) use list::model_line;
 mod readying;
 mod saved;
 mod timings;

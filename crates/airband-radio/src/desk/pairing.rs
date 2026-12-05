@@ -5,12 +5,16 @@
 use super::*;
 
 /// What he is told when the kept pairing links cannot be read yet (the phone has not been unlocked since it
-/// started).
-pub(super) const LINKS_UNREAD: &str = "Can\u{2019}t read your pairings yet. Unlock your phone.";
+/// started). A computer has no such lock: they are read again as the app opens again.
+pub(super) fn links_unread() -> &'static str {
+    crate::device_words::Device::here().says("Can\u{2019}t read your pairings yet. Unlock your phone.", "Can\u{2019}t read your pairings right now. Open airband again to try once more.")
+}
 /// What he is told when what he gave is not a pairing link.
 pub(super) const NOT_A_LINK: &str = "That is not a pairing link. Run airband pair on your computer.";
 /// What he is told when the host could not keep the links.
-pub(super) const NOT_KEPT: &str = "Couldn\u{2019}t save your pairings on this phone.";
+pub(super) fn not_kept() -> String {
+    format!("Couldn\u{2019}t save your pairings on this {}.", crate::device_words::Device::here().word())
+}
 
 /// What the host found where it keeps the pairing links.
 #[derive(Clone, PartialEq, Eq, uniffi::Enum)]
@@ -52,13 +56,13 @@ impl std::fmt::Debug for LinksNow {
 
 impl LinksNow {
     fn told(why: &str) -> LinksNow {
-        LinksNow { keep: None, told: Some(why.into()), not_kept: NOT_KEPT.into() }
+        LinksNow { keep: None, told: Some(why.into()), not_kept: not_kept() }
     }
     fn nothing() -> LinksNow {
-        LinksNow { keep: None, told: None, not_kept: NOT_KEPT.into() }
+        LinksNow { keep: None, told: None, not_kept: not_kept() }
     }
     fn keep(paired: PairedLinks) -> LinksNow {
-        LinksNow { keep: Some(paired.links), told: paired.unread, not_kept: NOT_KEPT.into() }
+        LinksNow { keep: Some(paired.links), told: paired.unread, not_kept: not_kept() }
     }
 }
 
@@ -73,7 +77,7 @@ impl Desk {
                 return LinksNow::nothing();
             }
             let links = match kept {
-                KeptLinks::Unread => return LinksNow::told(LINKS_UNREAD),
+                KeptLinks::Unread => return LinksNow::told(links_unread()),
                 KeptLinks::Nothing => Vec::new(),
                 KeptLinks::Found { links } => links,
             };
@@ -93,7 +97,7 @@ impl Desk {
         let links = {
             let state = self.shared.state.lock().unwrap();
             if !state.links_read {
-                return LinksNow::told(LINKS_UNREAD);
+                return LinksNow::told(links_unread());
             }
             let mut links: Vec<String> = state.computers.iter().filter_map(|c| c.origin.link().map(String::from)).collect();
             if links.contains(&link) {
@@ -111,7 +115,7 @@ impl Desk {
         let links = {
             let state = self.shared.state.lock().unwrap();
             if !state.links_read {
-                return LinksNow::told(LINKS_UNREAD);
+                return LinksNow::told(links_unread());
             }
             if !state.computers.iter().any(|c| c.id() == computer && c.origin.link().is_some()) {
                 return LinksNow::nothing();
@@ -124,7 +128,7 @@ impl Desk {
     /// He forgot every computer.
     pub fn forget_all(&self) -> LinksNow {
         if !self.shared.state.lock().unwrap().links_read {
-            return LinksNow::told(LINKS_UNREAD);
+            return LinksNow::told(links_unread());
         }
         LinksNow::keep(self.set_links(Vec::new()))
     }

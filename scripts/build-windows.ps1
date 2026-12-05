@@ -7,6 +7,9 @@
 #   cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.1+v0.32.2
 param([switch]$Run, [switch]$Arm64, [string]$Configuration = "Release")
 $ErrorActionPreference = "Stop"
+# A tool's own messages on its error stream (cargo's progress) are not a failure: its exit code says that. Run from a
+# host that captures the script's output, Windows PowerShell would otherwise stop at cargo's first line.
+function Tool([scriptblock]$run) { $ErrorActionPreference = "Continue"; & $run 2>&1 | ForEach-Object { "$_" } }
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
@@ -26,7 +29,7 @@ $generated = Join-Path $root "apps\windows\Generated"
 # The app takes a copy of the library, in this checkout: what it runs is what this checkout built. (Two checkouts of
 # this repository must not share one cargo folder: cargo knows the repository's own crates by their path inside it,
 # so it would take one checkout's build for the other's. Give a second checkout a CARGO_TARGET_DIR of its own.)
-cargo build --release -p airband-radio --target $triple
+Tool { cargo build --release -p airband-radio --target $triple }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if (Test-Path $generated) { Remove-Item -Recurse -Force $generated }
 New-Item -ItemType Directory -Force $generated | Out-Null
@@ -34,7 +37,7 @@ $dll = Join-Path $generated "airband_radio.dll"
 Copy-Item (Join-Path $rust "$triple\release\airband_radio.dll") $dll
 
 # the module is read out of the library itself
-uniffi-bindgen-cs --library $dll --out-dir $generated 2>&1 | Where-Object { $_ -notmatch "CSharpier" }
+Tool { uniffi-bindgen-cs --library $dll --out-dir $generated } | Where-Object { $_ -notmatch "CSharpier" }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 # The generator names a type of the core's that a variant of the same name carries (LineMark's NotRead, NoticeHow's
 # Withdrawn) as if it were the radio's own. Each name of the radio's module that only the core's defines is the core's.
@@ -52,7 +55,7 @@ foreach ($name in $named) {
 [IO.File]::WriteAllText($radioCs, $radioText)
 
 $out = Join-Path $root "apps\windows\build"
-dotnet publish apps\windows\Airband\Airband.csproj -c $Configuration -r $rid -p:Platform=$platform -p:AirbandRustTarget="$generated" -o $out --self-contained
+Tool { dotnet publish apps\windows\Airband\Airband.csproj -c $Configuration -r $rid -p:Platform=$platform -p:AirbandRustTarget="$generated" -o $out --self-contained }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Write-Host "Built: $out\Airband.exe"
 if ($Run) { Start-Process (Join-Path $out "Airband.exe") }

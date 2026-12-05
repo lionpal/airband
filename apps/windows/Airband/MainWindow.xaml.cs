@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
         PairingHost.Children.Add(pairing);
 
         Keys();
+        TitleKeys();
         KeepRunning();
         SetUpSettings();
         Activated += (_, e) => radio.SetFront(e.WindowActivationState != WindowActivationState.Deactivated);
@@ -62,6 +63,8 @@ public sealed partial class MainWindow : Window
     /// Brought forward: opened again, or a notification clicked.
     public void Forward()
     {
+        // development only: a copy being driven while he uses the computer stays behind what he is doing
+        if (Environment.GetEnvironmentVariable("AIRBAND_DEV_BEHIND") is { Length: > 0 }) return;
         AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } window) window.Restore();
         Activate();
@@ -92,6 +95,7 @@ public sealed partial class MainWindow : Window
         PairingHost.Visibility = paired ? Visibility.Collapsed : Visibility.Visible;
         pairing.Draw(view);
         DrawSettings(view);
+        DrawTitle(view);
         if (!paired) return;
 
         DrawNav(view);
@@ -154,7 +158,7 @@ public sealed partial class MainWindow : Window
         drawingNav = false;
     }
 
-    static InfoBadge? Count(uint n) => n == 0 ? null : new InfoBadge { Value = (int)n };
+    static InfoBadge? Count(uint n) => Badges.Count(n);
 
     static FrameworkElement TeamRow(DeskRoom room)
     {
@@ -182,6 +186,7 @@ public sealed partial class MainWindow : Window
         if (drawingNav) return;
         if (e.IsSettingsSelected) { OpenSettings(); return; }
         if (e.SelectedItem is not NavigationViewItem { Tag: string tag }) return;
+        JustSelected(tag);
         CloseSettings();
         if (tag.StartsWith("agent:")) radio.Look(radio.Member(tag[6..])?.team.Id, tag[6..]);
         else if (tag.StartsWith("room:")) radio.Look(tag[5..]);
@@ -236,9 +241,6 @@ public sealed partial class MainWindow : Window
         var all = view.Unreachable is DeskUnreachable.AllAway && !view.Connecting;
         UnreachableBar.IsOpen = all;
         UnreachableBar.Message = view.CannotReach;
-        var some = view.Unreachable is DeskUnreachable.SomeAway;
-        AwaySign.Visibility = some ? Visibility.Visible : Visibility.Collapsed;
-        ToolTipService.SetToolTip(AwaySign, some ? view.CannotReach : null);
     }
 
     void TryAgainClicked(object sender, RoutedEventArgs e) => radio.Reconnect();

@@ -1113,7 +1113,7 @@ fn a_no_with_a_reason_is_told_with_its_reason_whatever_its_status() {
 fn an_answer_kept_after_his_computer_had_trouble_is_told_as_kept() {
     let radio = radio_at(tower_saying(503, "{}"));
     let e = radio.answer_now("yes".into(), "q1".into(), None);
-    assert!(matches!(&e, AnswerOutcome::KeptForLater { why } if why.ends_with(crate::radio::KEPT_FOR_LATER)), "{e:?}");
+    assert!(matches!(&e, AnswerOutcome::KeptForLater { why } if why.ends_with(&crate::radio::kept_for_later())), "{e:?}");
     assert_eq!(radio.unsent().len(), 1);
 }
 
@@ -1209,6 +1209,7 @@ mod bound;
 mod composer_words;
 mod demo;
 mod desktop;
+mod device_words;
 mod fake;
 mod feed;
 mod host_decides;
@@ -1219,6 +1220,7 @@ mod lifetimes;
 mod mic;
 mod speaking;
 mod opening;
+mod opened;
 mod paste;
 mod pins;
 mod recent;
