@@ -95,6 +95,13 @@ extension RadioModel {
         }
     }
 
+    /// Move an agent to another of his computers, its session whole and its work too when `workspace`. The
+    /// computer it goes to answers once it has asked; "Moved here from …", or why it stayed, then comes in the
+    /// agent's chat.
+    func moveToComputer(_ agent: DeskMember, _ computer: DeskComputer, workspace: Bool) {
+        tell("It did not move.") { try self.desk.moveToComputer(agent: agent.id, computer: computer.id, workspace: workspace) }
+    }
+
     func end(_ agent: DeskMember) {
         tell("It did not end.", { try self.desk.endAgent(agent: agent.id) }) { if self.only == agent.id { self.look(room: self.room) } }
     }

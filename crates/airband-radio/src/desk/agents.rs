@@ -225,6 +225,22 @@ impl Desk {
         let given = radio.give_back(agent)?;
         Ok(DeskGivenBack { command: terminal_line(&given.cwd, &given.argv), cwd: given.cwd, argv: given.argv })
     }
+    /// Move an agent to another of his computers (one of [`DeskMember::move_to_computers`], by its id): that
+    /// computer asks the agent's own for its session, and the work in its folder too when `workspace`, carries it
+    /// on, and only then is it ended where it was. Answered once that computer has asked: "Moved here from …", or
+    /// why it stayed, then comes in the agent's chat. Blocks: call it off the main thread.
+    pub fn move_to_computer(&self, agent: String, computer: String, workspace: bool) -> Result<(), RadioError> {
+        let (from, agent_there) = {
+            let state = self.shared.state.lock().unwrap();
+            let on = state.with_agent(&agent).ok_or_else(|| RadioError::gone("agent"))?;
+            if on.id().as_str() == computer {
+                return Err(crate::choices::told("It's on that computer already."));
+            }
+            (state.computer_name(&on.id()), agent.clone())
+        };
+        let radio = self.station_radio(Some(&StationId::new(computer)))?;
+        radio.move_here(&airband_core::peer::local::Move { from: airband_core::peer::Address { computer: from, agent: agent_there }, workspace, into: None })
+    }
     /// End an agent its computer runs itself: it finishes and leaves the radio. Blocks: call it off the main thread.
     pub fn end_agent(&self, agent: String) -> Result<(), RadioError> {
         let radio = self.agent_radio(&agent)?;

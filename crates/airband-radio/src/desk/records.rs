@@ -95,6 +95,9 @@ pub struct DeskMember {
     /// Why it cannot move to any team shown, in one sentence, when that is so: every other team is on another
     /// computer, and an agent joins only a team of its own computer's. Empty otherwise.
     pub cannot_move: String,
+    /// His other computers it can be moved to, session and all ([`Desk::move_to_computer`]): those there now,
+    /// while his computers may talk to each other. Each says yes or no for itself when asked.
+    pub move_to_computers: Vec<DeskComputer>,
     /// How many things it has said that he has not had in front of him.
     pub unread: u32,
     /// What it is waiting on him for: the short form of its newest question still open. Empty when it is

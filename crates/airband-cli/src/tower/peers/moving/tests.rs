@@ -70,8 +70,13 @@ fn offered(o: Offer) -> moving::Offered {
 }
 
 async fn end(app: &Arc<App>, from_pair: &str, ticket: &str, done: bool) -> Ended {
-    let (_, body) = inbound::answer(app, from_pair, &call::<moving::at::End>(EndAsk { ticket: ticket.into(), done })).await;
+    let (_, body) = inbound::answer(app, from_pair, &call::<moving::at::End>(EndAsk { ticket: ticket.into(), done, why: None })).await;
     serde_json::from_value(body).unwrap()
+}
+
+/// What was said in an agent's chat, in order.
+fn said_of(app: &App, agent: &str) -> Vec<String> {
+    app.read().log.iter().filter(|e| e.agent.as_deref() == Some(agent)).map(|e| e.full.clone()).collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -81,6 +86,11 @@ async fn a_computer_he_has_not_let_give_sessions_away_gives_none_and_says_how() 
     session_in(&app, "s1", &folder, &[("a.log", "hello")]);
     assert_eq!(offer(&app, &pair(), "s1").await, Offer::Refused { why: Refused::Off });
     assert!(Refused::Off.said("mac").contains("airband peers move on"));
+    // he may have asked from his phone: its own chat says why it stayed, and how to let it go
+    assert_eq!(said_of(&app, "s1"), [format!("Didn't move to mac-closed-to: {}", Refused::Off.said("this computer"))]);
+    // a name that is no agent here says nothing, and does not learn which agents there are
+    assert_eq!(offer(&app, &pair(), "nobody-here").await, Offer::Refused { why: Refused::Off });
+    assert_eq!(said_of(&app, "s1").len(), 1);
     // with messages between computers off as well, the route is not answered at all
     app.settings.change(|c| c.peers_on = false).unwrap();
     let (status, _) = inbound::answer(&app, &pair(), &call::<moving::at::Move>(Ask { agent: "s1".into(), workspace: false })).await;
@@ -185,8 +195,35 @@ async fn nothing_ends_there_when_this_computer_cannot_carry_it_on() {
         moved => panic!("{moved:?}"),
     }
     assert!(!procs.asked_to_end.load(std::sync::atomic::Ordering::SeqCst));
-    // its offer was let go there: it can be asked for again
+    // its offer was let go there, and its chat there says why it stayed: it can be asked for again
+    assert!(said_of(&mac, "s1").iter().any(|l| l.starts_with("Didn't move to mac-nolauncher-to: No launcher here")), "{:?}", said_of(&mac, "s1"));
     assert!(matches!(offer(&mac, &pair(), "s1").await, Offer::Offered(_)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_his_phone_asks_for_is_refused_at_once_when_this_computer_cannot_ask_and_otherwise_goes_on_after() {
+    let (mac, procs) = leaving("mac-phone", true);
+    let there = temp("phone");
+    session_in(&mac, "s1", &there, &[("a.log", "from the phone")]);
+    let windows = arriving("windows-phone", "mac-phone-link", &mac);
+    let here = temp("phone-here");
+    let ask = |computer: &str| Move { from: peer::Address { computer: computer.into(), agent: "s1".into() }, workspace: false, into: Some(here.display().to_string()) };
+    // a computer not linked here is refused before anything is asked of any
+    let why = here::bring_later(&windows, ask("the-attic")).unwrap_err();
+    assert!(why.contains("No computer called the-attic") && why.contains("mac-phone-link"), "{why}");
+    // nor with messages between computers off
+    windows.settings.change(|c| c.peers_on = false).unwrap();
+    assert_eq!(here::bring_later(&windows, ask("mac-phone-link")).unwrap_err(), crate::teammates::OFF);
+    windows.settings.change(|c| c.peers_on = true).unwrap();
+    // otherwise it is answered at once, and moves after: ended there, and said in its chat there
+    here::bring_later(&windows, ask("MAC-PHONE-LINK")).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !procs.asked_to_end.load(std::sync::atomic::Ordering::SeqCst) && std::time::Instant::now() < until {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(procs.asked_to_end.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(std::fs::read_to_string(here.join(".sessions/s1/a.log")).unwrap(), "from the phone");
+    assert!(said_of(&mac, "s1").contains(&"Moved to mac-phone-to.".to_string()));
 }
 
 // ---- its work, through git ----

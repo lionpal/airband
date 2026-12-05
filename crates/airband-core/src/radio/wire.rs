@@ -191,6 +191,7 @@ pub mod at {
         Project: Post "/v1/radio/project", Nothing, NewProject => ProjectMade;
         TakeOver: Post "/v1/radio/takeover", Nothing, crate::radio::TakeOver => Done;
         GiveBack: Post "/v1/radio/giveback", Nothing, crate::radio::GiveBack => crate::radio::GivenBack;
+        Move: Post "/v1/radio/move", Nothing, crate::peer::local::Move => Done;
         Stop: Post "/v1/radio/stop", Nothing, StopAgent => Done;
         Unsend: Post "/v1/radio/unsend", Nothing, crate::radio::Unsend => Done;
         Dismiss: Post "/v1/radio/dismiss", Nothing, crate::radio::Dismiss => Done;

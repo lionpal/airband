@@ -29,6 +29,13 @@ struct AgentsMenu: View {
     @State private var archivedOpen = false
     /// The list of the agents he hid is open.
     @State private var hiddenOpen = false
+    /// The agent he is about to move to another of his computers, and which.
+    @State private var movingTo: ComputerMove?
+
+    struct ComputerMove {
+        let agent: DeskMember
+        let to: DeskComputer
+    }
 
     /// The small line under an agent's name, after its model: how hard it thinks, and "terminal" for one the
     /// computer knows runs in a terminal of his (it only gets messages from outside until it is taken over).
@@ -107,6 +114,10 @@ struct AgentsMenu: View {
                                 Button("Move to \(other.name)") { model.moveAgent(agent, to: .room(room: other.id)) }
                             }
                             if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
+                            // its whole session to another of his computers: asked first, with its work or without
+                            ForEach(agent.moveToComputers, id: \.id) { c in
+                                Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label("Move to \(c.name)", systemImage: RadioModel.symbol(c.picture)) }
+                            }
                             Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
                             if !agent.held && !agent.beingTakenOver {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
@@ -218,6 +229,16 @@ struct AgentsMenu: View {
             Button("Cancel", role: .cancel) { founding = nil }
         } message: {
             Text(founding.map { "\($0.callsign) moves to it." } ?? "")
+        }
+        .alert("Move \(movingTo?.agent.callsign ?? "") to \(movingTo?.to.name ?? "")?", isPresented: $movingTo.isSet()) {
+            Button("With its work") { if let m = movingTo { model.moveToComputer(m.agent, m.to, workspace: true) }; movingTo = nil }
+            Button("Conversation only") { if let m = movingTo { model.moveToComputer(m.agent, m.to, workspace: false) }; movingTo = nil }
+            Button("Cancel", role: .cancel) { movingTo = nil }
+        } message: {
+            Text(movingTo.map { m in
+                let from = m.agent.station.map(model.computerName) ?? "its computer"
+                return "It carries on there and ends on \(from) once it's running. Its work is its branch and what isn't committed yet."
+            } ?? "")
         }
         .alert(notMoved ?? "", isPresented: $notMoved.isSet()) {
             Button("OK", role: .cancel) { notMoved = nil }

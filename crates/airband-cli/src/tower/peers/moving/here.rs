@@ -12,16 +12,41 @@ use std::path::{Path, PathBuf};
 /// How many of the folders his tools have worked in are asked which project they are.
 const FOLDERS_ASKED: usize = 200;
 
+/// The computer linked to this one that he calls `computer`, or why there is none: asked before anything else,
+/// so his phone hears it at once ([`bring_later`]).
+pub(in crate::tower) fn linked(app: &Arc<App>, computer: &str) -> Result<config::Peer, String> {
+    let cfg = app.cfg();
+    if !cfg.peers_on {
+        return Err(crate::teammates::OFF.into());
+    }
+    cfg.peers.iter().find(|p| p.name.eq_ignore_ascii_case(computer)).cloned().ok_or_else(|| {
+        let names: Vec<String> = cfg.peers.iter().map(|p| p.name.clone()).collect();
+        if names.is_empty() { "No other computer is linked to this one. Your phone links them.".into() } else { format!("No computer called {computer} is linked to this one. These are: {}.", names.join(", ")) }
+    })
+}
+
+/// A move his phone asked for: what can be refused at once is, and the rest goes on after the answer, for a move
+/// takes longer than a phone waits. What comes of it is said in the agent's chat: "Moved here from …" here, or on
+/// the other computer why it stayed. Only a move whose asking never reached the other computer is said nowhere
+/// but the log.
+pub(in crate::tower) fn bring_later(app: &Arc<App>, ask: Move) -> Result<(), String> {
+    linked(app, &ask.from.computer)?;
+    let app = app.clone();
+    tokio::spawn(async move {
+        // the reason is not logged: it can name a folder
+        if let Moved::NotMoved { ended, .. } = bring(&app, ask).await {
+            log(format!("a move his phone asked for did not happen (ended there: {ended})"));
+        }
+    });
+    Ok(())
+}
+
 /// Bring the session `ask` names here. What came of it, in words for him.
 pub(in crate::tower) async fn bring(app: &Arc<App>, ask: Move) -> Moved {
     let not = |why: String| Moved::NotMoved { why, ended: false };
-    let cfg = app.cfg();
-    if !cfg.peers_on {
-        return not(crate::teammates::OFF.into());
-    }
-    let Some(peer) = cfg.peers.iter().find(|p| p.name.eq_ignore_ascii_case(&ask.from.computer)).cloned() else {
-        let names: Vec<String> = cfg.peers.iter().map(|p| p.name.clone()).collect();
-        return not(if names.is_empty() { "No other computer is linked to this one. Your phone links them.".into() } else { format!("No computer called {} is linked to this one. These are: {}.", ask.from.computer, names.join(", ")) });
+    let peer = match linked(app, &ask.from.computer) {
+        Ok(peer) => peer,
+        Err(why) => return not(why),
     };
     let from = peer.name.clone();
     let offer = match ask_for(app, &peer, &ask).await {
@@ -36,8 +61,8 @@ pub(in crate::tower) async fn bring(app: &Arc<App>, ask: Move) -> Moved {
     let arrived = match arrive(app, &peer, &ask, &offered).await {
         Ok(arrived) => arrived,
         Err(why) => {
-            // nothing ended there: it is let go, and runs on where it was
-            let_go(app, &peer, &ticket).await;
+            // nothing ended there: it is let go, and runs on where it was, and says there why it stayed
+            let_go(app, &peer, &ticket, &why).await;
             log(format!("{}: agent {} did not move here", tag(&peer.pair()), short_id(&offered.agent)));
             return not(why);
         }
@@ -188,7 +213,7 @@ async fn pull_all(app: &Arc<App>, peer: &config::Peer, o: &Offered) -> Result<Ve
 
 /// Tell the other computer it carries on here: it ends there. Err says why it did not.
 async fn end_there(app: &Arc<App>, peer: &config::Peer, ticket: &str) -> Result<(), String> {
-    let answer = call_on::<at::End>(app, peer, &EndAsk { ticket: ticket.into(), done: true }).await?;
+    let answer = call_on::<at::End>(app, peer, &EndAsk { ticket: ticket.into(), done: true, why: None }).await?;
     match serde_json::from_value::<Ended>(answer) {
         Ok(Ended::Ended) => Ok(()),
         Ok(Ended::Refused { why }) => Err(why.said(&peer.name)),
@@ -197,8 +222,8 @@ async fn end_there(app: &Arc<App>, peer: &config::Peer, ticket: &str) -> Result<
 }
 
 /// Let the offer go: it stays where it was.
-async fn let_go(app: &Arc<App>, peer: &config::Peer, ticket: &str) {
-    call_on::<at::End>(app, peer, &EndAsk { ticket: ticket.into(), done: false }).await.ok();
+async fn let_go(app: &Arc<App>, peer: &config::Peer, ticket: &str, why: &str) {
+    call_on::<at::End>(app, peer, &EndAsk { ticket: ticket.into(), done: false, why: Some(why.into()) }).await.ok();
 }
 
 /// The folder here it carries on in: the one he named, which must be there; else the copy of its project here,

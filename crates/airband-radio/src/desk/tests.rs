@@ -2454,3 +2454,22 @@ fn the_agents_waiting_on_him_are_counted_by_computer_for_the_icon_badge() {
     assert_eq!(desk.view().badge, Some(1));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_agent_moves_to_his_other_computers_that_are_there_only_while_his_computers_may_talk_to_each_other() {
+    let desk = desk_of(two());
+    let to = |id: &str| desk.view().rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.id == id).unwrap().move_to_computers.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+    let mini = desk.shared.state.lock().unwrap().computers[0].id().to_string();
+    let macbook = desk.shared.state.lock().unwrap().computers[1].id().to_string();
+    assert!(to("shop two").is_empty(), "nowhere, until he lets his computers talk to each other");
+    let _ = desk.shared.state.lock().unwrap().intents.change(|i| i.peers = Some(crate::desk::intents::Intent::after(None, true)));
+    // each goes to the computers it is not on
+    assert_eq!(to("shop two"), std::slice::from_ref(&macbook));
+    assert_eq!(to("ff one"), std::slice::from_ref(&mini));
+    // one that is not there is not offered
+    desk.shared.state.lock().unwrap().computers[1].online = false;
+    assert!(to("shop two").is_empty());
+    // and an agent is not moved to the computer it is on
+    let moved = desk.move_to_computer("shop two".into(), mini, false);
+    assert!(matches!(&moved, Err(RadioError::Told { reason }) if reason == "It's on that computer already."), "{moved:?}");
+}

@@ -141,8 +141,11 @@ through real git in throwaway repos (packed with his index, branch and files unt
 checked out in his clean copy as a fast-forward with what was not committed left uncommitted; in a new worktree
 when his copy has changes). Seen on Windows: a real Claude Code session (2.x) whose transcript was put, by the same rule, in the
 project folder of another folder, its old one taken away, resumed with `claude -p --resume` from the new folder
-and remembering what it was told. Not yet run: a move between two real computers through the relay, and
-starting the held agent at the end (the same start a take-over makes).
+and remembering what it was told. His phone's "Move to <computer>" (`POST /v1/radio/move`): a unit test asks
+for a move as his phone does and sees it answered at once, then the session arrive, end where it was and its
+chat there say so, and an unlinked computer refused at once; the core's test offers his other computers there
+only while his computers may talk to each other. The phone's menu and question (`AgentsMenu.swift`) were written
+on Windows and not built there. Not yet run: a move between two real computers through the relay.
 
 ## The relay
 

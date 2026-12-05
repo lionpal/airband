@@ -131,6 +131,12 @@ impl Radio {
         Ok(self.link.call::<at::GiveBack>(None, &Nothing {}, &airband_core::radio::GiveBack { agent: agent.into() })?)
     }
 
+    /// Have this computer bring an agent here from another of his computers (`POST /v1/radio/move`). It answers
+    /// once it has asked, before the agent has moved: what comes of it is said in the agent's chat.
+    pub(crate) fn move_here(&self, ask: &airband_core::peer::local::Move) -> Result<(), RadioError> {
+        self.done::<at::Move>(ask)
+    }
+
     /// Tell the tower which coding tools he uses, the one he uses most first.
     pub(crate) fn uses_tools(&self, tools: &[String]) -> Result<(), RadioError> {
         self.done::<at::Tools>(&airband_core::radio::UsesTools { tools: tools.to_vec() })

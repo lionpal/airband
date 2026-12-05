@@ -12,7 +12,7 @@ mod away;
 mod here;
 mod work;
 pub(in crate::tower) use away::answer;
-pub(in crate::tower) use here::bring;
+pub(in crate::tower) use here::{bring, bring_later};
 
 /// An offer this computer made to another, by its ticket: what was read for it, as it was read. Kept in memory
 /// only, for no longer than [`TICKET_FOR_MS`].

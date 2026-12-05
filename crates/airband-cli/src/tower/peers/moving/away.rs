@@ -7,6 +7,9 @@ use airband_core::peer::moving::{Ask, EndAsk, Ended, Offer, Offered, PartAnswer,
 use airband_core::radio::wire::Endpoint;
 use airband_core::relay::Call;
 
+/// This computer, as a refusal names it in its own chat.
+const HERE: &str = "this computer";
+
 /// The answer to a call on one of a move's routes, or nothing when it is on none of them.
 pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) -> Option<Value> {
     let route = (call.method, call.path.as_str());
@@ -54,22 +57,43 @@ fn endable(s: &Session) -> bool {
     s.agent.deliver == Some(Deliver::Held) || s.agent.pid.is_some()
 }
 
+/// What the other computer is called here.
+fn called(app: &Arc<App>, pair: &str) -> String {
+    app.cfg().peers.iter().find(|p| p.pair() == pair).map(|p| p.name.clone()).unwrap_or_else(|| "your other computer".into())
+}
+
+/// Say in an agent's chat that it did not move, and why: he may have asked from his phone, and hears of it
+/// nowhere else.
+fn stayed(app: &Arc<App>, session: &Session, to: &str, why: &str) {
+    let mut inner = app.change();
+    let said = format!("Didn't move to {to}: {why}");
+    inner.record(Entry { short: Some(said.clone()), ..Entry::said(config::random_hex(8), session, Some(Kind::Fyi), said) });
+    inner.tell();
+}
+
 async fn offer(app: &Arc<App>, pair: &str, ask: Ask) -> Offer {
-    let refused = |why: Refused| {
+    let found = {
+        let inner = app.read();
+        named(&inner, &ask.agent).map(|id| inner.find(&id).cloned())
+    };
+    let to = called(app, pair);
+    // an agent named is told why it stayed; a name that is no agent here is only refused
+    let refused = |why: Refused, session: Option<&Session>| {
         log(format!("{}: did not offer a session ({why:?})", tag(pair)));
+        if let Some(s) = session {
+            stayed(app, s, &to, &why.said(HERE));
+        }
         Offer::Refused { why }
     };
-    if !app.cfg().peers_move {
-        return refused(Refused::Off);
-    }
-    let session = {
-        let inner = app.read();
-        match named(&inner, &ask.agent) {
-            Ok(id) => inner.find(&id).cloned(),
-            Err(why) => return refused(why),
-        }
+    let session = match found {
+        Ok(Some(s)) => s,
+        Ok(None) => return refused(Refused::NoSuchAgent { names: Vec::new() }, None),
+        Err(why) => return refused(if app.cfg().peers_move { why } else { Refused::Off }, None),
     };
-    let Some(session) = session else { return refused(Refused::NoSuchAgent { names: Vec::new() }) };
+    if !app.cfg().peers_move {
+        return refused(Refused::Off, Some(&session));
+    }
+    let refused = |why: Refused| refused(why, Some(&session));
     let id = session.agent.id.clone();
     if !session.waiting {
         return refused(Refused::Busy);
@@ -183,15 +207,23 @@ async fn end(app: &Arc<App>, pair: &str, ask: EndAsk) -> Ended {
         }
     });
     let Some(away) = away else { return Ended::Refused { why: Refused::NoTicket } };
+    let to = called(app, pair);
+    let session = app.read().find(&away.agent).cloned();
     if !ask.done {
         log(format!("{}: let an offer of agent {} go", tag(pair), short_id(&away.agent)));
+        if let (Some(s), Some(why)) = (&session, &ask.why) {
+            stayed(app, s, &to, why);
+        }
         return Ended::LetGo;
     }
     let refused = |why: Refused| {
         log(format!("{}: agent {} did not move ({why:?})", tag(pair), short_id(&away.agent)));
+        if let Some(s) = &session {
+            stayed(app, s, &to, &why.said(HERE));
+        }
         Ended::Refused { why }
     };
-    let Some(session) = app.read().find(&away.agent).cloned() else { return refused(Refused::NoSuchAgent { names: Vec::new() }) };
+    let Some(session) = session.clone() else { return refused(Refused::NoSuchAgent { names: Vec::new() }) };
     if !session.waiting {
         return refused(Refused::Changed);
     }
@@ -203,7 +235,6 @@ async fn end(app: &Arc<App>, pair: &str, ask: EndAsk) -> Ended {
         Ok(Ok(m)) if m.files == away.files => {}
         _ => return refused(Refused::Changed),
     }
-    let to = app.cfg().peers.iter().find(|p| p.pair() == pair).map(|p| p.name.clone()).unwrap_or_else(|| "your other computer".into());
     let ended = match (&session.agent.deliver, session.agent.pid) {
         (Some(Deliver::Held), _) => held::end(app, &away.agent).await,
         (_, Some(pid)) => edges::procs::end_and_wait(&*app.procs, pid).await.is_ok(),

@@ -320,6 +320,10 @@ pub fn part_of(bytes: &[u8], at: u64) -> Option<&[u8]> {
 pub struct EndAsk {
     pub ticket: String,
     pub done: bool,
+    /// Why it did not move, in a sentence for him, when the other computer let the offer go: said in the
+    /// agent's own chat here, since he may have asked for the move from his phone and heard nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// What came of an [`EndAsk`].

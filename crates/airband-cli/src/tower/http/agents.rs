@@ -12,6 +12,13 @@ pub(super) async fn giveback(State(app): State<Arc<App>>, Sent(to): Sent<at::Giv
     held::give_back(&app, &to.agent).await.map(Json).map_err(no)
 }
 
+/// He asked from his phone for an agent on another of his computers to carry on here: refused at once when this
+/// computer cannot ask for it, and otherwise brought after the answer ([`peers::moving::bring_later`]).
+pub(super) async fn move_here(State(app): State<Arc<App>>, Sent(ask): Sent<at::Move>) -> Answer<at::Move> {
+    super::super::peers::moving::bring_later(&app, ask).map_err(no)?;
+    done()
+}
+
 /// The commands and skills an agent's tool takes, and whether each runs from here.
 pub(super) async fn agent_commands(State(app): State<Arc<App>>, Ask(q): Ask<at::Commands>) -> Answer<at::Commands> {
     commands::of(&app, &q.agent).await.map(Json).map_err(no)
