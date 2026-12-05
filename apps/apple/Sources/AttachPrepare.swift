@@ -20,6 +20,11 @@ struct TrayItem: Identifiable, Equatable {
     var file: Picked?
     /// The app's own copy of a file he picked from Files, kept until it is sent or taken off.
     var copy: URL?
+    /// The file he picked in Files, where it is (often only in iCloud), until the app has its own copy: kept so a
+    /// download that failed can be tried again. Never removed by the app: it is his.
+    var picked: URL?
+    /// The download of a file he picked failed, and a tap tries again.
+    var retries: Bool { picked != nil && failed }
     /// The id the desk gave it. Nothing while the phone is still shrinking the photo or the video.
     var attachment: String?
     /// Why the phone could not make it ready to send, in words for him.
@@ -107,30 +112,51 @@ enum Prepare {
         let why: String
         static let notSmaller = "This video could not be made small enough to send."
         static let unread = "This could not be read on the phone."
+        static let notDownloaded = "This could not be downloaded from iCloud. Tap to try again."
+        static let notOpened = "This could not be opened. Tap to try again."
     }
 
     /// A file he picked from Files (or, on a Mac, an open panel), copied into a folder of the app's own so it can
     /// be read until it is sent: opened under the leave the picker gave, and read through the system's file
-    /// coordination, which first brings down one that is only in iCloud and hands a package (a Keynote file) over
-    /// as one zip. The copy keeps the name the coordination gives it. Slow for a large file: never on the main
-    /// thread.
-    static func copy(_ picked: URL) -> Result<URL, Unmade> {
+    /// coordination, which first downloads one that is only in iCloud (asked to start at once) and hands a
+    /// package (a Keynote file) over as one zip. The copy keeps the name the coordination gives it. Waits as long
+    /// as `patience` for a slow download on a poor connection, then gives up so he can try again; never blocks a
+    /// thread while it waits.
+    static func copy(_ picked: URL, patience: Duration = .seconds(600)) async -> Result<URL, Unmade> {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+        let cloud = (try? picked.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
+        let failed = Unmade(why: cloud ? Unmade.notDownloaded : Unmade.notOpened)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("picked-\(UUID().uuidString)", isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return .failure(Unmade(why: Unmade.unread)) }
-        var refused: NSError?
-        var copied: URL?
-        NSFileCoordinator().coordinate(readingItemAt: picked, options: [.forUploading], error: &refused) { readable in
-            let copy = folder.appendingPathComponent(readable.lastPathComponent)
-            if (try? FileManager.default.copyItem(at: readable, to: copy)) != nil { copied = copy }
+        // the download asked for now, so it is under way at once; the coordinated read waits for it either way
+        if cloud { try? FileManager.default.startDownloadingUbiquitousItem(at: picked) }
+        let coordinator = NSFileCoordinator()
+        let intent = NSFileAccessIntent.readingIntent(with: picked, options: [.forUploading])
+        let timeout = Task {
+            try await Task.sleep(for: patience)
+            coordinator.cancel()
         }
-        guard refused == nil, let copied else {
+        let copied: URL? = await withCheckedContinuation { done in
+            coordinator.coordinate(with: [intent], queue: reading) { refused in
+                guard refused == nil else { return done.resume(returning: nil) }
+                let copy = folder.appendingPathComponent(intent.url.lastPathComponent)
+                done.resume(returning: (try? FileManager.default.copyItem(at: intent.url, to: copy)) != nil ? copy : nil)
+            }
+        }
+        timeout.cancel()
+        guard let copied else {
             try? FileManager.default.removeItem(at: folder)
-            return .failure(Unmade(why: Unmade.unread))
+            return .failure(failed)
         }
         return .success(copied)
     }
+    /// Where a picked file is copied once the system lets it be read: off the main thread.
+    private static let reading: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
 
     /// How large a file is, as the system says, when it can say.
     static func bytes(_ file: URL) -> UInt64? {
@@ -239,9 +265,10 @@ extension RadioModel {
     }
 
     /// He picked these in Files (on a Mac, in an open panel): as many as he can pick at once, each in the tray at
-    /// once. One larger than his computer takes is refused with why before anything of it is copied. Each is
-    /// copied into the app's own folder; a photo or a video then goes the way one from his photos does, when the
-    /// phone can make it ready, and anything else is sent as it is, under its own name.
+    /// once, by its name and size, while the phone downloads it when it is only in iCloud. One larger than his
+    /// computer takes is refused with why before anything of it is copied. Each is copied into the app's own
+    /// folder; a photo or a video then goes the way one from his photos does, when the phone can make it ready,
+    /// and anything else is sent as it is, under its own name.
     func attach(files picked: [URL]) {
         for url in picked.prefix(Int(Prepare.rules.mostAtOnce)) {
             let scoped = url.startAccessingSecurityScopedResource()
@@ -252,43 +279,59 @@ extension RadioModel {
                 continue
             }
             let kind = Prepare.kind(of: values?.contentType)
-            let item = newItem(video: kind == .video, file: kind == nil ? Picked(name: url.lastPathComponent, bytes: UInt64(values?.fileSize ?? 0)) : nil)
-            Task.detached(priority: .userInitiated) {
-                let copied = Prepare.copy(url)
-                let copy = try? copied.get()
-                let kept = await MainActor.run { () -> Bool in
-                    guard let i = self.tray.firstIndex(where: { $0.id == item.id }) else { return false }
-                    self.tray[i].copy = copy
-                    if let copy { self.tray[i].file = self.tray[i].file.map { Picked(name: copy.lastPathComponent, bytes: Prepare.bytes(copy) ?? $0.bytes) } }
-                    return true
-                }
-                guard kept, let copy else {
-                    // taken off while it was copied, or it could not be read
-                    if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
-                    if kept { await MainActor.run { self.prepared(item.id, .failure(Prepare.Unmade(why: Prepare.Unmade.unread)), source: nil, making: item.making) } }
-                    return
-                }
-                // its size only now known for one that was in iCloud: refused all the same
-                if let why = Prepare.bytes(copy).flatMap({ attachRefusal(bytes: $0) }) {
-                    await MainActor.run { self.prepared(item.id, .failure(Prepare.Unmade(why: why)), source: nil, making: item.making) }
-                    return
-                }
-                switch kind {
-                case .photo:
-                    if let data = try? Data(contentsOf: copy), let photo = Prepare.photo(data, number: item.number) {
-                        await MainActor.run { self.prepared(item.id, .success((photo.0, photo.1, photo.2)), source: nil, making: item.making) }
-                        return
-                    }
-                case .video:
-                    if case .success(let made) = await Prepare.video(copy, number: item.number) {
-                        await MainActor.run { self.prepared(item.id, .success(made), source: copy, making: item.making) }
-                        return
-                    }
-                case nil: break
-                }
-                // a file, or a photo or video the phone could not make ready: sent as it is
-                await MainActor.run { self.asFile(item.id, copy) }
+            let item = newItem(video: kind == .video, file: kind == nil ? Picked(name: url.lastPathComponent, bytes: UInt64(values?.fileSize ?? 0)) : nil, picked: url)
+            get(item, from: url, kind: kind)
+        }
+    }
+
+    /// One whose download failed, tried again: back to the spinner while the phone downloads it.
+    @MainActor func getAgain(_ item: TrayItem) {
+        guard let i = tray.firstIndex(where: { $0.id == item.id }), let url = tray[i].picked, tray[i].failed else { return }
+        tray[i].why = nil
+        tray[i].making = UUID()
+        get(tray[i], from: url, kind: tray[i].file != nil ? nil : tray[i].video ? .video : .photo)
+    }
+
+    /// A file he picked, downloaded when it is only in iCloud and copied into the app's own folder, then made
+    /// ready and sent. One that could not be got stays in the tray, to be tried again with a tap.
+    private func get(_ item: TrayItem, from url: URL, kind: AttachKind?) {
+        Task.detached(priority: .userInitiated) {
+            let copied = await Prepare.copy(url)
+            let copy = try? copied.get()
+            let kept = await MainActor.run { () -> Bool in
+                guard let i = self.tray.firstIndex(where: { $0.id == item.id }), self.tray[i].making == item.making else { return false }
+                guard let copy else { return true }
+                self.tray[i].copy = copy
+                self.tray[i].picked = nil
+                self.tray[i].file = self.tray[i].file.map { Picked(name: copy.lastPathComponent, bytes: Prepare.bytes(copy) ?? $0.bytes) }
+                return true
             }
+            guard kept, let copy else {
+                // taken off while it was copied: its copy goes. Not got: it stays in the tray, to be tried again
+                if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+                if kept, case .failure(let unmade) = copied { await MainActor.run { self.prepared(item.id, .failure(unmade), source: nil, making: item.making) } }
+                return
+            }
+            // its size only now known for one that was in iCloud: refused all the same
+            if let why = Prepare.bytes(copy).flatMap({ attachRefusal(bytes: $0) }) {
+                await MainActor.run { self.prepared(item.id, .failure(Prepare.Unmade(why: why)), source: nil, making: item.making) }
+                return
+            }
+            switch kind {
+            case .photo:
+                if let data = try? Data(contentsOf: copy), let photo = Prepare.photo(data, number: item.number) {
+                    await MainActor.run { self.prepared(item.id, .success((photo.0, photo.1, photo.2)), source: nil, making: item.making) }
+                    return
+                }
+            case .video:
+                if case .success(let made) = await Prepare.video(copy, number: item.number) {
+                    await MainActor.run { self.prepared(item.id, .success(made), source: copy, making: item.making) }
+                    return
+                }
+            case nil: break
+            }
+            // a file, or a photo or video the phone could not make ready: sent as it is
+            await MainActor.run { self.asFile(item.id, copy) }
         }
     }
 
@@ -301,9 +344,10 @@ extension RadioModel {
     }
 
     /// A new item in the tray, shown at once while it is made ready.
-    private func newItem(video: Bool, file: Picked? = nil) -> TrayItem {
+    private func newItem(video: Bool, file: Picked? = nil, picked: URL? = nil) -> TrayItem {
         var item = TrayItem(video: video, number: nextNumber)
         item.file = file
+        item.picked = picked
         tray.append(item)
         return item
     }

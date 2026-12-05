@@ -54,6 +54,15 @@ struct FilePicker<Label: View>: View {
     @ViewBuilder var label: () -> Label
 
     var body: some View {
+        #if os(iOS)
+        Button(action: {
+            FilesPicker.open(many: Prepare.rules.mostAtOnce > 1) { urls in
+                model.attach(files: urls)
+                done()
+            }
+        }, label: label)
+        .buttonStyle(.plain)
+        #else
         Button(action: { picking = true }, label: label)
             .buttonStyle(.plain)
             .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: Prepare.rules.mostAtOnce > 1) { result in
@@ -61,8 +70,50 @@ struct FilePicker<Label: View>: View {
                 model.attach(files: urls)
                 done()
             }
+        #endif
     }
 }
+
+#if os(iOS)
+/// Files, on a phone: the system's document picker, opened to hand over the file he picks where it is, not a
+/// copy of it. Opened by SwiftUI's file importer, the picker downloaded a file that was only in iCloud before it
+/// let go, and on a poor connection failed inside itself with an alert of its own (NSFileProviderErrorDomain
+/// -5009, iCloud not reached) and nothing reached the app. Handed the file where it is, the app gets it at once,
+/// puts it in the tray and downloads it itself (`Prepare.copy`), with a tap to try again when that fails.
+@MainActor enum FilesPicker {
+    /// The picker's delegate, held while it is open: the picker keeps only a weak hold on it.
+    private static var showing: Delegate?
+
+    static func open(many: Bool, picked: @escaping ([URL]) -> Void) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
+        picker.allowsMultipleSelection = many
+        let delegate = Delegate { urls in
+            showing = nil
+            if !urls.isEmpty { picked(urls) }
+        }
+        picker.delegate = delegate
+        guard let top = top() else { return }
+        showing = delegate
+        top.present(picker, animated: true)
+    }
+
+    /// What is showing at the front of the window he is using, to open the picker over.
+    private static func top() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows) + scenes.flatMap(\.windows)
+        guard var top = (windows.first(where: \.isKeyWindow) ?? windows.first)?.rootViewController else { return nil }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
+    }
+
+    private final class Delegate: NSObject, UIDocumentPickerDelegate {
+        let done: ([URL]) -> Void
+        init(_ done: @escaping ([URL]) -> Void) { self.done = done }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(urls) }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done([]) }
+    }
+}
+#endif
 
 /// His photos, newest first, as a grid across the top of the + panel that fills its place and scrolls: the
 /// system's own picker, embedded, which draws its square cells, the mark on one picked and a video's length. It

@@ -22,13 +22,15 @@ struct Tray: View {
                     ForEach(model.tray) { item in
                         TrayEntry(item: item, upload: model.view.uploads.first { $0.id == item.attachment })
                             .transition(.scale(scale: 0.6).combined(with: .opacity))
-                            // one that did not go says why; a video opens to be watched and trimmed
+                            // one not downloaded is tried again; one that did not go says why; a video opens to
+                            // be watched and trimmed
                             .onTapGesture {
+                                if item.retries { return model.getAgain(item) }
                                 if let why = item.why ?? model.view.uploads.first(where: { $0.id == item.attachment })?.why { model.problem = why }
                                 if item.source != nil { trimming = item }
                             }
-                            .accessibilityAddTraits(item.source != nil ? .isButton : [])
-                            .accessibilityHint(item.source != nil ? "Watch and trim" : "")
+                            .accessibilityAddTraits(item.source != nil || item.retries ? .isButton : [])
+                            .accessibilityHint(item.retries ? "Try again" : item.source != nil ? "Watch and trim" : "")
                     }
                 }
                 .padding(.leading, 16).padding(.vertical, 8)
@@ -71,6 +73,8 @@ private struct TrayProgress: View {
     var body: some View {
         if upload?.state == .ready {
             EmptyView()
+        } else if item.retries {
+            Image(systemName: "arrow.clockwise").font(.system(size: side * 0.66, weight: .bold)).foregroundStyle(Palette.ink)
         } else if failed {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: side * 0.66, weight: .semibold)).foregroundStyle(Palette.ask)
         } else if let progress = upload?.part {
@@ -117,7 +121,7 @@ private struct TrayFile: View {
                 TrayProgress(item: item, upload: upload, side: 24)
             }
             .frame(width: 30)
-            FileLabel(file: file)
+            FileLabel(file: file, below: item.retries ? "Tap to try again" : nil)
         }
         .padding(.leading, 12).padding(.trailing, 18)
         .frame(maxWidth: 220, minHeight: 68, maxHeight: 68)
@@ -127,18 +131,19 @@ private struct TrayFile: View {
         .overlay(alignment: .topTrailing) { TrayRemove(item: item) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("File, \(file.name), \(file.size)")
-        .accessibilityValue(failed ? "did not send" : ready ? "ready" : "sending")
+        .accessibilityValue(item.retries ? item.why ?? "" : failed ? "did not send" : ready ? "ready" : "sending")
     }
 }
 
-/// A file's name, cut in the middle so its ending shows, over its size.
+/// A file's name, cut in the middle so its ending shows, over its size (or, given one, what to do with it).
 struct FileLabel: View {
     let file: Picked
+    var below: String?
     var ink: Color = Palette.ink
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(file.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
-            Text(file.size).font(.system(size: 13, weight: .medium)).foregroundStyle(ink.opacity(0.6)).lineLimit(1)
+            Text(below ?? file.size).font(.system(size: 13, weight: .medium)).foregroundStyle(ink.opacity(0.6)).lineLimit(1)
         }
     }
 }
@@ -171,7 +176,7 @@ private struct TrayThumb: View {
         .overlay(alignment: .topTrailing) { TrayRemove(item: item) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(item.video ? "Video" : "Photo")
-        .accessibilityValue(failed ? "did not send" : ready ? "ready" : "sending")
+        .accessibilityValue(item.retries ? item.why ?? "" : failed ? "did not send" : ready ? "ready" : "sending")
     }
 }
 
