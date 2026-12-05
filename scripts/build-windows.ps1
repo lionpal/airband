@@ -1,0 +1,54 @@
+# Build the radio core for Windows, generate its C# module, and build the Windows app (apps/windows), the same
+# screens' rules over the same core as the Mac's, drawn with WinUI.
+#   scripts\build-windows.ps1            the app, into apps\windows\build (run Airband.exe there)
+#   scripts\build-windows.ps1 -Run       and start it
+#   scripts\build-windows.ps1 -Arm64     for a Windows on Arm computer
+# Needs: Rust, the .NET 10 SDK, and uniffi-bindgen-cs at the version the core's UniFFI is:
+#   cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.1+v0.32.2
+param([switch]$Run, [switch]$Arm64, [string]$Configuration = "Release")
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+# the generator must speak the UniFFI the core is built with, or the module calls what is not there
+$uniffi = (Select-String -Path Cargo.toml -Pattern '^uniffi = "([^"]+)"').Matches[0].Groups[1].Value
+$bindgen = (& uniffi-bindgen-cs --version) -join ""
+if ($bindgen -notmatch [regex]::Escape("+v$uniffi")) {
+    throw "uniffi-bindgen-cs is $bindgen; the core uses UniFFI $uniffi. Install the uniffi-bindgen-cs made for it (see the top of this script)."
+}
+
+$triple = if ($Arm64) { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
+$rid = if ($Arm64) { "win-arm64" } else { "win-x64" }
+$platform = if ($Arm64) { "ARM64" } else { "x64" }
+# where cargo builds, whole: the generator and the app read the library from there
+$rust = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
+cargo build --release -p airband-radio --target $triple
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$dll = Join-Path $rust "$triple\release\airband_radio.dll"
+
+# the module is read out of the library itself
+$generated = Join-Path $root "apps\windows\Generated"
+if (Test-Path $generated) { Remove-Item -Recurse -Force $generated }
+New-Item -ItemType Directory -Force $generated | Out-Null
+uniffi-bindgen-cs --library $dll --out-dir $generated 2>&1 | Where-Object { $_ -notmatch "CSharpier" }
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+# The generator names a type of the core's that a variant of the same name carries (LineMark's NotRead, NoticeHow's
+# Withdrawn) as if it were the radio's own. Each name of the radio's module that only the core's defines is the core's.
+$radioCs = Join-Path $generated "airband_radio.cs"
+$coreCs = Join-Path $generated "airband_core.cs"
+$radioText = Get-Content -Raw $radioCs
+$coreText = Get-Content -Raw $coreCs
+$named = [regex]::Matches($radioText, 'uniffi\.airband_radio\.(\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+foreach ($name in $named) {
+    $defined = "(?m)^internal (record|enum|class|interface) $name\b"
+    if ($radioText -notmatch $defined -and $coreText -match $defined) {
+        $radioText = $radioText.Replace("uniffi.airband_radio.$name ", "uniffi.airband_core.$name ")
+    }
+}
+[IO.File]::WriteAllText($radioCs, $radioText)
+
+$out = Join-Path $root "apps\windows\build"
+dotnet publish apps\windows\Airband\Airband.csproj -c $Configuration -r $rid -p:Platform=$platform -p:AirbandRustTarget="$(Split-Path $dll)" -o $out --self-contained
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Write-Host "Built: $out\Airband.exe"
+if ($Run) { Start-Process (Join-Path $out "Airband.exe") }

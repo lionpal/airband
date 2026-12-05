@@ -1,0 +1,87 @@
+<!-- The window: his teams and agents down the left (the system's NavigationView), the chat beside them or the grid
+     of agents at work in its place, and pairing until a computer is paired. -->
+<Window
+    x:Class="Airband.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="airband">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid x:Name="TitleBar" Height="40" Padding="14,0,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Image Source="Assets/airband-256.png" Width="18" Height="18" />
+                <TextBlock Text="airband" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                <FontIcon x:Name="AwaySign" Glyph="&#xEB5E;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+            </StackPanel>
+        </Grid>
+
+        <NavigationView
+            x:Name="Nav"
+            Grid.Row="1"
+            PaneDisplayMode="Left"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            IsPaneToggleButtonVisible="True"
+            OpenPaneLength="290"
+            IsTitleBarAutoPaddingEnabled="False"
+            SelectionChanged="NavSelected">
+            <NavigationView.PaneFooter>
+                <StackPanel Padding="4,0,4,8">
+                    <NavigationViewItem x:Name="PairItem" Content="Pair a computer" Tapped="PairTapped">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE710;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem x:Name="LeaveDemoItem" Content="Leave the demo" Tapped="LeaveDemoTapped" Visibility="Collapsed">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE89F;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                </StackPanel>
+            </NavigationView.PaneFooter>
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Padding="24,8,16,8" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="HeaderTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="HeaderLine" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <CommandBar Grid.Column="1" DefaultLabelPosition="Right" Background="Transparent" IsDynamicOverflowEnabled="False">
+                        <AppBarButton x:Name="StopButton" Label="Stop" Click="StopClicked" Visibility="Collapsed">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE71A;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarToggleButton x:Name="GridButton" Label="Grid" Click="GridClicked" ToolTipService.ToolTip="Show Grid (Ctrl+G)">
+                            <AppBarToggleButton.Icon><FontIcon Glyph="&#xF0E2;" /></AppBarToggleButton.Icon>
+                        </AppBarToggleButton>
+                    </CommandBar>
+                </Grid>
+                <StackPanel Grid.Row="1" Padding="16,0,16,4" Spacing="4">
+                    <InfoBar x:Name="UnreachableBar" Severity="Warning" IsClosable="False">
+                        <InfoBar.ActionButton>
+                            <Button Content="Try again" Click="TryAgainClicked" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+                    <InfoBar x:Name="ProblemBar" Severity="Error" IsClosable="True" />
+                </StackPanel>
+                <Grid x:Name="Body" Grid.Row="2" />
+            </Grid>
+        </NavigationView>
+
+        <Grid x:Name="PairingHost" Grid.Row="1" Visibility="Collapsed" />
+    </Grid>
+</Window>

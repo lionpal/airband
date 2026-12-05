@@ -1,0 +1,48 @@
+<!-- The Windows app: the phone's chat in a window, drawn with WinUI over the same Rust core (crates/airband-radio)
+     through the C# module uniffi-bindgen-cs makes of it. scripts/build-windows.ps1 builds the core and that module
+     first, into ../Generated, then this. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>Airband</RootNamespace>
+    <AssemblyName>Airband</AssemblyName>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <!-- run from its folder, as a program is: no package to install, and the Windows App SDK's runtime in the folder -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- so publishing carries the app's own resources (Airband.pri, the compiled XAML) as building does -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Program.cs is the start: one copy runs, and a second hands over what it was opened with -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <ApplicationIcon>Assets\airband.ico</ApplicationIcon>
+    <!-- the generated module documents every call; its warnings are the generator's, not ours -->
+    <NoWarn>$(NoWarn);CS1591;CS8981;CS0108;CS8618;CS8625;CS8604;CS8600;CS8602;CS8603;CS0219;CS0169;CS0414</NoWarn>
+    <!-- where cargo put the core: the repository's target folder, unless the build is told another -->
+    <AirbandRustTarget Condition="'$(AirbandRustTarget)' == ''">$(MSBuildThisFileDirectory)..\..\..\target\release</AirbandRustTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the parts of the Windows App SDK the app draws and runs with (WinUI; notifications and one running copy), not
+         its AI and machine-learning runtimes -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Generated\*.cs" Link="Generated\%(Filename)%(Extension)" />
+    <None Include="$(AirbandRustTarget)\airband_radio.dll" Link="airband_radio.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="AirbandCore" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('..\Generated\airband_radio.cs')" Text="The core's C# module is not there: run scripts\build-windows.ps1, which makes it." />
+  </Target>
+</Project>
