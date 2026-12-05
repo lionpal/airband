@@ -216,5 +216,6 @@ with Suite("push") as s:
         reply = allow(note, showing=False)
         asking.join(40)
         s.check("Allow from the notification lets it run", reply.get("effect") == {"effect": "leave", "allow": True} and out[-1:] == [0], (reply, out))
-        # answered from that phone: it has it done with, and is sent nothing to take it down
-        s.check("the phone he answered from is not sent anything to take that card down", steady(lambda: not [o for o, _ in downs() if o["id"] == note["id"]], 3), downs())
+        # answered from that phone: it has it done with. At most one quiet word comes for it, and only to set its
+        # badge to how many still wait on him
+        s.check("the phone he answered from is sent only its badge's new count for that card", steady(lambda: all(isinstance(o.get("asking"), int) for o, _ in downs() if o["id"] == note["id"]) and len([o for o, _ in downs() if o["id"] == note["id"]]) <= 1, 3), downs())

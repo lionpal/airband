@@ -55,7 +55,8 @@ pub(super) async fn take_down(app: &Arc<App>, w: Woken, ending: Ending) {
     if to.is_empty() {
         return;
     }
-    let asking = Some(asking_now(&app.read()));
+    // the line coming down no longer waits on him, though its agent may not have taken the answer yet
+    let asking = Some(u32::try_from(app.read().asking().values().filter(|line| **line != ending.id).count()).unwrap_or(u32::MAX));
     let pushed = Pushed::Withdraw { id: ending.id, why: ending.why, asking };
     for (radio, targets) in to {
         let (app, pushed) = (app.clone(), pushed.clone());

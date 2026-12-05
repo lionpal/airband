@@ -167,7 +167,11 @@ with Suite("peers-e2e") as s:
         s.check("in the words he chose for it", r.stdout.strip().splitlines()[-1] == "Messages between computers are off. Turn them on in airband's Settings, under Experimental.", r.stdout)
         s.check("and nothing was delivered", not given(w1))
         time.sleep(1)
-        s.check("no coding tool's settings were touched", as_seeded(mac) and as_seeded(win))
+        # its server is there for sending him files whatever this says; nothing else of his is changed
+        s.check("each coding tool has airband's server and nothing else of its settings changed", until(lambda: registered(mac) and registered(win), 30), servers(mac))
+        _, off = mcp_session(mac, "m1", [("tools/list", {})])
+        off_names = [t["name"] for t in (off or {}).get("tools", [])]
+        s.check("while it is off, agents get only the way to send him files", off_names == ["send_to_user"], off_names)
 
     with s.section("He turns it on on his phone, and it introduces the two computers"):
         for tower in (mac, win):
@@ -322,7 +326,7 @@ with Suite("peers-e2e") as s:
         s.check("nothing reaches it from the other computer", t.get("state") == "TASK_STATE_REJECTED" and len(given(w1)) == heard, t)
         t = send(win, "w1", "mac/shop", "and back?")
         s.check("and nothing goes out from it", refused(t) == {"refused": "off"}, t)
-        s.check("airband's server is taken out of its coding tools' settings, leaving them exactly as they were", until(lambda: as_seeded(win), 30), servers(win))
+        s.check("airband's server stays in its coding tools for sending him files, and nothing else changed", registered(win), servers(win))
         s.check("while the other computer keeps it", registered(mac))
         win.run("peers", "on")
         s.must("back on", until(lambda: (win.status() or {}).get("peers_on") is True, 10))
