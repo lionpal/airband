@@ -27,6 +27,8 @@ struct AgentsMenu: View {
     @State private var notMoved: String?
     /// The list of the agents he put away is open.
     @State private var archivedOpen = false
+    /// The list of the agents he hid is open.
+    @State private var hiddenOpen = false
 
     /// The small line under an agent's name, after its model: how hard it thinks, and "terminal" for one the
     /// computer knows runs in a terminal of his (it only gets messages from outside until it is taken over).
@@ -117,6 +119,7 @@ struct AgentsMenu: View {
                             }
                             if agent.archives {
                                 Button { model.archive(agent.id, true) } label: { Label("Archive", systemImage: "archivebox") }
+                                Button { model.hide(agent.id, true) } label: { Label("Hide", systemImage: "eye.slash") }
                             }
                             if agent.ends {
                                 Button(role: .destructive) { ending = agent } label: { Label("End this agent", systemImage: "xmark.circle") }
@@ -150,6 +153,28 @@ struct AgentsMenu: View {
                     .accessibilityLabel("Archived, \(model.view.archived.count)")
                     if archivedOpen {
                         ForEach(model.view.archived, id: \.id) { agent in
+                            row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, badge: agent.badge) {
+                                model.look(agent: agent.id)
+                            }
+                            .opacity(0.55)
+                        }
+                    }
+                }
+                // the agents he hid, apart from the ones he put away: not followed at all, still running
+                if !model.view.hidden.isEmpty {
+                    Button { withAnimation(.snappy(duration: 0.2)) { hiddenOpen.toggle() } } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: hiddenOpen ? "chevron.down" : "chevron.right").font(.system(size: 12, weight: .semibold))
+                            Text("Hidden").font(.system(size: 15, weight: .medium))
+                            Text("\(model.view.hidden.count)").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.dim)
+                            Spacer()
+                        }
+                        .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).padding(.top, 6).opacity(0.7)
+                    .accessibilityLabel("Hidden, \(model.view.hidden.count)")
+                    if hiddenOpen {
+                        ForEach(model.view.hidden, id: \.id) { agent in
                             row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, badge: agent.badge) {
                                 model.look(agent: agent.id)
                             }

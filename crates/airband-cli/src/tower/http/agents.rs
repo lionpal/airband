@@ -36,6 +36,12 @@ pub(super) async fn archive(State(app): State<Arc<App>>, Sent(a): Sent<at::Archi
     done()
 }
 
+/// He stopped following an agent, or followed it again.
+pub(super) async fn hide(State(app): State<Arc<App>>, Sent(h): Sent<at::Hide>) -> Answer<at::Hide> {
+    held::hide(&app, h.agent.as_str(), h.hidden).map_err(no)?;
+    done()
+}
+
 /// He stopped what an agent is doing.
 pub(super) async fn stop_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::Stop>) -> Answer<at::Stop> {
     held::stop(&app, &to.agent).await.map_err(no)?;

@@ -284,6 +284,10 @@ impl Inner {
         // a key or a token in what was said is not kept in the chat (the agent it went to has it as he said it)
         e.scrub();
         self.unsaved.borrow_mut().insert(e.id.clone());
+        // nothing an agent he hid says is for his ears: it is not read out, on a call or after
+        if self.is_hidden(e.agent.as_deref()) && e.aloud.unheard() {
+            e.aloud = Aloud::dropped(super::aloud::Dropped::Routine);
+        }
         // an agent he put away that asks him something is back, so nothing waiting on him is hidden
         if e.kind == Some(Kind::NeedsYou)
             && let Some(agent) = e.agent.clone()

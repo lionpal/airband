@@ -100,6 +100,10 @@ impl Radio {
     pub(crate) fn archive(&self, agent: String, archived: bool) -> Result<(), RadioError> {
         self.done::<at::Archive>(&airband_core::radio::ArchiveAgent { agent: agent.into(), archived })
     }
+    /// Stop following an agent, or follow it again (`POST hide`).
+    pub(crate) fn hide(&self, agent: String, hidden: bool) -> Result<(), RadioError> {
+        self.done::<at::Hide>(&airband_core::radio::HideAgent { agent: agent.into(), hidden })
+    }
     /// The folders the coding tools on this computer have had sessions in, newest first. Blocks.
     pub(crate) fn recent(&self) -> Result<airband_core::radio::Recent, RadioError> {
         Ok(self.link.call::<at::Recent>(None, &Nothing {}, &Nothing {})?)

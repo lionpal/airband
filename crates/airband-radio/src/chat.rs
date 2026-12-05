@@ -56,7 +56,7 @@ pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
         seq: feed.seq,
         messages: feed.messages.into_iter().map(chat).collect(),
         agents: feed.roster.into_iter().map(|r| {
-            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true } || (r.reach == airband_core::radio::Reach::Reaches && r.takes_over == Some(true)), commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, renames: r.renames == Some(true), team_key: r.team_key, folder_key: r.folder_key };
+            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true } || (r.reach == airband_core::radio::Reach::Reaches && r.takes_over == Some(true)), commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, hidden: r.hidden, renames: r.renames == Some(true), team_key: r.team_key, folder_key: r.folder_key };
             agent.call(r.callsign);
             agent
         }).collect(),
@@ -297,6 +297,9 @@ pub struct ChatAgent {
     pub settings: u64,
     /// He put it away: left out of the chat and its team, and listed apart.
     pub archived: bool,
+    /// He hid it: not followed at all. Its lines are left out everywhere, it is never read aloud, and it is listed
+    /// apart from the agents he put away. It runs on, and what it asks stays at its own keyboard.
+    pub hidden: bool,
     /// He can give it a name of its own ([`crate::Desk::rename_agent`]): its computer says so. False when its
     /// computer is older, and then no Rename is offered.
     pub renames: bool,
