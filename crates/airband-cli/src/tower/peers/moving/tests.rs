@@ -215,6 +215,11 @@ fn two_copies() -> (PathBuf, PathBuf, PathBuf) {
     let here = root.join("here").join("shop");
     std::fs::create_dir_all(here.parent().unwrap()).unwrap();
     git(&root, &["clone", "-q", remote.to_str().unwrap(), here.to_str().unwrap()]);
+    // the code under test runs git with the computer's own settings: on Windows those turn line ends as files are
+    // written out, so each copy says not to, and what arrives can be compared byte for byte
+    for copy in [&there, &here] {
+        git(copy, &["config", "core.autocrlf", "false"]);
+    }
     std::fs::write(there.join("b.txt"), "committed, not pushed\n").unwrap();
     git(&there, &["add", "-A"]);
     git(&there, &["commit", "-qm", "second"]);
