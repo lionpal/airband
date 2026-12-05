@@ -1,5 +1,8 @@
 // The listening model this app runs itself, on the Neural Engine: a recording (16 kHz, 16-bit, mono) turned into
 // words. The core decides when it runs and what comes of it; this only runs it.
+#if canImport(CoreAI)
+import CoreAI
+#endif
 import Foundation
 import PhononCoreML
 
@@ -11,7 +14,19 @@ final class NeuralEngineListening: @unchecked Sendable {
     /// app's own build. Core ML's compiled models are kept for one build of the system, and an update of the
     /// system or of the app can drop them: then the first use compiled them again, minutes with his words
     /// waiting behind it and nothing shown, where getting it ready again shows its progress.
-    static let preparedFor: String = systemBuild + " app " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
+    /// From iOS 27 a model got ready through Core AI says what it was got ready for in an earlier run, for as long
+    /// as Core AI still has that work in its cache ([`CoreAIListening.preparedFor`]): an update of the app alone
+    /// then leaves it ready.
+    static let preparedFor: String = {
+        let fresh = systemBuild + " app " + appBuild
+        #if canImport(CoreAI)
+        if #available(iOS 27, macOS 27, *), let kept = CoreAIListening.preparedFor(systemBuild: systemBuild, appBuild: appBuild) { return kept }
+        #endif
+        return fresh
+    }()
+
+    /// This app's own build ("138").
+    static let appBuild: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
     /// The build of the system this runs on ("23A341").
     static let systemBuild: String = {
@@ -58,7 +73,7 @@ final class NeuralEngineListening: @unchecked Sendable {
     /// One model, run one thing at a time.
     private final class Slot {
         let lock = NSLock()
-        var model: Transcriber?
+        var model: Hearing?
         /// One more each time it is used: a release planned before a later use is not carried out.
         var uses = 0
     }
@@ -82,7 +97,7 @@ final class NeuralEngineListening: @unchecked Sendable {
             let samples: [Float] = pcm.withUnsafeBytes { raw in raw.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
             // what Core ML hands back for the run goes as the run ends: the core's thread has no pool of its own to
             // let go of it, and holds it while he goes on talking
-            return try autoreleasepool { Data(try model.transcribe(samples).text.utf8) }
+            return try autoreleasepool { Data(try model.words(samples).utf8) }
         } catch {
             let e = error as NSError
             NSLog("airband: the listening model failed: \(e.domain) \(e.code)")
@@ -133,7 +148,14 @@ final class NeuralEngineListening: @unchecked Sendable {
         return slot
     }
 
-    private func load(_ folder: String) throws -> Transcriber {
+    private func load(_ folder: String) throws -> Hearing {
+        #if canImport(CoreAI)
+        if #available(iOS 27, macOS 27, *), let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("manifest.json")),
+           let manifest = try? JSONDecoder().decode(Manifest.self, from: data), let asset = CoreAIListening.asset(in: URL(fileURLWithPath: folder), manifest: manifest) {
+            return try loadCoreAI(folder, asset: asset)
+        }
+        CoreAIRecord.forget()
+        #endif
         // The 15 s encoder first, alone: it hears a recording of any length (up to 15 s in one go, longer ones in
         // windows of it), so he can talk once it is loaded. The smaller ones, which only make short recordings
         // quicker, are loaded after it on a queue of the package's own while he talks; until each is, the 15 s one
@@ -156,4 +178,62 @@ final class NeuralEngineListening: @unchecked Sendable {
         steps(folder, 1, 1)
         return model
     }
+
+    #if canImport(CoreAI)
+    /// The model through Core AI ([`CoreAIListening`]), from its form at `asset`. What Core AI made for it the
+    /// first time is in its cache: then this is seconds. When it is not, it is made now (minutes, the first time on
+    /// this phone and after an update of the system), and kept (`.persistent`: not thrown away when the phone needs
+    /// room). Logged: how long each part took, and whether Core AI had kept its work. Never his words.
+    @available(iOS 27, macOS 27, *)
+    private func loadCoreAI(_ folder: String, asset: URL) throws -> Hearing {
+        steps(folder, 0, 1)
+        let began = Date()
+        let found = CoreAIListening.cached(asset)
+        let looked = Date().timeIntervalSince(began)
+        let model: AIModel
+        if let found {
+            model = found
+        } else {
+            model = try CoreAIListening.wait { try await AIModel.specialize(contentsOf: asset, options: CoreAIListening.options, cachePolicy: .persistent) }
+        }
+        let specialized = Date().timeIntervalSince(began) - looked
+        let transcriber = try CoreAITranscriber(bundle: URL(fileURLWithPath: folder), model: model, singleShotMax: options.singleShotMaxSeconds ?? 15)
+        let loaded = Date().timeIntervalSince(began) - looked - specialized
+        // the 15 s encoder first, which hears anything; he can talk once it has run
+        let first = try transcriber.warm(15)
+        let ready = Date().timeIntervalSince(began)
+        NSLog("airband: the listening model (Core AI, %@) was ready in %.1f s: cache %@ (looked %.2f s), %@ %.1f s, functions loaded %.1f s, 15 s encoder's first run %.1f s", asset.pathExtension, ready, found == nil ? "miss" : "hit", looked, found == nil ? "specialized" : "loaded", specialized, loaded, first)
+        CoreAIRecord.keep(asset: asset, systemBuild: Self.systemBuild, appBuild: Self.appBuild, preparedFor: Self.preparedFor)
+        steps(folder, 1, 1)
+        // the smaller ones, which only make short recordings quicker, run once while he talks; until each has,
+        // the 15 s one hears what it would have
+        DispatchQueue.global(qos: .utility).async {
+            for s in transcriber.functionSeconds where s != 15 {
+                do {
+                    NSLog("airband: the listening model's %d s encoder (Core AI) first ran in %.1f s", s, try transcriber.warm(s))
+                } catch {
+                    let e = error as NSError
+                    NSLog("airband: the listening model's %d s encoder (Core AI) failed: %@ %d", s, e.domain, e.code)
+                }
+            }
+        }
+        return transcriber
+    }
+    #endif
 }
+
+/// A listening model loaded, whichever way it runs: a recording (16 kHz mono, -1...1) in, its words out.
+protocol Hearing: AnyObject {
+    func words(_ wave: [Float]) throws -> String
+}
+
+extension Transcriber: Hearing {
+    func words(_ wave: [Float]) throws -> String { try transcribe(wave).text }
+}
+
+#if canImport(CoreAI)
+@available(iOS 27, macOS 27, *)
+extension CoreAITranscriber: Hearing {
+    func words(_ wave: [Float]) throws -> String { try transcribe(wave) }
+}
+#endif

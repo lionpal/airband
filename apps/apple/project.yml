@@ -77,6 +77,9 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
+        # Core AI (the listening model's trial from iOS 27, CoreAIListening.swift) is not on iOS 18 to 26: linked
+        # weakly, so the app still opens there. The simulator has no Core AI (the code is left out there too)
+        "OTHER_LDFLAGS[sdk=iphoneos*]": $(AIRBAND_CORE) -weak_framework CoreAI
     info:
       path: Info.plist
       properties:
@@ -166,6 +169,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Mac/Airband.entitlements
         AIRBAND_APP_GROUP: ""
         DEAD_CODE_STRIPPING: YES
+        # Core AI is macOS 27's: linked weakly, so the app still opens on 15 to 26
+        OTHER_LDFLAGS: $(AIRBAND_CORE) -weak_framework CoreAI
     info:
       path: Mac/Info.plist
       properties:

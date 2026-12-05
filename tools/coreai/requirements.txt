@@ -1,0 +1,7 @@
+# tools/coreai: the listening model's encoder made into Core AI's form (.aimodel) from its Core ML program.
+# Python 3.12, on a Mac with macOS 27 (coreai-core uses the system's Core AI to save and to run the asset).
+coreai-core==1.0.0
+coreai-torch==0.4.4
+coremltools==9.0
+numpy==2.5.5
+torch==2.13.0
