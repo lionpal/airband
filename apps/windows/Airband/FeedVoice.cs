@@ -24,7 +24,7 @@ sealed partial class FeedPanel
 
     readonly Button micButton = new() { Width = 40, Height = 40, Padding = new Thickness(0), CornerRadius = new CornerRadius(20), VerticalAlignment = VerticalAlignment.Bottom, BorderThickness = new Thickness(0) };
     readonly FontIcon micGlyph = new() { FontSize = 16 };
-    readonly ProgressRing micRing = new() { Width = 48, Height = 48, IsIndeterminate = false, Minimum = 0, Maximum = 100, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    readonly MicRing micRing = new(48, 3);
     readonly ToggleButton speakerButton = new() { Width = 40, Height = 40, Padding = new Thickness(0), CornerRadius = new CornerRadius(20), VerticalAlignment = VerticalAlignment.Bottom };
     readonly FontIcon speakerGlyph = new() { FontSize = 16 };
     readonly Button cancelButton = new() { Width = 40, Height = 40, Padding = new Thickness(0), CornerRadius = new CornerRadius(20), VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed, Content = new FontIcon { Glyph = "", FontSize = 14 } };
@@ -36,7 +36,13 @@ sealed partial class FeedPanel
     readonly TextBlock caption = new() { FontSize = 15, FontWeight = FontWeights.Medium, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     readonly Run captionSaid = new();
     readonly Run captionComing = new();
-    readonly TextBlock aimedAt = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Soft), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+    /// While he speaks: "to", the badge of the agent his words go to, and its name.
+    readonly StackPanel aimedAt = new() { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+    readonly Border aimedBadge = new() { VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock aimedName = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Soft), VerticalAlignment = VerticalAlignment.Center };
+    /// Beside the line of whom his words go to, once that is settled: that agent's badge.
+    readonly Border lineBadge = new() { VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+    string badgeShape = "";
     readonly HyperlinkButton heard = new() { HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(12, 4, 12, 4), Visibility = Visibility.Collapsed };
     readonly TextBlock heardText = new() { FontSize = 16, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Ink), TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextAlignment = TextAlignment.Center };
     readonly TextBlock catchingUp = new() { FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
@@ -63,6 +69,11 @@ sealed partial class FeedPanel
         caption.Inlines.Add(captionComing);
         AutomationProperties.SetAccessibilityView(caption, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         heard.Content = heardText;
+        aimedAt.Children.Add(new TextBlock { Text = "to", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Soft), VerticalAlignment = VerticalAlignment.Center });
+        aimedAt.Children.Add(aimedBadge);
+        aimedAt.Children.Add(aimedName);
+        // the composer's line of whom he answers: the badge goes before it, as on the Mac's status line
+        if (line.Parent is Panel said) said.Children.Insert(0, lineBadge);
         AutomationProperties.SetName(heard, Spoken.EditHeard);
         // a click on his words closes the microphone and puts them in the box, to finish by hand
         heard.Click += (_, _) =>
@@ -155,6 +166,11 @@ sealed partial class FeedPanel
 
     void DrawVoice() { if (radio.View is { } view) DrawVoice(view); }
 
+    /// Development only: `AIRBAND_WINDOWS_DEV_RING` = "done,ends" draws the ring as if listening were getting
+    /// ready that far, to see it on a computer whose listening is always ready.
+    static readonly Readying? DevRing = Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DEV_RING")?.Split(',') is [var d, var e] && double.TryParse(d, System.Globalization.CultureInfo.InvariantCulture, out var done) && double.TryParse(e, System.Globalization.CultureInfo.InvariantCulture, out var ends)
+        ? new Readying(new ReadyStep.Preparing(1, 3), done, ends, "", "") : null;
+
     void DrawVoice(DeskView view)
     {
         var mic = view.Mic;
@@ -172,8 +188,7 @@ sealed partial class FeedPanel
         var micName = listening ? Spoken.SendSaid : readying is { } r ? $"{talk}. {r.Line}" : talk;
         AutomationProperties.SetName(micButton, micName);
         ToolTipService.SetToolTip(micButton, $"{micName} ({TalkKeys})");
-        micRing.Visibility = readying is null ? Visibility.Collapsed : Visibility.Visible;
-        if (readying is { } ring) micRing.Value = ring.Done * 100;
+        micRing.Show(readying ?? DevRing);
         // while he talks, and until his words are on their way, the way out
         cancelButton.Visibility = mic == MicState.Shut ? Visibility.Collapsed : Visibility.Visible;
 
@@ -230,7 +245,18 @@ sealed partial class FeedPanel
         heard.Visibility = hearing ? Visibility.Visible : Visibility.Collapsed;
         heardText.Text = $"“{(said.Length > 160 ? "…" + said[^160..] : said)}”";
         aimedAt.Visibility = hearing && view.Composer.To is not null ? Visibility.Visible : Visibility.Collapsed;
-        aimedAt.Text = view.Composer.To is { } to ? $"to {to}" : "";
+        aimedName.Text = view.Composer.To ?? "";
+        // whoever it will go to, with its badge: while he speaks, and beside the line once it is settled
+        var badge = view.Composer.Agent is { } aimed && radio.Member(aimed) is { } m ? (m.agent.Badge, m.team.Colour) : ((string, byte?)?)null;
+        var badgeNow = badge is { } b ? $"{b.Item1} {b.Item2}" : "";
+        if (badgeNow != badgeShape)
+        {
+            badgeShape = badgeNow;
+            aimedBadge.Child = badge is { } a ? Marks.Badge(a.Item1, a.Item2, 16) : null;
+            lineBadge.Child = badge is { } l ? Marks.Badge(l.Item1, l.Item2, 16) : null;
+        }
+        AutomationProperties.SetName(aimedAt, view.Composer.To is { } to ? $"to {to}" : "");
+        lineBadge.Visibility = view.Composer.ShowsTo && badge != null && view.Composer.Line != null && !hearing && !speaking ? Visibility.Visible : Visibility.Collapsed;
         catchingUp.Text = Spoken.CatchingUp;
         catchingUp.Visibility = hearing && radio.Behind != null ? Visibility.Visible : Visibility.Collapsed;
 

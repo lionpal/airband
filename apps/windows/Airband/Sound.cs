@@ -15,6 +15,7 @@
 // says from the moment he pressed is lost to the device getting ready.
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using uniffi.airband_radio;
 
 namespace Airband;
 
@@ -28,6 +29,18 @@ sealed class Sound
     Outlet? voiceOut;
     /// One more each time playing stops: a wait for a clip to end leaves off when what it waited on was stopped.
     int playGen;
+
+    /// How the voice catches up after the line stutters, as the core says.
+    static readonly DeskCatchUp catchUp = AirbandRadioMethods.VoiceCatchUp();
+    /// When what is queued of this clip will have been heard, by the clock on the wall.
+    DateTime queuedUntil;
+    /// The clip sped up since the line stuttered, its pitch held: until the clip ends. Nothing at its own pace.
+    TimeStretch? stretch;
+    /// Each piece of the clip handed to the speaker: where it starts in what the speaker plays and in the clip
+    /// (in samples), and the pace it is played at. The clip's own clock is read from these, so words shown with
+    /// the voice follow the sound through a stutter or a change of pace.
+    readonly List<(long played, long clip, double pace)> pieces = [];
+    long playedQueued, clipQueued;
 
     /// Queue a part of a clip. Returns once it is queued, except on the last part, when it returns as the clip
     /// ends. Called from the core's threads.
@@ -47,8 +60,30 @@ sealed class Sound
                 voiceOut = Outlet.Open(rate, 1);
                 // a rate or a device the system can make nothing of: said, and nothing queued
                 if (voiceOut == null) { Log.Line($"sound: a clip at {rate} Hz cannot be played"); return; }
+                // a clip starts at its own pace
+                queuedUntil = DateTime.UtcNow;
+                stretch = null;
+                pieces.Clear();
+                playedQueued = clipQueued = 0;
             }
-            voiceOut.Write(pcm);
+            // The line stuttered: what was queued ran out before this part came. Play a little faster, pitch held,
+            // until the clip ends, so he is not left further and further behind.
+            var now = DateTime.UtcNow;
+            if (queuedUntil < now.AddMilliseconds(-catchUp.LateMs))
+            {
+                if (stretch == null) Log.Line($"sound: the line stuttered {(now - queuedUntil).TotalMilliseconds:F0} ms; catching up at {catchUp.Pace}");
+                stretch ??= new TimeStretch(rate, catchUp.Pace);
+                queuedUntil = now;
+            }
+            var pace = stretch == null ? 1 : catchUp.Pace;
+            var samples = pcm.Length / 2;
+            pieces.Add((playedQueued, clipQueued, pace));
+            var sound = stretch?.Push(pcm) ?? pcm;
+            if (last && stretch != null) sound = [.. sound, .. stretch.Flush()];
+            voiceOut.Write(sound);
+            playedQueued += sound.Length / 2;
+            clipQueued += samples;
+            queuedUntil = queuedUntil.AddSeconds(samples / (double)rate / pace);
             gen = playGen;
         }
         if (!last) return;
@@ -86,7 +121,18 @@ sealed class Sound
     /// what it has played. Nothing when no clip is playing.
     public uint? ClipPosition()
     {
-        lock (playGate) return voiceOut is { } o ? (uint)(o.Played() * 1000 / o.Rate) : null;
+        lock (playGate)
+        {
+            if (voiceOut is not { } o) return null;
+            var played = o.Played();
+            var i = pieces.FindLastIndex(p => p.played <= played);
+            if (i < 0) return 0;
+            var (at, clip, pace) = pieces[i];
+            // never past what has been queued: if the next piece is late, the clock waits with the sound
+            var limit = i + 1 < pieces.Count ? pieces[i + 1].clip : clipQueued;
+            var position = Math.Min(clip + (long)((played - at) * pace), limit);
+            return (uint)(position * 1000 / o.Rate);
+        }
     }
 
     // a whole clip: a recording of his
@@ -201,24 +247,26 @@ sealed class Sound
         }
         lock (audio)
         {
-            bool mine;
-            lock (recGate) { mine = held; held = false; }
-            // not opened by his press: a call listening for his reply. Not when the system keeps the microphone
-            // from the app: a call's reply would be silence
-            var ok = mine || (!MicRefused() && Start());
+            bool mine, pressed;
+            lock (recGate) { mine = held; pressed = opening && !held; held = false; }
+            // opened by his press, and come for before it had started: this starts it, as his, in his hand.
+            // Otherwise, not opened by his press: a call listening for his reply, hands free. Not when the system
+            // keeps the microphone from the app: a call's reply would be silence
+            var ok = mine || (pressed ? Start() : !MicRefused() && Start(handsFree: true));
             coreHas = ok ? capture : null;
             return ok;
         }
     }
 
-    /// Under `audio`.
-    bool Start()
+    /// Under `audio`. Hands free (a call listening for his reply after reading aloud), with the echo of the
+    /// computer's own speaker and the room's noise taken out where Windows can (CommsInlet); else plain.
+    bool Start(bool handsFree = false)
     {
         Halt();
         capture++;
         lock (recGate) captured.Clear();
         var first = true;
-        var opened = (IInlet?)DevInlet.Open(MicRate, Caught) ?? Inlet.Open(MicRate, Caught);
+        var opened = (handsFree || CommsInlet.DevEvery ? CommsInlet.Open(MicRate, Caught) : null) ?? (IInlet?)DevInlet.Open(MicRate, Caught) ?? Inlet.Open(MicRate, Caught);
         void Caught(byte[] bytes)
         {
             if (first)

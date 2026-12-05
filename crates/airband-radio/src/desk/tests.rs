@@ -1228,6 +1228,7 @@ mod sending;
 mod settings_words;
 mod teams;
 mod unreachable;
+mod voice_host;
 
 fn upload_on(computer: &StationId, id: &str, state: UploadState) -> Upload {
     Upload { shown: DeskUpload { id: id.into(), name: "a.png".into(), sent: 1, total: 1, state, why: None, part: None }, station: computer.clone(), message: None, dropped: Arc::default(), file_path: String::new(), name: "a.png".into(), look: None }

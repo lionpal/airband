@@ -36,6 +36,8 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <!-- Windows' own speech recogniser, to listen on the computer itself (WindowsSpeech.cs) -->
+    <PackageReference Include="System.Speech" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Generated\*.cs" Link="Generated\%(Filename)%(Extension)" />
