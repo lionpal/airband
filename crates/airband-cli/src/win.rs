@@ -340,3 +340,38 @@ pub(crate) fn host_name() -> Option<String> {
     let name = String::from_utf16_lossy(&text[..(len as usize).min(text.len())]);
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
+
+/// The processes this one runs under, its parent first, as Windows' list of processes has them. Windows keeps
+/// the number of a parent that has ended, and may give it to a later process: a "parent" that started after its
+/// child is such a one, and ends the chain.
+pub(crate) fn ancestors() -> Vec<u32> {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    let mut parents = std::collections::HashMap::new();
+    // SAFETY: the snapshot is taken here, walked with an entry sized as the call asks, and closed
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Vec::new();
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    let mut chain = Vec::new();
+    let mut at = std::process::id();
+    while let Some(&parent) = parents.get(&at) {
+        // the system's own processes, one seen already, or a number taken again since the parent ended, end it
+        let later = matches!((started(parent), started(at)), (Some(p), Some(c)) if p > c);
+        if parent <= 4 || later || chain.contains(&parent) || chain.len() > 64 {
+            break;
+        }
+        chain.push(parent);
+        at = parent;
+    }
+    chain
+}

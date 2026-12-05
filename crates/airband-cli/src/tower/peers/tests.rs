@@ -220,13 +220,16 @@ async fn a_message_for_a_team_with_no_agent_puts_a_card_to_him_that_names_who_as
     assert!(crate::lock::held(&ways.0).is_empty());
 }
 
+/// A program that does nothing and ends at once, on this kind of computer.
+const DOES_NOTHING: &[&str] = if cfg!(windows) { &["cmd", "/c", "exit"] } else { &["true"] };
+
 /// A tower that lets agents start agents, with a usual launcher that hands an agent off, and a team whose agent
 /// has gone, in a folder that is there.
 fn tower_that_starts(name: &str, starts: bool) -> (Arc<App>, Arc<FakeWays>, std::path::PathBuf) {
     let ways = Arc::new(FakeWays::default());
     let folder = std::env::temp_dir().join(format!("airband-peer-start-{}", config::random_hex(4))).join("shop");
     std::fs::create_dir_all(&folder).unwrap();
-    let settings = serde_json::json!({ "station": "mac", "peers_on": true, "peers_start": starts, "peers": [{ "name": "windows", "side": "a", "secret": SECRET }], "launcher": "mine", "launchers": { "mine": { "harness": "tool-one", "argv": ["true"] } } });
+    let settings = serde_json::json!({ "station": "mac", "peers_on": true, "peers_start": starts, "peers": [{ "name": "windows", "side": "a", "secret": SECRET }], "launcher": "mine", "launchers": { "mine": { "harness": "tool-one", "argv": DOES_NOTHING } } });
     let app = app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
     (app, ways, folder)
 }

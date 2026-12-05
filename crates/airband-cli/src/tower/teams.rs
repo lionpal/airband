@@ -503,9 +503,9 @@ mod tests {
     fn teams_kept_before_keys_open_and_are_keyed_at_the_start() {
         let home = scratch("kept");
         let shop = clone_at(&home.join("shop"), "git@github.com:him/shop.git");
-        let kept = format!(r#"{{"{shop}":{{"name":"shop","folder":"{shop}","named":false}},"team-1":{{"name":"ideas","named":true}}}}"#);
+        let kept = serde_json::json!({ shop.as_str(): { "name": "shop", "folder": shop, "named": false }, "team-1": { "name": "ideas", "named": true } });
         let mut inner = Inner::default();
-        inner.teams = serde_json::from_str(&kept).unwrap();
+        inner.teams = serde_json::from_value(kept).unwrap();
         inner.teams_at_start(&BTreeMap::new());
         assert_eq!(inner.key_of(&TeamId::new(shop.as_str())), Some(&TeamKey::Remote("github.com/him/shop".into())));
         assert_eq!(inner.key_of(&TeamId::new("team-1")), Some(&TeamKey::Named("ideas".into())));

@@ -87,10 +87,10 @@ pub(crate) fn ancestors() -> Vec<u32> {
     }
     chain
 }
-/// On Windows an agent is named by the ids its holder or delivery gives it alone.
+/// The processes this one runs under, its parent first (Windows).
 #[cfg(windows)]
 pub(crate) fn ancestors() -> Vec<u32> {
-    Vec::new()
+    crate::win::ancestors()
 }
 
 #[cfg(windows)]
