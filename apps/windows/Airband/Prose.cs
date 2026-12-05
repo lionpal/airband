@@ -110,9 +110,9 @@ static class Prose
         if (s.Emphasis) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
         if (s.Strike) run.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         if (s.Code) { run.FontFamily = Mono; code?.Add(run); }
-        if (s.Link is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri.Scheme == "http"))
+        // a link of every kind opens, as on the Mac (OpenLinks.cs)
+        if (OpenLinks.Make(s.Link) is { } a)
         {
-            var a = new Hyperlink { NavigateUri = uri };
             a.Inlines.Add(run);
             return a;
         }
@@ -292,9 +292,10 @@ static class ProseView
             if (s.Strong) { run.FontWeight = FontWeights.SemiBold; run.Foreground = Palette.Brush(Palette.Ink); }
             if (s.Emphasis) run.FontStyle = Windows.UI.Text.FontStyle.Italic;
             if (s.Strike) run.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
-            if (s.Link is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri.Scheme == "http"))
+            if (OpenLinks.Make(s.Link) is { } a)
             {
-                var a = new Hyperlink { NavigateUri = uri, Foreground = Palette.Brush(Link), UnderlineStyle = UnderlineStyle.Single };
+                a.Foreground = Palette.Brush(Link);
+                a.UnderlineStyle = UnderlineStyle.Single;
                 a.Inlines.Add(run);
                 p.Inlines.Add(a);
             }

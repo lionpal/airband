@@ -182,8 +182,9 @@ sealed partial class FirstRunPanel : Grid
             // not now: each card in Settings offers its download
             if (await SettingsKit.Ask(dialog) != ContentDialogResult.Primary) { Close(); return; }
         }
-        // fetched one after another while he uses the app; what goes wrong is told where he is then
-        radio.FinishChoices(_ => { });
+        // fetched one after another while he uses the app; what goes wrong is told where he is then (the problem
+        // bar, or the pairing screen before he has paired)
+        radio.FinishChoices(wrong => { if (wrong != null) radio.Say(wrong); });
         Close();
     }
 

@@ -31,8 +31,8 @@ pub(super) fn megabytes(m: &Model) -> u32 {
 
 /// The line under a model's name: where it runs, its download while it is not here, and, before he picks one
 /// that the phone gets ready before first use, how long that takes the first time.
-fn model_line(m: &Model, fetched: bool, prepared: bool) -> String {
-    let mut line = "Runs on this phone".to_string();
+pub(crate) fn model_line(m: &Model, fetched: bool, prepared: bool) -> String {
+    let mut line = format!("Runs on this {}", crate::device_words::Device::here().word());
     if !fetched {
         line += &format!(". {}\u{a0}MB download", megabytes(m));
     }

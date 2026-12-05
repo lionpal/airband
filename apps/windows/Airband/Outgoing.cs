@@ -37,7 +37,9 @@ sealed partial class FeedPanel
         // what he sent with it, as this computer has it
         if (o.Pictures.Length > 0)
         {
-            var pictures = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, Opacity = o.NotDelivered == null ? 1 : 0.6 };
+            // read as one thing, "3 pictures", as on the Mac
+            var pictures = new ReadAsOne { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, Opacity = o.NotDelivered == null ? 1 : 0.6 };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pictures, AirbandRadioMethods.PicturesWords((uint)o.Pictures.Length));
             foreach (var p in o.Pictures)
             {
                 var frame = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(10), Background = Palette.Brush(Palette.Raised) };

@@ -23,7 +23,9 @@ pub(crate) struct Kept {
     pub(crate) trail: Arc<crate::link::Trail>,
 }
 /// What he is told of an answer his computer could not take yet, after why.
-pub(crate) const KEPT_FOR_LATER: &str = "It is on this phone and goes when it can.";
+pub(crate) fn kept_for_later() -> String {
+    format!("It is on this {} and goes when it can.", crate::device_words::Device::here().word())
+}
 
 impl Kept {
     pub(crate) fn open(data_dir: &str, host: Arc<dyn RadioHost>) -> Kept {
@@ -645,7 +647,7 @@ impl Radio {
         }
         self.enqueue(out);
         let failed = failed.expect("every try that did not return failed");
-        AnswerOutcome::KeptForLater { why: format!("{} {KEPT_FOR_LATER}", failed.said()) }
+        AnswerOutcome::KeptForLater { why: format!("{} {}", failed.said(), kept_for_later()) }
     }
 
 }

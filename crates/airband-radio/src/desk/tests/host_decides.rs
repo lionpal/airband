@@ -81,8 +81,8 @@ fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_alread
 #[test]
 fn pairing_writes_nothing_over_links_it_has_not_read_and_keeps_each_link_once() {
     let desk = desk_of(State::default());
-    let told = |why: &str| LinksNow { keep: None, told: Some(why.into()), not_kept: super::super::pairing::NOT_KEPT.into() };
-    let unread = told(super::super::pairing::LINKS_UNREAD);
+    let told = |why: &str| LinksNow { keep: None, told: Some(why.into()), not_kept: super::super::pairing::not_kept() };
+    let unread = told(super::super::pairing::links_unread());
     // what is not a link is said so, whatever else
     assert_eq!(desk.pair("hello".into()), told(super::super::pairing::NOT_A_LINK));
     // until the kept links are read, nothing is kept in their place

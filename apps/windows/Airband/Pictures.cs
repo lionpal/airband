@@ -213,11 +213,8 @@ static class Pictures
         return column;
     }
 
-    /// The address, handed to the app that owns such addresses, or the browser.
-    static async void Open(ChatLink link)
-    {
-        if (Uri.TryCreate(link.Address, UriKind.Absolute, out var uri)) await Launcher.LaunchUriAsync(uri);
-    }
+    /// The address, handed to the app that owns such addresses, or the browser (OpenLinks.cs).
+    static void Open(ChatLink link) => OpenLinks.Open(link.Address);
 }
 
 /// A line's pictures full size over the window: the arrows (and the arrow keys) go between them, a double-click
