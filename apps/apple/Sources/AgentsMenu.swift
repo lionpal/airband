@@ -87,12 +87,13 @@ struct AgentsMenu: View {
                             model.look(agent: was ? nil : agent.id)
                         }
                         // how far along its task list is, when it keeps one (tap for the list); which tool it is, and
-                        // which computer it is on when there are several
+                        // which computer it is on when there are several; then its pin
                         .overlay(alignment: .trailing) {
+                            // the pin last, at the edge, away from the marks a tap on the row passes over
                             HStack(spacing: 0) {
-                                PinToggle(agent: agent)
                                 TasksButton(tasks: list)
                                 AgentMarks(agent: agent).allowsHitTesting(false)
+                                PinToggle(agent: agent)
                             }
                             .padding(.trailing, 12)
                         }
