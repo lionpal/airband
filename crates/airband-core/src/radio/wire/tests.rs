@@ -29,7 +29,7 @@ fn every_endpoints_query_reads_back_and_every_one_is_listed() {
     let n = every!(
         Next, Heard, Seen, Unheard, Presence, Ready, Utterance, Feed, Picture, Video, ReadsOffered, Reads, Message, Attachment, Accounts,
         UseAccount, Team, RenameTeam, Folders, Recent, Project, TakeOver, GiveBack, Stop, Unsend, Dismiss, Taken, End, Push, Tools, Brief,
-        Commands, ForPhone, Settings, SetSetting, Archive, Peer, RenameAgent, Thread,
+        Commands, ForPhone, Settings, SetSetting, Archive, Peer, RenameAgent, Thread, Teams,
     );
     assert_eq!(n, at::ALL.len(), "an endpoint is missing from this test");
 }

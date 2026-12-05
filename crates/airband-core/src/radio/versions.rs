@@ -96,8 +96,8 @@ impl InVersion for Message {
 
 impl InVersion for RosterEntry {
     fn in_version(self, version: u32) -> Self {
-        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops, taking_over, gives_back, settings, archived, renames, takes_over } = self;
-        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, taking_over: if version >= 9 { taking_over } else { None }, gives_back: if version >= 9 { gives_back } else { None }, settings: if version >= 9 { settings } else { 0 }, archived: version >= 9 && archived, renames: if version >= 9 { renames } else { None }, takes_over: if version >= 9 { takes_over } else { None } }
+        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops, taking_over, gives_back, settings, archived, renames, takes_over, team_key, folder_key } = self;
+        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, taking_over: if version >= 9 { taking_over } else { None }, gives_back: if version >= 9 { gives_back } else { None }, settings: if version >= 9 { settings } else { 0 }, archived: version >= 9 && archived, renames: if version >= 9 { renames } else { None }, takes_over: if version >= 9 { takes_over } else { None }, team_key: if version >= 9 { team_key } else { None }, folder_key: if version >= 9 { folder_key } else { None } }
     }
 }
 

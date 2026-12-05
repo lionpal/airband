@@ -25,6 +25,30 @@ impl Inner {
         let real = self.disk.real(folder);
         self.teams.iter().find(|(_, t)| t.folder.as_deref() == Some(real.as_str())).map(|(id, _)| id.clone())
     }
+    /// Which project a team is, by its id ([`Team::key`]).
+    pub(super) fn key_of(&self, id: &TeamId) -> Option<&TeamKey> {
+        self.teams.get(id).and_then(|t| t.key.as_ref())
+    }
+    /// The team here of this project, if there is one: the first by id, when two were made before keys.
+    pub(super) fn team_keyed(&self, key: &TeamKey) -> Option<TeamId> {
+        self.teams.iter().find(|(_, t)| t.key.as_ref() == Some(key)).map(|(id, _)| id.clone())
+    }
+    /// The team here of this project, or a new one with no folder: called what he called it, else by the key
+    /// ([`TeamKey::name`]), with this computer's name in front when another team of his has that name. Nothing
+    /// when no name is free for it.
+    pub(super) fn team_for_key(&mut self, key: &TeamKey) -> Option<TeamId> {
+        if let Some(id) = self.team_keyed(key) {
+            return Some(id);
+        }
+        let his = self.team_choices.name_of(key).and_then(|n| TeamName::new(n).ok());
+        let plain = his.clone().or_else(|| key.name())?;
+        let free = |n: &TeamName| !self.taken_here_by(n.as_str(), None, Some(key)) && !self.taken_there(n.as_str(), Some(key));
+        let on = airband_core::routing::team_on(&self.here, &plain);
+        let name = [plain, on].into_iter().find(free)?;
+        let id = TeamId::new(format!("team-{}", config::random_hex(8)));
+        self.teams.insert(id.clone(), Team { named: his.as_ref() == Some(&name), name, folder: None, key: Some(key.clone()) });
+        Some(id)
+    }
     /// The id of the team called this, if one is. Names are kept distinct, so there is at most one.
     pub(super) fn team_called(&self, name: &str) -> Option<TeamId> {
         self.teams.iter().find(|(_, t)| t.name == name).map(|(id, _)| id.clone())
@@ -36,8 +60,9 @@ impl Inner {
     pub(super) fn name_for_folder(&self, folder: &str) -> Option<TeamName> {
         let real = self.disk.real(folder);
         let real_id = TeamId::new(real.clone());
-        let here = |name: &TeamName| self.taken_here(name.as_str(), Some(&real_id));
-        let there = |name: &TeamName| self.taken_there(name.as_str());
+        let key = self.disk.project_key(folder);
+        let here = |name: &TeamName| self.taken_here_by(name.as_str(), Some(&real_id), key.as_ref());
+        let there = |name: &TeamName| self.taken_there(name.as_str(), key.as_ref());
         let names = airband_core::routing::team_names(&real);
         let plainest = names.first()?;
         if !here(plainest) && there(plainest) {
@@ -51,18 +76,26 @@ impl Inner {
         let on_here: Vec<TeamName> = names.iter().map(|n| airband_core::routing::team_on(&self.here, n)).collect();
         names.iter().chain(on_here.iter()).find(|n| !here(n) && !there(n)).cloned()
     }
-    /// Has a team on this computer this name, other than the team `except` (by id)?
-    fn taken_here(&self, name: &str, except: Option<&TeamId>) -> bool {
-        self.teams.iter().any(|(id, t)| t.name == name && Some(id) != except)
+    /// Has a team on this computer this name, other than the team `except` (by id) and those of the project
+    /// `key`, which are the same team?
+    fn taken_here_by(&self, name: &str, except: Option<&TeamId>, key: Option<&TeamKey>) -> bool {
+        self.teams.iter().any(|(id, t)| t.name == name && Some(id) != except && (key.is_none() || t.key.as_ref() != key))
     }
-    /// Has a team on another of his computers this name?
-    fn taken_there(&self, name: &str) -> bool {
-        self.elsewhere.iter().any(|c| c.project == name)
+    /// Has a team on another of his computers this name, other than one of the project `key`? A name is taken
+    /// unless every team there that has it is said to be of that project.
+    fn taken_there(&self, name: &str, key: Option<&TeamKey>) -> bool {
+        if !self.elsewhere.iter().any(|c| c.project == name) {
+            return false;
+        }
+        let Some(key) = key else { return true };
+        let theirs: Vec<&airband_core::radio::KeyedTeam> = self.elsewhere_teams.iter().filter(|t| t.name == name).collect();
+        theirs.is_empty() || theirs.iter().any(|t| t.key != *key)
     }
     /// Can a team take this name: no other team of his, here (other than `except`, by id) or on another of his
-    /// computers, has it?
+    /// computers, has it, but one of the same project?
     fn name_free(&self, name: &str, except: Option<&TeamId>) -> bool {
-        !self.taken_here(name, except) && !self.taken_there(name)
+        let key = except.and_then(|e| self.key_of(e));
+        !self.taken_here_by(name, except, key) && !self.taken_there(name, key)
     }
     /// A name chosen for a team (by him, by a model, in the configuration) as it is kept: written as a callsign
     /// writes it, short, and no other team's, here (but `except`'s) or on another of his computers. The one
@@ -76,14 +109,25 @@ impl Inner {
     pub(super) fn new_folder_team(&mut self, folder: &str, name: TeamName, named: bool) -> TeamId {
         let real = self.disk.real(folder);
         let id = TeamId::new(real.clone());
-        self.teams.insert(id.clone(), Team { name, folder: Some(real), named });
+        let key = self.disk.project_key(folder);
+        self.teams.insert(id.clone(), Team { name, folder: Some(real), named, key });
         id
     }
-    /// The team for a folder: the one that works there, or a new one, named as [`Self::name_for_folder`] says.
-    /// Its id. Nothing when the folder has no name to give a team.
+    /// The team for a folder: the one that works there, else the one of its project (another clone or worktree
+    /// of it), else a new one, called what he called that project's team when that name is free, else as
+    /// [`Self::name_for_folder`] says. Its id. Nothing when the folder has no name to give a team.
     pub(super) fn folder_team(&mut self, folder: &str) -> Option<TeamId> {
         if let Some(id) = self.team_at(folder) {
             return Some(id);
+        }
+        let key = self.disk.project_key(folder);
+        if let Some(id) = key.as_ref().and_then(|k| self.team_keyed(k)) {
+            return Some(id);
+        }
+        let real_id = TeamId::new(self.disk.real(folder));
+        let his = key.as_ref().and_then(|k| self.team_choices.name_of(k)).and_then(|n| TeamName::new(n).ok()).filter(|n| !self.taken_here_by(n.as_str(), Some(&real_id), key.as_ref()) && !self.taken_there(n.as_str(), key.as_ref()));
+        if let Some(name) = his {
+            return Some(self.new_folder_team(folder, name, true));
         }
         let name = self.name_for_folder(folder)?;
         Some(self.new_folder_team(folder, name, false))
@@ -93,7 +137,8 @@ impl Inner {
     pub(super) fn new_team(&mut self, name: &str, named: bool) -> Result<TeamId, String> {
         let name = self.chosen_team(name, None)?;
         let id = TeamId::new(format!("team-{}", config::random_hex(8)));
-        self.teams.insert(id.clone(), Team { name, folder: None, named });
+        let key = Some(TeamKey::named(&name));
+        self.teams.insert(id.clone(), Team { name, folder: None, named, key });
         Ok(id)
     }
     /// The team he means by a name he gave (the name an agent was started under, a team he moved one to from a
@@ -109,10 +154,10 @@ impl Inner {
     /// A radio said which names his other computers use. A team here whose name a team there has takes another
     /// unless he gave it the name, and any agent here given one of those callsigns by number takes the next free
     /// number. Returns whether anything was renamed.
-    pub(super) fn taken_elsewhere(&mut self, there: &[Callsign]) -> bool {
+    pub(super) fn taken_elsewhere(&mut self, there: &[Callsign], teams: &[airband_core::radio::KeyedTeam]) -> bool {
         self.elsewhere = there.to_vec();
-        let theirs: BTreeSet<&str> = there.iter().map(|c| c.project.as_str()).collect();
-        let clashing_teams: Vec<TeamId> = self.teams.iter().filter(|(_, t)| theirs.contains(t.name.as_str()) && !t.named).map(|(id, _)| id.clone()).collect();
+        self.elsewhere_teams = teams.to_vec();
+        let clashing_teams: Vec<TeamId> = self.teams.iter().filter(|(_, t)| !t.named && self.taken_there(t.name.as_str(), t.key.as_ref())).map(|(id, _)| id.clone()).collect();
         let mut renamed = false;
         for id in clashing_teams {
             let Some(name) = self.teams.get(&id).map(|t| t.name.clone()) else { continue };
@@ -182,10 +227,84 @@ impl Inner {
         }
         true
     }
-    /// His teams as a start finds them: the kept ones settled, then the configuration's teams (`listed`).
+    /// His teams as a start finds them: each keyed by its project as the disk says now, the kept ones settled,
+    /// then the configuration's teams (`listed`), then his choices about them.
     pub(super) fn teams_at_start(&mut self, listed: &BTreeMap<String, String>) {
+        self.key_teams();
         self.settle_teams();
         self.configure_teams(listed);
+        self.follow_choices();
+    }
+    /// Each team is keyed by its project ([`Team::key`]): one with a folder by what the folder is now (it may have
+    /// been given a remote since), one with none, kept from before keys, by the name it has.
+    fn key_teams(&mut self) {
+        let keys: Vec<(TeamId, Option<TeamKey>)> = self.teams.iter().map(|(id, t)| (id.clone(), match &t.folder {
+            Some(folder) => self.disk.project_key(folder).or_else(|| t.key.clone()),
+            None => t.key.clone().or_else(|| Some(TeamKey::named(&t.name))),
+        })).collect();
+        for (id, key) in keys {
+            if let Some(t) = self.teams.get_mut(&id) {
+                t.key = key;
+            }
+        }
+    }
+    /// His choices about his teams, as a radio told them ([`airband_core::radio::TeamChoices`]): kept with what
+    /// was kept, the newest for each team and folder counting. Returns whether any agent or team changed.
+    pub(super) fn chosen(&mut self, told: airband_core::radio::TeamChoices) -> bool {
+        self.team_choices.take(told) && self.follow_choices()
+    }
+    /// Go by his choices about his teams: each team of a project he named is called that, when no team of
+    /// another project has the name; each agent opened in a folder whose agents he put somewhere is moved
+    /// there, unless he placed it himself since, and the one he moved whatever he did. Returns whether
+    /// anything changed.
+    pub(super) fn follow_choices(&mut self) -> bool {
+        let mut changed = false;
+        let named: Vec<(TeamKey, TeamName)> = self.team_choices.teams.iter().filter_map(|t| Some((t.key.clone(), TeamName::new(t.name.as_deref()?).ok()?))).collect();
+        for (key, name) in named {
+            let ids: Vec<TeamId> = self.teams.iter().filter(|(_, t)| t.key.as_ref() == Some(&key) && t.name != name).map(|(id, _)| id.clone()).collect();
+            for id in ids {
+                if self.set_team_name(&id, &name) {
+                    if let Some(t) = self.teams.get_mut(&id) {
+                        t.named = true;
+                    }
+                    log(format!("the team {} has the name he gave it", team_tag(&id)));
+                    changed = true;
+                }
+            }
+        }
+        for m in self.team_choices.moves.clone() {
+            changed |= self.follow_move(&m);
+        }
+        changed
+    }
+    /// Move the agents here a choice of his is about to the team of its project, made when there is none here.
+    fn follow_move(&mut self, m: &airband_core::radio::TeamMove) -> bool {
+        let movers: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|s| m.agent.as_ref().is_some_and(|a| a.as_str() == s.agent.id) || (s.moved != Some(Mover::Him) && s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)).as_ref() == Some(&m.from)))
+            .filter(|s| self.key_of(&s.team) != Some(&m.to))
+            .map(|s| s.agent.id.clone())
+            .collect();
+        if movers.is_empty() {
+            return false;
+        }
+        let Some(team) = self.team_for_key(&m.to) else {
+            log("an agent was not moved where he put it: no name is free for that team here");
+            return false;
+        };
+        let mut moved = false;
+        for id in movers {
+            moved |= self.move_to(&id, &team, Mover::Him).is_some();
+        }
+        moved
+    }
+    /// Where he put the agents opened in this folder, as his choices say: that team here, made when there is
+    /// none.
+    pub(super) fn chosen_for_folder(&mut self, folder: &str) -> Option<TeamId> {
+        let key = self.disk.project_key(folder)?;
+        let to = self.team_choices.move_of(&key)?.to.clone();
+        self.team_for_key(&to)
     }
     /// The teams the configuration lists, by name with their folders: each is his team in that folder. The name
     /// is given when the team is made; a team the tower already keeps keeps the name it has, whether he gave it
@@ -317,5 +436,146 @@ impl Inner {
             }
         }
         all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airband_core::radio::{KeyedTeam, TeamChoices};
+
+    /// A throwaway folder standing for where his projects are on one computer.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let at = std::env::temp_dir().join(format!("airband-teams-{name}-{}", config::random_hex(6)));
+        airband_io::files::make_folder(&at).unwrap();
+        airband_io::files::real_path(&at).unwrap()
+    }
+    /// A clone of a git project at `at`, with this remote.
+    fn clone_at(at: &std::path::Path, remote: &str) -> String {
+        airband_io::files::make_folder(&at.join(".git")).unwrap();
+        airband_io::files::write_atomic(&at.join(".git").join("config"), format!("[remote \"origin\"]\n\turl = {remote}\n")).unwrap();
+        at.display().to_string()
+    }
+    fn folder_at(at: &std::path::Path) -> String {
+        airband_io::files::make_folder(at).unwrap();
+        at.display().to_string()
+    }
+    fn agent(id: &str, cwd: &str) -> airband_core::agent::Agent {
+        airband_core::agent::Agent { cwd: Some(cwd.into()), ..crate::adapters::agent_with(id, "test") }
+    }
+    fn roster_keys(inner: &Inner, id: &str) -> (Option<TeamKey>, Option<TeamKey>) {
+        let e = inner.roster_entries(&held::Holding::default()).into_iter().find(|e| e.id.as_str() == id).unwrap();
+        (e.team_key, e.folder_key)
+    }
+
+    /// One project cloned in two places (two of his computers, or a clone and a worktree on one) is one team by
+    /// its remote; a folder in no git project is its own, keyed by where it is.
+    #[test]
+    fn a_team_is_keyed_by_its_projects_remote_else_its_folder() {
+        let (laptop, mini) = (scratch("laptop"), scratch("mini"));
+        let on_laptop = clone_at(&laptop.join("shop"), "git@github.com:him/shop.git");
+        let on_mini = clone_at(&mini.join("code").join("shop-main"), "https://github.com/him/shop");
+        let notes = folder_at(&laptop.join("notes"));
+        let shop = Some(TeamKey::Remote("github.com/him/shop".into()));
+
+        let mut one = Inner::default();
+        one.here = "laptop".into();
+        one.check_in(&agent("a", &on_laptop)).unwrap();
+        one.check_in(&agent("n", &notes)).unwrap();
+        let mut two = Inner::default();
+        two.here = "mini".into();
+        two.check_in(&agent("b", &on_mini)).unwrap();
+        assert_eq!(roster_keys(&one, "a"), (shop.clone(), shop.clone()));
+        assert_eq!(roster_keys(&two, "b"), (shop.clone(), shop.clone()), "the same project on another computer has the same key");
+        assert!(matches!(roster_keys(&one, "n").0, Some(TeamKey::Folder(_))));
+        // a second clone of it on the same computer joins its team, not a team of its own
+        let again = clone_at(&laptop.join("shop-teams"), "ssh://git@github.com/him/shop.git");
+        one.check_in(&agent("c", &again)).unwrap();
+        assert_eq!(one.find("c").unwrap().team, one.find("a").unwrap().team);
+        assert_eq!(one.teams.len(), 2);
+        let _ = airband_io::files::remove_folder(&laptop);
+        let _ = airband_io::files::remove_folder(&mini);
+    }
+
+    /// Teams kept before keys still open, and a start keys them: a folder's by its folder, one with none by its
+    /// name.
+    #[test]
+    fn teams_kept_before_keys_open_and_are_keyed_at_the_start() {
+        let home = scratch("kept");
+        let shop = clone_at(&home.join("shop"), "git@github.com:him/shop.git");
+        let kept = format!(r#"{{"{shop}":{{"name":"shop","folder":"{shop}","named":false}},"team-1":{{"name":"ideas","named":true}}}}"#);
+        let mut inner = Inner::default();
+        inner.teams = serde_json::from_str(&kept).unwrap();
+        inner.teams_at_start(&BTreeMap::new());
+        assert_eq!(inner.key_of(&TeamId::new(shop.as_str())), Some(&TeamKey::Remote("github.com/him/shop".into())));
+        assert_eq!(inner.key_of(&TeamId::new("team-1")), Some(&TeamKey::Named("ideas".into())));
+        let _ = airband_io::files::remove_folder(&home);
+    }
+
+    /// The later of two computers is told the names the earlier uses. A team of the same project keeps its name,
+    /// since it is the same team; one of another project with that name takes another.
+    #[test]
+    fn a_name_his_other_computer_uses_for_the_same_project_is_not_taken() {
+        let mini = scratch("mini");
+        let shop = clone_at(&mini.join("shop"), "git@github.com:him/shop.git");
+        let mut inner = Inner::default();
+        inner.here = "mini".into();
+        inner.check_in(&agent("b", &shop)).unwrap();
+        let theirs = Callsign { project: "shop".into(), number: "one".into(), named: false };
+        let same = KeyedTeam { name: "shop".into(), key: TeamKey::Remote("github.com/him/shop".into()) };
+        inner.taken_elsewhere(std::slice::from_ref(&theirs), std::slice::from_ref(&same));
+        let team = inner.find("b").unwrap().team.clone();
+        assert_eq!(inner.team_name(&team), Some("shop"), "the same project is the same team");
+        assert_ne!(inner.find("b").unwrap().callsign, theirs, "its agents are still numbered apart");
+        // another project called the same on the other computer
+        let other = KeyedTeam { name: "shop".into(), key: TeamKey::Remote("github.com/someone/shop".into()) };
+        assert!(inner.taken_elsewhere(std::slice::from_ref(&theirs), &[other]));
+        assert_eq!(inner.team_name(&team), Some("mini shop"));
+        let _ = airband_io::files::remove_folder(&mini);
+    }
+
+    /// His choices, as his phone tells every computer: a team of a project he named is called that; the agents of
+    /// a folder he moved one of go where he put it, now and as each comes, but one he placed himself stays; the
+    /// one he moved goes whatever he did with it.
+    #[test]
+    fn his_choices_name_his_teams_and_place_the_agents_of_a_folder_now_and_later() {
+        let home = scratch("home");
+        let (scratchpad, shop) = (folder_at(&home.join("scratch")), clone_at(&home.join("shop"), "git@github.com:him/shop.git"));
+        let mut inner = Inner::default();
+        inner.here = "mini".into();
+        for (id, at) in [("s1", &scratchpad), ("s2", &scratchpad), ("placed", &scratchpad), ("w", &shop)] {
+            inner.check_in(&agent(id, at)).unwrap();
+        }
+        let first_team = inner.find("s1").unwrap().team.clone();
+        let other = inner.new_team("garden", true).unwrap();
+        inner.move_to("placed", &other, Mover::Him);
+        inner.move_to("s1", &other, Mover::Him);
+        let (from, shop_key) = (inner.disk.project_key(&scratchpad).unwrap(), TeamKey::Remote("github.com/him/shop".into()));
+        let ideas = TeamKey::Named("ideas".into());
+
+        let mut told = TeamChoices::default();
+        told.name(shop_key.clone(), "storefront".into(), 10);
+        told.name(ideas.clone(), "big ideas".into(), 10);
+        told.moved(from.clone(), ideas.clone(), Some(AgentId::new("s1")), 11);
+        assert!(inner.chosen(told.clone()));
+        let w_team = inner.find("w").unwrap().team.clone();
+        assert_eq!(inner.team_name(&w_team), Some("storefront"), "the team of the project he named is called that");
+        let to = inner.find("s1").unwrap().team.clone();
+        assert_eq!((inner.team_name(&to), inner.key_of(&to)), (Some("big ideas"), Some(&ideas)), "made here for the project he put it in, though he had placed it before");
+        assert_eq!(inner.find("s2").unwrap().team, to, "the other agents of that folder go too");
+        assert_eq!(inner.find("placed").unwrap().team, other, "one he placed himself stays");
+        assert_eq!(inner.find("s2").unwrap().moved, Some(Mover::Him), "and the tower's model leaves them where he put them");
+        // told again, by the same phone or another: nothing changes
+        assert!(!inner.chosen(told));
+        // an agent opened there later lands in that team
+        inner.check_in(&agent("later", &scratchpad)).unwrap();
+        assert_eq!(inner.find("later").unwrap().team, to);
+        // an older choice for that folder, told late, changes nothing
+        let mut late = TeamChoices::default();
+        late.moved(from, shop_key, None, 5);
+        assert!(!inner.chosen(late));
+        assert_eq!(inner.find("later").unwrap().team, to);
+        assert_ne!(first_team, to);
+        let _ = airband_io::files::remove_folder(&home);
     }
 }

@@ -53,6 +53,15 @@ impl Origin {
 pub(crate) fn room_id(station: &StationId, team: &str) -> String {
     if team.is_empty() { String::new() } else { format!("{station}/{team}") }
 }
+/// The room of a team of one computer: its project's when the computer said which that is (`keys`, by team id),
+/// the same on every computer, else [`room_id`]. A project's room id has a character no station id has, so the
+/// two are never one.
+pub(crate) fn room_of(station: &StationId, team: &str, keys: &std::collections::HashMap<String, airband_core::routing::TeamKey>) -> String {
+    match keys.get(team) {
+        Some(key) if !team.is_empty() => format!("team:{}", key.line()),
+        _ => room_id(station, team),
+    }
+}
 /// A short name that is the same every launch for the same bytes: not a secret and not a check, only a name.
 /// `from` is where it starts; each use keeps its own, so the names already on his phone stay the same.
 pub(crate) fn same_name(from: u64, bytes: &[u8]) -> String {

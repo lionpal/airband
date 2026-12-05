@@ -212,6 +212,8 @@ pub mod at {
         RenameAgent: Post "/v1/radio/agent/rename", Nothing, crate::radio::RenameAgent => AgentRenamed;
         /// New in `airband.radio/9`: a conversation between agents on two of his computers, whole.
         Thread: Get "/v1/radio/thread/{id}", Nothing, Nothing => crate::radio::PeerThread;
+        /// New in `airband.radio/9`: his choices about his teams, the same for every computer.
+        Teams: Post "/v1/radio/teams", Nothing, crate::radio::TeamChoices => Done;
     }
 }
 
