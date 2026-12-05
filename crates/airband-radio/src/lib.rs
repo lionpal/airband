@@ -409,6 +409,9 @@ pub enum NotDelivered {
         guesses: Vec<String>,
         #[serde(default)]
         question: Option<String>,
+        /// It read them as for every one of `guesses`, and held them to check: he can send them to all of these.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
     },
 }
 

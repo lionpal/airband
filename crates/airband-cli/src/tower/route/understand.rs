@@ -121,6 +121,10 @@ struct Out {
     all: bool,
     #[serde(default)]
     sure: bool,
+    /// The user called on several agents together, in so many words: everyone, or a team by its name. Only
+    /// then do his words go to more than one agent without asking him first; left out, it is false.
+    #[serde(default)]
+    outright: bool,
     #[serde(default)]
     new: Option<New>,
 }
@@ -140,7 +144,7 @@ impl Shaped for Out {
             ("repo", words_or_null()),
             ("name", words_or_null()),
         ]);
-        object(&[("to", numbers()), ("all", flag()), ("sure", flag()), ("new", or_null(new))])
+        object(&[("to", numbers()), ("all", flag()), ("sure", flag()), ("outright", flag()), ("new", or_null(new))])
     }
 }
 
@@ -391,8 +395,11 @@ fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: b
          pull main\") is each of that team's agents, and every agent there is (\"everyone, stop\", \"all of you, \
          commit what you have\") is \"all\":true. A sentence that only mentions them all (\"everyone is waiting on \
          the deploy\") addresses whoever its words are for, not all of them.{starting}\n\
-         {REPLY_WITH} {{\"to\":[the number each agent it is for is listed under, at the start of its line],\"all\":true or false,\"sure\":true or false{shape}}}\n\
-         \"sure\": false if a careful assistant would check with the user before passing this on.",
+         {REPLY_WITH} {{\"to\":[the number each agent it is for is listed under, at the start of its line],\"all\":true or false,\"sure\":true or false,\"outright\":true or false{shape}}}\n\
+         \"sure\": false if a careful assistant would check with the user before passing this on. \
+         \"outright\": true only when the user's words themselves call on several agents together: everyone (\"everyone, stop\", \"all of you…\") \
+         or a team by its name (\"all of catalog…\"). It is false when the words are for one agent, and false when several only seem \
+         to be meant because their work is alike or they mentioned the same thing.",
         lines = if lines.is_empty() { "(none are running)".to_string() } else { lines.join("\n") },
         starting = starting,
         // asking for a model or a tool by name starts a new agent even when the work is one already running's:
@@ -463,12 +470,13 @@ fn answered(mut judged: Out, scene: &Scene, listed: &[Listed], menus: &Menus, pr
     if let Some(o) = meant.iter().find_map(|l| if let Listed::Elsewhere(o) = l { Some(*o) } else { None }).filter(|_| judged.sure && here.is_empty()) {
         return Routed::Elsewhere(o.clone());
     }
-    // all of them, said outright
+    // Several agents go to only when he called on them together outright: otherwise he is asked first
+    let several = |to: Vec<Session>| if to.len() > 1 && !judged.outright { Routed::Group(likeliest_first(to, scene)) } else { Routed::Sure(to) };
     if judged.sure && judged.all {
-        return Routed::Sure(scene.all.clone());
+        return several(scene.all.clone());
     }
     if judged.sure && !here.is_empty() {
-        return Routed::Sure(here);
+        return several(here);
     }
     // the likeliest first, so "the first one" or a bare callsign settles it
     let everyone = scene.spoken.iter().map(|(s, _)| s).chain(scene.quiet.iter().map(|(s, _)| s));
@@ -477,10 +485,20 @@ fn answered(mut judged: Out, scene: &Scene, listed: &[Listed], menus: &Menus, pr
     Routed::Ask(likely)
 }
 
+/// These agents in the order the room lists them: those that spoke since he last did, newest first, then the rest.
+fn likeliest_first(mut to: Vec<Session>, scene: &Scene) -> Vec<Session> {
+    let order: Vec<&str> = scene.spoken.iter().map(|(s, _)| s).chain(scene.quiet.iter().map(|(s, _)| s)).map(|s| s.agent.id.as_str()).collect();
+    to.sort_by_key(|s| order.iter().position(|id| *id == s.agent.id.as_str()).unwrap_or(usize::MAX));
+    to.dedup_by(|a, b| a.agent.id == b.agent.id);
+    to
+}
+
 /// He was asked who something he said was for, and has said something more. The agents his words name, or
 /// nothing when they are not an answer to that: then they are a message of their own. `Err` when no model
 /// could say.
-pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope: Option<&str>) -> Result<Option<Vec<Session>>, String> {
+/// `group`: the agents his first words were read as for, when he was asked whether they go to all of them: "all
+/// of them" then means these, not everyone in the room.
+pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope: Option<&str>, group: &[airband_core::ids::AgentId]) -> Result<Option<Vec<Session>>, String> {
     let (all, names) = {
         let inner = app.read();
         (inner.sessions.iter().filter(|s| s.in_room(scope)).cloned().collect::<Vec<Session>>(), inner.names())
@@ -511,7 +529,9 @@ pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope:
         }
     }
     let judged: Out = judge::ask_for(&app.settings, prompt).await?;
-    let meant: Vec<Session> = if judged.all { all } else { judged.to.iter().filter_map(|n| judge::listed(Some(*n), &all).cloned()).collect() };
+    let meant: Vec<Session> = if judged.all && !group.is_empty() {
+        group.iter().filter_map(|id| all.iter().find(|s| s.agent.id.as_str() == id.as_str()).cloned()).collect()
+    } else if judged.all { all } else { judged.to.iter().filter_map(|n| judge::listed(Some(*n), &all).cloned()).collect() };
     Ok((!meant.is_empty()).then_some(meant))
 }
 

@@ -274,7 +274,7 @@ fn kept_for(reply: &Reply) -> Option<NotDelivered> {
     match (&reply.undelivered, &reply.elsewhere) {
         (Some(why), _) => Some(NotDelivered::Agents { why: (**why).clone() }),
         (None, Some(agent)) => Some(NotDelivered::Elsewhere { agent: agent.to_string() }),
-        (None, None) if !reply.ask.is_empty() => Some(NotDelivered::WhoFor { guesses: reply.ask.iter().map(|a| a.to_string()).collect(), question: reply.question.as_ref().map(|q| q.as_str().to_string()) }),
+        (None, None) if !reply.ask.is_empty() => Some(NotDelivered::WhoFor { guesses: reply.ask.iter().map(|a| a.to_string()).collect(), question: reply.question.as_ref().map(|q| q.as_str().to_string()), all: reply.ask_all }),
         (None, None) => None,
     }
 }
@@ -539,7 +539,7 @@ mod tests {
             let host = Watching::default();
             let store = Store::open("", None);
             let takes = crate::takes::Takes::default();
-            let words = Outgoing { undelivered: Some(NotDelivered::WhoFor { guesses: vec!["a1".into()], question: Some("q1".into()) }), ..Outgoing::new("w".into(), "move it".into(), None, None, None, Vec::new(), Vec::new()) };
+            let words = Outgoing { undelivered: Some(NotDelivered::WhoFor { guesses: vec!["a1".into()], question: Some("q1".into()), all: false }), ..Outgoing::new("w".into(), "move it".into(), None, None, None, Vec::new(), Vec::new()) };
             let pick = Outgoing { stage: Stage::Taken, ..Outgoing::new("p".into(), String::new(), None, None, None, Vec::new(), Vec::new()) };
             store.change(|s| s.outbox.extend([words.clone(), pick.clone()]));
             settle(&store, &host, &takes, "p", Outcome::Answered { reply: Reply { stale_answer: Some(StaleAnswer { question: "q1".into(), why }), ..Reply::default() } });
@@ -635,7 +635,7 @@ mod tests {
         // the tower cannot tell who it is for: the host asks him, and it stays as not delivered meanwhile
         settle(&store, &host, &takes, "d", Outcome::Answered { reply: Reply { ask: vec!["a2".into(), "a1".into()], ..Reply::default() } });
         assert_eq!((ids(), last().1.as_deref()), (vec!["d".to_string(), "e".into()], Some("unplaced: a2, a1")));
-        assert_eq!(store.saved.lock().unwrap().outbox[0].undelivered, Some(NotDelivered::WhoFor { guesses: vec!["a2".into(), "a1".into()], question: None }));
+        assert_eq!(store.saved.lock().unwrap().outbox[0].undelivered, Some(NotDelivered::WhoFor { guesses: vec!["a2".into(), "a1".into()], question: None, all: false }));
         store.change(|s| s.outbox.retain(|o| o.id != "d"));
         // one his computer got too late: it stays, with the reason, to send again or let go, and he is told
         settle(&store, &host, &takes, "e", Outcome::Rejected { why: Rejected::TooOld });
@@ -661,7 +661,7 @@ mod tests {
         let asking = Reply { say: "Who is that for? Shop one or shop two.".into(), listen: true, ask: vec!["a1".into(), "a2".into()], question: Some(QuestionId::new("q1")), ..Reply::default() };
         settle(&store, &host, &takes, "first", Outcome::Answered { reply: asking });
         let kept = store.saved.lock().unwrap().outbox.clone();
-        assert_eq!(kept[0].undelivered, Some(NotDelivered::WhoFor { guesses: vec!["a1".into(), "a2".into()], question: Some("q1".into()) }));
+        assert_eq!(kept[0].undelivered, Some(NotDelivered::WhoFor { guesses: vec!["a1".into(), "a2".into()], question: Some("q1".into()), all: false }));
         // the car is told to ask him, in the tower's words
         assert_eq!(takes.wait_settled("first", std::time::Duration::from_millis(1), &|| true), Some(crate::takes::Settled::Asked { say: "Who is that for? Shop one or shop two.".into(), question: Some("q1".into()) }));
         // an answer that went, settling another question, or none: the words stay

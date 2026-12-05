@@ -57,6 +57,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
    | `who_for` on a pushed `Notice` (added within 9) | ignored: it shows `text`, which asks the same in words, and a reply typed under it is words of their own | not said: he is not woken to say who his words are for |
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
+   | `ask_all` on a reply (added within 9) | not sent: he picks one agent of `ask` | ignored: he picks one agent of `ask`; his words are still held and asked about |
    | `multiple` on a message, `picks` on an utterance (added within 9) | not sent: he picks one answer | not said: he picks one answer; `picks` sent to it are passed over, and `text` says them all |
    | `POST peer` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: it cannot be introduced |
    | `peer` on a message, and `GET thread/{id}` (added within 9) | not sent; a radio of 8 does not ask | not said: a message between his computers' agents stays a quiet line, and no conversation opens from it |
@@ -277,11 +278,15 @@ ids of files sent with `POST attachment`. `others` are the agents on his screen 
 has, each `{ id, callsign, group, team, badge, said, ago }`. `to` is the agents he picked on his screen, by id;
 `act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `picks`, added within `airband.radio/9`, are the positions of the answers he marked of a message with `multiple`; `text` is then their words, comma-separated, which is what the chat shows and what a tower that does not read `picks` passes on. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are.
 
-A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over, pending, settles, effect, stale_answer }`.
+A `Reply` is `{ say, done, listen, ask, ask_all, elsewhere, question, undelivered, request_over, pending, settles, effect, stale_answer }`.
 `done` and `request_over` are one state (`Came`): at most one is set. `done` says that what he asked was done whole and
 `say` only confirms it: a radio with a screen already shows his words in the chat, so it shows `say` only when
 `done` is not set. `say` is spoken back and `listen` asks for the
-microphone again. `ask` lists the agents his words could be for when the tower could not tell. `elsewhere` is the id of one
+microphone again. `ask` lists the agents his words could be for when the tower could not tell. `ask_all`, added within
+`airband.radio/9`, says the tower read them as for every agent in `ask` and held them to check, because he did not
+call on those agents together outright (the routing model's typed `outright` answer): the radio offers to send them
+to all of these, beside picking one. Words he did call on several with (everyone, or a team by its name) go to them
+without asking. `elsewhere` is the id of one
 of `others`: the radio sends his words to that computer. `question` is the id of something the tower asked
 him back ("Which project is that for?"); what he says next carries it as `answers`. `undelivered` says, by kind,
 that his words did not reach everyone they were for: `{ "why": "missed", "missed": [{ agent, why }] }` with `why`

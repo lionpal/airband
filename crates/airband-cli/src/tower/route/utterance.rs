@@ -288,12 +288,12 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
     // as naming someone. Either way what goes out is what he said the first time. Any answer to it settles it,
     // except one no model could read: then what he said first is kept, and he is asked again.
     let mut settles = None;
-    if let Some(Asked { question, words, files: their_files }) = &held {
+    if let Some(Asked { question, words, files: their_files, group }) = &held {
         if control.is_none() && rest.is_empty() && !named.is_empty() {
             (rest, files) = (words.clone(), their_files.clone());
             settles = Some(question.clone());
         } else if control.is_none() && named.is_empty() && !rest.is_empty() {
-            match named_agents(app, words, &rest, said.scope.as_deref()).await {
+            match named_agents(app, words, &rest, said.scope.as_deref(), group).await {
                 Ok(Some(meant)) => {
                     named = meant;
                     (rest, files) = (words.clone(), their_files.clone());
@@ -333,10 +333,11 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 return Err(start(app, radio, text, idea, projects).await);
             }
             Routed::Ask(options) if options.is_empty() => return Err(nobody_running()),
+            Routed::Group(group) => return Err(held_for_group(app, radio, text, said, &rest, &files, &group)),
             Routed::Ask(options) => {
                 // held with its files, so they go along when he says who it was for
                 let question = new_question();
-                app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone() });
+                app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone(), group: Vec::new() });
                 let names: Vec<String> = { let inner = app.read(); options.iter().map(|s| inner.called(s).said).collect() };
                 log(format!("← radio: {} characters → unsure; asking between {}", text.chars().count(), options.iter().map(|s| short_id(&s.agent.id)).collect::<Vec<_>>().join(", ")));
                 // he is asked on his phone as well, when he is not in front of the answer
@@ -346,6 +347,17 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         }
     };
     Ok(Addressed { rest, files, named, targets, roster, names, everyone, pending, settles })
+}
+
+/// His words read as for several agents he did not call on together outright: nothing goes. They are held with
+/// their files, and he is asked whether they go to all of them or to which one, likeliest first.
+fn held_for_group(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance, rest: &str, files: &str, group: &[Session]) -> Reply {
+    let question = new_question();
+    let ids: Vec<airband_core::ids::AgentId> = group.iter().map(|s| s.agent.id.as_str().into()).collect();
+    app.change().call(radio).ask(Asked { question: question.clone(), words: rest.to_string(), files: files.to_string(), group: ids.clone() });
+    log(format!("← radio: {} characters → read as for {} agents, not called on together; held, asking", text.chars().count(), group.len()));
+    crate::tower::push::who_for(app, radio, said.id.as_str(), &question, rest, group);
+    Reply { ask: ids, ask_all: true, question: Some(question), ..ask(Say::WhoForAll(group.len()).said()) }
 }
 
 /// His words were for agents, and none is running here: they are kept for him, as not delivered.
@@ -648,6 +660,87 @@ mod tests {
         assert_eq!(reach(&inner, &[])[0], ("a".into(), Reach::Reaches));
     }
 
+    /// Three agents with ways in, a, b and c in that order, and a routing model that answers `answer` (its typed
+    /// output, as it would fill it) whatever he says. What he was answered, and what reached whom.
+    #[cfg(unix)]
+    async fn routed_by(name: &str, answer: &str) -> (Arc<App>, Reply, Vec<(String, String)>) {
+        let reader = serde_json::json!({ "summarizer": { "kind": "command", "offer": "own", "argv": ["sh", "-c", format!("cat >/dev/null; echo '{answer}'")] } });
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on(name, reader, Arc::new(crate::tower::edges::procs::SystemProcs), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            for id in ["a", "b", "c"] {
+                let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+                inner.check_in(&a).unwrap();
+            }
+        }
+        let reply = on_utterance(&app, "radio", "keep them under biking", &airband_core::radio::Utterance { text: "keep them under biking".into(), id: "u1".into(), ..Default::default() }).await;
+        let reached = ways.0.lock().unwrap().clone();
+        (app, reply, reached)
+    }
+
+    fn ids(of: &[&str]) -> Vec<airband_core::ids::AgentId> {
+        of.iter().map(|&id| id.into()).collect()
+    }
+
+    /// Read as for several agents he did not call on together: nothing goes, his words are held, and he is
+    /// asked whether they go to all of them or to which one.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn words_read_as_for_several_he_did_not_call_on_together_are_held_and_he_is_asked() {
+        for (name, answer, meant) in [
+            ("group-several", r#"{"to":[3,1],"all":false,"sure":true,"outright":false,"new":null}"#, &["a", "c"][..]),
+            ("group-all", r#"{"to":[],"all":true,"sure":true,"outright":false,"new":null}"#, &["a", "b", "c"][..]),
+            // an answer that leaves it out has not said he called on them: he is asked
+            ("group-unsaid", r#"{"to":[1,2],"all":false,"sure":true,"new":null}"#, &["a", "b"][..]),
+        ] {
+            let (app, reply, reached) = routed_by(name, answer).await;
+            assert!(reached.is_empty(), "{name}: nothing goes before he says: {reached:?}");
+            assert_eq!((reply.ask.clone(), reply.ask_all, reply.effect.is_none(), reply.listen), (ids(meant), true, true, true), "{name}: {}", reply.say);
+            assert_eq!(reply.say, format!("Send to all {}, or which one?", meant.len()));
+            let question = reply.question.clone().expect("he is asked, under a question of its own");
+            let held = app.change().call("radio").asked_for(Some(question.as_str())).expect("his words are held");
+            assert_eq!(held.group, ids(meant), "{name}");
+            // "Send to all" from his phone: his words go to every one of them
+            let to: Vec<airband_core::ids::AgentId> = ids(meant);
+            let all = airband_core::radio::Utterance { id: "u2".into(), to, answers: Some(question.clone()), ..Default::default() };
+            let sent = on_utterance(&app, "radio", "", &all).await;
+            assert_eq!(sent.effect.as_deref(), Some(&Effect::Sent { to: meant.iter().map(|s| s.to_string()).collect() }), "{name}: {}", sent.say);
+            assert_eq!(sent.settles.as_ref(), Some(&question));
+        }
+    }
+
+    /// He called on several outright (everyone, or a team by name), as the model's typed answer says: they go to
+    /// all of them at once, with nothing asked.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn words_he_addressed_to_everyone_or_a_team_outright_go_to_all_of_them() {
+        for (name, answer) in [
+            ("outright-all", r#"{"to":[],"all":true,"sure":true,"outright":true,"new":null}"#),
+            ("outright-team", r#"{"to":[1,2,3],"all":false,"sure":true,"outright":true,"new":null}"#),
+        ] {
+            let (_, reply, reached) = routed_by(name, answer).await;
+            assert_eq!(reply.effect.as_deref(), Some(&Effect::Sent { to: vec!["a".into(), "b".into(), "c".into()] }), "{name}: {}", reply.say);
+            assert!(reply.ask.is_empty() && !reply.ask_all && reply.question.is_none());
+            assert_eq!(reached.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        }
+    }
+
+    /// Read as for one agent: it goes to it, as it always has, whatever the model says of calling on several.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn words_read_as_for_one_agent_go_to_it() {
+        for (name, answer) in [
+            ("one-agent", r#"{"to":[2],"all":false,"sure":true,"outright":false,"new":null}"#),
+            ("one-agent-unsaid", r#"{"to":[2],"all":false,"sure":true,"new":null}"#),
+        ] {
+            let (_, reply, reached) = routed_by(name, answer).await;
+            assert_eq!(reply.effect.as_deref(), Some(&Effect::Sent { to: vec!["b".into()] }), "{name}: {}", reply.say);
+            assert!(reply.ask.is_empty() && !reply.ask_all);
+            assert_eq!(reached.len(), 1);
+        }
+    }
+
     #[test]
     fn a_button_that_hands_the_question_back_is_worded_by_the_tower_and_no_other_is() {
         assert_eq!(button_words(Some(&Act::YourCall)), Some(airband_core::routing::YOUR_CALL));
@@ -709,7 +802,7 @@ mod tests {
     }
 
     fn asked(question: &str) -> Asked {
-        Asked { question: QuestionId::new(question), words: "ship it".into(), files: "\n[file]".into() }
+        Asked { question: QuestionId::new(question), words: "ship it".into(), files: "\n[file]".into(), group: Vec::new() }
     }
 
     #[test]

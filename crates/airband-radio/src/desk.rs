@@ -264,6 +264,8 @@ impl Computer {
 struct Asking {
     message: Outgoing,
     guesses: Vec<String>,
+    /// His computer read the words as for every one of `guesses` and held them to check: he can send them to all.
+    all: bool,
     /// The computer the words reached, which has the files they took with them, by its id.
     at: StationId,
 }

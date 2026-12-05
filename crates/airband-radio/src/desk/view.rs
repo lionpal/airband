@@ -716,7 +716,10 @@ fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
     let spoke = |a: &ChatAgent| state.computers.iter().flat_map(|s| s.messages.iter()).filter(|m| m.agent.as_deref() == Some(a.id.as_str())).map(|m| m.at).max().unwrap_or(0);
     rest.sort_by_key(|a| std::cmp::Reverse(spoke(a)));
     let guessed = asking.guesses.iter().filter_map(|id| agents.iter().copied().find(|a| a.id == *id));
+    // everyone his computer read it as for that it still has: sent to all of them together
+    let all = if asking.all { asking.guesses.iter().filter(|id| state.computer(&asking.at).is_some_and(|c| c.agents.iter().any(|a| a.id == **id))).count() } else { 0 };
     DeskAsk {
+        all: if all > 1 { u32::try_from(all).unwrap_or(u32::MAX) } else { 0 },
         text: asking.message.shown(),
         choices: guessed.chain(rest).take(ASK_CHOICES).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
     }

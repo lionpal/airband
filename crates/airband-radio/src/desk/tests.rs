@@ -589,7 +589,7 @@ fn unplaced_words_he_places_keep_the_files_they_took() {
     let mut state = two();
     let mut message = Outgoing::new("u1".into(), "look at this".into(), None, None, None, vec!["f1".into()], Vec::new());
     message.label = None;
-    state.asking = Some(Asking { message, guesses: Vec::new(), at: state.computers[0].id() });
+    state.asking = Some(Asking { message, guesses: Vec::new(), all: false, at: state.computers[0].id() });
     let agent = state.computers[0].agents[0].id.clone();
     let desk = desk_of(state);
     desk.choose(agent);
@@ -952,7 +952,7 @@ fn a_button_a_poke_or_words_sent_on_leave_his_files_and_his_question_for_his_own
 fn unplaced_words_he_places_still_answer_what_they_answered() {
     let mut state = two();
     let message = Outgoing { answers: Some("q7".into()), ..Outgoing::new("u1".into(), "yes do it".into(), None, None, None, Vec::new(), Vec::new()) };
-    state.asking = Some(Asking { message, guesses: Vec::new(), at: state.computers[0].id() });
+    state.asking = Some(Asking { message, guesses: Vec::new(), all: false, at: state.computers[0].id() });
     let agent = state.computers[0].agents[0].id.clone();
     let radio = state.computers[0].radio.clone();
     let desk = desk_of(state);
@@ -1503,7 +1503,7 @@ fn words_an_agent_did_not_get_stay_where_he_sent_them_with_why_and_the_take_over
     assert_eq!(now.len(), 1);
     assert!(now[0].id != id && now[0].undelivered.is_none() && now[0].to == ["shop two"] && now[0].text == "ship it");
     // let go only when he says so
-    radio.store.change(|s| s.outbox[0].undelivered = Some(crate::NotDelivered::WhoFor { guesses: Vec::new(), question: None }));
+    radio.store.change(|s| s.outbox[0].undelivered = Some(crate::NotDelivered::WhoFor { guesses: Vec::new(), question: None, all: false }));
     let again = radio.unsent()[0].id.clone();
     assert_eq!(desk.discard_unsent(again), Some("ship it".into()));
     assert!(radio.unsent().is_empty());
@@ -1533,7 +1533,7 @@ fn words_waiting_to_be_told_who_they_are_for_stay_when_he_says_something_else() 
     desk.shared.state.lock().unwrap().computers.push(mini);
     let host = ComputerHost { shared: desk.shared.clone(), station: at };
     // the tower could not tell: the outbox keeps it as not delivered, and he is asked
-    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop two".into()], question: None }), ..Outgoing::of("ship it".into()) };
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop two".into()], question: None, all: false }), ..Outgoing::of("ship it".into()) };
     radio.store.change(|s| s.outbox.push(unplaced.clone()));
     host.unplaced(unplaced.clone(), None, vec!["shop two".into()]);
     assert!(desk.view().asking.is_some());
@@ -1551,6 +1551,40 @@ fn words_waiting_to_be_told_who_they_are_for_stay_when_he_says_something_else() 
     let now = radio.unsent();
     assert_eq!(now.len(), 1);
     assert!(now[0].id != unplaced.id && now[0].to == ["shop two"] && now[0].text == "ship it");
+}
+
+/// Words his computer held because it read them as for several agents he did not call on together: he is
+/// offered "Send to all" with how many, and it sends them to every one of them together. Words it simply could
+/// not place offer no such thing.
+#[test]
+fn words_held_as_for_several_agents_can_go_to_all_of_them_at_once() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let mini = station("mini", 1, &[("shop two", "shop"), ("shop three", "shop"), ("garden one", "garden")], Vec::new());
+    let (radio, at) = (mini.radio.clone(), mini.id());
+    desk.shared.state.lock().unwrap().computers.push(mini);
+    let host = ComputerHost { shared: desk.shared.clone(), station: at };
+    let group = vec!["shop two".to_string(), "shop three".to_string()];
+    let held = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: group.clone(), question: Some("q1".into()), all: true }), ..Outgoing::of("ship it".into()) };
+    radio.store.change(|s| s.outbox.push(held.clone()));
+    host.unplaced(held.clone(), None, group.clone());
+    let asking = desk.view().asking.expect("he is asked");
+    assert_eq!((asking.all, asking.choices[0].id.as_str(), asking.choices[1].id.as_str()), (2, "shop two", "shop three"));
+    // put off and picked again from the chat, the offer is still there
+    desk.drop_ask();
+    desk.pick_for(held.id.clone());
+    assert_eq!(desk.view().asking.map(|a| a.all), Some(2));
+    desk.choose_all();
+    assert!(desk.view().asking.is_none());
+    let now = radio.unsent();
+    assert_eq!(now.len(), 1);
+    assert!(now[0].id != held.id && now[0].to == group && now[0].text == "ship it", "{:?}", now[0].to);
+    // words it could not place offer one agent at a time, and "Send to all" sends nothing
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: group.clone(), question: None, all: false }), ..Outgoing::of("leave it".into()) };
+    radio.store.change(|s| s.outbox.push(unplaced.clone()));
+    host.unplaced(unplaced.clone(), None, group);
+    assert_eq!(desk.view().asking.map(|a| a.all), Some(0));
+    desk.choose_all();
+    assert!(desk.view().asking.is_some(), "nothing went");
 }
 
 /// A microphone held open until the test lets go, which says each status it is given.

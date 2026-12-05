@@ -240,6 +240,8 @@ enum KeptNotDelivered {
         guesses: Vec<String>,
         #[serde(default)]
         question: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
     },
 }
 
@@ -366,7 +368,7 @@ impl From<NotDelivered> for KeptNotDelivered {
                 },
             },
             NotDelivered::Elsewhere { agent } => KeptNotDelivered::Elsewhere { agent },
-            NotDelivered::WhoFor { guesses, question } => KeptNotDelivered::WhoFor { guesses, question },
+            NotDelivered::WhoFor { guesses, question, all } => KeptNotDelivered::WhoFor { guesses, question, all },
         }
     }
 }
@@ -387,7 +389,7 @@ impl From<KeptNotDelivered> for NotDelivered {
                 },
             },
             KeptNotDelivered::Elsewhere { agent } => NotDelivered::Elsewhere { agent },
-            KeptNotDelivered::WhoFor { guesses, question } => NotDelivered::WhoFor { guesses, question },
+            KeptNotDelivered::WhoFor { guesses, question, all } => NotDelivered::WhoFor { guesses, question, all },
         }
     }
 }

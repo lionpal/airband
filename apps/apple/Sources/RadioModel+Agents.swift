@@ -489,4 +489,9 @@ extension RadioModel {
     func choose(_ choice: DeskChoice?) {
         if let choice { desk.choose(agent: choice.id) } else { desk.dropAsk() }
     }
+
+    /// His held words go to every agent his computer read them as for (`DeskAsk.all`).
+    func chooseAll() {
+        desk.chooseAll()
+    }
 }

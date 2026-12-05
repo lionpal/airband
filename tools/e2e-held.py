@@ -418,6 +418,11 @@ with Suite("held") as s:
         told = until(lambda: (lambda r: r if "couldn't clone" in r.get("say", "") else None)(say("clone that and say hello")[1]), 20) or {}
         s.check("one that cannot be cloned is told in a sentence, nothing is left of it, and nothing starts",
                 told.get("say") == "I couldn't clone no-such-repo. Check the address, and that this computer can sign in to it." and not os.path.exists(os.path.join(projects, "no-such-repo")) and not groups_of("no such repo"), told)
+        # what reads his words, stood in for: its typed answer reading them as for two agents he did not call on together
+        tower.write_config(summarizer={"kind": "command", "offer": "own", "argv": [sys.executable, "-c", "import sys; sys.stdin.read(); print(sys.argv[1])", json.dumps({"to": [1, 2], "all": False, "sure": True, "outright": False, "new": None})]})
+        held = until(lambda: (lambda r: r if r.get("ask_all") else None)(say("keep those under the garden")[1]), 20) or {}
+        s.check("words read as for several agents he did not call on together go to none of them: he is asked, all of them or which one",
+                held.get("ask_all") is True and len(held.get("ask", [])) == 2 and held.get("question") and not held.get("effect") and held.get("say") == "Send to all 2, or which one?", held)
         tower.write_config(summarizer={"kind": "none"})
         for a in [a for a in feed()["roster"] if a.get("held") and a["group"] in ("attic", "orchard")]:
             call("End", {"agent": a["id"]})

@@ -370,6 +370,11 @@ pub struct Reply {
     /// By agent id; each is one this tower has, or one of the utterance's `others`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ask: Vec<crate::ids::AgentId>,
+    /// The tower read his words as for every agent in `ask`, and he did not call on them together outright: it
+    /// held them to check. A radio with a screen offers to send them to all of these, beside picking one.
+    /// Added within `airband.radio/9`; a radio that does not read it offers `ask` one at a time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask_all: bool,
     /// His words are for this agent, which another of his computers has (one of the utterance's `others`).
     /// Nothing was delivered: the radio sends them there.
     /// By the agent's id, as `others` gave it.
