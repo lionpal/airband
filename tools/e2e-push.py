@@ -63,6 +63,13 @@ def shows():
     return [p for p in list(pushes) if shown(p)]
 
 
+def bare(text, p):
+    """What the relay can read, less the address and the tag: random hex, which can spell "e2e" by chance."""
+    for v in (p["to"], p["replaces"]):
+        text = text.replace(v.encode(), b"")
+    return text
+
+
 def downs():
     """The ones asked for that take a line down, opened, each with what the relay was asked."""
     return [(o, p) for p in list(pushes) for o in [opened(p["sealed"])] if o["act"] == "withdraw"]
@@ -127,7 +134,7 @@ with Suite("push") as s:
         s.check("the tag says nothing of the line", note["id"].encode() not in p["raw"])
         plain = json.dumps({k: v for k, v in p.items() if k not in ("auth", "raw", "sealed")}).encode()
         # a leak check: none of what the suite gave the tower is anywhere the relay can read it
-        s.check("nothing the relay is given can be read: no name, no words", not [w for w in (b"shop", b"Rewrite", b"e2e") if w in plain or w in p["raw"].replace(p["sealed"].encode(), b"")],
+        s.check("nothing the relay is given can be read: no name, no words", not [w for w in (b"shop", b"Rewrite", b"e2e") if w in bare(plain, p) or w in bare(p["raw"].replace(p["sealed"].encode(), b""), p)],
                 [w for w in (b"shop", b"Rewrite", b"e2e") if w in p["raw"]])
         s.check("opened with the pairing's secret, it says who asked and what", note["from"] == "shop 1" and note["badge"] == "S1" and note["agent"] and note["group"] == "shop" and note["station"] == "e2e" and note["kind"] == "needs-you" and note["text"] == "Rewrite the two easy questions, or leave them?", note)
         line = [m for m in feed()["messages"] if m["text"] == "Rewrite the two easy questions, or leave them?"]
