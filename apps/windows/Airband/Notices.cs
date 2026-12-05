@@ -43,7 +43,8 @@ static class Notices
     {
         if (alerts.Show.Length + alerts.Withdraw.Length > 0) Log.Line($"notices: {alerts.Show.Length} to show, {alerts.Withdraw.Length} to take down");
         if (!on) return;
-        foreach (var tag in alerts.Withdraw) Withdraw(tag);
+        // what stops being news stays where he can find it, as on the phone and the Mac: only he puts a notification
+        // away (the call's banners alone come down, Presence.cs)
         foreach (var alert in alerts.Show) Show(alert);
     }
 

@@ -129,7 +129,8 @@ impl SharedFolder {
 
     /// Keep what a notification just opened ([`crate::open_notice`]) says, for the app to show in the chat the
     /// moment it opens ([`crate::Desk::arrived`]): newest last, no more than [`KEPT_ARRIVED`], a message once, in
-    /// its newest words. One that takes a line down lets that message's go. False when it was not kept.
+    /// its newest words. What an older computer sends when a line stops being news lets that message's go. False
+    /// when it was not kept.
     pub fn keep_arrived(&self, opening: crate::NoticeOpening, at: u64) -> bool {
         let Some(_held) = self.locked("arrived.lock") else { return false };
         let (Some(mut kept), keeper) = self.now::<ArrivedFile>(ARRIVED) else { return false };
@@ -142,7 +143,7 @@ impl SharedFolder {
                 arrived.drain(..extra);
             }
             crate::NoticeOpening::Withdrawn { message, .. } => arrived.retain(|a| a.message != message),
-            crate::NoticeOpening::Plain { .. } => return true,
+            crate::NoticeOpening::Counted { .. } | crate::NoticeOpening::Plain { .. } => return true,
         }
         keeper.save(&kept).into_result().map_err(crate::log::line).is_ok()
     }
@@ -155,6 +156,7 @@ impl SharedFolder {
         let (computer, asking) = match opening {
             crate::NoticeOpening::Opened { notice } => (notice.station, notice.asking?),
             crate::NoticeOpening::Withdrawn { asking, .. } => asking.map(|a| (a.computer, a.asking))?,
+            crate::NoticeOpening::Counted { asking } => (asking.computer, asking.asking),
             crate::NoticeOpening::Plain { .. } => return None,
         };
         self.change_asking(|kept| {
@@ -191,8 +193,8 @@ impl SharedFolder {
     }
 
     /// Keep what the app has from the chat for the tile ([`crate::Desk::tile`]), in place of what was kept, but
-    /// for lines a notification has taken down since. True when what the tile shows changed: the host asks
-    /// for it to be drawn again.
+    /// for lines an older computer has said stopped being news since. True when what the tile shows changed: the
+    /// host asks for it to be drawn again.
     pub fn keep_tile(&self, facts: crate::TileFacts) -> bool {
         self.change_tile(|kept| kept.with_chat(facts))
     }
@@ -277,10 +279,13 @@ pub enum NoticeHow {
     Plain { why: crate::NoticeTrouble },
     /// The system's time for opening it ran out first: shown in the push service's few words.
     OutOfTime,
-    /// It took down what was shown for `message`, which was no longer news, for this reason.
+    /// An older computer said `message` was no longer news, for this reason: nothing shown for it, and what
+    /// was shown for `message` left where it was.
     Withdrawn { message: String, why: airband_core::radio::Withdrawn },
     /// Newer words for `message`, whose notification he had already put away: nothing shown.
     NotReplaced { message: String },
+    /// A count of the agents waiting on him, alone: the icon badge set, nothing shown. Added in version 3.
+    Counted,
 }
 
 impl NoticeShown {
@@ -301,8 +306,9 @@ impl NoticeShown {
             NoticeHow::Plain { why } => format!("{when} a notification shown without its words: {why}"),
             // the phone's notification extension is given only so long; nothing else opens notifications
             NoticeHow::OutOfTime => format!("{when} a notification shown without its words: the phone ran out of time to open it"),
-            NoticeHow::Withdrawn { message, why } => format!("{when} notification {message} taken down: {}", withdrawn(*why)),
+            NoticeHow::Withdrawn { message, why } => format!("{when} line {message} no longer news ({}); its notification left as it was", withdrawn(*why)),
             NoticeHow::NotReplaced { message } => format!("{when} notification {message} not shown again in its newer words: it had been put away"),
+            NoticeHow::Counted => format!("{when} the count of agents waiting on you came; nothing shown"),
         }
     }
 }
@@ -319,15 +325,16 @@ impl Versioned for AnswerSets {
 }
 impl Keepable for AnswerSets {}
 
-/// `notices.json` (`airband.kept.notices/2`): what became of the latest notifications. Version 0, from before
-/// versions, was the list alone; version 1 is read as today's shape, as it knew no reason
-/// [`crate::NoticeTrouble::NotChangeable`], which an older build cannot read.
+/// `notices.json` (`airband.kept.notices/3`): what became of the latest notifications. Version 0, from before
+/// versions, was the list alone; versions 1 and 2 are read as today's shape, as they knew no reason
+/// [`crate::NoticeTrouble::NotChangeable`] (new in 2) and no [`NoticeHow::Counted`] (new in 3), which an older
+/// build cannot read.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Notices {
     notices: Vec<NoticeShown>,
 }
 impl Versioned for Notices {
-    const SPEAKS: Speaks = Speaks { name: "airband.kept.notices", oldest: 0, newest: 2 };
+    const SPEAKS: Speaks = Speaks { name: "airband.kept.notices", oldest: 0, newest: 3 };
 }
 impl Keepable for Notices {
     fn older(version: u32, kept: serde_json::Value) -> serde_json::Result<Self> {
@@ -379,7 +386,7 @@ impl Versioned for Asking {
 }
 impl Keepable for Asking {}
 
-/// Why a notification was taken down, as the connection record says it.
+/// Why a line stopped being news, as the connection record says it.
 fn withdrawn(why: airband_core::radio::Withdrawn) -> &'static str {
     use airband_core::radio::{NotRead, Withdrawn};
     match why {
@@ -459,7 +466,7 @@ mod tests {
     #[test]
     fn what_a_newer_build_kept_in_the_shared_folder_is_never_written_over_by_this_one() {
         let (shared, dir) = folder();
-        let files = [("tile.json", "airband.kept.tile/2"), ("answer-sets.json", "airband.kept.answer-sets/2"), ("notices.json", "airband.kept.notices/3"), ("arrived.json", "airband.kept.arrived/2"), ("team-colours.json", "airband.kept.team-colours/2")];
+        let files = [("tile.json", "airband.kept.tile/2"), ("answer-sets.json", "airband.kept.answer-sets/2"), ("notices.json", "airband.kept.notices/4"), ("arrived.json", "airband.kept.arrived/2"), ("team-colours.json", "airband.kept.team-colours/2")];
         for (file, schema) in files {
             std::fs::write(dir.join(file), format!(r#"{{"schema":"{schema}","shape":"new"}}"#)).unwrap();
         }
@@ -491,7 +498,7 @@ mod tests {
         assert_eq!(colours, HashMap::from([("shop".to_string(), 2)]));
         assert_eq!(notices, [NoticeShown { at: 5, how: NoticeHow::OutOfTime }]);
         assert_eq!(sets, Some(AnswerSets { rev: 3, sets: vec![vec!["Yes".into(), "No".into()]] }));
-        assert_eq!((kept["schema"].as_str(), kept["notices"].as_array().map(Vec::len)), (Some("airband.kept.notices/2"), Some(2)));
+        assert_eq!((kept["schema"].as_str(), kept["notices"].as_array().map(Vec::len)), (Some("airband.kept.notices/3"), Some(2)));
     }
 
     #[test]
@@ -504,7 +511,7 @@ mod tests {
         let (kept, again): (serde_json::Value, _) = (serde_json::from_slice(&std::fs::read(dir.join("notices.json")).unwrap()).unwrap(), shared.notices());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(notices, [NoticeShown { at: 5, how: NoticeHow::OutOfTime }]);
-        assert_eq!(kept["schema"].as_str(), Some("airband.kept.notices/2"));
+        assert_eq!(kept["schema"].as_str(), Some("airband.kept.notices/3"));
         assert_eq!(again.last(), Some(&NoticeShown { at: 6, how: NoticeHow::Plain { why } }));
     }
 
@@ -522,6 +529,11 @@ mod tests {
         assert_eq!(shared.keep_asking_heard(opened("laptop", Some(1))), Some(3));
         // fewer wait on him on one: the other's count stays
         assert_eq!(shared.keep_asking_heard(withdrawn("mini", Some(0))), Some(1));
+        // a count alone says the same, and is kept for no chat
+        let counted = |computer: &str, asking: u32| crate::NoticeOpening::Counted { asking: crate::NoticeAsking { computer: computer.into(), asking } };
+        assert_eq!(shared.keep_asking_heard(counted("mini", 2)), Some(3));
+        assert!(shared.keep_arrived(counted("mini", 2), 1) && shared.arrived().is_empty());
+        assert_eq!(shared.keep_asking_heard(counted("mini", 0)), Some(1));
         // from a computer that says no count, or one that could not be opened: the badge is left as it is
         assert_eq!(shared.keep_asking_heard(opened("mini", None)), None);
         assert_eq!(shared.keep_asking_heard(withdrawn("mini", None)), None);

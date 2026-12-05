@@ -95,6 +95,18 @@ struct FeedView: View {
         .overlay { live }
         .background(Palette.ground.ignoresSafeArea())
         .foregroundStyle(Palette.ink)
+        #if os(macOS)
+        // back to everyone, from a team or an agent: a chevron in the window's toolbar, and Command-[
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                if team != nil {
+                    Button { goBack() } label: { Image(systemName: "chevron.left") }
+                        .keyboardShortcut("[", modifiers: .command)
+                        .accessibilityLabel("Back").tip("Back")
+                }
+            }
+        }
+        #endif
         .sheet(isPresented: $showSetup) { SetupView().environmentObject(model) }
         .fullScreenCover(isPresented: $onboarding) { OnboardingView().environmentObject(model) }
         // several computers and no default one chosen: he is asked once, before anything can be sent. Each is
@@ -241,6 +253,8 @@ struct FeedView: View {
             typing = false
             typingOpen = false
         }
+        // the list of agents opens over the chat: the keyboard goes down, so all of the list shows
+        .onChange(of: model.view.agentsOpen) { _, open in if open { typing = false } }
         // a question's keyboard button: open the text box, for that question
         .onChange(of: model.typeNow) { _, now in
             guard now else { return }
@@ -502,11 +516,14 @@ extension FeedView {
             }
             // back with one tap of the thumb holding the phone: half a button hanging off the middle of the left
             // edge, see-through, so it covers almost nothing. It goes as a swipe back does
+            // A Mac has a pointer and keys instead: the way back is in the window's toolbar, and Command-[
+            #if os(iOS)
             .overlay {
                 if team != nil && backDrag == 0 {
                     EdgeBack(label: "Back") { goBack() }.transition(.opacity)
                 }
             }
+            #endif
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
         }

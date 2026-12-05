@@ -363,8 +363,8 @@ impl Keys {
     }
 
     /// The tag a line's notification is kept under by the push service and the phone's system: the same for
-    /// every notification about that line, so a later one takes the place of an earlier one, and the phone can
-    /// take it down. Made with this pairing's key, so neither the relay nor the push service learns the line's
+    /// every notification about that line, so a later one (newer words) takes the place of an earlier one. Made
+    /// with this pairing's key, so neither the relay nor the push service learns the line's
     /// id, or that two pairings' notifications are about one line. 32 hex characters.
     pub fn notice_tag(&self, line: &str) -> String {
         let mut out = [0u8; 16];

@@ -44,6 +44,21 @@ final class CarPlayTests: XCTestCase {
         }
     }
 
+    /// Under the voice screen over the lists (iOS 27), picking an agent talks with it, the microphone as it is,
+    /// and opens nothing more; behind the voice screen is the app's ground, with no words.
+    func testUnderTheVoiceScreenPickingAnAgentTalksWithIt() throws {
+        XCTAssertEqual(carUnderVoice(act: .open(agent: "a2")), .talk(agent: "a2", re: nil, listen: false))
+        XCTAssertEqual(carUnderVoice(act: .talk(agent: nil, re: nil, listen: true)), .talk(agent: nil, re: nil, listen: true))
+        let voice = CarTemplates.voice(sample.voice, badge: { _ in nil }, waiting: nil, press: { _ in })
+        if #available(iOS 27, *) {
+            // the car keeps it at its own scale: the same picture, the same shape
+            for state in voice.voiceControlStates {
+                let size = try XCTUnwrap(state.backgroundImage).size
+                XCTAssertEqual(size.width / size.height, CarTemplates.backdrop.size.width / CarTemplates.backdrop.size.height, accuracy: 0.01)
+            }
+        }
+    }
+
     func testNoTapEverPutsUpMoreThanThreeScreens() {
         let view = sample
         let opens: [(CarStack, CarAct)] = {

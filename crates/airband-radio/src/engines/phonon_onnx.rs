@@ -164,7 +164,7 @@ mod tests {
         let dir = std::env::var("PHONON_ONNX_DIR").expect("PHONON_ONNX_DIR");
         let began = std::time::Instant::now();
         // what it loads is all in the folder: the row says nothing it reads
-        let m = Model { kind: "phonon".into(), name: "Phonon".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "phonon-onnx".into(), version: "1".into(), base: String::new(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() };
+        let m = Model { kind: "phonon".into(), name: "Phonon".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "phonon-onnx".into(), version: "1".into(), base: String::new(), files: Vec::new(), by_arch: None, voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() };
         let mut loaded = PhononOnnx.load(Path::new(&dir), &m).unwrap_or_else(|e| panic!("{e:?}"));
         println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
         for case in std::env::var("PHONON_ONNX_WAV").expect("PHONON_ONNX_WAV").split(';') {

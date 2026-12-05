@@ -108,7 +108,7 @@ fn sha(b: &[u8]) -> String {
 
 /// A model with a file of a piece and a half (three pieces' worth of ranges at most) and a small one.
 fn model(base: &str, files: &[(String, Vec<u8>)]) -> Model {
-    Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Voice, engine: "ptts".into(), version: "1".into(), base: base.into(), files: files.iter().map(|(n, b)| (n.clone(), b.len() as u64, sha(b)).into()).collect(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() }
+    Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Voice, engine: "ptts".into(), version: "1".into(), base: base.into(), files: files.iter().map(|(n, b)| (n.clone(), b.len() as u64, sha(b)).into()).collect(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), by_arch: None, with: Default::default() }
 }
 
 fn files() -> Vec<(String, Vec<u8>)> {

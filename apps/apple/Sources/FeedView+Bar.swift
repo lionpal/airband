@@ -55,7 +55,30 @@ extension FeedView {
                 }
             }
             if typingOpen {
+                // answering a message he picked: who his words go to stays in view once he types over the box's
+                // own words for it, as it does while he talks; a tap lets go of the message
+                if model.view.composer.showsTo, let line = model.view.composer.line {
+                    HStack(spacing: 6) {
+                        if let agent = aimedAgent, let badge = model.badge(of: agent) { Badge(text: badge.0, colour: badge.1, size: 16) }
+                        Text(line).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(1)
+                    }
+                    .frame(height: 18).padding(.horizontal, 12).padding(.vertical, 4).frosted(Capsule())
+                    .onTapGesture { model.pick(nil) }
+                    .accessibilityLabel(line).accessibilityAddTraits(.isButton)
+                }
                 typingRow
+                    // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
+                    // right, above the button that sends. Not over a list that is open above the box
+                    .overlay(alignment: .topTrailing) {
+                        if typing, model.view.commands == nil, model.view.mentions == nil, !showQuick {
+                            Button { typing = false } label: {
+                                RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
+                            }
+                            .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.showsTo ? 44 : 10)))
+                            .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.15), value: typing)
             } else {
                 talkingStatus
                 // what the speaker does, once: a line of its own above the buttons, so it covers none of them
@@ -111,7 +134,7 @@ extension FeedView {
                     // round, as tall as the box and the send button beside it
                     .frame(width: 54, height: 54).background(showQuick ? Palette.ink : Palette.field, in: Circle())
             }
-            .buttonStyle(.plain).accessibilityLabel("Attach")
+            .buttonStyle(.plain).accessibilityLabel("Attach").tip("Attach")
             TextField("", text: $draft, prompt: Text(placeholder).foregroundColor(Palette.quiet), axis: .vertical)
                 .lineLimit(1...4).focused($typing).font(.system(size: 17)).id(boxMade)
                 // room above and below, so lines never touch the box's edge; one line is as tall as the buttons
@@ -160,7 +183,7 @@ extension FeedView {
                 }
                 .animation(.snappy(duration: 0.2), value: shows)
             }
-            .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send")
+            .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send").tip(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send")
             #if os(macOS)
             // on a Mac, Command-Return sends what he typed
             .keyboardShortcut(.return, modifiers: .command)
@@ -310,7 +333,7 @@ extension FeedView {
             Button {
                 if model.talkCancellable { model.cancelTalk() } else { withAnimation(.snappy(duration: 0.2)) { showQuick.toggle() } }
             } label: { PlusButtonLabel(open: showQuick || model.talkCancellable) }
-                .buttonStyle(.plain).accessibilityLabel(model.talkCancellable ? "Cancel" : "Attach").accessibilityAddTraits(showQuick ? .isSelected : [])
+                .buttonStyle(.plain).accessibilityLabel(model.talkCancellable ? "Cancel" : "Attach").tip(model.talkCancellable ? "Cancel" : "Attach").accessibilityAddTraits(showQuick ? .isSelected : [])
                 // something copied and not yet pasted: a small paste button over its corner
                 .overlay(alignment: .topTrailing) {
                     if model.view.composer.paste, !model.listening, !model.talkCancellable {
@@ -336,7 +359,7 @@ extension FeedView {
                 .frame(width: 96, height: 112)
             }
             .buttonStyle(.plain).disabled(model.listening).opacity(model.listening ? 0.35 : 1)
-            .accessibilityLabel(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud))
+            .accessibilityLabel(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud)).tip(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud))
             .accessibilityAddTraits(model.calling ? .isSelected : [])
             Spacer(minLength: 0)
             Button { showQuick = false; Task { await model.talk() } } label: {
@@ -356,7 +379,7 @@ extension FeedView {
                 .frame(width: 96, height: 112)
             }
             // not ready yet: it shows how far, and opens nothing
-            .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
+            .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
                                 Spacer(minLength: 0)
             HStack(spacing: 8) {
@@ -368,7 +391,7 @@ extension FeedView {
                     Image(systemName: "keyboard").font(.system(size: 20, weight: .semibold))
                         .frame(width: 56, height: 56).frosted(Circle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("Type")
+                .buttonStyle(.plain).accessibilityLabel("Type").tip("Type")
             }
             }
         }

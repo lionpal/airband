@@ -47,26 +47,6 @@ pub(super) fn needs_you(callsign: &str) -> String {
     format!("{callsign} needs you")
 }
 
-#[uniffi::export]
-impl Desk {
-    /// After the view changed (`rooms` is the view's): a notification for each agent waiting on him with a
-    /// question not waiting when this was last asked. None the first time (what was waiting when the app opened
-    /// he finds in the app), and none while he is looking at the app ([`DeskHost::watching`]): those questions
-    /// count as told.
-    pub fn notices(&self, rooms: Vec<DeskRoom>) -> Vec<DeskNotice> {
-        let watching = self.shared.host.watching();
-        let waiting: Vec<(&DeskRoom, &DeskMember)> = rooms.iter().flat_map(|r| r.members.iter().map(move |m| (r, m))).filter(|(_, m)| !m.question_id.is_empty()).collect();
-        let now: HashSet<String> = waiting.iter().map(|(_, m)| m.question_id.clone()).collect();
-        let told = self.shared.state.lock().unwrap().told.replace(now);
-        let Some(told) = told.filter(|_| !watching) else { return Vec::new() };
-        waiting
-            .into_iter()
-            .filter(|(_, m)| !told.contains(&m.question_id))
-            .map(|(r, m)| DeskNotice { question: m.question_id.clone(), agent: m.id.clone(), room: r.id.clone(), title: needs_you(&m.callsign), body: m.question.clone() })
-            .collect()
-    }
-}
-
 /// A colour, each part from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct Rgb {

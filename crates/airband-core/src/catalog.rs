@@ -306,6 +306,41 @@ pub struct PhoneModel {
     /// it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub with: std::collections::BTreeMap<String, Value>,
+    /// Files beside `files` that only some devices fetch: one set for each chip they were made for, and one for
+    /// any other chip ([`ArchFiles`]). A build from before these were said reads past them and fetches `files`
+    /// alone, as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_arch: Option<ArchFiles>,
+}
+
+/// Files of a phone model that a device fetches only on a system `min_os` names, at the version it gives or
+/// later: the set made for its own chip (`arch`, by the name the system gives the chip, "h16g"), else the one
+/// for any other chip (`other`). On any other system, none of them. They sit beside the model's other files,
+/// under the same version, and are checked the same way. In a row as
+/// `"by_arch": {"min_os": {"ios": 27}, "arch": {"h16g": [[path, size, sha256], ...]}, "other": [...]}`.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct ArchFiles {
+    pub min_os: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub arch: BTreeMap<String, Vec<ModelFile>>,
+    #[serde(default)]
+    pub other: Vec<ModelFile>,
+}
+
+impl ArchFiles {
+    /// The set a device on `os` at `os_version`, whose chip the system calls `arch`, fetches: none when its system
+    /// is not one `min_os` names at that version or later.
+    pub fn for_device(&self, os: &str, os_version: u32, arch: &str) -> &[ModelFile] {
+        match self.min_os.get(os) {
+            Some(least) if u64::from(os_version) >= *least => self.arch.get(arch).filter(|_| !arch.is_empty()).unwrap_or(&self.other),
+            _ => &[],
+        }
+    }
+    /// Every set, each as `(chip, files)`, the one for any other chip as `""`.
+    pub fn sets(&self) -> impl Iterator<Item = (&str, &[ModelFile])> {
+        self.arch.iter().map(|(a, f)| (a.as_str(), f.as_slice())).chain(std::iter::once(("", self.other.as_slice())))
+    }
 }
 
 impl PhoneModel {
@@ -324,6 +359,12 @@ impl PhoneModel {
     /// Is it the model used for its job until he picks one?
     pub fn usual(&self) -> bool {
         self.said(ModelKey::Usual).and_then(Value::as_bool) == Some(true)
+    }
+    /// The files a device fetches and runs it from: every device's (`files`), then the set of `by_arch` that
+    /// is this device's, when there is one ([`ArchFiles::for_device`]).
+    pub fn files_for(&self, os: &str, os_version: u32, arch: &str) -> Vec<ModelFile> {
+        let more = self.by_arch.as_ref().map(|b| b.for_device(os, os_version, arch)).unwrap_or_default();
+        self.files.iter().chain(more).cloned().collect()
     }
 }
 
@@ -745,6 +786,103 @@ mod tests {
         .unwrap()
         .1
         .newer);
+    }
+
+    /// A model with files only some devices fetch: every device's file, a set for each of two chips, and one for
+    /// any other chip, from iOS 27.
+    fn by_arch_row() -> PhoneModel {
+        let f = |p: &str| ModelFile { path: p.into(), size: 1, sha256: "0".repeat(64) };
+        let mut m = (*built().models.iter().find(|m| m.job == Job::Ears).unwrap().clone()).clone();
+        m.files = vec![f("manifest.json"), f("m.mlmodelc/weight.bin")];
+        m.by_arch = Some(ArchFiles { min_os: [("ios".to_string(), 27)].into(), arch: [("h15g".to_string(), vec![f("m.h15g.aimodelc/a.bin"), f("m.h15g.aimodelc/b.bin")]), ("h16g".to_string(), vec![f("m.h16g.aimodelc/a.bin")])].into(), other: vec![f("m.aimodel/main.mlirb")] });
+        m
+    }
+    fn paths(files: &[ModelFile]) -> Vec<&str> {
+        files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[test]
+    fn a_device_fetches_the_files_for_its_chip_only_on_a_system_that_runs_them() {
+        let m = by_arch_row();
+        // before iOS 27: only what every device fetches, the Core ML files as before
+        assert_eq!(paths(&m.files_for("ios", 26, "h16g")), ["manifest.json", "m.mlmodelc/weight.bin"]);
+        assert_eq!(paths(&m.files_for("ios", 18, "")), ["manifest.json", "m.mlmodelc/weight.bin"]);
+        // 27 on a chip the row has a set for: that set, and no other
+        assert_eq!(paths(&m.files_for("ios", 27, "h15g")), ["manifest.json", "m.mlmodelc/weight.bin", "m.h15g.aimodelc/a.bin", "m.h15g.aimodelc/b.bin"]);
+        assert_eq!(paths(&m.files_for("ios", 28, "h16g")), ["manifest.json", "m.mlmodelc/weight.bin", "m.h16g.aimodelc/a.bin"]);
+        // a chip it has none for, or one the system did not name: the one for any chip
+        assert_eq!(paths(&m.files_for("ios", 27, "h99g")), ["manifest.json", "m.mlmodelc/weight.bin", "m.aimodel/main.mlirb"]);
+        assert_eq!(paths(&m.files_for("ios", 27, "")), ["manifest.json", "m.mlmodelc/weight.bin", "m.aimodel/main.mlirb"]);
+        // a system the row does not name: none of them
+        assert_eq!(paths(&m.files_for("android", 40, "h16g")), ["manifest.json", "m.mlmodelc/weight.bin"]);
+        // a row without them, as every row was before: its files, on any device
+        let plain = PhoneModel { by_arch: None, ..m.clone() };
+        assert_eq!(plain.files_for("ios", 27, "h16g"), plain.files);
+    }
+
+    #[test]
+    fn files_for_some_devices_are_checked_like_the_rest() {
+        let doc: Value = serde_json::from_str(BUILT_IN).unwrap();
+        let model = doc["models"].as_array().unwrap().iter().position(|m| m["job"] == "ears").unwrap();
+        let ok = |f: &dyn Fn(&mut Value)| {
+            let mut d = doc.clone();
+            d["models"][model]["by_arch"] = serde_json::to_value(by_arch_row().by_arch).unwrap();
+            d["models"][model]["files"] = serde_json::to_value(by_arch_row().files).unwrap();
+            f(&mut d["models"][model]["by_arch"]);
+            check(&read(&d.to_string()).unwrap())
+        };
+        ok(&|_| {}).unwrap();
+        // outside the folder, no hash, no system named, a chip's name that is not a name, a path another file has
+        assert!(ok(&|b| b["other"][0][0] = "../x".into()).is_err());
+        assert!(ok(&|b| b["arch"]["h16g"][0][2] = "x".into()).is_err());
+        assert!(ok(&|b| b["min_os"] = serde_json::json!({})).is_err());
+        assert!(ok(&|b| b["arch"]["H/../x"] = serde_json::json!([])).is_err());
+        assert!(ok(&|b| b["other"][0][0] = "manifest.json".into()).is_err());
+    }
+
+    #[test]
+    fn a_later_copy_keeps_the_files_for_some_devices_and_may_add_a_chip() {
+        let Some(model) = built().models.iter().position(|m| m.by_arch.is_some()) else { return };
+        let sets = |d: &mut Value| -> Value { d["models"][model]["by_arch"].take() };
+        // as it is, and with a chip added: taken
+        assert!(offered(&|_| {}).unwrap().1.newer);
+        assert!(offered(&|d| d["models"][model]["by_arch"]["arch"]["h99g"] = serde_json::json!([["m.h99g.aimodelc/a.bin", 1, "0".repeat(64)]])).unwrap().1.newer);
+        // a set changed, or taken away, under the same version: not taken
+        assert!(offered(&|d| d["models"][model]["by_arch"]["other"][0][1] = 7.into()).is_err());
+        assert!(offered(&|d| {
+            sets(d);
+        })
+        .is_err());
+        // a new version may change them
+        assert!(offered(&|d| {
+            d["models"][model]["by_arch"]["other"][0][1] = 7.into();
+            d["models"][model]["version"] = "2".into();
+        })
+        .unwrap()
+        .1
+        .newer);
+    }
+
+    /// A build from before files for some devices were said reads a row that has them as it always read it: the
+    /// files every device fetches, and nothing else. (Its rows take no unknown field; this is the shape it had.)
+    #[test]
+    fn a_build_from_before_reads_a_row_with_them_as_it_was() {
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct Before {
+            kind: String,
+            files: Vec<ModelFile>,
+            #[serde(default)]
+            with: BTreeMap<String, Value>,
+        }
+        let row = serde_json::to_value(by_arch_row()).unwrap();
+        assert!(row.get("by_arch").is_some());
+        let before: Before = serde_json::from_value(row).unwrap();
+        assert_eq!(before.files, by_arch_row().files);
+        // and a row from before reads here with none
+        let mut old = serde_json::to_value(by_arch_row()).unwrap();
+        old.as_object_mut().unwrap().remove("by_arch");
+        assert_eq!(serde_json::from_value::<PhoneModel>(old).unwrap().by_arch, None);
     }
 
     #[test]

@@ -414,7 +414,7 @@ struct VoiceGrid: View {
                             Image(systemName: model.previewing == choice.name ? "stop.circle.fill" : "play.circle.fill").font(.system(size: 28))
                                 .foregroundStyle(on ? Palette.ground : Palette.ink)
                         }
-                        .buttonStyle(.plain).accessibilityLabel(model.previewing == choice.name ? "Stop \(choice.label)" : "Hear \(choice.label)")
+                        .buttonStyle(.plain).accessibilityLabel(model.previewing == choice.name ? "Stop \(choice.label)" : "Hear \(choice.label)").tip(model.previewing == choice.name ? "Stop \(choice.label)" : "Hear \(choice.label)")
                     }
                     Button { pick(choice) } label: {
                         VStack(alignment: .leading, spacing: 0) {

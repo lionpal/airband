@@ -184,7 +184,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
             }
         });
     }
-    tasks.run("notifications taken down", push::withdraw_ended(on(app)));
+    tasks.run("lines no longer news", push::forget_ended(on(app)));
     tasks.run("the icon badge brought down", push::badge_drops(on(app)));
     log(format!("running: {}", tasks.names().join(", ")));
 }

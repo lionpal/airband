@@ -174,7 +174,12 @@ The phone can also do both jobs itself, with a model on the device (`models.rs`)
 through `run_model`; a model is listed only where its engine is and on a system its row allows. What is chosen
 and loaded belongs to the desk (`Senses`), not to the process. The model is fetched late: he chooses it on the Voice or Listening page and only then is it fetched, once, from
 `airband.dev/models/<name>/<version>/`, already in the form the phone runs, each file checked against its
-hash. `scripts/host-model.sh` puts a model there. The voice (Gradium's Phonon, 65 MB) runs in the core and
+hash. `scripts/host-model.sh` puts a model there. A row may also list files only some devices fetch
+(`by_arch`): for the systems it names from the version it gives, the set made for the phone's chip (the host
+says it, `HostDevice::arch`; the compiled sets are iOS builds, so a Mac never takes one), else the one for any chip; the listening model's Core AI form for iOS/macOS 27 is
+that (an `.aimodelc` compiled ahead of time for each chip, else the portable `.aimodel`). A device's own copy of
+the row (`models::for_device`) lists only what it fetches, so the download, its size and the checks go by that;
+an older build reads past `by_arch` and fetches `files` alone. The voice (Gradium's Phonon, 65 MB) runs in the core and
 stays loaded while it is chosen. The listening model (Fermion Research's Phonon 2.5 English, 345 MB, iOS 18) runs on the Neural Engine
 through the host (`run_model`): the core records, has the recording so far read again about twice a second
 to show his words as he talks (each reading starts on all he has said by then, never queued behind another),
@@ -383,9 +388,10 @@ offer. All of it is worked out in the core, so every host shows the same thing.
 What deserves a notification is the tower's decision (`tower/push/`): a question, a report, a message no model read (`unjudged`), a permission card,
 when the phone is neither on a call nor showing the chat, and only while the line is news. The tower seals it and
 the relay hands it to the push service, so neither can read it. One line, one notification, in the chat's words,
-kept under the line's tag: when the line stops being news (its place in the reading queue ends for any reason, the
-one change `Inner::set_aloud`, or he has it on screen on another device) the phone is sent a sealed withdrawal
-under the same tag and the notification is removed (`push::withdraw_ended`). Opened from a notification, the app
+kept under the line's tag. Once shown it stays in his notification history: when the line stops being news (its
+place in the reading queue ends for any reason, the one change `Inner::set_aloud`) nothing is sent to the phone,
+and the tower only stops counting it as shown (`push::forget_ended`). When fewer agents wait on him, a phone is
+sent the new count alone for its icon badge, quiet: to the app in the background, never shown. Opened from a notification, the app
 shows the line at once in the notification's words and asks that computer for its chat afresh; the chat's own line
 takes its place when the chat reaches the line's change count, and a computer that is not answering is said to be
 (`Desk::open_message`, `DeskView::opening`). Each push also asks iOS to give the app a moment behind the lock

@@ -19,7 +19,26 @@ pub(crate) use airband_core::catalog::PhoneModel as Model;
 /// The models in the catalogue that this build can run on this device (`engines::runs`). Each says which
 /// version of its files it is: that is the folder they are kept in.
 pub(crate) fn models(device: &HostDevice) -> impl Iterator<Item = Arc<Model>> + '_ {
-    airband_core::catalog::current().models.clone().into_iter().filter(move |m| crate::engines::runs(m, device) && !m.version.is_empty())
+    airband_core::catalog::current().models.clone().into_iter().filter(move |m| crate::engines::runs(m, device) && !m.version.is_empty()).map(|m| for_device(m, device))
+}
+
+/// A model as this device has it: its files are the ones this device fetches and runs it from, every device's
+/// and the set for its chip and system when the row has one (`PhoneModel::files_for`), and no other. All that
+/// follows, what is fetched, whether it is here whole, its size, goes by these.
+pub(crate) fn for_device(m: Arc<Model>, device: &HostDevice) -> Arc<Model> {
+    if m.by_arch.is_none() {
+        return m;
+    }
+    // the sets made for one chip are compiled for the phone's system (`coreai-build --platform iOS`): a Mac on
+    // 27, whose chip may share a name with a phone's, takes the one for any chip and compiles that itself
+    let arch = match device.kind {
+        crate::engines::DeviceKind::Phone => device.arch.as_str(),
+        crate::engines::DeviceKind::Mac | crate::engines::DeviceKind::Pc => "",
+    };
+    let mut own = (*m).clone();
+    own.files = m.files_for(&device.os, device.os_version, arch);
+    own.by_arch = None;
+    Arc::new(own)
 }
 
 /// The row marked as the one to start with for a job (`usual`), and whether this device can run it. The
@@ -29,15 +48,15 @@ pub(crate) fn models(device: &HostDevice) -> impl Iterator<Item = Arc<Model>> + 
 pub(crate) fn usual_row(device: &HostDevice, job: airband_core::providers::Job) -> Option<(Arc<Model>, Option<crate::engines::CannotRun>)> {
     let rows = &airband_core::catalog::current().models;
     let usual = rows.iter().find(|m| m.job == job && !m.version.is_empty() && is_usual(m))?;
-    let Some(cannot) = crate::engines::cannot_run(usual, device) else { return Some((usual.clone(), None)) };
+    let Some(cannot) = crate::engines::cannot_run(usual, device) else { return Some((for_device(usual.clone(), device), None)) };
     let forms = || rows.iter().filter(|m| m.job == job && !m.version.is_empty() && m.told(field::FORM_OF) == usual.kind);
     if let Some(form) = forms().find(|m| crate::engines::runs(m, device)) {
-        return Some((form.clone(), None));
+        return Some((for_device(form.clone(), device), None));
     }
     // a form this kind of device runs once its system is updated is the one to tell him of
     match forms().find(|m| crate::engines::cannot_run(m, device) == Some(crate::engines::CannotRun::OldSystem)) {
-        Some(form) => Some((form.clone(), Some(crate::engines::CannotRun::OldSystem))),
-        None => Some((usual.clone(), Some(cannot))),
+        Some(form) => Some((for_device(form.clone(), device), Some(crate::engines::CannotRun::OldSystem))),
+        None => Some((for_device(usual.clone(), device), Some(cannot))),
     }
 }
 
@@ -77,6 +96,11 @@ pub(super) const WHOLE: &str = ".whole";
 /// it took its name.
 pub(crate) fn current(dir: &str, m: &Model) -> bool {
     m.files.iter().all(|airband_core::catalog::ModelFile { path: to, size, .. }| std::fs::metadata(version_folder(dir, m).join(to)).is_ok_and(|f| f.is_file() && f.len() == *size))
+}
+
+/// How many bytes of the version the catalogue names are still to come: those of each file not here whole.
+pub(crate) fn owed(dir: &str, m: &Model) -> u64 {
+    m.files.iter().filter(|f| std::fs::metadata(version_folder(dir, m).join(&f.path)).map_or(true, |h| !h.is_file() || h.len() != f.size)).map(|f| f.size).sum()
 }
 
 /// Where to run the model from: the version the catalogue names when it is here whole; else a version
@@ -197,8 +221,8 @@ mod tests {
     #[cfg(feature = "phonon-onnx")]
     #[test]
     fn a_computer_starts_with_the_phones_listening_model_in_its_own_form() {
-        let pc = HostDevice { engines: Vec::new(), os: "windows".into(), os_version: 11, team_colours: 0, os_build: "26300".into(), kind: crate::engines::DeviceKind::Pc };
-        let phone = HostDevice { engines: vec!["phonon-coreml".into()], os: "ios".into(), os_version: 18, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone };
+        let pc = HostDevice { engines: Vec::new(), os: "windows".into(), os_version: 11, team_colours: 0, os_build: "26300".into(), kind: crate::engines::DeviceKind::Pc, ..HostDevice::default() };
+        let phone = HostDevice { engines: vec!["phonon-coreml".into()], os: "ios".into(), os_version: 18, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone, ..HostDevice::default() };
         let (on_pc, on_phone) = (usual(&pc, Job::Ears).expect("a listening model on Windows"), usual(&phone, Job::Ears).expect("one on the phone"));
         assert_eq!(on_pc.told(field::FORM_OF), on_phone.kind);
         assert_eq!(on_pc.name, on_phone.name);
@@ -211,9 +235,56 @@ mod tests {
         assert_eq!(usual_row(&linux, Job::Ears).map(|(m, why)| (m.kind.clone(), why)), Some((on_phone.kind.clone(), Some(crate::engines::CannotRun::NotHere))));
     }
 
+    /// The listening model's row has Core AI files for iOS 27 (`by_arch`): a phone fetches the Core ML files it
+    /// always did, and from 27 the set compiled for its chip, else the portable one. Whatever it fetches is what
+    /// it waits for, counts and checks.
+    #[test]
+    fn a_phone_fetches_core_ai_files_only_from_ios_27_and_only_its_own_chips() {
+        let Some(row) = airband_core::catalog::current().models.iter().find(|m| m.by_arch.is_some()).cloned() else { return };
+        let on = |os_version: u32, arch: &str| {
+            let device = HostDevice { engines: vec![row.engine.clone()], os: "ios".into(), os_version, arch: arch.into(), ..HostDevice::default() };
+            let m = model(&row.kind, &device).unwrap();
+            assert!(m.by_arch.is_none(), "a device's own copy says only its own files");
+            m.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>()
+        };
+        let core_ml: Vec<String> = row.files.iter().map(|f| f.path.clone()).collect();
+        let extra = |paths: Vec<String>| paths.into_iter().filter(|p| !core_ml.contains(p)).map(|p| p.split('/').next().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
+        // iOS 26: Core ML only, as before
+        assert_eq!(on(26, "h16g"), core_ml);
+        // iOS 27 on a chip there is a compiled set for: that set and no other
+        let chip = row.by_arch.as_ref().unwrap().arch.keys().next().unwrap().clone();
+        let all = on(27, &chip);
+        assert_eq!(all[..core_ml.len()], core_ml[..]);
+        assert_eq!(extra(all), [format!("Phonon-2.5-English.{chip}.aimodelc")].into());
+        // a chip there is none for, or none said: the portable one
+        assert_eq!(extra(on(27, "h99g")), ["Phonon-2.5-English.aimodel".to_string()].into());
+        // a Mac on 27, whatever its chip: the portable one, as the compiled ones are the phone's
+        let mac = HostDevice { engines: vec![row.engine.clone()], os: "ios".into(), os_version: 27, arch: chip.clone(), kind: crate::engines::DeviceKind::Mac, ..HostDevice::default() };
+        assert_eq!(extra(model(&row.kind, &mac).unwrap().files.iter().map(|f| f.path.clone()).collect()), ["Phonon-2.5-English.aimodel".to_string()].into());
+        assert_eq!(extra(on(27, "")), ["Phonon-2.5-English.aimodel".to_string()].into());
+        // a row with none (an older catalogue): its files, on 27 as on 26
+        let old = Arc::new(Model { by_arch: None, ..(*row).clone() });
+        let device = HostDevice { os: "ios".into(), os_version: 27, arch: chip, ..HostDevice::default() };
+        assert!(Arc::ptr_eq(&for_device(old.clone(), &device), &old));
+    }
+
+    #[test]
+    fn an_update_owes_only_the_files_not_here() {
+        let dir = std::env::temp_dir().join(format!("airband-models-owed-{}", random_hex(4)));
+        let at = dir.display().to_string();
+        let m = small("1");
+        assert_eq!(owed(&at, &m), 5);
+        std::fs::create_dir_all(dir.join("models/tiny/1")).unwrap();
+        std::fs::write(dir.join("models/tiny/1/a.bin"), "abc").unwrap();
+        assert_eq!(owed(&at, &m), 2);
+        put(&dir.join("models/tiny/1"));
+        assert_eq!(owed(&at, &m), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A model like one in the catalogue, with two small files.
     fn small(version: &str) -> Model {
-        Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Voice, engine: "ptts".into(), version: version.into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into(), ("voices/b.bin".into(), 2, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() }
+        Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Voice, engine: "ptts".into(), version: version.into(), base: "https://airband.dev/models/tiny".into(), files: vec![("a.bin".into(), 3, "0".repeat(64)).into(), ("voices/b.bin".into(), 2, "0".repeat(64)).into()], voices: Vec::new(), usual_voice: String::new(), credit: String::new(), by_arch: None, with: Default::default() }
     }
     fn put(folder: &Path) {
         std::fs::create_dir_all(folder.join("voices")).unwrap();
@@ -268,7 +339,7 @@ mod tests {
         let (dir, kind) = (std::env::var("AIRBAND_MODEL_DIR").unwrap(), std::env::var("AIRBAND_MODEL").unwrap());
         let began = std::time::Instant::now();
         // a phone that has every engine the catalogue names
-        let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone };
+        let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, arch: String::new(), os_build: String::new(), kind: crate::engines::DeviceKind::Phone };
         let m = model(&kind, &device).unwrap();
         let (_one, fetching) = one_fetching_test();
         fetching.fetch(dir.clone(), &m, None).unwrap();

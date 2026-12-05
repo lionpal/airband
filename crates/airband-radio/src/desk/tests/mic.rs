@@ -80,13 +80,13 @@ impl DeskHost for Phone {
 
 /// A listening model the host runs, chosen and not ready yet: what he says is recorded whole and kept.
 fn listening_chosen(desk: &Desk) {
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), by_arch: None, with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone))));
 }
 
 /// A listening model the host runs, chosen and ready: it hears what the phone's engine says.
 fn ready_listening_chosen(desk: &Desk) {
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), by_arch: None, with: Default::default() };
     desk.shared.senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone))));
 }
 
@@ -593,6 +593,33 @@ fn words_he_began_in_one_agents_chat_go_to_that_agent_wherever_he_is_looking_whe
     assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
     let out = waiting(&desk).remove(0);
     assert_eq!(out.to, vec![a], "his words went to whoever he was looking at when they were made out");
+}
+
+#[test]
+fn picking_another_agent_while_he_talks_keeps_the_microphone_open_and_sends_all_he_said_to_that_one() {
+    // In the car, the voice screen over the list: he starts talking with A, picks B from the list and goes on.
+    // The microphone never closes, nothing he said is let go, and all of it goes to B.
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    let b = desk.shared.state.lock().unwrap().computers[0].agents[1].id.clone();
+    desk.address(Some(b.clone()), None);
+    assert_eq!(desk.view().mic, MicState::Open, "picking someone closed the microphone");
+    assert_eq!(desk.view().focus.agent.as_deref(), Some(b.as_str()));
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(*phone.starts.lock().unwrap(), 1, "the recording was started again");
+    assert_eq!(*phone.stops.lock().unwrap(), 0, "the recording stopped at the switch");
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
+    let out = waiting(&desk).remove(0);
+    assert_eq!(out.to, vec![b.clone()], "his words went to the one he was talking with before he picked");
+    // once sent, picking again moves nothing
+    desk.address(None, None);
+    assert_eq!(waiting(&desk).remove(0).to, vec![b]);
 }
 
 /// A listening service of the catalogue's that takes a whole recording, reached at a stand-in on this machine

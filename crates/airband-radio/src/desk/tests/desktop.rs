@@ -1,6 +1,5 @@
 //! What a desktop app draws that a phone does not ([`super::super::desktop`]).
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn the_grid_has_each_team_with_agents_at_work_or_waiting_and_only_those() {
@@ -17,34 +16,6 @@ fn the_grid_has_each_team_with_agents_at_work_or_waiting_and_only_those() {
     let mut idle = two();
     idle.computers.iter_mut().flat_map(|c| c.agents.iter_mut()).for_each(|a| a.state = AgentState::Stalled);
     assert!(grid(desk_of(idle).view().rooms).is_empty(), "nobody at work: an empty grid, which says so");
-}
-
-#[test]
-fn a_desktop_tells_him_of_a_question_once_when_it_is_new_and_he_is_not_looking() {
-    let host = Arc::new(Watching(AtomicBool::new(false)));
-    let desk = Desk { shared: Arc::new(Shared::new(two(), host.clone(), crate::choices::Chooser::open("", HostDevice::default()), Arc::default(), crate::keys::pretend, None)), data_dir: String::new() };
-    assert!(desk.notices(desk.view().rooms).is_empty(), "what was waiting when the app opened is not told of");
-
-    let ask = |desk: &Desk, id: &str, seq: u64| {
-        let mut state = desk.shared.state.lock().unwrap();
-        let shop = &mut state.computers[0];
-        shop.messages.push(msg(id, seq, "backoffice login fix", "backoffice", true));
-        shop.open.insert(id.into());
-        state.changed();
-    };
-    ask(&desk, "q3", 7);
-    let told = desk.notices(desk.view().rooms);
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!((told[0].question.as_str(), told[0].agent.as_str(), told[0].title.as_str(), told[0].body.as_str()), ("q3", "backoffice login fix", "backoffice login fix needs you", "q3"));
-    assert!(!told[0].room.is_empty(), "a click opens its team");
-    assert!(desk.notices(desk.view().rooms).is_empty(), "told once");
-
-    // while he is looking at the app it is on his screen: nothing, and it counts as told
-    host.0.store(true, Ordering::SeqCst);
-    ask(&desk, "q4", 8);
-    assert!(desk.notices(desk.view().rooms).is_empty());
-    host.0.store(false, Ordering::SeqCst);
-    assert!(desk.notices(desk.view().rooms).is_empty(), "what he saw is not told of later");
 }
 
 #[test]

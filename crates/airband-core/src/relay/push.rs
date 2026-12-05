@@ -28,10 +28,15 @@ pub struct PushRequest {
     /// newest under it, and the phone's system keeps a notification under it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
-    /// Nothing to hear: it takes down an earlier one under the same tag, or quietly takes its place in newer
-    /// words (what the phone opens says which).
+    /// Nothing for him to see: it is handed to the app in the background, never shown, so no words of the
+    /// relay's can appear for it (the icon badge's count). The push service may hold it back or let it go.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    /// Shown without a sound and without lighting the screen: the line's notification again in newer words, in
+    /// the place of the one under `replaces`. Added after `quiet`; a relay that does not read it shows it as any
+    /// other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passive: bool,
     /// Not worth delivering after this, in seconds since 1970: what it asks will be over by then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<u64>,

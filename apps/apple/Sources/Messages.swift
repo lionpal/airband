@@ -72,7 +72,7 @@ struct Report: View {
                         }
                         .frame(width: 30, height: 30).background(Palette.field, in: Circle())
                     }
-                    .buttonStyle(.plain).accessibilityLabel(whole ? "Show the short version" : "Show everything it wrote")
+                    .buttonStyle(.plain).accessibilityLabel(whole ? "Show the short version" : "Show everything it wrote").tip(whole ? "Show the short version" : "Show everything it wrote")
                 }
             }
             // when he reads everything by default, the whole of it is fetched as the line comes on screen
@@ -133,8 +133,10 @@ struct Question: View {
     @State private var opened = false
     private let leaveCap: CGFloat = 200
     private var capped: Bool { m.permission && m.open && tall && !opened }
-    /// A request for leave already answered is worth a glance, no more: three lines, and a tap shows it all.
-    private var settled: Bool { m.permission && !m.open }
+    /// A request for leave, or any long question, already answered is worth a glance, no more: three lines, and
+    /// a tap shows it all. Long is told by its height, as for one still open: what he answered may come back
+    /// without its mark as a request for leave.
+    private var settled: Bool { !m.open && (m.permission || tall) }
 
     /// The words' size: an open question stands out, one answered sits back.
     private var size: CGFloat { m.open ? 18 : 16 }
@@ -164,7 +166,10 @@ struct Question: View {
                     .padding(.trailing, m.open ? 72 : 0)
                     .lineLimit(settled ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: Bool.self) { $0.size.height > leaveCap + 40 } action: { tall = $0 }
+                    .onGeometryChange(for: Bool.self) { $0.size.height > leaveCap + 40 } action: { long in
+                        // once answered it is measured folded, and so looks short: it stays long once seen so
+                        if long || m.open { tall = long }
+                    }
                     .frame(maxHeight: capped ? leaveCap : nil, alignment: .top)
                     .clipped()
                     // cut: it fades out at the foot, with the way to see the rest, so nothing is hidden unsaid
@@ -203,12 +208,12 @@ struct Question: View {
                         RoundIcon("info", side: 28, glyph: 13, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("More about this question")
+                    .buttonStyle(.plain).accessibilityLabel("More about this question").tip("More about this question")
                     Button { model.dismiss(m) } label: {
                         RoundIcon("xmark", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Ignore this question")
+                    .buttonStyle(.plain).accessibilityLabel("Ignore this question").tip("Ignore this question")
                 }
                 .padding(.trailing, 4)
             }
@@ -467,7 +472,7 @@ struct PlayTake: View {
             Image(systemName: playing ? "stop.fill" : "play.fill").font(.system(size: 13, weight: .bold))
         }
         .foregroundStyle(Palette.ink)
-        .accessibilityLabel(playing ? "Stop" : "Play")
+        .accessibilityLabel(playing ? "Stop" : "Play").tip(playing ? "Stop" : "Play")
     }
 }
 

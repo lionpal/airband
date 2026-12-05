@@ -5,6 +5,8 @@ import SwiftUI
 
 /// The names of the marks in the app's pictures.
 enum Marks {
+    /// The width each small mark on an agent's row takes: the same for all, so the rows line up.
+    static let slot: CGFloat = 20
     /// A coding tool's mark, by the tool's id.
     static func tool(_ id: String) -> String { "harness-\(id)" }
 }
@@ -25,15 +27,19 @@ struct AgentMarks: View {
     let agent: DeskMember
 
     var body: some View {
-        HStack(spacing: 8) {
-            if UIImage(named: Marks.tool(agent.harness)) != nil {
-                Image(Marks.tool(agent.harness)).resizable().scaledToFit().frame(width: 15, height: 15)
-            } else {
-                Image(systemName: "terminal").font(.system(size: 13, weight: .medium))
+        // each in a slot of its own width, so a laptop and a desktop line up down the list
+        HStack(spacing: 2) {
+            Group {
+                if UIImage(named: Marks.tool(agent.harness)) != nil {
+                    Image(Marks.tool(agent.harness)).resizable().scaledToFit().frame(width: 13, height: 13)
+                } else {
+                    Image(systemName: "terminal").font(.system(size: 11, weight: .medium))
+                }
             }
+            .frame(width: Marks.slot)
             // the core names its computer only when he has several
             if let station = agent.station {
-                Image(systemName: model.icon(of: station)).font(.system(size: 14, weight: .medium))
+                Image(systemName: model.icon(of: station)).font(.system(size: 12, weight: .medium)).frame(width: Marks.slot)
             }
         }
         .foregroundStyle(Palette.quiet)
@@ -61,12 +67,12 @@ struct PinToggle: View {
 
     var body: some View {
         Button { model.pin(agent.id, !agent.pinned) } label: {
-            Image(systemName: agent.pinned ? "pin.fill" : "pin").font(.system(size: 14, weight: .medium))
+            Image(systemName: agent.pinned ? "pin.fill" : "pin").font(.system(size: 12, weight: .medium))
                 .foregroundStyle(agent.pinned ? Palette.ink : Palette.dim)
-                .frame(width: 32, height: 44).contentShape(Rectangle())
+                .frame(width: Marks.slot + 4, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(agent.pinned ? "Unpin \(agent.callsign)" : "Pin \(agent.callsign)")
+        .accessibilityLabel(agent.pinned ? "Unpin \(agent.callsign)" : "Pin \(agent.callsign)").tip(agent.pinned ? "Unpin \(agent.callsign)" : "Pin \(agent.callsign)")
     }
 }
 /// How many things have been said somewhere he is not looking: a small count. Nothing when there are none.
@@ -210,7 +216,7 @@ struct TasksButton: View {
         if !tasks.isEmpty {
             Button { open = true } label: {
                 // a tap target the height of the row, the ring small inside it
-                TasksDonut(tasks: tasks).frame(width: 32, height: 44).contentShape(Rectangle())
+                TasksDonut(tasks: tasks).frame(width: Marks.slot + 4, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(tasks.filter { $0.status == .done }.count) of \(tasks.count) tasks done")

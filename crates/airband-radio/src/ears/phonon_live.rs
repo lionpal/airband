@@ -166,7 +166,7 @@ fn phonon_live() {
         other => panic!("PHONON_LIVE_UNITS is gpu or ane, not {other}"),
     };
     let folder = env("AIRBAND_MODEL_DIR");
-    let device = crate::engines::HostDevice { engines: vec!["phonon-coreml".into()], os: "ios".into(), os_version: 18, os_build: String::new(), team_colours: 0, kind: crate::engines::DeviceKind::Phone };
+    let device = crate::engines::HostDevice { engines: vec!["phonon-coreml".into()], os: "ios".into(), os_version: 18, arch: String::new(), os_build: String::new(), team_colours: 0, kind: crate::engines::DeviceKind::Phone };
     let m = crate::models::model(&env("AIRBAND_MODEL"), &device).expect("a listening model of the catalogue's that the phone runs");
     assert_eq!(m.job, Job::Ears);
     // Getting it ready, as the core does once after download (`choices.rs`, run_once): a second of quiet,

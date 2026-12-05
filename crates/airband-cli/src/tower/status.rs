@@ -182,10 +182,8 @@ pub(crate) struct LeaveAsked {
 pub(crate) struct PushAsked {
     /// The radio it was for, by its channel.
     pub(crate) radio: String,
-    /// The line it shows, or takes down.
-    pub(crate) line: String,
-    /// It takes the line down (no longer news), rather than showing it.
-    pub(crate) withdraw: bool,
+    /// The line it shows. Nothing for a count of the agents waiting on him, which shows nothing.
+    pub(crate) line: Option<String>,
     pub(crate) came: Pushed,
 }
 
@@ -417,7 +415,7 @@ mod tests {
         assert_eq!(paired().await["wakeable"], true);
         app.trail.link(&channel, None);
         assert_eq!(paired().await["link"], serde_json::Value::Null, "no longer served");
-        app.trail.pushed(PushAsked { radio: channel.clone(), line: "l1".into(), withdraw: false, came: Pushed::Gone });
+        app.trail.pushed(PushAsked { radio: channel.clone(), line: Some("l1".into()), came: Pushed::Gone });
         let answered = |one: Answered| {
             assert!(matches!(app.store.begin_receipt(&one.id), super::super::store::Receipt::Begun));
             app.store.note_answered(&one).unwrap();

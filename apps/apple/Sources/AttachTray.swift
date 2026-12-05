@@ -43,7 +43,7 @@ struct Tray: View {
                         .frame(width: 46, height: 46).background(model.trayReady ? Palette.ink : Palette.dim, in: Circle())
                 }
                 .buttonStyle(.plain).disabled(!model.trayReady).padding(.trailing, 16)
-                .accessibilityLabel("Send what is attached").accessibilityHint(model.trayReady ? "" : "Still on its way to your computer")
+                .accessibilityLabel("Send what is attached").tip("Send what is attached").accessibilityHint(model.trayReady ? "" : "Still on its way to your computer")
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.tray)
@@ -100,7 +100,7 @@ private struct TrayRemove: View {
                 .overlay(Circle().strokeBorder(Palette.ground, lineWidth: 2))
                 .frame(width: 36, height: 36) // a finger's worth to hit
         }
-        .buttonStyle(.plain).offset(x: 13, y: -13).accessibilityLabel("Remove")
+        .buttonStyle(.plain).offset(x: 13, y: -13).accessibilityLabel("Remove").tip("Remove")
     }
 }
 

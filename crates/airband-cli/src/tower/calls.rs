@@ -352,7 +352,7 @@ pub(super) fn read_out(app: &App, radio: &str, id: &str) {
 
 /// A radio has these lines on screen in front of him. Each of an agent's that is still to be read out, and that
 /// counts as read once he has it in front of him ([`airband_core::radio::rules::seen_is_read`]: not a question,
-/// which still waits on his answer), is not read out now, and its notification is taken down on his other
+/// which still waits on his answer), is not read out now, and is no longer news; its notifications stay on his
 /// phones. On a call what he sees is still read out to him: from a radio on one this does nothing.
 pub(super) fn on_screen(app: &App, radio: &str, ids: &[String]) {
     let mut inner = app.change();
@@ -437,8 +437,7 @@ mod tests {
     }
 
     /// What is on screen in front of him is read, but a question, which still waits on his answer: it is not
-    /// read out later, and only his other phones are sent what takes its notification down. On a call it is
-    /// still read out.
+    /// read out later, and is no longer news. On a call it is still read out.
     #[test]
     fn a_line_he_has_on_screen_is_not_read_out_unless_it_waits_on_him_or_he_is_on_a_call() {
         let app = super::super::http::tests::app("on-screen");
@@ -459,6 +458,6 @@ mod tests {
         let inner = app.read();
         assert!(matches!(&inner.log[0].aloud, Aloud::Seen { radio, .. } if radio == "phone"));
         assert!(matches!(inner.log[1].aloud, Aloud::Waiting), "a question still waits on him");
-        assert_eq!(inner.ended.iter().map(|e| (e.id.as_str(), e.why, e.by.as_deref())).collect::<Vec<_>>(), [("r1", airband_core::radio::Withdrawn::Read, Some("phone"))]);
+        assert_eq!(inner.ended, ["r1"], "no longer news: its notifications stay, and are not counted as shown");
     }
 }

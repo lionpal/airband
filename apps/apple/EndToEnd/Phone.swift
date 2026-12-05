@@ -97,7 +97,7 @@ class TestHost: DeskHost, @unchecked Sendable {
     /// The engines it runs models on: none.
     var engines: [String] { [] }
     func device() -> HostDevice {
-        HostDevice(engines: engines, os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count), kind: .phone)
+        HostDevice(engines: engines, os: "ios", osVersion: UInt32(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), arch: RadioModel.chipArchitecture, osBuild: NeuralEngineListening.preparedFor, teamColours: UInt8(TeamColours.rgb.count), kind: .phone)
     }
     func runModel(engine: String, folder: String, job: ChoiceJob, input: Data) -> Data? { nil }
     /// Where its keys are kept: nowhere.

@@ -129,36 +129,48 @@ const APPLE_WITHIN: Duration = Duration::from_secs(15);
 const APPLE_CONNECT_WITHIN: Duration = Duration::from_secs(15);
 const APPLE_IDLE_KEPT: Duration = Duration::from_secs(600);
 
+/// What Apple is handed for one request.
+#[derive(Debug, PartialEq, Eq)]
+struct ToApple {
+    body: String,
+    /// Until when Apple keeps it for a phone that is off, in seconds since 1970.
+    until: u64,
+    /// Handed to the app behind the lock screen and never shown (`apns-push-type: background`), or shown.
+    background: bool,
+}
+
 /// What Apple is handed for a notification, and until when it keeps it for a phone that is off. What shows if
-/// the phone cannot open it (the app's extension did not run) is the same few words every time.
-fn apple_body(ask: &PushRequest, now: u64) -> (String, u64) {
-    let body = if ask.quiet {
-        "An earlier message is out of date"
-    } else if ask.question {
-        "An agent needs you"
-    } else {
-        "New message"
-    };
-    // `content-available` asks the system to give the app a moment behind the lock screen as well, to fetch the
-    // chat, so it is current when he opens it. The system may not: nothing the phone shows depends on it.
-    let mut aps = serde_json::json!({ "alert": { "title": "airband", "body": body }, "mutable-content": 1, "content-available": 1 });
-    if ask.quiet {
-        // shown, if the phone cannot open it, without lighting the screen or a sound
-        aps["interruption-level"] = "passive".into();
-    } else {
-        aps["sound"] = "default".into();
-    }
+/// the phone cannot open it (the app's extension did not run) is the same few words every time, and always
+/// true of what it carries: a message, or an agent waiting on him. A quiet one is never shown at all: it goes
+/// to the app in the background, so no words of the relay's can stand in for it.
+fn apple_body(ask: &PushRequest, now: u64) -> ToApple {
     // kept by Apple for a phone that is off: a question for a day, anything else for an hour, and never past
     // the time the tower says it is worth something
     let kept = now + if ask.question { QUESTION_KEPT } else { OTHER_KEPT };
     let until = ask.until.map_or(kept, |u| u.min(kept));
-    (serde_json::json!({ "aps": aps, "sealed": ask.sealed }).to_string(), until)
+    if ask.quiet {
+        // `content-available` alone: the app is given a moment with what it carries, and nothing is shown
+        let body = serde_json::json!({ "aps": { "content-available": 1 }, "sealed": ask.sealed }).to_string();
+        return ToApple { body, until, background: true };
+    }
+    let body = if ask.question { "An agent needs you" } else { "New message" };
+    // `content-available` asks the system to give the app a moment behind the lock screen as well, to fetch the
+    // chat, so it is current when he opens it. The system may not: nothing the phone shows depends on it.
+    let mut aps = serde_json::json!({ "alert": { "title": "airband", "body": body }, "mutable-content": 1, "content-available": 1 });
+    if ask.passive {
+        // in place of one he was woken for already: without lighting the screen or a sound
+        aps["interruption-level"] = "passive".into();
+    } else {
+        aps["sound"] = "default".into();
+    }
+    ToApple { body: serde_json::json!({ "aps": aps, "sealed": ask.sealed }).to_string(), until, background: false }
 }
 
-/// The id under which Apple keeps only the newest notification (`apns-collapse-id`), if the tower gave one. A
-/// request is taken only when it is short and plain ([`PushRequest::well_formed`]), so it is a header as it is.
+/// The id under which Apple keeps only the newest notification (`apns-collapse-id`), if the tower gave one and it
+/// is one to show. A request is taken only when it is short and plain ([`PushRequest::well_formed`]), so it is a
+/// header as it is.
 fn collapse(ask: &PushRequest) -> Option<&str> {
-    ask.replaces.as_deref()
+    ask.replaces.as_deref().filter(|_| !ask.quiet)
 }
 
 /// Apple's push service, with a signing key (token-based authentication, HTTP/2).
@@ -201,7 +213,9 @@ impl Apns {
 
     async fn send(&self, ask: &PushRequest) -> Outcome {
         let to = &ask.to;
-        let (body, until) = apple_body(ask, airband_core::clock::now_secs());
+        let ToApple { body, until, background } = apple_body(ask, airband_core::clock::now_secs());
+        // Apple takes one for the background only at its low priority
+        let (kind, priority) = if background { ("background", "5") } else { ("alert", "10") };
         let mut tried_again = false;
         loop {
             let pass = match self.pass() {
@@ -211,8 +225,8 @@ impl Apns {
             let mut sending = Ask::post(format!("{}/3/device/{to}", self.host))
                 .header("authorization", format!("bearer {pass}"))
                 .header("apns-topic", self.topic.as_str())
-                .header("apns-push-type", "alert")
-                .header("apns-priority", "10")
+                .header("apns-push-type", kind)
+                .header("apns-priority", priority)
                 .header("apns-expiration", until.to_string())
                 .header("content-type", "application/json")
                 .body(body.clone().into_bytes());
@@ -277,24 +291,38 @@ pub(crate) mod tests {
         assert_eq!(Apns::new("not a key", "K", "T", "t", "http://x").err().map(|_| ()), Some(()));
     }
 
-    /// A notification that takes an earlier one down takes its place quietly, under the tag the tower gave; one about something with a deadline is not kept past it.
+    /// A question wakes him with sound; newer words take the place of the one shown under the tag, softly, with
+    /// the same words as any message; a quiet one goes to the app in the background, with no words of the
+    /// relay's at all and no tag. One about something with a deadline is not kept past it.
     #[test]
     fn what_apple_is_handed_follows_the_typed_request() {
-        let ask = PushRequest { provider: PushService::Apns, to: "ab".into(), sealed: "c2VhbGVk".into(), question: true, replaces: None, quiet: false, until: None };
-        let (body, until) = apple_body(&ask, 1000);
-        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!((v["aps"]["sound"].as_str(), v["aps"]["alert"]["body"].as_str(), until), (Some("default"), Some("An agent needs you"), 1000 + 86_400));
+        let ask = PushRequest { provider: PushService::Apns, to: "ab".into(), sealed: "c2VhbGVk".into(), question: true, replaces: None, quiet: false, passive: false, until: None };
+        let to = apple_body(&ask, 1000);
+        let v: serde_json::Value = serde_json::from_str(&to.body).unwrap();
+        assert_eq!((v["aps"]["sound"].as_str(), v["aps"]["alert"]["body"].as_str(), to.until, to.background), (Some("default"), Some("An agent needs you"), 1000 + 86_400, false));
         assert_eq!(collapse(&ask), None);
-        let over = PushRequest { replaces: Some("c0ffee12".into()), quiet: true, until: Some(1100), ..ask };
-        let (body, until) = apple_body(&over, 1000);
-        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        // newer words in place of a report shown: softly, and if the phone cannot open it, still "New message"
+        let again = PushRequest { question: false, replaces: Some("c0ffee12".into()), passive: true, until: Some(1100), ..ask.clone() };
+        let to = apple_body(&again, 1000);
+        let v: serde_json::Value = serde_json::from_str(&to.body).unwrap();
         assert!(v["aps"].get("sound").is_none(), "{v}");
         assert_eq!(v["aps"]["interruption-level"].as_str(), Some("passive"));
-        assert_eq!((v["aps"]["alert"]["body"].as_str(), v["sealed"].as_str(), until), (Some("An earlier message is out of date"), Some("c2VhbGVk"), 1100));
-        assert_eq!(collapse(&over), Some("c0ffee12"));
+        assert_eq!((v["aps"]["alert"]["body"].as_str(), v["sealed"].as_str(), to.until, to.background), (Some("New message"), Some("c2VhbGVk"), 1100, false));
+        assert_eq!(collapse(&again), Some("c0ffee12"));
+        // quiet: to the app alone, never shown, so nothing of the relay's can stand in for it
+        let quiet = PushRequest { question: false, replaces: Some("c0ffee12".into()), quiet: true, ..ask.clone() };
+        let to = apple_body(&quiet, 1000);
+        let v: serde_json::Value = serde_json::from_str(&to.body).unwrap();
+        assert!(to.background);
+        assert_eq!(v["aps"], serde_json::json!({ "content-available": 1 }), "no alert, no sound, no badge: {v}");
+        assert_eq!(v["sealed"].as_str(), Some("c2VhbGVk"));
+        assert_eq!(collapse(&quiet), None);
+        // what an older tower sent to take one down is quiet too: it comes to the app, and shows nothing
+        let older: PushRequest = serde_json::from_str(r#"{"provider":"apns","to":"ab","sealed":"c2VhbGVk","replaces":"c0ffee12","quiet":true}"#).unwrap();
+        assert!(apple_body(&older, 1000).background);
         // a replacing id that is not a short plain one is not passed on at all
-        assert!(!PushRequest { replaces: Some("not plain!".into()), ..over.clone() }.well_formed());
-        assert!(!PushRequest { replaces: Some("a".repeat(65)), ..over }.well_formed());
+        assert!(!PushRequest { replaces: Some("not plain!".into()), ..again.clone() }.well_formed());
+        assert!(!PushRequest { replaces: Some("a".repeat(65)), ..again }.well_formed());
     }
 
     #[test]
@@ -327,7 +355,7 @@ pub(crate) mod tests {
     async fn apple_itself_refuses_an_address_nobody_has() {
         let key = std::fs::read_to_string(std::env::var("APNS_KEY_PATH").expect("APNS_KEY_PATH")).unwrap();
         let apns = Apns::new(&key, &std::env::var("APNS_KEY_ID").unwrap(), &std::env::var("APNS_TEAM_ID").unwrap(), &std::env::var("APNS_TOPIC").unwrap(), "https://api.push.apple.com").unwrap();
-        let ask = PushRequest { provider: PushService::Apns, to: "ab".repeat(32), sealed: "c2VhbGVk".into(), question: false, replaces: None, quiet: false, until: None };
+        let ask = PushRequest { provider: PushService::Apns, to: "ab".repeat(32), sealed: "c2VhbGVk".into(), question: false, replaces: None, quiet: false, passive: false, until: None };
         let outcome = apns.send(&ask).await;
         println!("Apple answered: {outcome:?}");
         assert_eq!(outcome, Outcome::Gone);

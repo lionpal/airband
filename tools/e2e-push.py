@@ -8,7 +8,9 @@ then opened here, with the pairing's secret and nothing from the tower's code (`
 and ChaCha20-Poly1305 from Python's `cryptography`, with the labels core states), which shows the sealing is the
 published one and that the relay's part of the request holds nothing readable. Checked: what is sent and to whom,
 that it is sent once, that a phone showing the chat is left alone and one only following it is not, a permission
-card (also with the app closed a while), and an address the push service says has gone. With no model, a message
+card (also with the app closed a while), that nothing is ever sent to take a notification down (they stay in his
+history), that a count of those waiting goes quiet and under no tag, and an address the push service says has
+gone. With no model, a message
 is a question if the agent said so and a report otherwise; that chatter gets no notification is checked in the
 tower's own tests. What the tower asked of the relay, and what came of it, is read from its `/v1/status`.
 """
@@ -48,12 +50,12 @@ class Relay(BaseHTTPRequestHandler):
 
 
 def opened(sealed):
-    """What a notification does, opened with the pairing's secret: shows a line, or takes one down."""
+    """What a notification does, opened with the pairing's secret: shows a line, or says how many wait on him."""
     return json.loads(pairing.open("push", base64.b64decode(sealed)))
 
 
 def shown(p):
-    """The line a notification shows, as the phone opens it; None for one that takes a line down."""
+    """The line a notification shows, as the phone opens it; None for a count."""
     o = opened(p["sealed"])
     return o["notice"] if o["act"] == "show" else None
 
@@ -65,14 +67,19 @@ def shows():
 
 def bare(text, p):
     """What the relay can read, less the address and the tag: random hex, which can spell "e2e" by chance."""
-    for v in (p["to"], p["replaces"]):
+    for v in (p["to"], p.get("replaces") or ""):
         text = text.replace(v.encode(), b"")
     return text
 
 
 def downs():
-    """The ones asked for that take a line down, opened, each with what the relay was asked."""
+    """Any asked for that would take a line down: never one."""
     return [(o, p) for p in list(pushes) for o in [opened(p["sealed"])] if o["act"] == "withdraw"]
+
+
+def counts():
+    """The ones asked for that carry only how many wait on him, opened, each with what the relay was asked."""
+    return [(o, p) for p in list(pushes) for o in [opened(p["sealed"])] if o["act"] == "count"]
 
 
 def pushed(count, within=20):
@@ -108,7 +115,7 @@ with Suite("push") as s:
         return (took or {}).get("reply") or {}
     def asked_of_relay():
         """What the tower says it asked the relay to show, and what came of each, as its page has it."""
-        return [p for p in (tower.status() or {}).get("pushes", []) if not p["withdraw"]]
+        return [p for p in (tower.status() or {}).get("pushes", []) if p.get("line")]
     out = []
     def ask_permission():
         out.append(report("permission", "run `npm run deploy`").returncode)
@@ -145,10 +152,10 @@ with Suite("push") as s:
         first = shown(shows()[0])["id"]
         report("said", "The checker passes on all twelve units.")
         s.check("something no model read wakes it too, as what it is, and is not called a question", pushed(2) and shows()[1]["question"] is False and shown(shows()[1])["kind"] == "unjudged")
-        # the question before it is no longer news: its agent said something newer
-        down = until(lambda: [(o, p) for o, p in downs() if o["id"] == first], 10)
-        s.check("the question it took the place of has its notification taken down, quietly, under the same tag",
-                len(down) == 1 and down[0][0]["why"] == {"why": "not_read", "reason": "superseded"} and down[0][1]["quiet"] is True and down[0][1]["question"] is False and down[0][1]["replaces"] == pairing.notice_tag(first), downs())
+        # the question before it is no longer news: its agent said something newer. Its notification stays in his
+        # history: nothing is sent under its tag, and nothing to take anything down
+        s.check("the question it took the place of keeps its notification: nothing more goes under its tag",
+                steady(lambda: not downs() and not [p for p in list(pushes) if p.get("replaces") == pairing.notice_tag(first) and shown(p) is None], 8), downs())
 
     with s.section("The phone has the chat open"):
         showing, looking, saw_card = threading.Event(), threading.Event(), threading.Event()
@@ -223,6 +230,6 @@ with Suite("push") as s:
         reply = allow(note, showing=False)
         asking.join(40)
         s.check("Allow from the notification lets it run", reply.get("effect") == {"effect": "leave", "allow": True} and out[-1:] == [0], (reply, out))
-        # answered from that phone: it has it done with. At most one quiet word comes for it, and only to set its
-        # badge to how many still wait on him
-        s.check("the phone he answered from is sent only its badge's new count for that card", steady(lambda: all(isinstance(o.get("asking"), int) for o, _ in downs() if o["id"] == note["id"]) and len([o for o, _ in downs() if o["id"] == note["id"]]) <= 1, 3), downs())
+        # answered: its notification stays; at most the badge's new count comes, quiet, about no line
+        s.check("nothing takes the card's notification down, and only counts go quiet, under no tag and never as a question",
+                steady(lambda: not downs() and all(p["quiet"] is True and not p.get("replaces") and p["question"] is False and not p.get("passive") for _, p in counts()) and all(not p.get("quiet") for p in shows()), 3), (downs(), counts()))

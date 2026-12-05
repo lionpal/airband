@@ -54,14 +54,12 @@ impl Aloud {
             _ => None,
         }
     }
-    /// Leaving the queue for this state ends the line as news, and why: heard, or not to be read after all.
-    /// Nothing for a state that is still on its way to him, or was never for him.
-    pub(super) fn ends_news(&self) -> Option<airband_core::radio::Withdrawn> {
+    /// Does leaving the queue for this state end the line as news: heard, seen, or not to be read after all?
+    /// Not a state that is still on its way to him, or was never for him.
+    pub(super) fn ends_news(&self) -> bool {
         match self {
-            Aloud::Heard { .. } => Some(airband_core::radio::Withdrawn::Heard),
-            Aloud::Seen { .. } => Some(airband_core::radio::Withdrawn::Read),
-            Aloud::Dropped { why, .. } => Some(airband_core::radio::Withdrawn::NotRead { reason: *why }),
-            Aloud::No | Aloud::Waiting | Aloud::Handed { .. } => None,
+            Aloud::Heard { .. } | Aloud::Seen { .. } | Aloud::Dropped { .. } => true,
+            Aloud::No | Aloud::Waiting | Aloud::Handed { .. } => false,
         }
     }
     /// For the log: the state in a word or two.
@@ -92,17 +90,12 @@ impl Inner {
         }
         let line = format!("aloud: line {id} {} → {}", e.aloud.words(), to.words());
         let change = super::status::AloudChange { at: now_secs(), line: id.to_string(), from: e.aloud.clone(), to: to.clone() };
-        // it was news and is not any more: a notification it woke a phone with is taken down, whatever ended it
-        let ended = if e.aloud.unheard() { to.ends_news() } else { None };
+        // it was news and is not any more: a notification it woke a phone with stays there, and is not sent again
+        let ended = e.aloud.unheard() && to.ends_news();
         let was_news = e.aloud.unheard();
         e.aloud = to;
-        // seen on a radio: that radio has it done with, and only his other phones have its notification taken down
-        if let Some(why) = ended {
-            let by = match &e.aloud {
-                Aloud::Seen { radio, .. } => Some(radio.clone()),
-                _ => None,
-            };
-            self.ended.push(super::push::Ending { id: id.to_string(), why, by });
+        if ended {
+            self.ended.push(id.to_string());
         }
         self.unsaved.borrow_mut().insert(id.to_string());
         // a radio is sent the line again, to mark it, and when it stopped or started being news, to follow that

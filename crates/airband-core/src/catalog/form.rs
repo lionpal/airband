@@ -153,8 +153,18 @@ pub fn check(c: &Catalog) -> Result<(), Malformed> {
         if !plain(&m.kind) || !(m.version.is_empty() || plain(&m.version)) || c.models.iter().filter(|o| o.kind == m.kind).count() != 1 {
             return Err(Malformed::ModelName(m.kind.clone()));
         }
-        if m.files.is_empty() || m.files.iter().any(|ModelFile { path, size, sha256: sha }| path.split('/').any(|p| !part(p)) || *size == 0 || !crate::encode::is_hex(sha, 64..=64)) {
+        let bad = |ModelFile { path, size, sha256: sha }: &ModelFile| path.split('/').any(|p| !part(p)) || *size == 0 || !crate::encode::is_hex(sha, 64..=64);
+        if m.files.is_empty() || m.files.iter().any(bad) {
             return Err(Malformed::ModelFiles(m.kind.clone()));
+        }
+        // a set only some devices fetch: for systems it names, by chips named as names are, each file one no
+        // other file of the model has the path of on a device that fetches it
+        if let Some(b) = &m.by_arch {
+            let named = !b.min_os.is_empty() && b.min_os.keys().all(|os| plain(os)) && b.arch.keys().all(|a| plain(a));
+            let apart = b.sets().all(|(_, set)| set.iter().all(|f| !m.files.iter().any(|o| o.path == f.path) && set.iter().filter(|o| o.path == f.path).count() == 1));
+            if !named || !apart || b.sets().any(|(_, set)| set.iter().any(bad)) {
+                return Err(Malformed::ModelFiles(m.kind.clone()));
+            }
         }
         if !crate::links::secure(&m.base) {
             return Err(Malformed::NotHttps(m.kind.clone()));

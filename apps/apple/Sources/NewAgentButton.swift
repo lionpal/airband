@@ -20,7 +20,7 @@ struct NewAgentButton: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("New agent in \(room.name)")
+        .accessibilityLabel("New agent in \(room.name)").tip("New agent in \(room.name)")
     }
 
     private var plus: some View {

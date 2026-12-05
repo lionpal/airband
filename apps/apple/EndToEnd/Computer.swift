@@ -156,14 +156,17 @@ struct Tower {
         struct Payload: Decodable {
             struct Aps: Decodable {
                 struct Alert: Decodable { let title, body: String }
-                let alert: Alert
-                let mutableContent: Int
+                /// Nothing for one that goes to the app in the background, which is never shown.
+                let alert: Alert?
+                let mutableContent: Int?
+                let contentAvailable: Int?
                 let sound: String?
                 /// How the system is to show it when the phone cannot open it; `passive` lights nothing.
                 let interruptionLevel: String?
                 enum CodingKeys: String, CodingKey {
                     case alert, sound
                     case mutableContent = "mutable-content"
+                    case contentAvailable = "content-available"
                     case interruptionLevel = "interruption-level"
                 }
             }
@@ -178,7 +181,7 @@ struct Tower {
         /// As the extension is handed it: Apple's few words, and what it carried.
         func came() -> UNMutableNotificationContent {
             let content = UNMutableNotificationContent()
-            (content.title, content.body, content.userInfo) = (payload.aps.alert.title, payload.aps.alert.body, ["sealed": payload.sealed])
+            (content.title, content.body, content.userInfo) = (payload.aps.alert?.title ?? "", payload.aps.alert?.body ?? "", ["sealed": payload.sealed])
             return content
         }
         enum CodingKeys: String, CodingKey {

@@ -155,10 +155,10 @@ struct PictureViewer: View {
             if m.pictures.count > 1 {
                 HStack {
                     Button { step(-1) } label: { Image(systemName: "chevron.left") }.keyboardShortcut(.leftArrow, modifiers: [])
-                        .accessibilityLabel("Previous")
+                        .accessibilityLabel("Previous").tip("Previous")
                     Spacer()
                     Button { step(1) } label: { Image(systemName: "chevron.right") }.keyboardShortcut(.rightArrow, modifiers: [])
-                        .accessibilityLabel("Next")
+                        .accessibilityLabel("Next").tip("Next")
                 }
                 .buttonStyle(.plain).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
                 .padding(.horizontal, 18).frame(maxHeight: .infinity)
@@ -169,7 +169,7 @@ struct PictureViewer: View {
                     .frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle())
                     .frame(width: 52, height: 52)
             }
-            .buttonStyle(.plain).padding(.trailing, 10).padding(.top, 4).accessibilityLabel("Close").opacity(1 - away)
+            .buttonStyle(.plain).padding(.trailing, 10).padding(.top, 4).accessibilityLabel("Close").tip("Close").opacity(1 - away)
         }
         // the talk button is here too: he looks at the picture and says what he thinks, and it goes to the agent
         // that sent it
@@ -181,11 +181,13 @@ struct PictureViewer: View {
                     Image(systemName: listening ? "arrow.up" : "mic.fill").font(.system(size: 28, weight: .semibold)).foregroundStyle(Palette.ground)
                         .frame(width: 76, height: 76).background(listening ? Palette.signal : Palette.ink, in: Circle())
                 }
-                .buttonStyle(.plain).accessibilityLabel(listening ? "Send what you said" : "Talk to \(m.from) about this picture")
+                .buttonStyle(.plain).accessibilityLabel(listening ? "Send what you said" : "Talk to \(m.from) about this picture").tip(listening ? "Send what you said" : "Talk to \(m.from) about this picture")
             }
             .padding(.bottom, 26).opacity(1 - away)
         }
         .presentationBackground(.clear)
+        // on a Mac, Escape closes it
+        .closesOnEscape { dismiss() }
         .preferredColorScheme(.dark)
     }
 
@@ -327,7 +329,7 @@ private struct VideoPage: View {
                     Button { toggle() } label: {
                         Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44)
                     }
-                    .buttonStyle(.plain).accessibilityLabel(playing ? "Pause" : "Play")
+                    .buttonStyle(.plain).accessibilityLabel(playing ? "Pause" : "Play").tip(playing ? "Pause" : "Play")
                     Text(time(at)).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.8))
                     Slider(value: $at, in: 0...max(length, 0.1)) { editing in
                         scrubbing = editing

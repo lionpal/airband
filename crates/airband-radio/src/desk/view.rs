@@ -706,19 +706,19 @@ fn to_update(state: &State) -> Vec<DeskUpdate> {
 /// How many messages before a question are shown with it, as what led to it.
 const THREAD_BEFORE: usize = 5;
 
-/// How many agents are offered for his words that reached no agent.
-const ASK_CHOICES: usize = 8;
-
-/// Who his words that reached no agent may be for: the tower's guesses first, in its order; then everyone
-/// else, whoever spoke last first.
+/// Who his words that reached no agent may be for: every agent he has, so the one he meant is always there. The
+/// tower's guesses first, in its order; then the agents of the team he is in; then everyone else. Within each,
+/// whoever spoke last first.
 fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
     let mut rest: Vec<&ChatAgent> = agents.iter().copied().filter(|a| !asking.guesses.contains(&a.id)).collect();
     let spoke = |a: &ChatAgent| state.computers.iter().flat_map(|s| s.messages.iter()).filter(|m| m.agent.as_deref() == Some(a.id.as_str())).map(|m| m.at).max().unwrap_or(0);
-    rest.sort_by_key(|a| std::cmp::Reverse(spoke(a)));
+    // the team he is in: the one he picked, or the one of the agent he is looking at
+    let here = state.focus.room.clone().or_else(|| state.focus.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map(|a| a.room.clone()));
+    rest.sort_by_key(|a| (here.as_ref() != Some(&a.room), std::cmp::Reverse(spoke(a))));
     let guessed = asking.guesses.iter().filter_map(|id| agents.iter().copied().find(|a| a.id == *id));
     DeskAsk {
         text: asking.message.shown(),
-        choices: guessed.chain(rest).take(ASK_CHOICES).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
+        choices: guessed.chain(rest).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
     }
 }
 

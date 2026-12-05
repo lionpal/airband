@@ -22,10 +22,10 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.shown();
     desk.view()
 }
-fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
+pub(super) fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
     ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None }
 }
-fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
+pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
     let radio = Radio::start(link.clone(), String::new(), Arc::new(Quiet)).unwrap();
     radio.stop();
@@ -91,7 +91,7 @@ fn two() -> State {
     }
 }
 
-struct Watching(std::sync::atomic::AtomicBool);
+pub(super) struct Watching(pub(super) std::sync::atomic::AtomicBool);
 impl DeskHost for Watching {
     fn vault(&self) -> Arc<dyn crate::Vault> {
         Arc::new(crate::vault::Memory::default())
@@ -333,7 +333,7 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     let open = |links: Vec<String>, sealed: String, colours: HashMap<String, u8>| match open_notice(links, Some(sealed), colours) {
         NoticeOpening::Opened { notice } => Ok(notice),
         NoticeOpening::Plain { why } => Err(why),
-        NoticeOpening::Withdrawn { .. } => panic!("a notification to show was taken as one taking another down"),
+        NoticeOpening::Withdrawn { .. } | NoticeOpening::Counted { .. } => panic!("a notification to show was taken as one that shows nothing"),
     };
     let got = open(vec![link(&mini), link(&laptop)], seal(&question), [(format!("{}//work/shop", keys.channel), 2)].into()).unwrap();
     assert_eq!(got.buttons, NoticeButtonSet::Answers);
@@ -379,12 +379,15 @@ fn a_notification_is_opened_by_the_pairing_that_sealed_it_and_no_other() {
     // kept under the line's tag, which the tower gave the push service too; with the line's change count, for
     // the app to follow the chat to before it shows it
     assert_eq!((got.tag.clone(), got.rev), (keys.notice_tag("m1"), 7));
-    // one that takes it down when it is no longer news names the same tag, and shows nothing
+    // what an older computer sends when the line is no longer news names the same tag; nothing is shown for it,
+    // and the host leaves the notification it names where it is
     let why = Withdrawn::NotRead { reason: NotRead::Superseded };
     assert_eq!(open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why, asking: None })), Default::default()), NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why, asking: None });
     // and says how many wait on him there now, by that computer, when it says
     let fewer = open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Withdraw { id: "m1".into(), why, asking: Some(1) })), Default::default());
     assert_eq!(fewer, NoticeOpening::Withdrawn { message: "m1".into(), tag: got.tag.clone(), why, asking: Some(NoticeAsking { computer: keys.channel.clone(), asking: 1 }) });
+    // a count alone, by that computer: about no line
+    assert_eq!(open_notice(vec![link(&mini), link(&laptop)], Some(seal_as(&Pushed::Count { asking: 2 })), Default::default()), NoticeOpening::Counted { asking: NoticeAsking { computer: keys.channel.clone(), asking: 2 } });
     // not by another pairing, not as an ordinary answer from the tower, not when it is not base64 at all: each
     // with its own reason
     assert_eq!(open(vec![link(&mini), link(&stranger)], seal(&question), Default::default()), Err(NoticeTrouble::NoPairingOpensIt));
@@ -1537,6 +1540,31 @@ fn typed_words_that_have_nowhere_to_go_yet_come_back_to_him() {
 }
 
 #[test]
+fn he_is_offered_every_agent_for_words_that_reached_none_the_guesses_then_the_team_he_is_in() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let names: Vec<String> = (1..=10).map(|n| format!("shop {n}")).collect();
+    let mut agents: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "shop")).collect();
+    agents.extend([("site 1", "site"), ("site 2", "site")]);
+    let mini = station("mini", 1, &agents, Vec::new());
+    let (radio, at) = (mini.radio.clone(), mini.id());
+    let site = mini.agents.iter().find(|a| a.id == "site 1").unwrap().room.clone();
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers.push(mini);
+        state.focus.room = Some(site);
+    }
+    let host = ComputerHost { shared: desk.shared.clone(), station: at };
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop 3".into()], question: None }), ..Outgoing::of("ship it".into()) };
+    radio.store.change(|s| s.outbox.push(unplaced.clone()));
+    host.unplaced(unplaced, None, vec!["shop 3".into()]);
+    let choices: Vec<String> = desk.view().asking.unwrap().choices.into_iter().map(|c| c.id).collect();
+    // all twelve, never only the first few
+    assert_eq!(choices.len(), 12);
+    assert_eq!(choices[0], "shop 3");
+    assert!(choices[1..3].iter().all(|c| c.starts_with("site")), "{choices:?}");
+}
+
+#[test]
 fn words_waiting_to_be_told_who_they_are_for_stay_when_he_says_something_else() {
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
     let mini = station("mini", 1, &[("shop two", "shop"), ("shop three", "shop")], Vec::new());
@@ -1624,7 +1652,7 @@ fn hearing_him_however_long_it_takes_never_holds_up_the_radios_other_work() {
     let host = Arc::new(HeldOpen::default());
     let senses = Arc::new(Senses::default());
     // a listening model the host runs, not ready yet: the microphone is read to his end all the same
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), by_arch: None, with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone))));
     let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses.clone(), Kept::open("", host.clone()), None).unwrap();
     let (heard, got) = std::sync::mpsc::channel();
@@ -1652,7 +1680,7 @@ fn on_a_call_nothing_is_read_to_him_while_he_is_talking_and_it_is_read_once_he_h
     let host = Arc::new(HeldOpen::default());
     let senses = Arc::new(Senses::default());
     senses.mouth.set(Some(crate::mouth::Own::Host));
-    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
+    let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), by_arch: None, with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
     senses.ears.set(Some(crate::ears::Own::Model(crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone))));
     let radio = Radio::start_with("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=Mac".into(), host.clone(), senses.clone(), Kept::open("", host.clone()), None).unwrap();
     radio.calling.store(true, Ordering::SeqCst);
@@ -1858,7 +1886,7 @@ impl DeskHost for Readied {
         false
     }
     fn device(&self) -> HostDevice {
-        HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: "test".into(), kind: crate::engines::DeviceKind::Phone }
+        HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, arch: String::new(), os_build: "test".into(), kind: crate::engines::DeviceKind::Phone }
     }
     fn run_model(&self, _: String, _: String, job: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> {
         (job == ChoiceJob::Ears).then(|| b"ship it".to_vec())

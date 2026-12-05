@@ -85,7 +85,7 @@ with Suite("phone") as s:
     push_key = ec.generate_private_key(ec.SECP256R1()).private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
     # what the relay handed the push service, in order, and the simulator they are handed to
     pushes, state = [], {"sim": None, "newest": None, "radios": 0}
-    # the relay may send two at once (a line and the one it takes down): handed to the simulator in the order they came
+    # the relay may send two at once (a line and a count of those waiting): handed to the simulator in the order they came
     handing = threading.Lock()
 
     class Apns(http.server.BaseHTTPRequestHandler):
@@ -110,6 +110,11 @@ with Suite("phone") as s:
                 self.send_header("content-length", "0")
                 self.end_headers()
                 self.wfile.flush()
+                # a background push (a count of those waiting) shows nothing, and the simulator takes only what shows
+                # something ("no user visible content"): it is counted taken, as Apple takes it for a phone
+                if push["push_type"] == "background":
+                    push["delivered"] = True
+                    return
                 done = subprocess.run(["xcrun", "simctl", "push", state["sim"], CONTRACT["app"], path], capture_output=True, text=True, timeout=120) if state["sim"] else None
             push["delivered"] = bool(done and done.returncode == 0)
             if done and done.returncode != 0:

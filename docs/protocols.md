@@ -53,7 +53,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `reading` in the feed | not sent | a change of what reads is seen by `reads_failed` alone |
    | `POST seen` | it says "on screen" by `heard`, as 8 did, and is answered as before | it says it by `heard`, as 8 did (`OnScreen::of`) |
    | `state` on a pushed `Notice` | ignored | not said: the tile keeps what it had |
-   | `asking` on a pushed `Notice` and `withdraw` (added within 9) | ignored: no badge; a withdrawal for a line that stopped asking takes down nothing, quietly | not said: the badge counts that computer as last kept |
+   | `asking` on a pushed `Notice` and `withdraw`, and `count` (added within 9) | ignored: no badge; a `count` comes to the app in the background and is not read | not said: the badge counts that computer as last kept |
    | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
    | `who_for` on a pushed `Notice` (added within 9) | ignored: it shows `text`, which asks the same in words, and a reply typed under it is words of their own | not said: he is not woken to say who his words are for |
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
@@ -161,7 +161,7 @@ the question to him on the radio.
 |---|---|---|
 | `POST /v1/agent/permission` | `{ schema, agent, what, detail, question, until, settled_in }` → `PermissionState` | `what` finishes the words "wants to …" and is shown to him exactly as given: "run \`npm run deploy\`". `detail` is the whole request, for the more-info page. `question`, `{ text, choices, multiple }`, is set when the agent is asking him something through its harness's own asking tool: it is shown as that question with its choices, and whatever he answers is the reply. `multiple: true` lets him pick several of the choices (Claude Code's `multiSelect`, OpenCode's `multiple` or `multiselect`, an ACP form field of `type: "array"`). `until` is when the tool stops waiting and settles the request itself, in seconds since 1970, for a tool that says (`airband report --within <s>`); the tower's wait never runs past it, one that comes after it is not put to him, and an answer after it does nothing. `settled_in`, `{ record, tool, input }`, is where a tool that also shows its own prompt writes down how the call came out (Claude Code: the transcript of the agent that made the call); the tower watches it while the request is open, so one settled at the tool (answered at its keyboard, or refused by the tool itself) is closed on the phone however the hook that asked ended, and says which. |
 | `GET /v1/agent/permission/{id}?wait=<s>` | → `PermissionState` | Held open up to `wait` seconds (25 at most) or until he answers. |
-| `DELETE /v1/agent/permission/{id}?why=<unanswered\|settled-there\|ran-out\|refused-by-tool\|tool-lost>` | | The harness has stopped waiting: no answer came in time and it asks at its keyboard (`unanswered`, the default), the tool says the request was settled there (`settled-there`), the time the tool gave it (`until`) ran out (`ran-out`), the tool refused it itself by its own rules, with nobody's answer (`refused-by-tool`), or the tool could no longer be heard while the request was on his phone, so whether it still waits is not known (`tool-lost`). The card closes and says which, and the notification a phone was woken with for it is taken down. |
+| `DELETE /v1/agent/permission/{id}?why=<unanswered\|settled-there\|ran-out\|refused-by-tool\|tool-lost>` | | The harness has stopped waiting: no answer came in time and it asks at its keyboard (`unanswered`, the default), the tool says the request was settled there (`settled-there`), the time the tool gave it (`until`) ran out (`ran-out`), the tool refused it itself by its own rules, with nobody's answer (`refused-by-tool`), or the tool could no longer be heard while the request was on his phone, so whether it still waits is not known (`tool-lost`). The card closes and says which; the notification a phone was woken with for it stays, and an answer from it does nothing. |
 
 `PermissionState` is `{ id, state, message, wait_seconds, picked }`:
 
@@ -257,7 +257,7 @@ Call mode, one spoken transmission at a time:
 |---|---|---|
 | `GET /v1/radio/next` | → `Transmission`, or `null` when nothing is waiting | Held open up to 25 s. Answered only for a radio that says it is on a call (see `POST presence`). A transmission is words: the radio says them with the voice he chose on it, and the tower makes no sound. `joined=true` on the first request after he turns reading aloud on: what was said more than ten minutes before is left for the chat. `have={id}` is the last transmission the radio got: if the tower handed it another since, in an answer that never arrived, it hands that one over again. A transmission's `say` is who said it, then the line; `words` is the line alone (empty from an older tower). |
 | `POST /v1/radio/heard` | `{ id }` → `Done` | That transmission was spoken to the end. Only now is it off the queue. It means only that: a radio of `airband.radio/9` says what is on its screen with `POST seen`. (A radio of 8 also sent `heard` for each line on screen that was not his and did not wait on him, while not on a call; a tower answers that as it always did.) |
-| `POST /v1/radio/seen` | `Seen` `{ ids }` → `Done` | New in `airband.radio/9`. These lines are on screen in front of him now: every one, whatever it is. The tower decides what that does: a line that is not a question (`rules::seen_is_read`) and still waits to be read out leaves the queue as `seen` on that radio, and its notification is withdrawn from his other devices (`why: read`); a question still waits on his answer. From a radio on a call it does nothing: the call reads it out. Unknown ids are passed over. It never moves what the call is on. |
+| `POST /v1/radio/seen` | `Seen` `{ ids }` → `Done` | New in `airband.radio/9`. These lines are on screen in front of him now: every one, whatever it is. The tower decides what that does: a line that is not a question (`rules::seen_is_read`) and still waits to be read out leaves the queue as `seen` on that radio (its notifications on his devices stay where they are); a question still waits on his answer. From a radio on a call it does nothing: the call reads it out. Unknown ids are passed over. It never moves what the call is on. |
 | `POST /v1/radio/unheard` | `{ id, why }` → `Done` | It was handed over and no sound came of it. It goes back in the queue, and that radio is handed nothing for a minute. |
 | `POST /v1/radio/presence` | `Presence` `{ on_call, showing_chat }` | Where the radio stands: reading aloud on or off, the chat in front of him or not. Sent when either changes, and every quarter of a minute while the radio has nothing else to ask (the microphone is open). Every other request says the same: in the sealed request's `presence`, or for a radio paired directly in the header `x-airband-presence`. The tower infers none of it from which requests a radio makes. A radio it has not heard from for 60 s is gone. |
 | `POST /v1/radio/utterance` | `Utterance` → `Outcome` | What he said. Chat mode sends through it too. Answered at once: `{ state: "taken" }`. See "What he says". |
@@ -459,7 +459,7 @@ A message of an agent's that was to be read out while he had reading aloud on, a
 and shows the reason when he asks.
 
 `news` is set while a message of an agent's deserves a notification and is still to be heard. It goes false the
-moment the message stops being news, for the same reasons its notification is taken down, and the message is sent
+moment the message stops being news (heard, seen, a newer line, his answer, the request over), and the message is sent
 again then (its `rev` moves on), so a radio's own copy of what is news (the phone's dashboard tile) follows it.
 
 `peer`, added within `airband.radio/9`, is on a quiet line that is a message between agents on two of his
@@ -574,41 +574,44 @@ is news (still to be heard); and for a "Who is that for?" about words he said fr
 on a call or showing the chat: such a radio asks for what follows a message within a moment of getting it, and
 one that follows without showing it says so (`showing_chat: false` in its `Presence`).
 
-What is sealed is a `Pushed` (`feed.rs`): `{ "act": "show", "notice": Notice }` or `{ "act": "withdraw", id, why, asking? }`.
+What is sealed is a `Pushed` (`feed.rs`): `{ "act": "show", "notice": Notice }` or `{ "act": "count", asking }`. An
+older tower also sent `{ "act": "withdraw", id, why, asking? }` when a line stopped being news; a phone takes its
+count and leaves the notification it names where it is.
 The `Notice` is `{ id, from, agent, badge, group, team, station, text, kind, options, permission, cut, holding,
 rev, until, replacing, state, who_for, asking? }`. `state` (new in `airband.radio/9`) is what its agent is doing as it is sent, as the roster says it. `replacing` marks a notice that takes the place of the one shown under the same tag
 (the line as a model read it, after the phone was first woken with it as written): quietly, with no sound, no
 banner and the screen left dark, and not at all once he has put that one away. `text` is the line exactly as the chat shows it (cut only to fit), and `rev` the line's change
 count, which the app follows the chat to before it shows the message (`Desk::open_message`). `holding` says an
 agent waits on his answer (a request for leave, or a question through its tool): the phone shows it as Time
-Sensitive. `until` is the tool's own time for the request, if it gave one. A notification lives as long as its
-line is news. When the line stops being news, for whatever reason (`why`: `heard`, `read` on another of his
-devices, or `not_read` with the reason it left the reading queue: superseded, answered, the request over, and the
-rest), every phone woken for it but one that has it done with is sent `withdraw`: the phone removes the
-notification and shows nothing in its place. Both are kept under the line's tag (`Keys::notice_tag`, HKDF of the
-line's id with a key from the pairing secret), so the withdrawal takes the place of the notification with the push
-service and on the phone, and neither the relay nor Apple learns the line's id.
+Sensitive. `until` is the tool's own time for the request, if it gave one. Once shown, a notification stays in his
+history: when its line stops being news (heard, read on another of his devices, superseded, answered, the request
+over, and the rest) nothing is sent to any phone. An Allow or an answer given on one whose request is over does
+nothing, and he is told so (`request_over`, `stale_answer`). A notification and newer words for it are kept under
+the line's tag (`Keys::notice_tag`, HKDF of the line's id with a key from the pairing secret), so neither the relay
+nor Apple learns the line's id.
 
-`asking` (added within `airband.radio/9`, on both) is how many of this computer's agents wait on him as it is
+`asking` (added within `airband.radio/9`, on each) is how many of this computer's agents wait on him as it is
 sent: those whose roster `state` is `asking` (a question, a request for leave, or blocked on his reply), none he
 put away. It is the phone's icon badge, which counts agents waiting on him, not unread lines. Each tower knows only
 its own agents, so the phone keeps the last count of each computer (`asking.json` in the folder the app shares
 with its notification extension, by the computer's id, which is the pairing's relay channel): the extension
 sets that computer's count from each notification it opens and sets the badge to the sum; the app, whenever it
 runs, sets the count of every computer it has heard from since it started and the badge to the sum
-(`DeskView::waiting_on_you`, `DeskView::badge`). When fewer of a tower's agents wait on him and no notification
-was taken down to say so, the tower sends each phone that may show more a `withdraw` of the line that stopped
-asking (`why` `not_read` with `answered`, `dismissed` or `agent_gone`), carrying the new count, once the drop has
-lasted three seconds. Not to a radio showing the chat: its app sets its own badge. The count is sealed: the
-relay and Apple see no badge, only a quiet notification like any withdrawal. The tower seals it with a third
-key from the pairing secret (direction `push`) and asks the relay to pass it on:
+(`DeskView::waiting_on_you`, `DeskView::badge`). When fewer of a tower's agents wait on him, the tower sends each
+phone that may show more a `count` with the new count, once the drop has lasted three seconds, `quiet` and under
+no tag: Apple hands it to the app in the background (`application(_:didReceiveRemoteNotification:)`), which sets
+the badge, and nothing is shown, so no stand-in words can appear for it. iOS holds such pushes back as it likes, so
+the badge may come down late; it is right again with the next notification or when the app opens. Not to a radio
+showing the chat: its app sets its own badge. The count is sealed: the relay and Apple see no badge. The tower
+seals each with a third key from the pairing secret (direction `push`) and asks the relay to pass it on:
 
 | Call | Body → answer | Meaning |
 |---|---|---|
-| `POST /v1/channels/<channel>/push` | `{ provider, to, sealed, question, replaces, quiet, until }` → `{ sent, why }` | `to` is the phone's address, `sealed` the notification in base64 (2400 bytes at most before base64), `question` whether it is one. `replaces` is the line's tag (letters and digits, 64 at most) the push service keeps only the newest notification under (Apple's `apns-collapse-id`); `quiet` asks for no sound and no lit screen (a withdrawal); `until` (seconds since 1970) is when it stops being worth delivering. 200 sent; 400 not a request, or one of the wrong shape; 410 the address is no longer good and the tower forgets it; 429 more than 60 from this channel in ten minutes, or 240 from one internet address; 503 this relay has no such push service; 502 the service refused or could not be reached. `why` says which, as a fact (`NotPushed`: `refused` carries the service's status); the push service's own words stay in the relay's log. 403 and 404 (not this channel's tower, no such channel) carry no answer of this kind. |
+| `POST /v1/channels/<channel>/push` | `{ provider, to, sealed, question, replaces, quiet, passive, until }` → `{ sent, why }` | `to` is the phone's address, `sealed` the notification in base64 (2400 bytes at most before base64), `question` whether it is one. `replaces` is the line's tag (letters and digits, 64 at most) the push service keeps only the newest notification under (Apple's `apns-collapse-id`); `quiet` asks for nothing to be shown: Apple is handed it for the app in the background (`apns-push-type: background`, priority 5, `content-available` alone, no tag), a count; `passive` asks for it to be shown with no sound and no lit screen (newer words in place of one shown); `until` (seconds since 1970) is when it stops being worth delivering. 200 sent; 400 not a request, or one of the wrong shape; 410 the address is no longer good and the tower forgets it; 429 more than 60 from this channel in ten minutes, or 240 from one internet address; 503 this relay has no such push service; 502 the service refused or could not be reached. `why` says which, as a fact (`NotPushed`: `refused` carries the service's status); the push service's own words stay in the relay's log. 403 and 404 (not this channel's tower, no such channel) carry no answer of this kind. |
 
-The relay holds the push service's key and adds the same visible words to every notification ("airband", "New
-message", "An agent needs you" or "An earlier message is out of date"), which is what shows if the phone cannot open it. The relay and the push
+The relay holds the push service's key and adds the same visible words to every notification it shows ("airband",
+"New message" or "An agent needs you", by `question`), which is what shows if the phone cannot open it; a quiet one
+carries no words at all. The relay and the push
 service learn only that a notification was sent, when, to which phone, whether it was a question, and which earlier one (by an id that means nothing else) it takes the place of. The phone
 opens it with `open_notice` in the radio core. An answer given on the notification is an ordinary
 `POST utterance` with `re` set to the notification's `id`.
@@ -637,7 +640,7 @@ His answer from the notification is the one the app sends when he picks a candid
 (`{ state: "taken" }`, then the `Reply` in the feed and to the same id asked again). The first answer to a
 question sends the words held to the agent picked (`effect` `sent`, `settles` the question), once. Any later
 answer, from the app or a notification, sends nothing and says why in `stale_answer`. When the question is settled,
-the notification is taken down (`withdraw`, `why` `not_read` `answered`).
+the notification stays where it is.
 
 ### When the tower is away
 
