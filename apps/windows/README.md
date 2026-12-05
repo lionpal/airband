@@ -20,16 +20,15 @@ It builds the core (`airband_radio.dll`), generates its C# module into `apps/win
 and publishes the app into `apps/windows/build`, self-contained: copy that folder anywhere and run `Airband.exe`.
 `-Arm64` builds for Windows on Arm.
 
+To use it as his own copy, install it: `scripts\install-windows.ps1` (again after each build, to update it). It
+goes into `%LOCALAPPDATA%\Programs\airband` with airband in the Start menu, and it is the copy paired with his
+computers. A copy run from `apps\windows\build` in development (`apps\windows\tools\ui.ps1 -Start`) keeps a data
+folder of its own and stays out of his way: behind his windows, with no notifications, airband:// links or start at
+sign-in.
+
 ## What it keeps
 
 `%LOCALAPPDATA%\dev.airband.windows`: the core's chat and choices in `radio`, and the pairing links and keys in
 `vault`, each file sealed for him alone on this computer by the Data Protection API. A copy on another computer
 opens nothing. Beside them, empty files say how he left the window: `grid-on`, `show-whole` (Settings' "Show whole
 messages"), and `first-run-done` once he has been through the first run.
-
-## Not yet
-
-- Talking and listening: the core is told this host cannot record or play, so typing and the buttons are the way in.
-- Attaching files, starting a new agent, and the slash and @ pickers: the core has them; the window does not draw
-  them yet.
-- A push service: as on the Mac, notifications come from the app while it runs, never when it is closed.
