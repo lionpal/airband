@@ -302,6 +302,12 @@ import AppKit
         desk.look(room: room, agent: agent)
         refresh()
     }
+    /// He picked who he talks with while the conversation is on (in the car, from the list under the voice
+    /// screen): he looks at them, and what he is saying goes to them, the microphone as it is. The core's.
+    func address(agent: String?, re: String?) {
+        desk.address(agent: agent, re: re)
+        refresh()
+    }
     /// Open or close the live panel: the core keeps what it shows only while it is open.
     func showLive(_ open: Bool) {
         desk.showLive(open: open)

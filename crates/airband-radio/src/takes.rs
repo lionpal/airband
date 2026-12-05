@@ -452,6 +452,14 @@ impl Takes {
         self.delete(id);
         true
     }
+    /// Where the words of take `id` go now, while it is there.
+    pub(crate) fn aim(&self, id: &str) -> Option<Aim> {
+        self.get(id).map(|t| t.aim)
+    }
+    /// He picked someone else while he was still talking: take `id` goes to them, kept so for when it goes later.
+    pub(crate) fn aim_at(&self, id: &str, aim: Aim) {
+        self.stage(id, |t| t.aim = aim);
+    }
     /// Is there still a take `id`? Once he let it go, or his computer took it, there is not.
     pub(crate) fn has(&self, id: &str) -> bool {
         self.get(id).is_some()
@@ -641,7 +649,8 @@ impl Recorder {
 pub(crate) struct Capture {
     /// The take it is written to.
     pub(crate) id: String,
-    /// Where his words go, as he aimed them.
+    /// Where his words go, as he aimed them when the microphone opened. He may aim them elsewhere while he
+    /// talks ([`Takes::aim_at`]): what goes reads its take's.
     pub(crate) aim: Aim,
     held: Mutex<Held>,
     moved: std::sync::Condvar,

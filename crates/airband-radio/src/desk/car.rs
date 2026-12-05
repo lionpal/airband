@@ -70,6 +70,17 @@ pub fn car_opens(act: CarAct) -> Option<CarScreen> {
     act.opens()
 }
 
+/// What a tap does while the voice screen is up over the lists (an overlay, where the car can show one):
+/// picking an agent is talking with it from now on, the microphone as it is and what he is saying going to it
+/// ([`Desk::address`]), in place of opening its screen. Any other tap does what it does.
+#[uniffi::export]
+pub fn car_under_voice(act: CarAct) -> CarAct {
+    match act {
+        CarAct::Open { agent } => CarAct::Talk { agent: Some(agent), re: None, listen: false },
+        other => other,
+    }
+}
+
 /// How an agent stands, for the car, in the order they are listed: the ones waiting on him first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]
 pub enum CarState {
@@ -624,6 +635,24 @@ mod tests {
         assert!(car_fits(vec![CarScreen::Tabs, CarScreen::Agent, CarScreen::Alert]));
         assert!(!car_fits(vec![CarScreen::Tabs, CarScreen::Voice, CarScreen::Alert]));
         assert!(!car_fits(Vec::new()));
+    }
+
+    #[test]
+    fn under_the_voice_screen_picking_an_agent_talks_with_it_and_puts_up_nothing_more() {
+        let car = car_view(&team(), &[], &[], None, ROOM);
+        for (screens, act) in acts(&car) {
+            let under = car_under_voice(act.clone());
+            match act {
+                // the microphone is left as it is: picking never opens or closes it
+                CarAct::Open { agent } => assert_eq!(under, CarAct::Talk { agent: Some(agent), re: None, listen: false }),
+                other => assert_eq!(under, other),
+            }
+            // nothing but the voice screen that is up already, over the lists
+            let mut up = screens.clone();
+            up.push(CarScreen::Voice);
+            assert!(car_fits(up));
+            assert!(under.opens().is_none_or(|s| s == CarScreen::Voice));
+        }
     }
 
     #[test]
