@@ -2,6 +2,7 @@
   "builds": [
     { "app": "1.0 (105)", "where": "app-store", "radio": { "oldest": 8, "newest": 8 } },
     { "app": "1.2 (113)", "where": "app-store", "radio": { "oldest": 8, "newest": 8 } },
-    { "app": "1.3 (133)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } }
+    { "app": "1.3 (133)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
+    { "app": "1.3 (134)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } }
   ]
 }
