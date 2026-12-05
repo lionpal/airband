@@ -87,7 +87,10 @@ public sealed partial class MainWindow
         if (rowShapes.TryGetValue(item, out var was) && was == shape) return;
         rowShapes[item] = shape;
 
-        var row = new Grid { ColumnSpacing = 6 };
+        // the list's own indent under its team and its gutter on the right are given to the name: a narrow pane
+        // has little room for it
+        item.Resources["NavigationViewItemContentPresenterMargin"] = new Thickness(0, -1, 0, -1);
+        var row = new Grid { ColumnSpacing = 6, Margin = new Thickness(-12, 0, -12, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -111,24 +114,32 @@ public sealed partial class MainWindow
         row.Children.Add(words);
 
         var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
-        end.Children.Add(Marks.Dot(m.State));
-        var pin = AgentMarks.PinToggle(radio, m);
-        end.Children.Add(pin);
+        // the dot, then the tool and computer close to it, the "…", and the pin at the far right
+        var dot = Marks.Dot(m.State);
+        end.Children.Add(dot);
         if (AgentMarks.Tasks(m.Tasks) is { } tasks) end.Children.Add(tasks);
-        end.Children.Add(AgentMarks.For(radio, m));
-        var more = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(6, 4, 6, 4), Background = Palette.Clear, BorderThickness = new Thickness(0), Margin = new Thickness(2, 0, 0, 0) };
+        var marks = AgentMarks.For(radio, m);
+        end.Children.Add(marks);
+        var pin = AgentMarks.PinToggle(radio, m);
+        pin.Padding = new Thickness(4, 4, 4, 4);
+        var more = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(4, 4, 4, 4), Background = Palette.Clear, BorderThickness = new Thickness(0), Margin = new Thickness(2, 0, 0, 0) };
         var said = AirbandRadioMethods.AgentNamed(m.Callsign).Menu;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(more, said);
         ToolTipService.SetToolTip(more, said);
         var id = m.Id;
         more.Flyout = Live(() => radio.Member(id) is { } now ? Actions.RowMenu(now.agent) : null);
         end.Children.Add(more);
+        end.Children.Add(pin);
         // the pin (unless pinned) and the "…" show on the row he points at, as a Windows list's own buttons do;
         // still there to a screen reader and to the keyboard
+        // they take the place of the tool and computer while shown, so the name keeps its room the rest of the time
         void Shown(bool on)
         {
             more.Opacity = on ? 1 : 0;
+            more.Width = on ? double.NaN : 0;
             pin.Opacity = on || m.Pinned ? 1 : 0;
+            pin.Width = on || m.Pinned ? double.NaN : 0;
+            marks.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         }
         Shown(false);
         row.PointerEntered += (_, _) => Shown(true);
