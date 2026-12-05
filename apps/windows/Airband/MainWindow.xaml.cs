@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
         PairingHost.Children.Add(pairing);
 
         Keys();
+        KeepRunning();
         Activated += (_, e) => radio.SetFront(e.WindowActivationState != WindowActivationState.Deactivated);
         radio.Changed += Draw;
         radio.Problem += Tell;
@@ -60,6 +61,7 @@ public sealed partial class MainWindow : Window
     /// Brought forward: opened again, or a notification clicked.
     public void Forward()
     {
+        AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } window) window.Restore();
         Activate();
     }
@@ -90,6 +92,7 @@ public sealed partial class MainWindow : Window
         DrawNav(view);
         DrawHeader(view);
         DrawReach(view);
+        DrawTray(view);
         var showGrid = GridShown.On;
         GridButton.IsChecked = showGrid;
         ToolTipService.SetToolTip(GridButton, (showGrid ? Radio.Wording.ShowChat : Radio.Wording.ShowGrid) + " (Ctrl+G)");
@@ -206,8 +209,7 @@ public sealed partial class MainWindow : Window
         else
         {
             HeaderTitle.Text = GridShown.On ? "At work" : "Everyone";
-            var waiting = view.Rooms.SelectMany(x => x.Members).Count(x => x.State == AgentState.Asking);
-            HeaderLine.Text = waiting == 0 ? "" : $"{waiting} waiting on you";
+            HeaderLine.Text = AirbandRadioMethods.WaitingWords((uint)view.Rooms.SelectMany(x => x.Members).Count(x => x.State == AgentState.Asking));
         }
         StopButton.Visibility = view.Stoppable is null || GridShown.On ? Visibility.Collapsed : Visibility.Visible;
     }

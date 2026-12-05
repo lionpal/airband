@@ -161,3 +161,10 @@ pub fn desk_words() -> DeskWords {
         show_chat: "Show Chat".into(),
     }
 }
+
+/// How many agents wait on him, in a few words for a desktop's title and its icon's tooltip ("2 waiting on you").
+/// Empty when none does.
+#[uniffi::export]
+pub fn waiting_words(count: u32) -> String {
+    if count == 0 { String::new() } else { format!("{count} waiting on you") }
+}

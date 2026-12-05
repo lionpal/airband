@@ -54,4 +54,5 @@ fn every_team_colour_a_desk_hands_out_is_in_the_shared_list() {
     let parts = |x: Rgb| [x.red, x.green, x.blue];
     assert!(c.teams.iter().chain([&c.no_team, &c.working, &c.waiting, &c.ground, &c.ink]).flat_map(|x| parts(*x)).all(|p| (0.0..=1.0).contains(&p)));
     assert!(desk_words().how_to_pair_after.contains("paste"));
+    assert_eq!((waiting_words(0).as_str(), waiting_words(2).as_str()), ("", "2 waiting on you"));
 }

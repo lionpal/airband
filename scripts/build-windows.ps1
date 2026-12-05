@@ -20,16 +20,20 @@ if ($bindgen -notmatch [regex]::Escape("+v$uniffi")) {
 $triple = if ($Arm64) { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
 $rid = if ($Arm64) { "win-arm64" } else { "win-x64" }
 $platform = if ($Arm64) { "ARM64" } else { "x64" }
-# where cargo builds, whole: the generator and the app read the library from there
+# where cargo builds, whole: the generator reads the library from there
 $rust = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
+$generated = Join-Path $root "apps\windows\Generated"
+# The app takes a copy of the library, in this checkout: what it runs is what this checkout built. (Two checkouts of
+# this repository must not share one cargo folder: cargo knows the repository's own crates by their path inside it,
+# so it would take one checkout's build for the other's. Give a second checkout a CARGO_TARGET_DIR of its own.)
 cargo build --release -p airband-radio --target $triple
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$dll = Join-Path $rust "$triple\release\airband_radio.dll"
-
-# the module is read out of the library itself
-$generated = Join-Path $root "apps\windows\Generated"
 if (Test-Path $generated) { Remove-Item -Recurse -Force $generated }
 New-Item -ItemType Directory -Force $generated | Out-Null
+$dll = Join-Path $generated "airband_radio.dll"
+Copy-Item (Join-Path $rust "$triple\release\airband_radio.dll") $dll
+
+# the module is read out of the library itself
 uniffi-bindgen-cs --library $dll --out-dir $generated 2>&1 | Where-Object { $_ -notmatch "CSharpier" }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 # The generator names a type of the core's that a variant of the same name carries (LineMark's NotRead, NoticeHow's
@@ -48,7 +52,7 @@ foreach ($name in $named) {
 [IO.File]::WriteAllText($radioCs, $radioText)
 
 $out = Join-Path $root "apps\windows\build"
-dotnet publish apps\windows\Airband\Airband.csproj -c $Configuration -r $rid -p:Platform=$platform -p:AirbandRustTarget="$(Split-Path $dll)" -o $out --self-contained
+dotnet publish apps\windows\Airband\Airband.csproj -c $Configuration -r $rid -p:Platform=$platform -p:AirbandRustTarget="$generated" -o $out --self-contained
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Write-Host "Built: $out\Airband.exe"
 if ($Run) { Start-Process (Join-Path $out "Airband.exe") }
