@@ -77,6 +77,7 @@ public sealed partial class MainWindow : Window
         }
         Key(VirtualKey.G, () => { if (radio.View?.Paired == true) GridShown.On = !GridShown.On; });
         Key(VirtualKey.Number0, () => { if (radio.View?.Paired == true) { radio.Look(); GridShown.On = false; } });
+        AgentKeys(Key);
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
     }
 
@@ -91,6 +92,7 @@ public sealed partial class MainWindow : Window
 
         DrawNav(view);
         DrawHeader(view);
+        DrawAgents(view);
         DrawReach(view);
         DrawTray(view);
         var showGrid = GridShown.On;
@@ -134,14 +136,13 @@ public sealed partial class MainWindow : Window
                 continue;
             }
             var room = view.Listed.First(r => "room:" + r.Id == tag);
-            item.Content = TeamRow(room);
+            DrawTeamItem(item, room);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, room.Name);
             item.InfoBadge = item.IsExpanded ? null : Count(room.Unread);
             foreach (var child in item.MenuItems.OfType<NavigationViewItem>())
             {
                 var m = room.Members.First(x => "agent:" + x.Id == (string)child.Tag);
-                child.Content = AgentRow(m, room);
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(child, $"{m.Callsign}, {AirbandRadioMethods.SpokenState(m.State)}");
+                DrawAgentItem(child, m, room);
                 child.InfoBadge = Count(m.Unread);
             }
         }
@@ -157,16 +158,6 @@ public sealed partial class MainWindow : Window
         row.Children.Add(new Border { Width = 4, Height = 16, CornerRadius = new CornerRadius(2), Background = Palette.Brush(Palette.Team(room.Colour)) });
         row.Children.Add(new TextBlock { Text = room.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(Marks.Dot(room.State, room.Working));
-        return row;
-    }
-
-    static FrameworkElement AgentRow(DeskMember m, DeskRoom room)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        row.Children.Add(Marks.Badge(m.Badge, room.Colour, 20));
-        row.Children.Add(new TextBlock { Text = m.Callsign, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 150 });
-        row.Children.Add(Marks.Dot(m.State));
-        ToolTipService.SetToolTip(row, string.IsNullOrEmpty(m.Question) ? m.Doing ?? AirbandRadioMethods.SpokenState(m.State) : m.Question);
         return row;
     }
 

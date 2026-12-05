@@ -1,0 +1,360 @@
+// The window's part in starting, managing and taking over agents, as on the Mac (AgentsMenu.swift, AgentMenu.swift,
+// FeedView+Top.swift): each agent's row in the list with what it runs on, its pin, its task ring, its tool and
+// computer, and its menu (right-click, or the "…" that shows on it); a "+" at the end of each team's row and its
+// menu (Rename team); New agent (Ctrl+N) and the agents he put away at the foot of the list; at the top of one
+// agent's chat its own menu in place of Stop; Poke; the agents he pinned, on the view of everyone; and the way to
+// start one when there are none.
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using uniffi.airband_core;
+using uniffi.airband_radio;
+using Windows.System;
+
+namespace Airband;
+
+public sealed partial class MainWindow
+{
+    static DeskAgentWords AW => Radio.AgentWording;
+    AgentActions? agentActions;
+    AgentActions Actions => agentActions ??= new AgentActions(radio, () => Root.XamlRoot);
+
+    /// Each row of the list as last drawn, by what it showed: drawn again only when that changes, so a menu
+    /// opened from it stays open while the chat moves.
+    readonly Dictionary<NavigationViewItem, string> rowShapes = [];
+
+    AppBarButton? agentMenuButton;
+    AppBarElementContainer? pokeHolder;
+    Button? pokeButton;
+    bool pokedNow;
+    DeskPoking? pokingWas;
+    StackPanel? pinnedRow;
+    string pinnedShape = "";
+    NavigationViewItem? newAgentItem;
+    NavigationViewItem? archivedItem;
+    string archivedShape = "";
+    InfoBar? archivedBar;
+    FrameworkElement? zeroAgents;
+
+    /// Ctrl+N: a new agent, as Command-N on the Mac.
+    void AgentKeys(Action<VirtualKey, Action> key) => key(VirtualKey.N, OpenNewAgent);
+
+    void OpenNewAgent()
+    {
+        if (radio.View?.Paired == true) NewAgentDialog.Open(radio, Actions);
+    }
+
+    // Rows of the list.
+
+    /// A team's row: its colour, name and dot, then the "+" for a new agent in it; right-click for its menu.
+    void DrawTeamItem(NavigationViewItem item, DeskRoom room)
+    {
+        var online = radio.View?.Online == true;
+        var shape = string.Join("\u0001", room.Name, room.Colour, room.State, room.Working, online, radio.OnlyTool?.Id, string.Join(",", radio.UsedTools.Select(t => t.Id)));
+        if (rowShapes.TryGetValue(item, out var was) && was == shape) return;
+        rowShapes[item] = shape;
+        var row = new Grid { ColumnSpacing = 4 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(TeamRow(room));
+        if (online)
+        {
+            var plus = Actions.PlusFor(room);
+            Grid.SetColumn(plus, 1);
+            row.Children.Add(plus);
+        }
+        item.Content = row;
+        var id = room.Id;
+        item.ContextFlyout = Live(() => radio.View?.Rooms.FirstOrDefault(r => r.Id == id) is { } now ? Actions.TeamMenu(now) : null);
+    }
+
+    /// An agent's row: its badge and name with what it runs on underneath (or, while it works, what it is doing),
+    /// its dot, then its pin, task ring, tool and computer, and the "…" for its menu, which shows on the row he
+    /// points at. Right-click opens the same menu.
+    void DrawAgentItem(NavigationViewItem item, DeskMember m, DeskRoom room)
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, string.Join(", ", new[] { m.Callsign, m.Effort, m.Terminal ? AW.Terminal : "", AirbandRadioMethods.SpokenState(m.State) }.Where(s => s.Length > 0)));
+        var doing = AirbandRadioMethods.TakingOverLine(m.TakingOver) ?? m.Doing;
+        var station = m.Station is { } s ? radio.View?.Stations.FirstOrDefault(c => c.Id == s) : null;
+        var shape = string.Join("\u0001", m.Callsign, m.Badge, room.Colour, m.State, m.Model, m.Effort, m.Terminal, doing, m.Question, m.Pinned, m.Harness, m.ToolName, station?.Picture, station?.Name,
+            string.Join("\u0002", m.Tasks.Select(t => t.Title + t.Status)), m.Renames, m.Archives, m.Ends, m.CanStop, m.GivesBack, m.Held, string.Join(",", m.MoveTo), m.CannotMove);
+        if (rowShapes.TryGetValue(item, out var was) && was == shape) return;
+        rowShapes[item] = shape;
+
+        var row = new Grid { ColumnSpacing = 6 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(Marks.Badge(m.Badge, room.Colour, 20));
+
+        // the name, and one line under it: the model and how hard it thinks, or what it is doing, in green, while it works
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        words.Children.Add(new TextBlock { Text = m.Callsign, TextTrimming = TextTrimming.CharacterEllipsis });
+        var engine = string.Join(" · ", new[] { m.Effort, m.Terminal ? AW.Terminal : "" }.Where(x => x.Length > 0));
+        var lead = m.Model.Length > 0 ? m.Model + (doing != null || engine.Length > 0 ? " · " : "") : "";
+        if (lead.Length > 0 || engine.Length > 0 || doing != null)
+        {
+            var under = new TextBlock { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.Brush(Palette.Quiet) };
+            under.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = lead });
+            under.Inlines.Add(doing != null
+                ? new Microsoft.UI.Xaml.Documents.Run { Text = doing, Foreground = Palette.Brush(Palette.Signal, 0.9) }
+                : new Microsoft.UI.Xaml.Documents.Run { Text = engine });
+            words.Children.Add(under);
+        }
+        Grid.SetColumn(words, 1);
+        row.Children.Add(words);
+
+        var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+        end.Children.Add(Marks.Dot(m.State));
+        var pin = AgentMarks.PinToggle(radio, m);
+        end.Children.Add(pin);
+        if (AgentMarks.Tasks(m.Tasks) is { } tasks) end.Children.Add(tasks);
+        end.Children.Add(AgentMarks.For(radio, m));
+        var more = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(6, 4, 6, 4), Background = Palette.Clear, BorderThickness = new Thickness(0), Margin = new Thickness(2, 0, 0, 0) };
+        var said = AirbandRadioMethods.AgentNamed(m.Callsign).Menu;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(more, said);
+        ToolTipService.SetToolTip(more, said);
+        var id = m.Id;
+        more.Flyout = Live(() => radio.Member(id) is { } now ? Actions.RowMenu(now.agent) : null);
+        end.Children.Add(more);
+        // the pin (unless pinned) and the "…" show on the row he points at, as a Windows list's own buttons do;
+        // still there to a screen reader and to the keyboard
+        void Shown(bool on)
+        {
+            more.Opacity = on ? 1 : 0;
+            pin.Opacity = on || m.Pinned ? 1 : 0;
+        }
+        Shown(false);
+        row.PointerEntered += (_, _) => Shown(true);
+        row.PointerExited += (_, _) => Shown(false);
+        more.GotFocus += (_, _) => Shown(true);
+        pin.GotFocus += (_, _) => Shown(true);
+        more.LostFocus += (_, _) => Shown(false);
+        pin.LostFocus += (_, _) => Shown(false);
+        Grid.SetColumn(end, 2);
+        row.Children.Add(end);
+        row.Background = Palette.Clear;
+        ToolTipService.SetToolTip(words, string.IsNullOrEmpty(m.Question) ? doing ?? AirbandRadioMethods.SpokenState(m.State) : m.Question);
+
+        item.Content = row;
+        item.ContextFlyout = Live(() => radio.Member(id) is { } now ? Actions.RowMenu(now.agent) : null);
+    }
+
+    /// A menu made fresh from what the desk says each time it opens: never one of a moment ago.
+    static MenuFlyout Live(Func<MenuFlyout?> build)
+    {
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            if (build() is not { } now) return;
+            var items = now.Items.ToList();
+            now.Items.Clear();
+            foreach (var i in items) menu.Items.Add(i);
+        };
+        return menu;
+    }
+
+    // Everything else: drawn with the rest of the window.
+
+    void DrawAgents(DeskView view)
+    {
+        foreach (var gone in rowShapes.Keys.Where(i => i.Parent == null && !Nav.MenuItems.Contains(i) && !Nav.MenuItems.OfType<NavigationViewItem>().Any(t => t.MenuItems.Contains(i))).ToList()) rowShapes.Remove(gone);
+        DrawChatMenu(view);
+        DrawPoke(view);
+        DrawPinned(view);
+        DrawFoot(view);
+        DrawArchivedBar(view);
+        DrawZeroAgents(view);
+    }
+
+    /// The menu at the top of one agent's chat, the core's, in place of Stop (which is in it).
+    void DrawChatMenu(DeskView view)
+    {
+        if (agentMenuButton == null)
+        {
+            agentMenuButton = new AppBarButton { Icon = new FontIcon { Glyph = "" }, LabelPosition = CommandBarLabelPosition.Collapsed };
+            agentMenuButton.Flyout = Live(() => radio.View?.AgentMenu is { } menu ? Actions.ChatMenu(menu) : null);
+            HeaderBar.PrimaryCommands.Insert(0, agentMenuButton);
+            // the header itself, as the Mac's chip of the agent: a click or a right-click opens the same menu
+            {
+                var head = HeaderWords;
+                head.ContextFlyout = Live(() => radio.View?.AgentMenu is { } menu ? Actions.ChatMenu(menu) : null);
+                head.Tapped += (_, _) =>
+                {
+                    if (radio.View?.AgentMenu != null) head.ContextFlyout.ShowAt(head);
+                };
+            }
+        }
+        var shown = view.AgentMenu is { } m && !GridShown.On && radio.Member(m.Agent) is { } found ? found.agent : null;
+        agentMenuButton.Visibility = view.AgentMenu != null && !GridShown.On ? Visibility.Visible : Visibility.Collapsed;
+        var name = AirbandRadioMethods.AgentNamed(shown?.Callsign ?? HeaderTitle.Text).Menu;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(agentMenuButton, name);
+        ToolTipService.SetToolTip(agentMenuButton, name);
+        if (view.AgentMenu != null) StopButton.Visibility = Visibility.Collapsed;
+    }
+
+    /// Poke: set going again whoever has stopped without finishing, with their badges in it. Faint until someone
+    /// has; a spinner while it goes, a tick for a moment once it went, and why not when it did not.
+    void DrawPoke(DeskView view)
+    {
+        if (pokeButton == null)
+        {
+            pokeButton = new Button { MinHeight = 32, Padding = new Thickness(10, 4, 14, 4), VerticalAlignment = VerticalAlignment.Center };
+            ToolTipService.SetToolTip(pokeButton, AW.PokeHint);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(pokeButton, AW.PokeHint);
+            pokeButton.Click += (_, _) => radio.Poke();
+            pokeHolder = new AppBarElementContainer { Content = pokeButton, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            HeaderBar.PrimaryCommands.Insert(0, pokeHolder);
+        }
+        if (!Equals(view.Poking, pokingWas))
+        {
+            if (view.Poking is DeskPoking.Done && pokingWas is not DeskPoking.Done)
+            {
+                pokedNow = true;
+                var timer = DispatcherQueue.CreateTimer();
+                timer.Interval = TimeSpan.FromSeconds(1.5);
+                timer.IsRepeating = false;
+                timer.Tick += (_, _) => { pokedNow = false; if (radio.View is { } v) DrawPoke(v); };
+                timer.Start();
+            }
+            if (view.Poking is DeskPoking.Failed failed) Tell(string.Join(" ", failed.Why));
+            pokingWas = view.Poking;
+        }
+        pokeHolder!.Visibility = view.Online && !GridShown.On ? Visibility.Visible : Visibility.Collapsed;
+        var none = view.Poked.Length == 0;
+        var sending = view.Poking is DeskPoking.Sending;
+        var inside = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (!none && !pokedNow) inside.Children.Add(Pile(view.Poked, 3, 12, 20));
+        if (sending) inside.Children.Add(new ProgressRing { IsActive = true, Width = 14, Height = 14 });
+        else if (pokedNow) inside.Children.Add(new FontIcon { Glyph = "", FontSize = 13, Foreground = Palette.Brush(Palette.Signal) });
+        inside.Children.Add(new TextBlock { Text = pokedNow ? AW.Poked : AW.Poke, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        pokeButton.Content = inside;
+        pokeButton.IsEnabled = !none && !sending;
+        pokeButton.Opacity = none && !pokedNow ? 0.4 : 1;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pokeButton, none ? AW.Poke : AW.Poke + " " + string.Join(", ", view.Poked.Select(w => w.Callsign)));
+    }
+
+    /// Agents' badges, overlapping, each ringed in what is behind it: the first `most`, then how many more.
+    static FrameworkElement Pile(DeskWorker[] agents, int most, double step, double size)
+    {
+        var pile = new Canvas { Height = size, Width = size + step * (Math.Min(agents.Length, most + (agents.Length > most ? 1 : 0)) - 1) };
+        var i = 0;
+        foreach (var a in agents.Take(most))
+        {
+            var badge = Marks.Badge(a.Badge, a.Colour, size);
+            badge.BorderBrush = Palette.Brush(Palette.Raised);
+            badge.BorderThickness = new Thickness(1.5);
+            Canvas.SetLeft(badge, i++ * step);
+            pile.Children.Add(badge);
+        }
+        if (agents.Length > most)
+        {
+            var more = new Border { Height = size, MinWidth = size, CornerRadius = new CornerRadius(size * 0.3), Background = Palette.Brush(Palette.Raised), Child = new TextBlock { Text = $"+{agents.Length - most}", FontSize = size / 2, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+            Canvas.SetLeft(more, i * step);
+            pile.Children.Add(more);
+        }
+        return pile;
+    }
+
+    /// The agents he pinned, under the title on the view of everyone (the core gives none elsewhere).
+    void DrawPinned(DeskView view)
+    {
+        if (pinnedRow == null)
+        {
+            pinnedRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(-2, 6, 0, 0) };
+            HeaderWords.Children.Add(pinnedRow);
+        }
+        var pins = GridShown.On ? [] : view.Pinned;
+        var shape = string.Join(";", pins.Select(p => $"{p.Agent}|{p.Badge}|{p.Colour}|{p.State}|{p.Unread}|{p.Callsign}"));
+        pinnedRow.Visibility = pins.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (shape == pinnedShape) return;
+        pinnedShape = shape;
+        pinnedRow.Children.Clear();
+        foreach (var pin in pins) pinnedRow.Children.Add(AgentMarks.Pinned(radio, pin));
+    }
+
+    /// The foot of the list: New agent while a computer can be reached, and the agents he put away, faded and
+    /// closed until he opens them.
+    void DrawFoot(DeskView view)
+    {
+        if (newAgentItem == null)
+        {
+            // in the list's own foot, so the keyboard and a screen reader reach them as they reach the rest
+            newAgentItem = new NavigationViewItem { Content = AW.NewAgent, Icon = new FontIcon { Glyph = "" }, SelectsOnInvoked = false };
+            ToolTipService.SetToolTip(newAgentItem, AW.NewAgent + " (Ctrl+N)");
+            archivedItem = new NavigationViewItem { Icon = new FontIcon { Glyph = "" }, SelectsOnInvoked = false, Opacity = 0.7 };
+            Nav.FooterMenuItems.Add(newAgentItem);
+            Nav.FooterMenuItems.Add(archivedItem);
+            Nav.ItemInvoked += (_, e) =>
+            {
+                if (ReferenceEquals(e.InvokedItemContainer, newAgentItem)) OpenNewAgent();
+            };
+        }
+        newAgentItem.Visibility = view.Online ? Visibility.Visible : Visibility.Collapsed;
+        archivedItem!.Visibility = view.Archived.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        archivedItem.Content = $"{AW.Archived}  {view.Archived.Length}";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(archivedItem, $"{AW.Archived}, {view.Archived.Length}");
+        var shape = string.Join(";", view.Archived.Select(a => $"{a.Id}|{a.Callsign}|{a.Badge}"));
+        if (shape == archivedShape) return;
+        archivedShape = shape;
+        // closed until he opens it; each a row that opens its chat (its tag is an agent's, as in the list above)
+        archivedItem.MenuItems.Clear();
+        foreach (var a in view.Archived)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Opacity = 0.8 };
+            row.Children.Add(Marks.Badge(a.Badge, null, 20));
+            row.Children.Add(new TextBlock { Text = a.Callsign, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            var item = new NavigationViewItem { Content = row, Tag = "agent:" + a.Id };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, a.Callsign);
+            var id = a.Id;
+            var menu = new MenuFlyout();
+            var back = new MenuFlyoutItem { Text = AW.Unarchive, Icon = new FontIcon { Glyph = "" } };
+            back.Click += (_, _) => radio.Archive(id, false);
+            menu.Items.Add(back);
+            item.ContextFlyout = menu;
+            archivedItem.MenuItems.Add(item);
+        }
+    }
+
+    /// Looking at an agent he put away: its chat to read, and the way to bring it back.
+    void DrawArchivedBar(DeskView view)
+    {
+        if (archivedBar == null)
+        {
+            var back = new Button { Content = AW.Unarchive };
+            back.Click += (_, _) => { if (radio.View?.AgentMenu is { Archived: true } m) radio.Archive(m.Agent, false); };
+            archivedBar = new InfoBar { Severity = InfoBarSeverity.Informational, IsClosable = false, Title = AW.Archived, ActionButton = back };
+            Bars.Children.Add(archivedBar);
+        }
+        archivedBar.IsOpen = view.AgentMenu is { Archived: true } && !GridShown.On;
+    }
+
+    /// Paired, every computer heard from, and no agent anywhere, on the chat of everyone: the way to start one.
+    /// Not while what he sent or said is still to be dealt with, or a notification he opened is being found.
+    void DrawZeroAgents(DeskView view)
+    {
+        var show = view.NoAgents && view.Focus.Room == null && view.Focus.Agent == null && view.Sending.Length == 0 && view.Takes.Length == 0 && view.Opening == null && view.Online && !GridShown.On;
+        if (zeroAgents == null)
+        {
+            if (!show) return;
+            var column = new StackPanel { Spacing = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(32), Background = Palette.Brush(Palette.Ground), CornerRadius = new CornerRadius(16) };
+            column.Children.Add(new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/airband-256.png")), Width = 64, Height = 64 });
+            column.Children.Add(new TextBlock { Text = AW.NoAgents, FontSize = 19, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 360 });
+            var start = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Center, MinHeight = 44, Padding = new Thickness(20, 8, 20, 8) };
+            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            label.Children.Add(new FontIcon { Glyph = "", FontSize = 14 });
+            label.Children.Add(new TextBlock { Text = AW.NewAgent, FontWeight = FontWeights.SemiBold });
+            start.Content = label;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(start, AW.NewAgent);
+            start.Click += (_, _) => OpenNewAgent();
+            column.Children.Add(start);
+            // over the chat's middle; the box he types in below stays, as what he says can start one too
+            column.Margin = new Thickness(0, 0, 0, 120);
+            zeroAgents = column;
+            Body.Children.Add(zeroAgents);
+        }
+        zeroAgents.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+}
