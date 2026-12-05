@@ -106,7 +106,8 @@ impl Screen for ComputerHost {
                     place(&self.shared, &self.station, message, agent);
                 }
                 (_, gone) => {
-                    state.asking = Some(Asking { message, guesses: gone.into_iter().chain(ask).collect(), at: self.station.clone() });
+                    let all = matches!(&message.undelivered, Some(crate::NotDelivered::WhoFor { all: true, .. }));
+                    state.asking = Some(Asking { message, guesses: gone.into_iter().chain(ask).collect(), all, at: self.station.clone() });
                 }
             }
         }

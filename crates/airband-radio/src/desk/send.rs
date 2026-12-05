@@ -14,6 +14,18 @@ impl Desk {
         }
         self.shared.host.changed();
     }
+    /// He said his unplaced words go to every agent his computer read them as for ([`DeskAsk::all`]): they go
+    /// to all of those it still has, together. Nothing goes when it offered no such choice.
+    pub fn choose_all(&self) {
+        let asking = {
+            let mut state = self.shared.state.lock().unwrap();
+            if state.asking.as_ref().is_some_and(|a| a.all) { state.asking.take() } else { None }
+        };
+        if let Some(asking) = asking {
+            place_all(&self.shared, &asking.at, asking.message, asking.guesses);
+        }
+        self.shared.host.changed();
+    }
     /// He tapped "Pick agent" on words that did not go because nobody could tell who they were for, or the
     /// agent they were for is gone ([`DeskOutgoing::pick`]): he is asked who, as when they first did not go, and
     /// [`Desk::choose`] sends them there.
@@ -22,12 +34,12 @@ impl Desk {
             let mut state = self.shared.state.lock().unwrap();
             let found = state.computers.iter().find_map(|s| {
                 let o = s.radio.unsent().into_iter().find(|o| o.id == id)?;
-                let guesses = match &o.undelivered {
-                    Some(crate::NotDelivered::WhoFor { guesses, .. }) => guesses.clone(),
-                    Some(crate::NotDelivered::Elsewhere { .. }) => Vec::new(),
+                let (guesses, all) = match &o.undelivered {
+                    Some(crate::NotDelivered::WhoFor { guesses, all, .. }) => (guesses.clone(), *all),
+                    Some(crate::NotDelivered::Elsewhere { .. }) => (Vec::new(), false),
                     _ => return None,
                 };
-                Some(Asking { message: o, guesses, at: s.id() })
+                Some(Asking { message: o, guesses, all, at: s.id() })
             });
             if found.is_some() {
                 state.asking = found;
@@ -402,6 +414,19 @@ pub(super) fn place(shared: &Arc<Shared>, from: &StationId, message: Outgoing, a
     if let Some(kept) = kept {
         let _words = kept.discard(&kept_id);
     }
+}
+/// Words of his that reached the computer `from` and no agent, now for every one of `agents` that computer has:
+/// they go there together, addressed to them, with their files. The copy kept as not delivered is let go once
+/// they are on their way; when that computer has none of them now, it stays.
+fn place_all(shared: &Arc<Shared>, from: &StationId, message: Outgoing, agents: Vec<String>) {
+    let found = {
+        let state = shared.state.lock().unwrap();
+        state.computer(from).map(|c| (c.radio.clone(), agents.into_iter().filter(|a| c.agents.iter().any(|have| have.id == *a)).collect::<Vec<String>>()))
+    };
+    let Some((radio, to)) = found.filter(|(_, to)| !to.is_empty()) else { return };
+    let (kept_id, sent_from) = (message.id.clone(), message.sent_from.clone());
+    radio.queue_as(Outgoing { label: message.label, to, answers: message.answers, attachments: message.attachments, sent_from, ..Outgoing::of(message.text) }, Carry::Nothing);
+    let _words = radio.discard(&kept_id);
 }
 /// How much of each other agent's last message the tower is given, in characters, to tell who his words are for.
 const OTHER_SAID_MOST: usize = 240;
