@@ -40,8 +40,9 @@ const BEHIND_SHOWN: Duration = Duration::from_secs(2);
 pub(crate) const REQUEST_ID: usize = 16;
 
 /// A WebSocket to `url`, over the same TLS as every other request this library makes, with the same roots, for
-/// a `wss` address. Reads and writes give up after six seconds until the caller says otherwise.
-fn dial(url: &url::Url, req: tungstenite::handshake::client::Request) -> Result<Socket, ()> {
+/// a `wss` address. Reads and writes give up after six seconds until the caller says otherwise. A live voice
+/// (`voices/bidi.rs`) is reached the same way.
+pub(crate) fn dial(url: &url::Url, req: tungstenite::handshake::client::Request) -> Result<Socket, ()> {
     // a build for the end-to-end suites reaches a stand-in on this machine in the service's place
     #[cfg(feature = "stand-ins")]
     if let Some(to) = airband_io::http::stand_in(&req.uri().to_string()) {
@@ -74,12 +75,17 @@ fn dial(url: &url::Url, req: tungstenite::handshake::client::Request) -> Result<
 
 /// From here on a read waits only a moment, so audio keeps going out while answers are looked for.
 fn read_briefly(socket: &Socket) {
+    read_within(socket, GLANCE);
+}
+
+/// From here on a read on `socket` waits no longer than `wait`.
+pub(crate) fn read_within(socket: &Socket, wait: Duration) {
     match socket.get_ref() {
         MaybeTlsStream::Rustls(stream) => {
-            stream.get_ref().set_read_timeout(Some(GLANCE)).ok();
+            stream.get_ref().set_read_timeout(Some(wait)).ok();
         }
         MaybeTlsStream::Plain(tcp) => {
-            tcp.set_read_timeout(Some(GLANCE)).ok();
+            tcp.set_read_timeout(Some(wait)).ok();
         }
         _ => {}
     }

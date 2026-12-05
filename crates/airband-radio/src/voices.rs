@@ -7,6 +7,7 @@
 //! is a row and no code; one with a route of its own is one file here and its row.
 use airband_core::providers::{By, Interface, Job, Offer, Provider, Use};
 
+mod bidi;
 mod generate_content;
 mod ssml;
 mod timed_stream;
@@ -200,7 +201,7 @@ impl Reach {
 }
 
 /// Every voice interface this build speaks.
-const VOICES: &[Voicing] = &[speech::VOICING, generate_content::VOICING, ssml::VOICING, timed_stream::VOICING];
+const VOICES: &[Voicing] = &[speech::VOICING, generate_content::VOICING, ssml::VOICING, timed_stream::VOICING, bidi::VOICING];
 
 /// Does this build have the code to speak through what this offer names?
 pub fn speaks(offer: &Offer) -> bool {
@@ -236,23 +237,32 @@ mod tests {
     }
 
     /// Against a real service. VOICE_WITH is a provider's id in the catalogue, VOICE_KEY its key, and VOICE_SET
-    /// any of its settings as `field=value,field=value`:
+    /// any of its settings as `field=value,field=value`. VOICE_OFFER picks one of its voice offers by id (the
+    /// first, without):
     ///   VOICE_WITH=… VOICE_KEY=… VOICE_SET=region=… cargo test -p airband-radio -- --ignored --nocapture speaks_with
     #[test]
     #[ignore]
     fn speaks_with_a_real_service() {
         let provider = airband_core::providers::provider(&std::env::var("VOICE_WITH").unwrap()).expect("a provider in the catalogue");
-        let offer = provider.offers.iter().find(|o| o.job == Job::Voice).expect("an offer of its that speaks");
+        let picked = std::env::var("VOICE_OFFER").ok();
+        let offer = provider.offers.iter().find(|o| o.job == Job::Voice && picked.as_ref().is_none_or(|id| *id == o.id)).expect("an offer of its that speaks");
         let mut with = Use::of(&provider.id, &offer.id);
         with.key = std::env::var("VOICE_KEY").unwrap();
         for (field, value) in std::env::var("VOICE_SET").unwrap_or_default().split(',').filter_map(|s| s.split_once('=')) {
             with.set.insert(field.into(), serde_json::json!(value));
         }
         let synth = synth(&with).unwrap();
-        let (mut bytes, mut marks) = (0usize, 0usize);
-        synth.speak("Shop two is waiting.", &mut |pcm| bytes += pcm.len(), &mut |_, _| marks += 1, &|| false).unwrap();
-        println!("{}: {:.1} s of sound at {} Hz, {marks} word timings", provider.name, bytes as f32 / 2.0 / synth.rate() as f32, synth.rate());
-        assert!(bytes > synth.rate() as usize);
+        // how long to its first sound, each time: a voice that opens ahead is quicker the second time
+        for text in ["Shop two is waiting.", "The build passed and the release is ready for review."] {
+            let (mut bytes, mut marks, asked, mut first) = (0usize, 0usize, std::time::Instant::now(), None);
+            synth.speak(text, &mut |pcm| {
+                first.get_or_insert_with(|| asked.elapsed());
+                bytes += pcm.len();
+            }, &mut |_, _| marks += 1, &|| false).unwrap();
+            println!("{}: {:.1} s of sound at {} Hz, first in {:?}, {marks} word timings", provider.name, bytes as f32 / 2.0 / synth.rate() as f32, synth.rate(), first.unwrap_or_default());
+            assert!(bytes > synth.rate() as usize);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
         // and a key it does not know is said by the service's own name, from its row
         with.key = "airband-not-a-key".into();
         let why = super::synth(&with).unwrap().speak("Shop two.", &mut |_| {}, &mut |_, _| {}, &|| false).unwrap_err();
