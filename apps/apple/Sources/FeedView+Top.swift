@@ -27,6 +27,9 @@ extension FeedView {
                 }
             }
             .buttonStyle(.plain).accessibilityLabel("airband. Pairing.")
+            // some of his computers cannot be reached and another can: the rest works as usual, so a small sign
+            // rather than the banner, which is kept for when none can
+            if case .someAway = model.view.unreachable { AwaySign() }
             Spacer(minLength: 4)
             if model.paired {
                 // Poke: set going again whoever has stopped without finishing, with their badges in it. Faint
@@ -261,3 +264,37 @@ extension FeedView {
     }
 }
 
+
+/// The small sign by the logo while some of his computers cannot be reached and another can: a tap says which, and
+/// tries again.
+struct AwaySign: View {
+    @EnvironmentObject var model: RadioModel
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ask)
+                .frame(width: 32, height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.cannotReach)
+        .accessibilityIdentifier("away-sign")
+        .popover(isPresented: $open) {
+            Button {
+                model.reconnect()
+                open = false
+            } label: {
+                HStack(spacing: 8) {
+                    Text(model.cannotReach).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.soft)
+                }
+                .font(.system(size: 15, weight: .medium)).padding(16).frame(idealWidth: 280).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(model.cannotReach) Try again.")
+            .presentationCompactAdaptation(.popover).darkPage()
+        }
+        // once every computer answers again, or none does and the banner says so, the sign and what it opened go
+        .onChange(of: model.view.unreachable) { _, now in if case .someAway = now {} else { open = false } }
+    }
+}

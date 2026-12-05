@@ -172,9 +172,8 @@ pub struct DeskView {
     /// Every computer that can be reached is being reached straight, on its own network: he is at home with
     /// them, and nothing is going by the relay.
     pub near: bool,
-    /// The computers that cannot be reached right now, by name, when he is paired with more than one: so he is
-    /// told which. Empty with one computer (then `online` says it all).
-    pub away: Vec<String>,
+    /// Which of his computers cannot be reached right now, and whether any can: how loudly the screens say so.
+    pub unreachable: DeskUnreachable,
     /// The feed: reports, questions and what he said, oldest first, without the chatter not worth his attention.
     /// A message with `open` is a question still waiting on him; one with `stalled` is from an agent that stopped.
     pub feed: Vec<ChatMessage>,
@@ -448,6 +447,17 @@ pub enum IntentKind {
     /// His choices about his teams: what he called each, and where he put the agents of a folder. Never listed
     /// among what his computers do not have yet.
     Teams,
+}
+/// Which of his computers cannot be reached right now. With some of them still answering he can go on with
+/// their agents, so it is a small sign he can open; with none answering he can do nothing, so it is said aloud.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DeskUnreachable {
+    /// Every computer that has been asked answers, or none has been asked yet (still connecting).
+    Reached,
+    /// These cannot be reached, by name, and at least one other can.
+    SomeAway { computers: Vec<String> },
+    /// None can be reached: these, by name. One paired computer that is down is all of them.
+    AllAway { computers: Vec<String> },
 }
 /// One thing his computers are to be told, and the computers that do not have it yet.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

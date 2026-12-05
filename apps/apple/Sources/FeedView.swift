@@ -185,8 +185,9 @@ struct FeedView: View {
                                 Text(Words.connecting).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
                             }
                             .padding(.horizontal, 12).padding(.vertical, 5).frosted(Capsule())
-                        } else if !model.online || !model.view.away.isEmpty {
-                            // a tap tries again at once. With several computers it says which
+                        } else if case .allAway = model.view.unreachable {
+                            // none of his computers can be reached, so nothing can be done: said here, and a tap
+                            // tries again at once. With several it says which. Some away is the sign in the header
                             Button { model.reconnect() } label: {
                                 HStack(spacing: 6) {
                                     Text(model.cannotReach).foregroundStyle(Palette.ask)

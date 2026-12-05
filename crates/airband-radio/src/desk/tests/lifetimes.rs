@@ -168,10 +168,10 @@ fn a_computer_that_refuses_this_phone_is_told_by_what_it_said_and_the_others_are
     let desk = desk_with(vec![(link(1), tower("studio")), (link(2), refusing.clone())]);
     desk.set_links(vec![link(1), link(2)]);
     assert!(answered(&desk, &link(1)));
-    let mut away = Vec::new();
+    let mut away = DeskUnreachable::Reached;
     for _ in 0..300 {
-        away = looked(&desk, None, None).away;
-        if !away.is_empty() {
+        away = looked(&desk, None, None).unreachable;
+        if away != DeskUnreachable::Reached {
             break;
         }
         thread::sleep(Duration::from_millis(10));
@@ -181,7 +181,7 @@ fn a_computer_that_refuses_this_phone_is_told_by_what_it_said_and_the_others_are
     let id = desk.shared.state.lock().unwrap().computers[1].id().to_string();
     desk.stop();
     assert!(asked >= 1, "the refusing computer was not asked through its own connection");
-    assert_eq!(away, ["computer 2"], "only the computer that refused is out of reach");
+    assert_eq!(away, DeskUnreachable::SomeAway { computers: vec!["computer 2".into()] }, "only the computer that refused is out of reach");
     // he is told what it said, not that it cannot be reached
     assert_eq!(told, "Update the app to reach computer 2.");
     assert_eq!(update, [DeskUpdate { computer: id, update: Update::App }]);

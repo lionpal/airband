@@ -280,7 +280,6 @@ impl Desk {
         }
         let tools = crate::services::coding_tools();
         let used: Vec<crate::services::CodingTool> = self.shared.chooser.tools().iter().filter_map(|id| tools.iter().find(|t| t.id == *id).cloned()).collect();
-        let away: Vec<String> = if state.computers.len() > 1 { state.computers.iter().filter(|s| s.tried && !s.online).map(|s| state.computer_name(&s.id())).collect() } else { Vec::new() };
         let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
         let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: m.seen, sending: m.sending });
         let composer = super::compose::composer(&state, &all, &rooms, &listed, &agents);
@@ -316,7 +315,7 @@ impl Desk {
             no_agents: rooms.is_empty() && state.computers.iter().any(|s| s.online) && state.computers.iter().all(|s| s.tried),
             demo: state.computers.iter().any(Computer::is_demo),
             near: !state.computers.iter().any(Computer::is_demo) && state.computers.iter().any(|s| s.online) && state.computers.iter().filter(|s| s.online).all(|s| s.radio.near()),
-            away,
+            unreachable: unreachable(&state),
             poked,
             feed,
             rooms,
@@ -656,6 +655,19 @@ fn cannot_reach(state: &State) -> String {
         _ => Some(crate::UNREACHED.to_string()),
     };
     refusing.into_iter().chain(silent).collect::<Vec<_>>().join(" ")
+}
+
+/// Which of his computers cannot be reached, and whether another still can. Nothing while none has answered and
+/// one is still being asked for the first time: that is connecting, not out of reach.
+fn unreachable(state: &State) -> DeskUnreachable {
+    let away: Vec<String> = state.computers.iter().filter(|c| c.tried && !c.online).map(|c| state.computer_name(&c.id())).collect();
+    let connecting = state.computers.iter().any(|c| !c.tried);
+    match (away.is_empty(), state.computers.iter().any(|c| c.online)) {
+        (true, _) => DeskUnreachable::Reached,
+        (false, true) => DeskUnreachable::SomeAway { computers: away },
+        (false, false) if connecting => DeskUnreachable::Reached,
+        (false, false) => DeskUnreachable::AllAway { computers: away },
+    }
 }
 
 /// The computers that cannot talk to this phone until one of the two is updated, and which.
