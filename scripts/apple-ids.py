@@ -18,6 +18,9 @@ group.dev.airband; then on dev.airband.app, dev.airband.app.notify and dev.airba
 Configure → tick it.
 scripts/testflight.sh checks that both signing profiles carry it.
 
+    scripts/apple-ids.py certificate <serial>                the id of a signing certificate
+    scripts/apple-ids.py mac-profile <certificate id> <file>   a Mac App Store profile (scripts/testflight-mac.sh)
+
 Safe to run again: what is already there is left alone. Uses the App Store Connect API key named in the
 environment (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH), as scripts/testflight.sh does. Needs PyJWT with
 cryptography (pip3 install 'pyjwt[crypto]').
@@ -27,6 +30,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import jwt
@@ -69,9 +73,28 @@ def certificate(serial):
     sys.exit(f"Apple has no certificate with serial {serial} for this team")
 
 
+def mac_profile(certificate_id, out):
+    """A Mac App Store profile for dev.airband.app (the Mac app is the same app as the iPhone's), made with that
+    certificate and no other, written to `out`. Each run makes a new one and deletes the ones it made before,
+    which Apple lists by the name it is given."""
+    import base64
+    name = "airband mac app store"
+    bundle = [b for b in call("GET", "/bundleIds?filter[identifier]=dev.airband.app&limit=50")["data"] if b["attributes"]["identifier"] == "dev.airband.app"][0]["id"]
+    for old in call("GET", f"/profiles?filter[name]={urllib.parse.quote(name)}&limit=50")["data"]:
+        call("DELETE", f"/profiles/{old['id']}")
+    made = call("POST", "/profiles", {"data": {"type": "profiles", "attributes": {"name": name, "profileType": "MAC_APP_STORE"}, "relationships": {
+        "bundleId": {"data": {"type": "bundleIds", "id": bundle}},
+        "certificates": {"data": [{"type": "certificates", "id": certificate_id}]}}}})
+    with open(out, "wb") as f:
+        f.write(base64.b64decode(made["data"]["attributes"]["profileContent"]))
+    print(made["data"]["attributes"]["name"])
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "certificate":
         return certificate(sys.argv[2])
+    if len(sys.argv) == 4 and sys.argv[1] == "mac-profile":
+        return mac_profile(sys.argv[2], sys.argv[3])
     for identifier, (name, wanted) in IDS.items():
         found = [b for b in call("GET", f"/bundleIds?filter[identifier]={identifier}&limit=50")["data"] if b["attributes"]["identifier"] == identifier]
         if found:
