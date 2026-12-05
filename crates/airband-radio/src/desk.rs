@@ -15,6 +15,8 @@ mod car;
 pub(crate) mod colours;
 mod compose;
 pub use compose::{DeskComposer, DeskMicHint};
+mod composer_words;
+pub use composer_words::*;
 mod demo;
 mod desktop;
 pub use desktop::*;

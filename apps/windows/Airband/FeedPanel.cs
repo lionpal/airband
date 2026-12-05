@@ -40,42 +40,10 @@ sealed partial class FeedPanel : Grid
         SetRow(working, 1);
         Children.Add(working);
 
-        var composer = new Grid { Padding = new Thickness(16, 6, 16, 14), RowSpacing = 6, ColumnSpacing = 8 };
-        composer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        composer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        composer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        composer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var said = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        said.Children.Add(line);
-        said.Children.Add(letGo);
-        letGo.Click += (_, _) => radio.Pick(null);
-        ToolTipService.SetToolTip(letGo, "Let go");
-        SetColumnSpan(said, 2);
-        composer.Children.Add(said);
-        SetRow(box, 1);
-        composer.Children.Add(box);
-        send.Content = new FontIcon { Glyph = "", FontSize = 16 };
-        send.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
-        ToolTipService.SetToolTip(send, "Send (Enter)");
-        SetRow(send, 1);
-        SetColumn(send, 1);
-        composer.Children.Add(send);
+        // the box he types in and all around it (Composer.cs)
+        var composer = Composer();
         SetRow(composer, 2);
         Children.Add(composer);
-
-        send.Click += (_, _) => Send();
-        // Enter sends, Shift+Enter starts a new line, as in a chat
-        box.PreviewKeyDown += (_, e) =>
-        {
-            var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-            if (e.Key == VirtualKey.Enter && !shift)
-            {
-                e.Handled = true;
-                Send();
-            }
-        };
-        // Escape lets go of the message he picked
-        box.KeyboardAccelerators.Add(Accelerator(VirtualKey.Escape, () => radio.Pick(null)));
     }
 
     static KeyboardAccelerator Accelerator(VirtualKey key, Action act)
@@ -94,15 +62,6 @@ sealed partial class FeedPanel : Grid
         style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         style.Setters.Add(new Setter(Control.IsTabStopProperty, false));
         return style;
-    }
-
-    void Send()
-    {
-        var text = box.Text.Trim();
-        if (text.Length == 0) return;
-        box.Text = "";
-        // nothing could take them yet: his words go back where he typed them
-        if (radio.Send(text) is { } back) box.Text = back;
     }
 
     public void Draw(DeskView view)
@@ -132,6 +91,8 @@ sealed partial class FeedPanel : Grid
             fresh.Add(was.line);
         }
         foreach (var gone in drawn.Keys.Where(k => !keep.Contains(k)).ToList()) drawn.Remove(gone);
+        // what he sent that has not reached the tower yet (Outgoing.cs)
+        fresh.AddRange(Unsent(view));
         var newest = list.Items.LastOrDefault();
         Sync(fresh);
         // something new at the foot: all of it in view, once it is laid out
@@ -139,17 +100,13 @@ sealed partial class FeedPanel : Grid
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => list.ScrollIntoView(fresh[^1], ScrollIntoViewAlignment.Leading));
 
         empty.Text = Radio.Wording.NoMessages;
-        empty.Visibility = view.Feed.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        empty.Visibility = view.Feed.Length == 0 && view.Sending.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var names = view.Working.Select(w => w.Callsign).ToArray();
         working.Text = names.Length == 0 ? "" : AirbandRadioMethods.WorkingWords(names, (uint)view.Working.Sum(w => w.Subagents));
         working.Visibility = names.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
-        box.PlaceholderText = view.Composer.Placeholder;
-        line.Text = view.Composer.Line ?? "";
-        line.Visibility = view.Composer.Line is null ? Visibility.Collapsed : Visibility.Visible;
-        letGo.Visibility = picked is null ? Visibility.Collapsed : Visibility.Visible;
-        if (picked != null && FocusManager.GetFocusedElement(XamlRoot) is not TextBox) box.Focus(FocusState.Programmatic);
+        DrawComposer(view);
     }
 
     /// The list made to hold these lines in this order, moving as little as it can: a line already there stays.

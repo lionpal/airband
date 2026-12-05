@@ -98,6 +98,7 @@ sealed partial class Radio : DeskHost
         if (front == on) return;
         front = on;
         if (!on) return;
+        CheckClipboard();
         Refresh();
         Task.Run(Desk.Wake);
     }
