@@ -22,7 +22,10 @@ public partial class App : Application
         Scheme.Register();
         window = new MainWindow(Radio.Shared);
         Notices.Forward = () => window.Forward();
-        window.Activate();
+        // development only: a copy being driven while he uses the computer opens behind his windows and never takes
+        // his keyboard (apps\windows\tools\ui.ps1 -Start sets this)
+        if (Environment.GetEnvironmentVariable("AIRBAND_DEV_BEHIND") is { Length: > 0 }) window.Behind();
+        else window.Activate();
         Opened(AppInstance.GetCurrent().GetActivatedEventArgs(), true);
         // a second copy, opened while this one runs, hands over what it was opened with
         AppInstance.GetCurrent().Activated += (_, e) => window.DispatcherQueue.TryEnqueue(() => Opened(e, false));

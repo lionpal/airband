@@ -10,7 +10,8 @@ param([string]$Name, [switch]$Toggle, [switch]$Select, [switch]$Expand, [string]
       [string]$Exe = (Join-Path $PSScriptRoot "..\build\Airband.exe"))
 $Exe = [IO.Path]::GetFullPath($Exe)
 if ($Stop) { Get-Process | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force; "stopped"; exit }
-if ($Start) { Start-Process $Exe; Start-Sleep -Seconds 6; "started"; exit }
+# it opens behind his windows and never takes his keyboard (the app reads AIRBAND_DEV_BEHIND)
+if ($Start) { $env:AIRBAND_DEV_BEHIND = "1"; Start-Process $Exe; Start-Sleep -Seconds 6; "started"; exit }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $p = Get-Process | Where-Object { $_.Path -eq $Exe -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if (-not $p) { Write-Error "no window of $Exe"; exit 1 }

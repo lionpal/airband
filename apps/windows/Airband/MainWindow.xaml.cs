@@ -29,7 +29,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "airband.ico"));
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 760));
+        FirstSize();
         if (AppWindow.Presenter is OverlappedPresenter window)
         {
             // the list and a chat that keeps a phone's width at least
