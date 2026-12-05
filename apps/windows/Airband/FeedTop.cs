@@ -22,8 +22,8 @@ sealed partial class FeedPanel
     LivePanel live = null!;
     readonly StackPanel blank = new() { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 420, Padding = new Thickness(32, 0, 32, 0) };
     string blankShape = "";
-    readonly Border connecting = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 8), Padding = new Thickness(12, 5, 12, 5), CornerRadius = new CornerRadius(14), Background = Palette.Brush(Palette.Raised, 0.92), Visibility = Visibility.Collapsed };
-    readonly Button back = new() { Width = 40, Height = 40, Padding = new Thickness(0), CornerRadius = new CornerRadius(20), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, 6, 0, 0), Background = Palette.Brush(Palette.Field), BorderThickness = new Thickness(0), Visibility = Visibility.Collapsed };
+    readonly Border connecting = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 8), Padding = new Thickness(12, 5, 12, 5), CornerRadius = new CornerRadius(14), Background = Frost.Brush(), Visibility = Visibility.Collapsed };
+    readonly Button back = new() { Width = 40, Height = 40, Padding = new Thickness(0), CornerRadius = new CornerRadius(20), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, 6, 0, 0), Background = Frost.Brush(), BorderThickness = new Thickness(0), Visibility = Visibility.Collapsed };
     readonly InfoBadge elsewhere = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -4, -5, 0), IsHitTestVisible = false };
     readonly Grid behind = new() { Background = Palette.Brush(Palette.Ground), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly Border edge = new() { Width = 24, HorizontalAlignment = HorizontalAlignment.Left, Background = Palette.Clear, ManipulationMode = ManipulationModes.TranslateX };
@@ -145,7 +145,7 @@ sealed partial class FeedPanel
         elsewhere.HorizontalAlignment = HorizontalAlignment.Left;
         var name = view.UnreadElsewhere > 0 ? $"{Radio.Feed.AllTeams}, {view.UnreadElsewhere} unread" : Radio.Feed.AllTeams;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(back, name);
-        ToolTipService.SetToolTip(back, name + " (Ctrl+0)");
+        ToolTipService.SetToolTip(back, name + " (Alt+Left)");
         edge.Visibility = inside ? Visibility.Visible : Visibility.Collapsed;
         // room over the first line for the way back
         list.Padding = new Thickness(12, inside ? 50 : 0, 12, 8);

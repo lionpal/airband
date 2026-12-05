@@ -42,6 +42,7 @@ static class DevSamples
             Line("dev-peer", "demo shop one", "Asked the site agent on the Mac mini for the new header sizes.", 20) with { Peer = new ChatPeer("dev-thread", []) },
             Line("dev-several", "demo shop two", "Which of these should go in the release notes?", 12) with { NeedsYou = true, Open = true, Multiple = true, Options = ["Tax on totals", "Faster signup", "Merged accounts"], Recommended = 1, Badge = "S2", Colour = 0 },
             Line("dev-apart", "demo site one", "Run the database migration now?", 8) with { NeedsYou = true, Open = true, Options = ["Yes", "Later"], OwnSession = true, AnswerApart = true, Agent = "demo-site-1", Badge = "S1", Colour = 1 },
+            Line("dev-leave", "demo shop one", "Run this command?\n\n" + string.Join("\n", Enumerable.Range(1, 18).Select(i => $"psql staging -c \"update orders set refunded = true where batch = {i}\"")), 7) with { NeedsYou = true, Open = true, Permission = true, Options = ["Allow", "Deny"] },
             Line("dev-queued", "you", "When you are done, update the changelog too.", 6) with { His = true, To = ["demo shop one"], ToAgents = ["demo-shop-1"], Queued = true, Agent = null },
             Line("dev-held", "you", "Use the staging database for this.", 5) with { His = true, To = ["demo site one"], ToAgents = ["demo-site-1"], HeldThere = true, Agent = null },
         };
