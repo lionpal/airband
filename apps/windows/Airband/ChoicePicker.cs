@@ -416,6 +416,8 @@ sealed partial class ToolsPicker : StackPanel
                 var on = radio.Tools.Contains(tool.Id);
                 var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
                 head.Children.Add(new FontIcon { Glyph = on ? "\uEC61" : "\uEA3A", FontSize = 20, Foreground = Palette.Brush(on ? Palette.Ink : Palette.Dim) });
+                // the tool's own mark, as its agents' rows show it (AgentMarks.Drawn.cs)
+                if (AgentMarks.Drawn(tool.Id, 24, Palette.Ink) is { } mark) head.Children.Add(mark);
                 head.Children.Add(new TextBlock { Text = tool.Name, FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
                 var button = new Button
                 {

@@ -1,7 +1,7 @@
 // What he sent that is still on its way or was not delivered, at the foot of the chat, as `Unsent` in
 // Messages.swift draws it on the Mac. Once it has been trying a while it says how the last try went; one not
-// delivered says why, in the core's line, and stays: to try again, copy or delete, to pick who it is for, and to
-// take over the agent it did not reach when the core says that can be done.
+// delivered says why, in the core's line, and stays: to play it again when he said it aloud, to try again, copy or
+// delete, to pick who it is for, and to take over the agent it did not reach when the core says that can be done.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -23,7 +23,7 @@ sealed partial class FeedPanel
         {
             var shape = string.Join("\u0001", o.Shown, o.Stage, o.NotDelivered, o.TakeOver, o.Pick, o.Trying, o.TryingSince, o.Recording,
                 string.Join(",", o.Pictures.Select(p => p.OnPhone)), string.Join(",", o.Files.Select(f => f.Name + f.Sent)),
-                o.TakeOver is { } t ? radio.Member(t)?.agent.Callsign : null);
+                o.TakeOver is { } t ? radio.Member(t)?.agent.Callsign : null, radio.PlayingTake == o.Id);
             if (!unsent.TryGetValue(o.Id, out var was) || was.shape != shape) unsent[o.Id] = was = (shape, Outgoing(o));
             lines.Add(was.line);
         }
@@ -74,6 +74,8 @@ sealed partial class FeedPanel
         {
             column.Children.Add(Small(why, Palette.Ask));
             var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, HorizontalAlignment = HorizontalAlignment.Right };
+            // what he said aloud: its recording, to hear again (FeedTakes.cs)
+            if (o.Recording) acts.Children.Add(PlayRecording(o.Id));
             acts.Children.Add(Act(Said.Delete, Palette.Quiet, () => radio.DiscardUnsent(o)));
             acts.Children.Add(Act(Said.Copy, Palette.Quiet, () => Radio.Copy(o.Text)));
             acts.Children.Add(o.Pick ? Act(Said.PickAgent, Palette.Ink, () => radio.PickFor(o)) : Act(Said.TryAgain, Palette.Ink, () => radio.SendAgain(o)));

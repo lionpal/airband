@@ -34,7 +34,6 @@ public sealed partial class MainWindow
     NavigationViewItem? newAgentItem;
     NavigationViewItem? archivedItem;
     string archivedShape = "";
-    InfoBar? archivedBar;
 
     /// Ctrl+N: a new agent, as Command-N on the Mac.
     void AgentKeys(Action<VirtualKey, Action> key)
@@ -169,7 +168,6 @@ public sealed partial class MainWindow
         DrawPoke(view);
         DrawPinned(view);
         DrawFoot(view);
-        DrawArchivedBar(view);
     }
 
     /// The menu at the top of one agent's chat, the core's, in place of Stop (which is in it).
@@ -319,18 +317,5 @@ public sealed partial class MainWindow
             item.ContextFlyout = menu;
             archivedItem.MenuItems.Add(item);
         }
-    }
-
-    /// Looking at an agent he put away: its chat to read, and the way to bring it back.
-    void DrawArchivedBar(DeskView view)
-    {
-        if (archivedBar == null)
-        {
-            var back = new Button { Content = AW.Unarchive };
-            back.Click += (_, _) => { if (radio.View?.AgentMenu is { Archived: true } m) radio.Archive(m.Agent, false); };
-            archivedBar = new InfoBar { Severity = InfoBarSeverity.Informational, IsClosable = false, Title = AW.Archived, ActionButton = back };
-            Bars.Children.Add(archivedBar);
-        }
-        archivedBar.IsOpen = view.AgentMenu is { Archived: true } && !GridShown.On;
     }
 }

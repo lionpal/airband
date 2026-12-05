@@ -10,7 +10,8 @@ namespace Airband;
 
 static class DevSamples
 {
-    /// 1: a line of each kind; offline: no computer answering; noagents: paired, and no agent anywhere.
+    /// 1: a line of each kind; offline: no computer answering; noagents: paired, and no agent anywhere; archived: an
+    /// agent's chat as if he had put it away.
     static readonly string? mode = Environment.GetEnvironmentVariable("AIRBAND_DEV_SAMPLES");
     static readonly bool on = mode == "1";
     static readonly ulong now = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -30,6 +31,8 @@ static class DevSamples
     {
         if (mode == "offline") return view with { Feed = [], Sending = [], Takes = [], Online = false, Connecting = false, Opening = null };
         if (mode == "noagents") return view with { Feed = [], Sending = [], Takes = [], Online = true, Connecting = false, NoAgents = true, Opening = null, Working = [] };
+        // archived: the chat of any one agent drawn as one he put away, with the way to bring it back in place of the box
+        if (mode == "archived") return view.AgentMenu is { } menu ? view with { AgentMenu = menu with { Archived = true } } : view;
         if (!on || view.Focus.Room != null || view.Focus.Agent != null) return view;
         var lines = new List<ChatMessage>(view.Feed)
         {
