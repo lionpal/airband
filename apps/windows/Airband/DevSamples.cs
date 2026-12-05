@@ -11,7 +11,8 @@ namespace Airband;
 static class DevSamples
 {
     /// 1: a line of each kind; offline: no computer answering; noagents: paired, and no agent anywhere; archived: an
-    /// agent's chat as if he had put it away.
+    /// agent's chat as if he had put it away; hidden: as if he had hid it, with two agents listed as hidden;
+    /// computers, computers3: one other computer, or three, that each agent can move to (the demo has one computer).
     static readonly string? mode = Environment.GetEnvironmentVariable("AIRBAND_DEV_SAMPLES");
     static readonly bool on = mode == "1";
     static readonly ulong now = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -33,6 +34,8 @@ static class DevSamples
         if (mode == "noagents") return view with { Feed = [], Sending = [], Takes = [], Online = true, Connecting = false, NoAgents = true, Opening = null, Working = [] };
         // archived: the chat of any one agent drawn as one he put away, with the way to bring it back in place of the box
         if (mode == "archived") return view.AgentMenu is { } menu ? view with { AgentMenu = menu with { Archived = true } } : view;
+        // hidden: the same with Show
+        if (mode == "hidden") return view.AgentMenu is { } shown ? view with { AgentMenu = shown with { Hidden = true, Items = [new DeskMenuItem.Show()] } } : view;
         if (!on || view.Focus.Room != null || view.Focus.Agent != null) return view;
         var lines = new List<ChatMessage>(view.Feed)
         {
@@ -54,4 +57,16 @@ static class DevSamples
         var working = view.Working.Length > 0 ? view.Working : [new DeskWorker("demo-site-2", "demo site two", "S2", 2, "shrinking the photos", 2), new DeskWorker("demo-shop-1", "demo shop one", "S1", 0, "running the payment tests", 0)];
         return view with { Feed = lines.ToArray(), Whole = whole, Files = files, Sending = sending.ToArray(), Working = working };
     }
+
+    /// The list of agents: with mode hidden, the first two of the demo's listed as hidden too.
+    public static DeskView Listed(DeskView view) =>
+        mode == "hidden" ? view with { Hidden = [.. view.Rooms.SelectMany(r => r.Members).Take(2).Select(m => new DeskArchived(m.Id, m.Callsign, m.Badge))] } : view;
+
+    /// The computers an agent can move to: with mode computers, one more than the core says; computers3, three.
+    public static DeskComputer[] Computers(DeskMember agent) => mode switch
+    {
+        "computers" => [.. agent.MoveToComputers, new DeskComputer("dev-studio", "Studio", MachineShape.Studio, ComputerPicture.Studio)],
+        "computers3" => [.. agent.MoveToComputers, new DeskComputer("dev-studio", "Studio", MachineShape.Studio, ComputerPicture.Studio), new DeskComputer("dev-mini", "Mac mini", MachineShape.Mini, ComputerPicture.Mini), new DeskComputer("dev-pc", "Desktop PC", MachineShape.Unknown, ComputerPicture.Pc)],
+        _ => agent.MoveToComputers,
+    };
 }

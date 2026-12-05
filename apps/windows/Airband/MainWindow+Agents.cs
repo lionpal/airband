@@ -1,9 +1,9 @@
 // The window's part in starting, managing and taking over agents, as on the Mac (AgentsMenu.swift, AgentMenu.swift,
 // FeedView+Top.swift): each agent's row in the list with what it runs on, its pin, its task ring, its tool and
 // computer, and its menu (right-click, or the "…" that shows on it); a "+" at the end of each team's row and its
-// menu (Rename team); New agent (Ctrl+N) and the agents he put away at the foot of the list; at the top of one
-// agent's chat its own menu in place of Stop; Poke; the agents he pinned, on the view of everyone; and the way to
-// start one when there are none.
+// menu (Rename team); New agent (Ctrl+N), the agents he put away and the ones he hid at the foot of the list; at the
+// top of one agent's chat its own menu in place of Stop; Poke; the agents he pinned, on the view of everyone; and the
+// way to start one when there are none.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -34,6 +34,8 @@ public sealed partial class MainWindow
     NavigationViewItem? newAgentItem;
     NavigationViewItem? archivedItem;
     string archivedShape = "";
+    NavigationViewItem? hiddenItem;
+    string hiddenShape = "";
 
     /// Ctrl+N: a new agent, as Command-N on the Mac.
     void AgentKeys(Action<VirtualKey, Action> key)
@@ -167,7 +169,7 @@ public sealed partial class MainWindow
         DrawChatMenu(view);
         DrawPoke(view);
         DrawPinned(view);
-        DrawFoot(view);
+        DrawFoot(DevSamples.Listed(view));
     }
 
     /// The menu at the top of one agent's chat, the core's, in place of Stop (which is in it).
@@ -288,21 +290,31 @@ public sealed partial class MainWindow
             archivedItem = new NavigationViewItem { Icon = new FontIcon { Glyph = "" }, SelectsOnInvoked = false, Opacity = 0.7 };
             Nav.FooterMenuItems.Add(newAgentItem);
             Nav.FooterMenuItems.Add(archivedItem);
+            // the ones he hid, apart from those: not followed at all, still running
+            hiddenItem = new NavigationViewItem { Icon = new FontIcon { Glyph = "" }, SelectsOnInvoked = false, Opacity = 0.7 };
+            Nav.FooterMenuItems.Add(hiddenItem);
             Nav.ItemInvoked += (_, e) =>
             {
                 if (ReferenceEquals(e.InvokedItemContainer, newAgentItem)) OpenNewAgent();
             };
         }
         newAgentItem.Visibility = view.Online ? Visibility.Visible : Visibility.Collapsed;
-        archivedItem!.Visibility = view.Archived.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        archivedItem.Content = $"{AW.Archived}  {view.Archived.Length}";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(archivedItem, $"{AW.Archived}, {view.Archived.Length}");
-        var shape = string.Join(";", view.Archived.Select(a => $"{a.Id}|{a.Callsign}|{a.Badge}"));
-        if (shape == archivedShape) return;
-        archivedShape = shape;
-        // closed until he opens it; each a row that opens its chat (its tag is an agent's, as in the list above)
-        archivedItem.MenuItems.Clear();
-        foreach (var a in view.Archived)
+        archivedShape = Apart(archivedItem!, view.Archived, AW.Archived, AW.Unarchive, "", id => radio.Archive(id, false), archivedShape);
+        hiddenShape = Apart(hiddenItem!, view.Hidden, AW.Hidden, AW.Show, "", id => radio.Hide(id, false), hiddenShape);
+    }
+
+    /// One list of agents kept apart at the foot, faded, with how many: closed until he opens it, each a row that
+    /// opens its chat (its tag is an agent's, as in the list above) and whose right-click brings it back. Drawn
+    /// again only when who is in it changes; the shape it was drawn for is given back.
+    string Apart(NavigationViewItem list, DeskArchived[] agents, string title, string back, string glyph, Action<string> bring, string was)
+    {
+        list.Visibility = agents.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        list.Content = $"{title}  {agents.Length}";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, $"{title}, {agents.Length}");
+        var shape = string.Join(";", agents.Select(a => $"{a.Id}|{a.Callsign}|{a.Badge}"));
+        if (shape == was) return was;
+        list.MenuItems.Clear();
+        foreach (var a in agents)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Opacity = 0.8 };
             row.Children.Add(Marks.Badge(a.Badge, null, 20));
@@ -311,11 +323,12 @@ public sealed partial class MainWindow
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, a.Callsign);
             var id = a.Id;
             var menu = new MenuFlyout();
-            var back = new MenuFlyoutItem { Text = AW.Unarchive, Icon = new FontIcon { Glyph = "" } };
-            back.Click += (_, _) => radio.Archive(id, false);
-            menu.Items.Add(back);
+            var again = new MenuFlyoutItem { Text = back, Icon = new FontIcon { Glyph = glyph } };
+            again.Click += (_, _) => bring(id);
+            menu.Items.Add(again);
             item.ContextFlyout = menu;
-            archivedItem.MenuItems.Add(item);
+            list.MenuItems.Add(item);
         }
+        return shape;
     }
 }

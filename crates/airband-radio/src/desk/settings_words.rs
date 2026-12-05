@@ -134,10 +134,12 @@ pub struct SettingsWords {
     pub which_sign_in: String,
     pub show_whole: String,
     pub show_whole_note: String,
-    /// What is still being tried out, and its two switches.
+    /// What is still being tried out, and its switches.
     pub experimental: String,
     pub peers: String,
     pub peers_start: String,
+    /// Shown while the first is on: a session can be moved from one of his computers to another.
+    pub peers_move: String,
     /// His computers: the one new agents start on, what it is for, and none chosen yet.
     pub computers: String,
     pub main_computer: String,
@@ -234,6 +236,7 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         experimental: "Experimental".into(),
         peers: "Agents on your computers can message each other".into(),
         peers_start: "Agents can start agents".into(),
+        peers_move: "Computers can take sessions from each other".into(),
         computers: "Computers".into(),
         main_computer: "Default computer".into(),
         main_computer_note: "New agents start here.".into(),

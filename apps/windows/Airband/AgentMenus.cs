@@ -2,7 +2,8 @@
 // put before doing something (TakeOver.swift). On an agent's row in the list (right-click, or its "…" button) the
 // menu is drawn from what the core says of the agent (`DeskMember`); at the top of one agent's chat, from the menu
 // the core builds for it (`DeskAgentMenu`): Stop, each setting, Rename, Move to, Take over, Give back, Pin, Archive,
-// End. Every question is a ContentDialog, one at a time.
+// Hide, End. Moving to another of his computers (AgentsMenu.swift on the phone) asks first whether its work goes
+// too. Every question is a ContentDialog, one at a time.
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using uniffi.airband_core;
@@ -55,12 +56,26 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
             menu.Items.Add(Item(AirbandRadioMethods.MoveToTeam(other.Name), "", () => radio.MoveAgent(id, new DeskTeamPick.Room(room))));
         }
         if (agent.CannotMove.Length > 0) menu.Items.Add(Note(agent.CannotMove));
+        // its whole session to another of his computers, asked first: one line each, or a submenu past two
+        var computers = DevSamples.Computers(agent);
+        if (computers.Length > 2)
+        {
+            var sub = new MenuFlyoutSubItem { Text = W.MoveTo, Icon = new FontIcon { Glyph = "" } };
+            foreach (var c in computers) sub.Items.Add(ComputerItem(agent, c, c.Name));
+            menu.Items.Add(sub);
+        }
+        else foreach (var c in computers) menu.Items.Add(ComputerItem(agent, c, MoveWords(agent, c).Item));
         menu.Items.Add(Item(W.NewTeam, "", () => MoveToNewTeam(agent)));
         if (!agent.Held && agent.TakingOver is not DeskTakeOver.Taking) menu.Items.Add(Item(W.TakeOverFromTerminal, "", () => TakeOver(agent)));
         if (agent.CanStop) menu.Items.Add(Item(W.StopDoing, "", () => { radio.Desk.AskStop(id); radio.Refresh(); }));
         if (agent.GivesBack) menu.Items.Add(Item(W.GiveBack, "", () => GiveBack(id)));
         if (agent.Archives || agent.Ends) menu.Items.Add(new MenuFlyoutSeparator());
-        if (agent.Archives) menu.Items.Add(Item(W.Archive, "", () => radio.Archive(id, true)));
+        if (agent.Archives)
+        {
+            menu.Items.Add(Item(W.Archive, "", () => radio.Archive(id, true)));
+            // beside Archive, as on the phone: not followed at all, and never ended
+            menu.Items.Add(Item(W.Hide, "", () => radio.Hide(id, true)));
+        }
         if (agent.Ends) menu.Items.Add(Item(W.EndAgent, "", () => End(agent)));
         return menu;
     }
@@ -157,8 +172,35 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
             }
             if (agent.CannotMove.Length > 0) sub.Items.Add(Note(agent.CannotMove));
             sub.Items.Add(Item(W.NewTeam, "", () => MoveToNewTeam(agent)));
+            // and its other computers, under the teams
+            var computers = DevSamples.Computers(agent);
+            if (computers.Length > 0) sub.Items.Add(new MenuFlyoutSeparator());
+            foreach (var c in computers) sub.Items.Add(ComputerItem(agent, c, c.Name));
         }
         return sub;
+    }
+
+    /// The words of moving this agent to that computer, named from the one it is on.
+    DeskComputerMove MoveWords(DeskMember agent, DeskComputer to)
+    {
+        var from = agent.Station is { } s ? radio.View?.Stations.FirstOrDefault(c => c.Id == s)?.Name : null;
+        return AirbandRadioMethods.ComputerMoveWords(agent.Callsign, to.Name, from);
+    }
+
+    /// A computer it can move to, drawn as he pictures it; asked about before it goes.
+    MenuFlyoutItem ComputerItem(DeskMember agent, DeskComputer to, string text) =>
+        Item(text, SettingsKit.Glyph(to.Picture), () => MoveToComputer(agent, to));
+
+    /// Asks whether its work goes with it, and moves it when he says how. Cancel is what Enter does.
+    async void MoveToComputer(DeskMember agent, DeskComputer to)
+    {
+        var words = MoveWords(agent, to);
+        var dialog = new ContentDialog { Title = words.Title, Content = Line(words.Line), PrimaryButtonText = words.WithWork, SecondaryButtonText = words.ConversationOnly, CloseButtonText = words.Cancel, DefaultButton = ContentDialogButton.Close };
+        switch (await Show(dialog))
+        {
+            case ContentDialogResult.Primary: radio.MoveToComputer(agent.Id, to.Id, workspace: true); break;
+            case ContentDialogResult.Secondary: radio.MoveToComputer(agent.Id, to.Id, workspace: false); break;
+        }
     }
 
     // A team's menu: rename it, and start another agent in it.
