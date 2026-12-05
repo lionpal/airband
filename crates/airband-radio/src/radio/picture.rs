@@ -27,7 +27,7 @@ impl Radio {
             }
             from = part.next;
         }
-        airband_io::files::write_atomic(&file, &bytes).map_err(|_| RadioError::here("keep that picture"))?;
+        airband_io::files::write_atomic(&file, &bytes).map_err(|_| RadioError::here("keep that picture", self.host.device_kind()))?;
         Ok(file.display().to_string())
     }
 }

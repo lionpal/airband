@@ -98,13 +98,13 @@ struct UIPasteboard {
 }
 
 /// What only a phone's screens say, taken as a Mac says it: a cover over the whole screen is a sheet over the
-/// window, and a navigation bar's title has the one way it is shown.
+/// window, its buttons drawn as the window's are, and a navigation bar's title has the one way it is shown.
 extension View {
     func fullScreenCover<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) -> some View {
-        sheet(isPresented: isPresented, onDismiss: onDismiss, content: content)
+        sheet(isPresented: isPresented, onDismiss: onDismiss) { content().windowButtons() }
     }
     func fullScreenCover<Item: Identifiable, Content: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> Content) -> some View {
-        sheet(item: item, onDismiss: onDismiss, content: content)
+        sheet(item: item, onDismiss: onDismiss) { content($0).windowButtons() }
     }
     func navigationBarTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View { self }
     /// A Mac's text fields never capitalise by themselves.

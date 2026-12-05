@@ -97,7 +97,7 @@ struct FeedView: View {
             Text(RadioModel.mainComputerNote)
         }
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
-        .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model) }
+        .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model).windowButtons() }
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
         .focusedSceneValue(\.feedActions, FeedActions(newAgent: { showNewAgent = true }, settings: { showSetup = true }))

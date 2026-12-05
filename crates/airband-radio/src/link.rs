@@ -833,7 +833,7 @@ mod tests {
     /// A link to a relay nobody is at, with a tower address nobody is at either.
     fn nowhere() -> Link {
         let secret: String = "ab".repeat(32);
-        let link = Link::new(Pairing::Relay { relay: "http://127.0.0.1:9".into(), secret }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Relay { relay: "http://127.0.0.1:9".into(), secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         link.set_direct(vec!["http://127.0.0.1:9".into()]);
         link
     }
@@ -869,7 +869,7 @@ mod tests {
         std::fs::write(&file, b"[ half").unwrap();
         // the folder cannot be written: the old file cannot be moved aside, and nothing can be kept
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let link = Link::new(Pairing::Relay { relay: "http://127.0.0.1:9".into(), secret: "cd".repeat(32) }, "test", Trail::open(Some(file.clone()))).unwrap();
+        let link = Link::new(Pairing::Relay { relay: "http://127.0.0.1:9".into(), secret: "cd".repeat(32) }, "test", Trail::open(Some(file.clone()), crate::engines::DeviceKind::Phone)).unwrap();
         link.remark("one".into());
         link.remark("two".into());
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -877,8 +877,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let remarks: Vec<String> = lines.into_iter().filter_map(|l| if let Line::Remark { what, .. } = l { Some(what) } else { None }).collect();
         // what it was told when it opened, and the first save that failed, beside the two lines
-        let opened = crate::kept::damaged(&airband_io::kept::Loaded::LeftInPlace { why: String::new() }, TRAIL_WHAT);
-        let lost = format!("{} {TRAIL_LOST}", crate::kept::Unkept::InTheWay.said());
+        let opened = crate::kept::damaged(&airband_io::kept::Loaded::LeftInPlace { why: String::new() }, TRAIL_WHAT).map(|d| d.told(crate::engines::DeviceKind::Phone));
+        let lost = format!("{} {TRAIL_LOST}", crate::kept::Unkept::InTheWay.said(crate::engines::DeviceKind::Phone));
         assert_eq!(remarks, [opened.unwrap(), "one".into(), lost, "two".into()], "{remarks:?}");
     }
 
@@ -887,7 +887,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("airband-trail-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let secret: String = "cd".repeat(32);
-        let open = || Link::new(Pairing::Relay { relay: "http://127.0.0.1:9".into(), secret: secret.clone() }, "test", Trail::open(Some(file.clone()))).unwrap();
+        let open = || Link::new(Pairing::Relay { relay: "http://127.0.0.1:9".into(), secret: secret.clone() }, "test", Trail::open(Some(file.clone()), crate::engines::DeviceKind::Phone)).unwrap();
         let link = open();
         let _ = link.utterance_once(&said("0123456789ab", "ship it"));
         link.remark("something worth a line".into());
@@ -1022,7 +1022,7 @@ mod tests {
         use airband_core::schema::Range;
         let secret = "cd".repeat(32);
         let (at, asked) = versioned_tower(Keys::derive(&secret).unwrap(), Range { oldest: 8, newest: 8 });
-        let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         assert_eq!(link.speaks(), airband_core::radio::SPEAKS.newest);
         // the first request is refused in the newest and answered in 8, which this phone reads
         assert_eq!(opening_feed(&link).0, Ok("speaking 8".into()));
@@ -1040,7 +1040,7 @@ mod tests {
         use airband_core::schema::Range;
         let secret = "cd".repeat(32);
         let (at, asked) = versioned_tower(Keys::derive(&secret).unwrap(), Range { oldest: 8, newest: 9 });
-        let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         // agreed down to 8 a while ago, with a tower that has been updated since
         *link.agreed.lock().unwrap() = Agreed { version: 8, since: std::time::Instant::now() - crate::retry::SPEAK_NEWEST_AGAIN };
         assert_eq!(opening_feed(&link).0, Ok("speaking 9".into()));
@@ -1053,7 +1053,7 @@ mod tests {
         for (reads, older) in [(Range { oldest: 7, newest: 7 }, Older::Answerer), (Range { oldest: 10, newest: 11 }, Older::Asker)] {
             let secret = "cd".repeat(32);
             let (at, asked) = versioned_tower(Keys::derive(&secret).unwrap(), reads);
-            let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None)).unwrap();
+            let link = Link::new(Pairing::Near { at: vec![at], secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
             let (got, _) = opening_feed(&link);
             assert_eq!(got, Err(LinkError::NoCommonVersion(Some(older))), "{reads:?}");
             assert_eq!(got.unwrap_err().retry(), Retry::Never);
@@ -1075,7 +1075,7 @@ mod tests {
         let secret = "ef".repeat(32);
         let keys = Keys::derive(&secret).unwrap();
         let relay = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0;
-        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         // the computer's own address, kept from before: on a network the phone has left, nothing answers there
         link.set_direct(vec![sealed_tower(keys, "straight", None).0]);
         let (got, took) = opening_feed(&link);
@@ -1094,14 +1094,14 @@ mod tests {
         let keys = Keys::derive(&secret).unwrap();
         // nothing tried yet since the app opened
         let relay = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0;
-        let link = Link::new(Pairing::Relay { relay, secret: secret.clone() }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Relay { relay, secret: secret.clone() }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         assert_eq!(link.reach(), (DeskPath::Untried, DeskPath::Untried, None));
         // away from his network: the relay answers, and his computer's own address is still being tried
         link.set_direct(vec![sealed_tower(keys.clone(), "straight", None).0]);
         assert_eq!(opening_feed(&link).0.ok().as_deref(), Some("by relay"));
         assert_eq!(link.reach(), (DeskPath::Working, DeskPath::Trying, Some(DeskWay::Relay)));
         // an address nothing answers at: it failed, and says why
-        let dead = Link::new(Pairing::Relay { relay: sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0, secret: secret.clone() }, "test", Trail::open(None)).unwrap();
+        let dead = Link::new(Pairing::Relay { relay: sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0, secret: secret.clone() }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         dead.set_direct(vec!["http://127.0.0.1:9".into()]);
         assert_eq!(opening_feed(&dead).0.ok().as_deref(), Some("by relay"));
         // the relay answers first; the address is still being tried until it fails, which on Windows, where a
@@ -1118,7 +1118,7 @@ mod tests {
         let (relay, _, now) = nowhere.reach();
         assert_eq!((relay, now), (DeskPath::Failed { why: LinkError::Unreachable(Way::Relay).said() }, None));
         // paired without the relay: there is no such way, and his own network is the one in use
-        let near = Link::new(Pairing::Near { at: vec![sealed_tower(keys, "straight", Some(Duration::ZERO)).0], secret }, "test", Trail::open(None)).unwrap();
+        let near = Link::new(Pairing::Near { at: vec![sealed_tower(keys, "straight", Some(Duration::ZERO)).0], secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         assert_eq!(opening_feed(&near).0.ok().as_deref(), Some("straight"));
         assert_eq!(near.reach(), (DeskPath::Off, DeskPath::Working, Some(DeskWay::Near)));
     }
@@ -1130,11 +1130,11 @@ mod tests {
         let whole = |link: &Link| link.call::<at::Message>(Some("r1"), &wire::MessageQuery { form: Some(airband_core::radio::Form::Full), part: None }, &Nothing {}).map(|m| m.text);
         // away from his network: by the relay
         let relay = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO)).0;
-        let away = Link::new(Pairing::Relay { relay, secret: secret.clone() }, "test", Trail::open(None)).unwrap();
+        let away = Link::new(Pairing::Relay { relay, secret: secret.clone() }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         away.set_direct(vec!["http://127.0.0.1:9".into()]);
         assert_eq!(whole(&away), Ok("by relay: /v1/radio/message/r1?form=full".to_string()));
         // at home: straight to it
-        let near = Link::new(Pairing::Near { at: vec![sealed_tower(keys, "straight", Some(Duration::ZERO)).0], secret }, "test", Trail::open(None)).unwrap();
+        let near = Link::new(Pairing::Near { at: vec![sealed_tower(keys, "straight", Some(Duration::ZERO)).0], secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         assert_eq!(whole(&near), Ok("straight: /v1/radio/message/r1?form=full".to_string()));
     }
 
@@ -1144,7 +1144,7 @@ mod tests {
         let keys = Keys::derive(&secret).unwrap();
         // a relay far away
         let relay = sealed_tower(keys.clone(), "by relay", Some(Duration::from_secs(3))).0;
-        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         link.set_direct(vec![sealed_tower(keys, "straight", Some(Duration::ZERO)).0]);
         let (got, took) = opening_feed(&link);
         assert_eq!(got.ok().as_deref(), Some("straight"));
@@ -1161,7 +1161,7 @@ mod tests {
         let secret = "cd".repeat(32);
         let keys = Keys::derive(&secret).unwrap();
         let (relay, by_relay) = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO));
-        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         let (home, straight) = sealed_tower(keys, "straight", Some(Duration::ZERO));
         link.set_direct(vec![home]);
         let mut steps = Vec::new();
@@ -1177,7 +1177,7 @@ mod tests {
         let keys = Keys::derive(&secret).unwrap();
         // a relay far away, and the computer in the room, a little slow to answer the first request
         let relay = sealed_tower(keys.clone(), "by relay", Some(Duration::from_secs(3))).0;
-        let link = Arc::new(Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap());
+        let link = Arc::new(Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap());
         link.set_direct(vec![sealed_tower(keys, "straight", Some(Duration::from_millis(300))).0]);
         // something that changes nothing he sees, sent first: it is the one trying the computer's addresses
         let told = link.clone();
@@ -1205,7 +1205,7 @@ mod tests {
         // an address of the computer's that takes the connection and is slow to answer, as a network the phone
         // is leaving can be
         let (home, straight) = sealed_tower(keys, "straight", Some(Duration::from_millis(1500)));
-        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         link.set_direct(vec![home]);
         let (got, ways, took) = saying(&link, "0123456789ab");
         assert!(matches!(got, Ok(Sent::Taken)), "{got:?}");
@@ -1224,7 +1224,7 @@ mod tests {
         let keys = Keys::derive(&secret).unwrap();
         let (relay, by_relay) = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO));
         let (home, straight) = sealed_tower(keys, "straight", Some(Duration::ZERO));
-        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         link.set_direct(vec![home]);
         for id in ["0123456789ab", "0123456789ac"] {
             let (got, ways, _) = saying(&link, id);
@@ -1274,7 +1274,7 @@ mod tests {
                 let _ = conn.write_all(&body);
             }
         });
-        let away = Link::new(Pairing::Relay { relay: at, secret: "ab".repeat(32) }, "test", Trail::open(None)).unwrap();
+        let away = Link::new(Pairing::Relay { relay: at, secret: "ab".repeat(32) }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         away.set_direct(vec!["http://127.0.0.1:9".into()]);
         away.keeps_at_relay(true);
         let mut steps = Vec::new();
@@ -1282,7 +1282,7 @@ mod tests {
         assert_eq!(got.err(), Some(LinkError::Away));
         assert_eq!(steps.iter().map(|s| s.way).collect::<Vec<_>>(), [Way::Relay]);
         // a pairing with no relay never goes near one
-        let near = Link::new(Pairing::Near { at: vec!["http://127.0.0.1:9".into()], secret: "ab".repeat(32) }, "test", Trail::open(None)).unwrap();
+        let near = Link::new(Pairing::Near { at: vec!["http://127.0.0.1:9".into()], secret: "ab".repeat(32) }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         assert_eq!(ways(&near), [Way::Near]);
     }
 }
@@ -1296,7 +1296,7 @@ mod probe {
     #[test]
     #[ignore]
     fn asks_a_real_tower() {
-        let link = Link::new(Pairing::parse(std::env::var("AIRBAND_LINK").unwrap().trim()).unwrap(), "probe", Trail::open(None)).unwrap();
+        let link = Link::new(Pairing::parse(std::env::var("AIRBAND_LINK").unwrap().trim()).unwrap(), "probe", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         for (what, ordered) in [("as a question (by the relay or straight)", false), ("as something he said (by the relay first)", true)] {
             let began = std::time::Instant::now();
             let mut steps = Vec::new();

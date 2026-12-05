@@ -531,7 +531,7 @@ impl Ears {
                 match by_model(host, &held, manual) {
                     Ok(text) => Got::Words(text),
                     // the model would not run: it stays the one he chose
-                    Err(fault) => Got::Failed(Unheard::Model { why: format!("{} Nothing else listened in its place.", fault.told(&name)) }),
+                    Err(fault) => Got::Failed(Unheard::Model { why: format!("{} Nothing else listened in its place.", fault.told(&name, held.on)) }),
                 }
             }
             // The recording is made here and sent off whole, to the service, with his own key.

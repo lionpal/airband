@@ -111,11 +111,11 @@ impl Typed for Mic {}
 /// A listening model the host runs, whose row says the phone gets it ready before first use.
 fn host_model() -> Arc<crate::engines::Held> {
     let m = crate::models::Model { kind: "tiny".into(), name: "Tiny".into(), short: String::new(), job: Job::Ears, engine: "host-only".into(), version: "1".into(), base: "https://airband.dev/models/tiny".into(), files: Vec::new(), voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: [(crate::models::field::PREPARE.name().to_string(), serde_json::json!("Getting it ready"))].into() };
-    crate::engines::Held::of(&m, "/models/tiny/1".into())
+    crate::engines::Held::of(&m, "/models/tiny/1".into(), crate::engines::DeviceKind::Phone)
 }
 
 fn ears_in(dir: &Folder) -> Ears {
-    Ears::new(Arc::new(Senses { takes: crate::takes::Takes::open(&dir.path()).0, ..Senses::default() }))
+    Ears::new(Arc::new(Senses { takes: crate::takes::Takes::open(&dir.path(), crate::engines::DeviceKind::Phone).0, ..Senses::default() }))
 }
 fn by_stand_in(port: u16) -> super::Mic {
     let by: By = serde_json::from_value(serde_json::json!({ "interface": "stand-in", "with": { crate::models::field::STREAM.name(): format!("ws://127.0.0.1:{port}/") } })).unwrap();

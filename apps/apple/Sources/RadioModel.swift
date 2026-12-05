@@ -390,7 +390,7 @@ import AppKit
     var micReadying: Readying? {
         #if DEBUG
         // development only: `-airband.devReadying download|compiling|talking` shows the microphone at that step, for a screenshot
-        if let dev = Dev.text("devReadying") { return readyingShown(step: dev == "download" ? .downloading(got: 141_000_000, of: 345_000_000) : .preparing(done: 1, of: 3)) }
+        if let dev = Dev.text("devReadying") { return readyingShown(step: dev == "download" ? .downloading(got: 141_000_000, of: 345_000_000) : .preparing(done: 1, of: 3), device: .here) }
         #endif
         return view.micReadying
     }

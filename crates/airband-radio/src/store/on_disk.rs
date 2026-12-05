@@ -87,7 +87,7 @@ impl Outbox {
 /// as it is now. With them, the copies set aside that held some, to let go once the outbox keeps them
 /// ([`let_go`]). A `radio.json` whose words cannot be read is set aside in turn, as every kept file that cannot be
 /// read is, so that no save of the chat writes over them: what to tell him then is the third.
-pub(crate) fn before(data_dir: &str) -> (Vec<Outgoing>, Vec<std::path::PathBuf>, Option<String>) {
+pub(crate) fn before(data_dir: &str, on: crate::engines::DeviceKind) -> (Vec<Outgoing>, Vec<std::path::PathBuf>, Option<String>) {
     let (mut words, mut done, mut told) = (Vec::new(), Vec::new(), None);
     if data_dir.is_empty() {
         return (words, done, told);
@@ -112,7 +112,7 @@ pub(crate) fn before(data_dir: &str) -> (Vec<Outgoing>, Vec<std::path::PathBuf>,
                 let aside = dir.join(format!("radio.json.unreadable-{}", random_hex(4)));
                 crate::log::line(format_args!("the unsent messages in {} cannot be read ({e}); it is kept as {}", now.display(), aside.display()));
                 if airband_io::files::move_to(&now, &aside).is_ok() {
-                    told = Some("What you sent that has not gone yet could not be read on this phone. The old copy is kept beside it.".to_string());
+                    told = Some(format!("What you sent that has not gone yet could not be read on {}. The old copy is kept beside it.", on.this()));
                 }
             }
         }

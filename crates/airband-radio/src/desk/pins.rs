@@ -98,7 +98,7 @@ impl Desk {
             let known: Option<HashSet<&str>> = all_answered.then(|| known.iter().map(String::as_str).collect());
             state.pins.set(agent, pinned, known.as_ref())
         };
-        if let Some(lost) = lost.and_then(crate::kept::Save::write) {
+        if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();

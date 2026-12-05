@@ -152,7 +152,7 @@ struct AgentsMenu: View {
             }
             .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 10)
         }
-        .sheet(isPresented: $makingTeam) { NewAgentSheet().environmentObject(model) }
+        .sheet(isPresented: $makingTeam) { NewAgentSheet().environmentObject(model).windowButtons() }
         // Settings stays at the bottom, whatever the list above it is scrolled to
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button(action: openSetup) {

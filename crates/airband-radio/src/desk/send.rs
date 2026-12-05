@@ -242,7 +242,7 @@ pub(super) fn deliver_his(shared: &Arc<Shared>, text: String, re: Option<String>
     let back = route(shared, text, pasted.as_deref(), None, re, room, agent, said, None, &went);
     if pasted.is_some() && went.get() {
         let save = shared.state.lock().unwrap().paste.clear();
-        if let Some(lost) = save.and_then(crate::kept::Save::write) {
+        if let Some(lost) = save.and_then(|s| s.write(shared.chooser.kind())) {
             shared.host.note(lost);
         }
         shared.host.changed();

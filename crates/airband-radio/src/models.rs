@@ -225,7 +225,7 @@ mod tests {
         let (dir, kind) = (std::env::var("AIRBAND_MODEL_DIR").unwrap(), std::env::var("AIRBAND_MODEL").unwrap());
         let began = std::time::Instant::now();
         // a phone that has every engine the catalogue names
-        let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new() };
+        let device = HostDevice { engines: airband_core::catalog::current().models.iter().map(|m| m.engine.clone()).collect(), os: "ios".into(), os_version: u32::MAX, team_colours: 0, os_build: String::new(), kind: crate::engines::DeviceKind::Phone };
         let m = model(&kind, &device).unwrap();
         let (_one, fetching) = one_fetching_test();
         fetching.fetch(dir.clone(), &m, None).unwrap();

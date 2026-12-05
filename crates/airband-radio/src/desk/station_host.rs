@@ -82,6 +82,9 @@ impl Speaker for ComputerHost {
     }
 }
 impl Screen for ComputerHost {
+    fn device_kind(&self) -> crate::engines::DeviceKind {
+        self.shared.chooser.kind()
+    }
     fn told(&self, text: String) {
         // what he chose stays chosen and now says why it did not work: the screens that show it are told too
         self.shared.host.note(text);

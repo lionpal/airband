@@ -78,7 +78,7 @@ impl Mouth {
     pub(crate) fn held(&self, m: &crate::models::Model, folder: std::path::PathBuf) -> Arc<Held> {
         match self.using() {
             Some(Own::Model { held, .. }) if held.is(m, &folder) => held,
-            _ => Held::of(m, folder),
+            _ => Held::of(m, folder, crate::engines::DeviceKind::Phone),
         }
     }
 
@@ -145,7 +145,7 @@ impl Mouth {
         match self.using() {
             // a service's answer is read until he says stop, and let go of then
             Some(Own::Service(with)) => self.synth(&with)?.speak(text, sink, mark, stop),
-            Some(Own::Model { held, voice }) => held.run(|m| m.speak(host, &voice, text, sink, stop)).map_err(|fault| Unsaid::Model { why: fault.told(&held.m.name) }),
+            Some(Own::Model { held, voice }) => held.run(|m| m.speak(host, &voice, text, sink, stop)).map_err(|fault| Unsaid::Model { why: fault.told(&held.m.name, held.on) }),
             other => Err(silent(other)),
         }
     }
