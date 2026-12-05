@@ -31,7 +31,11 @@ Center, and how the package differs, is in `apps/windows/store/README.md`.
 
 ## What it keeps
 
-`%LOCALAPPDATA%\dev.airband.windows`: the core's chat and choices in `radio`, and the pairing links and keys in
-`vault`, each file sealed for him alone on this computer by the Data Protection API. A copy on another computer
-opens nothing. Beside them, empty files say how he left the window: `grid-on`, `show-whole` (Settings' "Show whole
-messages"), and `first-run-done` once he has been through the first run.
+`%LOCALAPPDATA%\dev.airband.windows` (the Store's package keeps the same in its own `LocalState` instead):
+
+- `vault`: his pairing links and keys, each file sealed for him alone on this computer by the Data Protection API
+  (`Vault.cs`). A copy on another computer opens nothing.
+- `radio`: the core's chat and choices, not sealed. His recordings waiting to go are in a folder of it that only he can read (`TakesFolder.cs`), left out of
+  Windows Search.
+- Beside them, empty files say how he left the window: `grid-on`, `show-whole` (Settings' "Show whole messages"),
+  and `first-run-done` once he has been through the first run.
