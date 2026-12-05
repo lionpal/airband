@@ -1,0 +1,58 @@
+Phonon-2.5 English, for ONNX Runtime, as airband runs it on Windows
+Copyright 2026 Fermion Research
+
+This product includes software and models developed by Fermion Research.
+
+================================================================================
+WHAT IS HERE
+================================================================================
+
+model.fermion ... Phonon-2.5 English as Fermion Research publishes it, unchanged
+                  (https://huggingface.co/FermionResearch/Phonon-2.5-English,
+                  container sha256 c57119c0f04756932acc1d60d90506346e3708d69f00e654084acc7fe507fe27,
+                  the same numbers airband runs with Core ML on the iPhone and the Mac).
+encoder.onnx .... The FastConformer encoder written as an ONNX graph by airband, holding the
+                  model's smaller numbers from model.fermion; its five-value layers are read
+                  from model.fermion when it loads. Made by tools/phonon-onnx/build_encoder.py.
+vocab.txt ....... The model's 8,192 word pieces, from its configuration.
+
+================================================================================
+BASE MODEL
+================================================================================
+
+This model is derived from NVIDIA's Parakeet TDT 0.6B v3
+(nvidia/parakeet-tdt-0.6b-v3), (c) NVIDIA Corporation, licensed under the
+Creative Commons Attribution 4.0 International licence (CC-BY-4.0).
+
+    https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+    https://creativecommons.org/licenses/by/4.0/
+
+Changes: the weights were re-trained for English and compressed by
+Fermion Research. The FastConformer encoder architecture, the TDT decoder,
+the tokenizer and the feature-extractor configuration derive from that
+model and remain under CC-BY-4.0. airband wrote the encoder as an ONNX graph
+and changed no number.
+
+These weights are therefore distributed under CC-BY-4.0.
+
+================================================================================
+TRAINING DATA
+================================================================================
+
+Training audio includes CHiME-6, distributed under the Creative Commons
+Attribution-ShareAlike 4.0 International licence (CC-BY-SA-4.0)
+
+    https://chimechallenge.github.io/chime6/
+    https://creativecommons.org/licenses/by-sa/4.0/
+
+and SPGISpeech, used under Kensho's public terms
+
+    https://datasets.kensho.com/datasets/spgispeech
+
+================================================================================
+RUNTIME
+================================================================================
+
+ONNX Runtime ................ MIT License ......... https://github.com/microsoft/onnxruntime
+    Runs the encoder. The front end, the TDT decoder and the greedy search
+    are airband's own, after the reference in transformers (Apache-2.0).

@@ -10,6 +10,8 @@ use super::*;
 use crate::models::Model;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "phonon-onnx")]
+mod phonon_onnx;
 #[cfg(feature = "phonon")]
 mod ptts;
 
@@ -42,7 +44,7 @@ pub(crate) enum Trouble {
     /// that gave back nothing.
     Said(String),
     /// What the engine's own program said: for the log, never for him.
-    #[cfg_attr(not(feature = "phonon"), allow(dead_code, reason = "made only by an engine in this build"))]
+    #[cfg_attr(not(any(feature = "phonon", feature = "phonon-onnx")), allow(dead_code, reason = "made only by an engine in this build"))]
     Engine(String),
 }
 
@@ -51,7 +53,7 @@ impl Trouble {
         Trouble::Said(why.into())
     }
     /// What an engine's program said went wrong.
-    #[cfg_attr(not(feature = "phonon"), allow(dead_code, reason = "made only by an engine in this build"))]
+    #[cfg_attr(not(any(feature = "phonon", feature = "phonon-onnx")), allow(dead_code, reason = "made only by an engine in this build"))]
     pub(crate) fn engine(e: impl std::fmt::Display) -> Trouble {
         Trouble::Engine(e.to_string())
     }
@@ -61,6 +63,8 @@ impl Trouble {
 const HERE: &[(&str, &dyn Engine)] = &[
     #[cfg(feature = "phonon")]
     ("ptts", &ptts::Ptts),
+    #[cfg(feature = "phonon-onnx")]
+    ("phonon-onnx", &phonon_onnx::PhononOnnx),
 ];
 
 /// What kind of device this runs on, as its host says: what it is called in what he is told.

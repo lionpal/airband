@@ -139,7 +139,7 @@ relay lends nothing.
 |---|---|---|---|
 | Outbound: text to audio | `Synth` (text in, PCM out a piece at a time), one file for each under `airband-radio/src/voices/` | `airband-radio/src/mouth.rs` makes the calls, on the phone | Any service that speaks OpenAI's `/audio/speech` (a row); services with a route of their own by the protocol's name (`generate-content`, `ssml`, `timed-stream`, `bidi`), every address and header from the row |
 | Outbound, made on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by its engine (`engines/ptts.rs`) | Phonon (Gradium, open weights, no key) |
-| Inbound, on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by the host's engine `phonon-coreml` (`run_model`) | Phonon 2.5 English (Fermion Research, open weights, no key) |
+| Inbound, on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by the host's engine `phonon-coreml` (`run_model`); on Windows by the core's own `engines/phonon_onnx.rs` (ONNX Runtime), from the same numbers, its row a `form_of` the phone's | Phonon 2.5 English (Fermion Research, open weights, no key) |
 | Inbound, live as he speaks | a dialect: a file under `airband-radio/src/ears/` and a line of `LISTENERS` | `airband-radio/src/ears.rs` | by the protocol's name (`usp`, `bidi`, `chunks`); which company speaks it is the row's to say |
 | Inbound, a finished recording | `transcribe` (a WAV in, words out), a line of `UPLOADS` | `airband-radio/src/hears.rs` | Any service that speaks OpenAI's `/audio/transcriptions` (a row) |
 

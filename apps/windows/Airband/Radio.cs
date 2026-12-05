@@ -168,9 +168,8 @@ sealed partial class Radio : DeskHost
         var v = Environment.OSVersion.Version;
         // Windows 11 still says 10: its builds from 22000 on are 11
         var major = (uint)(v.Major == 10 && v.Build >= 22000 ? 11 : v.Major);
-        // the engines this computer runs itself: Windows' own speech recogniser, where it has one (WindowsSpeech.cs)
-        string[] engines = WindowsSpeech.Here ? [WindowsSpeech.Engine] : [];
-        return new HostDevice(Engines: engines, Os: "windows", OsVersion: major, OsBuild: v.Build.ToString(), TeamColours: (byte)Colours.Teams.Length, Kind: DeviceKind.Pc);
+        // no engine of its own: the listening model runs in the core (its phonon-onnx engine)
+        return new HostDevice(Engines: [], Os: "windows", OsVersion: major, OsBuild: v.Build.ToString(), TeamColours: (byte)Colours.Teams.Length, Kind: DeviceKind.Pc);
     }
 
     void DeskHost.Changed() => ui.TryEnqueue(Refresh);
@@ -192,6 +191,5 @@ sealed partial class Radio : DeskHost
     public bool RecordStart(uint rate) => Sound.RecordStart(rate);
     public byte[] RecordRead() => Sound.RecordRead();
     public void RecordStop() => Sound.RecordStop();
-    public byte[]? RunModel(string engine, string folder, ChoiceJob job, byte[] input) =>
-        engine == WindowsSpeech.Engine && job == ChoiceJob.Ears ? WindowsSpeech.Hear(input) : null;
+    public byte[]? RunModel(string engine, string folder, ChoiceJob job, byte[] input) => null;
 }

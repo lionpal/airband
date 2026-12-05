@@ -29,7 +29,8 @@ $generated = Join-Path $root "apps\windows\Generated"
 # The app takes a copy of the library, in this checkout: what it runs is what this checkout built. (Two checkouts of
 # this repository must not share one cargo folder: cargo knows the repository's own crates by their path inside it,
 # so it would take one checkout's build for the other's. Give a second checkout a CARGO_TARGET_DIR of its own.)
-Tool { cargo build --release -p airband-radio --target $triple }
+# with the phone's listening model (Phonon) run here through ONNX Runtime, where the phone runs it with Core ML
+Tool { cargo build --release -p airband-radio --target $triple --features phonon-onnx }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if (Test-Path $generated) { Remove-Item -Recurse -Force $generated }
 New-Item -ItemType Directory -Force $generated | Out-Null
@@ -57,5 +58,12 @@ foreach ($name in $named) {
 $out = Join-Path $root "apps\windows\build"
 Tool { dotnet publish apps\windows\Airband\Airband.csproj -c $Configuration -r $rid -p:Platform=$platform -p:AirbandRustTarget="$generated" -o $out --self-contained }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+# ONNX Runtime, linked into the core for listening, needs the C++ runtime beside it: a copy goes with the app (as
+# Microsoft allows), from the Visual Studio this was built with, so a computer without it installed runs it too
+$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = if (Test-Path $vswhere) { & $vswhere -latest -products * -property installationPath } else { $null }
+$crt = if ($vs) { Get-ChildItem (Join-Path $vs "VC\Redist\MSVC\*\$($rid.Substring(4))\Microsoft.VC*.CRT") -Directory -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 } else { $null }
+if (-not $crt) { throw "the C++ runtime to ship beside the core was not found: install Visual Studio's C++ build tools" }
+foreach ($dll in "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll") { Copy-Item (Join-Path $crt.FullName $dll) $out }
 Write-Host "Built: $out\Airband.exe"
 if ($Run) { Start-Process (Join-Path $out "Airband.exe") }
