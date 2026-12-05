@@ -199,6 +199,11 @@ pub enum Withdrawn {
 pub fn deserves_notice(kind: Option<Kind>) -> bool {
     matches!(kind, Some(Kind::NeedsYou | Kind::Report | Kind::Unjudged))
 }
+/// A message older than this when its short version is made is history, not news: no notification for it.
+pub const NOTICE_STALE_MS: u64 = 15 * 60 * 1000;
+/// The most characters of a message a notification shows. A request for leave longer than this is shown by its
+/// opening, and offers no Allow: he opens it and reads all of what would run first.
+pub const NOTICE_MOST: usize = 400;
 
 /// How many bytes of a picture go in one part.
 pub const PICTURE_PART: usize = 120 * 1024;

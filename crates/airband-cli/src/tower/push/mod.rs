@@ -58,7 +58,7 @@ use withdraw::withdraw_now;
 /// notification he did not need, never one he did.
 const GRACE: Duration = Duration::from_secs(4);
 /// A message older than this when its short version is made is history, not news.
-const STALE_MS: u64 = 15 * 60 * 1000;
+const STALE_MS: u64 = airband_core::radio::NOTICE_STALE_MS;
 /// How many addresses one pairing keeps: a pairing is one phone, and a phone's address changes now and then.
 const ADDRESSES: usize = 3;
 /// How many lines' notifications are remembered as shown. One stays until its line stops being news, which
@@ -213,7 +213,7 @@ fn may_ask(call: Option<&Call>, rev: u64) -> bool {
 /// The notification for a line, as the phone will open it.
 pub(super) fn notice(inner: &Inner, e: &Entry, station: &str) -> Notice {
     let m = inner.message(e);
-    const MOST: usize = 400;
+    const MOST: usize = airband_core::radio::NOTICE_MOST;
     let text = airband_core::prose::cut(&m.text, MOST);
     // A request for leave that does not fit is still a request for leave, shown by its opening: it offers no
     // Allow from the lock screen. He opens it, reads all of what would run, and answers there.

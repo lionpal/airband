@@ -30,6 +30,7 @@ mod looking;
 pub use kept_shared::DeskTile;
 mod mention;
 mod notice;
+mod notices;
 mod opening;
 mod paste;
 pub use paste::DeskPasted;
@@ -66,6 +67,7 @@ mod uploads;
 mod view;
 
 pub use notice::*;
+pub use notices::DeskNotices;
 pub use opening::*;
 pub use car::*;
 use demo::*;
@@ -631,12 +633,14 @@ pub(crate) struct Shared {
     /// What the host was last given of what the screens show ([`Desk::update`]): the next update gives it again
     /// only when it is different.
     pub(crate) given: Mutex<Option<DeskView>>,
+    /// The notifications a host that follows the chat itself was given ([`Desk::notices`]).
+    pub(crate) noticed: Mutex<notices::Noticed>,
 }
 impl Shared {
     /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
     /// ([`Unlocked`]).
     pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
-        Shared { kept_shared: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default() }
+        Shared { kept_shared: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default() }
     }
 }
 /// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how
