@@ -34,6 +34,8 @@ sealed class CommsInlet : IInlet
     /// computer with none; and every capture goes through it, his presses too, as only a paired computer's call
     /// listens for his reply and the demo has none.
     public static bool DevEvery => DevFile != null;
+    /// A graph's microphone was lost under it. On a thread of the graph's.
+    public static event Action? Lost;
     static string? DevFile =>
         Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DEV_MIC_COMMS") is { Length: > 0 } && Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DEV_MIC") is { Length: > 0 } path ? path : null;
 
@@ -76,6 +78,12 @@ sealed class CommsInlet : IInlet
             if (clock.Status != AudioDeviceNodeCreationStatus.Success) { Log.Line($"sound: no speaker to keep the graph's time ({clock.Status})"); graph.Dispose(); return null; }
             var inlet = new CommsInlet(graph, output, caught);
             graph.QuantumStarted += (_, _) => inlet.Take();
+            // the microphone went (pulled out, or Windows took it): the capture moves to the one that is his now
+            graph.UnrecoverableErrorOccurred += (_, e) =>
+            {
+                Log.Line($"sound: the communications microphone stopped ({e.Error})");
+                Lost?.Invoke();
+            };
             Log.Line(dev != null ? "sound: hands free through the communications graph, from the stand-in" : "sound: hands free, with the communications category's echo cancellation and noise suppression");
             return inlet;
         }
@@ -110,36 +118,11 @@ sealed class CommsInlet : IInlet
         graph.Dispose();
     }
 
-    static readonly Guid ByteAccess = new("5b0d3235-4dba-4d44-865e-8f1d0e4fd04d");
-
-    /// A frame's float samples as 16-bit PCM. The samples are read where the frame keeps them, through the
-    /// buffer's byte access (IMemoryBufferByteAccess), which WinRT gives to native code only.
-    static unsafe byte[] Pcm(AudioFrame frame)
+    /// A frame's float samples as 16-bit PCM.
+    static byte[] Pcm(AudioFrame frame)
     {
         using var buffer = frame.LockBuffer(AudioBufferAccessMode.Read);
         using var reference = buffer.CreateReference();
-        var length = (int)buffer.Length;
-        if (length < 4) return [];
-        var unknown = ((WinRT.IWinRTObject)reference).NativeObject.ThisPtr;
-        var iid = ByteAccess;
-        if (Marshal.QueryInterface(unknown, in iid, out var access) != 0) return [];
-        try
-        {
-            byte* data;
-            uint capacity;
-            var getBuffer = (delegate* unmanaged[Stdcall]<IntPtr, byte**, uint*, int>)(*(IntPtr**)access)[3];
-            if (getBuffer(access, &data, &capacity) != 0 || data == null) return [];
-            var samples = Math.Min(length, (int)capacity) / 4;
-            var floats = (float*)data;
-            var pcm = new byte[samples * 2];
-            for (var i = 0; i < samples; i++)
-            {
-                var s = (short)Math.Clamp(Math.Round(floats[i] * 32767), short.MinValue, short.MaxValue);
-                pcm[2 * i] = (byte)s;
-                pcm[2 * i + 1] = (byte)(s >> 8);
-            }
-            return pcm;
-        }
-        finally { Marshal.Release(access); }
+        return buffer.Length < 4 ? [] : FrameBytes.Pcm(reference, (int)buffer.Length);
     }
 }

@@ -1,7 +1,8 @@
 // What his agents say and do as it comes in, on a panel slid up over the chat from the line that says who is at
 // work (the Mac's LivePanel.swift). The core keeps its lines (`view.live`, the last hundred) only while it is open;
 // this draws them. A click on a line opens that agent's chat; a click on the dimmed chat, Escape, or the grabber
-// pulled down closes it.
+// pulled down closes it. With Windows' animation effects off (Settings, Accessibility, Visual effects) nothing in it
+// moves by itself: it opens in place, new lines appear without rising, and it jumps to the newest.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -26,6 +27,11 @@ sealed class LivePanel : Grid
     /// The newest line is in view: a new one scrolls into view. Scrolled back, it waits under a pill instead.
     bool atEnd = true;
     public bool IsOpen { get; private set; }
+    /// The lines there as it opened have been drawn: a line after them comes in rising, as on the Mac.
+    bool settled;
+    static readonly Windows.UI.ViewManagement.UISettings system = new();
+    /// He turned Windows' animation effects off: nothing moves by itself.
+    static bool Still => !system.AnimationsEnabled;
 
     public LivePanel(Radio radio)
     {
@@ -96,6 +102,11 @@ sealed class LivePanel : Grid
         if (open)
         {
             atEnd = true;
+            settled = false;
+            Focus(FocusState.Programmatic);
+        }
+        if (open && !Still)
+        {
             var rise = new DoubleAnimation { From = 300, To = 0, Duration = TimeSpan.FromSeconds(0.3), EasingFunction = new ExponentialEase { EasingMode = EasingMode.EaseOut } };
             panel.RenderTransform = new TranslateTransform();
             Storyboard.SetTarget(rise, panel.RenderTransform);
@@ -103,9 +114,8 @@ sealed class LivePanel : Grid
             var story = new Storyboard();
             story.Children.Add(rise);
             story.Begin();
-            Focus(FocusState.Programmatic);
         }
-        else
+        if (!open)
         {
             lines.Children.Clear();
             drawn.Clear();
@@ -130,8 +140,10 @@ sealed class LivePanel : Grid
             var row = Row(item);
             drawn[item.Id] = row;
             lines.Children.Add(row);
+            if (settled && !Still) Rise(row);
             added = true;
         }
+        settled = true;
         if (!added) return;
         if (atEnd) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, End);
         else fresh.Visibility = Visibility.Visible;
@@ -140,8 +152,27 @@ sealed class LivePanel : Grid
     void End()
     {
         scroll.UpdateLayout();
-        scroll.ChangeView(null, scroll.ScrollableHeight, null, false);
+        scroll.ChangeView(null, scroll.ScrollableHeight, null, Still);
         atEnd = true;
+    }
+
+    /// A new line fades in rising a little, as the Mac's does.
+    static void Rise(UIElement row)
+    {
+        var move = new TranslateTransform();
+        row.RenderTransform = move;
+        row.Opacity = 0;
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        var up = new DoubleAnimation { From = 6, To = 0, Duration = TimeSpan.FromSeconds(0.2), EasingFunction = ease };
+        Storyboard.SetTarget(up, move);
+        Storyboard.SetTargetProperty(up, "Y");
+        var fade = new DoubleAnimation { From = 0, To = 1, Duration = TimeSpan.FromSeconds(0.2), EasingFunction = ease };
+        Storyboard.SetTarget(fade, row);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        var story = new Storyboard();
+        story.Children.Add(up);
+        story.Children.Add(fade);
+        story.Begin();
     }
 
     /// One line: the agent's badge, its name, what it said or is doing (up to five lines), and when.
