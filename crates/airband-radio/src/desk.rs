@@ -16,6 +16,8 @@ pub(crate) mod colours;
 mod compose;
 pub use compose::{DeskComposer, DeskMicHint};
 mod demo;
+mod desktop;
+pub use desktop::*;
 mod fanout;
 mod follow;
 mod ids;
@@ -366,6 +368,9 @@ pub(crate) struct State {
     /// Every computer's messages merged, as [`State::merged`] last made them: kept until something they are
     /// made from changes ([`State::changed`]).
     merged: std::cell::OnceCell<Arc<Vec<ChatMessage>>>,
+    /// The questions waiting when a desktop app last asked for its notifications, by id: nothing before it first
+    /// asked ([`Desk::notices`]).
+    told: Option<HashSet<String>>,
 }
 /// What he is looking at: everyone, one team, or one agent; and a team he has just made, which stays open
 /// while it waits for its first agent.

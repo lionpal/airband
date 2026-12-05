@@ -1206,6 +1206,7 @@ fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
 
 mod bound;
 mod demo;
+mod desktop;
 mod fake;
 mod host_decides;
 mod intents;
