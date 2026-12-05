@@ -168,7 +168,8 @@ impl Turn {
     /// What the listening made of it: sent as he aimed it, or kept in the chat.
     fn finish(mut self, heard: Listened) {
         self.done = true;
-        let aim = self.capture.aim.clone();
+        // as he aims it now: he may have picked someone else while he talked ([`Desk::address`])
+        let aim = self.shared.senses.takes.aim(&self.capture.id).unwrap_or_else(|| self.capture.aim.clone());
         self.shared.host.hearing(String::new());
         match heard {
             // under the id of its recording, which is kept until his computer has it, with what he pasted;
@@ -314,6 +315,29 @@ impl Desk {
         let turn = Turn { shared: self.shared.clone(), n, capture: capture.clone(), mic: mic.clone(), done: false };
         radio.dictate(capture, mic, Box::new(move |heard| turn.finish(heard)));
         MicTap::Opened
+    }
+    /// He picked who he talks with while the conversation is on (in the car, from the list under the voice
+    /// screen): one agent, or with none, everyone. He looks at them, and the turn he is in the middle of goes
+    /// to them, answering `re` when it is set: the microphone stays as it is and nothing he said is let go.
+    /// Picking again the one it already goes to keeps the message it answers. Words he has already sent are
+    /// not moved.
+    pub fn address(&self, agent: Option<String>, re: Option<String>) {
+        let agent = agent.filter(|a| !a.is_empty());
+        self.look(None, agent.clone());
+        let take = {
+            let state = self.shared.state.lock().unwrap();
+            let Mic::Open(n) = state.mic else { return };
+            let Some((_, take)) = state.turn_take.as_ref().filter(|(t, _)| *t == n) else { return };
+            take.clone()
+        };
+        // the takes' own lock, with the desk's let go: keeping them may tell the host something
+        let takes = &self.shared.senses.takes;
+        let Some(was) = takes.aim(&take) else { return };
+        let re = if re.is_none() && was.agent == agent { was.re } else { re };
+        let aimed = re.is_some() || agent.is_some();
+        takes.aim_at(&take, crate::takes::Aim { re, room: None, agent });
+        self.shared.state.lock().unwrap().turn_aimed = aimed;
+        self.shared.host.changed();
     }
     /// Answer an agent waiting on him, hands free: he looks at it, its question is read to him with the answers
     /// it offers, and then the microphone opens for his answer, in whatever words he uses. It stays shut when he

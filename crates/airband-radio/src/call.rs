@@ -68,8 +68,9 @@ pub(crate) fn dictation(asked: Receiver<Dictate>, with: Dictating) {
         let _turn = turn.begin();
         let _here = still_here(&link, &calling);
         host.status(RadioStatus::Listening);
-        let scope = capture.aim.room.clone();
         let heard = ears.hear_captured(&*host, &capture, &*mic);
+        // as he aims it now: he may have picked someone else while he talked
+        let scope = senses.takes.aim(&capture.id).map_or_else(|| capture.aim.room.clone(), |a| a.room);
         let take = match &heard {
             Listened::Said { take: Some(take), .. } => Some(take.clone()),
             _ => None,

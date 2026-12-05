@@ -12,12 +12,20 @@ import UIKit
 /// another asks it first), and only the templates Apple lists for this kind of app are used ([`CarTemplates`]).
 /// The microphone is used only while the voice screen is up, and the audio is held only for as long as the
 /// conversation is on. Nothing here asks him to pick up his phone, or to type.
+///
+/// From iOS 27 the voice screen is put over the lists rather than in their place, so he can pick who he talks
+/// with while the microphone stays open: a pick goes to the core as it says ([`carUnderVoice`]), and what he
+/// is saying goes to the one he picked. Before iOS 27 it takes the whole screen, as it always has.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPInterfaceControllerDelegate {
     private var car: CPInterfaceController?
     private var tabBar: CPTabBarTemplate?
     /// The agent whose screen is pushed, by id, and that screen.
     private var agentScreen: (id: String, list: CPListTemplate)?
     private var voiceScreen: CPVoiceControlTemplate?
+    /// The voice screen is over the lists (iOS 27 on), not in their place.
+    private var overlaid = false
+    /// Who the voice screen up now was made for: its words name them, and a state's words cannot change.
+    private var voiceFor: String??
     /// The button on the voice screen that names who is speaking (or who is working), and the one with
     /// their badges.
     private var speaker: CPBarButton?
@@ -66,7 +74,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         started = false
         model.voice.inCar = false
         model.desk.setInCar(car: false)
-        (car, tabBar, agentScreen, voiceScreen, shown) = (nil, nil, nil, nil, nil)
+        (car, tabBar, agentScreen, voiceScreen, shown, voiceFor) = (nil, nil, nil, nil, nil, nil)
+        overlaid = false
         stack = CarStack()
     }
 
@@ -76,6 +85,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard let open = agentScreen, template === open.list, !(car?.templates.contains { $0 === open.list } ?? false) else { return }
         agentScreen = nil
         stack.gone(.agent)
+        // the voice screen over the lists stays up, over the tabs now
+        if overlaid && voiceScreen != nil { stack.push(.voice) }
     }
 
     /// The Talk tile on the car's dashboard, or a banner, was tapped: go straight into the conversation with
@@ -105,6 +116,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         if let shot = devShot { dev(shot, view) }
         // who is working, at the top of the voice screen, as it changes
         top()
+        // he picked someone else under the voice screen: its words name them
+        renew()
         guard view != shown else { return }
         let before = shown
         shown = view
@@ -146,6 +159,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     /// Do what a tap stood for, as the core gave it.
     private func act(_ act: CarAct) {
+        // under the voice screen, a tap is what the core says it is there
+        let act = overlaid && voiceScreen != nil ? carUnderVoice(act: act) : act
         // the screen it puts up, as the core says: one that does not fit, and is not up already, is not shown
         if let screen = carOpens(act: act), !(screen == .voice && voiceScreen != nil), !stack.fits(screen) { return }
         switch act {
@@ -168,7 +183,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 }
             }
         case .talk(let agent, let re, let listen):
-            converse(agent: agent) {
+            converse(agent: agent, re: re) {
                 if listen && self.model.view.mic == .shut { Task { @MainActor in await self.model.talk(re: re) } }
             }
         case .read(let agent, let message):
@@ -181,9 +196,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     // MARK: the conversation
 
     /// Look at the agent (or everyone), turn the conversation on, put up the voice screen, then `then`.
-    private func converse(agent: String?, then: @escaping () -> Void) {
+    private func converse(agent: String?, re: String? = nil, then: @escaping () -> Void) {
         Task { @MainActor in
-            if let agent { self.model.look(agent: agent) } else { self.model.look() }
+            if #available(iOS 27, *) {
+                // the lists are under the voice screen: what he is saying goes to whoever he picks, as the core says
+                self.model.address(agent: agent, re: re)
+            } else if let agent { self.model.look(agent: agent) } else { self.model.look() }
             // in the car he is told on the car's screen, not the phone's
             if !self.model.calling { await self.model.setCalling(true, tell: false) }
             guard self.model.calling else {
@@ -206,7 +224,27 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// Put up the voice screen for the conversation that is on.
     private func open() {
         guard voiceScreen == nil, let car, stack.fits(.voice) else { return }
+        let screen = made()
+        voiceScreen = screen
+        stack.push(.voice)
+        let up: (Bool, Error?) -> Void = { [weak self] up, _ in
+            guard let self else { return }
+            if up { self.show() } else if self.voiceScreen === screen { (self.voiceScreen, self.voiceFor) = (nil, nil); self.stack.gone(.voice) }
+        }
+        if #available(iOS 27, *) {
+            // over the lists, which stay where they are: he can pick who he talks with while he talks
+            overlaid = true
+            car.showOverlayTemplate(screen, animated: true, completion: up)
+        } else {
+            overlaid = false
+            car.presentTemplate(screen, animated: true, completion: up)
+        }
+    }
+
+    /// The voice screen for the conversation as it is now, with its buttons.
+    private func made() -> CPVoiceControlTemplate {
         let voice = carView().voice
+        voiceFor = .some(voice.agent)
         let screen = CarTemplates.voice(voice, badge: { [weak self] side in voice.agent.flatMap { self?.badge(of: $0, side: side) } }, waiting: CarTemplates.grid(voice.faces, side: 150), press: { [weak self] in self?.press($0) })
         if #available(iOS 26.4, *) {
             screen.leadingNavigationBarButtons = [CPBarButton(title: voice.end) { [weak self] _ in
@@ -224,19 +262,37 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             (speaker, speakerFace) = (who, face)
             shownFaces = nil
         }
+        return screen
+    }
+
+    /// He picked someone else while the voice screen is over the lists: the same screen, its words for them.
+    /// Only what is drawn changes; the microphone and what he is saying are the core's, and carry on.
+    private func renew() {
+        guard overlaid, voiceScreen != nil, let car, let was = voiceFor, was != carView().voice.agent else { return }
+        guard #available(iOS 27, *) else { return }
+        let screen = made()
         voiceScreen = screen
-        stack.push(.voice)
-        car.presentTemplate(screen, animated: true) { [weak self] up, _ in
-            if up { self?.show() } else { self?.voiceScreen = nil; self?.stack.gone(.voice) }
+        car.hideOverlayTemplate(animated: false) { [weak self] _, _ in
+            guard let self, self.voiceScreen === screen else { return }
+            car.showOverlayTemplate(screen, animated: false) { [weak self] up, _ in
+                guard let self, self.voiceScreen === screen else { return }
+                if up { self.show() } else { (self.voiceScreen, self.voiceFor) = (nil, nil); self.stack.gone(.voice) }
+            }
         }
     }
 
     private func close() {
         guard voiceScreen != nil else { return }
         voiceScreen = nil
+        voiceFor = nil
         stack.gone(.voice)
         started = false
-        car?.dismissTemplate(animated: true, completion: nil)
+        if overlaid, #available(iOS 27, *) {
+            car?.hideOverlayTemplate(animated: true, completion: nil)
+        } else {
+            car?.dismissTemplate(animated: true, completion: nil)
+        }
+        overlaid = false
         redraw()
     }
 
@@ -398,7 +454,12 @@ enum CarTemplates {
     static func voice(_ voice: CarVoice, badge: @escaping (CGFloat) -> UIImage?, waiting: UIImage?, press: @escaping (CarVoiceAction) -> Void) -> CPVoiceControlTemplate {
         CPVoiceControlTemplate(voiceControlStates: voice.states.map { state in
             let picture = (state.badge ? badge(120) : nil) ?? (state.kind == .ready ? waiting : nil) ?? UIImage(systemName: state.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 72, weight: .semibold))
-            let made = CPVoiceControlState(identifier: identifier(state.kind), titleVariants: state.titles, image: picture, repeats: false)
+            let made: CPVoiceControlState
+            if #available(iOS 27, *) {
+                made = CPVoiceControlState(identifier: identifier(state.kind), titleVariants: state.titles, image: picture, backgroundImage: backdrop, repeats: false)
+            } else {
+                made = CPVoiceControlState(identifier: identifier(state.kind), titleVariants: state.titles, image: picture, repeats: false)
+            }
             if #available(iOS 26.4, *) {
                 made.actionButtons = state.buttons.prefix(CPVoiceControlState.maximumActionButtonCount).map { button in
                     let b = CPButton(image: UIImage(systemName: button.symbol) ?? UIImage()) { _ in press(button.action) }
@@ -409,6 +470,24 @@ enum CarTemplates {
             return made
         })
     }
+
+    /// Behind the voice screen (iOS 27 on): the app's dark ground with the green of its mark glowing up from
+    /// the foot, as the phone's screen is. No words. Drawn once.
+    static let backdrop: UIImage = {
+        let size = CGSize(width: 1280, height: 720)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(Colours.ground).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let glow = UIColor(Palette.signal)
+            let colours = [glow.withAlphaComponent(0.16).cgColor, glow.withAlphaComponent(0).cgColor] as CFArray
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours, locations: [0, 1]) else { return }
+            let foot = CGPoint(x: size.width / 2, y: size.height * 1.1)
+            context.cgContext.drawRadialGradient(gradient, startCenter: foot, startRadius: 0, endCenter: foot, endRadius: size.height * 0.9, options: [])
+        }.withRenderingMode(.alwaysOriginal)
+    }()
 
     /// The identifier the voice screen knows a state by.
     static func identifier(_ kind: CarVoiceKind) -> String {
