@@ -141,7 +141,12 @@ async fn follow(app: &Arc<App>, id: &str) {
             tokio::time::sleep(LONGEST_PAUSE).await;
             continue;
         }
-        match rpc::<a2a::StreamResponse>(app, &to, a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: id.into() })).await {
+        // a few at a time: each holds a call open through the relay, which lets a channel have only so many
+        let room = app.peers.with(|st| st.following(&pair));
+        let Ok(_one) = room.acquire().await else { return };
+        let followed = rpc::<a2a::StreamResponse>(app, &to, a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: id.into() })).await;
+        drop(_one);
+        match followed {
             Ok(a2a::StreamResponse::Task(task)) => {
                 pause = FIRST_PAUSE;
                 if taken(app, id, task) {

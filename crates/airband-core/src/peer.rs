@@ -37,6 +37,10 @@ pub const TEAMMATE: &str = "https://airband.dev/a2a/ext/teammate/v1";
 pub const HOP_MOST: u8 = 3;
 /// The most messages one thread may carry between two computers before he is asked.
 pub const THREAD_MOST: u32 = 20;
+/// The most tasks on one other computer a tower follows at once, each by a call held open through the relay
+/// until the task changes. Well under the calls a relay lets a channel have open at once, so a new message always
+/// has room to go.
+pub const FOLLOWING_MOST: usize = 8;
 /// The most messages one pair may carry in an hour.
 pub const HOUR_MOST: u32 = 60;
 const HOUR_MS: u64 = 3_600_000;
