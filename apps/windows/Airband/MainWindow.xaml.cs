@@ -75,6 +75,8 @@ public sealed partial class MainWindow : Window
         }
         Key(VirtualKey.G, () => { if (radio.View?.Paired == true) GridShown.On = !GridShown.On; });
         Key(VirtualKey.Number0, () => { if (radio.View?.Paired == true) { radio.Look(); GridShown.On = false; } });
+        // Talk, as the Mac's Option-Space (FeedVoice.cs)
+        Root.KeyboardAccelerators.Add(feed.TalkKey());
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
     }
 

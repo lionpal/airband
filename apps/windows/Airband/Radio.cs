@@ -85,7 +85,9 @@ sealed partial class Radio : DeskHost
         // what the screen shows is in front of him: read, before it is drawn
         Desk.Shown();
         // the core says whether anything on the screens changed: only then is anything drawn again
-        if (Desk.Update().View is not { } now) return;
+        var change = Desk.Update();
+        VoiceRefresh();
+        if (change.View is not { } now) return;
         View = now;
         Changed?.Invoke();
         // nothing wakes a desktop app: it tells him itself of an agent that starts waiting on him
@@ -167,19 +169,23 @@ sealed partial class Radio : DeskHost
     }
 
     void DeskHost.Changed() => ui.TryEnqueue(Refresh);
-    public void Status(RadioStatus status) { }
-    public void Note(string text) => ui.TryEnqueue(() => Problem?.Invoke(text));
+    public void Status(RadioStatus status) => ui.TryEnqueue(() => StatusNow(status));
+    public void Note(string text)
+    {
+        // he may not be looking at the screen: it is heard as well as shown
+        Sound.UhOh();
+        ui.TryEnqueue(() => Problem?.Invoke(text));
+    }
     /// Tell him something, on the window's thread.
     public void Say(string text) => ui.TryEnqueue(() => Problem?.Invoke(text));
-    public void Hearing(string text) { }
-    public void Words(string text, uint[] starts, uint[] atMs) { }
+    public void Hearing(string text) => ui.TryEnqueue(() => HearingNow(text));
+    public void Words(string text, uint[] starts, uint[] atMs) => ui.TryEnqueue(() => WordsNow(text, starts, atMs));
     public bool Watching() => front;
 
-    // Sound: the first Windows build has no microphone or speaker of its own; typing and the buttons are the way
-    // in. The core is told it cannot record, and what it would read aloud is let go at once.
-    public void Play(uint rate, byte[] pcm, bool last) { }
-    public bool RecordStart(uint rate) => false;
-    public byte[] RecordRead() => [];
-    public void RecordStop() { }
+    // Sound: the computer's own speaker and microphone (Sound.cs, RadioVoice.cs)
+    public void Play(uint rate, byte[] pcm, bool last) => Sound.Play(rate, pcm, last);
+    public bool RecordStart(uint rate) => Sound.RecordStart(rate);
+    public byte[] RecordRead() => Sound.RecordRead();
+    public void RecordStop() => Sound.RecordStop();
     public byte[]? RunModel(string engine, string folder, ChoiceJob job, byte[] input) => null;
 }

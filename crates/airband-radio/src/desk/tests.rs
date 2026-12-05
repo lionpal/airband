@@ -1214,6 +1214,7 @@ mod kept_files;
 mod live;
 mod lifetimes;
 mod mic;
+mod speaking;
 mod opening;
 mod paste;
 mod pins;

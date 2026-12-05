@@ -47,6 +47,8 @@ mod send;
 mod settings;
 pub use settings::{DeskJob, DeskSettings, FirstRun, FirstRunGo, FirstRunNext, FirstRunPage};
 mod slash;
+mod speaking;
+pub use speaking::*;
 pub use mention::{MentionOffer, MentionsView};
 pub use slash::{AgentPick, CommandOffer, CommandsView};
 mod talk;

@@ -60,6 +60,8 @@ sealed partial class FeedPanel : Grid
         SetRow(send, 1);
         SetColumn(send, 1);
         composer.Children.Add(send);
+        // talking, listening and reading aloud (FeedVoice.cs)
+        HookVoice(composer);
         SetRow(composer, 2);
         Children.Add(composer);
 
@@ -150,6 +152,7 @@ sealed partial class FeedPanel : Grid
         line.Visibility = view.Composer.Line is null ? Visibility.Collapsed : Visibility.Visible;
         letGo.Visibility = picked is null ? Visibility.Collapsed : Visibility.Visible;
         if (picked != null && FocusManager.GetFocusedElement(XamlRoot) is not TextBox) box.Focus(FocusState.Programmatic);
+        DrawVoice(view);
     }
 
     /// The list made to hold these lines in this order, moving as little as it can: a line already there stays.

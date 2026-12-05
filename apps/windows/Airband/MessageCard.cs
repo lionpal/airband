@@ -90,6 +90,8 @@ static class MessageCard
         foreach (var f in m.Files) column.Children.Add(File(f));
         foreach (var link in m.Links) column.Children.Add(Link(link));
         if (m.Open) column.Children.Add(Answers.Row(radio, m, small: false));
+        // read aloud, and answer aloud (ReadAloud.cs)
+        ReadAloud.Offer(radio, m, row, column);
 
         Grid.SetColumn(column, 1);
         row.Children.Add(column);
