@@ -22,6 +22,8 @@ pub use composer_words::*;
 mod demo;
 mod desktop;
 pub use desktop::*;
+mod desktop_sound;
+pub use desktop_sound::*;
 mod fanout;
 mod feed;
 pub use feed::*;

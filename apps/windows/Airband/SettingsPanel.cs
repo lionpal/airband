@@ -185,6 +185,7 @@ sealed partial class SettingsPanel : Grid
             body.Children.Add(SettingsKit.Link(words.Title, j.Chosen, () => Go(Page.Job, j.Job), JobGlyph(j.Job)));
         }
         body.Children.Add(SettingsKit.Link(Radio.Said.SummaryBrief, "", () => Go(Page.Brief), "\uE8A5"));
+        body.Children.Add(SettingsKit.Row(Radio.SoundWording.PauseMusic, Radio.SoundWording.PauseMusicNote, SettingsKit.Switch(Radio.SoundWording.PauseMusic, OtherSound.PausesMusic, on => OtherSound.PausesMusic = on), "\uE769"));
 
         body.Children.Add(SettingsKit.Heading(Radio.Said.CodingAgents));
         var used = (s?.CodingTools ?? []).Where(t => s!.Tools.Contains(t.Id)).Select(t => t.Name);

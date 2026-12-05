@@ -81,7 +81,7 @@ sealed partial class FeedPanel
             box.SelectionStart = box.Text.Length;
         };
         micProblem.Message = "";
-        var open = new Button { Content = "Open Settings" };
+        var open = new Button { Content = Radio.SoundWording.OpenSettings };
         open.Click += async (_, _) =>
         {
             radio.MicProblem = null;

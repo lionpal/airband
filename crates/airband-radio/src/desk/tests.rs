@@ -1209,6 +1209,7 @@ mod bound;
 mod composer_words;
 mod demo;
 mod desktop;
+mod desktop_sound;
 mod device_words;
 mod fake;
 mod feed;

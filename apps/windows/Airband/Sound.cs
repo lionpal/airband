@@ -15,6 +15,12 @@
 //
 // Capture starts before the "your turn" tone: the tone sounds once the first sound has been caught, so nothing he
 // says from the moment he pressed is lost to the device getting ready.
+//
+// Around the rest of the computer's sound, as the core says for each moment (desk_sound): a voice speaking is
+// played as a communication, which Windows lowers his other sound under (VoiceOutlet.cs); the microphone he opens
+// pauses his music and plays it again after (OtherSound.cs); pressed, a Bluetooth headset's call microphone is
+// passed over for another, and a microphone that changes while he talks is followed within the turn
+// (MicDevices.cs).
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using uniffi.airband_radio;
@@ -25,10 +31,23 @@ sealed class Sound
 {
     readonly object audio = new();
 
+    public Sound()
+    {
+        MicDevices.Moved += MicMoved;
+        CommsInlet.Lost += MicMoved;
+        Task.Run(MicDevices.Watch);
+    }
+
+    /// Where a voice is played: as a communication when the core says other sound is lowered under it, else
+    /// plainly. Blocks while a graph is set up: never on the window's thread.
+    static IOutlet? Speaker(uint rate, ushort channels) =>
+        (AirbandRadioMethods.DeskSound(new DeskSoundMoment.Speaking(), OtherSound.PausesMusic).LowerOthers ? VoiceOutlet.Open(rate, channels) : null)
+        ?? (IOutlet?)Outlet.Open(rate, channels);
+
     // playing what the chosen voice made, as it arrives
 
     readonly object playGate = new();
-    Outlet? voiceOut;
+    IOutlet? voiceOut;
     /// One more each time playing stops: a wait for a clip to end leaves off when what it waited on was stopped.
     int playGen;
 
@@ -59,7 +78,7 @@ sealed class Sound
             }
             if (voiceOut == null)
             {
-                voiceOut = Outlet.Open(rate, 1);
+                voiceOut = Speaker(rate, 1);
                 // a rate or a device the system can make nothing of: said, and nothing queued
                 if (voiceOut == null) { Log.Line($"sound: a clip at {rate} Hz cannot be played"); return; }
                 // a clip starts at its own pace
@@ -90,14 +109,14 @@ sealed class Sound
         }
         if (!last) return;
         // wait for what is queued to be heard, then give the device back
-        Outlet? waiting;
+        IOutlet? waiting;
         lock (playGate) waiting = playGen == gen ? voiceOut : null;
         if (waiting != null) WaitHeard(waiting, gen);
         lock (playGate) if (playGen == gen) StopPlaybackLocked();
     }
 
     /// Until everything queued on `outlet` has been played, or playing is stopped, or a minute has gone.
-    void WaitHeard(Outlet outlet, int gen)
+    void WaitHeard(IOutlet outlet, int gen)
     {
         var until = DateTime.UtcNow.AddSeconds(60);
         while (DateTime.UtcNow < until)
@@ -140,18 +159,19 @@ sealed class Sound
     // a whole clip: a recording of his
 
     readonly object clipGate = new();
-    Outlet? clip;
+    IOutlet? clip;
     Action? clipEnded;
     /// Why a clip did not play.
     public enum ClipRefused { MicOpen, Unreadable }
 
     /// Play a whole WAV clip. Not while the microphone is open or on its way. `ended` is told, on the thread it
-    /// ends on, when the clip is over or stopped. Nothing when it plays.
+    /// ends on, when the clip is over or stopped. Nothing when it plays. Blocks while the speaker is set up: never
+    /// on the window's thread.
     public ClipRefused? PlayClip(byte[] wav, Action ended)
     {
         if (MicBusy) return ClipRefused.MicOpen;
         if (Wav.Read(wav) is not { } read) return ClipRefused.Unreadable;
-        var outlet = Outlet.Open(read.rate, read.channels);
+        var outlet = Speaker(read.rate, read.channels);
         if (outlet == null) return ClipRefused.Unreadable;
         StopClip();
         lock (clipGate)
@@ -173,7 +193,7 @@ sealed class Sound
     }
 
     /// The clip on `outlet` is over: let go of the device and tell. Nothing when another took its place.
-    void ClipOver(Outlet outlet)
+    void ClipOver(IOutlet outlet)
     {
         Action? told;
         lock (clipGate)
@@ -189,7 +209,7 @@ sealed class Sound
 
     public void StopClip()
     {
-        Outlet? playing;
+        IOutlet? playing;
         lock (clipGate) playing = clip;
         if (playing != null) ClipOver(playing);
     }
@@ -212,6 +232,11 @@ sealed class Sound
     /// The capture the core took with RecordStart, so its RecordStop ends that one and never a newer one he
     /// opened since. Under `audio`.
     int? coreHas;
+    /// What the core said of the sound around the capture running, kept so a microphone that changes under it is
+    /// opened again the same way. Under `audio`.
+    DeskSound? around;
+    /// The "your turn" tone is still to sound for this capture.
+    bool first;
 
     bool IsRecording { get { lock (recGate) return recording; } }
 
@@ -228,7 +253,7 @@ sealed class Sound
         {
             lock (audio)
             {
-                var started = !IsRecording && Start();
+                var started = !IsRecording && Start(MicOpener.OnScreen);
                 lock (recGate) { held = started; opening = false; }
             }
         });
@@ -254,35 +279,24 @@ sealed class Sound
             // opened by his press, and come for before it had started: this starts it, as his, in his hand.
             // Otherwise, not opened by his press: a call listening for his reply, hands free. Not when the system
             // keeps the microphone from the app: a call's reply would be silence
-            var ok = mine || (pressed ? Start() : !MicRefused() && Start(handsFree: true));
+            var ok = mine || (pressed ? Start(MicOpener.OnScreen) : !MicRefused() && Start(MicOpener.Call));
             coreHas = ok ? capture : null;
             return ok;
         }
     }
 
-    /// Under `audio`. Hands free (a call listening for his reply after reading aloud), with the echo of the
-    /// computer's own speaker and the room's noise taken out where Windows can (CommsInlet); else plain.
-    bool Start(bool handsFree = false)
+    /// Under `audio`. As the core says for who opened it (desk_sound): pressed with the app in front of him, the
+    /// computer's own microphone, plain, and his music paused; a call listening for his reply after reading aloud,
+    /// hands free, with the echo of the computer's own speaker and the room's noise taken out where Windows can
+    /// (CommsInlet), his music only lowered.
+    bool Start(MicOpener opener)
     {
         Halt();
         capture++;
         lock (recGate) captured.Clear();
-        var first = true;
-        var opened = (handsFree || CommsInlet.DevEvery ? CommsInlet.Open(MicRate, Caught) : null) ?? (IInlet?)DevInlet.Open(MicRate, Caught) ?? Inlet.Open(MicRate, Caught);
-        void Caught(byte[] bytes)
-        {
-            if (first)
-            {
-                first = false;
-                // "your turn", once it is really listening; what he said before it is already caught
-                Task.Run(() => { if (IsRecording) Tones.Beep(880); });
-            }
-            lock (recGate)
-            {
-                // the core reads this as it comes; how long a take may be is the core's to say
-                if (recording) { captured.AddRange(bytes); Monitor.PulseAll(recGate); }
-            }
-        }
+        first = true;
+        var how = AirbandRadioMethods.DeskSound(new DeskSoundMoment.Listening(opener), OtherSound.PausesMusic);
+        var opened = OpenInlet(how);
         if (opened == null)
         {
             Log.Line("sound: no microphone could be opened");
@@ -290,8 +304,33 @@ sealed class Sound
         }
         lock (recGate) recording = true;
         inlet = opened;
+        around = how;
+        if (how.PauseMedia) OtherSound.Pause();
         opened.Start();
+        DevMove(capture);
         return true;
+    }
+
+    /// The microphone for what the core said; nothing when none opens. Under `audio`.
+    IInlet? OpenInlet(DeskSound how) =>
+        (how.VoiceProcessing || CommsInlet.DevEvery ? CommsInlet.Open(MicRate, Caught) : null)
+        ?? (IInlet?)DevInlet.Open(MicRate, Caught)
+        ?? Inlet.Open(MicRate, Caught, MicDevices.WaveIn(how.AvoidCallMic));
+
+    /// What the microphone caught, as it comes: from its own thread.
+    void Caught(byte[] bytes)
+    {
+        if (first)
+        {
+            first = false;
+            // "your turn", once it is really listening; what he said before it is already caught
+            Task.Run(() => { if (IsRecording) Tones.Beep(880); });
+        }
+        lock (recGate)
+        {
+            // the core reads this as it comes; how long a take may be is the core's to say
+            if (recording) { captured.AddRange(bytes); Monitor.PulseAll(recGate); }
+        }
     }
 
     /// Stop capturing, keeping what was captured for whoever is reading it. Under `audio`.
@@ -301,8 +340,57 @@ sealed class Sound
         inlet = null;
         // what the device holds of the last moment comes in as it stops, while it still counts as recording
         was.Close();
+        Stopped();
+    }
+
+    /// The capture is over. Under `audio`.
+    void Stopped()
+    {
         lock (recGate) { recording = false; Monitor.PulseAll(recGate); }
         Tones.Beep(660); // "got it"
+        // once the tone has sounded, his music, unless he has opened the microphone again meanwhile
+        if (around is { PauseMedia: true }) OtherSound.PlayAgain(() => IsRecording);
+        around = null;
+    }
+
+    /// One more each time a microphone changes: of several told at once, only the last is followed.
+    int moves;
+
+    /// A microphone was plugged in, pulled out, or made the default. While he is talking the capture is opened
+    /// again on what is now his, as it was opened, and goes on in the same turn: what was caught stays, and the
+    /// rest follows it. Left on a microphone that has gone, every read after it would be silence.
+    void MicMoved()
+    {
+        var mine = Interlocked.Increment(ref moves);
+        Task.Run(async () =>
+        {
+            // Windows tells of one change once for each role, and of a device's going and the new default apart
+            await Task.Delay(200);
+            if (mine != Volatile.Read(ref moves)) return;
+            lock (audio)
+            {
+                if (inlet is not { } was || around is not { } how || !IsRecording) return;
+                inlet = null;
+                was.Close();
+                if (OpenInlet(how) is not { } now)
+                {
+                    Log.Line("sound: the microphone went, and no other could be opened");
+                    Stopped();
+                    return;
+                }
+                Log.Line("sound: the microphone changed; the turn goes on with the one that is his now");
+                inlet = now;
+                now.Start();
+            }
+        });
+    }
+
+    /// Development only: `AIRBAND_WINDOWS_DEV_MIC_MOVE` = milliseconds after the microphone opens to act as if
+    /// it changed, to follow a change on a computer where none can be plugged in.
+    void DevMove(int which)
+    {
+        if (!int.TryParse(Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DEV_MIC_MOVE"), out var ms)) return;
+        Task.Delay(ms).ContinueWith(_ => { if (Volatile.Read(ref capture) == which) MicMoved(); });
     }
 
     /// The next tenth of a second or so of the microphone. Once it has been stopped, what is left of what was
@@ -449,8 +537,8 @@ static class Wav
     }
 }
 
-/// One stream to the speaker: parts queued as they come, each played in turn.
-sealed class Outlet
+/// One stream to the speaker through winmm: parts queued as they come, each played in turn.
+sealed class Outlet : IOutlet
 {
     readonly IntPtr device;
     readonly List<IntPtr> queued = [];
@@ -593,12 +681,17 @@ sealed class Inlet : IInlet
         size = (int)(rate / 10 * 2);
     }
 
-    public static Inlet? Open(uint rate, Action<byte[]> caught)
+    /// The microphone numbered `which` among winmm's, or Windows' default.
+    public static Inlet? Open(uint rate, Action<byte[]> caught, uint? which = null)
     {
         if (!Sound.HasMic()) return null;
         var format = Winmm.Format(rate, 1);
         var filled = new AutoResetEvent(false);
-        if (Winmm.waveInOpen(out var device, Winmm.WAVE_MAPPER, ref format, filled.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, Winmm.CALLBACK_EVENT) != 0)
+        var handle = filled.SafeWaitHandle.DangerousGetHandle();
+        IntPtr device;
+        // the one asked for, and if it will not open, the default
+        if ((which is not { } id || Winmm.waveInOpen(out device, id, ref format, handle, IntPtr.Zero, Winmm.CALLBACK_EVENT) != 0)
+            && Winmm.waveInOpen(out device, Winmm.WAVE_MAPPER, ref format, handle, IntPtr.Zero, Winmm.CALLBACK_EVENT) != 0)
         {
             filled.Dispose();
             return null;
