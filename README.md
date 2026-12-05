@@ -75,7 +75,8 @@ enter in the app. Nothing about either is set on the computer. What writes the s
 at the computer, with `airband setup`, which tries the choice with a real call. One of the choices for
 summaries is Alibaba Qwen 3.5 4B, which airband downloads (2.7 GB) and runs on the computer itself, so no
 message leaves it: on a Mac with Apple silicon, and on Windows (on its graphics card, through Vulkan). Run
-`airband setup` again to change it.
+`airband setup` again to change it. Until you choose, a computer with Claude Code on it writes them with Claude
+Haiku through your own Claude login, on a Mac, Linux or Windows alike.
 
 Then start your coding agent the way you always do. Each session shows up in the app under its project.
 In Codex, type `/hooks` once and trust airband's hooks.

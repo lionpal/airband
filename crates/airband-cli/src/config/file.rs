@@ -82,6 +82,8 @@ pub(super) fn parse(text: &str, path: &Path) -> Result<Config, String> {
         }
     }
     cfg.launchers = with_built_in(std::mem::take(&mut cfg.launchers));
+    // until he has chosen what reads, the usual reader when it is on this computer
+    cfg.with_usual_reader(|usual| crate::programs::reader_here(usual, &crate::programs::reader_path()));
     // the summarizer's key is its provider's kept key
     if cfg.summarizer.key.is_empty()
         && let Some(key) = cfg.key_of(&cfg.summarizer.kind)
