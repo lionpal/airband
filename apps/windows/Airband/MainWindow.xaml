@@ -26,7 +26,7 @@
             Grid.Row="1"
             PaneDisplayMode="Left"
             IsBackButtonVisible="Collapsed"
-            IsSettingsVisible="False"
+            IsSettingsVisible="True"
             IsPaneToggleButtonVisible="True"
             OpenPaneLength="290"
             IsTitleBarAutoPaddingEnabled="False"
@@ -52,7 +52,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Grid Padding="24,8,16,8" ColumnSpacing="12">
+                <Grid x:Name="Header" Padding="24,8,16,8" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -83,5 +83,8 @@
         </NavigationView>
 
         <Grid x:Name="PairingHost" Grid.Row="1" Visibility="Collapsed" />
+        <!-- Settings before any computer is paired, and the first run over everything -->
+        <Grid x:Name="SettingsHost" Grid.Row="1" Visibility="Collapsed" />
+        <Grid x:Name="FirstRunHost" Grid.Row="1" Visibility="Collapsed" />
     </Grid>
 </Window>

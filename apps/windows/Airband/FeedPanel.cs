@@ -122,6 +122,8 @@ sealed partial class FeedPanel : Grid
         foreach (var m in view.Feed)
         {
             view.Whole.TryGetValue(m.Id, out var whole);
+            // he reads every message whole (Settings): a long one's whole text is fetched as it is shown
+            if (whole == null && m.Long && ShowWhole.On) radio.Desk.OpenWhole(m.Id);
             var shape = MessageCard.Shape(m, whole, picked == m.Id, latest?.Message == m.Id ? latest : null);
             keep.Add(m.Id);
             if (!drawn.TryGetValue(m.Id, out var was) || was.shape != shape)

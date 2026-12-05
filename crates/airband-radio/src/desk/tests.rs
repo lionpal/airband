@@ -1221,6 +1221,7 @@ mod recent;
 mod reopen;
 mod scenarios;
 mod sending;
+mod settings_words;
 mod teams;
 mod unreachable;
 
