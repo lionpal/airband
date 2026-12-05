@@ -23,8 +23,8 @@ sealed partial class FeedPanel
     bool scrolling;
     /// Just moved to another chat, and being put where he left it: that is not him scrolling.
     bool arriving;
-    /// How tall the chat's content was at the last scroll that came to rest.
-    double extentWas;
+    /// How tall the chat's content was, and how far down it he was, when a scroll last came to rest.
+    double extentWas, offsetWas;
     /// Where he was in each chat he scrolled back in, by what he is looking at: the message at the top of the
     /// screen. A chat he left at its end has none, and opens at its end again.
     readonly Dictionary<string, string> places = [];
@@ -68,15 +68,19 @@ sealed partial class FeedPanel
             scroller.ViewChanged += (_, e) =>
             {
                 if (e.IsIntermediate) { scrolling = true; return; }
-                var moved = scrolling;
+                // He moved it: while scrolling, or by more than the chat grew or shrank by. The list keeping his
+                // line where it was as lines above it are laid out moves it by just that much.
+                var by = scroller.VerticalOffset - offsetWas;
+                var grew = scroller.ExtentHeight - extentWas;
+                var moved = scrolling || Math.Abs(by) > 1 && Math.Abs(by - grew) > 1;
                 scrolling = false;
-                var grew = Math.Abs(scroller.ExtentHeight - extentWas) > 0.5;
+                offsetWas = scroller.VerticalOffset;
                 extentWas = scroller.ExtentHeight;
                 // the chat being emptied and put where he left it, on the way into another: not him
                 if (arriving) return;
                 var end = NearEnd();
                 // the chat changed size under him and he did not move: where he is stays as it was
-                if (!moved && grew) { if (atEnd) Hold(); return; }
+                if (!moved) { if (atEnd) Hold(); return; }
                 atEnd = end;
                 if (lastLooked is { } looked)
                 {
@@ -85,8 +89,12 @@ sealed partial class FeedPanel
                 }
                 DrawLatest();
             };
-            // the chat or the room for it changed size: at the end, the end stays in view
-            scroller.RegisterPropertyChangedCallback(ScrollViewer.ScrollableHeightProperty, (_, _) => { if (atEnd && !scrolling) Hold(); });
+            // the chat or the room for it changed size: at the end, the end stays in view. Not when he has just
+            // jumped away from it, which is told as the scroll comes to rest
+            scroller.RegisterPropertyChangedCallback(ScrollViewer.ScrollableHeightProperty, (_, _) =>
+            {
+                if (atEnd && !scrolling) Hold();
+            });
         };
     }
 
@@ -144,7 +152,7 @@ sealed partial class FeedPanel
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (line != null) list.ScrollIntoView(line, ScrollIntoViewAlignment.Leading);
-            else Hold();
+            else Hold(sure: true);
         });
         var timer = DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(400);
@@ -154,18 +162,20 @@ sealed partial class FeedPanel
             arriving = false;
             // the end may have come later than the lines did: it is held once more. And lines above his place,
             // laid out since, may have moved it: it is put back at the top
-            if (atEnd) Hold();
+            if (atEnd) Hold(sure: true);
             else if (line != null && TopLine() != place) list.ScrollIntoView(line, ScrollIntoViewAlignment.Leading);
         };
         timer.Start();
     }
 
-    /// Keep the end in view, once what changed is laid out.
-    void Hold()
+    /// Keep the end in view, once what changed is laid out: unless he has moved since the last scroll came to rest,
+    /// which that scroll's end will tell (`sure`: just arrived, where nothing he did is to be waited for).
+    void Hold(bool sure = false)
     {
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (scroller is { } s && atEnd && !scrolling && !NearEndExactly(s)) s.ChangeView(null, s.ScrollableHeight, null, true);
+            if (scroller is not { } s || !atEnd || scrolling || NearEndExactly(s)) return;
+            if (sure || Math.Abs(s.VerticalOffset - offsetWas) < 1) s.ChangeView(null, s.ScrollableHeight, null, true);
         });
     }
 
