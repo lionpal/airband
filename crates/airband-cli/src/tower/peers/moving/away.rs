@@ -63,11 +63,11 @@ fn called(app: &Arc<App>, pair: &str) -> String {
 }
 
 /// Say in an agent's chat that it did not move, and why: he may have asked from his phone, and hears of it
-/// nowhere else.
+/// nowhere else. A report, not chatter: every chat leaves chatter out, and this answers what he asked.
 fn stayed(app: &Arc<App>, session: &Session, to: &str, why: &str) {
     let mut inner = app.change();
     let said = format!("Didn't move to {to}: {why}");
-    inner.record(Entry { short: Some(said.clone()), ..Entry::said(config::random_hex(8), session, Some(Kind::Fyi), said) });
+    inner.record(Entry { short: Some(said.clone()), ..Entry::said(config::random_hex(8), session, Some(Kind::Report), said) });
     inner.tell();
 }
 
@@ -246,7 +246,7 @@ async fn end(app: &Arc<App>, pair: &str, ask: EndAsk) -> Ended {
     {
         let mut inner = app.change();
         let said = format!("Moved to {to}.");
-        inner.record(Entry { short: Some(said.clone()), ..Entry::said(config::random_hex(8), &session, Some(Kind::Fyi), said) });
+        inner.record(Entry { short: Some(said.clone()), ..Entry::said(config::random_hex(8), &session, Some(Kind::Report), said) });
         inner.tell();
     }
     log(format!("{}: agent {} moved there", tag(pair), short_id(&away.agent)));
