@@ -586,7 +586,7 @@ fn home() -> PathBuf {
 /// hook's `additionalContext`) and put its permission prompts to him, be watched through its own
 /// server, list its open threads and take his words into them.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None }), advice: None }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None }) }),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
@@ -594,6 +594,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     ran: Some(ran),
     commands: Some(commands::commands),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
+    advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };

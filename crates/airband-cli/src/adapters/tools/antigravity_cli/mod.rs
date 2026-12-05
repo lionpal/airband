@@ -364,13 +364,14 @@ static HOOKS: &[(HookEvent, On)] = &[
 /// user-level `config/mcp_config.json`. Its hooks read what is printed as JSON, and take an empty object as
 /// nothing to say.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None, advice: None }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
     acp: Some(&crate::adapters::Acp { leave: Some(acp_leave), record: None }),
     glance: Some(glance),
     ran: Some(ran),
     commands: Some(commands::commands),
     mcp: Some(mcp_folder),
+    advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };

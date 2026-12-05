@@ -50,6 +50,21 @@ pub struct Launcher {
     /// it back from airband. Nothing when its row does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_terminal: Option<InTerminal>,
+    /// The kinds of computer it works on, each as Rust names them (`std::env::consts::OS`: "macos", "linux",
+    /// "windows"); on any other it is not offered. None named: every kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub os: Vec<String>,
+}
+
+impl Launcher {
+    /// Whether it works on the kind of computer this is.
+    pub fn runs_here(&self) -> bool {
+        self.runs_on(std::env::consts::OS)
+    }
+    /// Whether it works on this kind of computer (`std::env::consts::OS`).
+    pub fn runs_on(&self, os: &str) -> bool {
+        self.os.is_empty() || self.os.iter().any(|o| o == os)
+    }
 }
 
 /// The command that carries a session on in a terminal of his own, with the arguments that keep it on the

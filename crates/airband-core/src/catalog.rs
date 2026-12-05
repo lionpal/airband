@@ -355,6 +355,24 @@ pub struct Archive {
     pub arch: String,
     pub file: String,
     pub sha256: String,
+    /// The folder it is unpacked into, for one that has none of its own (as its maker's Windows zips have
+    /// not); none: it is unpacked as it is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub into: String,
+    /// The program inside it, unpacked, where that is not the server's own `program`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
+}
+
+impl Server {
+    /// The archive published for this kind of computer (`std::env::consts` OS and ARCH), if one is.
+    pub fn archive_for(&self, os: &str, arch: &str) -> Option<&Archive> {
+        self.archives.iter().find(|a| a.os == os && a.arch == arch)
+    }
+    /// The program inside an archive of it, unpacked: the archive's own where it names one.
+    pub fn program_in<'a>(&'a self, archive: &'a Archive) -> &'a str {
+        if archive.program.is_empty() { &self.program } else { &archive.program }
+    }
 }
 
 /// The catalogue in use. One is held at a time and shared by whoever is reading it; taking a newer copy

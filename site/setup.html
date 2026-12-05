@@ -75,6 +75,7 @@ code { font: 15px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); 
   <h2><b>3</b>Scan the code</h2>
   <p>Tap Scan the code and point the camera at your computer's screen. Then start your agents the way you always do. In Codex, type <code>/hooks</code> once and trust airband's hooks.</p>
   <p>In Claude Code, if your sessions run without permission prompts, add <code>"crossSessionInbound": "accept"</code> to <code>~/.claude/settings.json</code>. Without it, what you say from the app waits at the computer for you to approve it. <code>airband start</code> reminds you when it is missing; <a href="/help">Help</a> says more.</p>
+  <p>For OpenCode, use version 2 or later, from <a href="https://github.com/anomalyco/opencode/releases">its releases</a> or its own installer. The copy npm installs (<code>opencode-ai</code>, 1.x) does not let airband see a session in its own window, and an agent airband starts with it cannot ask you questions.</p>
   <p class="seen">your projects across the top of the app, and your agents in the chat.</p>
 
   <h2><b>4</b>Pick what listens and what speaks</h2>

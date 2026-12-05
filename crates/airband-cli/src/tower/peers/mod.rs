@@ -117,6 +117,8 @@ pub(super) struct State {
     stopped: HashSet<String>,
     waiting: Vec<Pending>,
     rev: u64,
+    /// For each other computer, the tasks there followed at once ([`peer::FOLLOWING_MOST`]).
+    following: HashMap<String, Arc<tokio::sync::Semaphore>>,
 }
 
 impl State {
@@ -132,6 +134,10 @@ impl State {
     /// turn, so a back-and-forth is one thread, and one thread's limit holds a loop.
     pub(super) fn thread_for(&self, agent: &str) -> Option<String> {
         self.turns.get(agent).map(|t| t.thread.clone())
+    }
+    /// The tasks on the computer of this pair that may be followed at once.
+    pub(super) fn following(&mut self, pair: &str) -> Arc<tokio::sync::Semaphore> {
+        self.following.entry(pair.to_string()).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(peer::FOLLOWING_MOST))).clone()
     }
 }
 
@@ -204,6 +210,9 @@ async fn hand(app: &Arc<App>, p: Pending) -> Handed {
         Some(s) => (s.agent.deliver.clone(), s.agent.deliver == Some(Deliver::Held) && !s.waiting),
         None => (None, false),
     };
+    // nor while a message from another computer (or an answer to its own) has started a turn not yet over: the
+    // turn is one at a time, so what it sends in it has that turn's hop, and its answer is that message's
+    let busy = busy || app.peers.look(|st| st.turns.contains_key(&p.agent));
     let Some(how) = how else { return Handed::Failed };
     if busy {
         log(format!("agent {}: a message from another computer waits for its turn to end", short_id(&p.agent)));

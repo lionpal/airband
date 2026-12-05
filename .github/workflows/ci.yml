@@ -46,6 +46,10 @@ jobs:
       # with the stand-ins, which the suites set and refuse to run without (tools/wire.py, require_stand_ins)
       - run: cargo build --release -p airband-cli -p airband-relay --features airband-cli/stand-ins
       - run: python3 tools/suites.py run
+      - name: Keep each suite's log when one failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: suite-logs, path: /tmp/airband-suites-*/, retention-days: 14 }
   e2e-windows:
     name: End to end on Windows (held agents, Claude Code's pipe, the sign-in task)
     runs-on: windows-latest

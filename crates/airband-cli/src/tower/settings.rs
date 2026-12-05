@@ -68,8 +68,12 @@ impl Settings {
         }
         let read = config::read_from(&file).and_then(|cfg| cfg.ok_or_else(|| "it is not there".to_string()));
         let mut now = crate::lock::write(&self.now);
+        // a model this tower ran for what read until now is stopped once something else reads (as `airband
+        // model` from his terminal chose): it would hold gigabytes of memory for nobody
+        let mut stop_local = false;
         match read {
             Ok(cfg) if cfg.keyless.is_none() => {
+                stop_local = crate::tower::judge::local_model(&now.cfg.summarizer).is_some() && crate::tower::judge::local_model(&cfg.summarizer).is_none();
                 now.cfg = Arc::new(cfg);
                 now.unread = None;
             }
@@ -89,6 +93,10 @@ impl Settings {
         }
         // tried for this version of the file: it is tried again when it changes again
         now.stamp = stamp;
+        drop(now);
+        if stop_local {
+            self.local.stop();
+        }
     }
 
     /// Why the settings could not be read again, the last time the file changed. Nothing while they could.

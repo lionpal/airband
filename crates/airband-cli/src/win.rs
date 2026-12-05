@@ -340,3 +340,72 @@ pub(crate) fn host_name() -> Option<String> {
     let name = String::from_utf16_lossy(&text[..(len as usize).min(text.len())]);
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
+
+/// The processes this one runs under, its parent first, as Windows' list of processes has them. Windows keeps
+/// the number of a parent that has ended, and may give it to a later process: a "parent" that started after its
+/// child is such a one, and ends the chain.
+pub(crate) fn ancestors() -> Vec<u32> {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    let mut parents = std::collections::HashMap::new();
+    // SAFETY: the snapshot is taken here, walked with an entry sized as the call asks, and closed
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Vec::new();
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    let mut chain = Vec::new();
+    let mut at = std::process::id();
+    while let Some(&parent) = parents.get(&at) {
+        // the system's own processes, one seen already, or a number taken again since the parent ended, end it
+        let later = matches!((started(parent), started(at)), (Some(p), Some(c)) if p > c);
+        if parent <= 4 || later || chain.contains(&parent) || chain.len() > 64 {
+            break;
+        }
+        chain.push(parent);
+        at = parent;
+    }
+    chain
+}
+
+/// Put process `pid` in a job of its own that ends it when this process ends, however this process ends: the
+/// job's handle is left open on purpose, and Windows closes it, and ends the job's processes, only then.
+pub(crate) fn ends_with_me(pid: u32) -> Result<(), String> {
+    use windows_sys::Win32::System::Threading::PROCESS_SET_QUOTA;
+    // SAFETY: the job and the process's handle are opened here; the process's is closed, the job's kept
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(failed("cannot make a job"));
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) == 0 {
+            let why = failed("cannot set up a job");
+            CloseHandle(job);
+            return Err(why);
+        }
+        let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+        if process.is_null() {
+            let why = failed("cannot open the process");
+            CloseHandle(job);
+            return Err(why);
+        }
+        let put = AssignProcessToJobObject(job, process);
+        let why = (put == 0).then(|| failed("cannot put it in a job"));
+        CloseHandle(process);
+        if let Some(why) = why {
+            CloseHandle(job);
+            return Err(why);
+        }
+    }
+    Ok(())
+}

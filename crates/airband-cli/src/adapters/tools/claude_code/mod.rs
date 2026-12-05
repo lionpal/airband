@@ -532,7 +532,7 @@ static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { l
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, and
 /// switch between logins.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }), advice: Some(advice) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
@@ -541,6 +541,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     accounts: Some(&ACCOUNTS),
     commands: Some(|agent, _listed| commands::commands(agent)),
     mcp: Some(mcp_folder),
+    advice: Some(advice),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(HARNESS)
 };

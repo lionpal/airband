@@ -14,9 +14,19 @@ pub(crate) const LOGINCTL: &str = "/usr/bin/loginctl";
 /// Process status: when a process started, to tell a process from a later one given the same number.
 #[cfg(unix)]
 pub(crate) const PS: &str = "/bin/ps";
-/// Unpacks a downloaded model.
-pub(crate) const TAR: &str = "/usr/bin/tar";
+/// Unpacks a downloaded program: a `.tar.gz`, and on Windows a `.zip` too.
+#[cfg(unix)]
+pub(crate) fn tar() -> std::path::PathBuf {
+    std::path::PathBuf::from("/usr/bin/tar")
+}
+/// Unpacks a downloaded program: Windows' own copy (bsdtar), which reads a `.zip` as well as a `.tar.gz`.
+#[cfg(windows)]
+pub(crate) fn tar() -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    root.join("System32").join("tar.exe")
+}
 /// Runs one command line.
+#[cfg(unix)]
 pub(crate) const SH: &str = "/bin/sh";
 /// The computer's name as he set it (macOS).
 #[cfg(unix)]
@@ -87,10 +97,10 @@ pub(crate) fn ancestors() -> Vec<u32> {
     }
     chain
 }
-/// On Windows an agent is named by the ids its holder or delivery gives it alone.
+/// The processes this one runs under, its parent first (Windows).
 #[cfg(windows)]
 pub(crate) fn ancestors() -> Vec<u32> {
-    Vec::new()
+    crate::win::ancestors()
 }
 
 #[cfg(windows)]

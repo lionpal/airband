@@ -146,7 +146,11 @@ with Suite("held") as s:
     lasting = tempfile.mkdtemp(prefix="e2e-held-", dir=os.path.dirname(wire.BUILT))
     s.on_end(lambda: shutil.rmtree(lasting, ignore_errors=True))
     barn, loft, hay = (os.path.join(lasting, n) for n in ("barn", "loft", "hay-store"))
-    for d in (barn, loft, hay): os.makedirs(d)
+    # each a project of its own, as on his computer: beside the build they are inside airband's own checkout,
+    # which would make them one project and so one team
+    for d in (barn, loft, hay):
+        os.makedirs(d)
+        subprocess.run(["git", "init", "-q", d], check=True)
     # a socket's path cannot be long
     short = tempfile.mkdtemp(prefix="ab", dir="/tmp")
     s.on_end(lambda: shutil.rmtree(short, ignore_errors=True))

@@ -168,7 +168,7 @@ pub fn check(c: &Catalog) -> Result<(), Malformed> {
     crate::links::check(&c.links).map_err(Malformed::Links)?;
     check_machines(&c.machines).map_err(Malformed::Machines)?;
     for s in &c.servers {
-        if !plain(&s.id) || !crate::links::secure(&s.base) || s.archives.iter().any(|a| !part(&a.file) || !crate::encode::is_hex(&a.sha256, 64..=64)) || s.program.split('/').any(|p| !part(p)) {
+        if !plain(&s.id) || !crate::links::secure(&s.base) || s.archives.iter().any(|a| !part(&a.file) || !crate::encode::is_hex(&a.sha256, 64..=64) || (!a.into.is_empty() && a.into.split('/').any(|p| !part(p))) || (!a.program.is_empty() && a.program.split('/').any(|p| !part(p)))) || s.program.split('/').any(|p| !part(p)) {
             return Err(Malformed::Server(s.id.clone()));
         }
     }
