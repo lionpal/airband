@@ -321,9 +321,14 @@ static class MessageCard
 
         // one upright picture (a screenshot) stands to the left of his words; anything else he attached sits over them
         var beside = m.Pictures.Length == 1 && m.Pictures[0].Height > m.Pictures[0].Width;
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        // a grid, not a row: a row lets his words run on as wide as they like, past the edge, where a grid's last
+        // column has only the width left and they wrap in it
+        var row = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         if (beside) row.Children.Add(Pictures.Strip(radio, m, 104, still: true));
         var stack = new StackPanel { Spacing = 6 };
+        Grid.SetColumn(stack, 1);
         if (m.Pictures.Length > 0 && !beside) stack.Children.Add(Pictures.Strip(radio, m, 120, still: true));
         if (m.Files.Length > 0) stack.Children.Add(Pictures.SentFiles(m.Files));
         var whole = LineState.Shown(m.Id);
