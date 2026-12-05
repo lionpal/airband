@@ -16,6 +16,11 @@ const STARTS_ON: &str = "When an agent on another of your computers asks, airban
 /// And `airband peers start off`.
 const STARTS_OFF: &str = "When an agent on another of your computers asks for an agent here, your phone asks you first.";
 
+/// What `airband peers move on` says: his other computers can take sessions from this one.
+const MOVES_ON: &str = "Your other computers can take a session from this one (airband move on that computer): it carries on there and ends here. This is experimental: airband peers move off turns it off.";
+/// And `airband peers move off`.
+const MOVES_OFF: &str = "Your other computers can't take sessions from this one.";
+
 /// How long a held request may take: longer than the tower holds one.
 const HELD_WITHIN: Duration = Duration::from_secs(40);
 /// How long the tower has to answer one that is not held (a send, which reaches the other computer first).
@@ -82,6 +87,38 @@ pub(crate) fn wait_for(cfg: &Config, id: &str) -> Result<local::TaskView, String
 
 pub(crate) fn cancel_task(cfg: &Config, id: &str) -> Result<local::TaskView, String> {
     read(tower(cfg, ASK_WITHIN).call::<at::Cancel>(Some(id), &Default::default(), None))
+}
+
+/// How long a move may take: its files pulled through the relay a part at a time, and a clone when it needs one.
+const MOVE_WITHIN: Duration = Duration::from_secs(20 * 60);
+
+/// Bring a session here from another computer: answered once it runs here, or with why not.
+pub(crate) fn move_session(cfg: &Config, from: Address, workspace: bool, into: Option<String>) -> Result<local::Moved, String> {
+    let ask = local::Move { from, workspace, into };
+    read(tower(cfg, MOVE_WITHIN).call::<at::Move>(None, &Default::default(), Some(&ask)))
+}
+
+/// `airband move <computer>/<agent> [--workspace] [--into <folder>] [--json]`.
+pub(crate) fn move_command(cfg: &Config, args: &[String]) -> Result<(), String> {
+    let w = crate::words("move", args, &["--into"], &["--workspace", "--json"])?;
+    let [from] = w.rest.as_slice() else { return Err("airband move <computer>/<agent> [--workspace] [--into <folder>]".into()) };
+    let from = Address::parse(from).ok_or("name the agent as <computer>/<agent>, as airband peers lists them")?;
+    let into = w.flags.get("into").and_then(|v| v.last().cloned());
+    let moved = move_session(cfg, from, w.is_on("workspace"), into)?;
+    if w.is_on("json") {
+        println!("{}", serde_json::to_string(&moved).expect("what came of it writes as JSON"));
+        return Ok(());
+    }
+    match moved {
+        local::Moved::Here { callsign, folder, work, .. } => {
+            println!("{callsign} runs here now, in {folder}.");
+            if let Some(work) = work {
+                println!("{work}");
+            }
+            Ok(())
+        }
+        local::Moved::NotMoved { why, .. } => Err(why),
+    }
 }
 
 pub(crate) fn peers_list(cfg: &Config) -> Result<local::Peers, String> {
@@ -205,6 +242,15 @@ pub(crate) fn peers(cfg: Config, args: &[String]) -> Result<(), String> {
                 Ok(())
             })?;
             println!("{}", if on { STARTS_ON } else { STARTS_OFF });
+            Ok(())
+        }
+        ["move", switch @ ("off" | "on")] => {
+            let on = *switch == "on";
+            crate::config::change(|c| {
+                c.peers_move = on;
+                Ok(())
+            })?;
+            println!("{}", if on { MOVES_ON } else { MOVES_OFF });
             Ok(())
         }
         [] => {

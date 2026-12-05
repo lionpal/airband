@@ -1451,6 +1451,24 @@ fn agents_starting_agents_is_off_until_he_turns_it_on_and_every_computer_is_owed
 }
 
 #[test]
+fn computers_taking_sessions_from_each_other_is_off_until_he_turns_it_on_and_every_computer_is_owed_it() {
+    let dir = std::env::temp_dir().join(format!("airband-peers-move-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.display().to_string();
+    let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
+    desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
+    assert!(!desk.peers_move_on() && !desk.view().settings.is_some_and(|s| s.peers_move), "off until he turns it on");
+    assert!(desk.shared.state.lock().unwrap().intents.now.peers_move.is_none(), "no computer is told anything until then");
+    desk.set_peers_move(true);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(kept.peers_move.as_ref().unwrap().wanted && kept.peers_move.unwrap().owed(&StationId::new("mini")));
+    assert!(kept.peers.is_none() && kept.peers_start.is_none(), "its own setting: the others stay as they were");
+    desk.set_peers_move(false);
+    assert!(!crate::desk::intents::KeptIntents::open(&at).now.peers_move.unwrap().wanted);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn words_an_agent_did_not_get_stay_where_he_sent_them_with_why_and_the_take_over_when_there_is_one() {
     use airband_core::radio::{Missed, NotReachable, Undelivered};
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());

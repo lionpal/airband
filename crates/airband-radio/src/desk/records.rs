@@ -447,6 +447,8 @@ pub enum IntentKind {
     Peers,
     /// Whether an agent can have one started on another of his computers without asking him (experimental).
     PeersStart,
+    /// Whether one of his computers can take a session from another (experimental).
+    PeersMove,
     /// His choices about his teams: what he called each, and where he put the agents of a folder. Never listed
     /// among what his computers do not have yet.
     Teams,

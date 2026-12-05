@@ -195,6 +195,7 @@ the sender's (see `airband.peer/1`).
 | `GET /v1/agent/peers` | → `{ off, computers: [{ name, agents? }] }` | Each linked computer and its agents, as its cards say (`agents` is left out for one that did not answer). |
 | `GET /v1/agent/task/{id}?wait=<s>` | → `TaskView` | Held open up to `wait` seconds (25 at most) until the task changes. A task whose end was read here is not also delivered to the asking agent. |
 | `DELETE /v1/agent/task/{id}` | → `TaskView` | `CancelTask` on the other computer. |
+| `POST /v1/agent/move` | `{ from: { computer, agent }, workspace?, into? }` → `{ "moved": "here", agent, callsign, folder, work? }` or `{ "moved": "not_moved", why, ended? }` | Bring a session here from another computer (`airband move`, `move_session`): answered once it runs here, or with why not, in a sentence for him. `ended` says it had ended there by then, so it runs nowhere and `why` says how to carry it on. See "Moving a session" below. |
 
 ### Sending him files
 
@@ -731,9 +732,14 @@ the route's own:
 | `POST /v1/peer/a2a` | an A2A 1.0 JSON-RPC request → its JSON-RPC answer | A2A's own methods and schemas (`A2A-Version` 1.0), declared as the custom binding `https://airband.dev/a2a/binding/peer/1`: `SendMessage` (answered at once with the task, `{ "task": … }`), `GetTask`, `CancelTask`, and `SubscribeToTask`, held open up to 25 seconds and answered with the task once it changes (one event per call, in place of a stream). Every message carries the extension `https://airband.dev/a2a/ext/teammate/v1` in its `metadata`: `{ computer, agent, callsign, hop, to?, start? }` (`start: true`: start a new agent in the team or folder `to` names, whether or not one is running there; a tower that does not know it reads it as a message for that team). A task's `metadata` under the same key is its `note` (above). |
 | `GET /v1/peer/cards` | → `{ computer, agents: [AgentCard] }` | One A2A Agent Card per agent on that computer, at the pseudo-endpoint `tower://<id>`, no security schemes: the sealed link is the auth. Its capabilities name the teammate extension with `{ agent, callsign, team, working }`. |
 
+| `POST /v1/peer/move` | `{ agent, workspace? }` → `{ "offer": "offered", … }` or `{ "offer": "refused", why }` | Offer one of this computer's agents to the one asking (below). |
+| `POST /v1/peer/move/part` | `{ ticket, file, at }` → `{ "part": "bytes", data }` or `{ "part": "refused", why }` | One part of one file of an offer, base64, from `at` (a multiple of 128 KiB). |
+| `POST /v1/peer/move/end` | `{ ticket, done }` → `{ "ended": "ended" \| "let_go" \| "refused", why? }` | `done`: it carries on there, so end it here; otherwise let the offer go. |
+
 A request a peer key opened reaches those routes and nothing else: every other path, every `/v1/radio/` route
 among them, is refused `not_allowed` by the router, by which key opened it. So a peer can never send an
-utterance, answer a permission card, change a setting, start an agent, take one over or switch an account.
+utterance, answer a permission card, change a setting, start an agent, take one over or switch an account. The
+one thing it can end is a session it is given (below), and only where he has said it may.
 
 The rules, all the receiving tower's:
 
@@ -770,6 +776,54 @@ The rules, all the receiving tower's:
   a quiet line ("<computer> · <callsign> → <computer> · <callsign>") under the A2A `messageId`, masked as every
   line is, carrying its conversation (`peer`); his phone opens the whole of it from there (`GET
   /v1/radio/thread/{id}`, sealed through the relay as every radio request is).
+
+### Moving a session
+
+`airband move <computer>/<agent> [--workspace] [--into <folder>]` (or an agent's `move_session`, when he asks
+for it) brings a session from another of his computers here: its whole conversation carries on here, held by
+the tower, and it ends there. The computer it moves to pulls it; the one it leaves only answers, and only while
+he lets it: **giving sessions away** is off until he turns it on, on his phone (Settings, under Experimental:
+"Computers can take sessions from each other", which tells every computer, `change: "moves"`), or with `airband
+peers move on` on one computer; and messages between computers must be on at both. Off, every offer is refused
+(`off`), and he is told how to turn it on.
+
+1. **Offer.** `POST /v1/peer/move` names the agent (its callsign or id). It is offered only when it is between
+   turns (`busy`), its tool can move a session (`cannot_move`, by its adapter's `moves`), and the tower there
+   can end it: one it holds, or one whose process it knows (`cannot_end`). One agent is offered once at a time,
+   and a computer may have two offers standing (`moving`). The offer (`Offered`) says its tool, its session id,
+   its agent id and callsign, its folder (`cwd`), which project that is (`project`, the team key the same on
+   every computer) and where in its git project (`within`), what it runs with (`ran`: model, effort and
+   permission mode, each `{ said: "is", value } | "unset" | "unsaid" | "unlisted"`), and its files, each
+   `{ name, size, sha256 }`. A name is a path below where its tool keeps sessions, `/` between names, never
+   `..`, `.`, empty, a drive or `\` (`moving::name_fits`), checked by the computer that receives it before it
+   reads anything. The files are read whole as the offer is made, kept in memory only, and let go after 15
+   minutes; 96 MiB and 4,000 files at most (`too_large`).
+2. **Its work**, when `workspace` is asked: the branch (`branch`), its commit (`head`), and a commit of the
+   folder as it is now (`worked`): `head` with every change and every new file git does not ignore, written
+   through an index of its own, so his branch, index and files there are never touched. A file git ignores
+   (`.env`) never leaves. The commits his remotes do not have come as a git bundle, one more file of the move
+   (`airband-work.bundle`); none when they have them all. A folder in no git project, or a computer with no git,
+   moves its conversation only if asked without `workspace` (`no_workspace`).
+3. **Pull.** Each file a part at a time (`POST /v1/peer/move/part`, 128 KiB a part, so a part with its base64
+   and sealing fits in a relay message), and checked whole against its size and digest. Only the computer the
+   offer was made to can pull it, by its pair.
+4. **Put in place here.** Before anything is pulled, this computer checks it can carry it on: its tool has
+   `moves` here, a launcher here holds that tool's agents, and with the settings it ran with (as a take-over
+   does), else it is let go and stays. Its folder here is the one `into` names, or the copy of its project here
+   (a team or a folder his tools worked in with the same team key), cloned into the projects folder when there
+   is none and it has a remote. Its work, when it came: fetched from his remote and the bundle, then checked out
+   in that copy when the copy is clean, on the same branch and behind (a fast-forward), else in a new worktree
+   beside it (on its branch, or `<branch>-moved` when that name is taken), with what was not committed left
+   uncommitted. Its files go where its tool looks for a session that works in that folder, each line that names
+   the folder it worked in saying the one here (Claude Code: `~/.claude/projects/<folder with every character
+   that is not a letter or digit as ->/<session>.jsonl` and the session's own folder beside it).
+5. **End there, start here.** Only then `POST /v1/peer/move/end` with `done: true`: the computer it leaves reads
+   its files again and ends it only if they are as offered (`changed` otherwise: it took a turn, and stays), with
+   a line in his chat there, "Moved to <computer>." Then it is started here, held, under the same agent id and
+   session, with a line here, "Moved here from <computer>." Any failure before the end lets the offer go
+   (`done: false`) and it runs on where it was; one after it is said with `ended: true`, its session saved here.
+
+The logs have ids, sizes and counts, never a file's name, a folder or a branch.
 
 ## The model that reads everything
 

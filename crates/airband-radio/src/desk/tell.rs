@@ -78,6 +78,7 @@ impl Desk {
             (IntentKind::Brief, state.intents.now.brief.as_ref().map(|i| lines(i, state))),
             (IntentKind::Peers, state.intents.now.peers.as_ref().map(|i| lines(i, state))),
             (IntentKind::PeersStart, state.intents.now.peers_start.as_ref().map(|i| lines(i, state))),
+            (IntentKind::PeersMove, state.intents.now.peers_move.as_ref().map(|i| lines(i, state))),
         ];
         kinds.into_iter().filter_map(|(kind, computers)| computers.filter(|c| !c.is_empty()).map(|computers| DeskIntent { kind, computers })).collect()
     }

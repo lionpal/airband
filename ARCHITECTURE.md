@@ -309,7 +309,12 @@ each over the sealed channel it already has (`POST /v1/radio/peer`). Each tower 
 at the relay, sealed with keys of that secret alone, and calls the other's as a radio calls its tower; the relay
 is unchanged and sees what it sees of a radio. What a peer key opens goes to `tower/peers/inbound.rs`, which
 answers A2A's methods and the agents' cards and refuses every other path, so a peer can never answer a card,
-change a setting, start, take over or switch anything. An agent sends with `airband send <computer>/<agent>` or
+change a setting, start, take over or switch anything, with one exception he opts into per computer: giving
+a session away (his phone's switch under Experimental, or `airband peers move on`; off on every install). Then another computer may pull one of its
+agents that is between turns, and it is ended there only once that computer has its files in place and can
+carry it on, held, under the same id (`airband move`, `tower/peers/moving/`). What a session is, and where its
+files go, is each tool's adapter's (`Harness::moves`); the work in its folder goes through git, never touching
+his branch, index or files, and lands in his copy only as a fast-forward of a clean one, else in a new worktree. An agent sends with `airband send <computer>/<agent>` or
 `airband mcp`; the message is delivered framed as another agent's, and its answer comes back as a task's end.
 The tower keeps the hop limit, per-pair limits and his off switch (`airband peers off`) from its own records. A
 team with no agent running gets a card on his phone first, naming who asked, unless he lets agents start agents

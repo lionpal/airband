@@ -108,6 +108,10 @@ pub(crate) struct Intents {
     /// (experimental, with the one above). Nothing at all until he first turns it on: off.
     #[serde(default)]
     pub(crate) peers_start: Option<Intent<bool>>,
+    /// Whether one of his computers can take a session from another, which ends it there (experimental, with
+    /// the first above). Nothing at all until he first turns it on: off.
+    #[serde(default)]
+    pub(crate) peers_move: Option<Intent<bool>>,
     /// Which two of his computers this phone has introduced to each other, the lower id first (`desk/peers.rs`):
     /// their names alone, never the secret they were given.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -150,6 +154,9 @@ impl Intents {
     pub(crate) fn want_peers_start(&mut self, on: bool) -> bool {
         Self::want(&mut self.peers_start, on)
     }
+    pub(crate) fn want_peers_move(&mut self, on: bool) -> bool {
+        Self::want(&mut self.peers_move, on)
+    }
     /// His choices about his teams with one more: `change` makes it, given when he chose, later than any he made
     /// before though this phone's clock was set back.
     fn want_teams(&mut self, change: impl FnOnce(&mut airband_core::radio::TeamChoices, u64)) -> bool {
@@ -176,7 +183,7 @@ impl Intents {
             intent.per.len() < had
         }
         // each slot is let go of, whichever had any
-        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.peers, paired), slot(&mut self.peers_start, paired), slot(&mut self.teams, paired), {
+        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.peers, paired), slot(&mut self.peers_start, paired), slot(&mut self.peers_move, paired), slot(&mut self.teams, paired), {
             let had = self.introduced.len();
             self.introduced.retain(|(a, b)| paired.contains(a) && paired.contains(b));
             self.introduced.len() < had
@@ -204,6 +211,7 @@ impl crate::kept::Rejoin for Intents {
         slot(&mut self.brief, since.brief);
         slot(&mut self.peers, since.peers);
         slot(&mut self.peers_start, since.peers_start);
+        slot(&mut self.peers_move, since.peers_move);
         // his choices about his teams made since are joined with those the file held, the newest of each counting
         let teams = match (self.teams.take(), since.teams) {
             (Some(mut kept), Some(since)) => {
@@ -276,8 +284,8 @@ mod tests {
     #[test]
     fn what_was_wanted_while_the_file_could_not_be_read_is_what_is_wanted() {
         let target = |t: &str| PushTarget { provider: airband_core::relay::PushService::Apns, token: t.into() };
-        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, introduced: Default::default(), teams: None };
-        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, introduced: Default::default(), teams: None };
+        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, peers_move: None, introduced: Default::default(), teams: None };
+        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, peers_move: None, introduced: Default::default(), teams: None };
         found.rejoin(since);
         let push = found.push.unwrap();
         assert_eq!((push.wanted.token.as_str(), push.rev), ("new", 6), "an answer to the file's older one would count for the new one");

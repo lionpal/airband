@@ -171,6 +171,7 @@ enum Command {
     Peers,
     Task,
     Cancel,
+    Move,
     Mcp,
 }
 
@@ -220,7 +221,8 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Send, names: &[], usage: "send <computer>/<agent> \"...\" [--wait] [--json]", does: "run by an agent: ask an agent on another of your computers (answered with a task)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Task, names: &["task"], usage: "task <task> [--wait] [--json]", does: "run by an agent: how a task it sent stands, and its answer", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Cancel, names: &["cancel"], usage: "cancel <task>", does: "run by an agent: take back a task it sent", catalogue: Catalogue::BuiltIn },
-    Listed { command: Command::Peers, names: &["peers"], usage: "peers [off | on | start off | start on] [--json]", does: "your other computers and their agents; off stops messages between this computer and them; start on lets their agents start agents here without asking", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Peers, names: &["peers"], usage: "peers [off | on | start off | start on | move off | move on] [--json]", does: "your other computers and their agents; off stops messages between this computer and them; start on lets their agents start agents here without asking; move on lets them take sessions from here", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Move, names: &["move"], usage: "move <computer>/<agent> [--workspace] [--into <folder>] [--json]", does: "bring a session here from another of your computers: it carries on here and ends there (--workspace: its branch and uncommitted work come too)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Mcp, names: &["mcp"], usage: "mcp", does: "run by a coding tool: the same as tools an agent calls (MCP, on standard input and output)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Launch, names: &["launch"], usage: "launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]", does: "start a new agent in one of your teams that has an agent here (`airband status` lists them)", catalogue: Catalogue::Kept },
     Listed { command: Command::Triage, names: &["triage"], usage: "triage [--json]", does: "try what reads messages by hand, on standard input", catalogue: Catalogue::Kept },
@@ -304,6 +306,7 @@ fn main() {
         Command::Task => cfg().and_then(|cfg| teammates::task_command(&cfg, rest)),
         Command::Cancel => cfg().and_then(|cfg| teammates::cancel(&cfg, rest)),
         Command::Peers => cfg().and_then(|cfg| teammates::peers(cfg, rest)),
+        Command::Move => cfg().and_then(|cfg| teammates::move_command(&cfg, rest)),
         Command::Mcp => words("mcp", rest, &[], &[crate::adapters::hooks::OURS]).and_then(|_| cfg().and_then(|cfg| mcp::run(&cfg))),
         Command::Wire => words("wire", rest, &[], &[]).map(|_| println!("{}", wire())),
     };

@@ -21,6 +21,10 @@ impl Desk {
     pub(crate) fn peers_start_on(&self) -> bool {
         self.shared.state.lock().unwrap().intents.now.peers_start.as_ref().is_some_and(|i| i.wanted)
     }
+    /// Whether his computers can take sessions from each other. Off until he turns it on.
+    pub(crate) fn peers_move_on(&self) -> bool {
+        self.shared.state.lock().unwrap().intents.now.peers_move.as_ref().is_some_and(|i| i.wanted)
+    }
 }
 
 #[uniffi::export]
@@ -45,6 +49,13 @@ impl Desk {
     pub fn set_peers_start(&self, on: bool) {
         self.want(|i| i.want_peers_start(on));
     }
+
+    /// Let his computers take sessions from each other, or stop them (experimental): one asked for on another
+    /// (`airband move`) carries on there and ends where it was. Every computer is told, now and whenever one is
+    /// reached; a computer that is off gives none away.
+    pub fn set_peers_move(&self, on: bool) {
+        self.want(|i| i.want_peers_move(on));
+    }
 }
 
 /// Tell one computer whether his computers can message each other, if it has not taken it yet; on, introduce
@@ -57,6 +68,10 @@ pub(super) fn tell_peers(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
     if let Some((rev, on)) = owed(shared, IntentKind::PeersStart, station, epoch, |i| &i.peers_start) {
         let reach = Reach::of(radio.peer(&Change::Starts { on }));
         settle(shared, IntentKind::PeersStart, station, rev, |i| &mut i.peers_start, &reach);
+    }
+    if let Some((rev, on)) = owed(shared, IntentKind::PeersMove, station, epoch, |i| &i.peers_move) {
+        let reach = Reach::of(radio.peer(&Change::Moves { on }));
+        settle(shared, IntentKind::PeersMove, station, rev, |i| &mut i.peers_move, &reach);
     }
     introduce_owed(shared, station);
 }

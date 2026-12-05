@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
 pub mod a2a;
+pub mod moving;
 
 /// The versions of this protocol this build reads.
 pub const SPEAKS: Speaks = Speaks { name: "airband.peer", oldest: 1, newest: 1 };
@@ -99,6 +100,10 @@ pub enum Change {
     /// with no agent running here starts one with his usual launcher, and a line in his chat says so; off, a card
     /// on his phone asks him first. A tower that does not know it refuses it, and asks as before.
     Starts { on: bool },
+    /// His switch for giving sessions away (experimental, off until he turns it on): on, another of his computers
+    /// may take one of this computer's agents and carry its session on there ([`moving`]). A tower that does not
+    /// know it refuses it, and gives none away.
+    Moves { on: bool },
     Introduce(Introduction),
     /// The pair this tower knows by [`pair_of`] is over: both its channels close.
     Stop { pair: String },
@@ -385,6 +390,41 @@ pub mod local {
     pub struct TaskQuery {
         #[serde(default)]
         pub wait: u64,
+    }
+
+    /// `POST /v1/agent/move`: bring a session here from another of his computers ([`super::moving`]).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Move {
+        /// `<computer>/<agent>`: where it is, and which.
+        pub from: Address,
+        /// The work in its folder comes too: its branch and what is not yet committed.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub workspace: bool,
+        /// The folder here to carry it on in, when he names one; else the copy of its project here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub into: Option<String>,
+    }
+
+    /// What came of a [`Move`].
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "moved", rename_all = "snake_case")]
+    pub enum Moved {
+        /// It runs here now, held by the tower, and has ended there.
+        Here {
+            agent: String,
+            callsign: String,
+            folder: String,
+            /// What became of its work, in a sentence, when it came too.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            work: Option<String>,
+        },
+        /// It did not move, and why, in a sentence for him. It is still where it was unless `ended` says.
+        NotMoved {
+            why: String,
+            /// It had ended there by then: it is no longer running anywhere, and `why` says how to carry it on.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            ended: bool,
+        },
     }
 
     /// `GET /v1/agent/peers`: the computers this one is linked to, and their agents.

@@ -57,7 +57,7 @@ pub(super) fn to_carry_on(kept: Vec<Kept>, folders: &dyn edges::folders::Folders
 /// The launcher that carries on an agent of `harness` the tower holds: of the launchers of that harness that
 /// hold their agents, by the one rule (`launch::which_launcher`): his usual launcher when it is one of them,
 /// else the only one, else he is asked.
-pub(super) fn holder_for(cfg: &config::Config, harness: &str) -> launch::Starts {
+pub(in crate::tower) fn holder_for(cfg: &config::Config, harness: &str) -> launch::Starts {
     let holding: Vec<LauncherId> = cfg.launchers.iter().filter(|(_, l)| l.harness == harness && l.held.is_some()).map(|(name, _)| LauncherId::new(name.as_str())).collect();
     launch::which_launcher(cfg.launcher.as_ref(), &holding)
 }
@@ -262,5 +262,35 @@ async fn take_over_now(app: &Arc<App>, id: &str) -> Result<(), TakeOverFailed> {
         return Err(TakeOverFailed::Stopped);
     }
     log(format!("took over {}", short_id(id)));
+    Ok(())
+}
+
+/// Carry on here, held, a session that moved from another of his computers: its tool's files for it are in place
+/// already, under the id it had there. Started as a take-over carries one on (`kept` says with what), and on the
+/// radio from the moment it is there, before it reports in. Err is what he is told.
+pub(in crate::tower) async fn carry_on_moved(app: &Arc<App>, mut kept: Kept, harness: &str) -> Result<(), String> {
+    if !a_team_can_hold(&app.read(), &kept.cwd) {
+        return Err(Say::NoTeam(Unteamed::NotStarted).said());
+    }
+    let started = spawn(app, &kept, false).await.map_err(|e| e.to_string())?;
+    kept.session = started.session.or(kept.session);
+    let taken = {
+        let mut inner = app.change();
+        learn(app, &mut inner, &kept.launcher, started.offers);
+        inner.held.retain(|k| k.id != kept.id);
+        inner.held.push(kept.clone());
+        let agent = Agent { id: kept.id.clone(), harness: harness.into(), cwd: Some(kept.cwd.clone()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() };
+        let taken = inner.check_in(&agent).is_some();
+        if let Some(s) = inner.session(&kept.id) {
+            s.waiting = true;
+        }
+        inner.tell();
+        taken
+    };
+    if !taken {
+        end(app, &kept.id).await;
+        return Err(Say::NoTeam(Unteamed::NotStarted).said());
+    }
+    log(format!("carried on {}, moved from another computer", short_id(&kept.id)));
     Ok(())
 }

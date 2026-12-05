@@ -83,7 +83,7 @@ pub(super) async fn projects_ready(app: &Arc<App>) -> Result<PathBuf, String> {
 }
 
 /// The git program: the one on the tower's PATH. A test can name another (`tests_git`).
-fn git_program() -> PathBuf {
+pub(super) fn git_program() -> PathBuf {
     #[cfg(test)]
     if let Some(other) = tests_git::GIT.with(|g| g.borrow().clone()) {
         return other;
@@ -99,7 +99,7 @@ pub(super) mod tests_git {
 /// A run of git, as his user, that never stops to ask him anything: no password prompt from git or its
 /// credential manager, and ssh in batch mode with his own ssh command kept. A repo it cannot sign in to fails
 /// at once.
-fn git(args: &[&std::ffi::OsStr], ssh: &str) -> edges::procs::Run {
+pub(super) fn git(args: &[&std::ffi::OsStr], ssh: &str) -> edges::procs::Run {
     let mut run = edges::procs::Run::of(git_program(), args.iter().copied());
     run.set = vec![("GIT_TERMINAL_PROMPT".into(), "0".into()), ("GCM_INTERACTIVE".into(), "never".into()), ("GIT_SSH_COMMAND".into(), format!("{ssh} -o BatchMode=yes"))];
     run.ends_with_job = true;
@@ -107,7 +107,7 @@ fn git(args: &[&std::ffi::OsStr], ssh: &str) -> edges::procs::Run {
 }
 
 /// The ssh command git would use: his own `GIT_SSH_COMMAND`, else the one his git settings name, else `ssh`.
-async fn his_ssh(app: &Arc<App>) -> Result<String, String> {
+pub(super) async fn his_ssh(app: &Arc<App>) -> Result<String, String> {
     if let Some(own) = std::env::var("GIT_SSH_COMMAND").ok().filter(|s| !s.trim().is_empty()) {
         return Ok(own);
     }

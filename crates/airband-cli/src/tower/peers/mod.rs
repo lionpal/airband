@@ -17,6 +17,7 @@ use airband_core::radio::PeerLine;
 
 mod cards;
 pub(super) mod inbound;
+pub(super) mod moving;
 mod outbound;
 mod thread;
 pub(super) use outbound::{cancel, list, send, sender, view};
@@ -116,6 +117,8 @@ pub(super) struct State {
     /// Threads he stopped.
     stopped: HashSet<String>,
     waiting: Vec<Pending>,
+    /// Offers of agents here to his other computers, by ticket ([`moving`]).
+    away: HashMap<String, moving::Away>,
     rev: u64,
     /// For each other computer, the tasks there followed at once ([`peer::FOLLOWING_MOST`]).
     following: HashMap<String, Arc<tokio::sync::Semaphore>>,

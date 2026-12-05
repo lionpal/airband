@@ -131,6 +131,19 @@ questions in one call, each answered from the phone, the agent then saying back 
   it waits on and those it keeps working through, his own words reaching it as a note; a held Antigravity CLI
   agent (agy 1.5.23). Not yet seen: Codex in a terminal of his (the app-server watcher).
 
+Moving a session between computers (`airband move`): the unit tests, run on Windows, cover both ends with two
+towers in one process joined in place of a relay and a made-up tool's sessions (offered only when he lets the
+computer give them away; a busy, unknown or unmovable agent refused; parts pulled only by the computer the offer
+was made to; a session that changed since its offer staying; a move this computer cannot carry on ending nothing
+there; a whole session pulled, put in place, and only then ended there), Claude Code's own placing of a
+transcript in a throwaway folder (its project folder, each line's `cwd` moved, a long path), and a folder's work
+through real git in throwaway repos (packed with his index, branch and files untouched and `.env` left behind;
+checked out in his clean copy as a fast-forward with what was not committed left uncommitted; in a new worktree
+when his copy has changes). Seen on Windows: a real Claude Code session (2.x) whose transcript was put, by the same rule, in the
+project folder of another folder, its old one taken away, resumed with `claude -p --resume` from the new folder
+and remembering what it was told. Not yet run: a move between two real computers through the relay, and
+starting the held agent at the end (the same start a take-over makes).
+
 ## The relay
 
 Live at `https://relay.airband.dev`: one small server in us-west-2 that keeps its channels, kept messages and
