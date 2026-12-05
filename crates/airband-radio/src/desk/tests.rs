@@ -1208,6 +1208,7 @@ mod bound;
 mod demo;
 mod desktop;
 mod fake;
+mod feed;
 mod host_decides;
 mod intents;
 mod kept_files;

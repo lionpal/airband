@@ -19,6 +19,8 @@ mod demo;
 mod desktop;
 pub use desktop::*;
 mod fanout;
+mod feed;
+pub use feed::*;
 mod follow;
 mod ids;
 mod intents;
@@ -62,6 +64,8 @@ pub use takeover::DeskTakeOver;
 mod tell;
 mod conversation;
 mod tile;
+mod toast;
+pub use toast::*;
 #[cfg(test)]
 mod tests;
 mod uploads;

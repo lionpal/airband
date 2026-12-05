@@ -76,6 +76,7 @@ sealed partial class FeedPanel : Grid
         };
         // Escape lets go of the message he picked
         box.KeyboardAccelerators.Add(Accelerator(VirtualKey.Escape, () => radio.Pick(null)));
+        Around();
     }
 
     static KeyboardAccelerator Accelerator(VirtualKey key, Action act)
@@ -107,6 +108,7 @@ sealed partial class FeedPanel : Grid
 
     public void Draw(DeskView view)
     {
+        view = DevSamples.With(view);
         var looked = $"{view.Focus.Room}|{view.Focus.Agent}";
         if (looked != lastLooked)
         {
@@ -115,36 +117,15 @@ sealed partial class FeedPanel : Grid
             list.Items.Clear();
             drawn.Clear();
         }
-        var picked = view.Composer.Picked;
-        var latest = view.Latest;
-        var fresh = new List<FrameworkElement>(view.Feed.Length);
-        var keep = new HashSet<string>();
-        foreach (var m in view.Feed)
-        {
-            view.Whole.TryGetValue(m.Id, out var whole);
-            var shape = MessageCard.Shape(m, whole, picked == m.Id, latest?.Message == m.Id ? latest : null);
-            keep.Add(m.Id);
-            if (!drawn.TryGetValue(m.Id, out var was) || was.shape != shape)
-            {
-                was = (shape, MessageCard.Build(radio, m, whole, picked == m.Id, latest?.Message == m.Id ? latest : null, view.SeveralComputers));
-                drawn[m.Id] = was;
-            }
-            fresh.Add(was.line);
-        }
-        foreach (var gone in drawn.Keys.Where(k => !keep.Contains(k)).ToList()) drawn.Remove(gone);
+        var fresh = Lines(view);
         var newest = list.Items.LastOrDefault();
         Sync(fresh);
         // something new at the foot: all of it in view, once it is laid out
-        if (fresh.Count > 0 && !ReferenceEquals(fresh[^1], newest))
+        if (fresh.Count > 0 && !ReferenceEquals(fresh[^1], newest) && view.Opening is null)
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => list.ScrollIntoView(fresh[^1], ScrollIntoViewAlignment.Leading));
+        DrawAround(view);
 
-        empty.Text = Radio.Wording.NoMessages;
-        empty.Visibility = view.Feed.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        var names = view.Working.Select(w => w.Callsign).ToArray();
-        working.Text = names.Length == 0 ? "" : AirbandRadioMethods.WorkingWords(names, (uint)view.Working.Sum(w => w.Subagents));
-        working.Visibility = names.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-
+        var picked = view.Composer.Picked;
         box.PlaceholderText = view.Composer.Placeholder;
         line.Text = view.Composer.Line ?? "";
         line.Visibility = view.Composer.Line is null ? Visibility.Collapsed : Visibility.Visible;
