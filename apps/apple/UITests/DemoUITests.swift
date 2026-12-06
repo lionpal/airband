@@ -417,6 +417,37 @@ final class PictureUITests: DemoTestCase {
         let (picture, words) = sent("two")
         XCTAssertLessThanOrEqual(picture.maxY, words.minY + 1, "the pictures \(picture) are not over his words \(words)")
     }
+
+    /// Four pictures sent at once: the second opened full screen, a swipe left shows the third and a swipe right
+    /// the second again; up or down still closes it. In 1.3 (141) a swipe sideways did nothing.
+    func testSwipeBetweenAMessagesPictures() {
+        _ = sent("four")
+        // the row of the line just sent, the lowest on the screen, and its second picture from the left
+        let all = app.buttons.matching(NSPredicate(format: "label == 'Picture. Opens full screen.'"))
+        XCTAssert(all.firstMatch.waitForExistence(timeout: 5), "the line shows no pictures")
+        let frames = all.allElementsBoundByIndex.map(\.frame)
+        let lowest = frames.map(\.minY).max() ?? 0
+        let row = frames.filter { abs($0.minY - lowest) < 2 }.sorted { $0.minX < $1.minX }
+        XCTAssertGreaterThanOrEqual(row.count, 2, "the line shows \(row.count) pictures, not several")
+        let second = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row[1].midX, dy: row[1].midY))
+        let viewer = app.descendants(matching: .any).matching(identifier: "viewer").firstMatch
+        for _ in 0..<10 where !viewer.exists {
+            second.tap()
+            _ = viewer.waitForExistence(timeout: 2)
+        }
+        XCTAssert(viewer.exists, "tapping the second picture did not open it full screen")
+        XCTAssert(until(5) { viewer.value as? String == "2 of 4" }, "the viewer opened on \(viewer.value ?? "nothing"), not the second of four")
+        app.swipeLeft()
+        XCTAssert(until(5) { viewer.value as? String == "3 of 4" }, "a swipe left shows \(viewer.value ?? "nothing"), not the third")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "picture third of four"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.swipeRight()
+        XCTAssert(until(5) { viewer.value as? String == "2 of 4" }, "a swipe right shows \(viewer.value ?? "nothing"), not the second again")
+        app.swipeDown(velocity: .fast)
+        XCTAssert(viewer.waitForNonExistence(timeout: 5), "a swipe down did not close the viewer")
+    }
 }
 
 /// A picture in the tray opens full screen, and he draws on it: the pen on, a line drawn, Done, and the tray

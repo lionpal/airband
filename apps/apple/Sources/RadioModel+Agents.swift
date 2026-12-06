@@ -260,11 +260,11 @@ extension RadioModel {
         return m
     }
     private static let devPictures: [String: [DeskLook]] = {
-        func made(_ width: CGFloat, _ height: CGFloat) -> DeskLook? {
+        func made(_ width: CGFloat, _ height: CGFloat, _ color: UIColor = .systemTeal) -> DeskLook? {
             let format = UIGraphicsImageRendererFormat.default()
             format.scale = 1
             let drawn = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { c in
-                UIColor.systemTeal.setFill()
+                color.setFill()
                 c.fill(CGRect(x: 0, y: 0, width: width, height: height))
                 UIColor.white.setFill()
                 c.fill(CGRect(x: width * 0.1, y: height * 0.1, width: width * 0.8, height: height * 0.12))
@@ -276,7 +276,9 @@ extension RadioModel {
             return DeskLook(still: still.path, width: UInt32(thumb.size.width * thumb.scale), height: UInt32(thumb.size.height * thumb.scale), seconds: nil, video: false)
         }
         let upright = made(739, 1600), wide = made(1600, 739)
-        return ["upright": [upright].compactMap { $0 }, "wide": [wide].compactMap { $0 }, "two": [upright, upright].compactMap { $0 }]
+        // four, each its own color, as an agent sends a few screenshots at once: to swipe from one to the next
+        let four = [UIColor.systemTeal, .systemOrange, .systemPurple, .systemGreen].compactMap { made(739, 1600, $0) }
+        return ["upright": [upright].compactMap { $0 }, "wide": [wide].compactMap { $0 }, "two": [upright, upright].compactMap { $0 }, "four": four]
     }()
     #endif
 

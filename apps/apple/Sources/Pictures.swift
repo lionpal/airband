@@ -135,6 +135,10 @@ struct PictureViewer: View {
     @State private var pull: CGFloat = 0
     /// The file of the picture he is drawing on, once he turned the pen on.
     @State private var marking: String?
+    /// How far he has dragged the pictures sideways, and how wide one is: a phone's pages.
+    @State private var slide: CGFloat = 0
+    @State private var width: CGFloat = 0
+    private var index: Int { m.pictures.firstIndex { $0.id == start } ?? 0 }
     private var listening: Bool { model.listening }
     private var away: Double { min(abs(pull) / 260, 1) }
     /// The file of the picture shown, when it is a picture (not a video) the phone has: the computer's copy, or
@@ -142,6 +146,11 @@ struct PictureViewer: View {
     private var drawable: String? {
         guard let p = m.pictures.first(where: { $0.id == start }), p.video == nil else { return nil }
         return model.pictureFiles[p.id] ?? p.onPhone
+    }
+
+    /// Which of the message's pictures is shown, for VoiceOver and the UI test: "2 of 4".
+    private var place: String {
+        "\(index + 1) of \(m.pictures.count)"
     }
 
     var body: some View {
@@ -157,13 +166,36 @@ struct PictureViewer: View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(1 - 0.75 * away).ignoresSafeArea()
             #if os(iOS)
-            TabView(selection: $start) {
-                ForEach(m.pictures, id: \.id) { p in
-                    page(p).tag(p.id)
+            // the pictures side by side, the one shown filling the screen. Not a paged TabView: its scrolling gave
+            // way to the drag that closes the viewer and moves a zoomed picture, so a swipe sideways did nothing
+            // (141). The pages' own drag moves them along instead (`swipe`).
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    ForEach(Array(m.pictures.enumerated()), id: \.element.id) { i, p in
+                        Group {
+                            // the one shown and those either side, ready to slide in; the rest wait
+                            if abs(i - index) <= 1 { page(p) } else { Color.clear }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height).accessibilityHidden(i != index)
+                    }
+                }
+                .frame(width: geo.size.width, alignment: .leading)
+                .offset(x: -CGFloat(index) * geo.size.width + slide)
+                .onAppear { width = geo.size.width }
+                .onChange(of: geo.size.width) { _, now in width = now }
+            }
+            .ignoresSafeArea()
+            .accessibilityElement(children: .contain).accessibilityIdentifier("viewer").accessibilityValue(place)
+            .overlay(alignment: .bottom) {
+                if m.pictures.count > 1 {
+                    HStack(spacing: 7) {
+                        ForEach(m.pictures.indices, id: \.self) { i in
+                            Circle().fill(.white.opacity(i == index ? 0.9 : 0.35)).frame(width: 7, height: 7)
+                        }
+                    }
+                    .padding(.bottom, 4).opacity(1 - away).accessibilityHidden(true)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: m.pictures.count > 1 ? .automatic : .never))
-            .ignoresSafeArea()
             #else
             // a Mac has no pages to swipe: the one he opened, and the arrows to the ones beside it
             if let p = m.pictures.first(where: { $0.id == start }) ?? m.pictures.first {
@@ -216,10 +248,30 @@ struct PictureViewer: View {
     /// One picture or video, as big as the screen.
     @ViewBuilder private func page(_ p: ChatPicture) -> some View {
         if let video = p.video {
-            VideoPage(m: m, p: p, video: video, current: start == p.id, pull: $pull, close: { dismiss() })
+            VideoPage(m: m, p: p, video: video, current: start == p.id, pull: $pull, swipe: swipe, close: { dismiss() })
         } else {
-            Zoomable(m: m, p: p, pull: $pull, close: { dismiss() })
+            Zoomable(m: m, p: p, current: start == p.id, pull: $pull, swipe: swipe, close: { dismiss() })
         }
+    }
+
+    /// A drag sideways on a phone: the pictures follow his finger, held back past the first and the last, and let
+    /// go a fifth of the way across, or flicked, the next or previous one comes in. A Mac moves by its arrows.
+    private var swipe: Swipe {
+        #if os(iOS)
+        Swipe(moved: { dx in
+            let edge = (index == 0 && dx > 0) || (index == m.pictures.count - 1 && dx < 0)
+            slide = edge ? dx / 3 : dx
+        }, ended: { dx, flung in
+            let by = dx < -width * 0.2 || flung < -width * 0.5 ? 1 : dx > width * 0.2 || flung > width * 0.5 ? -1 : 0
+            let to = min(max(index + by, 0), m.pictures.count - 1)
+            withAnimation(.snappy) {
+                start = m.pictures[to].id
+                slide = 0
+            }
+        })
+        #else
+        Swipe(moved: { _ in }, ended: { _, _ in })
+        #endif
     }
 
     #if os(macOS)
@@ -231,10 +283,21 @@ struct PictureViewer: View {
     #endif
 }
 
+/// What a page does with a drag sideways: hands it to the viewer, which moves the pages along.
+struct Swipe {
+    /// How far across, so far.
+    let moved: (CGFloat) -> Void
+    /// Let go: how far it went, and how far it would have gone at the speed it was let go.
+    let ended: (_ moved: CGFloat, _ flung: CGFloat) -> Void
+}
+
 private struct Zoomable: View {
     let m: ChatMessage
     let p: ChatPicture
+    /// It is the page shown: once it is not, it is back to its whole size.
+    let current: Bool
     @Binding var pull: CGFloat
+    let swipe: Swipe
     let close: () -> Void
     /// Which way this drag started: up or down takes the picture away, sideways is left to the page swipe.
     @State private var upDown: Bool?
@@ -253,15 +316,21 @@ private struct Zoomable: View {
                 if scale == 1 { withAnimation(.snappy) { offset = .zero }; rested = .zero }
             })
             // zoomed in, a drag moves the picture. Not zoomed, a drag up or down takes it away and closes the
-            // viewer; a sideways one belongs to the page swipe and is left alone
+            // viewer, and a sideways one goes to the next or previous picture
             .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { g in
                 if scale > 1 {
+                    // a pinch that began as a sideways drag: the pages back where they were
+                    if upDown == false { swipe.moved(0) }
                     offset = CGSize(width: rested.width + g.translation.width, height: rested.height + g.translation.height)
                 } else {
                     if upDown == nil { upDown = abs(g.translation.height) > abs(g.translation.width) }
-                    if upDown == true { pull = g.translation.height }
+                    if upDown == true { pull = g.translation.height } else { swipe.moved(g.translation.width) }
                 }
             }.onEnded { g in
+                if upDown == false {
+                    upDown = nil
+                    swipe.ended(scale > 1 ? 0 : g.translation.width, scale > 1 ? 0 : g.predictedEndTranslation.width)
+                }
                 if scale > 1 { rested = offset; return }
                 let going = upDown == true && (abs(pull) > 110 || abs(g.predictedEndTranslation.height) > 500)
                 upDown = nil
@@ -277,6 +346,13 @@ private struct Zoomable: View {
             }
             // one tap anywhere closes it; SwiftUI waits a moment first to see whether it is the first of two
             .onTapGesture { close() }
+            .onChange(of: current) { _, now in
+                guard !now else { return }
+                scale = 1
+                settled = 1
+                offset = .zero
+                rested = .zero
+            }
     }
 }
 
@@ -292,6 +368,7 @@ private struct VideoPage: View {
     /// It is the page he is on: only that one plays.
     let current: Bool
     @Binding var pull: CGFloat
+    let swipe: Swipe
     let close: () -> Void
     @State private var upDown: Bool?
     @State private var player: AVPlayer?
@@ -335,11 +412,16 @@ private struct VideoPage: View {
         }
         .offset(y: pull).scaleEffect(1 - min(abs(pull) / 1600, 0.12))
         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-        // a drag up or down takes it away and closes the viewer; a sideways one belongs to the page swipe
+        // a drag up or down takes it away and closes the viewer; a sideways one goes to the next or previous
         .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { g in
             if upDown == nil { upDown = abs(g.translation.height) > abs(g.translation.width) }
-            if upDown == true { pull = g.translation.height }
+            if upDown == true { pull = g.translation.height } else { swipe.moved(g.translation.width) }
         }.onEnded { g in
+            if upDown == false {
+                upDown = nil
+                swipe.ended(g.translation.width, g.predictedEndTranslation.width)
+                return
+            }
             let going = upDown == true && (abs(pull) > 110 || abs(g.predictedEndTranslation.height) > 500)
             upDown = nil
             if going { close() } else { withAnimation(.snappy) { pull = 0 } }
