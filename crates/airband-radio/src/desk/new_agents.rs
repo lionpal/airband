@@ -289,7 +289,7 @@ fn took(shared: &Arc<Shared>, station: &StationId, epoch: u64, rev: Option<u64>,
         let answered = match &reach {
             Reach::Done(here) => {
                 state.new_agents.tools.insert(station.clone(), here.tools.clone());
-                Some(here.defaults.clone()).filter(|_| his)
+                his.then(|| here.defaults.clone())
             }
             _ => None,
         };
@@ -568,6 +568,7 @@ impl Desk {
 /// pick, else the one the team's agents are on, else the first), its tools, the tool (his pick, else its usual,
 /// else its first), where it would work, and the tool's settings with his defaults in place. A default its
 /// computer no longer lists is shown unset.
+#[allow(clippy::too_many_arguments)]
 fn card(room: &str, team: &str, here: Vec<(StationId, DefaultsHere)>, name_of: impl Fn(&StationId) -> String, team_on: &BTreeMap<StationId, String>, computer: Option<&str>, tool: Option<&str>, defaults: &AgentDefaults) -> DeskNewAgentCard {
     let words = DeskNewAgentWords::new();
     let starts = |h: &DefaultsHere, tool: &str| h.tools.iter().any(|t| t.harness == tool);
