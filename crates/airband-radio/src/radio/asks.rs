@@ -48,8 +48,8 @@ impl Radio {
         self.done::<at::End>(&airband_core::radio::EndAgent { agent: agent.into() })
     }
     /// Tell this computer which names his other computers' agents go by. Blocks.
-    pub(crate) fn taken(&self, callsigns: &[airband_core::routing::Callsign], teams: &[airband_core::radio::KeyedTeam]) -> bool {
-        self.done::<at::Taken>(&airband_core::radio::Taken { callsigns: callsigns.to_vec(), teams: teams.to_vec() }).is_ok()
+    pub(crate) fn taken(&self, taken: &airband_core::radio::Taken) -> bool {
+        self.done::<at::Taken>(taken).is_ok()
     }
 
     /// Tell the tower his choices about his teams, whole (`POST /v1/radio/teams`). A computer too old to have the

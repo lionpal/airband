@@ -317,8 +317,9 @@ Each computer runs its own tower and has its own pairing link. The app runs one 
 as one inbox, each message labelled with its computer's name (the tower's `station`, by default the short host
 name). An answer goes back through the radio its question came from. On a call only one computer has the floor
 at a time. Apart from his agents asking each other (below), towers do not talk to each other; the radio
-carries what they need. It tells the later of two towers which numbered names the other uses (`POST taken`), so
-no two agents on his screen are called the same. It sends the agents of his other computers with what he says
+carries what they need. It tells each tower which names the others use, and when each numbered agent there was
+given its number (`POST taken`), so no two agents on his screen are called the same, and an agent's number,
+given once, does not move when another agent appears. It sends the agents of his other computers with what he says
 (`others`), so a tower can answer that his words are for one of those (`elsewhere`).
 
 Agents on one of his computers can ask agents on another (`airband.peer/1`, docs/protocols.md), an

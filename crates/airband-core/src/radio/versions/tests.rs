@@ -66,6 +66,7 @@ fn full() -> Feed {
         team_key: Some(crate::routing::TeamKey::Remote("github.com/him/shop".into())),
         folder_key: Some(crate::routing::TeamKey::Folder("work/shop".into())),
         team_colour: Some(2),
+        numbered_at: Some(7),
     };
     let reply = Reply {
         say: "x".into(),

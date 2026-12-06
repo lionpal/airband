@@ -206,7 +206,7 @@ mod tests {
     use super::*;
 
     fn agent(id: &str, held: bool, taking_over: Option<TakingOver>) -> ChatAgent {
-        ChatAgent { renames: false, settings: 0, archived: false, hidden: false, gives_back: false, id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, with_team: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over, team_key: None, folder_key: None, team_colour: None }
+        ChatAgent { renames: false, settings: 0, archived: false, hidden: false, gives_back: false, id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, with_team: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over, team_key: None, folder_key: None, team_colour: None, numbered_at: None }
     }
     fn send(id: &str) -> Then {
         Then::Send { outgoing: id.into() }

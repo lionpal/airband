@@ -66,7 +66,7 @@ pub(super) async fn end_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::En
 /// A radio says which names his other computers use.
 pub(super) async fn taken(State(app): State<Arc<App>>, Sent(t): Sent<at::Taken>) -> Answer<at::Taken> {
     let mut inner = app.change();
-    if inner.taken_elsewhere(&t.callsigns, &t.teams) {
+    if inner.taken_elsewhere(t) {
         inner.tell();
     }
     done()

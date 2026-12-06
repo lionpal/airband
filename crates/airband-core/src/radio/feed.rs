@@ -576,6 +576,12 @@ pub struct RosterEntry {
     /// before it: a radio then colours the team as it chooses. Added within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_colour: Option<u8>,
+    /// When it was given the number it goes by, in milliseconds since 1970 by its computer's clock: given once,
+    /// when it first appeared, and kept while it runs. Of two agents on his computers given one number before
+    /// either knew of the other, the one that had it first keeps it ([`crate::radio::Taken`]). Nothing for an
+    /// agent with a name of its own, and from a tower from before it. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbered_at: Option<u64>,
 }
 
 fn is_zero(n: &u64) -> bool {
