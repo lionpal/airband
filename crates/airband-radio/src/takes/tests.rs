@@ -318,3 +318,33 @@ fn words_his_computer_could_not_place_settle_as_a_question_for_him_even_after_th
     assert_eq!(takes.wait_settled(&id, Duration::from_millis(1), &|| true), Some(asked));
     assert!(takes.get(&id).is_none());
 }
+
+#[test]
+fn a_recording_is_played_a_part_at_a_time_and_one_longer_than_a_take_can_be_is_not_played() {
+    let dir = Folder::new();
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
+    let sound = speech(2);
+    let (id, _) = recorded(&takes, &sound, Got::Failed(Unheard::Dropped));
+    assert_eq!(takes.clip(&id), Some(64000));
+    // parts read in turn are the whole of it, each on a whole sample, and nothing past the end
+    let mut read = Vec::new();
+    while let Some(part) = takes.part(&id, read.len() as u64, 16001).filter(|p| !p.is_empty()) {
+        assert!(part.len() <= 16000 && part.len() % 2 == 0);
+        read.extend(part);
+    }
+    assert_eq!(read, sound);
+    assert_eq!(takes.part(&id, 1 << 40, 16000), Some(vec![]));
+    // never more than a part at once, however much is asked for
+    assert_eq!(takes.part(&id, 0, u32::MAX).map(|p| p.len()), Some(64000));
+    assert!(takes.part("nobody", 0, 16000).is_none() && takes.clip("nobody").is_none());
+
+    // eight hours is as long as a take can be; past it, a recording left by something gone wrong is not played
+    let longest = LONGEST_SECONDS * u64::from(crate::ears::RATE) * 2;
+    assert!(could_be_a_take(longest) && !could_be_a_take(longest + 2));
+    let file = Path::new(&takes_folder(dir.path())).join(format!("{id}.pcm"));
+    // set to that length without being written
+    airband_io::files::for_writing(&file).unwrap().set_len(longest + 2).unwrap();
+    assert_eq!((takes.clip(&id), takes.sound(&id), takes.replay(&id)), (None, None, None));
+    // it is still his to let go of
+    assert!(takes.kept(&id));
+}

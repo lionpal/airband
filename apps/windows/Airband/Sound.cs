@@ -5,6 +5,7 @@
 //
 //   Play(rate, pcm, last)   sound the voice he chose made, arriving in parts, played as it arrives; after the line
 //                           stutters, a little faster to the end of the clip, its pitch held (TimeStretch.cs)
+//   PlayClip(take, read, …) a recording of his, read from the core a part at a time as it is heard, never whole
 //   Record…                 the microphone as 16-bit mono PCM at 16 kHz, for what he chose to listen with; hands
 //                           free, with echo cancellation and noise suppression where Windows has them (CommsInlet.cs)
 //
@@ -29,6 +30,10 @@ namespace Airband;
 
 sealed class Sound
 {
+    /// Development only: `AIRBAND_WINDOWS_DEV_SOUND_MUTE` plays silence in place of every voice, recording and
+    /// tone, through the same devices and clocks, for a run on a computer someone is using.
+    public static readonly bool Muted = Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DEV_SOUND_MUTE") is { Length: > 0 };
+
     readonly object audio = new();
 
     public Sound()
@@ -38,10 +43,14 @@ sealed class Sound
         Task.Run(MicDevices.Watch);
     }
 
+    /// Development only: `AIRBAND_WINDOWS_DEV_SOUND_PLAIN` plays everything through the plain speaker (Outlet), as
+    /// a computer that will not make a graph does.
+    static readonly bool DevPlain = Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DEV_SOUND_PLAIN") is { Length: > 0 };
+
     /// Where a voice is played: as a communication when the core says other sound is lowered under it, else
     /// plainly. Blocks while a graph is set up: never on the window's thread.
     static IOutlet? Speaker(uint rate, ushort channels) =>
-        (AirbandRadioMethods.DeskSound(new DeskSoundMoment.Speaking(), OtherSound.PausesMusic).LowerOthers ? VoiceOutlet.Open(rate, channels) : null)
+        (!DevPlain && AirbandRadioMethods.DeskSound(new DeskSoundMoment.Speaking(), OtherSound.PausesMusic).LowerOthers ? VoiceOutlet.Open(rate, channels) : null)
         ?? (IOutlet?)Outlet.Open(rate, channels);
 
     // playing what the chosen voice made, as it arrives
@@ -156,7 +165,7 @@ sealed class Sound
         }
     }
 
-    // a whole clip: a recording of his
+    // a recording of his, read as it is heard
 
     readonly object clipGate = new();
     IOutlet? clip;
@@ -164,14 +173,15 @@ sealed class Sound
     /// Why a clip did not play.
     public enum ClipRefused { MicOpen, Unreadable }
 
-    /// Play a whole WAV clip. Not while the microphone is open or on its way. `ended` is told, on the thread it
-    /// ends on, when the clip is over or stopped. Nothing when it plays. Blocks while the speaker is set up: never
-    /// on the window's thread.
-    public ClipRefused? PlayClip(byte[] wav, Action ended)
+    /// Play a recording, `read` a part at a time (from where, how much) and queued only as far ahead as the core
+    /// says: a recording of hours takes no more memory than one of seconds. Not while the microphone is open or on
+    /// its way. `ended` is told, on the thread it ends on, when the clip is over or stopped. Nothing when it plays.
+    /// Blocks while the speaker is set up: never on the window's thread.
+    public ClipRefused? PlayClip(DeskTakeClip take, Func<ulong, uint, byte[]> read, Action ended)
     {
         if (MicBusy) return ClipRefused.MicOpen;
-        if (Wav.Read(wav) is not { } read) return ClipRefused.Unreadable;
-        var outlet = Speaker(read.rate, read.channels);
+        if (take.Part == 0 || take.Channels is 0 or > 2) return ClipRefused.Unreadable;
+        var outlet = Speaker(take.Rate, take.Channels);
         if (outlet == null) return ClipRefused.Unreadable;
         StopClip();
         lock (clipGate)
@@ -179,17 +189,47 @@ sealed class Sound
             clip = outlet;
             clipEnded = ended;
         }
-        outlet.Write(read.pcm);
-        Task.Run(() =>
-        {
-            while (true)
-            {
-                lock (clipGate) if (clip != outlet || outlet.Heard) break;
-                Thread.Sleep(30);
-            }
-            ClipOver(outlet);
-        });
+        new Thread(() => Feed(outlet, take, read)) { IsBackground = true, Name = "airband recording" }.Start();
         return null;
+    }
+
+    /// Keep `outlet` fed from the recording until all of it is queued, then wait for it to be heard: each part is
+    /// read once what is queued has fallen under the core's `AheadMs`. The outlet is only touched under `clipGate`
+    /// while it is still the clip playing, so a stop never closes it under a write.
+    void Feed(IOutlet outlet, DeskTakeClip take, Func<ulong, uint, byte[]> read)
+    {
+        var ahead = (long)take.Rate * take.AheadMs / 1000;
+        var frame = 2 * take.Channels;
+        ulong from = 0;
+        long written = 0;
+        var more = take.Bytes > 0;
+        while (true)
+        {
+            bool due;
+            lock (clipGate)
+            {
+                var heard = outlet.Heard;
+                if (clip != outlet || !more && heard) break;
+                // and whenever all queued has been heard: a device whose count of what it played is stuck still plays
+                due = heard || written - outlet.Played() < ahead;
+            }
+            if (more && due)
+            {
+                var part = read(from, take.Part);
+                lock (clipGate)
+                {
+                    if (clip != outlet) break;
+                    outlet.Write(part);
+                }
+                from += (ulong)part.Length;
+                written += part.Length / frame;
+                // read to its end, or it ended early (shortened on the disk, or no longer kept): what is queued plays
+                more = part.Length > 0 && from < take.Bytes;
+                continue;
+            }
+            Thread.Sleep(30);
+        }
+        ClipOver(outlet);
     }
 
     /// The clip on `outlet` is over: let go of the device and tell. Nothing when another took its place.
@@ -479,6 +519,7 @@ static class Tones
     /// On the caller's thread, until it has sounded: never the window's.
     public static void Beep(double frequency)
     {
+        if (Sound.Muted) { Thread.Sleep(180); return; }
         var wav = Wav.Tone(frequency, 0.12);
         lock (gate)
         {
@@ -567,7 +608,7 @@ sealed class Outlet : IOutlet
         var length = pcm.Length - pcm.Length % block;
         if (length <= 0 || closed) return;
         Reclaim();
-        var header = Winmm.Header(pcm, length);
+        var header = Winmm.Header(Sound.Muted ? new byte[length] : pcm, length);
         if (Winmm.waveOutPrepareHeader(device, header, Winmm.HeaderSize) != 0 || Winmm.waveOutWrite(device, header, Winmm.HeaderSize) != 0)
         {
             Winmm.Free(header);
