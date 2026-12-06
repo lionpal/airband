@@ -14,12 +14,23 @@ struct Prose: View {
 
     var body: some View {
         if plain {
-            Text(text).font(.system(size: size)).lineSpacing(3).foregroundStyle(colour)
+            Text(Self.inline(text, size: size)).font(.system(size: size)).lineSpacing(3).foregroundStyle(colour)
                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         } else {
             ProseBlocks(blocks: Self.read(text), size: size, colour: colour, depth: 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// The short version's marks within its line: inline code, bold, italics and links, with the line breaks as
+    /// they stand. Code is set a little smaller, as a monospaced letter looks larger. A line that is no Markdown
+    /// comes back as it was written.
+    static func inline(_ text: String, size: CGFloat) -> AttributedString {
+        var out = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            out[run.range].font = .system(size: size - 2, design: .monospaced)
+        }
+        return out
     }
 
     /// Reading a long message takes a moment and a view is drawn many times: each text is read once.
