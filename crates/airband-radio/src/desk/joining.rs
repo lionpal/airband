@@ -552,7 +552,7 @@ impl Desk {
                 JoinView {
                     stage: JoinStage::Showing,
                     title: "Scan this with your phone".into(),
-                    body: "Open airband on your phone, then Settings \u{2192} Add a computer or app, and scan this code.".into(),
+                    body: "Open airband on your phone, then Settings \u{2192} Add a device \u{2192} Scan a code.".into(),
                     qr: qr_of(&link),
                     ..base
                 }
@@ -852,9 +852,20 @@ impl Joining {
 pub struct JoinWords {
     /// Under Continue on the first screen of the first run: skip the setup and show the code for his phone.
     pub already: String,
-    /// Settings on a device with a camera: scan a code another device shows (`airband pair`'s, or a new device's).
+    /// Settings: his airband apps (phones, the Mac and PC apps), the heading over them.
+    pub devices: String,
+    /// Settings, under his apps: the row that opens the ways to add another, and that page's title.
     pub add: String,
-    /// Settings: show a code for his phone to scan, beside the way to paste a link.
+    /// Settings, under his computers: the row that opens the ways to pair one `airband pair` was run on, and that
+    /// page's title.
+    pub add_computer: String,
+    /// On either page, on a device with a camera: scan a code (`airband pair`'s, or a new device's).
+    pub scan: String,
+    /// Add a computer: pair from the link `airband pair` printed, copied here.
+    pub paste: String,
+    /// Add a device: join from an invitation another of his devices made, copied here.
+    pub paste_invite: String,
+    /// Settings, on a device with no camera: show a code for his phone to scan.
     pub show_code: String,
     pub show_code_note: String,
     /// The button on that row.
@@ -885,11 +896,16 @@ pub fn join_words(on: DeviceKind) -> JoinWords {
             DeviceKind::Phone => "Already using airband on a computer?".into(),
             _ => "I already use airband on my phone".into(),
         },
-        add: "Add a computer or app".into(),
+        devices: "Devices".into(),
+        add: "Add a device".into(),
+        add_computer: "Add a computer".into(),
+        scan: "Scan a code".into(),
+        paste: "Paste a link".into(),
+        paste_invite: "Paste an invitation".into(),
         show_code: "Show a code for your phone".into(),
-        show_code_note: format!("Your phone adds {this} to every computer it\u{2019}s paired with: Settings \u{2192} Add a computer or app."),
+        show_code_note: format!("Your phone adds {this} to every computer it\u{2019}s paired with: Settings \u{2192} Add a device \u{2192} Scan a code."),
         show_code_button: "Show code".into(),
-        pair_new: "Pair new client".into(),
+        pair_new: "Invite a new device".into(),
         pair_new_button: "Invite".into(),
         pair_new_note: "Show an invitation for a new phone or computer, then add it to every computer here.".into(),
         clients: "Clients".into(),

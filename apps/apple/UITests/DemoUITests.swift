@@ -68,6 +68,47 @@ final class SettingsUITests: DemoTestCase {
         XCTAssert(cat.isSelected, "the cat is not the one marked")
     }
 
+    /// Accounts by computer, then by tool, then account: with two computers each is a row of its own; on its page,
+    /// each tool is a section with its accounts in it, the one in use first.
+    func testAccountsAreGroupedByComputerThenTool() {
+        // the demo's pretend accounts on two computers, Settings opened on Accounts
+        app.launchArguments = ["-airband.onboarded", "YES", "-airband.devDemo", "YES", "-airband.devNoPush", "YES", "-airband.devAccounts", "2"]
+        app.launch()
+        let mini = app.buttons["Mac mini"]
+        XCTAssert(mini.waitForExistence(timeout: 30), "Accounts does not list the computers")
+        XCTAssert(app.buttons["MacBook Air"].exists, "Accounts lists one computer of two")
+        XCTAssertFalse(app.staticTexts["Claude Code"].exists, "the tools are shown before a computer is opened")
+        let list = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        list.name = "accounts-computers"
+        list.lifetime = .keepAlways
+        add(list)
+        mini.tap()
+        let inUse = app.buttons["work@example.com, in use"]
+        XCTAssert(inUse.waitForExistence(timeout: 10), "the computer's page has no account in use")
+        let other = app.buttons["Switch to home@example.com"]
+        XCTAssert(other.exists, "the other account is missing")
+        let claude = app.staticTexts["Claude Code"], codex = app.staticTexts["Codex"]
+        XCTAssert(claude.exists && codex.exists, "the tools are not headings")
+        XCTAssert(claude.frame.minY < inUse.frame.minY && inUse.frame.minY < other.frame.minY && other.frame.minY < codex.frame.minY,
+                  "the accounts are not under their tool, the one in use first")
+        let page = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        page.name = "accounts-computer"
+        page.lifetime = .keepAlways
+        add(page)
+        // a switch is asked first, and an account with a window used up says so; Cancel leaves the one in use
+        other.tap()
+        let ask = app.staticTexts["Switch Mac mini’s Claude Code to home@example.com?"]
+        XCTAssert(ask.waitForExistence(timeout: 5), "the switch was not asked first")
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Its week is used up until'")).firstMatch.exists, "no warning for a week used up")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "accounts-switch"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Cancel"].tap()
+        XCTAssert(ask.waitForNonExistence(timeout: 5), "Cancel did not close it")
+        XCTAssert(steady(2) { inUse.exists && other.exists }, "Cancel changed the account in use")
+    }
+
     private func openSettings() {
         app.buttons["airband. Pairing."].tap()
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 10), "Settings did not open")

@@ -14,8 +14,8 @@ every other (Settings, Clients), so he can disconnect any of them from all his c
 
   | Flow | Shows | Scans | Example |
   |---|---|---|---|
-  | Join | the joiner | the inviter | a new PC or Mac shows a QR; his iPhone scans it (Settings, Add a computer or app) |
-  | Invite | the inviter | the joiner | his PC shows an invitation (Settings, Pair new client); a new iPhone scans it in its first run |
+  | Join | the joiner | the inviter | a new PC or Mac shows a QR; his iPhone scans it (Settings, Add a device, Scan a code) |
+  | Invite | the inviter | the joiner | his PC shows an invitation (Settings, Invite a new device); a new iPhone scans it in its first run |
 
   Both run the one protocol below; only who shows and who scans changes. Every client can play either role: the
   core gives the same calls to every host.
@@ -255,13 +255,13 @@ front of it, so leaving that screen still cancels it.
 ## Windows
 
 - **First run, first screen**: under Continue, a second button, "I already use airband on my phone". It skips the
-  setup steps and shows the join code large: "Open airband on your phone, then Settings → Add a computer or app,
+  setup steps and shows the join code large: "Open airband on your phone, then Settings → Add a device → Scan a code,
   and scan this" (no Copy: a joiner's code is scanned). Then "Does your phone show 482 193?" with It matches and Cancel, then
   "Paired with studio and linux."
 - **First run, last screen**: the QR beside Paste link. Where the code cannot be shown at all (no relay with
   meetings), the card goes quietly and Paste link is the way.
 - **Settings → Pair a computer**: offers the same code, beside the paste box (which takes an invitation link too).
-- **Settings → Pair new client**: shows an invitation (inviter) with Copy link; on hello, "Add iPhone? It shows
+- **Settings → Invite a new device**: shows an invitation (inviter) with Copy link; on hello, "Add iPhone? It shows
   482 193" with Add and Cancel (Windows Hello first), then each computer as it is added.
 - **Settings → Clients**: the list, with Disconnect on each other client and a ContentDialog to confirm.
 
@@ -274,15 +274,19 @@ words.
   `desk.pair` as now. A pasted one goes to `desk.pair`, which takes an invitation and refuses a joiner's code.
 - **Owner check**: when `JoinView.owner` is set, `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` before
   `join_yes()`; the same for `disconnect.owner` before `disconnect_client`.
-- **Settings → Add a computer or app** (iPhone): opens the scanner. After a scan, a sheet drawn from
+- **Settings → Computers → Add a computer** (iPhone): Scan a code and Paste a link, for `airband pair`'s code or
+  link only; on a Mac, Paste a link. His airband apps are apart from it, under Devices.
+- **Settings → Devices → Add a device**: Invite a new device; and, as the new one, Scan a code (iPhone) or Show a
+  code for your phone (Mac), and Paste an invitation.
+- **Settings → Add a device → Scan a code** (iPhone): opens the scanner. After a scan, a sheet drawn from
   `join_view()`: `asking` shows `title` ("Add PC?"), `body` (its kind and which computers), the check code large,
   and `yes`/`no` as buttons; `working` and `done` list `computers` with their states; `failed` shows `body` and
   Close. Close calls `join_cancel()` if not done.
 - **First run** (iPhone): a secondary button "Already using airband on a computer?" opens the scanner (paste
   offered too). After the scan the sheet shows `checking`: the check code large and "Check that your computer
   shows the same code", then `done`. When `keep` is set, call `join_keep()` and keep the links as after `pair`.
-- **Mac**: Settings → Pair new client (`join_show(Inviter)`, with Copy link), and in the first run and the
+- **Mac**: Settings → Add a device → Invite a new device (`join_show(Inviter)`, with Copy link), and in the first run and the
   pairing sheet the join code (`join_show(Joiner)`, QR alone). A Mac has no scanner: it pastes invitations.
-- **Settings → Clients** on both, below Connection and Accounts, from `clients()`: a row per client with its icon
+- **Settings → Devices → Clients** on both, above Add a device, from `clients()`: a row per client with its icon
   by `icon`, `name`, `computers` and `seen`; `you` first and with no Disconnect; Disconnect asks with
   `disconnect`'s words, then `disconnect_client(id)` and shows what it says.
