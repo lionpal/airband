@@ -20,7 +20,7 @@ import AppKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, unreachable: .reached, feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], held: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, archived: [], hidden: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], files: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil, sendTo: nil, intoBox: nil, intoBoxWaiting: false), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil)
+    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, unreachable: .reached, feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], held: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, teamMenu: nil, archived: [], hidden: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], files: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil, sendTo: nil, intoBox: nil, intoBoxWaiting: false), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -34,19 +34,18 @@ import AppKit
     @Published var pictureFiles: [String: String] = [:] // picture id → the file it was fetched into
     /// The message he picked to answer, by id, as the core keeps it: what he sends or says next answers it.
     var picked: String? { view.composer.picked }
-    /// Something he must be told. It goes by itself after a few seconds; a tap takes it away sooner.
-    @Published var problem: String? {
+    /// Something he must be told, and how to take it. It goes by itself after a few seconds; a tap takes it away
+    /// sooner, and does its action.
+    @Published var notice: Notice? {
         didSet {
-            guard let shown = problem else { settingsProblem = nil; return }
+            guard let shown = notice, shown != oldValue else { return }
+            // a failure is said to be one to VoiceOver as it comes, wherever he is on the screen
+            if shown.level == .error { AccessibilityNotification.Announcement(shown.spoken).post() }
             // one he must act on in Settings stays until he taps it, which takes him there
-            if problemOpensSettings { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in if self?.problem == shown { self?.problem = nil } }
+            if shown.action != .none { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in if self?.notice == shown { self?.notice = nil } }
         }
     }
-    /// A problem that is a leave the phone's Settings gives (the microphone): while it is the one shown, a tap
-    /// opens them. Set before it.
-    var settingsProblem: String?
-    var problemOpensSettings: Bool { problem != nil && problem == settingsProblem }
     // call mode
     /// He is on a call, as the core says: what arrives is read aloud.
     var calling: Bool { view.calling }
@@ -74,6 +73,10 @@ import AppKit
     /// drawn) so the phone can finish making it ready and keep its file until the desk lets go of it.
     var sentFiles: [TrayItem] = []
     @Published var accounts: [StationAccounts] = [] // each computer's accounts, as last read
+    /// A device being added from this one, or this one being added, as the core says it stands now (`Joining.swift`).
+    @Published var join: JoinView?
+    /// How many screens up now draw the adding themselves: while any is, the chat's own sheet for it stays away.
+    @Published var joinHeld = 0
     @Published var accountsLoading = false
     /// The account being switched to: on which computer, and which account.
     struct Switching: Equatable { let station: String; let account: String }
@@ -132,6 +135,11 @@ import AppKit
         // development only: `-airband.devDemo YES` opens the demo, as its button would, for a screenshot (the car's)
         if Dev.flag("devDemo") && !Dev.flag("devEmptyDemo") {
             if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.tryDemo() } }
+        }
+        // `-airband.devJoin <stage>` opens the demo with pretend clients in Settings, Clients, and a pretend adding of
+        // a device at that stage (`inviter-asking`, `joiner-checking`, `joiner-showing`...; any other word: none)
+        if let stage = Dev.text("devJoin") {
+            if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.desk.demoJoin(stage: stage); self.refresh() } }
         }
         // `-airband.devTray YES`: a photo in the tray once the demo is open
         if Dev.flag("devTray") { DispatchQueue.main.async { self.attachDevPhoto() } }
@@ -278,10 +286,13 @@ import AppKit
             // paired: this is when notifications are worth asking for, and when a new computer needs the phone's address
             if !keep.isEmpty { DispatchQueue.main.async { Push.shared.setUp() } }
         }
-        if let wrong { problem = wrong }
+        if let wrong { notice = .error(wrong) }
         refresh()
         return wrong
     }
+
+    /// The pairings a device added from another brought, kept as after `pair`. The core gives them once.
+    func keepJoined() { links(desk.joinKeep()) }
 
     /// Try the app with the pretend computer the core has.
     func tryDemo() {
@@ -395,6 +406,10 @@ import AppKit
             followOnMac(now)
             #endif
         }
+        // a device being added: drawn as the core says it stands; the pairings it brought kept once they are here
+        let joinNow = desk.joinView()
+        if joinNow != join { join = joinNow }
+        if joinNow?.keep == true { DispatchQueue.main.async { self.keepJoined() } }
         letGoOfSent()
         let behindNow = desk.listeningBehind()
         if behindNow != behind { behind = behindNow }

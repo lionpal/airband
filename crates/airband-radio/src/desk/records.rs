@@ -254,6 +254,9 @@ pub struct DeskView {
     pub stopping: Option<DeskStopAsk>,
     /// The menu at the top of the one agent's chat he is looking at alone ([`DeskAgentMenu`]).
     pub agent_menu: Option<super::agent_menu::DeskAgentMenu>,
+    /// The menu on the chip of the team he is looking at, while he is not looking at one of its agents alone
+    /// ([`DeskTeamMenu`]).
+    pub team_menu: Option<super::team_menu::DeskTeamMenu>,
     /// The agents he put away, listed apart at the foot of the agents list.
     pub archived: Vec<DeskArchived>,
     /// The agents he hid: not followed at all, listed apart from the ones he put away, for him to follow again.
@@ -639,8 +642,8 @@ pub struct DeskComputer {
     pub picture: ComputerPicture,
 }
 
-/// A picture a computer is drawn with: one for each shape, a plain computer, a few more computers, and a few
-/// fun ones he can pick. A name this build does not know (from a newer one) reads as a plain computer.
+/// A picture a computer is drawn with: one for each shape, a plain computer, a few more computers, and fun ones
+/// he can pick (animals, faces, space, food, things). A name this build does not know (from a newer one) reads as a plain computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum ComputerPicture {
@@ -662,6 +665,39 @@ pub enum ComputerPicture {
     Bolt,
     Star,
     Leaf,
+    Dog,
+    Fox,
+    Rabbit,
+    Panda,
+    Owl,
+    Frog,
+    Fish,
+    Octopus,
+    Ghost,
+    Robot,
+    Skull,
+    Smiley,
+    Rocket,
+    Ufo,
+    Planet,
+    Moon,
+    Sun,
+    Cloud,
+    Rainbow,
+    Tree,
+    Flower,
+    Mushroom,
+    Cactus,
+    Pizza,
+    Coffee,
+    Donut,
+    Crown,
+    Gem,
+    Heart,
+    Music,
+    Headphones,
+    Dice,
+    Anchor,
     /// Also what a picture this build does not know reads as: serde has that only for the last.
     #[serde(other)]
     Plain,

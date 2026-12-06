@@ -432,6 +432,12 @@ with Suite("held") as s:
         s.check("not sure who his words are for, from a phone that does not say what he began them after: he is asked", asked.get("question") and not asked.get("effect"), asked)
         leaned = say("sounds good, carry on", began_after={"message": "not-in-this-chat", "agent": attic})[1]
         s.check("the same words begun after an agent's message go to that agent, with nothing asked", attic and leaned.get("effect") == sent(attic) and not leaned.get("ask") and not leaned.get("question"), leaned)
+        # said in another team's room: the agent he began after is not that team's, and only that team's agent can be meant
+        orchard = groups_of("orchard")
+        roomed = say("sounds good, carry on", scope=(orchard or [{}])[0].get("team"), began_after={"message": "not-in-this-chat", "agent": attic})[1]
+        meant = (roomed.get("effect") or {}).get("to") or roomed.get("ask") or []
+        s.check("the same words said in another team's room are for that team's agents alone, never the one he began after outside it",
+                orchard and meant and set(meant) <= {a["id"] for a in orchard}, (roomed, [a["id"] for a in orchard]))
         tower.write_config(summarizer={"kind": "none"})
         for a in [a for a in feed()["roster"] if a.get("held") and a["group"] in ("attic", "orchard")]:
             call("End", {"agent": a["id"]})

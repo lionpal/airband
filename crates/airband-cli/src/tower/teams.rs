@@ -46,7 +46,8 @@ impl Inner {
         let on = airband_core::routing::team_on(&self.here, &plain);
         let name = [plain, on].into_iter().find(free)?;
         let id = TeamId::new(format!("team-{}", config::random_hex(8)));
-        self.teams.insert(id.clone(), Team { named: his.as_ref() == Some(&name), name, folder: None, key: Some(key.clone()) });
+        let colour = self.team_choices.colour_of(key);
+        self.teams.insert(id.clone(), Team { named: his.as_ref() == Some(&name), name, folder: None, key: Some(key.clone()), colour });
         Some(id)
     }
     /// The id of the team called this, if one is. Names are kept distinct, so there is at most one.
@@ -110,7 +111,8 @@ impl Inner {
         let real = self.disk.real(folder);
         let id = TeamId::new(real.clone());
         let key = self.disk.project_key(folder);
-        self.teams.insert(id.clone(), Team { name, folder: Some(real), named, key });
+        let colour = key.as_ref().and_then(|k| self.team_choices.colour_of(k));
+        self.teams.insert(id.clone(), Team { name, folder: Some(real), named, key, colour });
         id
     }
     /// The team for a folder: the one that works there, else the one of its project (another clone or worktree
@@ -138,7 +140,8 @@ impl Inner {
         let name = self.chosen_team(name, None)?;
         let id = TeamId::new(format!("team-{}", config::random_hex(8)));
         let key = Some(TeamKey::named(&name));
-        self.teams.insert(id.clone(), Team { name, folder: None, named, key });
+        let colour = key.as_ref().and_then(|k| self.team_choices.colour_of(k));
+        self.teams.insert(id.clone(), Team { name, folder: None, named, key, colour });
         Ok(id)
     }
     /// The team he means by a name he gave (the name an agent was started under, a team he moved one to from a
@@ -180,6 +183,19 @@ impl Inner {
             self.rename(id, free);
         }
         renamed || !clashing.is_empty()
+    }
+    /// He chose the colour a team is drawn in, by its id: kept with it, and said in the roster.
+    pub(super) fn recolour_team(&mut self, team: &TeamId, colour: u8) -> Result<(), String> {
+        let t = self.teams.get_mut(team).ok_or_else(|| Say::TeamGone.said())?;
+        if t.colour != Some(colour) {
+            t.colour = Some(colour);
+            log(format!("the team {} has the color he chose", team_tag(team)));
+        }
+        Ok(())
+    }
+    /// The colour he chose for a team, if he chose one.
+    pub(super) fn colour_of(&self, id: &TeamId) -> Option<u8> {
+        self.teams.get(id).and_then(|t| t.colour)
     }
     /// He renamed a team, by its id. Only what it is called changes: its agents, its folder and its colour stay
     /// with it. Returns the name it now has.
@@ -270,6 +286,14 @@ impl Inner {
                     log(format!("the team {} has the name he gave it", team_tag(&id)));
                     changed = true;
                 }
+            }
+        }
+        // each team of a project he chose a colour for is drawn in it
+        let coloured: Vec<(TeamKey, u8)> = self.team_choices.teams.iter().filter_map(|t| Some((t.key.clone(), t.colour?))).collect();
+        for (key, colour) in coloured {
+            for t in self.teams.values_mut().filter(|t| t.key.as_ref() == Some(&key) && t.colour != Some(colour)) {
+                t.colour = Some(colour);
+                changed = true;
             }
         }
         for m in self.team_choices.moves.clone() {

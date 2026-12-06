@@ -161,6 +161,8 @@ pub(crate) struct Joining {
     failed: Option<String>,
     /// How many messages of the meeting have been read.
     read: u32,
+    /// The demo's pretend adding ([`Desk::demo_join`]): no meeting, and its computers are the demo's.
+    demo: bool,
 }
 
 impl Joining {
@@ -393,8 +395,8 @@ impl Desk {
                 }
                 Inner::No { .. } => {
                     j.fail(match j.role {
-                        Role::Joiner => "It was cancelled on the other device. Nothing was paired.",
-                        Role::Inviter => "It was cancelled on the new device. Nothing was paired.",
+                        Role::Joiner => "It was canceled on the other device. Nothing was paired.",
+                        Role::Inviter => "It was canceled on the new device. Nothing was paired.",
                     });
                     Then::Nothing
                 }
@@ -447,6 +449,10 @@ impl Desk {
 
     /// Leave a sealed message at the meeting, from this side.
     fn say(&self, turn: u64, inner: &Inner) {
+        // the demo's adding meets nobody
+        if self.with_joining_quiet(turn, |j| j.demo).unwrap_or(true) {
+            return;
+        }
         let Some((relay, meeting, text)) = self.with_joining_quiet(turn, |j| j.key.as_ref().map(|k| (j.code.relay.clone(), j.code.meeting(), serde_json::to_string(&Message::sealed(j.side, k, inner)).unwrap_or_default()))).flatten() else { return };
         if let Err(why) = self.meet().speak(&relay, &meeting, &text) {
             self.with_joining(turn, |j| j.fail(why));
@@ -510,7 +516,7 @@ impl Desk {
         if let Some(why) = &j.failed {
             return JoinView { stage: JoinStage::Failed, title: "Nothing was paired".into(), body: why.clone(), no: "Close".into(), code: None, ..base };
         }
-        let names: Vec<String> = self.his_computers().into_iter().map(|(n, _)| n).collect();
+        let names = self.names_for(j);
         match (j.role, j.side) {
             _ if j.done => {
                 let added: Vec<String> = j.computers.iter().filter(|c| c.added).map(|c| c.name.clone()).collect();
@@ -607,7 +613,7 @@ impl Desk {
         let mine = me.public();
         let key = me.meet(&code.key, &code.key, &mine).ok_or_else(|| "That code is not whole: scan it again.".to_string())?;
         let turn = self.next_turn();
-        Ok(self.start(Joining { turn, role, side: Side::Scanner, me, code, key: Some(key), other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0 }))
+        Ok(self.start(Joining { turn, role, side: Side::Scanner, me, code, key: Some(key), other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0, demo: false }))
     }
 }
 
@@ -622,7 +628,7 @@ impl Desk {
         let me = OneTime::new();
         let code = Code { role, key: me.public(), relay: self.relay_here(), name: name_of(on), kind: kind_of(on), until: airband_core::clock::now_secs() + airband_core::join::CODE_LIFE };
         let turn = self.next_turn();
-        self.start(Joining { turn, role, side: Side::Shower, me, code, key: None, other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0 })
+        self.start(Joining { turn, role, side: Side::Shower, me, code, key: None, other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0, demo: false })
     }
 
     /// He scanned a code with the camera. Only a camera calls this: a pasted code goes to [`Desk::pair`].
@@ -654,6 +660,11 @@ impl Desk {
             (tell, go)
         });
         let Some((tell, go)) = ask else { return };
+        if self.with_joining_quiet(turn, |j| j.demo).unwrap_or(false) {
+            let desk = self.clone_handle();
+            thread::spawn(move || desk.demo_play(turn));
+            return;
+        }
         if tell {
             self.say(turn, &Inner::Yes);
         }
@@ -666,7 +677,7 @@ impl Desk {
     /// He cancelled, or closed it once over. The other side is told; nothing more is paired.
     pub fn join_cancel(&self) {
         let Some(j) = self.shared.joining.lock().unwrap().take() else { return };
-        if !j.done && j.failed.is_none()
+        if !j.done && j.failed.is_none() && !j.demo
             && let Some(key) = &j.key
         {
             let desk = self.clone_handle();
@@ -713,6 +724,83 @@ impl Desk {
     }
 }
 
+/// The demo's pretend adding, for development builds and UI tests ([`Desk::demo_join`]): what the screens show at
+/// each stage, with the words they show for a real one, and no meeting.
+impl Desk {
+    /// The names an adding lists: his computers', or the demo's for its pretend adding.
+    fn names_for(&self, j: &Joining) -> Vec<String> {
+        if j.demo { self.demo_names() } else { self.his_computers().into_iter().map(|(n, _)| n).collect() }
+    }
+
+    /// The demo's computers, by name.
+    pub(super) fn demo_names(&self) -> Vec<String> {
+        let state = self.shared.state.lock().unwrap();
+        state.computers.iter().filter(|c| c.is_demo()).map(|c| state.computer_name(&c.id())).collect()
+    }
+
+    /// Start a pretend adding at a stage: `joiner-showing`, `joiner-asking`, `joiner-checking`, `inviter-showing`
+    /// or `inviter-asking`. Whether it started.
+    pub(super) fn demo_joining(&self, stage: &str) -> bool {
+        let (role, side, hello) = match stage {
+            "joiner-showing" => (Role::Joiner, Side::Shower, false),
+            "joiner-asking" => (Role::Joiner, Side::Shower, true),
+            "joiner-checking" => (Role::Joiner, Side::Scanner, false),
+            "inviter-showing" => (Role::Inviter, Side::Shower, false),
+            "inviter-asking" => (Role::Inviter, Side::Scanner, false),
+            _ => return false,
+        };
+        let on = self.shared.chooser.kind();
+        // the other device: a PC for a phone, a phone for a Mac or a PC
+        let (other_name, other_kind) = if on == DeviceKind::Phone { ("PC".to_string(), ClientKind::Pc) } else { ("iPhone".to_string(), ClientKind::Phone) };
+        let until = airband_core::clock::now_secs() + airband_core::join::CODE_LIFE;
+        let me = OneTime::new();
+        let (code, key, other, their_key) = match side {
+            Side::Shower => {
+                let code = Code { role, key: me.public(), relay: RELAY.into(), name: name_of(on), kind: kind_of(on), until };
+                if hello {
+                    let scanner = OneTime::new().public();
+                    let key = me.meet(&scanner, &code.key, &scanner);
+                    (code, key, Some(Other { name: other_name, kind: other_kind, device: String::new() }), Some(scanner))
+                } else {
+                    (code, None, None, None)
+                }
+            }
+            Side::Scanner => {
+                let code = Code { role: role.other(), key: OneTime::new().public(), relay: RELAY.into(), name: other_name, kind: other_kind, until };
+                let key = me.meet(&code.key, &code.key, &me.public());
+                (code, key, None, None)
+            }
+        };
+        let turn = self.next_turn();
+        *self.shared.joining.lock().unwrap() = Some(Joining { turn, role, side, me, code, key, other, their_key, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0, demo: true });
+        self.shared.host.changed();
+        true
+    }
+
+    /// After his yes on a pretend adding: the other side says yes, and the demo's computers take it.
+    fn demo_play(&self, turn: u64) {
+        let names = self.demo_names();
+        thread::sleep(Duration::from_millis(1200));
+        self.with_joining(turn, |j| {
+            j.yes_there = true;
+            j.working = true;
+            j.computers = names.iter().map(|n| JoinComputer { name: n.clone(), state: "Adding\u{2026}".into(), added: false }).collect();
+        });
+        thread::sleep(Duration::from_millis(1200));
+        self.with_joining(turn, |j| {
+            let state = match j.role {
+                Role::Joiner => "Paired",
+                Role::Inviter => "Added",
+            };
+            for c in &mut j.computers {
+                c.state = state.into();
+                c.added = true;
+            }
+            j.done = true;
+        });
+    }
+}
+
 #[cfg(test)]
 impl Joining {
     /// The pairing links this side holds.
@@ -730,6 +818,8 @@ impl Joining {
 pub struct JoinWords {
     /// Under Continue on the first screen of the first run: skip the setup and show the code for his phone.
     pub already: String,
+    /// Settings on a device with a camera: scan a code another device shows (`airband pair`'s, or a new device's).
+    pub add: String,
     /// Settings: show a code for his phone to scan, beside the way to paste a link.
     pub show_code: String,
     pub show_code_note: String,
@@ -757,7 +847,11 @@ pub struct JoinWords {
 pub fn join_words(on: DeviceKind) -> JoinWords {
     let this = on.this();
     JoinWords {
-        already: "I already use airband on my phone".into(),
+        already: match on {
+            DeviceKind::Phone => "Already using airband on a computer?".into(),
+            _ => "I already use airband on my phone".into(),
+        },
+        add: "Add a computer or app".into(),
         show_code: "Show a code for your phone".into(),
         show_code_note: format!("Your phone adds {this} to every computer it\u{2019}s paired with: Settings \u{2192} Add a computer or app."),
         show_code_button: "Show code".into(),

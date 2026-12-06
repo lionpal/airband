@@ -211,7 +211,9 @@ impl Inner {
         }
     }
     pub(super) fn remove(&mut self, agent_id: &str) {
-        // it has gone: what it was waiting on him for goes with it, and what it reported is still to be heard
+        // it has gone: what it was waiting on him for goes with it, and what it reported is still to be heard. A
+        // request for leave it made is over, and its line says the agent ended
+        self.close_permits_of(agent_id);
         self.drop_asks(agent_id, Dropped::AgentGone);
         self.sessions.retain(|s| s.agent.id != agent_id);
         for call in self.calls.values_mut() {

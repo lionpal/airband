@@ -26,12 +26,13 @@ extension FeedView {
 
     var bar: some View {
         VStack(spacing: 10) {
-            if let problem = model.problem {
+            if let notice = model.notice {
                 Button {
-                    if model.problemOpensSettings { SystemSettings.open(.microphone) }
-                    model.problem = nil
-                } label: { Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 7).frosted(RoundedRectangle(cornerRadius: 12)) }
+                    if notice.action == .openMicrophoneSettings { SystemSettings.open(.microphone) }
+                    model.notice = nil
+                } label: { NoticeText(notice: notice).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 7).frosted(RoundedRectangle(cornerRadius: 12)) }
                     .buttonStyle(.plain).padding(.horizontal, 8)
+                    .accessibilityIdentifier("notice")
             }
             if let ask = model.view.asking { AskCard(ask: ask) }
             if let shut = model.view.noWayIn { NoWayIn(shut: shut) }
@@ -85,6 +86,8 @@ extension FeedView {
                     // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
                     // right, above the button that sends. Not over a list that is open above the box
                     .overlay(alignment: .topTrailing) {
+                        // a Mac has no keyboard on screen to put down
+                        #if os(iOS)
                         if typing, model.view.commands == nil, model.view.mentions == nil, !showQuick {
                             Button { typing = false } label: {
                                 RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
@@ -92,6 +95,7 @@ extension FeedView {
                             .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
                             .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
                         }
+                        #endif
                     }
                     .animation(.easeOut(duration: 0.15), value: typing)
             } else {

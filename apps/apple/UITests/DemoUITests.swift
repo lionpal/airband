@@ -42,21 +42,30 @@ final class SettingsUITests: DemoTestCase {
 
     func testVoiceKeepsItsChoices() { keepsItsChoices("Voice") }
 
-    /// A computer's picture is picked from computers, then fun ones: a tower and a cat among them.
-    func testComputerPicturesOfferATowerAndACat() {
+    /// A computer's picture is picked from one grid, computers then fun ones: the cat is tapped, the grid closes,
+    /// and the computer is drawn as a cat; opened again, the cat is the one marked.
+    func testComputerPictureGridPicksTheCat() {
         launch()
         openSettings()
         let picker = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'picture '")).firstMatch
         XCTAssert(picker.waitForExistence(timeout: 10), "Settings has no computer to pick a picture for")
         picker.tap()
-        XCTAssert(app.buttons["Cat"].waitForExistence(timeout: 10), "the pictures offer no cat")
-        XCTAssert(app.buttons["PC tower"].exists, "the pictures offer no tower")
+        let cat = app.buttons["Cat"]
+        XCTAssert(cat.waitForExistence(timeout: 10), "the grid offers no cat")
+        XCTAssert(app.buttons["PC tower"].exists, "the grid offers no tower")
+        XCTAssert(app.buttons["Octopus"].exists, "the grid offers no octopus")
+        XCTAssert(!app.staticTexts["Fun"].exists, "the grid has headings")
+        XCTAssert(app.buttons["Laptop"].frame.minY < cat.frame.minY, "the computers do not come before the fun ones")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = "computer-pictures"
+        shot.name = "picture-grid"
         shot.lifetime = .keepAlways
         add(shot)
-        app.buttons["Cat"].tap()
-        XCTAssert(until(10) { picker.label.contains("Cat") || (picker.value as? String)?.contains("Cat") == true }, "the cat was not picked: \(picker.label)")
+        cat.tap()
+        XCTAssert(until(10) { !cat.exists }, "the grid did not close")
+        XCTAssert(until(10) { picker.value as? String == "Cat" }, "the cat was not picked: \(String(describing: picker.value))")
+        picker.tap()
+        XCTAssert(cat.waitForExistence(timeout: 10), "the grid did not open again")
+        XCTAssert(cat.isSelected, "the cat is not the one marked")
     }
 
     private func openSettings() {
@@ -224,6 +233,88 @@ final class AgentChipUITests: DemoTestCase {
     }
 }
 
+/// The list of agents opens where he left it: scrolled down, an agent picked, and opened again, it is still
+/// scrolled down, from the first frame.
+final class AgentsListUITests: DemoTestCase {
+    func testTheListOpensWhereHeLeftIt() throws {
+        launch()
+        let open = app.buttons["Agents"]
+        XCTAssert(open.waitForExistence(timeout: 20), "there is no button for the list of agents")
+        open.tap()
+        // the list's agents, each "name, what it is doing"; its last is the one lowest down
+        let agents = app.buttons.matching(NSPredicate(format: "label MATCHES %@", "demo (shop|site) [0-9],.*"))
+        XCTAssert(agents.firstMatch.waitForExistence(timeout: 10), "the list has no agents")
+        let last = agents.allElementsBoundByIndex.max { $0.frame.maxY < $1.frame.maxY }!
+        let name = String(last.label.prefix { $0 != "," })
+        let bottom = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch
+        guard !(topRow.isHittable && bottom.isHittable) else {
+            throw XCTSkip("the whole list fits on this screen, so there is nowhere to scroll to")
+        }
+        // pushed up, over the list, until its last row is in view and its first is not
+        let window = app.windows.firstMatch
+        let low = window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+        let high = window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+        for _ in 0..<agents.count where !(bottom.isHittable && !topRow.isHittable) {
+            low.press(forDuration: 0.05, thenDragTo: high)
+        }
+        XCTAssert(bottom.isHittable && !topRow.isHittable, "the list did not scroll to its bottom")
+        bottom.tap()
+        XCTAssert(until(5) { !self.topRow.exists || self.topRow.frame.width < self.app.windows.firstMatch.frame.width / 2 }, "picking an agent did not close the list")
+        open.tap()
+        XCTAssert(bottom.waitForExistence(timeout: 5), "the list did not open again")
+        XCTAssert(bottom.isHittable, "the list did not open at its bottom, where he left it")
+        XCTAssertFalse(topRow.isHittable, "the list opened at its top, not where he left it")
+    }
+
+    /// The list's first row, everyone: the wide one of the two called "all agents" (the other is the chip over
+    /// the chat).
+    private var topRow: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == 'all agents'")).allElementsBoundByIndex.max { $0.frame.width < $1.frame.width } ?? app.buttons["all agents"]
+    }
+}
+
+/// The team he is looking at: its chip opens its menu, where it is renamed and drawn in another colour.
+final class TeamMenuUITests: DemoTestCase {
+    func testTheTeamsChipRenamesItAndChangesItsColour() {
+        launch(["-airband.devLook", "demo-shop-1"])
+        XCTAssert(app.buttons["agent menu"].waitForExistence(timeout: 20), "the agent's chat did not open")
+        // its team's chip: the team itself, with no agent of it alone
+        let team = app.buttons.matching(NSPredicate(format: "label == 'demo shop' OR label BEGINSWITH 'demo shop,'")).firstMatch
+        XCTAssert(team.waitForExistence(timeout: 5), "no chip for its team")
+        team.tap()
+        let menu = app.buttons["team menu"]
+        XCTAssert(menu.waitForExistence(timeout: 5), "the team's chip does not open a menu")
+        XCTAssertFalse(app.buttons["agent menu"].exists, "an agent's menu is still there on the team's view")
+        menu.tap()
+        let rename = app.buttons["Rename team"]
+        XCTAssert(rename.waitForExistence(timeout: 5), "the menu has no Rename team")
+        XCTAssert(app.buttons["Color"].exists, "the menu has no Color")
+        XCTAssert(app.buttons["New agent"].exists, "the menu has no New agent")
+        rename.tap()
+        let alert = app.alerts["Rename team"]
+        let field = alert.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5), "Rename team did not ask for a name")
+        XCTAssertEqual(field.value as? String, "demo shop", "the box does not hold the name it has")
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "storefront")
+        alert.buttons["Rename"].tap()
+        XCTAssert(until(10) { menu.label == "storefront" }, "the chip does not call the team by its new name (it says \(menu.label))")
+        // another colour: the one it is drawn in is checked, and a tap on another draws it in that one
+        let was = menu.value as? String ?? ""
+        let to = ["Green", "Blue"].first { $0 != was }!
+        menu.tap()
+        app.buttons["Color"].tap()
+        let pick = app.buttons[to]
+        XCTAssert(pick.waitForExistence(timeout: 5), "Color offers no \(to)")
+        if let shots = ProcessInfo.processInfo.environment["AIRBAND_UI_SHOTS"] {
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: shots + "/team-menu.png"))
+        }
+        pick.tap()
+        XCTAssert(until(10) { (menu.value as? String) == to }, "the team is not drawn in \(to) (it is \(menu.value ?? "nothing"))")
+        XCTAssert(steady(1) { menu.label == "storefront" }, "the name went with the colour")
+    }
+}
+
 /// The paste button by the + button, and the way to add an account.
 final class ComposerUITests: DemoTestCase {
     func testPasteButtonClearsThePlusButton() throws {
@@ -347,9 +438,9 @@ final class PenUITests: DemoTestCase {
     func testDrawOnATrayPictureKeepsOnePicture() {
         launch(["-airband.devTray", "YES"])
         open()
-        XCTAssertFalse(app.buttons["Colour"].exists, "the colour button shows with the pen off")
+        XCTAssertFalse(app.buttons["Color"].exists, "the colour button shows with the pen off")
         app.buttons["Draw"].tap()
-        let colour = app.buttons["Colour"]
+        let colour = app.buttons["Color"]
         XCTAssert(colour.waitForExistence(timeout: 3), "the pen on shows no colour button")
         XCTAssertEqual(colour.value as? String, "Pink", "the pen does not start pink")
         XCTAssert(app.buttons["Undo"].exists, "the pen on shows no Undo")

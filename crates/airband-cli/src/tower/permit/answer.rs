@@ -36,8 +36,9 @@ pub(in crate::tower) fn asked_leave(app: &App, re: Option<&str>) -> Leave {
 /// His answer to a request, said in reply to it. `verdict` is what his words came to for a request for leave:
 /// yes, no, or (None) his own words that are not a yes, which refuse it and go back as the reason. `said` is the
 /// id the radio sent his answer under: his line in the chat takes it. `picks` are the places of the answers he
-/// picked of a question that takes several (`Utterance::picks`).
-pub(in crate::tower) fn answer(app: &App, text: &str, said: &str, re: Option<&str>, verdict: Option<bool>, picks: &[u32]) -> Option<Reply> {
+/// picked of a question that takes several (`Utterance::picks`). `on` is the kind of client he answered on, when
+/// it said ([`client_kind`]): every radio's line says where it was answered.
+pub(in crate::tower) fn answer(app: &App, text: &str, said: &str, re: Option<&str>, verdict: Option<bool>, picks: &[u32], on: Option<airband_core::join::ClientKind>) -> Option<Reply> {
     let say = |s: &str| Some(reply(s, false));
     let mut inner = app.change();
     let waiting = |p: &Permit| p.decided.is_none();
@@ -51,7 +52,7 @@ pub(in crate::tower) fn answer(app: &App, text: &str, said: &str, re: Option<&st
     };
     let (agent_id, entry, asker) = (inner.permits[&id].agent_id.clone(), inner.permits[&id].entry.clone(), inner.permits[&id].asker.clone());
     let picked = if inner.permits[&id].multiple { picked(inner.log.iter().find(|e| e.id == entry).map(|e| e.options.as_slice()).unwrap_or_default(), picks) } else { Vec::new() };
-    inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), picked });
+    inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), picked, on });
     // a request to start an agent for another computer's has no agent here yet: his answer is to the request
     let session = inner.find(&agent_id).cloned();
     if session.is_none() && asker.is_none() {
@@ -79,4 +80,11 @@ pub(super) fn picked(offered: &[String], picks: &[u32]) -> Vec<String> {
     places.sort_unstable();
     places.dedup();
     places.iter().map(|&at| offered.get(at as usize).cloned()).collect::<Option<Vec<_>>>().unwrap_or_default()
+}
+
+/// The kind of client the radio `radio` is (a phone, a Mac, a PC), as it said when it was paired. Nothing for a
+/// radio this computer has no pairing for, or one that did not say.
+pub(in crate::tower) fn client_kind(cfg: &Config, radio: &str) -> Option<airband_core::join::ClientKind> {
+    let pairing = cfg.pairings.iter().find(|p| crate::tower::push::channel_of(p).as_deref() == Some(radio))?;
+    cfg.clients.get(&pairing.name)?.kind
 }

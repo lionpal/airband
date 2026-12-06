@@ -61,7 +61,7 @@ impl DeskHost for Phone {
     }
     fn changed(&self) {}
     fn status(&self, _: RadioStatus) {}
-    fn note(&self, text: String) {
+    fn note(&self, text: String, _: NoteLevel) {
         self.notes.lock().unwrap().push(text);
     }
     fn hearing(&self, _: String) {}
@@ -391,7 +391,7 @@ impl DeskHost for Timed {
     }
     fn changed(&self) {}
     fn status(&self, _: RadioStatus) {}
-    fn note(&self, _: String) {}
+    fn note(&self, _: String, _: NoteLevel) {}
     fn hearing(&self, text: String) {
         if !text.is_empty() {
             let at = self.ms();
@@ -974,7 +974,7 @@ fn the_bubble_over_the_box_names_who_his_words_go_to_when_that_is_settled() {
     looked(&desk, None, None);
     desk.pick(Some("q1".into()));
     let to = desk.view().composer.send_to.expect("the writer of the message he picked is not named over the box");
-    assert_eq!(to, DeskSendTo { badge: Some(badge_of(&desk, "shop two")), colour: team(&desk).colour, name: "shop two".into(), undo: Some("tap here to undo".into()) });
+    assert_eq!(to, DeskSendTo { badge: Some(badge_of(&desk, "shop two")), colour: team(&desk).colour, name: "shop two".into(), undo: Some("tap to deselect".into()) });
     // let go of it: no bubble again
     desk.pick(None);
     assert_eq!(desk.view().composer.send_to, None);

@@ -295,6 +295,16 @@ pub struct RenameTeam {
     pub to: String,
 }
 
+/// `POST team/colour`: he chose the colour one of his teams on this computer is drawn in, on every radio: a
+/// place in a radio's list of team colours (a radio with fewer counts round). Kept with the team, and said in
+/// the roster as `team_colour`. Added within `airband.radio/9`. `Done`, or a [`wire::Refusal`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecolourTeam {
+    /// The team's id on that computer.
+    pub team: crate::ids::TeamId,
+    pub colour: u8,
+}
+
 /// `POST agent/rename`: he gave one of the agents on this computer a name of its own: what follows its team's
 /// name, as he typed it ([`crate::routing::Callsign::given`]). It is called that on every radio and in what he
 /// says to it, and keeps it when it comes back. New in `airband.radio/9`. [`AgentRenamed`], or a
@@ -347,6 +357,9 @@ pub struct TeamChoice {
     /// What he called it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The colour he chose for it, as `team_colour` in the roster. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<u8>,
     /// When he chose, in milliseconds since 1970: of two for the same team, the later counts.
     pub at: u64,
 }
@@ -378,29 +391,45 @@ impl TeamChoices {
     pub fn name_of(&self, key: &crate::routing::TeamKey) -> Option<&str> {
         self.teams.iter().find(|t| t.key == *key).and_then(|t| t.name.as_deref())
     }
+    /// The colour he chose for the team of this project, if he chose one.
+    pub fn colour_of(&self, key: &crate::routing::TeamKey) -> Option<u8> {
+        self.teams.iter().find(|t| t.key == *key).and_then(|t| t.colour)
+    }
     /// Where he put the agents opened in this project's folder, if he did.
     pub fn move_of(&self, from: &crate::routing::TeamKey) -> Option<&TeamMove> {
         self.moves.iter().find(|m| m.from == *from)
     }
     /// He named a team: kept in place of what he chose for it before.
     pub fn name(&mut self, key: crate::routing::TeamKey, name: String, at: u64) {
-        self.take(TeamChoices { teams: vec![TeamChoice { key, name: Some(name), at }], moves: Vec::new() });
+        self.take(TeamChoices { teams: vec![TeamChoice { key, name: Some(name), colour: None, at }], moves: Vec::new() });
+    }
+    /// He chose a team's colour: kept in place of the colour he chose for it before, its name staying.
+    pub fn colour(&mut self, key: crate::routing::TeamKey, colour: u8, at: u64) {
+        self.take(TeamChoices { teams: vec![TeamChoice { key, name: None, colour: Some(colour), at }], moves: Vec::new() });
     }
     /// He put the agents of a folder somewhere: kept in place of where he put them before.
     pub fn moved(&mut self, from: crate::routing::TeamKey, to: crate::routing::TeamKey, agent: Option<crate::ids::AgentId>, at: u64) {
         self.take(TeamChoices { teams: Vec::new(), moves: vec![TeamMove { from, to, agent, at }] });
     }
     /// Take what `told` holds that is newer than what is kept for the same team or folder; the newest
-    /// [`TEAM_CHOICES_KEEP`] of each are kept. Two radios that told the same thing at the same moment come to the
-    /// same, whichever is taken first. True when anything changed.
+    /// [`TEAM_CHOICES_KEEP`] of each are kept. A team's choices are each a field of their own: one the newer
+    /// leaves out is kept from the older (a name from one radio, a colour from another). Two radios that told the
+    /// same thing at the same moment come to the same, whichever is taken first. True when anything changed.
     pub fn take(&mut self, told: TeamChoices) -> bool {
-        fn newer<T: Ord + Clone>(kept: &mut Vec<T>, told: Vec<T>, same: impl Fn(&T, &T) -> bool, at: impl Fn(&T) -> u64) -> bool {
+        fn newer<T: Ord + Clone>(kept: &mut Vec<T>, told: Vec<T>, same: impl Fn(&T, &T) -> bool, at: impl Fn(&T) -> u64, fill: impl Fn(&mut T, &T)) -> bool {
             let mut changed = false;
             for t in told {
                 match kept.iter_mut().find(|k| same(k, &t)) {
-                    // the later counts; at the same moment, the greater, so every tower comes to the same
-                    Some(k) if (at(k), &*k) >= (at(&t), &t) => {}
+                    // the later counts; at the same moment, the greater, so every tower comes to the same. What
+                    // the later leaves out, the earlier gives
+                    Some(k) if (at(k), &*k) >= (at(&t), &t) => {
+                        let was = k.clone();
+                        fill(k, &t);
+                        changed |= *k != was;
+                    }
                     Some(k) => {
+                        let mut t = t;
+                        fill(&mut t, k);
                         *k = t;
                         changed = true;
                     }
@@ -414,8 +443,15 @@ impl TeamChoices {
             kept.truncate(TEAM_CHOICES_KEEP);
             changed
         }
-        let teams = newer(&mut self.teams, told.teams, |a, b| a.key == b.key, |t| t.at);
-        let moves = newer(&mut self.moves, told.moves, |a, b| a.from == b.from, |m| m.at);
+        let teams = newer(&mut self.teams, told.teams, |a, b| a.key == b.key, |t| t.at, |into, from| {
+            if into.name.is_none() {
+                into.name.clone_from(&from.name);
+            }
+            if into.colour.is_none() {
+                into.colour = from.colour;
+            }
+        });
+        let moves = newer(&mut self.moves, told.moves, |a, b| a.from == b.from, |m| m.at, |_, _| {});
         teams || moves
     }
 }
@@ -427,7 +463,7 @@ impl PartialOrd for TeamChoice {
 }
 impl Ord for TeamChoice {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (self.at, &self.key, &self.name).cmp(&(other.at, &other.key, &other.name))
+        (self.at, &self.key, &self.name, self.colour).cmp(&(other.at, &other.key, &other.name, other.colour))
     }
 }
 impl PartialOrd for TeamMove {

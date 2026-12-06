@@ -59,7 +59,7 @@ impl Desk {
             if state.computers.is_empty() { state.demo.set(true) } else { None }
         };
         if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.resume_demo();
         self.shared.host.changed();
@@ -74,6 +74,20 @@ impl Desk {
         }
         self.shared.state.lock().unwrap().demo_empty = true;
         self.open_demo();
+    }
+
+    /// For development builds and UI tests: the demo lists pretend clients in Settings, Clients, and, for a
+    /// `stage` (`joiner-showing`, `joiner-asking`, `joiner-checking`, `inviter-showing`, `inviter-asking`), shows a
+    /// pretend adding of a device at that stage, with the words of a real one and no meeting. Opens the demo first;
+    /// nothing happens when one of his computers is paired.
+    pub fn demo_join(&self, stage: String) {
+        if self.shared.state.lock().unwrap().computers.iter().any(|c| !c.is_demo()) {
+            return;
+        }
+        self.open_demo();
+        self.shared.demo_clients.lock().unwrap().get_or_insert_with(Vec::new);
+        self.demo_joining(&stage);
+        self.shared.host.changed();
     }
 
     /// Done with the demo: its computer goes, with everything said on it.
@@ -138,7 +152,7 @@ impl Desk {
             tower.leave();
         }
         self.shared.floor.clear_for(&demo.iter().map(|d| d.id()).collect::<Vec<_>>());
-        lost.into_iter().for_each(|lost| self.shared.host.note(lost));
+        lost.into_iter().for_each(|lost| self.shared.host.note(lost, NoteLevel::Error));
     }
 }
 

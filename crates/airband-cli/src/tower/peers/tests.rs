@@ -214,7 +214,7 @@ async fn a_message_for_a_team_with_no_agent_puts_a_card_to_him_that_names_who_as
     let permit = card.permit.clone().unwrap();
     assert_eq!(app.read().permits.get(&permit).and_then(|p| p.asker.clone()).as_deref(), Some("windows · airband one"));
     // he says no: the task ends rejected, and nothing was delivered or started
-    app.change().close_permit(&permit, permit::Ended::Answered { allow: false, reason: String::new(), picked: Vec::new() });
+    app.change().close_permit(&permit, permit::Ended::Answered { allow: false, reason: String::new(), picked: Vec::new(), on: None });
     let rejected = || app.peers.look(|st| st.inbound.get(&t.id).map(|t| (t.state, t.note.refused.clone())));
     until(|| rejected() == Some((TaskState::Rejected, Some(Refused::NotStarted)))).await;
     assert!(crate::lock::held(&ways.0).is_empty());

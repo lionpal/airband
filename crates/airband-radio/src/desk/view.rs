@@ -117,7 +117,7 @@ impl Desk {
             state.read.keep()
         };
         if let Some(lost) = lost.write(self.shared.chooser.kind()) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.shared.host.changed();
     }
@@ -130,7 +130,7 @@ impl Desk {
             state.read.keep()
         };
         if let Some(lost) = lost.write(self.shared.chooser.kind()) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.shared.host.changed();
     }
@@ -190,7 +190,7 @@ impl Desk {
         };
         // written and told once the screen's state is let go: the host may ask for a view again when told
         if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
     }
 
@@ -245,7 +245,9 @@ impl Desk {
             let about = |id: &String| agent.as_ref().is_none_or(|a| id == a) && room.as_ref().is_none_or(|r| agents.iter().any(|x| x.id == *id && x.room == *r));
             // what one he put away said is in its own chat alone
             let from_archived = m.agent.as_deref().is_some_and(|a| put_away.contains(a)) && agent.as_ref() != m.agent.as_ref();
-            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) } else { !from_archived && room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
+            // in a room, his words said there too, by the room they were sent from: on their way they are for
+            // nobody yet, until his computer works out who
+            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) || (agent.is_none() && room.as_ref().is_some_and(|r| m.room == *r)) } else { !from_archived && room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
         };
         // a question his answer to is on its way is answered: the card and his answer change together, once
         let answering = state.answering();
@@ -280,6 +282,7 @@ impl Desk {
         let stoppable = agent.as_ref().and_then(|a| rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.can_stop && m.id == *a)).cloned();
         let stopping = state.stopping.as_ref().and_then(|id| stop_ask(&state, &agents, id));
         let agent_menu = state.agent_menu(&rooms);
+        let team_menu = state.team_menu(&rooms);
         let pinned = state.pinned(&rooms);
         let archived: Vec<DeskArchived> = archived.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         let hidden: Vec<DeskArchived> = hidden.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
@@ -319,6 +322,7 @@ impl Desk {
             stoppable,
             stopping,
             agent_menu,
+            team_menu,
             archived,
             hidden,
             poking: super::poke::poking(&state),
@@ -612,7 +616,8 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         his: true,
         group: String::new(),
         team: String::new(),
-        room: room.unwrap_or_default(),
+        // the room it was said in, as that room is now
+        room: room.map(|r| state.room_now(&r).unwrap_or(r)).unwrap_or_default(),
         to: named.iter().map(|a| a.callsign.clone()).collect(),
         to_agents,
         needs_you: false,
@@ -644,7 +649,7 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         sending: true,
         peer: None,
         writer: ChatWho::default(),
-        reader: None,
+        reader: one.map(|a| state.who(a, None)),
         starts: Fold::Folded,
     }
 }
@@ -731,10 +736,14 @@ fn to_update(state: &State) -> Vec<DeskUpdate> {
 /// How many messages before a question are shown with it, as what led to it.
 const THREAD_BEFORE: usize = 5;
 
-/// Who his words that reached no agent may be for: every agent he has, so the one he meant is always there. The
-/// tower's guesses first, in its order; then the agents of the team he is in; then everyone else. Within each,
-/// whoever spoke last first.
+/// Who his words that reached no agent may be for. Said in a team's room, its agents alone: the tower's guesses
+/// among them first, in its order, then the rest of them (a tag reaches anyone else). Said anywhere else, every
+/// agent he has, so the one he meant is always there: the tower's guesses first, then the agents of the team he
+/// is in, then everyone else. Within each, whoever spoke last first.
 fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
+    // the room his words were said in, as it is now, when any agent is in it
+    let said_in = asking.message.sent_from.room.as_deref().and_then(|r| state.room_now(r)).filter(|r| agents.iter().any(|a| a.room == *r));
+    let agents: Vec<&ChatAgent> = agents.iter().copied().filter(|a| said_in.as_ref().is_none_or(|r| a.room == *r)).collect();
     let mut rest: Vec<&ChatAgent> = agents.iter().copied().filter(|a| !asking.guesses.contains(&a.id)).collect();
     let spoke = |a: &ChatAgent| state.computers.iter().flat_map(|s| s.messages.iter()).filter(|m| m.agent.as_deref() == Some(a.id.as_str())).map(|m| m.at).max().unwrap_or(0);
     // the team he is in: the one he picked, or the one of the agent he is looking at

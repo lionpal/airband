@@ -18,7 +18,7 @@ struct ScanSheet: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut("v")
-            if let problem = model.problem { Text(problem).font(.footnote).foregroundStyle(.red) }
+            if let notice = model.notice { NoticeText(notice: notice) }
         }
         .padding(32)
         .frame(width: 440)

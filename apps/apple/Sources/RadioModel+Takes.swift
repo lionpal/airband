@@ -35,17 +35,17 @@ extension RadioModel {
             guard self.playingTake == id else { return }
             guard let data = data ?? nil else {
                 self.playingTake = nil
-                self.problem = wrong ?? Words.recordingUnplayable
+                self.notice = .error(wrong ?? Words.recordingUnplayable)
                 return
             }
             switch self.voice.playClip(data, ended: { [weak self] in if self?.playingTake == id { self?.playingTake = nil } }) {
             case nil: break
             case .micOpen:
                 self.playingTake = nil
-                self.problem = "Close the microphone to play your recording."
+                self.notice = .warning("Close the microphone to play your recording.")
             case .unreadable:
                 self.playingTake = nil
-                self.problem = Words.recordingUnplayable
+                self.notice = .error(Words.recordingUnplayable)
             }
         }
     }

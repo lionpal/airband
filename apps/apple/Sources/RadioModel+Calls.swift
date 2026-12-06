@@ -26,7 +26,7 @@ extension RadioModel {
     /// runs when nothing did.
     func tell(_ fallback: String, _ call: @escaping () throws -> Void, done: @escaping () -> Void = {}) {
         ask(fallback, call) { _, wrong in
-            if let wrong { self.problem = wrong } else { done() }
+            if let wrong { self.notice = .error(wrong) } else { done() }
         }
     }
 

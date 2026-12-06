@@ -9,7 +9,7 @@ const PREVIEW_WAIT: Duration = Duration::from_secs(20);
 pub(super) fn keep(host: &dyn DeskHost, on: DeviceKind, provider: &str, key: &str) -> Result<(), RadioError> {
     let vault = host.vault();
     if let Err(why) = crate::vault::keep_key(&*vault, provider, Some(key)) {
-        host.note(why.words(on));
+        host.note(why.words(on), NoteLevel::Error);
     }
     match crate::vault::key(&*vault, provider) {
         Some(kept) if kept == key => Ok(()),
@@ -243,7 +243,7 @@ impl Desk {
     pub fn set_summary_tool(&self, tool: String) {
         let mut took = false;
         if let Err(e) = self.shared.chooser.change(|s| took = s.summaries_by(tool)) {
-            self.shared.host.note(e.to_string());
+            self.shared.host.note(e.to_string(), NoteLevel::Error);
         }
         if took {
             self.shared.host.changed();
@@ -256,7 +256,7 @@ impl Desk {
         let known: Vec<String> = tools.into_iter().filter(|t| airband_core::catalog::current().tools.iter().any(|k| k.id == *t)).collect();
         if !known.is_empty() {
             if let Err(e) = self.shared.chooser.change(|s| s.use_tools(known)) {
-                self.shared.host.note(e.to_string());
+                self.shared.host.note(e.to_string(), NoteLevel::Error);
             }
             self.shared.host.changed();
         }
@@ -308,7 +308,7 @@ pub(crate) fn tell_reads(shared: &Shared, station: &StationId, epoch: u64, ask_o
     if let Ok(offered) = &asked
         && let Err(e) = chooser.change(|s| s.heard_from(station, offered))
     {
-        shared.host.note(e.said());
+        shared.host.note(e.said(), NoteLevel::Error);
     }
     let offered = match (owed, asked) {
         (Some(intent), Ok(offered)) => {
@@ -322,7 +322,7 @@ pub(crate) fn tell_reads(shared: &Shared, station: &StationId, epoch: u64, ask_o
                 }
             });
             if let Err(e) = kept {
-                shared.host.note(e.said());
+                shared.host.note(e.said(), NoteLevel::Error);
             }
             match reach {
                 Reach::Done(after) => after,
@@ -337,7 +337,7 @@ pub(crate) fn tell_reads(shared: &Shared, station: &StationId, epoch: u64, ask_o
                 }
             });
             if let Err(e) = kept {
-                shared.host.note(e.said());
+                shared.host.note(e.said(), NoteLevel::Error);
             }
             return;
         }
@@ -360,7 +360,7 @@ pub(crate) fn tell_reads(shared: &Shared, station: &StationId, epoch: u64, ask_o
             }
         })
     {
-        shared.host.note(e.said());
+        shared.host.note(e.said(), NoteLevel::Error);
     }
     shared.host.changed();
 }
@@ -466,7 +466,7 @@ impl Desk {
                 return done(Err(NotChosen::Key { service: p.name.clone(), outcome }));
             }
             if outcome == (airband_core::providers::KeyCheck::Good { paid: true }) {
-                host.note(crate::keys::charged(p));
+                host.note(crate::keys::charged(p), NoteLevel::Info);
             }
         }
         if job == ChoiceJob::Reads {

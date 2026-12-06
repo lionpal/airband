@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Condvar;
 pub(crate) use airband_core::ids::StationId;
 mod agent_menu;
+mod team_menu;
+pub use team_menu::*;
 mod alerts;
 mod presence;
 pub use presence::*;
@@ -144,8 +146,9 @@ pub trait DeskHost: Send + Sync {
     fn changed(&self);
     /// For a call screen: what is happening.
     fn status(&self, status: RadioStatus);
-    /// Something he must be told: a message could not be placed, or expired unsent.
-    fn note(&self, text: String);
+    /// Something he must be told: a message could not be placed, or expired unsent, or an agent is ready.
+    /// `level` says how to take it, for the host to draw it so: only an [`NoteLevel::Error`] is a failure.
+    fn note(&self, text: String, level: NoteLevel);
     /// What he has said so far, while he is still speaking, revised as more is heard. Empty when he has stopped.
     fn hearing(&self, text: String);
     /// What the voice is saying in the clip now starting to play, and when each word is said: where each word
@@ -666,7 +669,10 @@ impl State {
     /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now.
     fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent]) {
         let Some(p) = &m.peer else {
-            m.writer = m.said_by();
+            m.writer = m.said_by(agents);
+            // his own line to one agent names it as a header does
+            let one = if m.his && m.to_agents.len() == 1 { agents.iter().find(|a| a.id == m.to_agents[0]) } else { None };
+            m.reader = one.map(|a| self.who(a, None));
             return;
         };
         // from a computer whose airband is older there are no ends: its words are all there is
@@ -675,13 +681,18 @@ impl State {
         }
         let writer = m.writer.agent.clone().or_else(|| p.writer.clone());
         let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).or_else(|| p.agents.iter().find(|a| Some(*a) != writer.as_ref()).cloned());
-        let several = self.computers.len() > 1;
         let now = |id: Option<String>, was: ChatWho| match id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)) {
-            Some(a) => ChatWho::agent(a, self.colours.of(&a.room), several.then(|| self.with_agent(&a.id).map(|c| c.id().to_string())).flatten().or(was.computer)),
+            Some(a) => self.who(a, was.computer),
             None => ChatWho { agent: id, ..was },
         };
         m.writer = now(writer, std::mem::take(&mut m.writer));
         m.reader = m.reader.take().map(|r| now(reader, r));
+    }
+    /// An agent the desk has, at the head of a line as it is now: its name, its team's name, its badge on its
+    /// team's colour, and its computer when he has several (else the one the line said, when it is not known).
+    pub(crate) fn who(&self, a: &ChatAgent, was: Option<String>) -> ChatWho {
+        let computer = (self.computers.len() > 1).then(|| self.with_agent(&a.id).map(|c| c.id().to_string())).flatten().or(was);
+        ChatWho::agent(a, self.colours.of(&a.room), computer)
     }
     /// What every agent on every computer is called, short, worked out across all of them: its name of its own
     /// alone when that tells it apart ([`airband_core::routing::short_names`]). Done each time the agents
@@ -748,12 +759,15 @@ pub(crate) struct Shared {
     pub(crate) told_me: Mutex<HashSet<(StationId, u64)>>,
     /// The rows of the list of his clients last made ([`clients`]), by their ids.
     pub(crate) clients_made: Mutex<HashMap<String, clients::Made>>,
+    /// The demo's pretend clients are listed ([`Desk::demo_join`]), less those disconnected since, by name.
+    /// Nothing outside development builds and UI tests.
+    pub(crate) demo_clients: Mutex<Option<Vec<String>>>,
 }
 impl Shared {
     /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
     /// ([`Unlocked`]).
     pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
-        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default(), joining: Mutex::default(), join_turns: Default::default(), meet: Default::default(), device_id: Default::default(), told_me: Mutex::default(), clients_made: Mutex::default() }
+        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default(), joining: Mutex::default(), join_turns: Default::default(), meet: Default::default(), device_id: Default::default(), told_me: Mutex::default(), clients_made: Mutex::default(), demo_clients: Mutex::default() }
     }
 }
 /// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how
@@ -813,17 +827,17 @@ impl Desk {
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
         let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), state.paste.file.opened.take()];
-        damaged.into_iter().flatten().for_each(|d| host.note(d.told(on)));
+        damaged.into_iter().flatten().for_each(|d| host.note(d.told(on), NoteLevel::Error));
         if let Some(told) = chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            host.note(told);
+            host.note(told, NoteLevel::Error);
         }
         // what he said and has not gone yet, kept from before: what was left partway is shown again
         let (takes, damaged) = crate::takes::Takes::open(&data_dir, on);
         if let Some(told) = damaged {
-            host.note(told);
+            host.note(told, NoteLevel::Error);
         }
         let tell = host.clone();
-        takes.told_by(Arc::new(move |text| tell.note(text)));
+        takes.told_by(Arc::new(move |text| tell.note(text, NoteLevel::Error)));
         let senses: Arc<Senses> = Arc::new(Senses { takes, ..Senses::default() });
         // what he chose to listen and speak with is in use from the start
         chooser.apply(&*host, &senses);
@@ -927,7 +941,7 @@ impl Desk {
             (taken, was, forgotten)
         };
         for lost in forgotten.into_iter().filter_map(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         if !taken.is_empty() {
             self.demo_over(gone.iter().find(|s| s.is_demo()));

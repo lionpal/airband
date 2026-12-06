@@ -18,6 +18,9 @@ struct OnboardingView: View {
     @State private var wrong: String?
     /// The keyboard is up.
     @State private var typing = false
+    /// A Mac shows the code for his phone to scan, in place of the first run's screens (`haveComputer`). Opened by
+    /// `-airband.devJoin joiner-showing` too, for a screenshot.
+    @State private var joining = Dev.text("devJoin") == "joiner-showing"
     #if os(macOS)
     /// A field on the page has the keys: Return is the field's, not Continue's.
     @State private var editing = false
@@ -30,7 +33,26 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let run { screen(run) }
+            if joining {
+                // already using airband on his phone: no choices here, only the code for the phone to scan
+                ScrollView {
+                    JoinShow(role: .joiner) { joining = false; if model.paired { finish() } }.padding(.top, 24)
+                    #if os(macOS)
+                    // away from the Mac his phone can't scan it: the invitation his phone made, pasted, does the same
+                    if model.join?.stage == .showing {
+                        Button {
+                            wrong = model.pairPasted()
+                        } label: {
+                            Label(Words.pasteLink, systemImage: "doc.on.clipboard").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink)
+                                .frame(maxWidth: .infinity, minHeight: 44).background(Palette.raised, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain).keyboardShortcut("v").padding(.top, 18)
+                        if let wrong { Text(wrong).font(.footnote).foregroundStyle(.red).padding(.top, 6) }
+                    }
+                    #endif
+                }
+                .scrollIndicators(.hidden)
+            } else if let run { screen(run) }
         }
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
@@ -52,6 +74,8 @@ struct OnboardingView: View {
         // The scanner covering it is not the first run closing: it would start again from its first screen
         .onAppear { if !opened { opened = true; model.desk.firstRunOpen(at: UInt32(max(0, Dev.number("devStep")))); model.refresh() } }
         .onDisappear { if !scanning { opened = false; model.desk.firstRunClose(); model.refresh() } }
+        // paired from the first screen, by a code another of his devices showed: the choices are left as they are
+        .onChange(of: scanning) { _, open in if !open && model.paired && !model.view.demo && run?.done != true { finish() } }
         // paired on the computer's screen, by the scan or by a link, or in the demo: fetch what he chose and finish
         .onChange(of: run?.done == true) { _, done in if done { finish() } }
         .confirmationDialog(downloads?.title ?? "", isPresented: Binding(get: { downloads != nil }, set: { if !$0 { downloads = nil } }), titleVisibility: .visible) {
@@ -108,6 +132,20 @@ struct OnboardingView: View {
             // Return goes on, unless a field has it; on the last screen the link is pasted as anywhere: ⌘V
             .keyboardShortcut(run.go == .scan ? KeyboardShortcut("v") : editing ? nil : KeyboardShortcut.defaultAction)
             #endif
+            // he has airband on another device already: it adds this one, with no setup here
+            if run.at == 0 {
+                Button {
+                    #if os(iOS)
+                    scanning = true
+                    #else
+                    joining = true
+                    #endif
+                } label: {
+                    Text(Words.join.already).font(.system(size: 18, weight: .semibold)).foregroundStyle(Palette.ink)
+                        .frame(maxWidth: .infinity, minHeight: 56).background(Palette.raised, in: RoundedRectangle(cornerRadius: 18))
+                }
+                .buttonStyle(.plain).padding(.top, 10)
+            }
             HStack {
                 if run.back {
                     Button("Back") { withAnimation(.snappy(duration: 0.2)) { model.desk.firstRunBack(); model.refresh() } }
@@ -168,6 +206,12 @@ struct OnboardingView: View {
             Text("It shows how to install airband on that computer, then a link to paste here.").font(.system(size: 15)).foregroundStyle(Palette.soft)
             if let here = said.computerHere { Text(here).font(.system(size: 15)).foregroundStyle(Palette.soft) }
             #endif
+            #if os(macOS)
+            // beside the link to paste: the code his phone scans, for one who has airband there already
+            JoinShow(role: .joiner, compact: true)
+                .padding(16).background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.raised, lineWidth: 1))
+            #endif
             // for someone with no computer to pair yet
             Button(Words.tryDemo) { model.tryDemo() }
                 .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
@@ -208,7 +252,7 @@ struct OnboardingView: View {
     /// microphone shows how far it has got. What goes wrong is told where he is then.
     private func fetch() {
         let model = self.model
-        model.finishChoices { problem in if let problem { model.problem = problem } }
+        model.finishChoices { problem in if let problem { model.notice = .error(problem) } }
         close(nil)
     }
 
@@ -216,7 +260,7 @@ struct OnboardingView: View {
     /// says how it stands. What went wrong is told where he lands, since this closes.
     private func close(_ problem: String?) {
         UserDefaults.standard.set(true, forKey: "airband.onboarded")
-        if let problem { model.problem = problem }
+        if let problem { model.notice = .error(problem) }
         dismiss()
     }
 }

@@ -209,6 +209,8 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         }
         inner.remove(&id);
         held::forget(&mut inner, &id);
+        // what it was asking him is over on every radio at once
+        inner.tell();
         return Ok(());
     }
     if inner.check_in(&ev.agent).is_none() {

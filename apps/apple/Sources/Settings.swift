@@ -78,16 +78,8 @@ struct SetupView: View {
                     }
                     ForEach(model.computers, id: \.id) { c in
                         HStack(spacing: 12) {
-                            Picker(selection: Binding(get: { c.picture }, set: { model.setPicture($0, of: c.id) })) {
-                                ForEach([false, true], id: \.self) { fun in
-                                    Section(fun ? "Fun" : "Computers") {
-                                        ForEach(RadioModel.pictures.filter { $0.fun == fun }, id: \.picture) { p in RadioModel.glyph(p.picture).image.accessibilityLabel(p.name).tag(p.picture) }
-                                    }
-                                }
-                            } label: {
-                                Text(c.name)
-                            }
-                            .accessibilityIdentifier("picture \(c.id)")
+                            PicturePicker(computer: c) { model.setPicture($0, of: c.id) }
+                                .accessibilityIdentifier("picture \(c.id)")
                             if !model.view.demo {
                                 Button { forgetting = c } label: {
                                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
@@ -98,22 +90,33 @@ struct SetupView: View {
                         }
                     }
                     #if os(iOS)
-                    Button { scanning = true } label: { Label(Words.scanCode, systemImage: "qrcode.viewfinder").font(.body.weight(.semibold)) }
-                    // the other way in, for a link sent to the phone: smaller, under the scan
+                    // the camera takes the code `airband pair` shows, and the one another of his airband apps shows
+                    Button { scanning = true } label: { Label(Words.join.add, systemImage: "qrcode.viewfinder").font(.body.weight(.semibold)) }
+                    // the other way in, for a link sent to the phone: smaller, under the scan. An invitation
+                    // pasted opens the adding where the scanner would
                     Button(Words.pasteLink) {
-                        if model.pairPasted() == nil { dismiss() }
+                        if model.pairPasted() == nil { if model.join != nil { scanning = true } else { dismiss() } }
                     }
                     .font(.footnote).foregroundStyle(.secondary)
                     #else
-                    // a Mac has no camera to scan with: the link is the one way in
+                    // a Mac has no camera to scan with: it shows a code for his phone to scan, or takes a link
+                    NavigationLink {
+                        JoinShowPage(role: .joiner, title: Words.join.showCode, paste: true)
+                    } label: { Label(Words.join.showCode, systemImage: "qrcode").font(.body.weight(.semibold)) }
                     Button {
-                        if model.pairPasted() == nil { dismiss() }
+                        if model.pairPasted() == nil && model.join == nil { dismiss() }
                     } label: { Label(Words.pasteLink, systemImage: "doc.on.clipboard").font(.body.weight(.semibold)) }
                     #endif
+                    // an invitation for a new device to scan, or paste: this one adds it to his computers
+                    if invites {
+                        NavigationLink {
+                            JoinShowPage(role: .inviter, title: Words.join.pairNew)
+                        } label: { Label(Words.join.pairNew, systemImage: "person.badge.plus").font(.body.weight(.semibold)) }
+                    }
                     if model.view.demo {
                         Button("Leave the demo", role: .destructive) { model.leaveDemo() }
                     }
-                    if let problem = model.problem { Text(problem).foregroundStyle(.red) }
+                    if let notice = model.notice { NoticeText(notice: notice, font: .body) }
                 } header: {
                     Text("Computers")
                 } footer: {
@@ -127,10 +130,14 @@ struct SetupView: View {
                 } message: { _ in
                     Text("Its agents leave this \(DeviceKind.here.word). Pair it again any time.")
                 }
-                if model.paired && !model.view.demo {
+                // in the demo only for development's pretend clients (`-airband.devJoin`)
+                if model.paired && (!model.view.demo || Dev.text("devJoin") != nil) {
                     Section {
-                        NavigationLink("Connection") { ConnectionPage().environmentObject(model) }
-                        NavigationLink("Accounts") { AccountsView().environmentObject(model) }
+                        if !model.view.demo {
+                            NavigationLink("Connection") { ConnectionPage().environmentObject(model) }
+                            NavigationLink("Accounts") { AccountsView().environmentObject(model) }
+                        }
+                        NavigationLink(Words.join.clients) { ClientsPage().environmentObject(model) }
                         if push.denied {
                             Button("Turn on notifications") { SystemSettings.open(.notifications) }
                         }
@@ -160,6 +167,8 @@ struct SetupView: View {
             .navigationDestination(isPresented: Binding(get: { devJob != nil }, set: { if !$0 { devPage = nil } })) {
                 if let job = devJob { choicePage(job) }
             }
+            // development only: `-airband.devPage Clients` opens Settings on the list of his clients
+            .navigationDestination(isPresented: Binding(get: { devPage == "Clients" }, set: { if !$0 { devPage = nil } })) { ClientsPage().environmentObject(model) }
             .navigationDestination(isPresented: Binding(get: { devPage == "Connection" }, set: { if !$0 { devPage = nil } })) { ConnectionPage().environmentObject(model) }
             .navigationDestination(isPresented: $showAccounts) { AccountsView().environmentObject(model) }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
@@ -176,6 +185,10 @@ struct SetupView: View {
     }
 }
 extension SetupView {
+    /// He can invite a new device: one of his computers is paired here. In the demo, only for development's
+    /// pretend adding (`-airband.devJoin`).
+    var invites: Bool { !model.computers.isEmpty && (!model.view.demo || Dev.text("devJoin") != nil) }
+
     /// One row of the settings list: what it is, and what is chosen for it now.
     func row(_ title: String, _ now: String) -> some View {
         HStack { Text(title); Spacer(); Text(now).foregroundStyle(.secondary).lineLimit(1) }

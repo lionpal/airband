@@ -90,7 +90,7 @@ class TestHost: DeskHost, @unchecked Sendable {
     func recordStop() {}
     func changed() { lock.lock(); changes += 1; lock.broadcast(); lock.unlock() }
     func status(status: RadioStatus) {}
-    func note(text: String) { lock.lock(); notes.append(text); changes += 1; lock.broadcast(); lock.unlock() }
+    func note(text: String, level: NoteLevel) { lock.lock(); notes.append(text); changes += 1; lock.broadcast(); lock.unlock() }
     func hearing(text: String) {}
     func words(text: String, starts: [UInt32], atMs: [UInt32]) {}
     func watching() -> Bool { front }

@@ -176,6 +176,40 @@ pub trait Speaker: Send + Sync {
     fn words(&self, _text: String, _starts: Vec<u32>, _at_ms: Vec<u32>) {}
 }
 
+/// How a line he is told is to be taken, for the host to draw it so: news, something that went as he asked,
+/// something he should know of that is not a failure, or something that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NoteLevel {
+    /// News, neither good nor bad.
+    Info,
+    /// What he asked was done.
+    Done,
+    /// Not a failure, but he may want to act on it.
+    Warning,
+    /// Something failed.
+    Error,
+}
+
+/// A line he is told, with how to take it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub text: String,
+    pub level: NoteLevel,
+}
+
+impl Note {
+    pub fn new(text: impl Into<String>, level: NoteLevel) -> Self {
+        Note { text: text.into(), level }
+    }
+    pub fn error(text: impl Into<String>) -> Self {
+        Note::new(text, NoteLevel::Error)
+    }
+    /// No words: the message did not go, and there is nothing more to tell him.
+    pub fn nothing() -> Self {
+        Note::new(String::new(), NoteLevel::Info)
+    }
+}
+
 /// What the host shows him. Every host says what it does with each.
 pub trait Screen: Send + Sync {
     /// For the screen.
@@ -187,8 +221,10 @@ pub trait Screen: Send + Sync {
     /// It stays chosen. A host with a screen says so; one without need not.
     fn told(&self, text: String);
     /// His typed messages that have not reached the tower yet, oldest first, each time that changes. `note`
-    /// is something he must be told about one of them (it could not be placed, or it expired unsent).
-    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>);
+    /// is something he must be told about one of them (it could not be placed, or it expired unsent, or what
+    /// his computer said of it), and how to take it. A note with no words tells him nothing: it says only that
+    /// the message did not go.
+    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<Note>);
     /// The tower did not deliver this message of his. Either it is for an agent another of his computers has
     /// (`elsewhere`, its id), or the tower could not tell who it is for (`ask`: who it might be by id, likeliest
     /// first). A host with a screen offers the choice; nothing more is sent until he makes it.
@@ -267,7 +303,7 @@ impl Screen for Over<'_> {
     fn told(&self, text: String) {
         self.host.told(text);
     }
-    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
+    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<Note>) {
         self.host.outbox(waiting, note);
     }
     fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>) {

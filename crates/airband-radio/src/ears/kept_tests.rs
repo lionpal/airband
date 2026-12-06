@@ -91,7 +91,7 @@ impl Screen for Mic {
         self.behind.lock().unwrap().push(seconds);
     }
     fn status(&self, _: RadioStatus) {}
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
     fn hearing(&self, text: String) {
         self.shown.lock().unwrap().push(text);

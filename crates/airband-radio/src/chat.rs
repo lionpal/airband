@@ -73,7 +73,48 @@ impl ChatAgent {
     }
 }
 
+/// How a request for leave ended, in a few words for him: what its line says after what it asked. Made from
+/// what is typed of it alone.
+pub(crate) fn request_ended(ended: &airband_core::radio::LeaveEnded) -> String {
+    use airband_core::join::ClientKind;
+    use airband_core::radio::RequestEnded;
+    // where he answered it, when the client said
+    let on = match ended.on {
+        Some(ClientKind::Phone) => " on your phone",
+        Some(ClientKind::Mac) => " on your Mac",
+        Some(ClientKind::Pc) => " on your PC",
+        Some(ClientKind::Other) | None => "",
+    };
+    // the agent's tool, by the name the catalogue gives it
+    let tool = airband_core::catalog::current().tools.iter().find(|t| !ended.harness.is_empty() && t.id == ended.harness).map(|t| t.name.clone());
+    match (ended.how, tool) {
+        (RequestEnded::Allowed, _) => format!("Allowed{on}."),
+        (RequestEnded::Refused, _) => format!("Denied{on}."),
+        (RequestEnded::SettledThere, Some(tool)) => format!("Answered in {tool}."),
+        (RequestEnded::SettledThere, None) => "Answered on your computer.".into(),
+        (RequestEnded::RefusedByTool, Some(tool)) => format!("Denied by {tool}."),
+        (RequestEnded::RefusedByTool, None) => "Denied by the agent\u{2019}s tool.".into(),
+        (RequestEnded::AtKeyboard, Some(tool)) => format!("Expired: it\u{2019}s asking in {tool} now."),
+        (RequestEnded::AtKeyboard, None) => "Expired: it\u{2019}s asking on your computer now.".into(),
+        (RequestEnded::RanOut, Some(tool)) => format!("Expired: {tool} stopped waiting."),
+        (RequestEnded::RanOut, None) => "Expired: the agent\u{2019}s tool stopped waiting.".into(),
+        (RequestEnded::ToolLost, Some(tool)) => format!("Expired: lost touch with {tool}."),
+        (RequestEnded::ToolLost, None) => "Expired: lost touch with the agent\u{2019}s tool.".into(),
+        (RequestEnded::Replaced, _) => "Expired: the agent asked something newer.".into(),
+        (RequestEnded::Gone, _) => "Expired: the agent moved on.".into(),
+        (RequestEnded::AgentGone, _) => "Expired: the agent ended.".into(),
+        (RequestEnded::TowerRestarted, _) => "Expired: Airband restarted.".into(),
+        (RequestEnded::Other, _) => "Expired.".into(),
+    }
+}
+
 pub(crate) fn chat(mut m: airband_core::radio::Message) -> ChatMessage {
+    // A request for leave that is over offers nothing: no answers, never open, folded to what it asked and how
+    // it ended, in the words here. Never a card he can act on.
+    if let Some(ended) = m.ended.take() {
+        m.text = format!("{} {}", ended.asked, request_ended(&ended));
+        (m.options, m.recommended, m.multiple, m.permission, m.open) = (Vec::new(), None, false, false, false);
+    }
     // a message between agents names both ends; any other line, whoever said it
     let ends = m.peer.as_mut().map(|p| (p.writer.take(), p.reader.take()));
     let (writer, reader) = match ends {
@@ -85,12 +126,15 @@ pub(crate) fn chat(mut m: airband_core::radio::Message) -> ChatMessage {
     ChatMessage { starts, seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, multiple: m.multiple, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None, id: f.id }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer), writer, reader }
 }
 
-pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
+pub(crate) fn chat_feed(mut feed: Feed) -> ChatFeed {
+    // a request for leave that is over waits on nobody, whatever a computer says of it
+    let over: std::collections::HashSet<String> = feed.messages.iter().filter(|m| m.ended.is_some()).map(|m| m.id.as_str().to_string()).collect();
+    feed.open.retain(|id| !over.contains(id));
     ChatFeed {
         seq: feed.seq,
         messages: feed.messages.into_iter().map(chat).collect(),
         agents: feed.roster.into_iter().map(|r| {
-            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, with_team: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true } || (r.reach == airband_core::radio::Reach::Reaches && r.takes_over == Some(true)), commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, hidden: r.hidden, renames: r.renames == Some(true), team_key: r.team_key, folder_key: r.folder_key };
+            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, with_team: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true } || (r.reach == airband_core::radio::Reach::Reaches && r.takes_over == Some(true)), commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, hidden: r.hidden, renames: r.renames == Some(true), team_key: r.team_key, folder_key: r.folder_key, team_colour: r.team_colour };
             agent.call(r.callsign);
             agent
         }).collect(),
@@ -197,8 +241,8 @@ pub struct ChatMessage {
     /// Who wrote it, as its header draws them: the agent's badge, its name, and the picture of its computer.
     /// For a message between agents, the agent on either computer that wrote it.
     pub writer: ChatWho,
-    /// For a message between agents: the agent it was written to, drawn after the writer the same way.
-    /// Nothing for any other line.
+    /// For a message between agents: the agent it was written to, drawn after the writer the same way. For his
+    /// own line to one agent the desk has, that agent. Nothing for any other line.
     pub reader: Option<ChatWho>,
     /// How it is first drawn ([`Fold::of`]). A question's follows whether it is still open.
     pub starts: Fold,
@@ -212,6 +256,9 @@ pub struct ChatWho {
     pub agent: Option<String>,
     /// What it is called now.
     pub name: String,
+    /// What its team is called now, shown after its name: nothing when its team is not known, or when the
+    /// agent is called just what its team is.
+    pub team: Option<String>,
     /// Its two characters; empty when no computer he is paired with has it now.
     pub badge: String,
     /// Its team's place in the host's list of team colours.
@@ -229,14 +276,21 @@ impl ChatWho {
     }
     /// An agent the desk has, as it is now.
     pub(crate) fn agent(a: &ChatAgent, colour: Option<u8>, computer: Option<String>) -> ChatWho {
-        ChatWho { agent: Some(a.id.clone()), name: a.callsign.clone(), badge: a.badge.clone(), colour, computer }
+        ChatWho { agent: Some(a.id.clone()), name: a.callsign.clone(), team: ChatWho::team_of(a), badge: a.badge.clone(), colour, computer }
+    }
+    /// What an agent's team is called, to show after its name: the one place a header takes it from, so a team
+    /// renamed is shown by its new name. Nothing when the agent is called just that.
+    pub(crate) fn team_of(a: &ChatAgent) -> Option<String> {
+        (!a.group.is_empty() && a.group != a.callsign).then(|| a.group.clone())
     }
 }
 
 impl ChatMessage {
-    /// Its writer as its own fields say: whoever said a line that is not between agents.
-    pub(crate) fn said_by(&self) -> ChatWho {
-        ChatWho { agent: self.agent.clone(), name: self.from.clone(), badge: self.badge.clone(), colour: self.colour, computer: self.station.clone() }
+    /// Its writer as its own fields say: whoever said a line that is not between agents, with its team as the
+    /// desk has that agent now.
+    pub(crate) fn said_by(&self, agents: &[&ChatAgent]) -> ChatWho {
+        let team = self.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).and_then(|a| ChatWho::team_of(a));
+        ChatWho { agent: self.agent.clone(), name: self.from.clone(), team, badge: self.badge.clone(), colour: self.colour, computer: self.station.clone() }
     }
     /// The same line, open (waiting on him) or not as the desk now knows it, starting as that makes it.
     pub(crate) fn opened(self, open: bool) -> ChatMessage {
@@ -397,6 +451,9 @@ pub struct ChatAgent {
     /// Which project the folder it was opened in is: what a move of his names, so the agents opened there go
     /// where he put it. Nothing from a computer older than keys, and then it moves only on its own computer.
     pub folder_key: Option<airband_core::routing::TeamKey>,
+    /// The colour he chose for its team, as its computer keeps it: drawn over the one this device gave it.
+    /// Nothing while he chose none, and from a computer older than team colours.
+    pub team_colour: Option<u8>,
 }
 
 /// Something he says all the time, as a button: `label` is what the button says, `text` what is sent.
@@ -502,5 +559,43 @@ mod tests {
         assert_eq!(asking.opened(true).starts, Fold::Open);
         // whether a line other than a question waits on him changes nothing
         assert_eq!(line(json!({ "kind": "report", "whole": true })).opened(false).starts, Fold::Open);
+    }
+
+    /// A request for leave that is over is a folded line with nothing to tap: what it asked and how it ended, in
+    /// the words here, from what is typed of it. Even a computer that still counts it as open, or still sends its
+    /// buttons, does not make it a card he can act on.
+    #[test]
+    fn a_request_for_leave_that_ended_is_a_folded_line_with_no_answers() {
+        use serde_json::json;
+        let request = |ended: serde_json::Value| -> airband_core::radio::Message {
+            serde_json::from_value(json!({ "seq": 1, "id": "m1", "at": 1, "from": "shop 1", "group": "shop", "kind": "needs-you", "text": "Wants to run `make`. Its time ran out.", "options": ["Allow", "Deny"], "permission": true, "open": true, "ended": ended })).unwrap()
+        };
+        let shown = |how: &str, more: serde_json::Value| {
+            let mut ended = json!({ "how": how, "asked": "Wants to run `make`." });
+            ended.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            chat(request(ended))
+        };
+        let gone = shown("gone", json!({}));
+        assert!(!gone.permission && gone.options.is_empty() && !gone.open && !gone.multiple && gone.recommended.is_none());
+        assert_eq!(gone.starts, Fold::Folded);
+        assert_eq!(gone.text, "Wants to run `make`. Expired: the agent moved on.");
+        // not open, so no answers are drawn under it; and were they asked for, never Allow, Deny or its options
+        assert!(crate::desk::answer_buttons(gone.permission, gone.options.clone(), gone.recommended).iter().all(|b| b.tapped == crate::desk::Tapped::YourCall));
+        assert_eq!(gone.clone().opened(false).starts, Fold::Folded);
+        let words = |how: &str, more: serde_json::Value| shown(how, more).text.trim_start_matches("Wants to run `make`. ").to_string();
+        assert_eq!(words("allowed", json!({ "on": "mac" })), "Allowed on your Mac.");
+        assert_eq!(words("refused", json!({ "on": "phone" })), "Denied on your phone.");
+        assert_eq!(words("allowed", json!({})), "Allowed.");
+        assert_eq!(words("settled-there", json!({ "harness": "claude-code" })), "Answered in Claude Code.");
+        assert_eq!(words("settled-there", json!({})), "Answered on your computer.");
+        assert_eq!(words("ran-out", json!({ "harness": "claude-code" })), "Expired: Claude Code stopped waiting.");
+        assert_eq!(words("agent-gone", json!({})), "Expired: the agent ended.");
+        assert_eq!(words("tower-restarted", json!({})), "Expired: Airband restarted.");
+        assert_eq!(words("replaced", json!({})), "Expired: the agent asked something newer.");
+        // a way a later computer knows and this build does not: over all the same
+        assert_eq!(words("some-new-way", json!({})), "Expired.");
+        // a computer that still counts it as waiting: it waits on nobody here
+        let feed: Feed = serde_json::from_value(json!({ "schema": "airband.radio/9", "messages": [request(json!({ "how": "gone", "asked": "Wants to run `make`." }))], "roster": [], "seq": 1, "open": ["m1", "q2"] })).unwrap();
+        assert_eq!(chat_feed(feed).open, ["q2"]);
     }
 }

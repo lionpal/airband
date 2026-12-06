@@ -9,7 +9,7 @@ impl Screen for Quiet {
     fn told(&self, _: String) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
     fn status(&self, _: RadioStatus) {}
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
     fn hearing(&self, _: String) {}
 }
 impl Engine for Quiet {}
@@ -44,7 +44,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         failing_since: None,
         reading: None,
         reads_failed: None,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -106,7 +106,7 @@ impl DeskHost for Watching {
     fn record_stop(&self) {}
     fn changed(&self) {}
     fn status(&self, _: RadioStatus) {}
-    fn note(&self, _: String) {}
+    fn note(&self, _: String, _: NoteLevel) {}
     fn hearing(&self, _: String) {}
     fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
     fn watching(&self) -> bool {
@@ -137,7 +137,7 @@ fn a_computer_is_never_picked_for_him() {
         fn record_stop(&self) {}
         fn changed(&self) {}
         fn status(&self, _: RadioStatus) {}
-        fn note(&self, text: String) {
+        fn note(&self, text: String, _: NoteLevel) {
             self.0.lock().unwrap().push(text);
         }
         fn hearing(&self, _: String) {}
@@ -802,7 +802,7 @@ impl Screen for Telling {
     }
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
     fn status(&self, _: RadioStatus) {}
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
     fn hearing(&self, _: String) {}
 }
 impl Engine for Telling {}
@@ -1145,7 +1145,7 @@ fn a_main_computer_the_phone_could_not_keep_is_told_once() {
         fn record_stop(&self) {}
         fn changed(&self) {}
         fn status(&self, _: RadioStatus) {}
-        fn note(&self, text: String) {
+        fn note(&self, text: String, _: NoteLevel) {
             self.0.lock().unwrap().push(text);
         }
         fn hearing(&self, _: String) {}
@@ -1239,6 +1239,7 @@ mod reading_back;
 mod recent;
 mod reopen;
 mod scenarios;
+mod scope;
 mod sending;
 mod settings_words;
 mod teams;
@@ -1661,7 +1662,7 @@ impl Screen for HeldOpen {
         self.statuses.lock().unwrap().push(status);
         self.moved.notify_all();
     }
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
     fn hearing(&self, _: String) {}
 }
 impl Engine for HeldOpen {}
@@ -1863,7 +1864,7 @@ fn a_letter_typed_into_a_message_draws_nothing_again_and_only_a_change_to_the_li
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         fn status(&self, _: RadioStatus) {}
-        fn note(&self, _: String) {}
+        fn note(&self, _: String, _: NoteLevel) {}
         fn hearing(&self, _: String) {}
         fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
         fn watching(&self) -> bool {
@@ -1918,7 +1919,7 @@ impl DeskHost for Readied {
     fn record_stop(&self) {}
     fn changed(&self) {}
     fn status(&self, _: RadioStatus) {}
-    fn note(&self, _: String) {}
+    fn note(&self, _: String, _: NoteLevel) {}
     fn hearing(&self, _: String) {}
     fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
     fn watching(&self) -> bool {
@@ -2192,7 +2193,7 @@ fn a_host_that_looks_at_the_desk_while_asked_whether_he_is_watching_does_not_han
         fn record_stop(&self) {}
         fn changed(&self) {}
         fn status(&self, _: RadioStatus) {}
-        fn note(&self, _: String) {}
+        fn note(&self, _: String, _: NoteLevel) {}
         fn hearing(&self, _: String) {}
         fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
         fn watching(&self) -> bool {

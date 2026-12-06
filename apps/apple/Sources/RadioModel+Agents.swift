@@ -91,7 +91,7 @@ extension RadioModel {
     /// Give an agent its computer runs back to a terminal of his: with what carries it on there, to copy.
     func giveBack(_ agent: DeskMember, then: @escaping (DeskGivenBack) -> Void) {
         ask("It was not given back.", { try self.desk.giveBack(agent: agent.id) }) { given, wrong in
-            if let wrong { self.problem = wrong } else if let given { then(given) }
+            if let wrong { self.notice = .error(wrong) } else if let given { then(given) }
         }
     }
 
@@ -240,7 +240,7 @@ extension RadioModel {
             guard !m.his else { return m }
             m.writer.computer = first.id
             if m.id == "demo-line-signup" {
-                m.reader = ChatWho(agent: nil, name: "web one", badge: "W1", colour: 3, computer: pc.id)
+                m.reader = ChatWho(agent: nil, name: "web one", team: "web", badge: "W1", colour: 3, computer: pc.id)
                 m.peer = ChatPeer(thread: "dev-thread", agents: [], writer: m.agent)
             }
             return m
@@ -336,7 +336,7 @@ extension RadioModel {
             let gone = Result { try self.desk.readQuestion(messageId: message) }
             DispatchQueue.main.async {
                 if self.reading == message { self.reading = nil }
-                if case .failure(let error) = gone { self.problem = Self.words(for: error, else: "It was not read.") }
+                if case .failure(let error) = gone { self.notice = .error(Self.words(for: error, else: "It was not read.")) }
             }
         }
     }
@@ -379,8 +379,13 @@ extension RadioModel {
         let name = teamName(written: name)
         guard !name.isEmpty, name != room.name else { return }
         ask("It was not renamed.", { try self.desk.renameTeam(room: room.id, to: name) }) { _, wrong in
-            if let wrong { self.problem = wrong }
+            if let wrong { self.notice = .error(wrong) }
         }
+    }
+
+    /// Draw a team, by its room, in another of the team colours: kept on this device, for everything drawn in it.
+    func recolourTeam(_ room: String, _ colour: UInt8) {
+        tell("Its color did not change.") { try self.desk.recolourTeam(room: room, colour: colour) }
     }
 
     /// Give an agent a name of its own. Nothing typed, or the name it has, changes nothing; what its computer
@@ -389,7 +394,7 @@ extension RadioModel {
         let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != was else { return }
         ask("It was not renamed.", { try self.desk.renameAgent(agent: agent, to: name) }) { _, wrong in
-            if let wrong { self.problem = wrong }
+            if let wrong { self.notice = .error(wrong) }
         }
     }
 
@@ -400,7 +405,7 @@ extension RadioModel {
         if case .new(let name) = pick, teamName(written: name).isEmpty { return }
         ask("It did not move.", { try self.desk.moveAgent(agent: agent.id, to: pick) }) { _, wrong in
             guard let wrong else { return }
-            if let refused { refused(wrong) } else { self.problem = wrong }
+            if let refused { refused(wrong) } else { self.notice = .error(wrong) }
         }
     }
 
@@ -434,7 +439,7 @@ extension RadioModel {
     @MainActor func setCalling(_ on: Bool, tell: Bool = true) async {
         if on {
             if let missing = await voice.authorize() {
-                if tell { settingsProblem = missing; problem = missing }
+                if tell { notice = Notice(text: missing, level: .warning, action: .openMicrophoneSettings) }
                 return
             }
             voice.goOnDuty()
@@ -468,8 +473,7 @@ extension RadioModel {
     /// time. When it is not given he is told, and nothing opens.
     @MainActor func micAllowed() async -> Bool {
         guard AVAudioApplication.shared.recordPermission != .granted, let missing = await voice.authorize() else { return true }
-        settingsProblem = missing
-        problem = missing
+        notice = Notice(text: missing, level: .warning, action: .openMicrophoneSettings)
         return false
     }
 

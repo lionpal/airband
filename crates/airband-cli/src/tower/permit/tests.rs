@@ -59,7 +59,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let his = || app.read().log.iter().filter(|e| e.his).map(|e| (e.id.clone(), e.full.clone())).collect::<Vec<_>>();
     let card = card_of(&super::ask(&app, ask()).id);
-    let reply = super::answer(&app, ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true), &[]).expect("it answers the request");
+    let reply = super::answer(&app, ALLOW, "d0af0c1603f65c0760ed2abc", Some(&card), Some(true), &[], None).expect("it answers the request");
     assert!((reply.came == airband_core::radio::Came::Done));
     assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: true }), "what came of it, as data");
     // and the tower's page has it as data: what it asked to do, and that he allowed it
@@ -69,7 +69,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     assert_eq!(his(), [("d0af0c1603f65c0760ed2abc".to_string(), ALLOW.to_string())]);
     // an id already in the chat is never taken twice: the line gets one of its own
     let card = card_of(&super::ask(&app, ask()).id);
-    let reply = super::answer(&app, DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false), &[]).expect("it answers the request");
+    let reply = super::answer(&app, DENY, "d0af0c1603f65c0760ed2abc", Some(&card), Some(false), &[], None).expect("it answers the request");
     assert_eq!(reply.effect.as_deref(), Some(&Effect::Leave { allow: false }));
     let lines = his();
     assert_eq!(lines.len(), 2);
@@ -271,7 +271,7 @@ async fn several_answers_he_picks_go_back_to_the_harness_as_a_list() {
     };
     assert!(notice.options.is_empty(), "no single answer to tap from the lock screen");
     // picked out of order, one twice: the list is in the question's order, each once
-    super::answer(&app, "S3, Redis", "u1", Some(&card), None, &[2, 0, 2]).expect("it answers the question");
+    super::answer(&app, "S3, Redis", "u1", Some(&card), None, &[2, 0, 2], None).expect("it answers the question");
     let state = super::state(&app, &asked.id, 0).await;
     assert_eq!((state.state, state.picked), (agent::Leave::Deny, vec!["Redis".to_string(), "S3".to_string()]));
     // a place it did not offer: his words are the answer, as for anything else he says
@@ -280,7 +280,7 @@ async fn several_answers_he_picks_go_back_to_the_harness_as_a_list() {
     let one = super::ask(&app, ask(airband_core::agent::Asked { multiple: false, ..question }));
     let card = card_of(&one.id);
     assert!(!message_of(&card).multiple);
-    super::answer(&app, "Kafka", "u2", Some(&card), None, &[1]).expect("it answers the question");
+    super::answer(&app, "Kafka", "u2", Some(&card), None, &[1], None).expect("it answers the question");
     let state = super::state(&app, &one.id, 0).await;
     assert_eq!((state.message.as_str(), state.picked.len()), ("Kafka", 0));
 }
@@ -317,4 +317,73 @@ async fn the_pictures_an_agent_sent_go_with_the_question_it_asks() {
     assert_eq!(card.files, [file]);
     assert!(inner.find("a1").unwrap().pictures.is_empty(), "sent once, with the question");
     assert!(inner.find("a1").unwrap().sending.is_empty());
+}
+
+/// His Allow from a radio says on every radio where he gave it. A late one, tapped on a card whose request had
+/// already ended before his radio heard so, allows nothing: the harness is never told yes, nothing is passed to
+/// the agent, and the reply says so as data (`request_over`), so a radio tells it as news and not as a failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allow_says_where_it_was_given_and_a_late_one_allows_nothing() {
+    use airband_core::radio::{Act, Came, RequestEnded as How, Utterance};
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let channel = push::channel_of(&phone).unwrap();
+    let app = super::super::http::tests::app_with("permit-late", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "clients": { "phone": { "kind": "mac" } }, "permission_wait": 30 }));
+    push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    let ask = || PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "claude-code") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None };
+    let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
+    let message_of = |card: &str| {
+        let inner = app.read();
+        inner.message(inner.log.iter().find(|e| e.id == card).unwrap())
+    };
+    let allow = |card: &str, id: &str| Utterance { text: ALLOW.into(), id: id.into(), re: Some(card.into()), act: Some(Act::Verdict { allow: true }), ..Utterance::default() };
+    // in time, from his Mac: allowed, and every radio's line says where
+    let asked = super::ask(&app, ask());
+    let card = card_of(&asked.id);
+    let reply = crate::tower::route::on_utterance(&app, &channel, ALLOW, &allow(&card, "u1")).await;
+    assert!(reply.came == Came::Done, "{reply:?}");
+    let ended = message_of(&card).ended.expect("how it ended");
+    assert_eq!((ended.how, ended.on, ended.harness.as_str()), (How::Allowed, Some(airband_core::join::ClientKind::Mac), "claude-code"));
+    assert_eq!(super::state(&app, &asked.id, 0).await.state, agent::Leave::Allow);
+    // its tool stopped waiting (the time it gave ran out), and nothing has swept it yet: the card on his phone
+    // still has Allow
+    let asked = super::ask(&app, ask());
+    let card = card_of(&asked.id);
+    app.change().permits.get_mut(&asked.id).unwrap().until = Some(airband_core::clock::now_secs().saturating_sub(1));
+    let his_lines = |app: &App| app.read().log.iter().filter(|e| e.his).count();
+    let before = his_lines(&app);
+    let reply = crate::tower::route::on_utterance(&app, &channel, ALLOW, &allow(&card, "u2")).await;
+    assert!(reply.came == Came::RequestOver, "{reply:?}");
+    assert_eq!(reply.say, airband_core::radio::rules::REQUEST_OVER);
+    assert!(reply.effect.is_none(), "nothing was allowed or refused");
+    assert_eq!(his_lines(&app), before, "and nothing of his goes to the agent as an answer");
+    assert_eq!(super::state(&app, &asked.id, 0).await.state, agent::Leave::Gone, "the harness is never told yes");
+    let over = message_of(&card);
+    assert_eq!(over.ended.map(|e| e.how), Some(How::RanOut), "the card now says how it ended");
+    assert!(!over.permission && over.options.is_empty());
+    // a second tap, after the card closed, is the same
+    let reply = crate::tower::route::on_utterance(&app, &channel, ALLOW, &allow(&card, "u3")).await;
+    assert!(reply.came == Came::RequestOver && reply.effect.is_none());
+}
+
+/// A request whose tool stopped waiting is closed on every radio by the job that runs every second, without
+/// waiting for the next tidy or for him to answer it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_nobody_waits_on_is_closed_within_a_second() {
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let channel = push::channel_of(&phone).unwrap();
+    let app = super::super::http::tests::app_with("permit-sweep", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
+    push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None });
+    let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
+    // still waited on: nothing changes, and the state is not even taken to change
+    let rev = app.read().rev();
+    super::close_unwaited(&app);
+    assert_eq!(app.read().rev(), rev);
+    // its harness stopped asking after it
+    app.change().permits.get_mut(&asked.id).unwrap().polled = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
+    super::close_unwaited(&app);
+    let inner = app.read();
+    let line = inner.log.iter().find(|e| e.id == card).unwrap();
+    assert_eq!(line.leave.as_ref().and_then(|r| r.ended), Some(RequestEnded::Gone));
+    assert!(line.rev > rev && line.options.is_empty() && !inner.permits.contains_key(&asked.id));
 }

@@ -378,6 +378,61 @@ pub struct Message {
     /// read. New within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// A request for leave that is no longer waiting on him: how it ended, typed. The line offers no answer
+    /// (`options` empty, `permission` false, never `open`); a client draws it folded, as what was asked and how
+    /// it ended, in its own words. `text` says the same in the tower's words, for a client that does not read
+    /// this. New within `airband.radio/9`; left out by a tower from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<LeaveEnded>,
+}
+
+/// A request for leave that is over, as its line carries it ([`Message::ended`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeaveEnded {
+    /// How it ended.
+    pub how: RequestEnded,
+    /// What it asked, as its line said while it waited, without the question at its end: "Wants to run `make`."
+    pub asked: String,
+    /// The kind of client he answered it on, when he answered it from one that said ([`RequestEnded::Allowed`],
+    /// [`RequestEnded::Refused`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<crate::join::ClientKind>,
+    /// The coding tool of the agent that asked, by its id in the catalogue (`claude-code`): where it was settled,
+    /// or what stopped waiting. Empty when not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub harness: String,
+}
+
+/// How a request for leave ended. Every way is typed here, and nothing is read from the line's words. Waiting
+/// never becomes a yes: only [`RequestEnded::Allowed`] is one, and only he gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RequestEnded {
+    /// The harness stopped waiting for the phone: the agent asks at its own keyboard now.
+    AtKeyboard,
+    /// It was settled at the tool's own keyboard.
+    SettledThere,
+    /// The time the tool gave it ran out (its hook's wait), and the tool settled it itself.
+    RanOut,
+    /// The tool refused it itself, by its own rules, with nobody's answer.
+    RefusedByTool,
+    /// The tool could no longer be heard while it was on his phone; it is put to him again once it can be.
+    ToolLost,
+    /// The same agent asked something newer.
+    Replaced,
+    /// Nobody asked after it any more: the agent moved on (answered at the keyboard, or its hook ended).
+    Gone,
+    /// The agent that asked has ended.
+    AgentGone,
+    /// The tower started again while it waited, and no harness waits on anything asked before that.
+    TowerRestarted,
+    /// He allowed it, from a radio.
+    Allowed,
+    /// He refused it, from a radio.
+    Refused,
+    /// A way a later tower knows and this build does not: over, all the same.
+    #[serde(other)]
+    Other,
 }
 
 /// Something airband says about an agent in its own voice, never in the agent's.
@@ -511,6 +566,11 @@ pub struct RosterEntry {
     /// there goes where he put it ([`crate::radio::TeamMove`]). New in `airband.radio/9`, as `team_key` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_key: Option<crate::routing::TeamKey>,
+    /// The colour he chose for its team (`POST team/colour`, or his choices, `POST teams`): a place in a radio's
+    /// list of team colours, the same on every radio of his. Left out while he chose none, and by a tower from
+    /// before it: a radio then colours the team as it chooses. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_colour: Option<u8>,
 }
 
 fn is_zero(n: &u64) -> bool {

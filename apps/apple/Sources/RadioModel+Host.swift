@@ -93,10 +93,10 @@ extension RadioModel {
             if text.isEmpty { self.caption?.marks.append(contentsOf: more) } else { self.caption = Caption(text: text, marks: more) }
         }
     }
-    nonisolated func note(text: String) {
-        // he may not be looking at the screen: it is heard as well as shown
-        voice.uhOh()
-        DispatchQueue.main.async { self.problem = text }
+    nonisolated func note(text: String, level: NoteLevel) {
+        // he may not be looking at the screen: what went wrong, or wants him, is heard as well as shown
+        if level == .error || level == .warning { voice.uhOh() }
+        DispatchQueue.main.async { self.notice = Notice(text: text, level: level) }
     }
     nonisolated func watching() -> Bool {
         frontLock.lock()

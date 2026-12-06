@@ -140,7 +140,7 @@ impl Speaker for Quiet {}
 impl Screen for Quiet {
     fn told(&self, _: String) {}
     fn status(&self, _: RadioStatus) {}
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
     fn hearing(&self, _: String) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
 }
@@ -180,11 +180,11 @@ impl Microphone for Side {}
 impl Speaker for Side {}
 impl Screen for Side {
     fn told(&self, text: String) {
-        self.shared.host.note(text);
+        self.shared.host.note(text, NoteLevel::Error);
         self.shared.host.changed();
     }
     fn status(&self, _: RadioStatus) {}
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
     fn hearing(&self, _: String) {}
     // a turn heard here after its connection went is still on his microphone ([`super::talk`])
     fn hearing_stopped(&self, recording: bool) {

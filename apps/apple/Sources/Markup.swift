@@ -153,7 +153,7 @@ struct MarkupScreen: View {
         let strokes = strokes
         Task {
             let drawn = await Task.detached(priority: .userInitiated) { Markup.flatten(picture, strokes) }.value
-            if let drawn { done(drawn) } else { model.problem = "The drawing could not be added." }
+            if let drawn { done(drawn) } else { model.notice = .error("The drawing could not be added.") }
             close()
         }
     }
@@ -190,7 +190,7 @@ private struct PenTools: View {
                         Circle().fill(colour.color).frame(width: 22, height: 22).overlay(Circle().strokeBorder(.white, lineWidth: 2))
                             .frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle()).frame(width: 52, height: 52)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Colour").accessibilityValue(colour.name).tip("Colour")
+                    .buttonStyle(.plain).accessibilityLabel("Color").accessibilityValue(colour.name).tip("Color")
                     Button { _ = strokes.popLast() } label: { ViewerGlyph(symbol: "arrow.uturn.backward") }
                         .buttonStyle(.plain).disabled(strokes.isEmpty).opacity(strokes.isEmpty ? 0.4 : 1)
                         .keyboardShortcut("z", modifiers: .command).accessibilityLabel("Undo").tip("Undo")

@@ -69,14 +69,19 @@ struct LineHead: View {
         .lineLimit(1)
     }
 
-    /// The header as it is read out: each agent by name and its computer when one is shown.
+    /// The header as it is read out: each agent by name, its team, and its computer when one is shown.
     static func spoken(_ m: ChatMessage, _ model: RadioModel) -> String {
-        let one = { (who: ChatWho) in who.computer.map { "\(who.name) on \(model.computerName($0))" } ?? who.name }
-        return m.reader.map { "\(one(m.writer)) to \(one($0))" } ?? one(m.writer)
+        m.reader.map { "\(spoken(m.writer, model)) to \(spoken($0, model))" } ?? spoken(m.writer, model)
+    }
+    /// One agent as it is read out: "airband 1 in airband on Mac mini".
+    static func spoken(_ who: ChatWho, _ model: RadioModel) -> String {
+        who.name + (who.team.map { " in \($0)" } ?? "") + (who.computer.map { " on \(model.computerName($0))" } ?? "")
     }
 
-    /// One agent in a header.
-    private struct Who: View {
+    /// One agent in a header: its badge, its name, its team's name after a dot, smaller and grey, and its
+    /// computer's picture. On a short line the team's name is cut first, then the agent's; the badge and the
+    /// picture always show.
+    struct Who: View {
         @EnvironmentObject var model: RadioModel
         let who: ChatWho
         let size: CGFloat
@@ -87,7 +92,13 @@ struct LineHead: View {
         var body: some View {
             HStack(spacing: 5) {
                 if !who.badge.isEmpty { Badge(text: who.badge, colour: who.colour, size: badge).fixedSize() }
-                Text(who.name).font(.system(size: size, weight: weight)).foregroundStyle(colour).truncationMode(.tail)
+                HStack(spacing: 0) {
+                    Text(who.name).font(.system(size: size, weight: weight)).foregroundStyle(colour).truncationMode(.tail).layoutPriority(1)
+                    // the core leaves out a team not known, and one the agent is named just as
+                    if let team = who.team {
+                        Text(" \u{b7} \(team)").font(.system(size: size, weight: .regular)).foregroundStyle(Palette.quiet).truncationMode(.tail)
+                    }
+                }
                 // the core names its computer only when he has several
                 if let computer = who.computer {
                     model.icon(of: computer).image.font(.system(size: size - 1, weight: .medium)).foregroundStyle(Palette.quiet).fixedSize()

@@ -99,7 +99,7 @@ impl Desk {
             state.pins.set(agent, pinned, known.as_ref())
         };
         if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.shared.host.changed();
     }

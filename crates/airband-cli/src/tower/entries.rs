@@ -432,6 +432,8 @@ impl Inner {
             news: super::push::news(e),
             peer: e.peer.clone(),
             whole: e.whole,
+            // a request for leave that is over: how it ended, typed, for every radio to fold it
+            ended: e.leave.as_ref().and_then(|r| r.over()),
         }
     }
     /// Does this line belong in one team's view (`team`), or one agent's (`agent`, its id)? With neither, every
@@ -457,7 +459,8 @@ impl Inner {
         for e in &self.log {
             if let Some(agent) = e.agent.as_deref() {
                 if e.kind == Some(Kind::NeedsYou) {
-                    if e.held == Some(Held::Dismissed) {
+                    // a request for leave that is over waits on nobody: answered, or its tool stopped waiting
+                    if e.held == Some(Held::Dismissed) || e.leave.as_ref().is_some_and(|r| r.ended.is_some()) {
                         latest.remove(agent);
                     } else {
                         latest.insert(agent, (&e.id, e.at, 0));
