@@ -153,7 +153,7 @@ struct MarkupScreen: View {
         let strokes = strokes
         Task {
             let drawn = await Task.detached(priority: .userInitiated) { Markup.flatten(picture, strokes) }.value
-            if let drawn { done(drawn) } else { model.problem = "The drawing could not be added." }
+            if let drawn { done(drawn) } else { model.notice = .error("The drawing could not be added.") }
             close()
         }
     }

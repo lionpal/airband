@@ -29,7 +29,7 @@ struct Tray: View {
                             // that did not go is given its way again)
                             .onTapGesture {
                                 if item.retries { return model.getAgain(item) }
-                                if let why = item.why ?? model.view.uploads.first(where: { $0.id == item.attachment })?.why { model.problem = why }
+                                if let why = item.why ?? model.view.uploads.first(where: { $0.id == item.attachment })?.why { model.notice = .error(why) }
                                 if item.source != nil { trimming = item } else if item.photo != nil { viewing = item }
                             }
                             .accessibilityAddTraits(item.source != nil || item.photo != nil || item.retries ? .isButton : [])

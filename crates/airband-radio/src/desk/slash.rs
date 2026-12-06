@@ -313,7 +313,7 @@ fn ask(shared: &Arc<Shared>, asks: Vec<(String, u64, Arc<Radio>)>) {
             };
             let save = shared.state.lock().unwrap().slash.settle(id, n, got);
             if let Some(lost) = save.and_then(|s| s.write(shared.chooser.kind())) {
-                shared.host.note(lost);
+                shared.host.note(lost, NoteLevel::Error);
             }
             shared.host.changed();
         });
@@ -335,7 +335,7 @@ pub(super) fn roster_came(shared: &Arc<Shared>) {
         (state.slash.text.clone(), state.slash.agent.clone(), save, ahead)
     };
     if let Some(lost) = save.and_then(|s| s.write(shared.chooser.kind())) {
-        shared.host.note(lost);
+        shared.host.note(lost, NoteLevel::Error);
     }
     ask(shared, ahead);
     box_now(shared, text, agent);

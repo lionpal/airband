@@ -114,7 +114,7 @@ impl Screen for Spoken<'_> {
         println!("told: {text}");
     }
     fn status(&self, _: RadioStatus) {}
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
     fn hearing(&self, text: String) {
         let at = self.since();

@@ -58,7 +58,7 @@ extension FeedView {
                         pokedNow = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pokedNow = false }
                     case .failed(let why):
-                        model.problem = why.joined(separator: " ")
+                        model.notice = .error(why.joined(separator: " "))
                     default: break
                     }
                 }
@@ -211,7 +211,7 @@ extension FeedView {
             #endif
             Button(Words.tryDemo) { model.tryDemo() }
                 .font(.system(size: 15)).foregroundStyle(Palette.quiet).frame(minHeight: 44)
-            if let problem = model.problem { Text(problem).font(.footnote).foregroundStyle(.red) }
+            if let notice = model.notice { NoticeText(notice: notice) }
             Spacer()
         }
         .padding(32)

@@ -393,7 +393,7 @@ impl Radio {
             (s.outbox.len() != before, s.outbox.clone())
         });
         if gone {
-            self.host.outbox(waiting, Some(String::new()));
+            self.host.outbox(waiting, Some(Note::nothing()));
         }
         gone
     }
@@ -405,7 +405,7 @@ impl Radio {
             (gone, s.outbox.clone())
         });
         // with a note of nothing to say: it did not go, so it is not shown as on its way to the chat
-        self.host.outbox(waiting, Some(String::new()));
+        self.host.outbox(waiting, Some(Note::nothing()));
         gone
     }
     /// Every request that failed lately and every try at sending what he said, a line each, oldest first.

@@ -26,12 +26,13 @@ extension FeedView {
 
     var bar: some View {
         VStack(spacing: 10) {
-            if let problem = model.problem {
+            if let notice = model.notice {
                 Button {
-                    if model.problemOpensSettings { SystemSettings.open(.microphone) }
-                    model.problem = nil
-                } label: { Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 7).frosted(RoundedRectangle(cornerRadius: 12)) }
+                    if notice.action == .openMicrophoneSettings { SystemSettings.open(.microphone) }
+                    model.notice = nil
+                } label: { NoticeText(notice: notice).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 7).frosted(RoundedRectangle(cornerRadius: 12)) }
                     .buttonStyle(.plain).padding(.horizontal, 8)
+                    .accessibilityIdentifier("notice")
             }
             if let ask = model.view.asking { AskCard(ask: ask) }
             if let shut = model.view.noWayIn { NoWayIn(shut: shut) }

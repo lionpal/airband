@@ -299,7 +299,7 @@ mod breaking_off {
         }
         fn unplaced(&self, _: crate::Outgoing, _: Option<String>, _: Vec<String>) {}
         fn status(&self, _: crate::RadioStatus) {}
-        fn outbox(&self, _: Vec<crate::Outgoing>, _: Option<String>) {}
+        fn outbox(&self, _: Vec<crate::Outgoing>, _: Option<crate::Note>) {}
         fn hearing(&self, _: String) {}
     }
     impl Engine for Heard {}

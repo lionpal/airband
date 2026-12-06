@@ -117,7 +117,7 @@ impl Desk {
             state.read.keep()
         };
         if let Some(lost) = lost.write(self.shared.chooser.kind()) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.shared.host.changed();
     }
@@ -130,7 +130,7 @@ impl Desk {
             state.read.keep()
         };
         if let Some(lost) = lost.write(self.shared.chooser.kind()) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.shared.host.changed();
     }
@@ -190,7 +190,7 @@ impl Desk {
         };
         // written and told once the screen's state is let go: the host may ask for a view again when told
         if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
     }
 

@@ -167,7 +167,7 @@ impl Desk {
                 }
                 Then::Answer { message, tapped } => {
                     if let Err(e) = self.tap(message, tapped) {
-                        self.shared.host.note(e.said());
+                        self.shared.host.note(e.said(), NoteLevel::Error);
                     }
                 }
             }

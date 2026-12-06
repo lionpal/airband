@@ -106,7 +106,7 @@ fn introduce_owed(shared: &Arc<Shared>, station: &StationId) {
 fn mark(shared: &Shared, change: impl FnOnce(&mut Intents) -> bool) -> bool {
     let (changed, save) = shared.state.lock().unwrap().intents.change(change);
     if let Some(lost) = save.write(shared.chooser.kind()) {
-        shared.host.note(lost);
+        shared.host.note(lost, NoteLevel::Error);
     }
     changed
 }

@@ -292,7 +292,7 @@ extension RadioModel {
             let values = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
             if scoped { url.stopAccessingSecurityScopedResource() }
             if let why = values?.fileSize.flatMap({ attachRefusal(bytes: UInt64($0)) }) {
-                problem = why
+                notice = .error(why)
                 continue
             }
             let kind = Prepare.kind(of: values?.contentType)
@@ -312,7 +312,7 @@ extension RadioModel {
         }
     }
     @MainActor private func markedUp(_ item: UUID, _ made: (URL, String, UIImage)?) {
-        guard let made else { return problem = Self.notDrawn }
+        guard let made else { return notice = .error(Self.notDrawn) }
         // sent, or taken off, while it was made ready: the new one is not wanted
         guard let i = tray.firstIndex(where: { $0.id == item }) else {
             try? FileManager.default.removeItem(at: made.0)
@@ -321,7 +321,7 @@ extension RadioModel {
         let new: String
         do { new = try desk.attachLater(re: nil, room: room, agent: only) } catch {
             try? FileManager.default.removeItem(at: made.0)
-            return problem = Self.words(for: error, else: Self.notDrawn)
+            return notice = .error(Self.words(for: error, else: Self.notDrawn))
         }
         if let old = tray[i].attachment { desk.detach(id: old) }
         tray[i].attachment = new

@@ -39,7 +39,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
             radio.store.change(|s| s.model = model);
         }
         for lost in [round.colours, round.read].into_iter().flatten().filter_map(|s| s.write(shared.chooser.kind())) {
-            shared.host.note(lost);
+            shared.host.note(lost, NoteLevel::Error);
         }
         // what he wanted to say to an agent he had taken over goes now, once
         if !round.taken_over.is_empty() {
@@ -48,7 +48,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         }
         if let Some(why) = round.reads_trouble {
             let name = shared.state.lock().unwrap().computer_name(&station);
-            shared.host.note(format!("{name}: summaries are not working. {why} You are getting each message as it was written. To change what makes them, open Settings, then Summaries."));
+            shared.host.note(format!("{name}: summaries are not working. {why} You are getting each message as it was written. To change what makes them, open Settings, then Summaries."), NoteLevel::Warning);
         }
         if !round.seen.is_empty() {
             radio.seen(&round.seen);

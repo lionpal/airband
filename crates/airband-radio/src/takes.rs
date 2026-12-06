@@ -864,7 +864,7 @@ impl Screen for Replay<'_> {
     // not the microphone and not a call: nothing for a call screen, and nothing to show as he speaks
     fn status(&self, _: RadioStatus) {}
     fn hearing(&self, _: String) {}
-    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
+    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<crate::Note>) {
         self.host.outbox(waiting, note);
     }
     fn told(&self, text: String) {

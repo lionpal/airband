@@ -102,9 +102,9 @@ impl DeskHost for Unlocked {
         not_held("the host's status");
         self.0.status(status)
     }
-    fn note(&self, text: String) {
+    fn note(&self, text: String, level: NoteLevel) {
         not_held("the host's note");
-        self.0.note(text)
+        self.0.note(text, level)
     }
     fn hearing(&self, text: String) {
         not_held("the host's hearing");

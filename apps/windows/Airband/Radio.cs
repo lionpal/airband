@@ -176,10 +176,10 @@ sealed partial class Radio : DeskHost
 
     void DeskHost.Changed() => ui.TryEnqueue(Refresh);
     public void Status(RadioStatus status) => ui.TryEnqueue(() => StatusNow(status));
-    public void Note(string text)
+    public void Note(string text, NoteLevel level)
     {
-        // he may not be looking at the screen: it is heard as well as shown
-        Sound.UhOh();
+        // he may not be looking at the screen: what went wrong, or wants him, is heard as well as shown
+        if (level is NoteLevel.Error or NoteLevel.Warning) Sound.UhOh();
         ui.TryEnqueue(() => Problem?.Invoke(text));
     }
     /// Tell him something, on the window's thread.

@@ -239,7 +239,7 @@ mod tests {
         fn told(&self, text: String) {
             self.0.lock().unwrap().push(text);
         }
-        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+        fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
         fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
         fn status(&self, _: RadioStatus) {}
         fn hearing(&self, _: String) {}

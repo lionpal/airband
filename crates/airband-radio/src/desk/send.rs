@@ -296,7 +296,7 @@ pub(super) fn deliver_his(shared: &Arc<Shared>, text: String, re: Option<String>
     if pasted.is_some() && went.get() {
         let save = shared.state.lock().unwrap().paste.clear();
         if let Some(lost) = save.and_then(|s| s.write(shared.chooser.kind())) {
-            shared.host.note(lost);
+            shared.host.note(lost, NoteLevel::Error);
         }
         shared.host.changed();
     }
@@ -434,9 +434,9 @@ pub(super) fn place(shared: &Arc<Shared>, from: &StationId, message: Outgoing, a
             Some((true, _, _)) => attachments = message.attachments,
             Some((false, origin, origin_name)) => {
                 message.attachments.into_iter().for_each(|f| origin.arm(f));
-                shared.host.note(format!("The files you attached are on {origin_name}. They go with the next thing you send there."));
+                shared.host.note(format!("The files you attached are on {origin_name}. They go with the next thing you send there."), NoteLevel::Info);
             }
-            None => shared.host.note("The files you attached were on a computer that is no longer paired. Your words went without them.".into()),
+            None => shared.host.note("The files you attached were on a computer that is no longer paired. Your words went without them.".into(), NoteLevel::Warning),
         }
     }
     radio.queue_as(Outgoing { label: message.label, to: vec![agent], answers: message.answers, attachments, sent_from, ..Outgoing::of(message.text) }, Carry::Nothing);
@@ -510,7 +510,7 @@ fn to_each(shared: &Arc<Shared>, computers: &[StationId], line: Outgoing, label:
         radio.queue_as(line.clone(), Carry::Answer);
     }
     if let Some(name) = stranded {
-        shared.host.note(format!("The files you attached are on {name}. They go with the next thing you send there."));
+        shared.host.note(format!("The files you attached are on {name}. They go with the next thing you send there."), NoteLevel::Info);
     }
     shared.host.changed();
 }

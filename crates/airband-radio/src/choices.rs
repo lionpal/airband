@@ -927,7 +927,7 @@ mod tests {
         fn record_stop(&self) {}
         fn changed(&self) {}
         fn status(&self, _: RadioStatus) {}
-        fn note(&self, text: String) {
+        fn note(&self, text: String, _: NoteLevel) {
             self.notes.lock().unwrap().push(text);
         }
         fn hearing(&self, _: String) {}
