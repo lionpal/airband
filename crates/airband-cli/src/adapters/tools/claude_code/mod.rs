@@ -596,7 +596,19 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
         Some(first) => version(first).zip(here.as_ref()).is_some_and(|(first, here)| *here >= first),
     };
     let events = crate::adapters::hooks::wanted(HOOKS).into_iter().filter(known).collect();
-    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)), events, shape: crate::adapters::hooks::Shape::Common, shell: if cfg!(windows) { crate::adapters::hooks::Shell::PowerShell } else { crate::adapters::hooks::Shell::Own } })
+    Some(crate::adapters::hooks::File { name: HARNESS, path: claude_home().join(crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::HooksFile)), events, shape: crate::adapters::hooks::Shape::Common, shell: shell(here.as_deref()) })
+}
+
+/// The first Claude Code that starts a hook's program itself, given its arguments (`"args"`), with no shell.
+const DIRECT_SINCE: [u32; 3] = [2, 1, 139];
+
+/// What its hooks are run in. On Windows its shell is Git Bash, or PowerShell where Git Bash is not
+/// installed, and PowerShell does not run a program named in quotes; so there, and so that no shell is started
+/// for each hook, one that can start the program itself is asked to. An older one, or one whose version cannot
+/// be read, would run the program alone with none of its arguments, so it is given a command for its shell
+/// (Git Bash, or cmd.exe before 2.1.47), which runs a program named in double quotes.
+fn shell(here: Option<&[u32]>) -> crate::adapters::hooks::Shell {
+    if cfg!(windows) && here.is_some_and(|v| v >= DIRECT_SINCE.as_slice()) { crate::adapters::hooks::Shell::Direct } else { crate::adapters::hooks::Shell::Own }
 }
 
 /// The setting in its settings file that lets messages from outside a session in (`"accept"`), and the first
@@ -679,6 +691,16 @@ mod tests {
         }
         assert_eq!(version("2.1.335 (Claude Code)"), Some(vec![2, 1, 335]));
         assert_eq!(version("v2"), None);
+    }
+
+    #[test]
+    fn on_windows_a_claude_code_that_can_start_a_hooks_program_itself_is_asked_to_and_any_other_runs_it_in_its_shell() {
+        use crate::adapters::hooks::Shell;
+        let direct = if cfg!(windows) { Shell::Direct } else { Shell::Own };
+        assert_eq!(shell(Some(&[2, 1, 139])), direct);
+        assert_eq!(shell(Some(&[2, 1, 337])), direct);
+        assert_eq!(shell(Some(&[2, 1, 138])), Shell::Own);
+        assert_eq!(shell(None), Shell::Own);
     }
 
     /// Helpers it set going in the background, as Claude Code 2.1.335 lists them in `background_tasks`: a turn
