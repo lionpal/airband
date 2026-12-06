@@ -220,12 +220,27 @@ extension RadioModel {
     /// frame), its shape, and for a video how long it is. His line shows it so from the moment he sends it.
     /// Nothing when the phone has no picture of it.
     static func look(of file: URL, thumb: UIImage?, video: Bool) async -> DeskLook? {
-        guard let thumb, let data = thumb.jpegData(compressionQuality: 0.8) else { return nil }
+        guard let thumb else { return nil }
+        // a photo: the photo itself, as large as it was sent. The tray's small picture, kept here before, was all
+        // the viewer had of one he sent, and showed it blurred
+        if !video { return photoLook(of: file) }
+        guard let data = thumb.jpegData(compressionQuality: 0.8) else { return nil }
         let still = file.appendingPathExtension("still.jpg")
         guard (try? data.write(to: still)) != nil else { return nil }
         let (width, height) = (thumb.size.width * thumb.scale, thumb.size.height * thumb.scale)
         let seconds = video ? (try? await AVURLAsset(url: file).load(.duration)).map(CMTimeGetSeconds) : nil
         return DeskLook(still: still.path, width: UInt32(width), height: UInt32(height), seconds: seconds.flatMap { $0.isFinite ? $0 : nil }, video: video)
+    }
+
+    /// A photo made ready to send, as his line and the viewer show it: the same photo, kept beside it under a name
+    /// of its own (the file sent may be let go of once it is on his computer), and its size in pixels.
+    nonisolated static func photoLook(of file: URL) -> DeskLook? {
+        let still = file.appendingPathExtension("still.jpg")
+        try? FileManager.default.removeItem(at: still)
+        // a second name for the same file where the disk allows it, so nothing is copied; a copy where not
+        guard (try? FileManager.default.linkItem(at: file, to: still)) != nil || (try? FileManager.default.copyItem(at: file, to: still)) != nil,
+              let size = PictureLoader.pixels(still.path) else { return nil }
+        return DeskLook(still: still.path, width: UInt32(size.width), height: UInt32(size.height), seconds: nil, video: false)
     }
 
     #if DEBUG
@@ -270,17 +285,25 @@ extension RadioModel {
                 UIColor.white.setFill()
                 c.fill(CGRect(x: width * 0.1, y: height * 0.1, width: width * 0.8, height: height * 0.12))
             }
-            guard let data = drawn.pngData(), let photo = Prepare.photo(data, number: 1), let jpeg = photo.2.jpegData(compressionQuality: 0.8) else { return nil }
-            let (file, thumb) = (photo.0, photo.2)
-            let still = file.appendingPathExtension("still.jpg")
-            guard (try? jpeg.write(to: still)) != nil else { return nil }
-            return DeskLook(still: still.path, width: UInt32(thumb.size.width * thumb.scale), height: UInt32(thumb.size.height * thumb.scale), seconds: nil, video: false)
+            guard let data = drawn.pngData(), let photo = Prepare.photo(data, number: 1) else { return nil }
+            return photoLook(of: photo.0)
         }
         let upright = made(739, 1600), wide = made(1600, 739)
         // four, each its own color, as an agent sends a few screenshots at once: to swipe from one to the next
         let four = [UIColor.systemTeal, .systemOrange, .systemPurple, .systemGreen].compactMap { made(739, 1600, $0) }
-        return ["upright": [upright].compactMap { $0 }, "wide": [wide].compactMap { $0 }, "two": [upright, upright].compactMap { $0 }, "four": four]
+        // a phone's screenshot at its full size, as an agent sends one
+        let screenshot = made(1179, 2556, .systemIndigo)
+        return ["upright": [upright].compactMap { $0 }, "wide": [wide].compactMap { $0 }, "two": [upright, upright].compactMap { $0 }, "four": four, "screenshot": [screenshot].compactMap { $0 }]
     }()
+    /// Development only (`-airband.devAgentPicture <agent id>`): the newest line of that agent in the demo comes
+    /// with a screenshot, as one an agent sent: fetched from his computer (`pictureFiles`), none of it his phone's.
+    static func agentPictured(_ feed: [ChatMessage], _ agent: String) -> ([ChatMessage], [String: String]) {
+        guard let at = feed.lastIndex(where: { !$0.his && $0.agent == agent }), feed[at].pictures.isEmpty, let shot = devPictures["screenshot"]?.first else { return (feed, [:]) }
+        var feed = feed
+        let id = "\(feed[at].id)-picture-0"
+        feed[at].pictures = [ChatPicture(id: id, width: shot.width, height: shot.height, onPhone: nil, seconds: nil, sent: nil, video: nil)]
+        return (feed, [id: shot.still])
+    }
     #endif
 
     /// Stop sending something that is on its way, without taking it out of the tray.

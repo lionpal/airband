@@ -16,7 +16,7 @@ private struct Speaker: View {
                 Button { model.openThread(m) } label: {
                     Image(systemName: "arrow.right").font(.system(size: 10.4, weight: .semibold)).foregroundStyle(Palette.dim)
                 }
-                .buttonStyle(.plain).accessibilityLabel("See the whole conversation")
+                .buttonStyle(.plain).accessibilityLabel("See the whole conversation").tip("See the whole conversation")
                 end(reader)
                 ForEach(m.marks.indices, id: \.self) { i in
                     Image(systemName: LineMenu.symbol(m.marks[i])).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)

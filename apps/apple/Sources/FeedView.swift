@@ -67,9 +67,13 @@ struct FeedView: View {
     @State var speakerHint = false
     @State var speakerHinted = false
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) var width
-    /// A wide window (an iPad, a Mac): the teams and agents stay open down the left, and the chat has the rest.
-    var wide: Bool { width == .regular && model.paired }
+    /// How wide the window is, measured (not its size class): it changes as the phone turns or unfolds and as Split
+    /// View resizes the window, and the chat keeps its place, its draft and its pick through each change.
+    @State var windowWidth: CGFloat = 0
+    /// A wide window (an unfolded phone held wide, an iPad on its side, a Mac): the teams and agents stay open down
+    /// the left, and the chat has the rest. Narrower (a phone, the unfolded phone held tall, an iPad mini upright)
+    /// has the phone's layout, the list a drawer.
+    var wide: Bool { windowWidth >= Readable.sidebarFrom && model.paired }
     #else
     /// A Mac's window is always wide: the teams and agents stay open down the left, and the chat has the rest.
     var wide: Bool { model.paired }
@@ -93,6 +97,12 @@ struct FeedView: View {
             }
             column.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { g in g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing } action: { windowWidth = $0 }
+        #endif
+        // the window grown wide with the drawer open (turned, unfolded): the list is down the left now, so the drawer
+        // is closed, and does not come back over the chat when it is narrow again
+        .onChange(of: wide) { _, now in if now && model.view.agentsOpen { model.showAgents(false) } }
         .overlay { if !wide && model.paired { drawer } }
         .overlay { live }
         .background(Palette.ground.ignoresSafeArea())
@@ -201,6 +211,7 @@ struct FeedView: View {
                     blank
                     foot
                 }
+                .readable()
                 .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
             } else {
                 // The chat runs on under the buttons: they sit over it, frosted, and it fades towards the bottom
@@ -229,7 +240,7 @@ struct FeedView: View {
                         }
                         foot
                     }
-                    .frame(maxWidth: .infinity)
+                    .readable()
                     .background(GeometryReader { g in Color.clear.preference(key: BarHeight.self, value: g.size.height) })
                     .background(alignment: .bottom) {
                         LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 0.97 : 0.5), location: typingOpen || !model.tray.isEmpty ? 0.12 : 0.4), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 1 : 0.82), location: 1)], startPoint: .top, endPoint: .bottom)
@@ -344,7 +355,7 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, openLive: { showLive(true) }).scrollTargetLayout()
+                FeedRows(ticker: ticker, openLive: { showLive(true) }).scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
@@ -453,6 +464,20 @@ struct FeedView: View {
         }
     }
 
+}
+
+/// The chat on a big screen: no wider than reads well, in the middle of its column. On a phone, all of it.
+enum Readable {
+    /// The widest the chat's lines, cards and the box he types in go.
+    static let width: CGFloat = 680
+    /// A window at least this wide keeps the list of agents open down its left (an iPad Air 11 upright, 820, does;
+    /// an iPad mini upright, 744 to 756, and the unfolded phone held tall, 669, have the drawer).
+    static let sidebarFrom: CGFloat = 800
+}
+
+extension View {
+    /// At most `Readable.width` wide, centered in the room it has.
+    func readable() -> some View { frame(maxWidth: Readable.width).frame(maxWidth: .infinity) }
 }
 
 /// The list of his agents as a drawer from the left, on a phone: open by its button or a swipe from the left
@@ -567,6 +592,7 @@ private struct Behind: View {
             }
         }
         .padding(.horizontal, 8).padding(.bottom, 10)
+        .readable()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .clipped()
         .background(Palette.ground)

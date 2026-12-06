@@ -572,6 +572,92 @@ final class PenUITests: DemoTestCase {
     }
 }
 
+/// A picture an agent sent, opened full screen from its line: its buttons sit in bars above and below it, never
+/// over it (a screenshot has buttons of its own in the same places); the pen draws on it at once, and Done puts it
+/// in the tray as a photo he picked would be; the keyboard under it opens the box with the picture attached.
+final class AgentPictureUITests: DemoTestCase {
+    private var viewer: XCUIElement { app.descendants(matching: .any).matching(identifier: "viewer").firstMatch }
+    private var markup: XCUIElement { app.descendants(matching: .any).matching(identifier: "markup").firstMatch }
+    private var trayPictures: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "tray picture") }
+
+    /// The demo's shop agent's chat, its newest line with a screenshot it sent, opened full screen.
+    private func open() {
+        launch(["-airband.devAgentPicture", "demo-shop-1", "-airband.devLook", "demo-shop-1"])
+        XCTAssert(app.buttons["Back"].waitForExistence(timeout: 20), "the agent's chat did not open")
+        let picture = app.buttons.matching(NSPredicate(format: "label == 'Picture. Opens full screen.'")).firstMatch
+        XCTAssert(picture.waitForExistence(timeout: 10), "the agent's line shows no picture")
+        for _ in 0..<10 where !viewer.exists {
+            picture.tap()
+            _ = viewer.waitForExistence(timeout: 2)
+        }
+        XCTAssert(viewer.exists, "tapping the agent's picture did not open it full screen")
+    }
+
+    private func shot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func clear(_ button: XCUIElement, of picture: XCUIElement, _ what: String) {
+        XCTAssert(button.waitForExistence(timeout: 5), "\(what) is not there")
+        XCTAssert(button.isHittable, "\(what) cannot be tapped")
+        XCTAssertFalse(button.frame.intersects(picture.frame), "\(what) \(button.frame) is over the picture \(picture.frame)")
+    }
+
+    func testTheViewersButtonsAreInBarsAndNotOverThePicture() {
+        open()
+        shot("viewer agent picture")
+        clear(app.buttons["Close"], of: viewer, "Close")
+        clear(app.buttons["Draw"], of: viewer, "the pen")
+        clear(app.buttons["viewer-mic"], of: viewer, "the microphone")
+        clear(app.buttons["viewer-type"], of: viewer, "the keyboard")
+        // the keyboard is to the right of the microphone, on its row
+        let (mic, type) = (app.buttons["viewer-mic"].frame, app.buttons["viewer-type"].frame)
+        XCTAssertGreaterThan(type.minX, mic.maxX, "the keyboard \(type) is not right of the microphone \(mic)")
+        XCTAssert(type.midY > mic.minY && type.midY < mic.maxY, "the keyboard \(type) is not beside the microphone \(mic)")
+        // and with the pen on, its tools too
+        app.buttons["Draw"].tap()
+        XCTAssert(markup.waitForExistence(timeout: 5), "the pen did not open the picture to draw on")
+        clear(app.buttons["Close"], of: markup, "Close, with the pen on")
+        clear(app.buttons["Undo"], of: markup, "Undo")
+        clear(app.buttons["Color"], of: markup, "the color")
+        clear(app.buttons["viewer-type"], of: markup, "the keyboard, with the pen on")
+    }
+
+    func testThePenOnAnAgentsPictureAttachesItDrawnOn() {
+        open()
+        app.buttons["Draw"].tap()
+        XCTAssert(markup.waitForExistence(timeout: 5), "the pen did not open the picture to draw on")
+        // the pen is on at once: a drag draws
+        markup.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45))
+            .press(forDuration: 0.1, thenDragTo: markup.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.55)))
+        let done = app.buttons["Done"]
+        XCTAssert(done.waitForExistence(timeout: 3), "a line drawn shows no Done")
+        clear(done, of: markup, "Done")
+        shot("viewer agent picture pen")
+        done.tap()
+        XCTAssert(markup.waitForNonExistence(timeout: 5), "Done did not close the picture")
+        XCTAssert(trayPictures.firstMatch.waitForExistence(timeout: 10), "the drawn picture is not in the tray")
+        XCTAssert(steady(2) { self.trayPictures.count == 1 }, "the tray has \(trayPictures.count) pictures, not one")
+        shot("viewer agent picture in the tray")
+    }
+
+    func testTheKeyboardUnderAPictureOpensTheBoxWithItAttached() {
+        open()
+        app.buttons["viewer-type"].tap()
+        XCTAssert(viewer.waitForNonExistence(timeout: 5), "the keyboard did not close the viewer")
+        let field = app.textFields.firstMatch
+        let box = field.waitForExistence(timeout: 5) ? field : app.textViews.firstMatch
+        XCTAssert(box.waitForExistence(timeout: 5), "the keyboard did not open the text box")
+        XCTAssert(trayPictures.firstMatch.waitForExistence(timeout: 10), "the picture is not attached")
+        XCTAssertEqual(trayPictures.count, 1, "the tray has \(trayPictures.count) pictures, not one")
+        XCTAssert(app.descendants(matching: .any)["send-to"].waitForExistence(timeout: 5), "the box does not say who it goes to")
+        shot("viewer agent picture typed")
+    }
+}
+
 /// The live panel (who is at work, slid up from the working line) and the keyboard take turns: never both on
 /// screen, so the keyboard never covers the bottom of the panel.
 final class LivePanelUITests: DemoTestCase {
@@ -673,5 +759,22 @@ final class AnswerCardUITests: DemoTestCase {
         XCTAssert(bubble.waitForExistence(timeout: 5), "a tap on the answered question did not pick its agent")
         XCTAssertFalse(merge.exists, "a tap on the answered question brought its answers back")
         XCTAssertFalse(app.buttons["Close"].exists, "a tap on the answered question opened what was behind it")
+    }
+
+    /// A request for leave once answered is a line like any other, and its command still reads as code: the marks
+    /// around it are drawn, never shown as backticks.
+    func testAnAnsweredRequestShowsItsCommandAsCode() {
+        launch(["-airband.devLook", "demo-site-1"])
+        let allow = app.buttons["Allow"].firstMatch
+        XCTAssert(allow.waitForExistence(timeout: 10), "the request's Allow is not there")
+        allow.tap()
+        XCTAssert(allow.waitForNonExistence(timeout: 10), "Allow stayed once it was answered")
+        let line = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "rm -r build/old-photos")).firstMatch
+        XCTAssert(line.waitForExistence(timeout: 5), "the answered request is not in the chat")
+        XCTAssertFalse(line.label.contains("`"), "the answered request shows its backticks: \(line.label)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "answered request"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 }
