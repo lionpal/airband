@@ -127,6 +127,9 @@ pub(crate) fn setup(mut cfg: Config, start: bool, at_login: Option<bool>) -> Res
         return Err(format!("Setup needs the keys, which cannot be read from here: {why}"));
     }
     println!("One choice, then your phone. What listens to you and what speaks are chosen in the app. A key you give stays on this computer, {}.\nIt goes to the service it is for and nowhere else: never to airband's servers.", crate::vault::place());
+    if let Some(weaker) = crate::vault::weaker() {
+        println!("{weaker}");
+    }
     let before = cfg.clone();
     choose(&mut cfg, "Summaries", "What reads your agents' messages and tells you the short of them.", "None: you get every message in full");
     // what he answered goes into the settings as they are now: questions take a while, and what another
@@ -173,6 +176,9 @@ pub(crate) fn keys(args: &[String]) -> Result<(), String> {
     match words.as_slice() {
         [] => {
             println!("Kept encrypted, {}. The settings file holds none.", crate::vault::place());
+            if let Some(weaker) = crate::vault::weaker() {
+                println!("{weaker}");
+            }
             if cfg.keys.is_empty() {
                 println!("No keys yet. Add them with:  airband setup");
             }

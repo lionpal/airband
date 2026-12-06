@@ -164,7 +164,7 @@ impl Config {
     /// Whether the keys were read with these settings: the one refusal, for whatever needs them.
     pub(crate) fn keys_read(&self) -> Result<(), String> {
         match &self.keyless {
-            Some(why) => Err(format!("airband's keys are in the keychain and could not be read here ({why})")),
+            Some(why) => Err(format!("airband's keys could not be read here ({why})")),
             None => Ok(()),
         }
     }

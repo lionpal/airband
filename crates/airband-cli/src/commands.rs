@@ -332,6 +332,11 @@ pub(crate) fn status(cfg: &Config, json: bool) {
     if status.sessions.is_empty() {
         println!("  no sessions have checked in yet");
     }
+    // how its keys are kept, read here: the weaker form is said wherever they are
+    println!("  keys: {}", crate::vault::place());
+    if let Some(weaker) = crate::vault::weaker() {
+        println!("  {weaker}");
+    }
     match &status.kept {
         Some(kept) => println!("  kept: {} messages, {} raw events", kept.messages, kept.events),
         None => println!("  the database could not say how much it keeps"),
