@@ -777,4 +777,27 @@ final class AnswerCardUITests: DemoTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+
+    /// A request to call a tool is drawn as the call itself, each kind its own way, never its input as JSON; open
+    /// and answered. Screenshots for a look, one per kind.
+    func testARequestToCallAToolIsDrawnAsTheCall() {
+        for kind in ["agent", "files", "start", "tool"] {
+            launch(["-airband.devLook", "demo-site-1", "-airband.devCall", kind])
+            let allow = app.buttons["Allow"].firstMatch
+            XCTAssert(allow.waitForExistence(timeout: 10), "\(kind): the request's Allow is not there")
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "{\"")).firstMatch.exists, "\(kind): the call is shown as JSON")
+            shoot("call \(kind) open")
+            allow.tap()
+            XCTAssert(allow.waitForNonExistence(timeout: 10), "\(kind): Allow stayed once it was answered")
+            shoot("call \(kind) answered")
+            app.terminate()
+        }
+    }
+
+    private func shoot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }
