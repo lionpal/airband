@@ -66,10 +66,6 @@ The same app, built from the same code; `Packaged.cs` tells it which it is. As a
   `%LOCALAPPDATA%\dev.airband.windows`, and go when it is uninstalled. It does not see the pairings of the copy
   `scripts\install-windows.ps1` installed: he pairs it again (`airband pair`).
 - **airband:// links** are declared in the package; the app no longer writes `HKCU\Software\Classes\airband`.
-- **Opening at sign-in** is the package's startup task, which Windows lists under Settings → Apps → Startup and in
-  Task Manager. The app turns it on at its first start, as the program does, and the Settings switch turns it on
-  and off. Once he turns it off in Windows' own Settings, only Windows' Settings can turn it on again: the app's
-  switch then stays off.
 - **Talk in the taskbar button's menu** is Windows' own jump list for the package (a link to the program's file
   would start a second copy outside the package).
 - **The microphone**: Windows asks him once, and lists airband under Privacy & security → Microphone by itself, not

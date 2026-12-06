@@ -1,7 +1,6 @@
 //! A desktop app outside its window: what its icon in the notification area and its menu say, the banner an agent
-//! waiting on him has while he is on a call (the phone's on its lock screen), the way to Talk from anywhere, and
-//! opening at sign-in, so his agents still reach him with the window closed. Decided here so every desktop says
-//! them the same, as the phone's tile, banners and Talk shortcut do.
+//! waiting on him has while he is on a call (the phone's on its lock screen), and the way to Talk from anywhere.
+//! Decided here so every desktop says them the same, as the phone's tile, banners and Talk shortcut do.
 use super::*;
 use super::desktop::needs_you;
 
@@ -20,9 +19,6 @@ pub struct DeskPresenceWords {
     /// The Talk task in the app's menu from its taskbar button, and what it does.
     pub talk_task: String,
     pub talk_task_note: String,
-    /// Settings: open at sign-in, and why it is on unless he turns it off.
-    pub at_sign_in: String,
-    pub at_sign_in_note: String,
     /// Settings: the keys for Talk work in every app, not only while the window is in front.
     pub talk_anywhere: String,
     /// The keys could not be had: another app has them.
@@ -41,8 +37,6 @@ pub fn presence_words(keys: String) -> DeskPresenceWords {
         quiet: "Nothing going on.".into(),
         talk_task: label_words(ButtonWords::Talk),
         talk_task_note: "Opens the microphone so you can speak to your agents.".into(),
-        at_sign_in: "Open airband when you sign in".into(),
-        at_sign_in_note: "It waits in the notification area, so an agent that needs you can tell you with the window closed.".into(),
         talk_anywhere: format!("{keys} talks from any app"),
         keys_taken: format!("Another app uses {keys}."),
     }

@@ -23,8 +23,10 @@ and publishes the app into `apps/windows/build`, self-contained: copy that folde
 To use it as his own copy, install it: `scripts\install-windows.ps1` (again after each build, to update it). It
 goes into `%LOCALAPPDATA%\Programs\airband` with airband in the Start menu, and it is the copy paired with his
 computers. A copy run from `apps\windows\build` in development (`apps\windows\tools\ui.ps1 -Start`) keeps a data
-folder of its own and stays out of his way: behind his windows, with no notifications, airband:// links or start at
-sign-in.
+folder of its own and stays out of his way: behind his windows, with no notifications or airband:// links.
+
+The app does not open itself when he signs in to Windows: he opens it. What starts at sign-in is airband itself
+(the tower), which `airband start` asks about.
 
 For the Microsoft Store, `scripts\store-windows.ps1` builds the same app as an MSIX package: what to do in Partner
 Center, and how the package differs, is in `apps/windows/store/README.md`.

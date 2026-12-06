@@ -2,16 +2,20 @@
 # Puts airband on this computer and starts it:
 #   curl -fsSL https://airband.dev/install.sh | sh
 #   curl -fsSL https://airband.dev/install.sh | sh -s -- --no-relay
+#   curl -fsSL https://airband.dev/install.sh | sh -s -- --no-start-at-login
 # It downloads the current release from airband.dev, checks it against its published checksum, and runs
-# `airband start`, which copies it to ~/.airband/bin and shows a code for your phone. Nothing runs as root.
+# `airband start`, which copies it to ~/.airband/bin, asks whether it starts each time you log in (return: yes),
+# and shows a code for your phone. Nothing runs as root.
 set -eu
 
 main() {
   relay=yes
+  at_login=
   for arg in "$@"; do
     case "$arg" in
       --no-relay) relay=no ;;
-      *) echo "install.sh takes --no-relay, not \"$arg\"" >&2; exit 2 ;;
+      --no-start-at-login) at_login=--no-start-at-login ;;
+      *) echo "install.sh takes --no-relay and --no-start-at-login, not \"$arg\"" >&2; exit 2 ;;
     esac
   done
   for needed in curl tar uname mktemp; do
@@ -63,7 +67,9 @@ main() {
 
 run() {
   if [ "$relay" = no ]; then "$1" relay off; fi
-  "$1" start
+  # piped into sh, this script is airband's input: its question is answered from the terminal, when there is one
+  # shellcheck disable=SC2086
+  if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then "$1" start $at_login </dev/tty; else "$1" start $at_login; fi
 }
 
 # read whole before any of it runs: a download cut short does nothing

@@ -36,7 +36,7 @@ reserved name only.)
 3. A Windows notification when an agent needs you, with its answers as buttons and a box to reply in.
 4. Talk from any app with Ctrl+Shift+Space, or from Talk in the menu of airband's taskbar button.
 5. The grid (Ctrl+G): every agent at work or waiting on you, at a glance.
-6. Opens when you sign in and waits in the notification area, with how many agents wait on you on its taskbar button.
+6. Waits in the notification area with its window closed, with how many agents wait on you on its taskbar button.
 7. Start a new agent from the app.
 8. Listening and speaking on your PC, or with a service such as ElevenLabs, OpenAI, Gemini or Azure, with your own key.
 9. Pictures, files, links, code and tables, shown as they were meant to be.
@@ -108,7 +108,8 @@ Taken of the Store's own package, installed on this PC under a test identity, at
 1. `screenshots/1-chat.png`: "Every coding agent on your computers, in one chat."
 2. `screenshots/2-grid.png`: "The grid: who is at work, and who waits on you."
 3. `screenshots/3-chat-wide.png`: "Answer with one click, or out loud. Allow or deny in one."
-4. `screenshots/4-settings.png`: "Opens at sign-in and waits in the notification area."
+4. `screenshots/4-settings.png`: "Your voice, your keys, your settings." (taken before the app stopped opening at
+   sign-in: take it again, without that switch)
 
 The agents in them are the sample agents the app can show before it is paired (named "demo shop" and "demo site",
 as on the website's pictures), and the first shows that list's way out of them in its left column. Better ones,

@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         });
         // the icon's number and the tile are kept by the core, as the phone's are
         radio.KeepOutside();
-        Presence.KeepAtSignIn();
+        Presence.ForgetSignIn();
         Presence.TalkTask();
         tray.TalkKeys = TalkFromAnywhere;
         HearTalkKeys();
@@ -47,9 +47,6 @@ public sealed partial class MainWindow
         // development only: the tile open at launch without taking his keyboard, for a picture of it
         if (Environment.GetEnvironmentVariable("AIRBAND_DEV_TILE") is { Length: > 0 }) DispatcherQueue.TryEnqueue(() => tile.Show(true));
     }
-
-    /// Started at sign-in: the window stays put away, and he is not looking at it.
-    public void StartHidden() => radio.SetFront(false);
 
     /// The icon's menu: the window, Talk, the speaker, and Quit.
     IReadOnlyList<(string?, Action?)> TrayMenu()

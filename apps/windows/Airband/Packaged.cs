@@ -1,6 +1,6 @@
 // Whether this copy runs as the Store's package (scripts\store-windows.ps1) or as a program from its folder
 // (scripts\install-windows.ps1, a copy run in development). A package has Windows keep for it what the program
-// keeps by hand: the package declares airband:// links and opening at sign-in (Package.appxmanifest), so the
+// keeps by hand: the package declares airband:// links (Package.appxmanifest), so the
 // registry is left alone, and its files go in the folder Windows gives the package, which goes with it when it is
 // uninstalled.
 using System.Runtime.InteropServices;

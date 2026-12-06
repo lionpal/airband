@@ -1,7 +1,6 @@
-// The app outside its window, the Windows way, for what the phone has outside its app: opening at sign-in so his
-// agents reach him with the window closed (a phone is woken; a computer's app must be running), the Talk task in
-// the menu of its taskbar button (the phone's Talk shortcut), and the keys for Talk heard in every app. Each is a
-// choice he makes on this computer, kept where Windows keeps it, or beside the app's other files.
+// The app outside its window, the Windows way, for what the phone has outside its app: the Talk task in the menu
+// of its taskbar button (the phone's Talk shortcut), and the keys for Talk heard in every app, a choice he makes on
+// this computer, kept beside the app's other files. It does not open itself at sign-in: he opens it.
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using uniffi.airband_radio;
@@ -14,65 +13,32 @@ static partial class Presence
     public const string TalkKeysWritten = "Ctrl+Shift+Space";
     public static readonly DeskPresenceWords Words = AirbandRadioMethods.PresenceWords(TalkKeysWritten);
 
-    /// What the app is started with at sign-in: the window stays put away, the icon and notifications go on.
-    const string BackgroundArg = "--background";
-    /// It was started at sign-in.
-    public static bool Background { get; } = Environment.GetCommandLineArgs().Skip(1).Any(a => a.Equals(BackgroundArg, StringComparison.OrdinalIgnoreCase)) || StartedByTask;
-
-    /// Where Windows starts programs at sign-in, for him alone. A copy run in development keeps its choice in a key
-    /// of its own that starts nothing: it never opens at his sign-in.
-    static readonly string RunKey = Dev ? @"Software\airband-dev\Run" : @"Software\Microsoft\Windows\CurrentVersion\Run";
-    static bool Dev => Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DIR") is { Length: > 0 };
+    // What an earlier copy wrote to open at sign-in: a value of this name and argument in the Run key, or, run in
+    // development, in a key of its own that started nothing.
     const string RunName = "airband";
-    /// Kept once it has been turned on the first time: on by default, off once he turns it off.
-    static readonly string asked = Path.Combine(Radio.Folder, "sign-in-set");
+    const string BackgroundArg = "--background";
+    static readonly string RunKey = Environment.GetEnvironmentVariable("AIRBAND_WINDOWS_DIR") is { Length: > 0 } ? @"Software\airband-dev\Run" : @"Software\Microsoft\Windows\CurrentVersion\Run";
 
-    static string? Command => Environment.ProcessPath is { } exe ? $"\"{exe}\" {BackgroundArg}" : null;
-
-    /// It opens at sign-in.
-    public static bool AtSignIn
+    /// Once each launch: what an earlier copy wrote to open at sign-in is taken out. The app no longer opens itself
+    /// at sign-in: he opens it, and the tower is what starts then, as `airband start` asks him.
+    public static void ForgetSignIn()
     {
-        get
-        {
-            if (Packaged.Is) return TaskOn;
-            try
-            {
-                using var run = Registry.CurrentUser.OpenSubKey(RunKey);
-                return run?.GetValue(RunName) is string;
-            }
-            catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException) { return false; }
-        }
-        set
-        {
-            try
-            {
-                if (Packaged.Is) TaskOn = value;
-                else
-                {
-                    using var run = Registry.CurrentUser.CreateSubKey(RunKey);
-                    if (value && Command is { } command) run.SetValue(RunName, command);
-                    else run.DeleteValue(RunName, false);
-                }
-                File.WriteAllText(asked, "");
-            }
-            // a locked-down computer may not let it: the switch shows what is so
-            catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException) { Log.Line($"sign-in: {e.GetType().Name}"); }
-        }
-    }
-
-    /// Once each launch: on the first, it is turned on; after, it is pointed at this copy if it is on, so a copy
-    /// moved or updated still opens.
-    public static void KeepAtSignIn()
-    {
-        if (!File.Exists(asked)) { AtSignIn = true; return; }
-        // the package's task opens the package wherever Windows put it: nothing to point again
+        // the Store's package never wrote one: its startup task went with its manifest
         if (Packaged.Is) return;
         try
         {
             using var run = Registry.CurrentUser.OpenSubKey(RunKey, true);
-            if (run?.GetValue(RunName) is string now && Command is { } command && now != command) run.SetValue(RunName, command);
+            // only what the app wrote, `"…\Airband.exe" --background`: never the tower, which is airband.exe too
+            if (run?.GetValue(RunName) is string command && command.EndsWith($"\\Airband.exe\" {BackgroundArg}", StringComparison.Ordinal))
+            {
+                run.DeleteValue(RunName, false);
+                Log.Line("sign-in: the Run key's value taken out");
+            }
         }
         catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException) { Log.Line($"sign-in: {e.GetType().Name}"); }
+        // what said it had been turned on once
+        try { File.Delete(Path.Combine(Radio.Folder, "sign-in-set")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     // The keys for Talk heard in every app: off until he turns it on, kept beside the app's other files.

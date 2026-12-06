@@ -2,15 +2,14 @@
 <!-- The Store's package of the Windows app. scripts\store-windows.ps1 fills in each {{...}}: the identity Partner
      Center gives the app (apps\windows\store\store.json), the version, and the processor. Each thing the program
      installed by install-windows.ps1 does for itself is declared here instead, and the app leaves it to Windows when
-     it runs as this package (Packaged.cs): airband:// links, opening at sign-in, notifications that open the app. -->
+     it runs as this package (Packaged.cs): airband:// links, notifications that open the app. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  IgnorableNamespaces="uap uap5 rescap com desktop">
+  IgnorableNamespaces="uap rescap com desktop">
 
   <Identity Name="{{Name}}" Publisher="{{Publisher}}" Version="{{Version}}" ProcessorArchitecture="{{Architecture}}" />
 
@@ -42,11 +41,6 @@
             <uap:DisplayName>airband</uap:DisplayName>
           </uap:Protocol>
         </uap:Extension>
-        <!-- opening at sign-in, put away (Presence.Packaged.cs). Off as installed: the app turns it on at its first
-             start, as the program does, and Settings turns it off -->
-        <uap5:Extension Category="windows.startupTask">
-          <uap5:StartupTask TaskId="airband" Enabled="false" DisplayName="airband" />
-        </uap5:Extension>
         <!-- a click or a button on a notification starts the app, or reaches the one running (Notices.cs) -->
         <desktop:Extension Category="windows.toastNotificationActivation">
           <desktop:ToastNotificationActivation ToastActivatorCLSID="40acb66a-bbe9-4aa8-b357-e6ff8c0c06b7" />
