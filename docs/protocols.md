@@ -59,6 +59,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
    | `multiple` on a message, `picks` on an utterance (added within 9) | not sent: he picks one answer | not said: he picks one answer; `picks` sent to it are passed over, and `text` says them all |
    | `POST peer` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: it cannot be introduced |
+   | `POST clients/add`, `GET clients`, `POST clients/me`, `POST clients/remove` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: the client says to update airband on that computer |
    | `peer` on a message, and `GET thread/{id}` (added within 9) | not sent; a radio of 8 does not ask | not said: a message between his computers' agents stays a quiet line, and no conversation opens from it |
 
 4. A radio speaks to each tower the newest version both read (`Link::speaks`). It starts at its own newest;
@@ -78,7 +79,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    the status a tower asks for in 2; every other line is still written in 1, so a holder from before 2 still
    takes it, and one asked to change a setting says it does not read 2 (the setting is then shown as not
    changeable until that agent is started again). The
-   pairing link (`schema=airband.pair/1`), the catalogue document (`airband.catalog/1`, apart from `rev`) and
+   pairing link (`schema=airband.pair/1`), the join code and what is said at a meeting (`airband.join/1`), the catalogue document (`airband.catalog/1`, apart from `rev`) and
    the record a notification carries from the extension to the app (`airband.notice-carry/1`; one with no
    version is read in the keys from before) say theirs too.
 7. A release is never made of a tower that cannot answer a live app. `apps/apple/live-builds.json` lists the
@@ -339,6 +340,10 @@ Chat mode and the rest:
 | `POST /v1/radio/archive` | `{ agent, archived }` → `Done`, or a refusal | New in `airband.radio/9`. Put an agent away, or bring it back. One the tower runs is ended first (refused while it is working); one in his terminal is only put away and runs on there. An archived agent stays on the roster with `archived` (one that has ended too, until he brings it back), sends no notifications for its reports, and is brought back by itself the moment it asks him something. |
 | `POST /v1/radio/hide` | `{ agent, hidden }` → `Done`, or a refusal | Added within `airband.radio/9`; a tower that does not know it refuses it. Stop following an agent, or follow it again. Nothing about the agent changes: it is never ended, and goes on running wherever it runs. A hidden agent stays on the roster with `hidden` (one that has ended too, until he follows it again); its lines are left out of the chat, it is never read aloud or notified, his words are never guessed to be for it, what it asks him stays at its own keyboard (the tower answers its requests as no one to ask), and, unlike an archived one, a question does not bring it back. |
 | `POST /v1/radio/peer` | `{ change: "switch", on }`, `{ change: "starts", on }`, `{ change: "introduce", secret, side, name, relay? }` or `{ change: "stop", pair }` → `Done`, or a refusal | New in `airband.radio/9`. `switch` is his switch for messages between his computers (experimental, Settings → Experimental on the phone; off until he turns it on), sent to every computer like his other settings. Off, `introduce` is refused `not_allowed`. `starts` is his switch for agents starting agents (under the first on the phone; off until he turns it on): on, a message from another computer for a team with no agent running starts one without a card (see `airband.peer/1`). Added within `airband.radio/9`; a tower that does not know it refuses it, and the phone does not ask that tower again until he changes it. The phone introduces this computer to another of his (see `airband.peer/1`): `secret` is 32 random bytes as hex that the phone made for this pair alone and gives to both, `side` (`a` or `b`) which of the two this one is, `name` the other's station and `relay` where the other pulls. The secret is kept as every secret is (`vault.rs`) and never logged or shown. `stop` ends the pair this tower calls `pair` (made from the secret, `peer::pair_of`). |
+| `POST /v1/radio/clients/add` | `{ key, name, kind, device, until }` → `{ name, computer, sealed }`, or a refusal | Added within `airband.radio/9`. Make a pairing for a new client, as `airband pair` would, at the request of a client he already has (docs/pairing-from-phone.md). `key` is the new client's one-time X25519 key (base64url); `sealed` is the new pairing link sealed to it alone, labelled with this computer's name (`join::seal_to`). The same key asked again gets the same pairing. Taken only sealed with a pairing's key: the tower's own token and a radio's on this computer are refused `not_allowed`. Refused `told` when `until` has passed, after 10 clients added in a day, and at 32 pairings. Logged by the pairing's name, never its link. |
+| `GET /v1/radio/clients` | → `{ clients: [{ id, name, kind?, device?, added?, added_by?, seen?, you }] }` | Added within `airband.radio/9`. Every client paired with this computer. `id` is a short tag of the pairing (`join::client_id`), never its channel; `device` is the label it gave in `clients/me`; `seen` is when it was last heard from since the tower started; `you` is the one asking. |
+| `POST /v1/radio/clients/me` | `{ device, kind, name }` → `Done` | Added within `airband.radio/9`. Which device the asking client is: a label that puts its pairings on his computers in one row, never who it is. |
+| `POST /v1/radio/clients/remove` | `{ id }` → `Done`, or a refusal | Added within `airband.radio/9`. Disconnect another client from this computer, as `airband unpair` does. Taken only sealed, as `clients/add`; a client cannot remove itself (`told`); `gone` for an id this computer does not have. |
 | `GET /v1/radio/accounts?fresh=true` | → `{ schema, accounts, note, checked_at }` | Every account of every harness whose sessions can be moved between logins. Kept for five minutes; `fresh` checks again. Each account's `identity` says who it is as its tool records it: `{ kind: "id", id, org }`, `{ kind: "key", fingerprint, last4 }` for an API key (SHA-256 of the key with its provider in front, made on the computer; the key never leaves it), or `{ kind: "none" }`. A radio takes two computers' accounts for one only by the same `id` and `org` or the same `fingerprint`, never by `label`. Where each tool keeps it is its row's `with.account_id`. |
 | `POST /v1/radio/accounts/use` | `{ harness, id }` → the same, or a refusal | Move that harness's sessions to that account. |
 | `POST /v1/radio/push` | `{ provider, token }` → `Done` | Where this radio can be woken: its address at a push service (`apns` is Apple's). An empty `token` takes it away. |
@@ -565,6 +570,21 @@ Limits, each answered with 429. Per channel in a minute: 3000 calls and 60 messa
 from one internet address, twice that across all channels. At most 16 calls wait for an answer on a
 channel at once. No message is larger than 256 KB. New channels: 10 a day from one internet address and 300 an
 hour in all; one refused by either is counted by neither, and an opening that opened nothing is not counted.
+
+### Meetings
+
+Where a new client and one he already has meet while he adds it (`airband.join/1`, docs/pairing-from-phone.md).
+Not a channel: no token opens one, and nothing in one admits anything. `m` is 32 hex characters made from the
+one-time key the code carries (`join::meeting_of`).
+
+| Route | Who | Meaning |
+|---|---|---|
+| `PUT /v1/meetings/{m}` | the side that shows the code | Open it until `x-airband-until` (seconds since 1970; 10 minutes at most). 409 when it is open already; 429 past 20 in an hour from one internet address. |
+| `POST /v1/meetings/{m}` | either side | Leave one message (16 KB at most, 8 in a meeting; 60 a minute from one address). 404 when no meeting is open there. |
+| `GET /v1/meetings/{m}?after=<n>` | either side | `{ said }`: the messages after the `n`th, as they were left, held open up to 25 s. 404 when none is open. |
+
+A meeting is held in memory and forgotten when its time is up or the relay restarts. What is said there is
+sealed by the two sides (`join::Message`); the relay sees sizes and times.
 
 ### Notifications
 
