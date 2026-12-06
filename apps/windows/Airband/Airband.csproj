@@ -40,12 +40,25 @@
          (NoticePictures.cs) -->
     <PackageReference Include="System.Drawing.Common" Version="10.0.15" />
   </ItemGroup>
+  <!-- the version of a copy airband.dev serves (scripts\package-windows-app.ps1): such a copy alone asks there for a
+       newer one (Update.cs); one built in development or by the Store has none -->
+  <ItemGroup Condition="'$(AirbandRelease)' != ''">
+    <AssemblyMetadata Include="AirbandRelease" Value="$(AirbandRelease)" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Generated\*.cs" Link="Generated\%(Filename)%(Extension)" />
     <None Include="$(AirbandRustTarget)\airband_radio.dll" Link="airband_radio.dll" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- each coding tool's mark, the Mac's own drawings: one place for both apps -->
     <Content Include="..\..\apple\Resources\Assets.xcassets\**\*.svg" Link="Tools\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- The Store's package, which scripts\store-windows.ps1 builds with WindowsPackageType=MSIX: its manifest as the
+       script filled it in, its logos made from the app's icon, and the C++ runtime the core needs, which
+       build-windows.ps1 copies beside the program -->
+  <ItemGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <AppxManifest Include="$(AirbandAppxManifest)" />
+    <Content Include="$(AirbandStoreLogos)\*.png" Link="Assets\Store\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AirbandCrt)\msvcp140.dll;$(AirbandCrt)\msvcp140_1.dll;$(AirbandCrt)\vcruntime140.dll;$(AirbandCrt)\vcruntime140_1.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="AirbandCore" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('..\Generated\airband_radio.cs')" Text="The core's C# module is not there: run scripts\build-windows.ps1, which makes it." />

@@ -37,6 +37,8 @@ sealed partial class FirstRunPanel : Grid
     /// The screen drawn, by its place: drawn anew only when he moves.
     uint? drawnAt;
     bool finishing;
+    /// The main button pastes the link now, and says so.
+    bool? goPastes;
 
     /// It is open, and the core has been told so.
     public bool Open { get; private set; }
@@ -121,11 +123,25 @@ sealed partial class FirstRunPanel : Grid
         picker?.Draw();
         // a desktop has no camera: where a phone scans the code, the main button pastes the link
         var scan = run.Go == FirstRunGo.Scan;
-        go.Content = scan ? Radio.Wording.PasteLink : Radio.Said.GoOn;
+        // with the clipboard's mark, as the phone's has the scanner's on the same button
+        if (goPastes != scan)
+        {
+            goPastes = scan;
+            go.Content = scan ? PasteWords() : Radio.Said.GoOn;
+            AutomationProperties.SetName(go, scan ? Radio.Wording.PasteLink : Radio.Said.GoOn);
+        }
         go.IsEnabled = run.CanGo;
         go.Style = (Style)Application.Current.Resources[run.CanGo ? "AccentButtonStyle" : "DefaultButtonStyle"];
         back.Visibility = run.Back ? Visibility.Visible : Visibility.Collapsed;
         paste.Visibility = run.Paste && !scan ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    static StackPanel PasteWords()
+    {
+        var words = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        words.Children.Add(new FontIcon { Glyph = "", FontSize = 18 });
+        words.Children.Add(new TextBlock { Text = Radio.Wording.PasteLink });
+        return words;
     }
 
     /// The last screen: put airband on his computer, then paste the link it shows.

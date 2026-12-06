@@ -1,13 +1,14 @@
 # Puts airband on this Windows computer and starts it, in PowerShell:
 #   irm https://airband.dev/install.ps1 | iex
 #   & ([scriptblock]::Create((irm https://airband.dev/install.ps1))) -NoRelay
+#   & ([scriptblock]::Create((irm https://airband.dev/install.ps1))) -NoStartAtLogin
 # It downloads the current release from airband.dev, checks it against its published checksum, and runs
-# `airband start`, which copies it to %USERPROFILE%\.airband\bin, starts it each time you sign in to Windows,
-# and shows a code for your phone. Nothing runs as administrator.
-param([switch]$NoRelay)
+# `airband start`, which copies it to %USERPROFILE%\.airband\bin, asks whether it starts each time you sign in to
+# Windows (return: yes), and shows a code for your phone. Nothing runs as administrator.
+param([switch]$NoRelay, [switch]$NoStartAtLogin)
 
 function Install-Airband {
-    param([switch]$NoRelay)
+    param([switch]$NoRelay, [switch]$NoStartAtLogin)
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -51,7 +52,7 @@ function Install-Airband {
         if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$env:Path;$bin" }
 
         if ($NoRelay) { & $exe relay off; if ($LASTEXITCODE -ne 0) { throw 'airband could not turn the relay off.' } }
-        & $exe start
+        if ($NoStartAtLogin) { & $exe start --no-start-at-login } else { & $exe start }
     }
     finally {
         Remove-Item -Recurse -Force $here -ErrorAction SilentlyContinue
@@ -59,4 +60,4 @@ function Install-Airband {
 }
 
 # read whole before any of it runs: a download cut short defines nothing and runs nothing
-Install-Airband -NoRelay:$NoRelay
+Install-Airband -NoRelay:$NoRelay -NoStartAtLogin:$NoStartAtLogin

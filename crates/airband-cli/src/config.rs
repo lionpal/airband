@@ -27,6 +27,11 @@ pub(crate) struct Config {
     /// sealed requests only. `airband lan off` turns it off.
     #[serde(default = "airband_core::yes")]
     pub(crate) lan: bool,
+    /// Whether the tower starts each time he logs in: his answer when `airband start` asked, a flag, or `airband
+    /// startup on|off`. Nothing until he has answered, which is on: a computer set up before it was asked, or
+    /// with nobody at the keyboard to ask, keeps starting as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) start_at_login: Option<bool>,
     /// What cuts a long message down to a sentence or two: the one he chose, on his phone or in `airband
     /// setup`. Until he has chosen, nothing does, and he gets each message as it was written. When it does not
     /// answer he is told so; no other model is asked in its place, and nothing is ever worked out from the

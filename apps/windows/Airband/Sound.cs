@@ -457,7 +457,9 @@ sealed class Sound
         }
         try
         {
-            return Denied(Registry.LocalMachine, store) || Denied(Registry.CurrentUser, store) || Denied(Registry.CurrentUser, store + @"\NonPackaged");
+            // the Store's package has a switch of its own there, by its family name, where a program has the one for
+            // every desktop app
+            return Denied(Registry.LocalMachine, store) || Denied(Registry.CurrentUser, store) || Denied(Registry.CurrentUser, store + @"\" + (Packaged.FamilyName ?? "NonPackaged"));
         }
         catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException)
         {

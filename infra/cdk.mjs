@@ -313,7 +313,8 @@ class AirbandSite extends Stack {
     });
     // five minutes: a new version of the page is what people see soon after a deploy, without a cache to chase.
     // Publishing removes whatever in the bucket is not in site/, except releases/: the built `airband` binaries
-    // that Homebrew downloads (https://airband.dev/releases/<version>/…) are put there by the Release workflow.
+    // that Homebrew downloads (https://airband.dev/releases/<version>/…) are put there by the Release workflow,
+    // and the Windows client (releases/client/windows/…) by scripts/publish-windows-client.sh.
     // And models/: the speech models a phone fetches when he chooses one made on the phone, put there by
     // scripts/host-model.sh (https://airband.dev/models/<name>/<version>/…).
     new s3deploy.BucketDeployment(this, 'Publish', { sources: [s3deploy.Source.asset(join(HERE, '..', 'site'))], destinationBucket: bucket, distribution: cdn, distributionPaths: ['/*'], cacheControl: [s3deploy.CacheControl.fromString('public, max-age=300')], exclude: ['releases/*', 'models/*', 'catalog/*'] });

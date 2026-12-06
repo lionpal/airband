@@ -1,8 +1,8 @@
 // airband:// addresses, as the Mac has them (MacApp.swift's onOpenURL, RadioModel.swift's open): a pairing link
 // opened from a browser or a mail pairs, airband://talk opens the microphone, and airband://answer?agent=… answers
-// that agent aloud. What an address asks for is the core's to say (`openedWith`). The app is not installed as a
-// package, so Windows learns the scheme from the registry, for him alone: each launch points it at the copy running,
-// so it follows whichever copy last ran.
+// that agent aloud. What an address asks for is the core's to say (`openedWith`). Installed as a program (not the
+// Store's package), Windows learns the scheme from the registry, for him alone: each launch points it at the copy
+// running, so it follows whichever copy last ran.
 using Microsoft.Win32;
 using Microsoft.Windows.AppLifecycle;
 using uniffi.airband_core;
@@ -18,6 +18,8 @@ static class Scheme
     /// here logs one.
     public static void Register()
     {
+        // the Store's package declares the scheme itself (Package.appxmanifest), and Windows hands it the address
+        if (Packaged.Is) return;
         if (Environment.ProcessPath is not { } exe) return;
         var command = $"\"{exe}\" \"%1\"";
         try

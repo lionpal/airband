@@ -19,3 +19,4 @@ apps/windows/Generated/
 apps/windows/Airband/bin/
 apps/windows/Airband/obj/
 apps/windows/build/
+apps/windows/store/build/
