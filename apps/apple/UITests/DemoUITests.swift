@@ -42,7 +42,7 @@ final class SettingsUITests: DemoTestCase {
 
     func testVoiceKeepsItsChoices() { keepsItsChoices("Voice") }
 
-    /// A computer's picture is picked from a grid of computers, then fun ones: the cat is tapped, the grid closes,
+    /// A computer's picture is picked from one grid, computers then fun ones: the cat is tapped, the grid closes,
     /// and the computer is drawn as a cat; opened again, the cat is the one marked.
     func testComputerPictureGridPicksTheCat() {
         launch()
@@ -54,7 +54,8 @@ final class SettingsUITests: DemoTestCase {
         XCTAssert(cat.waitForExistence(timeout: 10), "the grid offers no cat")
         XCTAssert(app.buttons["PC tower"].exists, "the grid offers no tower")
         XCTAssert(app.buttons["Octopus"].exists, "the grid offers no octopus")
-        XCTAssert(app.staticTexts["Computers"].exists && app.staticTexts["Fun"].exists, "the grid has no sections")
+        XCTAssert(!app.staticTexts["Fun"].exists, "the grid has headings")
+        XCTAssert(app.buttons["Laptop"].frame.minY < cat.frame.minY, "the computers do not come before the fun ones")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "picture-grid"
         shot.lifetime = .keepAlways

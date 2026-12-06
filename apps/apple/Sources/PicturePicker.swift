@@ -29,7 +29,8 @@ struct PicturePicker: View {
     }
 }
 
-/// Every picture a computer can have, in a grid: computers, then the fun ones; the one it has ringed.
+/// Every picture a computer can have, in one grid: computers, then the fun ones, as the core lists them; the one it
+/// has ringed.
 struct PictureGrid: View {
     let chosen: ComputerPicture
     let pick: (ComputerPicture) -> Void
@@ -42,15 +43,8 @@ struct PictureGrid: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach([false, true], id: \.self) { fun in
-                    Text(fun ? "Fun" : "Computers").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.top, fun ? 6 : 0)
-                        .accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: Self.gap) {
-                        ForEach(RadioModel.pictures.filter { $0.fun == fun }, id: \.picture) { p in cell(p) }
-                    }
-                }
+            LazyVGrid(columns: columns, alignment: .leading, spacing: Self.gap) {
+                ForEach(RadioModel.pictures, id: \.picture) { p in cell(p) }
             }
             .padding(Self.pad)
         }
