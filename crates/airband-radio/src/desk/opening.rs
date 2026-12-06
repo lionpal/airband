@@ -185,7 +185,7 @@ impl Desk {
             let ask = behind(&state, &all, &opening);
             state.opening = Some(opening);
             // he is on that message now: one he had picked before is let go
-            state.picked = None;
+            state.set_picked(None);
             ask
         };
         if ask {

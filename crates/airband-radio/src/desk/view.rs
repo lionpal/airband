@@ -153,11 +153,14 @@ impl Desk {
             let made = state.focus.made.clone();
             // a notification names the room its team had before teams were keyed
             let room = room.filter(|r| !r.is_empty()).map(|r| state.room_now(&r).unwrap_or(r));
-            state.focus = Focus { room, agent: agent.filter(|a| !a.is_empty()), made };
+            let agent = agent.filter(|a| !a.is_empty());
             // he looks somewhere else: a message opened from a notification is no longer what he is on, and the
-            // message he picked may no longer be in view
+            // message he picked may no longer be in view. Looking again where he is changes nothing of it
+            if (&state.focus.room, &state.focus.agent) != (&room, &agent) {
+                state.set_picked(None);
+            }
+            state.focus = Focus { room, agent, made };
             state.opening = None;
-            state.picked = None;
             // he picked from the list of his agents: it has done its job
             state.agents_open = false;
         }

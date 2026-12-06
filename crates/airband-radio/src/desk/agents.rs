@@ -252,7 +252,7 @@ impl Desk {
         let radio = self.radio_of(&message_id).ok_or_else(|| RadioError::gone("message"))?;
         let hid = {
             let mut state = self.shared.state.lock().unwrap();
-            state.unpick(&message_id);
+            state.answered_picked(&message_id);
             state.answered.insert(message_id.clone())
         };
         self.shared.host.changed();

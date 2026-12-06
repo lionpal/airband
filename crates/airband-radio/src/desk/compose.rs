@@ -1,6 +1,8 @@
 //! Where his next words go, as the place he types and talks says it: the message he picked to answer, or the
 //! agent he is looking at, and the words the box and the line above the buttons show for it. The desk keeps the
-//! message he picked ([`Desk::pick`]) and lets go of it when it is answered, sent to or no longer in view.
+//! message he picked ([`Desk::pick`]) after he sends, so he can send its agent several in a row: the first words
+//! answer the message, the rest go to its agent. It lets go of it when he taps it off, picks another, looks
+//! elsewhere, or its agent ends or is put away. It is kept in memory only: gone when the app is closed.
 use super::*;
 
 /// The place he types and talks, as it stands: who his words go to and what it says of that.
@@ -80,31 +82,89 @@ pub struct DeskMicHint {
 #[uniffi::export]
 impl Desk {
     /// He picked a message to answer (its id), or let go of the one he had picked (nothing). What he sends or says
-    /// next answers it, unless he looks elsewhere first.
+    /// next answers it, and what he sends after that goes to its agent, until he lets go of it.
     pub fn pick(&self, message: Option<String>) {
-        self.shared.state.lock().unwrap().picked = message.filter(|m| !m.is_empty());
+        self.shared.state.lock().unwrap().set_picked(message.filter(|m| !m.is_empty()));
         self.shared.host.changed();
     }
 }
 
+/// Where words go by the message he picked ([`State::aim_picked`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct PickedAim {
+    /// The message they answer: the first words after the pick.
+    pub re: Option<String>,
+    /// The agent they go to, by id: the words after the first.
+    pub agent: Option<String>,
+}
+
 impl State {
-    /// The message he picked, taken: his words are on their way to it.
-    pub(super) fn take_picked(&mut self) -> Option<String> {
-        self.picked.take()
+    /// The message he picked, or none: not yet answered.
+    pub(super) fn set_picked(&mut self, message: Option<String>) {
+        self.picked = message;
+        self.pick_used = false;
     }
-    /// He answered this message another way, or let it go: it is no longer the one he picked.
-    pub(super) fn unpick(&mut self, message: &str) {
-        if self.picked.as_deref() == Some(message) {
-            self.picked = None;
+    /// Where his words go by the message he picked, now that they are on their way: the first answer it, and those
+    /// after go to its agent (the writer, for a line between agents on two computers). It stays picked. A message
+    /// of nobody in particular is answered each time.
+    pub(super) fn aim_picked(&mut self) -> PickedAim {
+        let Some(id) = self.picked.clone() else { return PickedAim::default() };
+        // one no longer in the chat, or whose agent ended or was put away, is not picked: as the composer shows it
+        if !self.merged().iter().any(|m| m.id == id && agent_here(self, m)) {
+            self.set_picked(None);
+            return PickedAim::default();
+        }
+        if !self.pick_used {
+            self.pick_used = true;
+            return PickedAim { re: Some(id), agent: None };
+        }
+        match self.picked_agent() {
+            Some(agent) => PickedAim { re: None, agent: Some(agent) },
+            None => PickedAim { re: Some(id), agent: None },
         }
     }
+    /// The agent the message he picked is from, by id, when it is anybody: the writer of a line between agents on
+    /// two computers when this phone has it.
+    pub(super) fn picked_agent(&self) -> Option<String> {
+        let id = self.picked.as_ref()?;
+        let all = self.merged();
+        let m = all.iter().find(|m| m.id == *id)?;
+        m.peer.as_ref().and_then(|p| p.writer.clone()).filter(|w| self.with_agent(w).is_some()).or_else(|| m.agent.clone().filter(|a| !a.is_empty()))
+    }
+    /// He answered this message another way (a button, his words to it) or let it go: it stays picked, and what
+    /// he sends next goes to its agent.
+    pub(super) fn answered_picked(&mut self, message: &str) {
+        if self.picked.as_deref() == Some(message) {
+            self.pick_used = true;
+        }
+    }
+    /// The agent of the message he picked ended or was put away: it is no longer picked. Nothing changes while no
+    /// computer is there to say.
+    pub(super) fn keep_picked(&mut self) {
+        let Some(id) = self.picked.clone() else { return };
+        if !self.computers.iter().any(|s| s.online) {
+            return;
+        }
+        let all = self.merged();
+        let Some(m) = all.iter().find(|m| m.id == id) else { return };
+        if !agent_here(self, m) {
+            self.set_picked(None);
+        }
+    }
+}
+
+/// The agent a message is from is still among his agents, and not put away. A message of nobody in particular is
+/// there all the same, and so is a line between agents on two computers: its agent may be on a computer this
+/// phone does not have.
+fn agent_here(state: &State, m: &ChatMessage) -> bool {
+    m.peer.is_some() || m.agent.as_deref().filter(|a| !a.is_empty()).is_none_or(|a| state.everyone().iter().any(|x| x.id == a && !x.archived && !x.hidden))
 }
 
 /// The place he types and talks, from what he picked, what he is looking at and the microphone. `all` is every
 /// message, `rooms` every team, `listed` the same teams as the list of agents orders them.
 pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], listed: &[DeskRoom], agents: &[&ChatAgent]) -> DeskComposer {
-    // a message he picked that is no longer in the chat is not picked
-    let picked = state.picked.as_ref().and_then(|id| all.iter().find(|m| m.id == *id));
+    // a message he picked that is no longer in the chat, or whose agent ended or was put away, is not picked
+    let picked = state.picked.as_ref().and_then(|id| all.iter().find(|m| m.id == *id)).filter(|m| agent_here(state, m));
     let looking = state.focus.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id));
     let (agent, to) = match picked {
         // who said it, by what it is called now
@@ -113,7 +173,8 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
     };
     let team = state.focus.room.as_ref().and_then(|r| rooms.iter().find(|x| x.id == *r));
     let placeholder = match (&to, picked) {
-        (Some(to), Some(_)) => format!("reply to {to}"),
+        (Some(to), Some(_)) if !state.pick_used => format!("reply to {to}"),
+        (Some(to), Some(_)) => format!("message {to}"),
         (Some(to), None) => format!("message {to}"),
         (None, _) => match team {
             Some(room) => format!("message {}", room.name),

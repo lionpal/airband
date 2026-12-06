@@ -30,11 +30,81 @@ fn the_message_he_picked_names_where_his_words_go_until_they_are_sent_or_he_look
     // a message no longer in the chat is not picked
     desk.pick(Some("gone".into()));
     assert_eq!((composer().picked, composer().agent), (None, None));
-    // what he sends next answers it, and it is let go
+    // what he sends next answers it, and it stays picked
     desk.pick(Some("q1".into()));
     let _ = desk.send("yes".into(), None, None, None);
-    assert_eq!(composer().picked, None);
+    assert_eq!(composer().picked.as_deref(), Some("q1"));
     assert_eq!(desk.shared.state.lock().unwrap().computers[0].radio.unsent().last().and_then(|u| u.re.clone()).as_deref(), Some("q1"));
+}
+
+#[test]
+fn a_pick_stays_through_sends_until_he_lets_go_of_it() {
+    let desk = desk_of(two());
+    // words for nobody in particular go to the main computer, the one with shop two
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.read.marks.main = Some(state.computers[0].id());
+    }
+    let last = || desk.shared.state.lock().unwrap().computers[0].radio.unsent().last().map(|u| (u.re.clone(), u.to.clone(), u.text.clone()));
+    // on everyone's chat he taps a line of shop two's, and sends twice
+    desk.pick(Some("q1".into()));
+    assert_eq!(desk.send("first".into(), None, None, None), None);
+    assert_eq!(last(), Some((Some("q1".into()), vec![], "first".into())), "the first answers the line he picked");
+    let shown = desk.view().composer;
+    let to = shown.send_to.expect("the bubble stays");
+    assert_eq!((shown.picked.as_deref(), to.name.as_str(), to.undo.as_deref()), (Some("q1"), "shop two", Some("tap to deselect")));
+    assert_eq!(shown.placeholder, "message shop two");
+    assert_eq!(desk.send("second".into(), None, None, None), None);
+    assert_eq!(last(), Some((None, vec!["shop two".to_string()], "second".into())), "the next goes to the same agent");
+    // a quick message goes the same way, and the pick stays
+    desk.quick("go on".into(), "go on".into(), None, None, None);
+    assert_eq!(last().map(|l| l.1), Some(vec!["shop two".to_string()]));
+    assert_eq!(desk.view().composer.picked.as_deref(), Some("q1"));
+    // he taps the bubble: it is let go, and the next goes wherever the tower works out
+    desk.pick(None);
+    assert!(desk.view().composer.send_to.is_none());
+    assert_eq!(desk.send("third".into(), None, None, None), None);
+    assert_eq!(last().map(|l| (l.0, l.1)), Some((None, vec![])));
+    // picking another line answers that one first
+    desk.pick(Some("q1".into()));
+    let _ = desk.send("again".into(), None, None, None);
+    desk.pick(Some("d1".into()));
+    let _ = desk.send("other".into(), None, None, None);
+    assert_eq!(last().map(|l| l.0), Some(Some("d1".into())));
+    // answering it with a button keeps it picked: what he types next goes to its agent
+    desk.pick(Some("q1".into()));
+    let _ = desk.tap("q1".into(), Tapped::Allow);
+    assert_eq!(desk.view().composer.picked.as_deref(), Some("q1"));
+    let _ = desk.send("and this".into(), None, None, None);
+    assert_eq!(last().map(|l| (l.0, l.1)), Some((None, vec!["shop two".to_string()])));
+    // looking again where he is keeps it; looking elsewhere lets go of it
+    desk.look(None, None);
+    assert_eq!(desk.view().composer.picked.as_deref(), Some("q1"));
+    desk.look(None, Some("ff one".into()));
+    assert_eq!(desk.view().composer.picked, None);
+    // its agent put away: no longer picked, and the box is as usual
+    desk.look(None, None);
+    desk.pick(Some("q1".into()));
+    let put_away = |archived: bool| {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers[0].agents[0].archived = archived;
+        state.changed();
+    };
+    put_away(true);
+    let shown = desk.view().composer;
+    assert_eq!((shown.picked, shown.send_to, shown.placeholder.as_str()), (None, None, "say anything"));
+    let _ = desk.send("nobody".into(), None, None, None);
+    assert_eq!(last().map(|l| (l.0, l.1)), Some((None, vec![])));
+    // its agent ended: the same
+    put_away(false);
+    desk.pick(Some("q1".into()));
+    assert_eq!(desk.view().composer.picked.as_deref(), Some("q1"));
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers[0].agents.remove(0);
+        state.changed();
+    }
+    assert_eq!(desk.view().composer.picked, None);
 }
 
 #[test]
