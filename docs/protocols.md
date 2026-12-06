@@ -58,6 +58,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `who_for` on a pushed `Notice` (added within 9) | ignored: it shows `text`, which asks the same in words, and a reply typed under it is words of their own | not said: he is not woken to say who his words are for |
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
    | `ask_all` on a reply (added within 9) | not sent: he picks one agent of `ask` | ignored: he picks one agent of `ask`; his words are still held and asked about |
+   | `began_after` on an utterance (added within 9) | not sent by a radio of 8 | ignored: his words are read as before |
    | `multiple` on a message, `picks` on an utterance (added within 9) | not sent: he picks one answer | not said: he picks one answer; `picks` sent to it are passed over, and `text` says them all |
    | `POST peer` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: it cannot be introduced |
    | `peer` on a message, and `GET thread/{id}` (added within 9) | not sent; a radio of 8 does not ask | not said: a message between his computers' agents stays a quiet line, and no conversation opens from it |
@@ -276,7 +277,7 @@ retry: the tower takes each id once. `re` is the message he is answering, when h
 room he was in (the team's id). `label` is the button's words when it is a quick message. `attachments` are
 ids of files sent with `POST attachment`. `others` are the agents on his screen that another of his computers
 has, each `{ id, callsign, group, team, badge, said, ago }`. `to` is the agents he picked on his screen, by id;
-`act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `picks`, added within `airband.radio/9`, are the positions of the answers he marked of a message with `multiple`; `text` is then their words, comma-separated, which is what the chat shows and what a tower that does not read `picks` passes on. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are.
+`act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `picks`, added within `airband.radio/9`, are the positions of the answers he marked of a message with `multiple`; `text` is then their words, comma-separated, which is what the chat shows and what a tower that does not read `picks` passes on. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are. `began_after`, added within `airband.radio/9`, is `{ message, agent }`: the newest message an agent wrote him in the chat he was looking at when he began these words (his first keystroke in an empty box, or the moment the microphone opened); what came while he wrote does not count. It is sent only when the tower has to work out who his words are for.
 
 A `Reply` is `{ say, done, listen, ask, ask_all, elsewhere, question, undelivered, request_over, pending, settles, effect, stale_answer }`.
 `done` and `request_over` are one state (`Came`): at most one is set. `done` says that what he asked was done whole and
@@ -486,8 +487,12 @@ Nothing is decided by matching his words.
   agent, or says he wants a new one: "with fable high, find out why checkout is slow". Only a project the tower
   knows and names a launcher lists are taken from its answer. When it is not sure, the tower asks "Who is that
   for?" and gives the candidates in `ask`.
+- With `began_after`, the model is shown that agent first, marked as the last to write to him before he began,
+  and told to read his words as for it unless they name another agent or are plainly about something else; it
+  says which in its typed answer. When it is not sure and nothing points away from that agent, his words go to
+  it rather than asking him. Read as for several agents, he is still asked (`ask_all`).
 - When no model answers: with one agent running and no way to start another it is for that one; otherwise he
-  is asked.
+  is asked, with the agent of `began_after` offered first.
 
 What a button does is never sent as words. An utterance carries it in `act`, as what it is:
 

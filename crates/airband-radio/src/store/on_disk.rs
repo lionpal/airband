@@ -154,6 +154,8 @@ pub(crate) struct KeptOutgoing {
     #[serde(default)]
     picks: Vec<u32>,
     #[serde(default)]
+    began_after: Option<KeptLastToHim>,
+    #[serde(default)]
     tries: u32,
     #[serde(default)]
     last_tried: u64,
@@ -167,6 +169,13 @@ pub(crate) struct KeptOutgoing {
     stage: Stage,
     #[serde(default)]
     taken_at: Option<u64>,
+}
+
+/// The agent's message to him he began his words after, as an outbox entry keeps it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct KeptLastToHim {
+    message: String,
+    agent: String,
 }
 
 /// An agent on another of his computers, as an outbox entry keeps it.
@@ -275,14 +284,14 @@ enum KeptNotReachable {
 
 impl From<&Outgoing> for KeptOutgoing {
     fn from(o: &Outgoing) -> Self {
-        let Outgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o.clone();
-        KeptOutgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(KeptOther::from).collect(), to, act: act.map(KeptAct::from), answers, spoken, picks, tries, last_tried, trail, undelivered: undelivered.map(KeptNotDelivered::from), sent_from, stage, taken_at }
+        let Outgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, began_after, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o.clone();
+        KeptOutgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(KeptOther::from).collect(), to, act: act.map(KeptAct::from), answers, spoken, picks, began_after: began_after.map(|crate::LastToHim { message, agent }| KeptLastToHim { message, agent }), tries, last_tried, trail, undelivered: undelivered.map(KeptNotDelivered::from), sent_from, stage, taken_at }
     }
 }
 impl From<KeptOutgoing> for Outgoing {
     fn from(o: KeptOutgoing) -> Self {
-        let KeptOutgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o;
-        Outgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(Into::into).collect(), to, act: act.map(Into::into), answers, spoken, picks, tries, last_tried, trail, undelivered: undelivered.map(Into::into), sent_from, stage, taken_at }
+        let KeptOutgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, began_after, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o;
+        Outgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(Into::into).collect(), to, act: act.map(Into::into), answers, spoken, picks, began_after: began_after.map(|KeptLastToHim { message, agent }| crate::LastToHim { message, agent }), tries, last_tried, trail, undelivered: undelivered.map(Into::into), sent_from, stage, taken_at }
     }
 }
 

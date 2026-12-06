@@ -961,3 +961,37 @@ fn over(desk: &Desk, phone: &Phone) {
     phone.close();
     assert_eq!(until(desk, MicState::Shut), MicState::Shut);
 }
+
+#[test]
+fn the_microphone_opening_marks_the_newest_message_to_him_and_his_words_go_with_it() {
+    // he opens the microphone in the chat of everyone, with nobody picked: ff one's question is the newest to him
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let main = state.computers[0].id();
+        state.read.marks.main = Some(main);
+    }
+    let marked = Some(crate::LastToHim { message: "q2".into(), agent: "ff one".into() });
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    phone.wait_open();
+    assert_eq!(desk.shared.senses.takes.all()[0].aim.began, marked, "kept with the take, which outlives the app");
+    // shop two writes while he talks: he began after ff one's, and still did
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let room = state.computers[0].agents[0].room.clone();
+        state.changing().computers[0].messages.push(ChatMessage { room, ..msg("n1", 10, "shop two", "shop", false) });
+    }
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said never went");
+    assert_eq!(waiting(&desk)[0].began_after, marked);
+    // his next turn begins after what is newest now
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    phone.wait_open();
+    assert!(desk.shared.senses.takes.all().iter().any(|t| t.aim.began == Some(crate::LastToHim { message: "n1".into(), agent: "shop two".into() })));
+    desk.cancel_talk();
+    phone.close();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+}

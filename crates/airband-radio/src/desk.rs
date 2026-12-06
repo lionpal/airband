@@ -19,6 +19,8 @@ mod attach_words;
 pub use attach_words::*;
 pub use agent_words::*;
 mod agents;
+mod began;
+pub(crate) use began::Began;
 mod car;
 pub(crate) mod colours;
 mod compose;
@@ -359,6 +361,9 @@ pub(crate) struct State {
     slash: slash::Slash,
     /// The message he picked to answer, by id ([`Desk::pick`]).
     picked: Option<String>,
+    /// When he began the words in the box he types in, and the agent's message to him that was the newest then
+    /// ([`began`]). Nothing while the box is empty.
+    began: Option<Began>,
     /// A screen that chooses things is open ([`Desk::settings_open`]).
     settings: bool,
     /// When a newer catalogue was last asked for.

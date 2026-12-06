@@ -153,8 +153,17 @@ impl Desk {
         if super::slash::held_back(&self.shared, &text, to.as_deref()) {
             return Some(text);
         }
-        let re = re.or_else(|| self.shared.state.lock().unwrap().take_picked());
-        deliver_his(&self.shared, text, re, room, agent, None)
+        let (re, began) = {
+            let mut state = self.shared.state.lock().unwrap();
+            (re.or_else(|| state.take_picked()), state.take_began())
+        };
+        let back = deliver_his(&self.shared, text, re, room, agent, None, began.as_ref().and_then(|b| b.last_to_him.clone()));
+        // put back in the box: still begun when it was
+        if back.is_some() {
+            let mut state = self.shared.state.lock().unwrap();
+            state.began = state.began.take().or(began);
+        }
+        back
     }
     /// Send the words of one of his messages again, to another agent: the whole of them, fetched from the
     /// computer that has the message if the chat holds only their opening. Nothing goes when the whole of them
@@ -254,7 +263,7 @@ impl Desk {
 
 impl Desk {
     pub(super) fn deliver(&self, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>) -> Option<String> {
-        deliver(&self.shared, text, label, re, room, agent, None, None)
+        deliver(&self.shared, text, label, re, room, agent, None, None, None)
     }
 }
 
@@ -269,18 +278,21 @@ impl Desk {
 /// the chat with their recording instead, and anything that went is kept by an outbox until it is delivered.
 #[must_use]
 /// `id`: the id it goes under, when it was given one already (words that waited for his files).
+///
+/// `began`: the agent's message to him that was the newest when he began these words. It goes with them only when
+/// his computer works out who they are for: nothing tagged, no message he answers, no agent he is looking at.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, id: Option<String>) -> Option<String> {
-    route(shared, text, None, label, re, room, agent, said, id, &std::cell::Cell::new(true))
+pub(super) fn deliver(shared: &Arc<Shared>, text: String, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, id: Option<String>, began: Option<crate::LastToHim>) -> Option<String> {
+    route(shared, text, None, label, re, room, agent, said, id, began, &std::cell::Cell::new(true))
 }
 /// His own next words, typed or just said: [`deliver`], with what he pasted after them ([`paste::joined`]). What
 /// he pasted is let go once they went; when they could go nowhere yet it stays by the box. Words tried again
 /// later, a quick message, and words that waited for his files go as they are.
 #[must_use]
-pub(super) fn deliver_his(shared: &Arc<Shared>, text: String, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>) -> Option<String> {
+pub(super) fn deliver_his(shared: &Arc<Shared>, text: String, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, began: Option<crate::LastToHim>) -> Option<String> {
     let pasted = shared.state.lock().unwrap().paste.text().map(str::to_string);
     let went = std::cell::Cell::new(true);
-    let back = route(shared, text, pasted.as_deref(), None, re, room, agent, said, None, &went);
+    let back = route(shared, text, pasted.as_deref(), None, re, room, agent, said, None, began, &went);
     if pasted.is_some() && went.get() {
         let save = shared.state.lock().unwrap().paste.clear();
         if let Some(lost) = save.and_then(|s| s.write(shared.chooser.kind())) {
@@ -292,7 +304,7 @@ pub(super) fn deliver_his(shared: &Arc<Shared>, text: String, re: Option<String>
 }
 /// [`deliver`], with what he pasted: `went` is cleared when nothing went.
 #[allow(clippy::too_many_arguments)]
-fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, id: Option<String>, went: &std::cell::Cell<bool>) -> Option<String> {
+fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option<String>, re: Option<String>, room: Option<String>, agent: Option<String>, said: Option<String>, id: Option<String>, began: Option<crate::LastToHim>, went: &std::cell::Cell<bool>) -> Option<String> {
     let takes = &shared.senses.takes;
     let typed = text.clone();
     let unsent = || {
@@ -378,13 +390,15 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         let scope = room.as_ref().filter(|_| re.is_none() && agent.is_none() && !tagged).and_then(|r| computer.agents.iter().find(|a| a.room == *r)).map(|a| a.team.clone());
         // when the tower has to work out who it is for, it is told who else is on his screen
         let others = if tagged || aimed || re.is_some() || state.computers.len() < 2 { Vec::new() } else { others(&state, &pick, room.as_deref()) };
+        // and whose message to him was the newest when he began: nothing when it is addressed already
+        let began_after = began.filter(|_| !tagged && re.is_none() && agent.is_none());
         // Everything in the tray is this message's from now on, and the tray is empty: what is still being made
         // ready or on its way goes on for this message alone, and the words wait for it. They go once each of
         // their files has got there, and after any words he sent before them to the same computer.
         bind(shared, &mut state, &id, &pick);
         let going = looks(&state, state.uploads.iter().filter(|u| u.with(&id)));
         keep_looks(&mut state, &id, going);
-        state.after_files.push(AfterFiles { id: id.clone(), station: pick, out: Outgoing { re, scope, label, others, to, ..line(body) }, said: said.clone() });
+        state.after_files.push(AfterFiles { id: id.clone(), station: pick, out: Outgoing { re, scope, label, others, to, began_after, ..line(body) }, said: said.clone() });
         settled(&mut state)
     };
     go(shared, leaving);
