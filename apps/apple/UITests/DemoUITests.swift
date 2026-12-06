@@ -500,3 +500,55 @@ final class PenUITests: DemoTestCase {
         XCTAssertEqual(pictures.count, 1, "the tray lost its picture")
     }
 }
+
+/// The live panel (who is at work, slid up from the working line) and the keyboard take turns: never both on
+/// screen, so the keyboard never covers the bottom of the panel.
+final class LivePanelUITests: DemoTestCase {
+    private var box: XCUIElement {
+        let field = app.textFields.firstMatch
+        return field.exists ? field : app.textViews.firstMatch
+    }
+    private var keyboard: XCUIElement { app.keyboards.firstMatch }
+    private var panel: XCUIElement { app.descendants(matching: .any).matching(identifier: "live-panel").firstMatch }
+    /// The line of who is at work, under the chat: the demo's site two is at work from the start.
+    private var working: XCUIElement { app.descendants(matching: .any).matching(identifier: "working").firstMatch }
+
+    /// The box open with a few words in it and the keyboard up; then the working line tapped.
+    private func typeThenOpenThePanel() {
+        app.buttons["Type"].tap()
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        if !keyboard.exists { box.tap() }
+        XCTAssert(keyboard.waitForExistence(timeout: 5), "no keyboard came up")
+        box.typeText("Half a thought")
+        XCTAssert(working.waitForExistence(timeout: 10) && working.isHittable, "the working line is not on screen over the keyboard")
+        working.tap()
+        XCTAssert(panel.waitForExistence(timeout: 5), "the working line did not open the live panel")
+    }
+
+    /// The panel opened while he types: the keyboard goes down and all of the panel shows, his words still in the box.
+    func testOpeningThePanelPutsTheKeyboardDown() {
+        launch()
+        typeThenOpenThePanel()
+        XCTAssert(keyboard.waitForNonExistence(timeout: 5), "the keyboard stayed up over the live panel")
+        let screen = app.windows.firstMatch.frame
+        XCTAssert(until(3) { self.panel.frame.maxY >= screen.maxY - 1 && self.panel.frame.minY > screen.minY }, "the panel (\(panel.frame)) is not all on screen (\(screen))")
+        XCTAssert(steady(1.5) { !self.keyboard.exists && self.panel.exists }, "the keyboard came back, or the panel went")
+        // closed by a tap on the chat behind it: the box is still open with his words, and a tap brings the keyboard
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        XCTAssert(panel.waitForNonExistence(timeout: 5), "a tap beside the panel did not close it")
+        XCTAssert((box.value as? String ?? "").contains("Half a thought"), "what he typed is gone from the box")
+        box.tap()
+        XCTAssert(keyboard.waitForExistence(timeout: 5), "a tap on the box did not bring the keyboard up")
+        XCTAssertFalse(panel.exists, "the panel is up with the keyboard")
+    }
+
+    /// The keyboard brought up while the panel is open (as a reply picked elsewhere does): the panel closes.
+    func testTheKeyboardComingUpClosesThePanel() {
+        launch(["-airband.devTypeOverLive", "YES"])
+        typeThenOpenThePanel()
+        XCTAssert(keyboard.waitForNonExistence(timeout: 2.5), "the keyboard stayed up over the live panel")
+        XCTAssert(keyboard.waitForExistence(timeout: 8), "the keyboard did not come up")
+        XCTAssert(panel.waitForNonExistence(timeout: 5), "the panel stayed open under the keyboard")
+        XCTAssert((box.value as? String ?? "").contains("Half a thought"), "what he typed is gone from the box")
+    }
+}

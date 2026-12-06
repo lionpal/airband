@@ -159,10 +159,22 @@ struct FeedView: View {
             }
         }
         .animation(.snappy(duration: 0.3), value: liveOpen)
+        #if DEBUG
+        // development only: `-airband.devTypeOverLive YES` brings the keyboard up a moment after the panel opens,
+        // as a reply picked elsewhere does, for the UI test that it closes the panel
+        .task(id: liveOpen) {
+            guard liveOpen, Dev.flag("devTypeOverLive") else { return }
+            try? await Task.sleep(for: .seconds(3))
+            typingOpen = true
+            typing = true
+        }
+        #endif
     }
 
-    /// The core keeps the panel's lines only while it is up.
+    /// The core keeps the panel's lines only while it is up. Opened, it takes the keyboard's place: the keyboard
+    /// goes down (what he typed stays in the box), so all of the panel shows.
     func showLive(_ open: Bool) {
+        if open { typing = false }
         model.showLive(open)
         liveOpen = open
     }
@@ -261,6 +273,13 @@ struct FeedView: View {
         }
         // the list of agents opens over the chat: the keyboard goes down, so all of the list shows
         .onChange(of: model.view.agentsOpen) { _, open in if open { typing = false } }
+        // and the other way: the keyboard coming up, however it was brought up, closes what lies over the chat
+        // (the live panel, the list of agents), so the two are never on screen at once
+        .onChange(of: typing) { _, now in
+            guard now else { return }
+            if liveOpen { showLive(false) }
+            if model.view.agentsOpen { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
+        }
         // a question's keyboard button: open the text box, for that question
         .onChange(of: model.typeNow) { _, now in
             guard now else { return }
@@ -636,6 +655,7 @@ private struct FeedRows: View {
                 WorkingFoot(workers: model.view.working, ticker: ticker)
                     .contentShape(Rectangle()).onTapGesture(perform: openLive)
                     .accessibilityAddTraits(.isButton).accessibilityAction { openLive() }
+                    .accessibilityIdentifier("working")
                     .transition(.opacity)
             }
         }
