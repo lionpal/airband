@@ -215,7 +215,7 @@ pub const NOTICE_MOST: usize = 400;
 pub const PICTURE_PART: usize = 120 * 1024;
 
 /// A picture that goes with a message: one the agent looked at or made for him. The tower holds a compressed
-/// copy (JPEG, 1600 pixels at most on its long side); `picture/<id>` has it.
+/// copy (JPEG, 4096 pixels at most on its long side); `picture/<id>` has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
     pub id: String,
@@ -260,6 +260,11 @@ pub struct PicturePart {
     pub data: String,
     pub next: u32,
     pub done: bool,
+    /// How long the whole file is, in bytes, so a radio that asked for the first part can ask for the rest
+    /// several at once. Added within `airband.radio/9`; left out by an older tower, whose parts are asked for
+    /// one after another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
 }
 
 /// One line in the chat: something an agent said, cut down, or something he said.
@@ -384,6 +389,11 @@ pub struct Message {
     /// this. New within `airband.radio/9`; left out by a tower from before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<LeaveEnded>,
+    /// The call a request for leave asks to make, typed, when its tool's row has no words for it: a client draws
+    /// the call itself (`tool_call`), and `text` says it in the tower's words for a client that does not read
+    /// this. Kept on the line once the request is over. New within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<crate::tool_call::ToolCall>,
 }
 
 /// A request for leave that is over, as its line carries it ([`Message::ended`]).
@@ -571,6 +581,12 @@ pub struct RosterEntry {
     /// before it: a radio then colours the team as it chooses. Added within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_colour: Option<u8>,
+    /// When it was given the number it goes by, in milliseconds since 1970 by its computer's clock: given once,
+    /// when it first appeared, and kept while it runs. Of two agents on his computers given one number before
+    /// either knew of the other, the one that had it first keeps it ([`crate::radio::Taken`]). Nothing for an
+    /// agent with a name of its own, and from a tower from before it. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbered_at: Option<u64>,
 }
 
 fn is_zero(n: &u64) -> bool {

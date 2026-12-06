@@ -2,7 +2,7 @@
 // a request for leave as Allow large and green with Deny small at its side; a question that takes several answers as
 // marks to set, then Send; any other as its answers (the one the agent recommends in green), then the way to answer
 // in his own words and the small YO/LO that hands the decision back. When an answer from here would not count
-// (`answer_apart`), why, and the answers again, each of which takes the agent over first.
+// (`answer_apart`), why, and the answers again, each of which takes the agent over first, then his own words as ever.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -258,7 +258,10 @@ static class Answers
             _ => words.AnswerApart,
         };
         panel.Children.Add(new TextBlock { Text = line, FontSize = 14, Foreground = Palette.Brush(Palette.Soft), TextWrapping = TextWrapping.Wrap });
-        if (agent.TakingOver is DeskTakeOver.Taking) return panel;
+        // his own words, under every question: they go to the agent as any message does
+        var own = new Grid { ColumnSpacing = 10 };
+        foreach (var r in Respond(radio, m, wide: true, after)) Column(own, r, star: r is Button { Tag: "wide" });
+        if (agent.TakingOver is DeskTakeOver.Taking) { panel.Children.Add(own); return panel; }
         foreach (var b in row)
         {
             var button = Big(Label(b.Words), Palette.Raised, Palette.Ink);
@@ -272,6 +275,7 @@ static class Answers
             };
             panel.Children.Add(button);
         }
+        panel.Children.Add(own);
         return panel;
     }
 }

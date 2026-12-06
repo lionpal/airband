@@ -414,6 +414,19 @@ main table th.grp { padding-top: 18px; font-size: 12px; letter-spacing: 0.06em; 
     <li><strong>Open source.</strong> All of it, the relay included, is <a href="https://github.com/lionpal/airband">on GitHub</a>. You do not have to take our word for it.</li>
   </ul>
 
+  <h2 id="work">Using it at work</h2>
+  <p>What a security review asks, in one place. Whether a phone may reach a work computer at all is your company&rsquo;s decision. This is what airband adds to that picture.</p>
+  <ul>
+    <li><strong>What is installed.</strong> One program on the computer, the tower, run as you. It does not sit between you and your agents: quit it and they work exactly as before.</li>
+    <li><strong>What leaves the computer.</strong> Your agents&rsquo; messages, sealed, to the apps you paired and to nothing else. The one-sentence versions are written by a model you choose. With your coding tool&rsquo;s own login, which is what Claude Code uses until you choose otherwise, nothing goes to a company your code was not already going to. Or use a model on the computer itself.</li>
+    <li><strong>What reaches our servers.</strong> With the relay: sealed messages it cannot open, under a random channel name, held for up to seven days if your computer is off. Without the relay: none of your messages. Either way the app and the tower fetch airband&rsquo;s list of tools and the on-device models from airband.dev, and send nothing of yours to get them. The <a href="/privacy">privacy page</a> lists everything the relay keeps.</li>
+    <li><strong>What is on the phone.</strong> The chat, and the pairing key in the Keychain. If a phone is lost, <code>airband unpair</code> on the computer cuts it off.</li>
+    <li><strong>Your voice.</strong> With the models that run on the phone, no audio leaves it.</li>
+    <li><strong>No accounts, no analytics.</strong> There is nothing to sign in to, and the apps report nothing back.</li>
+    <li><strong>Open source, and a relay of your own.</strong> Everything is <a href="https://github.com/lionpal/airband">on GitHub</a> under Apache 2.0. A company can run the relay itself with <code>airband relay &lt;address&gt;</code>.</li>
+  </ul>
+  <p><strong>The strictest setup.</strong> Run <code>airband relay off</code> before you pair, choose a reading model on the computer with <code>airband model</code>, and keep the speech models that run on the phone. The phone then reaches the computer only directly, on the same network or over a private one such as Tailscale, and the only thing that leaves your devices is what your coding agents send their own providers.</p>
+
   <h2 id="models">Bring your own model</h2>
   <p>airband needs a model for three jobs, and sells you none of them. There is no airband subscription. Each job runs on your own device, or with a login or key you already have, called straight from your device.</p>
   <div class="scroll">
@@ -483,6 +496,7 @@ main table th.grp { padding-top: 18px; font-size: 12px; letter-spacing: 0.06em; 
   <a href="#everything">Every app, every computer</a>
   <a href="#agents">Agents that work together</a>
   <a href="#secure">Why it is private</a>
+  <a href="#work">Using it at work</a>
   <a href="#models">Bring your own model</a>
   <a href="#extend">Add a tool or a model</a>
   <a href="#code">The code</a>

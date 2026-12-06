@@ -130,7 +130,7 @@ private struct TrayFile: View {
                 TrayProgress(item: item, upload: upload, side: 24)
             }
             .frame(width: 30)
-            FileLabel(file: file, below: item.retries ? "Tap to try again" : nil)
+            FileLabel(file: file, below: item.retries ? "\(Words.tap) to try again" : nil)
         }
         .padding(.leading, 12).padding(.trailing, 18)
         .frame(maxWidth: 220, minHeight: 68, maxHeight: 68)

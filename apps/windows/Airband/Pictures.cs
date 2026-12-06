@@ -62,6 +62,9 @@ static class Pictures
         return new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
+    /// The file a picture is in, once the app has it: his own, or one fetched from his computer. Nothing before.
+    public static string? FileOf(ChatPicture p) => p.OnPhone ?? (files.TryGetValue(p.Id, out var had) && File.Exists(had) ? had : null);
+
     /// One picture into an image, decoded no larger than `side` pixels across: his own from the phone's copy, an
     /// agent's fetched from his computer.
     public static async void Show(Radio radio, ChatMessage m, ChatPicture p, Image image, int side)
@@ -262,6 +265,8 @@ sealed partial class Viewer : Grid
         }
         // what he thinks of it, said aloud, goes to the agent that sent it (ViewerTalk.cs)
         Children.Add(TalkArea());
+        // the pen, for a picture he wants to draw on (ViewerInk.cs)
+        Children.Add(InkArea());
         radio.Changed += Changed;
         Unloaded += (_, _) => { radio.Changed -= Changed; Stop(); };
         Draw();
@@ -308,6 +313,7 @@ sealed partial class Viewer : Grid
 
     void Draw()
     {
+        DrawInk();
         if (Shown is not { } p) return;
         if (p.Video is { } video)
         {
@@ -357,6 +363,8 @@ sealed partial class Viewer : Grid
         var image = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(image, p.Video == null ? Radio.Feed.Picture : Radio.Feed.Video);
         Pictures.Show(radio, m, p, image, 1600);
+        // its file is here once it shows: the pen can draw on it
+        image.ImageOpened += (_, _) => DrawInk();
         return image;
     }
 

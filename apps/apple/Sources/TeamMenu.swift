@@ -32,17 +32,8 @@ struct TeamMenuButton<Look: View>: View {
                     }
                     .pickerStyle(.menu)
                 case .newAgent:
-                    // as the team's own + does: with several coding tools in use, it asks which; with none known yet,
-                    // the core picks (an empty list of tools would leave nothing to tap)
-                    if model.onlyTool == nil, !model.usedTools.isEmpty {
-                        Menu {
-                            ForEach(model.usedTools, id: \.id) { tool in
-                                Button(tool.name) { model.newAgent(in: menu.room, tool: tool) }
-                            }
-                        } label: { Label(words.newAgent, systemImage: "plus") }
-                    } else {
-                        Button { model.newAgent(in: menu.room) } label: { Label(words.newAgent, systemImage: "plus") }
-                    }
+                    // as the team's own + does: the New agent card, filled in as the team has it
+                    Button { model.askNewAgent(in: menu.room) } label: { Label(words.newAgent, systemImage: "plus") }
                 }
             }
         } label: {

@@ -243,6 +243,8 @@ struct KeptLaunch {
     effort: Option<String>,
     #[serde(default)]
     task: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    settings: std::collections::BTreeMap<String, Option<String>>,
 }
 
 /// Why a message of his is not delivered, as an outbox entry keeps it.
@@ -341,7 +343,7 @@ impl From<Act> for KeptAct {
         match a {
             Act::Verdict { allow } => KeptAct::Verdict { allow },
             Act::Control { control } => KeptAct::Control { control: control.into() },
-            Act::Launch(airband_core::radio::Launch { team, tool, model, effort, task }) => KeptAct::Launch(KeptLaunch { team: team.into_string(), tool, model, effort, task }),
+            Act::Launch(airband_core::radio::Launch { team, tool, model, effort, task, settings }) => KeptAct::Launch(KeptLaunch { team: team.into_string(), tool, model, effort, task, settings }),
             Act::Option { index } => KeptAct::Option { index },
             Act::YourCall => KeptAct::YourCall,
         }
@@ -352,7 +354,7 @@ impl From<KeptAct> for Act {
         match a {
             KeptAct::Verdict { allow } => Act::Verdict { allow },
             KeptAct::Control { control } => Act::Control { control: control.into() },
-            KeptAct::Launch(KeptLaunch { team, tool, model, effort, task }) => Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task }),
+            KeptAct::Launch(KeptLaunch { team, tool, model, effort, task, settings }) => Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task, settings }),
             KeptAct::Option { index } => Act::Option { index },
             KeptAct::YourCall => Act::YourCall,
         }

@@ -443,6 +443,7 @@ impl Inner {
             whole: e.whole,
             // a request for leave that is over: how it ended, typed, for every radio to fold it
             ended: e.leave.as_ref().and_then(|r| r.over()),
+            call: e.leave.as_ref().and_then(|r| r.call.clone()),
         }
     }
     /// Does this line belong in one team's view (`team`), or one agent's (`agent`, its id)? With neither, every

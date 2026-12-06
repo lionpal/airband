@@ -1,6 +1,7 @@
 //! What another of his computers asks of this one, opened with the pair's key by the relay link: A2A's methods on
 //! `POST /v1/peer/a2a`, the agents' cards on `GET /v1/peer/cards`, and a session moving to it on
-//! `/v1/peer/move…` (`moving`, refused unless he lets this computer give sessions away). Nothing else. Every
+//! `/v1/peer/move…` (`moving`, refused unless he lets this computer give sessions away), and his defaults for
+//! new agents on `/v1/peer/defaults` (`defaults`: values he chose on his phone, the newest winning). Nothing else. Every
 //! other path, every radio route among them, is refused `not_allowed`, so a peer can never send an utterance,
 //! answer a permission card, change a setting, start an agent by itself, take one over or switch an account. The
 //! rule is which key opened the request, never what it says.
@@ -12,12 +13,12 @@ use a2a::{ErrorCode, Response, RpcError};
 /// The answer to a request another computer sent on the channel toward this one: its status and body.
 pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) -> (u16, Value) {
     let refused = |no: Refusal| {
-        log(format!("refused a request from {} ({} {}, {})", tag(pair), call.method, call.path.split('?').next().unwrap_or_default(), no.status()));
+        log(format!("refused a request from {} ({} {}, {}): {}", tag(pair), call.method, call.path.split('?').next().unwrap_or_default(), no.status(), no.reason().unwrap_or("no reason given")));
         (no.status(), serde_json::to_value(&no).unwrap_or_default())
     };
     // turned off here (as it is until he turns it on): nothing at all is answered
     if !app.cfg().peers_on {
-        return refused(Refusal::NotAllowed);
+        return refused(Shut::PeersOff.refusal());
     }
     let route = (call.method, call.path.as_str());
     let a2a_route = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
@@ -26,8 +27,12 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     if let Some(answer) = moving::answer(app, pair, call).await {
         return (200, answer);
     }
+    // his defaults for new agents: taken when newer, and this computer's answered
+    if let Some(answer) = defaults::answer(app, pair, call) {
+        return (200, answer);
+    }
     if route != a2a_route && route != cards_route {
-        return refused(Refusal::NotAllowed);
+        return refused(Shut::NotForPeers.refusal());
     }
     if !matches!(peer::SPEAKS.read(&call.schema), airband_core::schema::Said::Speaks(_)) {
         return refused(Refusal::other_version(&call.schema));

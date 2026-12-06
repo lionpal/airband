@@ -89,10 +89,11 @@ enum Markup {
     }
 }
 
-/// A picture full screen, with the pen. The X closes it, and so does a swipe down (or up) while the pen is off,
-/// or Escape on a Mac. Pen off: pinch to zoom, drag to move around. Pen on: a finger, or the mouse, draws; the
-/// colour button beside the pen changes its colour, and Undo takes back the last line. Done appears once he
-/// has drawn, and hands over the picture with his lines on it.
+/// A picture full screen, with the pen. Its buttons are in a bar of their own above the picture: Close on the
+/// left; on the right the pen, while it is on its colour and Undo, and Done once he has drawn. Close shuts it, and
+/// so does a swipe down (or up) while the pen is off, or Escape on a Mac. Pen off: pinch to zoom, drag to move
+/// around. Pen on: a finger, or the mouse, draws. Done hands over the picture with his lines on it. Opened from a
+/// picture in the chat (`reply`), a bar under it has the microphone and the keyboard, as the viewer has.
 struct MarkupScreen: View {
     /// The picture's file.
     let path: String
@@ -100,38 +101,56 @@ struct MarkupScreen: View {
     var drawing = false
     let close: () -> Void
     let done: (Data) -> Void
+    /// The microphone and the keyboard under the picture: his message about it, with his lines when he drew.
+    var reply: ViewerReply?
     @EnvironmentObject var model: RadioModel
     @State private var picture: CGImage?
     @State private var strokes: [PenStroke] = []
     @State private var pen = false
     @State private var colour: PenColour = .pink
+    @State private var choosing = false
     @State private var pull: CGFloat = 0
     @State private var finishing = false
     private var away: Double { min(abs(pull) / 260, 1) }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Color.black.opacity(1 - 0.75 * away).ignoresSafeArea()
-            if let picture {
-                MarkupCanvas(picture: picture, strokes: $strokes, drawing: pen, colour: colour, pull: $pull, close: close)
-            } else {
-                ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            HStack(alignment: .top, spacing: 0) {
-                PenTools(drawing: $pen, colour: $colour, strokes: $strokes)
-                Spacer(minLength: 8)
-                if !strokes.isEmpty {
-                    Button { finish() } label: {
-                        Text("Done").font(.system(size: 16, weight: .semibold)).foregroundStyle(.black)
-                            .padding(.horizontal, 18).frame(height: 38).background(.white, in: Capsule())
-                            .frame(height: 52)
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                ViewerTopBar(close: close) {
+                    PenTools(drawing: $pen, colour: $colour, strokes: $strokes, choosing: $choosing)
+                    if !strokes.isEmpty {
+                        Button { finish() } label: {
+                            Text("Done").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ground)
+                                .padding(.horizontal, 18).frame(height: 38).background(Palette.ink, in: Capsule())
+                                .frame(height: 52)
+                        }
+                        .buttonStyle(.plain).disabled(finishing).keyboardShortcut(.defaultAction)
                     }
-                    .buttonStyle(.plain).disabled(finishing).keyboardShortcut(.defaultAction)
                 }
-                Button { close() } label: { ViewerGlyph(symbol: "xmark") }
-                    .buttonStyle(.plain).accessibilityLabel("Close").tip("Close")
+                // the colours, in the bar under its buttons: they open there and never over the picture
+                if pen && choosing {
+                    PenColours(colour: $colour, choosing: $choosing)
+                        .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 8).padding(.bottom, 6)
+                        .background(Palette.ground)
+                        .overlay(alignment: .bottom) { Rectangle().fill(Palette.raised).frame(height: 1) }
+                        .transition(.opacity)
+                }
             }
-            .padding(.horizontal, 10).padding(.top, 4).opacity(1 - away)
+            .animation(.snappy(duration: 0.2), value: choosing)
+            .opacity(1 - away)
+            ZStack {
+                Color.black.opacity(1 - 0.75 * away)
+                if let picture {
+                    MarkupCanvas(picture: picture, strokes: $strokes, drawing: pen, colour: colour, pull: $pull, close: close)
+                } else {
+                    ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            // a zoomed picture stops at the bars
+            .clipped()
+            if let reply {
+                ViewerReplyBar(reply: ViewerReply(to: reply.to) { way, _ in send(way) }).opacity(1 - away)
+            }
         }
         .task {
             pen = drawing
@@ -157,65 +176,82 @@ struct MarkupScreen: View {
             close()
         }
     }
+
+    /// The microphone or the keyboard: his message about the picture, with his lines drawn on it when he drew.
+    private func send(_ way: ViewerReply.Way) {
+        guard let reply, !finishing else { return }
+        guard let picture, !strokes.isEmpty else { return reply.start(way, nil) }
+        finishing = true
+        let strokes = strokes
+        Task {
+            let drawn = await Task.detached(priority: .userInitiated) { Markup.flatten(picture, strokes) }.value
+            finishing = false
+            guard let drawn else { return model.notice = .error("The drawing could not be added.") }
+            reply.start(way, drawn)
+        }
+    }
 }
 
-/// A round white symbol over the picture, the size of the viewer's X, with a finger's worth around it to hit.
+/// A round symbol in a picture's bar, raised as the app's small buttons are, with a finger's worth around it to
+/// hit. On: light, as a switch that is on.
 struct ViewerGlyph: View {
     let symbol: String
     var on = false
     var body: some View {
-        Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(on ? .black : .white)
-            .frame(width: 38, height: 38).background(on ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.white.opacity(0.18)), in: Circle())
-            .frame(width: 52, height: 52)
+        Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(on ? Palette.ground : Palette.ink)
+            .frame(width: 40, height: 40).background(on ? Palette.ink : Palette.raised, in: Circle())
+            .frame(width: 50, height: 52)
     }
 }
 
-/// The pen, and while it is on, its colour and Undo. The colour button opens the colours in a row below.
+/// The pen, and while it is on, its colour and Undo. The colour button opens the colours (`PenColours`).
 private struct PenTools: View {
     @Binding var drawing: Bool
     @Binding var colour: PenColour
     @Binding var strokes: [PenStroke]
-    @State private var choosing = false
+    @Binding var choosing: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 0) {
-                Button {
-                    drawing.toggle()
-                    choosing = false
-                } label: { ViewerGlyph(symbol: "pencil.tip", on: drawing) }
-                    .buttonStyle(.plain).accessibilityLabel("Draw").accessibilityAddTraits(drawing ? .isSelected : []).tip("Draw")
-                if drawing {
-                    Button { choosing.toggle() } label: {
-                        Circle().fill(colour.color).frame(width: 22, height: 22).overlay(Circle().strokeBorder(.white, lineWidth: 2))
-                            .frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle()).frame(width: 52, height: 52)
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("Color").accessibilityValue(colour.name).tip("Color")
-                    Button { _ = strokes.popLast() } label: { ViewerGlyph(symbol: "arrow.uturn.backward") }
-                        .buttonStyle(.plain).disabled(strokes.isEmpty).opacity(strokes.isEmpty ? 0.4 : 1)
-                        .keyboardShortcut("z", modifiers: .command).accessibilityLabel("Undo").tip("Undo")
+        HStack(spacing: 0) {
+            if drawing {
+                Button { _ = strokes.popLast() } label: { ViewerGlyph(symbol: "arrow.uturn.backward") }
+                    .buttonStyle(.plain).disabled(strokes.isEmpty).opacity(strokes.isEmpty ? 0.4 : 1)
+                    .keyboardShortcut("z", modifiers: .command).accessibilityLabel("Undo").tip("Undo")
+                Button { choosing.toggle() } label: {
+                    Circle().fill(colour.color).frame(width: 22, height: 22).overlay(Circle().strokeBorder(Palette.ink, lineWidth: 2))
+                        .frame(width: 40, height: 40).background(Palette.raised, in: Circle()).frame(width: 50, height: 52)
                 }
+                .buttonStyle(.plain).accessibilityLabel("Color").accessibilityValue(colour.name).tip("Color")
             }
-            if drawing && choosing {
-                HStack(spacing: 2) {
-                    ForEach(PenColour.allCases) { c in
-                        Button {
-                            colour = c
-                            choosing = false
-                        } label: {
-                            Circle().fill(c.color).frame(width: 28, height: 28)
-                                .overlay(Circle().strokeBorder(.white, lineWidth: c == colour ? 3 : 1).opacity(c == colour ? 1 : 0.5))
-                                .frame(width: 44, height: 44)
-                        }
-                        .buttonStyle(.plain).accessibilityLabel(c.name).accessibilityAddTraits(c == colour ? .isSelected : []).tip(c.name)
-                    }
+            Button {
+                drawing.toggle()
+                choosing = false
+            } label: { ViewerGlyph(symbol: "pencil.tip", on: drawing) }
+                .buttonStyle(.plain).accessibilityLabel("Draw").accessibilityAddTraits(drawing ? .isSelected : []).tip("Draw")
+        }
+        .animation(.snappy(duration: 0.2), value: drawing)
+    }
+}
+
+/// The pen's colours in a row: a tap picks one and closes the row.
+private struct PenColours: View {
+    @Binding var colour: PenColour
+    @Binding var choosing: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(PenColour.allCases) { c in
+                Button {
+                    colour = c
+                    choosing = false
+                } label: {
+                    Circle().fill(c.color).frame(width: 28, height: 28)
+                        .overlay(Circle().strokeBorder(Palette.ink, lineWidth: c == colour ? 3 : 1).opacity(c == colour ? 1 : 0.5))
+                        .frame(width: 44, height: 44)
                 }
-                .padding(.horizontal, 4).background(.black.opacity(0.65), in: Capsule())
-                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topLeading)))
+                .buttonStyle(.plain).accessibilityLabel(c.name).accessibilityAddTraits(c == colour ? .isSelected : []).tip(c.name)
             }
         }
-        .animation(.snappy(duration: 0.2), value: choosing)
-        .animation(.snappy(duration: 0.2), value: drawing)
     }
 }
 

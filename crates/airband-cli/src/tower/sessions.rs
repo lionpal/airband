@@ -91,6 +91,12 @@ pub(super) struct Session {
     /// something.
     #[serde(default)]
     pub(super) archived: bool,
+    /// When it was given the number it goes by, in milliseconds since 1970: once, when it first appeared or
+    /// moved to another team, never worked out again. What decides, of two agents on his computers given the
+    /// same number before either knew of the other, which keeps it. Nothing while it has a name of its own; one
+    /// kept from before this is given the moment the tower starts ([`Inner::numbers_from_before`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) numbered_at: Option<u64>,
 }
 /// An agent he put away, as it was when he did: what lists it for him once it has ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,7 +131,8 @@ impl From<Queued> for (String, String) {
 impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
-        Session { agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false }
+        let numbered_at = callsign.numbered().then(now_ms);
+        Session { numbered_at, agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {
@@ -147,6 +154,8 @@ pub(super) struct Placed {
     pub(super) by: Mover,
     pub(super) at: u64,
 }
+/// How many numbers of agents that have gone are remembered.
+const LEFT_KEEP: usize = 400;
 /// How many names he gave agents from a radio are remembered.
 const GIVEN_KEEP: usize = 400;
 /// A name he gave an agent from a radio (`POST agent/rename`): what follows its team's name, the title its tool
@@ -215,6 +224,13 @@ impl Inner {
         // request for leave it made is over, and its line says the agent ended
         self.close_permits_of(agent_id);
         self.drop_asks(agent_id, Dropped::AgentGone);
+        if let Some((callsign, at)) = self.find(agent_id).and_then(|s| Some((s.callsign.clone(), s.numbered_at.filter(|_| s.callsign.numbered())?))) {
+            self.numbers_left.insert(AgentId::new(agent_id), (callsign, at));
+            while self.numbers_left.len() > LEFT_KEEP {
+                let Some(oldest) = self.numbers_left.iter().min_by_key(|(_, (_, at))| *at).map(|(id, _)| id.clone()) else { break };
+                self.numbers_left.remove(&oldest);
+            }
+        }
         self.sessions.retain(|s| s.agent.id != agent_id);
         for call in self.calls.values_mut() {
             if call.focus.as_deref() == Some(agent_id) {
@@ -244,18 +260,26 @@ impl Inner {
             self.given.remove(&key);
         }
         let given = self.given.get(&key).map(|g| Callsign { project: team_name.clone(), number: g.name.clone(), named: true, with_team: g.with_team });
-        // the name he gave the session, when it is new to the tower or has changed; one coming back to the name he
-        // gave it from a radio takes that
+        // the name he gave the session, when it is new to the tower or has changed, and free: an agent called that
+        // already keeps it, however it came by it. One coming back to the name he gave it from a radio takes that
         let wanted = agent.title.as_deref().filter(|t| self.find(&agent.id).is_none_or(|s| s.agent.title.as_deref() != Some(*t))).filter(|_| given.is_none()).and_then(|t| titled(&team_name, agent, t));
-        if let Some(want) = &wanted {
-            self.make_room(&agent.id, want, &team_name);
-        }
         if self.find(&agent.id).is_none() {
-            let callsign = given.filter(|c| self.callsign_free(c, Some(&agent.id))).or_else(|| wanted.clone().filter(|c| self.callsign_free(c, Some(&agent.id)))).unwrap_or_else(|| {
-                self.next_free(&team_name, None, &[])
-            });
+            // one that had a number before it went has it again, and from when it was first given, while nobody
+            // has taken it; else the lowest number nobody has
+            let back = self.numbers_left.get(&key).cloned().filter(|(c, _)| c.project == team_name && self.number_free(c, &agent.id));
+            let named = given.filter(|c| self.callsign_free(c, Some(&agent.id))).or_else(|| wanted.clone().filter(|c| self.callsign_free(c, Some(&agent.id))));
+            let (callsign, since) = match (named, back) {
+                (Some(c), _) => (c, None),
+                (None, Some((c, at))) => {
+                    self.numbers_left.remove(&key);
+                    (c, Some(at))
+                }
+                (None, None) => (self.next_free(&team_name, None, &[]), None),
+            };
             log(format!("{} checked in ({}, team {})", short_id(&agent.id), agent.harness, team_tag(&team)));
-            self.sessions.push(Session::new(agent.clone(), callsign, team.clone()));
+            let mut session = Session::new(agent.clone(), callsign, team.clone());
+            session.numbered_at = since.or(session.numbered_at);
+            self.sessions.push(session);
             // one that was moved to another team before it went away is back there, by whoever put it there
             if let Some(by) = self.placed.get(&AgentId::new(agent.id.as_str())).filter(|p| p.team == team).map(|p| p.by)
                 && let Some(s) = self.session(&agent.id) {
@@ -293,23 +317,49 @@ impl Inner {
         }
         Some(s.callsign.clone())
     }
-    /// A session is about to take the callsign `want`. If another session holds it only because of the order it
-    /// arrived in, that one moves to the next free number; one that was given the name by him keeps it.
-    fn make_room(&mut self, id: &str, want: &Callsign, team_name: &str) {
-        let Some(holder) = self.sessions.iter().find(|s| s.callsign == *want && s.agent.id != id).cloned() else { return };
-        if holder.agent.title.as_deref().and_then(|t| titled(team_name, &holder.agent, t)).as_ref() == Some(want) {
-            return;
-        }
-        // nor one he named from a radio
-        if self.given.get(&AgentId::new(holder.agent.id.as_str())).is_some_and(|g| g.name == want.number) {
-            return;
-        }
-        let to = self.next_free(team_name, Some(&holder.agent.id), std::slice::from_ref(want));
-        self.rename(&holder.agent.id, to);
-    }
     /// The callsigns in use: by every agent here but `except` (by id), and on his other computers.
     fn taken_callsigns(&self, except: Option<&str>) -> Vec<Callsign> {
-        self.sessions.iter().filter(|s| Some(s.agent.id.as_str()) != except).map(|s| s.callsign.clone()).chain(self.elsewhere.iter().cloned()).collect()
+        self.sessions.iter().filter(|s| Some(s.agent.id.as_str()) != except).map(|s| s.callsign.clone()).chain(self.elsewhere.callsigns.iter().chain(&self.elsewhere.later).cloned()).collect()
+    }
+    /// The callsigns a new number keeps off: those in use but by agents he put away here, whose numbers are free
+    /// for a new one (one he brings back that finds its number taken takes the next free one).
+    fn numbers_taken(&self, except: Option<&str>) -> Vec<Callsign> {
+        self.sessions.iter().filter(|s| Some(s.agent.id.as_str()) != except && !(s.archived && s.callsign.numbered())).map(|s| s.callsign.clone()).chain(self.elsewhere.callsigns.iter().chain(&self.elsewhere.later).cloned()).collect()
+    }
+    /// Can the agent `id` have this number again: nobody here or on his other computers is called it, but agents
+    /// he put away here?
+    pub(super) fn number_free(&self, callsign: &Callsign, id: &str) -> bool {
+        !self.numbers_taken(Some(id)).contains(callsign)
+    }
+    /// Does this agent, numbered the same as one on another of his computers, give way to it? A name of its own
+    /// there wins over a number. Of two numbers, the one given first stays, by when each computer said it gave
+    /// it, and by the agents' ids when that is the same millisecond. A number there whose computer does not say
+    /// when it gave it is from a tower from before that was said: the later of the two computers in his list
+    /// gives way, as it always has.
+    pub(super) fn gives_way(&self, s: &Session) -> bool {
+        if !s.callsign.numbered() {
+            return false;
+        }
+        let mine = (s.numbered_at.unwrap_or(0), s.agent.id.as_str());
+        let earlier = self.elsewhere.callsigns.iter().filter(|c| **c == s.callsign).map(|c| (c, true));
+        let later = self.elsewhere.later.iter().filter(|c| **c == s.callsign).map(|c| (c, false));
+        earlier.chain(later).any(|(theirs, before)| {
+            if theirs.named {
+                return true;
+            }
+            match self.elsewhere.since.iter().find(|n| n.callsign == s.callsign) {
+                Some(n) => (n.at, n.agent.as_str()) < mine,
+                None => before,
+            }
+        })
+    }
+    /// Sessions kept by a tower from before numbers were kept with them are given theirs now, as they are, so
+    /// nobody's name changes on the way.
+    pub(super) fn numbers_from_before(&mut self) {
+        let now = now_ms();
+        for s in self.sessions.iter_mut().filter(|s| s.callsign.numbered() && s.numbered_at.is_none()) {
+            s.numbered_at = Some(now);
+        }
     }
     /// Can the agent `except` (by id) be called this: no other agent here or on his other computers is?
     pub(super) fn callsign_free(&self, callsign: &Callsign, except: Option<&str>) -> bool {
@@ -318,7 +368,7 @@ impl Inner {
     /// The next free numbered callsign in the team called `team_name`: free among the callsigns in use (but
     /// `except`'s), and none of `also`. The one rule for handing out a number.
     pub(super) fn next_free(&self, team_name: &str, except: Option<&str>, also: &[Callsign]) -> Callsign {
-        let taken: Vec<Callsign> = self.taken_callsigns(except).into_iter().chain(also.iter().cloned()).collect();
+        let taken: Vec<Callsign> = self.numbers_taken(except).into_iter().chain(also.iter().cloned()).collect();
         Callsign::next_in(team_name, &taken)
     }
     /// Put a session in another of his teams, by the team's id. Returns what it was called and what it is
@@ -350,6 +400,8 @@ impl Inner {
             return;
         }
         log(format!("{} has a new name", short_id(id)));
+        // a new number is given now; a name of its own has none
+        s.numbered_at = to.numbered().then(now_ms);
         s.callsign = to;
     }
     /// An agent carried on in a new process keeps the name it had, when nobody has taken it meanwhile. Renamed
@@ -358,7 +410,12 @@ impl Inner {
         if !self.callsign_free(&name, Some(id)) {
             return false;
         }
+        // its number, from when it was first given
+        let since = self.numbers_left.remove(&AgentId::new(id)).filter(|(c, _)| *c == name).map(|(_, at)| at);
         self.rename(id, name);
+        if let (Some(at), Some(s)) = (since, self.session(id)) {
+            s.numbered_at = Some(at);
+        }
         true
     }
     /// He gave an agent a name of its own from a radio, by its id: what follows its team's name, as he typed it
@@ -376,6 +433,12 @@ impl Inner {
         // and named so, or numbered again, as he wrote it
         if let Some(s) = self.session(id) {
             (s.callsign.named, s.callsign.with_team) = (to.named, to.with_team);
+            // a number he typed is given now, though the name it had read the same
+            if to.numbered() && s.numbered_at.is_none() {
+                s.numbered_at = Some(now_ms());
+            } else if to.named {
+                s.numbered_at = None;
+            }
         }
         let key = AgentId::new(id);
         if to.named {
@@ -497,7 +560,7 @@ mod tests {
         // a team he named himself keeps its name though another computer has a team of it
         let team = inner.team_at("/x/shop").unwrap();
         inner.rename_team(&team, "shop").unwrap();
-        inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "orders".into(), named: true, with_team: false }], &[]);
+        inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![Callsign { project: "shop".into(), number: "orders".into(), named: true, with_team: false }], teams: vec![], ..Default::default() });
         assert!(inner.rename_agent("a", "orders").is_err(), "a name on another of his computers is taken too");
         assert_eq!(inner.rename_agent("a", "!!"), Err("An agent\u{2019}s name is letters and numbers, 32 at most.".to_string()));
         assert_eq!(inner.rename_agent("gone", "x"), Err(Say::NotRunning.said()));
@@ -552,5 +615,146 @@ mod tests {
             assert_eq!((inner.check_in(&a).unwrap(), inner.check_in(&b).unwrap()), first);
             assert_eq!((inner.check_in(&b).unwrap(), inner.check_in(&a).unwrap()), (first.1.clone(), first.0.clone()));
         }
+    }
+
+    /// What each agent here is called, by id, in the order they came.
+    fn called(inner: &Inner) -> Vec<(String, String)> {
+        inner.sessions.iter().map(|s| (s.agent.id.clone(), s.callsign.text())).collect()
+    }
+    fn numbered(number: &str) -> Callsign {
+        Callsign { project: "shop".into(), number: number.into(), named: false, with_team: false }
+    }
+    /// Another computer has an agent called `number`, numbered at `at`, after this one in his list.
+    fn later(number: &str, agent: &str, at: Option<u64>) -> airband_core::radio::Taken {
+        let since = at.map(|at| airband_core::radio::NumberedSince { callsign: numbered(number), agent: agent.into(), at }).into_iter().collect();
+        airband_core::radio::Taken { later: vec![numbered(number)], since, ..Default::default() }
+    }
+
+    /// "I used to have this chat be called Airband One, but then when I added a new one, that one became Airband
+    /// One, this one became three."
+    #[test]
+    fn three_agents_keep_their_numbers_when_a_fourth_joins() {
+        let mut inner = Inner::default();
+        for id in ["a", "b", "c"] {
+            inner.check_in(&shop(id, None)).unwrap();
+        }
+        let three = called(&inner);
+        assert_eq!(three.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>(), ["shop one", "shop two", "shop three"]);
+        let given: Vec<Option<u64>> = inner.sessions.iter().map(|s| s.numbered_at).collect();
+        assert!(given.iter().all(Option::is_some), "each is given its number when it appears");
+        // a fourth, even one its tool calls "shop 1", takes the lowest number nobody has
+        inner.check_in(&shop("d", Some("shop 1"))).unwrap();
+        assert_eq!(called(&inner)[..3], three[..]);
+        assert_eq!(inner.find("d").unwrap().callsign.text(), "shop four");
+        // the first three report again, in another order: nothing is worked out again
+        for id in ["c", "a", "b"] {
+            inner.check_in(&shop(id, None)).unwrap();
+        }
+        assert_eq!(called(&inner)[..3], three[..]);
+        assert_eq!(inner.sessions.iter().take(3).map(|s| s.numbered_at).collect::<Vec<_>>(), given);
+    }
+
+    /// Two computers gave "shop one" before either knew of the other: the agent that had it first keeps it,
+    /// whichever computer it is on, and the newer one takes the next free number.
+    #[test]
+    fn of_two_agents_on_two_computers_given_one_number_the_older_keeps_it() {
+        let mut inner = Inner::default();
+        for id in ["a", "b"] {
+            inner.check_in(&shop(id, None)).unwrap();
+        }
+        // a team he named keeps its name though a computer before this one has a team of it
+        inner.rename_team(&inner.team_at("/x/shop").unwrap(), "shop").unwrap();
+        let a_at = inner.find("a").unwrap().numbered_at.unwrap();
+        // a later computer's newer "shop one": a keeps its number, and the new one is kept off it
+        assert!(!inner.taken_elsewhere(later("one", "far", Some(a_at + 1))));
+        assert_eq!(inner.find("a").unwrap().callsign.text(), "shop one");
+        // an older one there: a gives way, to the lowest number nobody has, and is numbered now
+        assert!(inner.taken_elsewhere(later("one", "far", Some(a_at - 1))));
+        assert_eq!(inner.find("a").unwrap().callsign.text(), "shop three");
+        assert!(inner.find("a").unwrap().numbered_at.unwrap() >= a_at);
+        // given in the same millisecond: the lower id keeps it, on both computers alike
+        let b_at = inner.find("b").unwrap().numbered_at.unwrap();
+        assert!(!inner.taken_elsewhere(later("two", "c", Some(b_at))), "b is before c");
+        assert!(inner.taken_elsewhere(later("two", "a0", Some(b_at))), "a0 is before b");
+        // a computer that does not say when it numbered its agents is from before: the later of the two gives
+        // way, as it always has, so this one keeps its own against a later one and gives way to an earlier one
+        let one = inner.find("b").unwrap().callsign.number.clone();
+        assert!(!inner.taken_elsewhere(later(&one, "old", None)));
+        assert!(inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![numbered(&one)], ..Default::default() }));
+        assert_ne!(inner.find("b").unwrap().callsign.number, one);
+        // a name of its own there wins over a number
+        let mine = inner.find("a").unwrap().callsign.clone();
+        let theirs = Callsign { named: true, ..mine.clone() };
+        assert!(inner.taken_elsewhere(airband_core::radio::Taken { later: vec![theirs], ..Default::default() }));
+        assert_ne!(inner.find("a").unwrap().callsign, mine);
+    }
+
+    #[test]
+    fn the_lowest_free_number_is_given_again_only_once_its_agent_ended_or_was_put_away() {
+        let mut inner = Inner::default();
+        for id in ["a", "b", "c", "d"] {
+            inner.check_in(&shop(id, None)).unwrap();
+        }
+        // b ended for good: its number is the lowest free one
+        inner.remove("b");
+        inner.check_in(&shop("e", None)).unwrap();
+        assert_eq!(inner.find("e").unwrap().callsign.text(), "shop two");
+        // c put away: still called it while it is away, and its number free for a new one
+        assert!(inner.archive("c", true));
+        assert_eq!(inner.find("c").unwrap().callsign.text(), "shop three");
+        inner.check_in(&shop("f", None)).unwrap();
+        assert_eq!(inner.find("f").unwrap().callsign.text(), "shop three");
+        // brought back with its number taken: the next free one
+        assert!(inner.archive("c", false));
+        assert_eq!(inner.find("c").unwrap().callsign.text(), "shop five");
+        // one put away and brought back while its number is free keeps it
+        assert!(inner.archive("d", true));
+        assert!(inner.archive("d", false));
+        assert_eq!(inner.find("d").unwrap().callsign.text(), "shop four");
+        // one carried on in a new process has its own number again, from when it was first given
+        let a_at = inner.find("a").unwrap().numbered_at;
+        inner.remove("a");
+        inner.check_in(&shop("a", None)).unwrap();
+        assert_eq!((inner.find("a").unwrap().callsign.text(), inner.find("a").unwrap().numbered_at), ("shop one".to_string(), a_at));
+    }
+
+    #[test]
+    fn a_name_he_typed_is_never_renumbered() {
+        let mut inner = Inner::default();
+        for id in ["a", "b"] {
+            inner.check_in(&shop(id, None)).unwrap();
+        }
+        let typed = inner.rename_agent("a", "refunds").unwrap();
+        assert_eq!(inner.find("a").unwrap().numbered_at, None, "a name of its own has no number");
+        // new agents, one whose tool asks for the name, agents ending, and another computer's numbers: it keeps it
+        inner.check_in(&shop("c", Some("refunds"))).unwrap();
+        assert!(inner.find("c").unwrap().callsign.numbered());
+        inner.remove("b");
+        inner.check_in(&shop("d", None)).unwrap();
+        inner.taken_elsewhere(later("one", "far", Some(0)));
+        assert!(inner.archive("a", true) && inner.archive("a", false));
+        let now = inner.find("a").unwrap().callsign.clone();
+        assert_eq!((now.text(), now.named), (typed.text(), true));
+        // a number he types is a number, given now
+        assert!(inner.rename_agent("a", "9").unwrap().numbered());
+        assert!(inner.find("a").unwrap().numbered_at.is_some());
+    }
+
+    #[test]
+    fn a_session_kept_from_before_numbers_were_kept_is_given_its_own_now() {
+        let mut inner = Inner::default();
+        for id in ["a", "b", "c"] {
+            inner.check_in(&shop(id, None)).unwrap();
+        }
+        inner.rename_agent("b", "refunds").unwrap();
+        let before = called(&inner);
+        // as an older tower kept them: no time given
+        let kept: Vec<serde_json::Value> = inner.sessions.iter().map(|s| serde_json::to_value(s).unwrap()).map(|mut v| { v.as_object_mut().unwrap().remove("numbered_at"); v }).collect();
+        inner.sessions = serde_json::from_value(serde_json::Value::Array(kept)).unwrap();
+        assert!(inner.sessions.iter().all(|s| s.numbered_at.is_none()));
+        inner.numbers_from_before();
+        assert_eq!(called(&inner), before, "nobody's name changes");
+        assert!(inner.find("a").unwrap().numbered_at.is_some() && inner.find("c").unwrap().numbered_at.is_some());
+        assert_eq!(inner.find("b").unwrap().numbered_at, None);
     }
 }

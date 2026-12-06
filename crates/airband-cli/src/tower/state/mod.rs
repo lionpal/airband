@@ -48,12 +48,15 @@ pub(super) struct Inner {
     pub(super) menus: BTreeMap<String, airband_core::tools::Offers>,
     /// The coding tools he uses, by their rows' ids, as his phone last said. Their order decides nothing.
     pub(super) tools: Vec<String>,
-    /// Names agents go by on his other computers, as a radio last told it. None of this tower's numbered
-    /// agents is called any of them.
-    pub(super) elsewhere: Vec<Callsign>,
-    /// The teams on his other computers, each with which project it is, as a radio last told it: a team here of
-    /// the same project is the same team, and may have the same name.
-    pub(super) elsewhere_teams: Vec<airband_core::radio::KeyedTeam>,
+    /// Names agents go by on his other computers, and the teams there, each with which project it is, as a
+    /// radio last told it ([`airband_core::radio::Taken`]): no new number here is one of them, and a team here
+    /// of the same project as one there is the same team, and may have the same name. Kept, so a tower that
+    /// starts again does not give a number in use there before a radio tells it again.
+    pub(super) elsewhere: airband_core::radio::Taken,
+    /// The numbers of agents that have gone, by the agent's id, with when each was given: one that comes back
+    /// (carried on in a new process, resumed) has its own again while nobody has taken it. Not kept; the
+    /// oldest few are let go.
+    pub(super) numbers_left: BTreeMap<AgentId, (Callsign, u64)>,
     /// What each agent he can see is called, short, as last worked out ([`Inner::called`]): worked out again
     /// only when the callsigns here or on his other computers change.
     pub(super) names: std::cell::RefCell<airband_core::routing::Names>,

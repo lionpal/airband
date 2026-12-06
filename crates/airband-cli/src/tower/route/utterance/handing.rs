@@ -25,6 +25,14 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
         let about = answering(&t.agent.id);
         let content = if about.is_empty() { content.clone() } else { content.replacen("\n\n", &format!("\n\n{about}"), 1) };
         let ids = [message_id.to_string()];
+        // One being taken over: its terminal session is about to end, and the one that carries it on is not
+        // there yet. His words wait here, where he can still take them back, and go to whichever has it once
+        // the take-over is over (`held::take_over`): never to a process that is ending, and never lost.
+        if held::kept_for_take_over(app, &t.agent.id, message_id, &format!("{about}{rest}{files}")) {
+            queued.push(t.agent.id.clone());
+            sent.push(t.clone());
+            continue;
+        }
         let outcome = match &t.agent.deliver {
             // One the tower runs itself gets his words as his own turn, with nothing in front. If it is in the
             // middle of something they wait here, where he can still take them back, until it stops.

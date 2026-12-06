@@ -178,6 +178,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     tasks.run("notes on the way", progress_loop(on(app)));
     tasks.run("what agents are doing", activity_loop(on(app)));
     tasks.run("turns that ended unsaid", settle_loop(on(app)));
+    tasks.run("defaults for new agents", peers::defaults::share_loop(on(app)));
     held::carry_on(app).await;
     watch_tools(app);
     {
@@ -237,7 +238,8 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let (saved, entries) = store.load(LOG_KEEP)?;
     let (seq, rev) = store.last_counts()?;
     let mut inner = Inner::default();
-    (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.given, inner.team_choices) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.given, saved.team_choices);
+    (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.given, inner.team_choices, inner.elsewhere) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.given, saved.team_choices, saved.elsewhere);
+    inner.numbers_from_before();
     inner.counted_before(seq, rev);
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);

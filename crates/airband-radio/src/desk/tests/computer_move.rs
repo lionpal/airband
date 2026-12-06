@@ -40,7 +40,9 @@ fn an_error_that_names_the_device_names_a_pc_as_a_pc() {
     use crate::link::LinkError;
     assert_eq!(LinkError::Ended.told_on(DeviceKind::Pc), "the relay says this pairing was ended; pair this PC again");
     assert_eq!(LinkError::Forgotten.told_on(DeviceKind::Mac), "the relay no longer knows this Mac for that computer; pair this Mac again");
-    assert_eq!(LinkError::Refused(airband_core::radio::wire::Refusal::NotAllowed).told_on(DeviceKind::Pc), "your computer does not let this PC do that");
+    assert_eq!(LinkError::Refused(airband_core::radio::wire::Refusal::not_allowed("")).told_on(DeviceKind::Pc), "your computer does not let this PC do that");
+    // and the reason, when the computer gave one
+    assert_eq!(LinkError::Refused(airband_core::radio::wire::Refusal::not_allowed("only a paired client may add another")).told_on(DeviceKind::Phone), "your computer does not let this phone do that: only a paired client may add another");
     // the phone's words are as they were
     assert_eq!(LinkError::Ended.told_on(DeviceKind::Phone), LinkError::Ended.told());
 }

@@ -572,6 +572,92 @@ final class PenUITests: DemoTestCase {
     }
 }
 
+/// A picture an agent sent, opened full screen from its line: its buttons sit in bars above and below it, never
+/// over it (a screenshot has buttons of its own in the same places); the pen draws on it at once, and Done puts it
+/// in the tray as a photo he picked would be; the keyboard under it opens the box with the picture attached.
+final class AgentPictureUITests: DemoTestCase {
+    private var viewer: XCUIElement { app.descendants(matching: .any).matching(identifier: "viewer").firstMatch }
+    private var markup: XCUIElement { app.descendants(matching: .any).matching(identifier: "markup").firstMatch }
+    private var trayPictures: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "tray picture") }
+
+    /// The demo's shop agent's chat, its newest line with a screenshot it sent, opened full screen.
+    private func open() {
+        launch(["-airband.devAgentPicture", "demo-shop-1", "-airband.devLook", "demo-shop-1"])
+        XCTAssert(app.buttons["Back"].waitForExistence(timeout: 20), "the agent's chat did not open")
+        let picture = app.buttons.matching(NSPredicate(format: "label == 'Picture. Opens full screen.'")).firstMatch
+        XCTAssert(picture.waitForExistence(timeout: 10), "the agent's line shows no picture")
+        for _ in 0..<10 where !viewer.exists {
+            picture.tap()
+            _ = viewer.waitForExistence(timeout: 2)
+        }
+        XCTAssert(viewer.exists, "tapping the agent's picture did not open it full screen")
+    }
+
+    private func shot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func clear(_ button: XCUIElement, of picture: XCUIElement, _ what: String) {
+        XCTAssert(button.waitForExistence(timeout: 5), "\(what) is not there")
+        XCTAssert(button.isHittable, "\(what) cannot be tapped")
+        XCTAssertFalse(button.frame.intersects(picture.frame), "\(what) \(button.frame) is over the picture \(picture.frame)")
+    }
+
+    func testTheViewersButtonsAreInBarsAndNotOverThePicture() {
+        open()
+        shot("viewer agent picture")
+        clear(app.buttons["Close"], of: viewer, "Close")
+        clear(app.buttons["Draw"], of: viewer, "the pen")
+        clear(app.buttons["viewer-mic"], of: viewer, "the microphone")
+        clear(app.buttons["viewer-type"], of: viewer, "the keyboard")
+        // the keyboard is to the right of the microphone, on its row
+        let (mic, type) = (app.buttons["viewer-mic"].frame, app.buttons["viewer-type"].frame)
+        XCTAssertGreaterThan(type.minX, mic.maxX, "the keyboard \(type) is not right of the microphone \(mic)")
+        XCTAssert(type.midY > mic.minY && type.midY < mic.maxY, "the keyboard \(type) is not beside the microphone \(mic)")
+        // and with the pen on, its tools too
+        app.buttons["Draw"].tap()
+        XCTAssert(markup.waitForExistence(timeout: 5), "the pen did not open the picture to draw on")
+        clear(app.buttons["Close"], of: markup, "Close, with the pen on")
+        clear(app.buttons["Undo"], of: markup, "Undo")
+        clear(app.buttons["Color"], of: markup, "the color")
+        clear(app.buttons["viewer-type"], of: markup, "the keyboard, with the pen on")
+    }
+
+    func testThePenOnAnAgentsPictureAttachesItDrawnOn() {
+        open()
+        app.buttons["Draw"].tap()
+        XCTAssert(markup.waitForExistence(timeout: 5), "the pen did not open the picture to draw on")
+        // the pen is on at once: a drag draws
+        markup.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45))
+            .press(forDuration: 0.1, thenDragTo: markup.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.55)))
+        let done = app.buttons["Done"]
+        XCTAssert(done.waitForExistence(timeout: 3), "a line drawn shows no Done")
+        clear(done, of: markup, "Done")
+        shot("viewer agent picture pen")
+        done.tap()
+        XCTAssert(markup.waitForNonExistence(timeout: 5), "Done did not close the picture")
+        XCTAssert(trayPictures.firstMatch.waitForExistence(timeout: 10), "the drawn picture is not in the tray")
+        XCTAssert(steady(2) { self.trayPictures.count == 1 }, "the tray has \(trayPictures.count) pictures, not one")
+        shot("viewer agent picture in the tray")
+    }
+
+    func testTheKeyboardUnderAPictureOpensTheBoxWithItAttached() {
+        open()
+        app.buttons["viewer-type"].tap()
+        XCTAssert(viewer.waitForNonExistence(timeout: 5), "the keyboard did not close the viewer")
+        let field = app.textFields.firstMatch
+        let box = field.waitForExistence(timeout: 5) ? field : app.textViews.firstMatch
+        XCTAssert(box.waitForExistence(timeout: 5), "the keyboard did not open the text box")
+        XCTAssert(trayPictures.firstMatch.waitForExistence(timeout: 10), "the picture is not attached")
+        XCTAssertEqual(trayPictures.count, 1, "the tray has \(trayPictures.count) pictures, not one")
+        XCTAssert(app.descendants(matching: .any)["send-to"].waitForExistence(timeout: 5), "the box does not say who it goes to")
+        shot("viewer agent picture typed")
+    }
+}
+
 /// The live panel (who is at work, slid up from the working line) and the keyboard take turns: never both on
 /// screen, so the keyboard never covers the bottom of the panel.
 final class LivePanelUITests: DemoTestCase {
@@ -621,5 +707,173 @@ final class LivePanelUITests: DemoTestCase {
         XCTAssert(keyboard.waitForExistence(timeout: 8), "the keyboard did not come up")
         XCTAssert(panel.waitForNonExistence(timeout: 5), "the panel stayed open under the keyboard")
         XCTAssert((box.value as? String ?? "").contains("Half a thought"), "what he typed is gone from the box")
+    }
+}
+
+/// The answers under a question: whatever buttons it has, his own words, aloud or typed, are always there. A
+/// question only its agent's own session takes (`answer_apart`) once showed YOLO alone, with no way to answer
+/// in his own words.
+final class AnswerCardUITests: DemoTestCase {
+    /// The question's answer row: the microphone and the keyboard.
+    private func ownWords(_ why: String) {
+        XCTAssert(app.buttons["Answer by voice"].firstMatch.waitForExistence(timeout: 10), "\(why): no Answer by voice")
+        XCTAssert(app.buttons["Type an answer"].firstMatch.exists, "\(why): no Type an answer")
+    }
+
+    func testAQuestionOffersItsAnswersAndHisOwnWords() {
+        launch(["-airband.devLook", "demo-shop-2"])
+        XCTAssert(app.buttons["Merge them"].firstMatch.waitForExistence(timeout: 10), "the question's answers are not there")
+        ownWords("a question")
+    }
+
+    func testAQuestionAnsweredOnlyInItsOwnSessionStillTakesHisOwnWords() {
+        launch(["-airband.devAnswerApart", "YES", "-airband.devLook", "demo-shop-2"])
+        let why = app.staticTexts["Answer this on your computer, or take it over and answer here."].firstMatch
+        XCTAssert(why.waitForExistence(timeout: 10), "the line that says why an answer from here would not count is not there")
+        // its answers, each of which takes the agent over first, then his own words under them
+        XCTAssert(app.buttons["Merge them"].firstMatch.exists, "the answers that take it over are not there")
+        ownWords("a question answered only in its own session")
+        XCTAssertGreaterThan(app.buttons["Type an answer"].firstMatch.frame.minY, app.buttons["Merge them"].firstMatch.frame.minY, "his own words are not under the answers")
+        // typing an answer opens the text box for this question, with no take-over asked
+        app.buttons["Type an answer"].firstMatch.tap()
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Type an answer did not bring up the keyboard")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "typing an answer asked to take the agent over")
+    }
+
+    /// A question once answered is a line like any other: no answers under it, and a tap on it picks its agent
+    /// (the bubble over the buttons), as a tap on a report does, and opens nothing.
+    func testAnAnsweredQuestionIsPickedLikeAnyLine() {
+        launch(["-airband.devLook", "demo-shop-2"])
+        let merge = app.buttons["Merge them"].firstMatch
+        XCTAssert(merge.waitForExistence(timeout: 10), "the question's answers are not there")
+        merge.tap()
+        XCTAssert(merge.waitForNonExistence(timeout: 10), "the answers stayed once it was answered")
+        let deselect = NSPredicate(format: "label CONTAINS %@", "tap to deselect")
+        let bubble = app.descendants(matching: .any).matching(deselect).firstMatch
+        // what he answered picked nothing: let any pick go first, so the bubble seen below is the tap's
+        if bubble.waitForExistence(timeout: 2) { bubble.tap() }
+        XCTAssert(bubble.waitForNonExistence(timeout: 5), "the pick did not go")
+        let question = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Two customer accounts")).firstMatch
+        XCTAssert(question.waitForExistence(timeout: 5), "the answered question is not in the chat")
+        question.tap()
+        XCTAssert(bubble.waitForExistence(timeout: 5), "a tap on the answered question did not pick its agent")
+        XCTAssertFalse(merge.exists, "a tap on the answered question brought its answers back")
+        XCTAssertFalse(app.buttons["Close"].exists, "a tap on the answered question opened what was behind it")
+    }
+
+    /// A request for leave once answered is a line like any other, and its command still reads as code: the marks
+    /// around it are drawn, never shown as backticks.
+    func testAnAnsweredRequestShowsItsCommandAsCode() {
+        launch(["-airband.devLook", "demo-site-1"])
+        let allow = app.buttons["Allow"].firstMatch
+        XCTAssert(allow.waitForExistence(timeout: 10), "the request's Allow is not there")
+        allow.tap()
+        XCTAssert(allow.waitForNonExistence(timeout: 10), "Allow stayed once it was answered")
+        let line = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "rm -r build/old-photos")).firstMatch
+        XCTAssert(line.waitForExistence(timeout: 5), "the answered request is not in the chat")
+        XCTAssertFalse(line.label.contains("`"), "the answered request shows its backticks: \(line.label)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "answered request"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// A request to call a tool is drawn as the call itself, each kind its own way, never its input as JSON; open
+    /// and answered. Screenshots for a look, one per kind.
+    func testARequestToCallAToolIsDrawnAsTheCall() {
+        for kind in ["agent", "files", "start", "tool"] {
+            launch(["-airband.devLook", "demo-site-1", "-airband.devCall", kind])
+            let allow = app.buttons["Allow"].firstMatch
+            XCTAssert(allow.waitForExistence(timeout: 10), "\(kind): the request's Allow is not there")
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "{\"")).firstMatch.exists, "\(kind): the call is shown as JSON")
+            shoot("call \(kind) open")
+            allow.tap()
+            XCTAssert(allow.waitForNonExistence(timeout: 10), "\(kind): Allow stayed once it was answered")
+            shoot("call \(kind) answered")
+            app.terminate()
+        }
+    }
+
+    private func shoot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
+
+/// The + on a team opens one New agent card, filled in as the team has it: its computer, and its folder. Each
+/// row slides to its choices and back, and nothing starts until Start.
+final class NewAgentCardUITests: DemoTestCase {
+    private var card: XCUIElement { app.navigationBars["New agent"] }
+    private var start: XCUIElement { app.buttons["new-agent-start"] }
+    /// The agent whose chat was showing when the card opened, as its menu is labeled.
+    private var shown = ""
+    /// What the demo's computer answers to a start it cannot do (`demo/script.json`, `cannot`).
+    private var refused: XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'once you pair your computer'")).firstMatch }
+
+    /// On the chat of one of the demo shop's agents: its team's + tapped. Answers with the team's name.
+    @discardableResult private func openFromTeam() -> String {
+        launch(["-airband.devLook", "demo-shop-1"])
+        let plus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New agent in '")).firstMatch
+        XCTAssert(plus.waitForExistence(timeout: 20), "the team has no + for a new agent")
+        let team = String(plus.label.dropFirst("New agent in ".count))
+        let menu = app.buttons["agent menu"]
+        shown = menu.waitForExistence(timeout: 5) ? menu.label : ""
+        plus.tap()
+        XCTAssert(card.waitForExistence(timeout: 10), "the + did not open the New agent card")
+        return team
+    }
+
+    private func shot(_ name: String) {
+        if let shots = ProcessInfo.processInfo.environment["AIRBAND_UI_SHOTS"] {
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: shots + "/\(name).png"))
+        }
+    }
+
+    func testTheTeamsPlusOpensTheCardFilledIn() {
+        let team = openFromTeam()
+        let computer = app.buttons["new-agent-computer"]
+        XCTAssert(computer.waitForExistence(timeout: 5), "the card has no Computer row")
+        XCTAssert(until(10) { computer.value as? String == "Demo computer" }, "the computer is not the team's: \(String(describing: computer.value))")
+        let folder = app.buttons["new-agent-folder"]
+        XCTAssert(until(10) { folder.value as? String == team }, "the folder is not the team's: \(String(describing: folder.value))")
+        XCTAssert(start.isEnabled, "Start is off with everything filled in")
+        shot("new-agent-card")
+    }
+
+    func testTheFolderSlidesAndComesBack() {
+        let team = openFromTeam()
+        app.buttons["new-agent-folder"].tap()
+        XCTAssert(app.navigationBars["Folder"].waitForExistence(timeout: 5), "the folder row did not slide to the folders")
+        app.buttons["Choose another folder"].tap()
+        XCTAssert(app.navigationBars["Choose a folder"].waitForExistence(timeout: 5), "no way to walk to another folder")
+        shot("new-agent-folder-walk")
+        app.navigationBars["Choose a folder"].buttons.firstMatch.tap()
+        XCTAssert(app.navigationBars["Folder"].waitForExistence(timeout: 5), "back did not return to the folders")
+        shot("new-agent-folder")
+        // the team's folder on the card's list, not the team's chip in the chat behind the card
+        app.collectionViews.buttons[team].tap()
+        XCTAssert(card.waitForExistence(timeout: 5), "choosing a folder did not return to the card")
+        XCTAssertEqual(app.buttons["new-agent-folder"].value as? String, team, "the chosen folder is not on the card")
+    }
+
+    func testStartStartsTheAgentAndOpensItsChat() {
+        openFromTeam()
+        let menu = app.buttons["agent menu"]
+        XCTAssert(until(10) { self.start.isEnabled }, "Start is off")
+        start.tap()
+        // the start went to the computer: the card waits for the new agent, and Start says so
+        XCTAssert(until(10) { !self.card.exists || (self.start.exists && self.start.label == "Starting\u{2026}") }, "Start did nothing")
+        // the new agent's chat, once it shows up (the demo starts "demo shop 3"), with the card closed
+        XCTAssert(until(15) { !self.card.exists }, "the card did not close")
+        XCTAssert(until(10) { menu.exists && menu.label != self.shown }, "the new agent's chat is not showing")
+    }
+
+    func testCancelStartsNothing() {
+        openFromTeam()
+        app.navigationBars["New agent"].buttons["Cancel"].tap()
+        XCTAssert(until(5) { !self.card.exists }, "Cancel did not close the card")
+        XCTAssert(steady(5) { !self.refused.exists }, "Cancel started an agent")
     }
 }

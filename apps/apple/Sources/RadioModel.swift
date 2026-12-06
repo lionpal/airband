@@ -27,6 +27,8 @@ import AppKit
     var only: String? { view.focus.agent }
     /// What the agent he is looking at is called now.
     var onlyName: String? { only.flatMap { member($0)?.agent.callsign } }
+    /// The New agent card, while it is open: the team it was opened from, if any ([`askNewAgent`]).
+    @Published var newAgentAsk: NewAgentAsk?
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
     @Published var chosenWhole: [String: Bool] = [:]
     /// He reads everything each agent wrote, not the short form, unless he closes one.
@@ -397,9 +399,25 @@ import AppKit
             // development only: `-airband.devPicture upright|wide|two|four` gives what he says in the demo pictures of
             // that shape, made ready as one he attached would be, for a screenshot and the UI test
             if let shape = Dev.text("devPicture"), now.demo { now.feed = now.feed.map { Self.pictured($0, shape) } }
+            // `-airband.devAgentPicture <agent id>`: that agent's newest line comes with a screenshot it sent
+            if let agent = Dev.text("devAgentPicture"), now.demo {
+                let (feed, files) = Self.agentPictured(now.feed, agent)
+                now.feed = feed
+                for (id, path) in files where pictureFiles[id] == nil { pictureFiles[id] = path }
+            }
             // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
             // between agents on the two, so both kinds of header show in a screenshot
             if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
+            // `-airband.devAnswerApart YES` makes the demo's question one its agent takes only in its own session, as
+            // the core marks it when the tower does not run that agent (the demo runs them all)
+            if Dev.flag("devAnswerApart"), now.demo {
+                now.feed = now.feed.map { m in
+                    guard m.open, m.needsYou, !m.permission else { return m }
+                    var m = m
+                    (m.ownSession, m.answerApart) = (true, true)
+                    return m
+                }
+            }
             #endif
             view = now
             #if os(macOS)

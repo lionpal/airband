@@ -62,14 +62,17 @@ struct FeedView: View {
     @State var joined = false
     @State var joinedNote = 0
     /// The sheet that starts a new agent, opened from the screen that has none yet.
-    @State var showNewAgent = false
     /// The hint from the speaker button is up ([`Hints.speaker`]); and it has been shown this run.
     @State var speakerHint = false
     @State var speakerHinted = false
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) var width
-    /// A wide window (an iPad, a Mac): the teams and agents stay open down the left, and the chat has the rest.
-    var wide: Bool { width == .regular && model.paired }
+    /// How wide the window is, measured (not its size class): it changes as the phone turns or unfolds and as Split
+    /// View resizes the window, and the chat keeps its place, its draft and its pick through each change.
+    @State var windowWidth: CGFloat = 0
+    /// A wide window (an unfolded phone held wide, an iPad on its side, a Mac): the teams and agents stay open down
+    /// the left, and the chat has the rest. Narrower (a phone, the unfolded phone held tall, an iPad mini upright)
+    /// has the phone's layout, the list a drawer.
+    var wide: Bool { windowWidth >= Readable.sidebarFrom && model.paired }
     #else
     /// A Mac's window is always wide: the teams and agents stay open down the left, and the chat has the rest.
     var wide: Bool { model.paired }
@@ -93,6 +96,12 @@ struct FeedView: View {
             }
             column.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { g in g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing } action: { windowWidth = $0 }
+        #endif
+        // the window grown wide with the drawer open (turned, unfolded): the list is down the left now, so the drawer
+        // is closed, and does not come back over the chat when it is narrow again
+        .onChange(of: wide) { _, now in if now && model.view.agentsOpen { model.showAgents(false) } }
         .overlay { if !wide && model.paired { drawer } }
         .overlay { live }
         .background(Palette.ground.ignoresSafeArea())
@@ -124,11 +133,11 @@ struct FeedView: View {
         // that ended after the first run closed, the new device come to an invitation he left to send): a sheet of
         // its own until it is over
         .joinSheet(free: !onboarding && !showSetup && !showScan)
-        .sheet(isPresented: $showNewAgent) { NewAgentSheet().joinSheet().environmentObject(model).windowButtons() }
+        .sheet(item: $model.newAgentAsk) { ask in NewAgentSheet(room: ask.room).joinSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
-        .focusedSceneValue(\.feedActions, FeedActions(newAgent: { showNewAgent = true }, settings: { showSetup = true }))
+        .focusedSceneValue(\.feedActions, FeedActions(newAgent: { model.askNewAgent(in: model.room) }, settings: { showSetup = true }))
         #endif
         .stopAlert()
         .task { await ticker.run { model.view.working } }
@@ -201,6 +210,7 @@ struct FeedView: View {
                     blank
                     foot
                 }
+                .readable()
                 .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
             } else {
                 // The chat runs on under the buttons: they sit over it, frosted, and it fades towards the bottom
@@ -229,7 +239,7 @@ struct FeedView: View {
                         }
                         foot
                     }
-                    .frame(maxWidth: .infinity)
+                    .readable()
                     .background(GeometryReader { g in Color.clear.preference(key: BarHeight.self, value: g.size.height) })
                     .background(alignment: .bottom) {
                         LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 0.97 : 0.5), location: typingOpen || !model.tray.isEmpty ? 0.12 : 0.4), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 1 : 0.82), location: 1)], startPoint: .top, endPoint: .bottom)
@@ -296,8 +306,8 @@ struct FeedView: View {
             if Dev.flag("devAgents") { model.showAgents(true) }
             // `-airband.devProse YES` opens a message with every kind of formatting in it
             if Dev.flag("devProse") { showProse = true }
-            // `-airband.devNewAgent YES` opens the sheet that starts a new agent, for a screenshot
-            if Dev.text("devNewAgent") != nil { showNewAgent = true }
+            // `-airband.devNewAgent YES` opens the card that starts a new agent, for a screenshot
+            if Dev.text("devNewAgent") != nil { model.askNewAgent(in: model.room) }
             // `-airband.devLive YES` slides up the live panel a moment after launch (`devLiveFlood` fills it)
             if Dev.flag("devLive") || Dev.flag("devLiveFlood") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showLive(true) } }
         }
@@ -329,8 +339,8 @@ struct FeedView: View {
         // and once his computers are reached, so it opens with them known
         .onChange(of: model.online) { _, online in
             if online, Dev.text("devNewAgent") != nil {
-                showNewAgent = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showNewAgent = true }
+                model.newAgentAsk = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { model.askNewAgent(in: model.room) }
             }
         }
         .sheet(isPresented: $showProse) { ProseSample() }
@@ -344,7 +354,7 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, openLive: { showLive(true) }).scrollTargetLayout()
+                FeedRows(ticker: ticker, openLive: { showLive(true) }).scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
@@ -455,6 +465,20 @@ struct FeedView: View {
 
 }
 
+/// The chat on a big screen: no wider than reads well, in the middle of its column. On a phone, all of it.
+enum Readable {
+    /// The widest the chat's lines, cards and the box he types in go.
+    static let width: CGFloat = 680
+    /// A window at least this wide keeps the list of agents open down its left (an iPad Air 11 upright, 820, does;
+    /// an iPad mini upright, 744 to 756, and the unfolded phone held tall, 669, have the drawer).
+    static let sidebarFrom: CGFloat = 800
+}
+
+extension View {
+    /// At most `Readable.width` wide, centered in the room it has.
+    func readable() -> some View { frame(maxWidth: Readable.width).frame(maxWidth: .infinity) }
+}
+
 /// The list of his agents as a drawer from the left, on a phone: open by its button or a swipe from the left
 /// edge on the view of everyone, closed by a swipe left on it or a tap beside it. It follows the finger, and
 /// settles open or closed by how far and how fast it was pulled. Whether it is open is the core's
@@ -563,10 +587,11 @@ private struct Behind: View {
         VStack(alignment: .leading, spacing: 14) {
             Spacer(minLength: 0)
             ForEach(lines, id: \.id) { m in
-                if m.his { Mine(m: m) } else if m.needsYou { Question(m: m) } else { Report(m: m) }
+                if m.his { Mine(m: m) } else if m.needsYou && m.open { Question(m: m) } else { Report(m: m) }
             }
         }
         .padding(.horizontal, 8).padding(.bottom, 10)
+        .readable()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .clipped()
         .background(Palette.ground)
@@ -613,7 +638,8 @@ private struct FeedRows: View {
                 Group {
                     if m.his {
                         Mine(m: m, follows: following.contains(m.id)).padding(.top, following.contains(m.id) ? -9 : 0)
-                    } else if m.needsYou {
+                    // a question once answered is a line like any other: no card, and a tap picks its agent
+                    } else if m.needsYou && m.open {
                         Question(m: m)
                     } else {
                         Report(m: m)

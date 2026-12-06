@@ -16,7 +16,7 @@ extension FeedView {
     private var statusLine: String? {
         if let line = model.view.composer.line { return line }
         switch model.status {
-        case .listening: return "listening \u{b7} tap to send"
+        case .listening: return "listening \u{b7} \(Words.tap.lowercased()) to send"
         case .sending: return "sending"
         case .speaking(_, let callsign): return callsign ?? "airband"
         // the listening model he chose is getting ready: how far it has got
@@ -331,7 +331,7 @@ extension FeedView {
                 .animation(.easeOut(duration: 0.2), value: model.behind != nil)
                 // a tap on his words closes the microphone and puts them in the box, to finish by hand
                 .onTapGesture { toKeyboard() }
-                .accessibilityLabel("What you said. Tap to edit.").accessibilityAddTraits(.isButton)
+                .accessibilityLabel("What you said. \(Words.tap) to edit.").accessibilityAddTraits(.isButton)
         }
     }
 

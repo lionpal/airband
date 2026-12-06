@@ -610,6 +610,7 @@ fn answered(mut judged: Out, scene: &Scene, listed: &[Listed], marked: Option<us
             task: new.task.trim().to_string(),
             repo,
             name,
+            ..Idea::default()
         });
     }
     if scene.all.is_empty() {

@@ -70,7 +70,14 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .direct button { padding: 0; border: 0; background: none; color: var(--quiet); font: 500 14px var(--sans); cursor: pointer; }
 .direct button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .direct p { margin: 6px 0 0; font-size: 14px; line-height: 1.4; color: var(--quiet); }
+.try { margin-top: 128px; text-align: center; }
+.try h2 { margin: 0 0 26px; font-size: clamp(30px, 3.6vw, 46px); line-height: 1.06; letter-spacing: -0.035em; font-weight: 700; text-wrap: balance; }
+.try button { height: 58px; padding: 0 30px; border: 0; border-radius: 18px; background: var(--ink); color: var(--ground); font: 700 18px var(--sans); cursor: pointer; }
+.try button:hover { opacity: 0.9; }
+.try button:focus-visible { outline: 3px solid var(--signal); outline-offset: 3px; }
 .store { display: inline-flex; align-items: center; height: 54px; padding: 0 24px; border: 1px solid #2A2C2D; border-radius: 16px; background: var(--field); color: var(--ink); font: 600 17px var(--sans); text-decoration: none; white-space: nowrap; }
+.works li small { font-size: 14px; font-weight: 600; }
+.step .other { margin-left: 8px; color: var(--quiet); font-size: 14px; font-weight: 500; white-space: nowrap; }
 .setup { margin-top: -8px; color: var(--ink); font-size: 17px; font-weight: 600; text-decoration: none; }
 .setup:hover { text-decoration: underline; }
 .setup:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
@@ -360,6 +367,11 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .shots figure { margin: 0; min-width: 0; container-type: inline-size; }
 .shots .frame { padding: 2.6cqw; border-radius: 15cqw; border: 1px solid #2A2C2D; background: #000; box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7); }
 .shots img { display: block; width: 100%; height: auto; border-radius: 12.6cqw; }
+.facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.facts li { font-size: 17px; line-height: 1.4; color: var(--quiet); }
+.facts li b { display: block; color: var(--ink); font-weight: 600; font-size: 19px; letter-spacing: -0.01em; }
+.more .sub2 a, .facts a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.more .sub2 a:hover, .facts a:hover { text-decoration: underline; }
 .mem { display: flex; flex-direction: column; gap: 24px; }
 .mem .lab { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; font-size: 16px; line-height: 1.35; color: var(--soft); }
 .mem .lab b { font: 600 22px var(--sans); color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -443,7 +455,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   .more .morewords { order: 1; }
   .get { height: auto; min-height: 54px; padding: 8px 8px 8px 16px; }
   .get code { white-space: normal; overflow-wrap: anywhere; font-size: 13px; line-height: 1.4; }
-  .more .car, .more .mem, .more .shots { order: 2; }
+  .more .car, .more .mem, .more .shots, .more .facts { order: 2; }
   .more.modes { display: block; }
   .car { aspect-ratio: 4 / 3.3; border-radius: 22px; }
   .cp { left: 3%; top: 36%; width: 94%; bottom: 4%; }
@@ -482,7 +494,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
       <p class="sub">Your coding agents reach you on your phone the moment they need you. Just answer out loud.</p>
     </div>
     <div class="steps">
-    <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span></p>
+    <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span> <a class="other" id="other" href="/setup">On Windows?</a></p>
     <div class="get">
       <code id="cmd">curl -fsSL https://airband.dev/install.sh | sh</code>
       <button type="button" id="copy">Copy</button>
@@ -495,7 +507,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     <a class="store" href="https://apps.apple.com/app/id6836560813">Get it on the App Store</a>
     <p class="step"><b>3</b> Scan the code your computer shows. The agents you already run show up, and you can start new ones from your phone.</p>
     <ul class="works" aria-label="Works with">
-      <li>Claude Code</li><li>Codex</li><li>OpenCode</li><li>Antigravity CLI</li>
+      <li>Claude Code</li><li>Codex</li><li>OpenCode</li><li>Antigravity CLI <small>(Gemini)</small></li>
     </ul>
     <a class="setup" href="/setup">Step-by-step setup →</a>
     </div>
@@ -504,7 +516,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     <li><b>Never keep an agent waiting.</b><span>Its question reaches your phone the moment it asks.</span></li>
     <li><b>Skip the wall of text.</b><span>airband shows you the one thing it needs from you.</span></li>
     <li><b>Just say your answer.</b><span>It goes to the right agent.</span></li>
-    <li><b>Works with the agents you already use.</b><span>Nothing changes in how you run them.</span></li>
+    <li><b>Runs on the plans you already pay for.</b><span>Your Claude, ChatGPT or Gemini subscription does the work. airband has no subscription of its own.</span></li>
     <li><b>Every account, one chat.</b><span>No switching logins, no reconnecting each session.</span></li>
     <li><b>Like air traffic control radio.</b><span>Every agent is on one channel and speaks up when it needs you.</span></li>
   </ul>
@@ -578,6 +590,19 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
         <button type="button" class="use" id="usedirect">Pair this way ↑</button>
       </figure>
     </div>
+  </section>
+
+  <section class="more perf">
+    <div class="morewords">
+      <h2>Using it at work.</h2>
+      <p class="sub2">What a security team asks about, answered plainly. <a href="/architecture#work">The full list for a security review →</a></p>
+    </div>
+    <ul class="facts">
+      <li><b>No accounts.</b>Nothing to sign in to. We hold no list of your devices and nothing you or your agents say.</li>
+      <li><b>It can run with none of it touching our servers.</b>Pair without the relay, and use the speech models that run on the phone.</li>
+      <li><b>End-to-end encrypted with the relay.</b>The relay carries sealed messages it cannot open.</li>
+      <li><b>Open source.</b>Apache 2.0, the relay included. Read it, or host the relay yourself.</li>
+    </ul>
   </section>
 
   <section class="more perf">
@@ -699,6 +724,11 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
   </section>
 
+  <section class="try">
+    <h2>Never keep an agent waiting.</h2>
+    <button type="button" id="try">Try airband now ↑</button>
+  </section>
+
   <p class="foot">airband is not affiliated with Anthropic, OpenAI, OpenCode or Google. Claude is a trademark of Anthropic; Codex is a trademark of OpenAI. <a href="/help">Help</a> · <a href="/architecture">How it works</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
 </div>
 
@@ -712,7 +742,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   const show = () => {
     if (!commands) return;
     document.getElementById("cmd").textContent = windows ? (relay ? commands.windows : commands.windows_without_relay) : (relay ? commands.start : commands.start_without_relay);
-    if (windows) document.getElementById("where").textContent = "On your Windows computer, in PowerShell";
+    if (windows) { document.getElementById("where").textContent = "On your Windows computer, in PowerShell"; document.getElementById("other").textContent = "On Mac or Linux?"; }
     document.getElementById("direct").parentElement.hidden = false;
   };
   fetch("/install.json")
@@ -729,6 +759,10 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   };
   direct.addEventListener("click", () => choose(!relay));
   // further down, under "Without the relay": the same choice, made here and shown with the command it gives
+  document.getElementById("try").addEventListener("click", () => {
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.querySelector(".steps").scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
+  });
   document.getElementById("usedirect").addEventListener("click", () => {
     choose(false);
     document.getElementById("cmd").closest(".get").scrollIntoView({ behavior: "smooth", block: "center" });

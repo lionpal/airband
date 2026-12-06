@@ -93,6 +93,7 @@ pub(super) fn tell_owed(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Stat
     super::peers::tell_peers(shared, radio, station, epoch);
     tell_teams(shared, radio, station, epoch);
     super::clients::tell_me(shared, radio, station, epoch);
+    super::new_agents::tell_defaults(shared, radio, station, epoch);
 }
 
 /// Tell one computer his choices about his teams, whole, if it has not taken them yet.

@@ -186,7 +186,7 @@ mod tests {
         (app, keys)
     }
     const WRITTEN: &str = "I rebuilt the importer, ran all of its tests, and they pass. The old one is gone.";
-    const SUMMARY: &str = r#"{"say":"The importer is rebuilt and its tests pass.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":false}"#;
+    const SUMMARY: &str = r#"{"say":"The importer is rebuilt and its tests pass.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"answer_in":"here","as_written":false}"#;
 
     /// Each notification the phone was sent for the line, opened, with whether it was shown softly; once every send
     /// begun has been made.
@@ -273,7 +273,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_slow_summary_that_calls_it_routine_leaves_it_in_the_chat() {
         let (app, _keys) = waking("deadline-slow-fyi");
-        let routine = r#"{"say":"Still building.","kind":"fyi","options":[],"recommended":null,"read":null,"background":true,"own_session":false,"as_written":false}"#;
+        let routine = r#"{"say":"Still building.","kind":"fyi","options":[],"recommended":null,"read":null,"background":true,"answer_in":"here","as_written":false}"#;
         let model = FakeModel::answers(Ok(routine)).taking(Duration::from_secs(60));
         judge_one(&app, &model, &app.cfg(), "l1", &item(&app)).await;
         assert_eq!(words(&app), "Still building.");
@@ -323,7 +323,7 @@ mod tests {
         let item = peer_item(&app);
         assert!(item.peer, "the judge is told it is between agents");
         // however long the summary takes, and whatever the model calls it, it is a note
-        let asks = r#"{"say":"The importer is merged and its tests pass.","kind":"needs-you","options":["Yes","No"],"recommended":0,"read":"the commit list","background":false,"own_session":false,"as_written":false}"#;
+        let asks = r#"{"say":"The importer is merged and its tests pass.","kind":"needs-you","options":["Yes","No"],"recommended":0,"read":"the commit list","background":false,"answer_in":"here","as_written":false}"#;
         let model = FakeModel::answers(Ok(asks)).taking(Duration::from_secs(60));
         judge_one(&app, &model, &app.cfg(), "p1", &item).await;
         assert!(crate::lock::held(&model.heard)[0].contains(super::super::BETWEEN_AGENTS), "the model is told it is not to him");
@@ -357,7 +357,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_line_the_model_gives_him_whole_says_so_to_his_phone() {
         let (app, _keys) = waking("given-whole");
-        let whole = r#"{"say":"The importer is rebuilt.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":true}"#;
+        let whole = r#"{"say":"The importer is rebuilt.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"answer_in":"here","as_written":true}"#;
         judge_one(&app, &FakeModel::answers(Ok(whole)), &app.cfg(), "l1", &item(&app)).await;
         let inner = app.read();
         let m = inner.message(&inner.log[0]);

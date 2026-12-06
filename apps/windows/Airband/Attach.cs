@@ -170,6 +170,38 @@ sealed class Tray(Radio radio)
         Prepared(item, made, source, making);
     }
 
+    /// A photo in the tray, to see full size and draw on: the file made ready from it. Nothing for a video or a file.
+    public static string? Drawable(TrayItem item) => !item.Video && item.File == null && item.Made is { } made && System.IO.File.Exists(made) ? made : null;
+
+    /// He drew on a photo in the tray: the picture with his lines takes its place. The new one is given its id
+    /// before the old one is let go of, so it goes to the same computer and the tray never loses a picture: when
+    /// the core will not take the new one, the old one stays as it was.
+    public async void MarkUp(TrayItem item, byte[] drawn)
+    {
+        var made = await Task.Run(() => Prepare.Photo(drawn, item.Number));
+        if (!Items.Contains(item) || made.Failed)
+        {
+            Prepare.Remove(made.Failed ? null : made.File);
+            if (Items.Contains(item)) radio.Show(AirbandRadioMethods.InkWords().NotAdded);
+            return;
+        }
+        var focus = radio.View?.Focus;
+        string fresh;
+        try { fresh = radio.Desk.AttachLater(null, focus?.Room, focus?.Agent); }
+        catch (uniffi.airband_radio.UniffiException e)
+        {
+            Prepare.Remove(made.File);
+            radio.Show(Radio.Wrong(e, AirbandRadioMethods.InkWords().NotAdded));
+            return;
+        }
+        if (item.Attachment is { } old) radio.Desk.Detach(old);
+        item.Attachment = fresh;
+        item.Seen = false;
+        item.Why = null;
+        item.Making = Guid.NewGuid();
+        Prepared(item, made, null, item.Making);
+    }
+
     /// Made ready (or not): handed to the core under the id it gave when he picked it. It goes with the message he
     /// sent it with, or, still in the tray, with his next one. One a newer trim replaced is thrown away.
     void Prepared(TrayItem item, Made made, string? source, Guid making)

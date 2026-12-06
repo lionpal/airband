@@ -79,7 +79,7 @@ extension FocusedValues {
     @Entry var feedActions: FeedActions?
 }
 
-/// The menus: the grid, a new agent, Settings, and talking, each with its key.
+/// The menus: the grid, a new agent, Settings, talking and typing, each with its key.
 struct MacCommands: Commands {
     @ObservedObject var model: RadioModel
     @FocusedValue(\.feedActions) private var actions
@@ -106,6 +106,10 @@ struct MacCommands: Commands {
             Button(model.listening ? "Send" : "Talk") { Task { await model.talk() } }
                 .keyboardShortcut(.space, modifiers: .option)
                 .disabled(!model.paired || (!model.micOpens && !model.listening))
+            // as the keyboard button: the box he types in, focused
+            Button("Type") { model.typeNow = true }
+                .keyboardShortcut("t")
+                .disabled(!model.paired || grid.on)
             Button("Everyone") { model.look() }
                 .keyboardShortcut("0")
                 .disabled(!model.paired)

@@ -123,7 +123,7 @@ impl Serve {
         let via = Via::RelayKept;
         // another computer calls and waits for its answer: it never leaves a request for later
         if self.who != super::Who::Radio {
-            return self.refused(call, via, Refusal::NotAllowed);
+            return self.refused(call, via, super::super::Shut::NotKeptForPeers.refusal());
         }
         // something he said, read as what it is: its id, as the tower takes it
         let said: Option<String> = (call.method == airband_core::radio::wire::Method::Post && call.path == <airband_core::radio::wire::at::Utterance as airband_core::radio::wire::Endpoint>::PATH).then(|| serde_json::from_value::<airband_core::radio::Utterance>(call.body.clone()).ok()).flatten().map(|u| u.id.into_string()).filter(|id| !id.is_empty());
@@ -187,6 +187,19 @@ impl Serve {
         }
     }
 
+    /// A paired radio's request, opened, as the routes get it: who it is from and that it was sealed with its
+    /// pairing's key, put on it here and nowhere else, so nothing sent can say them. The one place this is done:
+    /// one that came through the relay and one that came straight over his network are the same request to every
+    /// route ([`Via`] says only how it came).
+    fn opened(&self, call: &Call, via: Via, now: bool) -> Result<Request<Body>, axum::http::Error> {
+        let body = if call.body.is_null() { Body::empty() } else { Body::from(serde_json::to_vec(&call.body).unwrap_or_default()) };
+        let mut req = Request::builder().method(call.method.as_str()).uri(&call.path).header("authorization", airband_core::token::as_bearer(&self.app.cfg().radio_token)).header(VIA_HEADER, via.header()).header(airband_core::radio::SCHEMA_HEADER, &call.schema).extension(super::super::http::RadioId(self.keys.channel.clone())).extension(super::super::http::Sealed).header("content-type", "application/json");
+        if now {
+            req = req.header(PRESENCE_HEADER, serde_json::to_string(&call.presence).unwrap_or_default());
+        }
+        req.body(body)
+    }
+
     /// A request the tower will not run, and the line that says so: which pairing, how it came, and why.
     fn refused(&self, call: &Call, via: Via, no: Refusal) -> (u16, Value) {
         log(format!("refused a request from {} by {} ({} {}, {}): {}", self.tag, via.words(), call.method, call.path.split('?').next().unwrap_or_default(), no.status(), no.reason().unwrap_or("no reason given")));
@@ -194,23 +207,19 @@ impl Serve {
     }
 
     /// Run a radio's request through the same routes the local port serves. Only the radio's routes: a paired
-    /// phone cannot post agent events or read the status page.
+    /// phone cannot post agent events or read the status page. Every method of them: which method a route takes
+    /// is the route's to say (`PUT settings` is one), and the router answers one it does not take.
     /// `now`: the request was made just now, so where its radio said it stands is where it stands. One the relay
     /// kept says where the radio stood when he said it, which is not news.
-    async fn dispatch(&self, call: &Call, via: Via, now: bool) -> (u16, Value) {
+    pub(super) async fn dispatch(&self, call: &Call, via: Via, now: bool) -> (u16, Value) {
         // opened with a pair's key: the peer routes alone, by which key opened it, and never this router
         if let super::Who::Peer(pair) = &self.who {
             return super::super::peers::inbound::answer(&self.app, pair, call).await;
         }
-        if !call.path.starts_with(airband_core::radio::PATH) || !matches!(call.method, airband_core::radio::wire::Method::Get | airband_core::radio::wire::Method::Post) {
-            return self.refused(call, via, Refusal::NotAllowed);
+        if !call.path.starts_with(airband_core::radio::PATH) {
+            return self.refused(call, via, super::super::Shut::NotARadioRoute.refusal());
         }
-        let body = if call.body.is_null() { Body::empty() } else { Body::from(serde_json::to_vec(&call.body).unwrap_or_default()) };
-        let mut req = Request::builder().method(call.method.as_str()).uri(&call.path).header("authorization", airband_core::token::as_bearer(&self.app.cfg().radio_token)).header(VIA_HEADER, via.header()).header(airband_core::radio::SCHEMA_HEADER, &call.schema).extension(super::super::http::RadioId(self.keys.channel.clone())).extension(super::super::http::Sealed).header("content-type", "application/json");
-        if now {
-            req = req.header(PRESENCE_HEADER, serde_json::to_string(&call.presence).unwrap_or_default());
-        }
-        let Ok(req) = req.body(body) else {
+        let Ok(req) = self.opened(call, via, now) else {
             return self.refused(call, via, Refusal::BadAsk { reason: "that request cannot be made into one this computer can run".into() });
         };
         let Ok(res) = self.router.clone().oneshot(req).await;
