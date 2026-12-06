@@ -400,13 +400,15 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // and whose message to him was the newest when he began: nothing when it is addressed already, or when that
         // agent is not in the room he said them in
         let began_after = began.filter(|_| !tagged && re.is_none() && agent.is_none()).filter(|b| room.as_ref().is_none_or(|r| state.everyone().iter().any(|a| a.id == b.agent && a.room == *r)));
+        // and the last lines in front of him, with who said each, on every computer: on the same terms
+        let recent = if tagged || re.is_some() || agent.is_some() { Vec::new() } else { state.recent(room.as_deref()) };
         // Everything in the tray is this message's from now on, and the tray is empty: what is still being made
         // ready or on its way goes on for this message alone, and the words wait for it. They go once each of
         // their files has got there, and after any words he sent before them to the same computer.
         bind(shared, &mut state, &id, &pick);
         let going = looks(&state, state.uploads.iter().filter(|u| u.with(&id)));
         keep_looks(&mut state, &id, going);
-        state.after_files.push(AfterFiles { id: id.clone(), station: pick, out: Outgoing { re, scope, label, others, to, began_after, ..line(body) }, said: said.clone() });
+        state.after_files.push(AfterFiles { id: id.clone(), station: pick, out: Outgoing { re, scope, label, others, to, began_after, recent, ..line(body) }, said: said.clone() });
         settled(&mut state)
     };
     go(shared, leaving);

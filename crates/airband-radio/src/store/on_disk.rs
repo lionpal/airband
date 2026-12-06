@@ -156,6 +156,8 @@ pub(crate) struct KeptOutgoing {
     #[serde(default)]
     began_after: Option<KeptLastToHim>,
     #[serde(default)]
+    recent: Vec<KeptRecent>,
+    #[serde(default)]
     tries: u32,
     #[serde(default)]
     last_tried: u64,
@@ -176,6 +178,20 @@ pub(crate) struct KeptOutgoing {
 struct KeptLastToHim {
     message: String,
     agent: String,
+}
+
+/// A line of the chat he was looking at when he sent it, as an outbox entry keeps it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct KeptRecent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    his: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    to: Vec<String>,
+    said: String,
+    #[serde(default)]
+    ago: u64,
 }
 
 /// An agent on another of his computers, as an outbox entry keeps it.
@@ -284,14 +300,14 @@ enum KeptNotReachable {
 
 impl From<&Outgoing> for KeptOutgoing {
     fn from(o: &Outgoing) -> Self {
-        let Outgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, began_after, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o.clone();
-        KeptOutgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(KeptOther::from).collect(), to, act: act.map(KeptAct::from), answers, spoken, picks, began_after: began_after.map(|crate::LastToHim { message, agent }| KeptLastToHim { message, agent }), tries, last_tried, trail, undelivered: undelivered.map(KeptNotDelivered::from), sent_from, stage, taken_at }
+        let Outgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, began_after, recent, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o.clone();
+        KeptOutgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(KeptOther::from).collect(), to, act: act.map(KeptAct::from), answers, spoken, picks, began_after: began_after.map(|crate::LastToHim { message, agent }| KeptLastToHim { message, agent }), recent: recent.into_iter().map(KeptRecent::from).collect(), tries, last_tried, trail, undelivered: undelivered.map(KeptNotDelivered::from), sent_from, stage, taken_at }
     }
 }
 impl From<KeptOutgoing> for Outgoing {
     fn from(o: KeptOutgoing) -> Self {
-        let KeptOutgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, began_after, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o;
-        Outgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(Into::into).collect(), to, act: act.map(Into::into), answers, spoken, picks, began_after: began_after.map(|KeptLastToHim { message, agent }| crate::LastToHim { message, agent }), tries, last_tried, trail, undelivered: undelivered.map(Into::into), sent_from, stage, taken_at }
+        let KeptOutgoing { id, text, re, at, scope, label, attachments, others, to, act, answers, spoken, picks, began_after, recent, tries, last_tried, trail, undelivered, sent_from, stage, taken_at } = o;
+        Outgoing { id, text, re, at, scope, label, attachments, others: others.into_iter().map(Into::into).collect(), to, act: act.map(Into::into), answers, spoken, picks, began_after: began_after.map(|KeptLastToHim { message, agent }| crate::LastToHim { message, agent }), recent: recent.into_iter().map(Into::into).collect(), tries, last_tried, trail, undelivered: undelivered.map(Into::into), sent_from, stage, taken_at }
     }
 }
 
@@ -299,6 +315,18 @@ impl From<airband_core::radio::Other> for KeptOther {
     fn from(o: airband_core::radio::Other) -> Self {
         let airband_core::radio::Other { id, callsign, group, team, badge, said, ago } = o;
         KeptOther { id: id.into_string(), callsign, group, team: team.into_string(), badge, said, ago }
+    }
+}
+impl From<airband_core::radio::RecentLine> for KeptRecent {
+    fn from(r: airband_core::radio::RecentLine) -> Self {
+        let airband_core::radio::RecentLine { agent, his, to, said, ago } = r;
+        KeptRecent { agent: agent.map(|a| a.into_string()), his, to: to.into_iter().map(|a| a.into_string()).collect(), said, ago }
+    }
+}
+impl From<KeptRecent> for airband_core::radio::RecentLine {
+    fn from(r: KeptRecent) -> Self {
+        let KeptRecent { agent, his, to, said, ago } = r;
+        airband_core::radio::RecentLine { agent: agent.map(Into::into), his, to: to.into_iter().map(Into::into).collect(), said, ago }
     }
 }
 impl From<KeptOther> for airband_core::radio::Other {
