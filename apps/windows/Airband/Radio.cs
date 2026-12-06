@@ -87,6 +87,7 @@ sealed partial class Radio : DeskHost
         // the core says whether anything on the screens changed: only then is anything drawn again
         var change = Desk.Update();
         VoiceRefresh();
+        JoinRefresh();
         if (change.View is not { } now) return;
         View = now;
         Changed?.Invoke();

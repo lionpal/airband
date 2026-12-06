@@ -67,6 +67,7 @@ sealed partial class FirstRunPanel : Grid
         demo.Click += (_, _) => radio.TryDemo();
         links.Children.Add(demo);
         foot.Children.Add(links);
+        SetUpJoin(foot);
         SetRow(foot, 2);
         column.Children.Add(foot);
         Children.Add(column);
@@ -89,6 +90,9 @@ sealed partial class FirstRunPanel : Grid
         if (!Open || radio.Settings?.FirstRun is not { } run) return;
         // paired on the computer's screen, by a link or in the demo: fetch what he chose and finish
         if (run.Done) { Finish(); return; }
+        // set up from his phone: the code fills the screen until his computers have paired this PC
+        if (joining) { Ways(); return; }
+        steps.Visibility = go.Visibility = Visibility.Visible;
         steps.Children.Clear();
         for (var i = 0u; i < run.Steps; i++)
             steps.Children.Add(new Border { Height = 4, Width = Math.Max(24, 500.0 / run.Steps - 6), CornerRadius = new CornerRadius(2), Background = Palette.Brush(i <= run.At ? Palette.Ink : Palette.Raised) });
@@ -97,6 +101,7 @@ sealed partial class FirstRunPanel : Grid
         {
             drawnAt = run.At;
             wrong.Text = "";
+            LeaveJoin();
             page.Children.Clear();
             demo.Visibility = Visibility.Collapsed;
             (tools, picker) = (null, null);
@@ -134,6 +139,7 @@ sealed partial class FirstRunPanel : Grid
         go.Style = (Style)Application.Current.Resources[run.CanGo ? "AccentButtonStyle" : "DefaultButtonStyle"];
         back.Visibility = run.Back ? Visibility.Visible : Visibility.Collapsed;
         paste.Visibility = run.Paste && !scan ? Visibility.Visible : Visibility.Collapsed;
+        Ways();
     }
 
     static StackPanel PasteWords()
@@ -164,6 +170,8 @@ sealed partial class FirstRunPanel : Grid
         site.Children.Add(buttons);
         page.Children.Add(new Border { Child = site, Padding = new Thickness(16), CornerRadius = new CornerRadius(16), Background = Palette.Brush(Palette.Card), BorderBrush = Palette.Brush(Palette.Raised), BorderThickness = new Thickness(1) });
         page.Children.Add(new TextBlock { Text = Radio.Said.ComputerThen, FontSize = 15, Foreground = Palette.Brush(Palette.Soft), TextWrapping = TextWrapping.Wrap });
+        // or, with airband on his phone already, the code for it beside Paste link
+        JoinBeside();
         demo.Visibility = Visibility.Visible;
     }
 
@@ -212,6 +220,8 @@ sealed partial class FirstRunPanel : Grid
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         Open = false;
+        LeaveJoin();
+        (joining, join) = (false, null);
         page.Children.Clear();
         (tools, picker, drawnAt) = (null, null, null);
         radio.Desk.FirstRunClose();

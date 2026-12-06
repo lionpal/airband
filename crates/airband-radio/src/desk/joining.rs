@@ -724,3 +724,45 @@ impl Joining {
         self.code.link()
     }
 }
+
+/// The words around adding a device and his list of clients that are not in a view: every host says the same.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct JoinWords {
+    /// Under Continue on the first screen of the first run: skip the setup and show the code for his phone.
+    pub already: String,
+    /// Settings: show a code for his phone to scan, beside the way to paste a link.
+    pub show_code: String,
+    pub show_code_note: String,
+    /// Settings: invite a new device.
+    pub pair_new: String,
+    pub pair_new_note: String,
+    /// Settings: his list of clients, and the line under it.
+    pub clients: String,
+    pub clients_note: String,
+    /// What the system's own unlock says it is asked for: adding, and disconnecting.
+    pub owner_add: String,
+    pub owner_disconnect: String,
+    /// Copy's words once it copied.
+    pub copied: String,
+    /// While his computers are asked.
+    pub asking: String,
+}
+
+/// The words around adding a device and his list of clients, for this kind of device.
+#[uniffi::export]
+pub fn join_words(on: DeviceKind) -> JoinWords {
+    let this = on.this();
+    JoinWords {
+        already: "I already use airband on my phone".into(),
+        show_code: "Show a code for your phone".into(),
+        show_code_note: format!("Your phone adds {this} to every computer it\u{2019}s paired with: Settings \u{2192} Add a computer or app."),
+        pair_new: "Pair new client".into(),
+        pair_new_note: "Show an invitation for a new phone or computer, then add it to every computer here.".into(),
+        clients: "Clients".into(),
+        clients_note: "Every phone and app paired with your computers.".into(),
+        owner_add: "Confirm it\u{2019}s you to add a device to your computers".into(),
+        owner_disconnect: "Confirm it\u{2019}s you to disconnect a device from your computers".into(),
+        copied: "Copied".into(),
+        asking: "Asking your computers\u{2026}".into(),
+    }
+}
