@@ -1,0 +1,41 @@
+package dev.airband.app
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import uniffi.airband_radio.isPairingLink
+
+/// The one window: the chat, or the first run until a computer is paired. A pairing link it is opened with is
+/// taken as `airband pair` printed it.
+class MainActivity : ComponentActivity() {
+    private val radio by lazy { Radio.get() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        opened(intent)
+        setContent { App(radio) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        opened(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        radio.setFront(true)
+    }
+
+    override fun onPause() {
+        radio.setFront(false)
+        super.onPause()
+    }
+
+    private fun opened(intent: Intent?) {
+        val link = intent?.dataString ?: return
+        if (isPairingLink(link)) radio.pair(link)
+    }
+}

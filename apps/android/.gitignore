@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+# made by scripts/build-android.sh: the core's libraries and its Kotlin module
+Generated/
+app/src/main/jniLibs/
+*.keystore

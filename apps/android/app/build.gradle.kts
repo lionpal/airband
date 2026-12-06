@@ -1,0 +1,69 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "dev.airband.app"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "dev.airband.app"
+        // Android 8: the oldest the core's TLS and the app's audio need
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.3"
+        // the core is built for real phones (arm64) and for the emulator on a PC (x86_64)
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    // One app, two builds that differ only in what wakes the phone: Google's push (Firebase) for the Play
+    // Store, Huawei's (Push Kit) for AppGallery, where phones have no Google services
+    flavorDimensions += "store"
+    productFlavors {
+        create("play") { dimension = "store" }
+        create("huawei") { dimension = "store" }
+    }
+
+    sourceSets {
+        getByName("main") {
+            // what scripts/build-android.sh made: the core's Kotlin module and its libraries
+            java.srcDir("../Generated/kotlin")
+            jniLibs.srcDir("../Generated/jniLibs")
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true }
+    packaging { jniLibs { useLegacyPackaging = false } }
+}
+
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
+dependencies {
+    // how the core's Kotlin module calls into it
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    val compose = platform("androidx.compose:compose-bom:2025.06.01")
+    implementation(compose)
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
+    implementation("androidx.lifecycle:lifecycle-process:2.9.1")
+    implementation("androidx.core:core-ktx:1.16.0")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+}
