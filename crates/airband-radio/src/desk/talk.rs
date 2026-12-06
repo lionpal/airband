@@ -180,7 +180,7 @@ impl Turn {
                     self.heard();
                     return;
                 }
-                let _kept = deliver_his(&self.shared, text, aim.re, aim.room, aim.agent, take.clone());
+                let _kept = deliver_his(&self.shared, text, aim.re, aim.room, aim.agent, take.clone(), aim.began);
                 // he cancelled it as it went into the outbox: it is taken back before it is tried
                 if let Some(take) = take.filter(|t| !self.shared.senses.takes.has(t)) {
                     take_back(&self.shared, &take);
@@ -246,7 +246,7 @@ impl Desk {
     pub fn talk(&self, re: Option<String>, room: Option<String>, agent: Option<String>) -> MicTap {
         // before the state is held: the chooser has locks of its own
         let waits = self.shared.mic_waits();
-        let (radio, n, re) = {
+        let (radio, n, re, began) = {
             let mut state = self.shared.state.lock().unwrap();
             match state.mic {
                 Mic::Open(n) => {
@@ -292,11 +292,13 @@ impl Desk {
             state.mic = Mic::Open(n);
             state.turn_aimed = re.is_some() || agent.is_some();
             state.recording.unheard = false;
-            (radio, n, re)
+            // he begins now: the agent's message to him that is the newest now is the one, whatever comes while
+            // he speaks
+            (radio, n, re, state.last_to_him())
         };
         self.shared.host.changed();
         // what he says is on the phone from its first sample, whenever the listening comes for it
-        let aim = crate::takes::Aim { re, room, agent };
+        let aim = crate::takes::Aim { re, room, agent, began };
         let capture = Arc::new(self.shared.senses.takes.capture(aim));
         let cancelled = {
             let mut state = self.shared.state.lock().unwrap();
@@ -335,7 +337,7 @@ impl Desk {
         let Some(was) = takes.aim(&take) else { return };
         let re = if re.is_none() && was.agent == agent { was.re } else { re };
         let aimed = re.is_some() || agent.is_some();
-        takes.aim_at(&take, crate::takes::Aim { re, room: None, agent });
+        takes.aim_at(&take, crate::takes::Aim { re, room: None, agent, began: was.began });
         self.shared.state.lock().unwrap().turn_aimed = aimed;
         self.shared.host.changed();
     }

@@ -260,13 +260,18 @@ impl Desk {
     /// What is in the box he types in, and the one agent his words would go to (the one he is looking at, or the
     /// one whose message he picked); none when they would not go to one. Told whenever either changes, and when
     /// the roster does. While the box holds `/` and the start of a name, the view offers that agent's commands
-    /// ([`DeskView::commands`]); its list is fetched before then, as soon as his words would go to it.
+    /// ([`DeskView::commands`]); its list is fetched before then, as soon as his words would go to it. The first
+    /// letter in an empty box is when he began them ([`super::began`]).
     pub fn typing(&self, text: String, agent: Option<String>) {
         // The lists above the box (commands, agents for an "@" word) are the only things on screen that go by what
         // the box holds. The host is told only when one is different: a letter typed into a message draws nothing
         // again.
         let lists = |state: &State| (view(state), super::mention::view(state));
-        let before = lists(&self.shared.state.lock().unwrap());
+        let before = {
+            let mut state = self.shared.state.lock().unwrap();
+            state.box_holds(&text);
+            lists(&state)
+        };
         box_now(&self.shared, text, agent);
         let after = lists(&self.shared.state.lock().unwrap());
         if before != after {
