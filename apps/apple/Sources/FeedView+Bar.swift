@@ -138,12 +138,15 @@ extension FeedView {
             TextField("", text: $draft, prompt: Text(placeholder).foregroundColor(Palette.quiet), axis: .vertical)
                 .lineLimit(1...4).focused($typing).font(.system(size: 17)).id(boxMade)
                 // room above and below, so lines never touch the box's edge; one line is as tall as the buttons
-                .padding(.horizontal, 14).padding(.vertical, 14).frame(minHeight: 54)
+                .padding(.horizontal, 14).padding(.vertical, 14).frame(minWidth: 96, minHeight: 54)
                 .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
             // what he pasted is something to send with nothing typed
             let empty = draft.isBlank && model.view.composer.pasted == nil
             // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
             let shows = empty ? boxSend : nil
+            // who it goes to, when the core says that is settled: on the button, beside the arrow
+            let sendTo = !empty && shows == nil ? model.view.composer.sendTo : nil
+            let sendLabel = sendTo.map { "Send to \($0.name)" } ?? "Send"
             Button {
                 if shows == .failed, let last = model.view.sending.last {
                     boxSend = .going
@@ -164,26 +167,43 @@ extension FeedView {
                     boxSend = back == nil ? .going : nil
                 }
             } label: {
-                ZStack {
-                    switch shows {
-                    case .going: ProgressView().tint(Palette.ground)
-                    case .there: Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).transition(.scale.combined(with: .opacity))
-                    case .failed: Image(systemName: "arrow.clockwise").font(.system(size: 20, weight: .bold))
-                    case nil: Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 22, weight: .bold))
+                if let sendTo {
+                    HStack(spacing: 7) {
+                        if let badge = sendTo.badge {
+                            Badge(text: badge, colour: sendTo.colour, size: 24)
+                        } else {
+                            RoundedRectangle(cornerRadius: 3).fill(Palette.team(sendTo.colour)).frame(width: 10, height: 10)
+                        }
+                        // the core cut the name to fit beside the box, even on the narrowest phone
+                        Text(sendTo.short).font(.system(size: 15, weight: .semibold)).lineLimit(1).fixedSize()
+                        Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
                     }
-                }
-                .frame(width: 54, height: 54).background(empty && shows == nil ? Palette.raised : Palette.ink, in: Circle())
-                .foregroundStyle(empty && shows == nil ? Palette.ink : Palette.ground)
-                // the microphone, while the listening model gets ready: how far, as around the big one. Only while it
-                // is the microphone: never around the send button or a tick
-                .overlay {
-                    if empty && shows == nil, let readying = model.micReadying {
-                        MicRing(readying: readying, width: 3).frame(width: 62, height: 62).allowsHitTesting(false)
+                    .padding(.leading, 15).padding(.trailing, 17).frame(height: 54)
+                    .background(Palette.ink, in: Capsule()).foregroundStyle(Palette.ground)
+                    .transition(.opacity)
+                } else {
+                    ZStack {
+                        switch shows {
+                        case .going: ProgressView().tint(Palette.ground)
+                        case .there: Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).transition(.scale.combined(with: .opacity))
+                        case .failed: Image(systemName: "arrow.clockwise").font(.system(size: 20, weight: .bold))
+                        case nil: Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 22, weight: .bold))
+                        }
                     }
+                    .frame(width: 54, height: 54).background(empty && shows == nil ? Palette.raised : Palette.ink, in: Circle())
+                    .foregroundStyle(empty && shows == nil ? Palette.ink : Palette.ground)
+                    // the microphone, while the listening model gets ready: how far, as around the big one. Only while it
+                    // is the microphone: never around the send button or a tick
+                    .overlay {
+                        if empty && shows == nil, let readying = model.micReadying {
+                            MicRing(readying: readying, width: 3).frame(width: 62, height: 62).allowsHitTesting(false)
+                        }
+                    }
+                    .animation(.snappy(duration: 0.2), value: shows)
                 }
-                .animation(.snappy(duration: 0.2), value: shows)
             }
-            .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send").tip(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send")
+            .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : sendLabel).tip(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : sendLabel)
+            .animation(.snappy(duration: 0.2), value: sendTo)
             #if os(macOS)
             // on a Mac, Command-Return sends what he typed
             .keyboardShortcut(.return, modifiers: .command)

@@ -32,6 +32,33 @@ pub struct DeskComposer {
     /// when his words go to nobody in particular. Nothing when they are for someone already: a message he
     /// picked or answers, the agent he is looking at, or a picture's.
     pub hint: Option<DeskMicHint>,
+    /// Who what he types goes to, for the send button: one agent (the writer of the message he picked, or the
+    /// one he is looking at) or the team he is looking at. Nothing when that is nobody in particular: the button
+    /// is the plain arrow.
+    pub send_to: Option<DeskSendTo>,
+}
+
+/// Who the send button says his words go to ([`DeskComposer::send_to`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskSendTo {
+    /// The agent's two characters; nothing for a team.
+    pub badge: Option<String>,
+    /// Its team's place in the host's list of team colours.
+    pub colour: Option<u8>,
+    /// What it is called, whole: for "Send to <name>".
+    pub name: String,
+    /// What it is called, cut to fit on the button.
+    pub short: String,
+}
+
+/// The most characters of a name the send button shows; longer ones end in an ellipsis.
+const SEND_TO_CHARS: usize = 12;
+
+impl DeskSendTo {
+    fn new(badge: Option<String>, colour: Option<u8>, name: &str) -> Self {
+        let short = if name.chars().count() > SEND_TO_CHARS { format!("{}\u{2026}", name.chars().take(SEND_TO_CHARS - 1).collect::<String>().trim_end()) } else { name.to_string() };
+        DeskSendTo { badge, colour, name: name.to_string(), short }
+    }
 }
 
 /// The hint while he talks to nobody in particular ([`DeskComposer::hint`]).
@@ -76,13 +103,25 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
         Some(m) => (m.agent.clone().filter(|a| !a.is_empty()), Some(m.from.clone())),
         None => (looking.map(|a| a.id.clone()), looking.map(|a| a.callsign.clone())),
     };
+    let team = state.focus.room.as_ref().and_then(|r| rooms.iter().find(|x| x.id == *r));
     let placeholder = match (&to, picked) {
         (Some(to), Some(_)) => format!("reply to {to}"),
         (Some(to), None) => format!("message {to}"),
-        (None, _) => match state.focus.room.as_ref().and_then(|r| rooms.iter().find(|x| x.id == *r)) {
+        (None, _) => match team {
             Some(room) => format!("message {}", room.name),
             None => "say anything".into(),
         },
+    };
+    // the send button: the agent, with its badge on its team's colour, or the team he is looking at
+    let send_to = match (&agent, &to) {
+        (Some(id), Some(name)) => {
+            let found = rooms.iter().find_map(|r| r.members.iter().find(|m| m.id == *id).map(|m| (m.badge.clone(), r.colour)));
+            let (badge, colour) = found.or_else(|| picked.filter(|m| !m.badge.is_empty()).map(|m| (m.badge.clone(), m.colour))).map_or((None, None), |(b, c)| (Some(b), c));
+            Some(DeskSendTo::new(badge, colour, name))
+        }
+        (None, None) => team.map(|r| DeskSendTo::new(None, r.colour, &r.name)),
+        // a message he picked whose writer is nobody in particular
+        _ => None,
     };
     let shown = state.mic_shown();
     let open = shown == MicState::Open;
@@ -100,5 +139,5 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
     // picture's agent)
     let aimed = picked.is_some() || looking.is_some() || (state.turn_aimed && shown != MicState::Shut);
     let hint = (!aimed).then(|| DeskMicHint { example: listed.iter().filter(|r| state.focus.room.as_ref().is_none_or(|x| r.id == *x)).flat_map(|r| r.members.first()).next().map(|m| m.callsign.clone()) });
-    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered(), hint }
+    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered(), hint, send_to }
 }

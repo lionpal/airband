@@ -14,7 +14,7 @@ mod agents;
 mod car;
 pub(crate) mod colours;
 mod compose;
-pub use compose::{DeskComposer, DeskMicHint};
+pub use compose::{DeskComposer, DeskMicHint, DeskSendTo};
 mod demo;
 mod fanout;
 mod follow;
