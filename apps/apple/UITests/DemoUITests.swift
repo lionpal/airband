@@ -358,6 +358,36 @@ final class TeamMenuUITests: DemoTestCase {
 
 /// The paste button by the + button, and the way to add an account.
 final class ComposerUITests: DemoTestCase {
+    /// On everyone's chat he taps an agent's line and sends to it twice: the bubble saying whom his words go to
+    /// stays through both, both reach that agent, and a tap on the bubble lets go of it.
+    func testAPickedLineStaysThroughSendsUntilTappedOff() {
+        launch()
+        XCTAssert(everyone.waitForExistence(timeout: 20), "the app did not open on everyone's chat")
+        // demo shop 1's report, as the demo's script has it (crates/airband-radio/src/demo/script.json)
+        let line = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Checkout totals now include tax")).firstMatch
+        XCTAssert(line.waitForExistence(timeout: 20), "demo shop 1's line is not on everyone's chat")
+        line.tap()
+        app.buttons["Type"].tap()
+        let box = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        let sendTo = app.descendants(matching: .any)["send-to"]
+        let picked = { sendTo.exists && sendTo.label.contains("tap to deselect") }
+        XCTAssert(until(5, picked), "picking the line showed no bubble to tap off")
+        // each of his lines says whom it went to: demo shop 1, both times
+        for text in ["First for the shop", "Second for the shop"] {
+            box.tap()
+            box.typeText(text)
+            app.buttons["Send"].tap()
+            let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You, to demo shop 1: \(text)")).firstMatch
+            XCTAssert(sent.waitForExistence(timeout: 15), "\(text) did not reach demo shop 1")
+            XCTAssert(steady(1.5, picked), "the bubble went after sending \(text)")
+        }
+        // a tap on the bubble lets go of it: no bubble for everyone's chat
+        sendTo.tap()
+        XCTAssert(until(5) { !sendTo.exists }, "tapping the bubble did not let go of the line")
+        XCTAssertEqual(box.placeholderValue, "say anything", "the box still names demo shop 1")
+    }
+
     func testPasteButtonClearsThePlusButton() throws {
         UIPasteboard.general.string = "https://airband.dev"
         launch()

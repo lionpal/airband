@@ -322,6 +322,7 @@ mod tests {
         o.taken_at = Some(9);
         o.picks = vec![0, 2];
         o.began_after = Some(crate::LastToHim { message: "m1".into(), agent: "a".into() });
+        o.recent = vec![airband_core::radio::RecentLine { agent: Some("a".into()), his: false, to: Vec::new(), said: "142 is up".into(), ago: 30 }, airband_core::radio::RecentLine { agent: None, his: true, to: vec!["a".into()], said: "ok".into(), ago: 5 }];
         let kept = Outbox::of(std::slice::from_ref(&o));
         assert_eq!(serde_json::to_value(&kept.outbox[0]).unwrap(), serde_json::to_value(&o).unwrap());
         let back = kept.into_outgoing().remove(0);

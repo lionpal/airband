@@ -375,8 +375,11 @@ pub(crate) struct State {
     paste: paste::KeptPaste,
     /// The box he types in, as far as the commands it can offer go.
     slash: slash::Slash,
-    /// The message he picked to answer, by id ([`Desk::pick`]).
+    /// The message he picked to answer, by id ([`Desk::pick`]). It stays picked after he sends, until he lets go
+    /// of it.
     picked: Option<String>,
+    /// His words have gone to the message he picked already: what he sends next goes to its agent.
+    pick_used: bool,
     /// When he began the words in the box he types in, and the agent's message to him that was the newest then
     /// ([`began`]). Nothing while the box is empty.
     began: Option<Began>,
@@ -457,6 +460,7 @@ impl State {
         {
             self.focus.agent = None;
         }
+        self.keep_picked();
     }
     /// Every computer's radio, in the computers' order.
     fn radios(&self) -> Vec<Arc<Radio>> {
@@ -627,6 +631,14 @@ impl State {
             })
             .collect();
         all.sort_by_key(|m| m.at);
+        // the badge and team colour each agent at an end of a line between agents was drawn in when its tower
+        // made the line, from any copy: what is shown for one no computer he has knows any more
+        let mut marked: HashMap<String, (String, Option<u8>)> = HashMap::new();
+        for who in all.iter().filter(|m| m.peer.is_some()).flat_map(|m| std::iter::once(&m.writer).chain(m.reader.as_ref())) {
+            if let (Some(id), false) = (&who.agent, who.badge.is_empty()) {
+                marked.entry(id.clone()).or_insert_with(|| (who.badge.clone(), who.colour));
+            }
+        }
         // a message between agents on two computers is on both, under the same id: shown once, in the chat of
         // the agent on each that asked or was asked
         // and who wrote it, as the computer that has its writer says
@@ -659,15 +671,17 @@ impl State {
                 p.agents = agents;
                 p.writer = writer;
             }
-            self.head(m, &agents);
+            self.head(m, &agents, &marked);
         }
         all
     }
     /// Who a line's header shows, as the desk knows them now. A line not between agents is headed by whoever
     /// said it. A message between agents, by the agent that wrote it and the one it was written to: each by
     /// its id, from the computer that made the line, or else from what the computers that have the line say
-    /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now.
-    fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent]) {
+    /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now. One no
+    /// computer he has knows any more is drawn in the badge and colour a copy of the line was made with
+    /// (`marked`, by id), when one was.
+    fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent], marked: &HashMap<String, (String, Option<u8>)>) {
         let Some(p) = &m.peer else {
             m.writer = m.said_by(agents);
             // his own line to one agent names it as a header does
@@ -683,7 +697,11 @@ impl State {
         let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).or_else(|| p.agents.iter().find(|a| Some(*a) != writer.as_ref()).cloned());
         let now = |id: Option<String>, was: ChatWho| match id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)) {
             Some(a) => self.who(a, was.computer),
-            None => ChatWho { agent: id, ..was },
+            None => {
+                let (badge, colour) = id.as_ref().and_then(|id| marked.get(id)).cloned().unwrap_or_default();
+                let count = self.colours.count();
+                ChatWho { agent: id, badge, colour: colour.filter(|_| count > 0).map(|c| c % count), ..was }
+            }
         };
         m.writer = now(writer, std::mem::take(&mut m.writer));
         m.reader = m.reader.take().map(|r| now(reader, r));

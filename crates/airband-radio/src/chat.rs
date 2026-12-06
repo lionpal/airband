@@ -271,9 +271,10 @@ pub struct ChatWho {
 
 impl ChatWho {
     /// One end of a message between agents as the computer that made the line named it, before the desk knows
-    /// more of it.
+    /// more of it: with the badge and team colour it was drawn in then, when that computer said them (the
+    /// colour as he chose it, a place in a list of any length: the desk counts it round to its own).
     pub(crate) fn end(e: airband_core::radio::PeerEnd) -> ChatWho {
-        ChatWho { agent: e.id.map(|a| a.into_string()), name: e.agent, ..ChatWho::default() }
+        ChatWho { agent: e.id.map(|a| a.into_string()), name: e.agent, badge: e.badge.unwrap_or_default(), colour: e.colour, ..ChatWho::default() }
     }
     /// An agent the desk has, as it is now.
     pub(crate) fn agent(a: &ChatAgent, colour: Option<u8>, computer: Option<String>) -> ChatWho {

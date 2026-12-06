@@ -105,3 +105,22 @@ fn words_put_back_in_the_box_are_still_begun_when_they_were() {
     assert_eq!(desk.send("ship it".into(), None, None, None), Some("ship it".into()));
     assert_eq!(desk.shared.state.lock().unwrap().began, was);
 }
+
+#[test]
+fn the_last_lines_in_front_of_him_go_with_words_his_computer_works_out_who_they_are_for() {
+    let desk = desk_main();
+    // his own line, a routine one and one agent's message to another, after the three agents' lines on both computers
+    arrives(&desk, ChatMessage { to_agents: vec!["ff one".into()], agent: None, ..msg("h1", 11, "you", "", false) });
+    arrives(&desk, ChatMessage { fyi: true, ..msg("f1", 12, "backoffice login fix", "backoffice", false) });
+    arrives(&desk, ChatMessage { peer: Some(crate::chat::ChatPeer { thread: "t".into(), agents: Vec::new(), writer: None }), ..msg("p1", 13, "backoffice login fix", "backoffice", false) });
+    assert_eq!(desk.send("why 142".into(), None, None, None), None);
+    let recent = sent(&desk).last().map(|o| o.utterance().recent).unwrap();
+    let who: Vec<(Option<&str>, bool, &str)> = recent.iter().map(|r| (r.agent.as_ref().map(|a| a.as_str()), r.his, r.said.as_str())).collect();
+    assert_eq!(who, [(Some("shop two"), false, "q1"), (Some("backoffice login fix"), false, "d1"), (Some("ff one"), false, "q2"), (None, true, "h1")]);
+    assert_eq!(recent[3].to.iter().map(|a| a.as_str()).collect::<Vec<_>>(), ["ff one"]);
+    // words already addressed go without them
+    assert_eq!(desk.send("@shop2 go".into(), None, None, None), None);
+    assert!(sent(&desk).last().is_some_and(|o| o.recent.is_empty()));
+    assert_eq!(desk.send("go".into(), None, None, Some("shop two".into())), None);
+    assert!(sent(&desk).last().is_some_and(|o| o.recent.is_empty()));
+}

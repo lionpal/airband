@@ -61,7 +61,7 @@ with Suite("relay-e2e") as s:
     project, got = s.folder("shop"), os.path.join(s.work, "got.txt")
     phone_home = s.folder("phone")
     os.makedirs(os.path.join(phone_home, ".airband"))
-    phone_env = dict(os.environ, HOME=phone_home)
+    phone_env = dict(os.environ, HOME=phone_home, USERPROFILE=phone_home)
     settings = {"relay": base, "lan": False}  # through the relay only (the last check turns his own network on)
     if os.environ.get("AIRBAND_E2E_ADMISSION"):
         settings["relay_admission"] = os.environ["AIRBAND_E2E_ADMISSION"]

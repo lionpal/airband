@@ -136,7 +136,7 @@ class Computer:
         self.far = Far(relay_port, DELAY)
         json.dump({"port": self.port, "token": "own", "radio_token": "radio", "station": "Sim Desk", "relay": f"http://127.0.0.1:{self.far.port}",
                    "summarizer": {"kind": "none"}, "lan": way == "near", "permission_wait": 600}, open(os.path.join(self.home, ".airband", "config.json"), "w"))
-        self.env = dict(os.environ, HOME=self.home, AIRBAND_STAND_IN_NO_PRIVATE_NETWORK="1")
+        self.env = dict(os.environ, HOME=self.home, USERPROFILE=self.home, AIRBAND_STAND_IN_NO_PRIVATE_NETWORK="1")
         if way == "unreachable":
             self.env["AIRBAND_STAND_IN_UNREACHABLE"] = UNREACHABLE
         self.log = suite.log(f"{way}-tower")

@@ -22,6 +22,9 @@ struct Scene {
     /// (`Utterance::began_after`), with that message when this computer has it. Nothing when the radio said
     /// none, or one he cannot mean here.
     began: Option<(Session, Option<Entry>)>,
+    /// The last lines in front of him when he spoke, oldest first, each with who said it: as his radio gave them
+    /// (`Utterance::recent`, across every computer his screen shows), or else this computer's own.
+    recent: Vec<airband_core::radio::RecentLine>,
 }
 
 /// The last thing he said: when, to whom, and its opening.
@@ -158,11 +161,12 @@ impl Shaped for Out {
 
 /// `projects` are the places a new agent can be started in, listed once for what he said. `began`: the agent
 /// whose message to him was the newest when he began these words, as his radio said: they lean towards it.
+/// `recent`: the last lines in front of him, as his radio said; none from a radio that does not say.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re: Option<&str>, scope: Option<&str>, others: &[airband_core::radio::Other], projects: &[Place], began: Option<&airband_core::radio::BeganAfter>) -> Routed {
+pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re: Option<&str>, scope: Option<&str>, others: &[airband_core::radio::Other], projects: &[Place], began: Option<&airband_core::radio::BeganAfter>, recent: &[airband_core::radio::RecentLine]) -> Routed {
     // the room he was looking at, when he was in one: only its agents can be meant
     let room = scope.map(str::to_string);
-    let scene = match scene(app, radio, re, room.as_deref(), began) {
+    let scene = match scene(app, radio, re, room.as_deref(), began, recent) {
         Ok(scene) => scene,
         Err(answered) => return Routed::Sure(vec![*answered]),
     };
@@ -184,7 +188,8 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     let menus = menus(app);
     // the other thing his words can be: a request for a new agent, on a model and at an effort he may name
     let starting = if can_start { starting(app, &menus, projects, room.as_deref()) } else { String::new() };
-    let prompt = prompt(&lines, &last_said(&scene.focus, &scene.names, now), rest, &starting, can_start, marked.is_some());
+    let latest = latest(&scene.recent, &listed, &scene.names);
+    let prompt = prompt(&lines, &latest, &last_said(&scene.focus, &scene.names, now), rest, &starting, can_start, marked.is_some());
     let Ok(judged) = judge::ask_for::<Out>(&app.settings, prompt).await else {
         return no_answer(app, &scene.all, scene.began.as_ref().map(|(s, _)| s), can_start, !others.is_empty());
     };
@@ -194,7 +199,7 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
 /// The room as it stands, or (as `Err`) the agent he is answering when he tapped one of its messages: that is
 /// certain, and it goes to the agent that said it, whatever that agent is called now. When that agent has gone,
 /// his words are read against the room like any others.
-fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>, began: Option<&airband_core::radio::BeganAfter>) -> Result<Scene, Box<Session>> {
+fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>, began: Option<&airband_core::radio::BeganAfter>, recent: &[airband_core::radio::RecentLine]) -> Result<Scene, Box<Session>> {
     let inner = app.read();
     // an agent he put away is meant only when he answers it, never by a guess; one he hid, not even then
     let within = |s: &Session| !s.archived && !inner.is_hidden(Some(&s.agent.id)) && s.in_room(room);
@@ -236,7 +241,63 @@ fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>, began: Op
         let said = inner.log.iter().rev().find(|e| e.id == b.message.as_str() && !e.his && inner.sender(e).is_some_and(|by| by.agent.id == s.agent.id));
         Some((s.clone(), said.cloned()))
     });
-    Ok(Scene { spoken, focus: focus.map(|f| (f, before)), all, quiet, names: inner.names(), active, began })
+    // the last lines in front of him: his radio's, which has every computer's, or else this computer's own
+    let recent = if recent.is_empty() { own_recent(&inner, room) } else { recent.iter().rev().take(RECENT_LINES).rev().cloned().collect() };
+    Ok(Scene { spoken, focus: focus.map(|f| (f, before)), all, quiet, names: inner.names(), active, began, recent })
+}
+
+/// How many of the last lines in front of him the model is shown.
+const RECENT_LINES: usize = 8;
+
+/// This computer's last lines in the room (or everyone's), oldest first, for a radio that did not send its own:
+/// his and its agents' to him; not routine ones, not those between agents.
+fn own_recent(inner: &Inner, room: Option<&str>) -> Vec<airband_core::radio::RecentLine> {
+    let now = now_ms();
+    let in_room = |id: &str| inner.find(id).is_some_and(|s| s.in_room(room));
+    let mut lines: Vec<airband_core::radio::RecentLine> = inner
+        .log
+        .iter()
+        .rev()
+        .filter(|e| e.kind != Some(Kind::Fyi) && e.peer.is_none())
+        .filter_map(|e| {
+            let agent = e.agent.as_deref().filter(|a| !e.his && in_room(a));
+            let his = e.his && (room.is_none() || e.to_agents.iter().any(|a| in_room(a)));
+            (his || agent.is_some()).then(|| airband_core::radio::RecentLine {
+                agent: agent.map(Into::into),
+                his,
+                to: if his { e.to_agents.iter().map(|a| a.as_str().into()).collect() } else { Vec::new() },
+                said: e.line(),
+                ago: now.saturating_sub(e.at) / 1000,
+            })
+        })
+        .take(RECENT_LINES)
+        .collect();
+    lines.reverse();
+    lines
+}
+
+/// The last lines in front of him, for the question, oldest first: each with who said it, an agent by the
+/// number it is listed under when it is listed.
+fn latest(recent: &[airband_core::radio::RecentLine], listed: &[Listed], names: &airband_core::routing::Names) -> Vec<String> {
+    let who = |id: &str| {
+        listed.iter().enumerate().find_map(|(i, l)| match l {
+            Listed::Here(s) if s.agent.id.as_str() == id => Some(format!("{}. {}", i + 1, names.called(&s.callsign).said)),
+            Listed::Elsewhere(o) if o.id.as_str() == id => Some(format!("{}. {}", i + 1, o.callsign)),
+            _ => None,
+        })
+    };
+    recent
+        .iter()
+        .map(|r| {
+            let by = if r.his {
+                let to: Vec<String> = r.to.iter().filter_map(|a| who(a.as_str())).collect();
+                if to.is_empty() { "the user".to_string() } else { format!("the user, to {}", list(&to)) }
+            } else {
+                r.agent.as_ref().and_then(|a| who(a.as_str())).unwrap_or_else(|| "an agent not listed".to_string())
+            };
+            format!("- {by} ({} ago): {}", ago(r.ago * 1000), r.said)
+        })
+        .collect()
 }
 
 /// How many of the agents that have spoken since he last did are listed with what they said, and how many are
@@ -295,8 +356,18 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], began
     }
     let mut marked = scene.began.as_ref().map(|_| 1);
     // the agents he can see that another of his computers has: his words may be for one of them, and may be the
-    // one he began them after
-    for o in others.iter().take(LISTED_ELSEWHERE) {
+    // one he began them after. That one first, then those whose lines are in front of him, the newest first: past
+    // the first few the rest are left out, and the agent he is answering never is
+    let place = |o: &airband_core::radio::Other| {
+        if began.is_some_and(|b| b.agent == o.id) {
+            0
+        } else {
+            scene.recent.iter().rev().position(|r| r.agent.as_ref() == Some(&o.id)).map_or(usize::MAX, |p| p + 1)
+        }
+    };
+    let mut others: Vec<&airband_core::radio::Other> = others.iter().collect();
+    others.sort_by_key(|o| place(o));
+    for o in others.into_iter().take(LISTED_ELSEWHERE) {
         listed.push(Listed::Elsewhere(o));
         let (n, letters) = (listed.len(), o.badge.clone());
         let mark = if marked.is_none() && began.is_some_and(|b| b.agent == o.id) {
@@ -411,10 +482,11 @@ fn starting(app: &App, menus: &Menus, projects: &[Place], room: Option<&str>) ->
     )
 }
 
-/// The whole question put to the model. `marked`: an agent is listed as the last to write to him before he began.
-fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: bool, marked: bool) -> String {
+/// The whole question put to the model. `latest`: the last lines in front of him, oldest first. `marked`: an agent
+/// is listed as the last to write to him before he began.
+fn prompt(lines: &[String], latest: &[String], last: &str, rest: &str, starting: &str, can_start: bool, marked: bool) -> String {
     format!(
-        "The user runs several coding agents. Each is listed under a number, by its callsign, with the last thing it said, the ones that have spoken since the user last did first, newest first:\n{lines}\n{last}\n\
+        "The user runs several coding agents. Each is listed under a number, by its callsign, with the last thing it said, the ones that have spoken since the user last did first, newest first:\n{lines}\n{latest}{last}\n\
          The user now says: \"{rest}\"\n\n\
          {first}Who is it for? Each agent's letters are the label the user's phone shows for it. If the user names one by its \
          letters (\"to SR\", \"tell M3\", \"S R, go ahead\"; speech may write them apart, or as words that sound \
@@ -424,6 +496,7 @@ fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: b
          if that is not plain. If the user's words are plainly about one agent's work or answer one agent's question, it is that agent, \
          and you can be sure of it however recently another one spoke: \"refund them all\" is for whoever is working on refunds. \
          {otherwise} \
+         {reading}\
          An agent with \"its own name\" is that agent when the user says the name alone (\"airband, …\", \"to removals\"), and \
          you can be sure of it, even when the same word is part of a team's name; ask only when two agents have that \
          name, or it is a team's whole name too. \
@@ -443,6 +516,14 @@ fn prompt(lines: &[String], last: &str, rest: &str, starting: &str, can_start: b
          to be meant because their work is alike or they mentioned the same thing. \
          \"not_for_marked\": {not_for_marked}",
         lines = if lines.is_empty() { "(none are running)".to_string() } else { lines.join("\n") },
+        latest = if latest.is_empty() { String::new() } else { format!("The last lines on the user's screen before the user said this, oldest first, each with who said it:\n{}\n", latest.join("\n")) },
+        // what he was reading is what his words are about: "why does 142 still…" is for the agent that just said 142
+        reading = if latest.is_empty() {
+            ""
+        } else {
+            "The last lines on the user's screen are what the user was reading. Words that point back at something in them (a number,              name or thing an agent said there; \"that\", \"it\", \"why…\", \"still…\", \"how come…\") are for the agent that said it, \
+             and when that agent wrote the newest of those lines you can be sure of it. "
+        },
         starting = starting,
         // the agent whose message he began his words after is the one he is most likely answering: what came
         // while he wrote is not what he was answering
@@ -660,7 +741,7 @@ mod tests {
         }
         app.change().session("b").unwrap().archived = true;
         let team = app.read().find("a").unwrap().team.to_string();
-        let Ok(scene) = scene(&app, "r", None, Some(&team), None) else { panic!("no reply was tapped") };
+        let Ok(scene) = scene(&app, "r", None, Some(&team), None, &[]) else { panic!("no reply was tapped") };
         assert_eq!(scene.all.iter().map(|s| s.agent.id.as_str()).collect::<Vec<_>>(), ["a"]);
         assert!(matches!(settled_without_a_model(&scene.all, true, true), Some(Routed::Sure(to)) if to[0].agent.id.as_str() == "a"));
     }
@@ -702,6 +783,7 @@ mod tests {
             names: airband_core::routing::Names::new(&callsigns),
             active: [("b".to_string(), now - 3 * 86_400_000)].into(),
             began: None,
+            recent: Vec::new(),
         };
         let (_, lines, _) = listing(&scene, &[], None, now);
         assert_eq!(lines, [
@@ -734,7 +816,7 @@ mod tests {
     fn clone_a_repo_and_fix_something_is_a_new_agent_for_a_clone_with_the_work_after_and_as_its_task() {
         // the routing model's typed answer for "clone github.com/you/app and fix the sign-in"
         let said = r#"{"to":[],"all":false,"sure":true,"new":{"tool":null,"tool_said":null,"project":1,"project_said":null,"model":[],"model_said":null,"effort":[],"effort_said":null,"task":"fix the sign-in","repo":"github.com/you/app","name":null}}"#;
-        let scene = Scene { spoken: Vec::new(), focus: None, all: Vec::new(), quiet: Vec::new(), names: Default::default(), active: HashMap::new(), began: None };
+        let scene = Scene { spoken: Vec::new(), focus: None, all: Vec::new(), quiet: Vec::new(), names: Default::default(), active: HashMap::new(), began: None, recent: Vec::new() };
         let menus = Menus { tools: Vec::new(), models: Listing::of(&[], |m| &m.models), efforts: Listing::of(&[], |m| &m.efforts) };
         let one = [Place { name: "shop".into(), folder: "/w/shop".into() }];
         // with no folder known, and with one: the clone is where it starts, never a place it was listed with

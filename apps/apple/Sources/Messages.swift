@@ -9,6 +9,35 @@ private struct Speaker: View {
     let m: ChatMessage
 
     var body: some View {
+        if m.peer != nil, let reader = m.reader {
+            // between agents: each name opens that agent's own chat, as a header does; the arrow, the conversation
+            HStack(spacing: 6) {
+                end(m.writer)
+                Button { model.openThread(m) } label: {
+                    Image(systemName: "arrow.right").font(.system(size: 10.4, weight: .semibold)).foregroundStyle(Palette.dim)
+                }
+                .buttonStyle(.plain).accessibilityLabel("See the whole conversation")
+                end(reader)
+                ForEach(m.marks.indices, id: \.self) { i in
+                    Image(systemName: LineMenu.symbol(m.marks[i])).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
+                        .accessibilityLabel(markWords(mark: m.marks[i]))
+                }
+            }
+            .lineLimit(1)
+        } else {
+            speaker
+        }
+    }
+
+    /// One end of a message between agents: its agent's chat, or the conversation when the agent is not known here.
+    private func end(_ who: ChatWho) -> some View {
+        Button { if let agent = who.agent, model.member(agent) != nil { model.look(agent: agent) } else { model.openThread(m) } } label: {
+            LineHead.Who(who: who, size: 13, weight: .semibold, colour: Palette.quiet, badge: 20)
+        }
+        .buttonStyle(.plain).accessibilityLabel("\(LineHead.spoken(who, model)). Show only this agent.")
+    }
+
+    private var speaker: some View {
         Button { if m.peer != nil { model.openThread(m) } else { model.look(agent: m.agent) } } label: {
             HStack(spacing: 7) {
                 LineHead(m: m)
