@@ -12,12 +12,12 @@ use a2a::{ErrorCode, Response, RpcError};
 /// The answer to a request another computer sent on the channel toward this one: its status and body.
 pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) -> (u16, Value) {
     let refused = |no: Refusal| {
-        log(format!("refused a request from {} ({} {}, {})", tag(pair), call.method, call.path.split('?').next().unwrap_or_default(), no.status()));
+        log(format!("refused a request from {} ({} {}, {}): {}", tag(pair), call.method, call.path.split('?').next().unwrap_or_default(), no.status(), no.reason().unwrap_or("no reason given")));
         (no.status(), serde_json::to_value(&no).unwrap_or_default())
     };
     // turned off here (as it is until he turns it on): nothing at all is answered
     if !app.cfg().peers_on {
-        return refused(Refusal::NotAllowed);
+        return refused(Shut::PeersOff.refusal());
     }
     let route = (call.method, call.path.as_str());
     let a2a_route = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
@@ -27,7 +27,7 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
         return (200, answer);
     }
     if route != a2a_route && route != cards_route {
-        return refused(Refusal::NotAllowed);
+        return refused(Shut::NotForPeers.refusal());
     }
     if !matches!(peer::SPEAKS.read(&call.schema), airband_core::schema::Said::Speaks(_)) {
         return refused(Refusal::other_version(&call.schema));

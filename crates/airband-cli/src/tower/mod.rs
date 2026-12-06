@@ -124,7 +124,7 @@ use sessions::*;
 use teams::*;
 use state::*;
 use store::*;
-use say::{Say, Unteamed, Waiting};
+use say::{Say, Shut, Unteamed, Waiting};
 
 use crate::config::{self, Config, Summarizer};
 use axum::extract::{Path, Query, Request, State};

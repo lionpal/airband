@@ -137,14 +137,11 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Str
 
 /// Whether he may make this change, by the same rules the phone keeps: a setting it has, a value it lists, a
 /// change its tool takes now, and his yes to the widest access. The id its holder knows the setting by.
+/// A value its tool takes only at the start is said as that before anything about how this one changes: that is
+/// what stands in his way however it runs (Bypass, for Claude Code), and neither taking it over nor an update
+/// would get it there.
 fn checked<'a>(now: &'a AgentSettings, rows: &'a [RowSetting], ask: &SetSetting) -> Result<&'a Setting, Refused> {
     let setting = now.settings.iter().find(|s| s.id == ask.setting).ok_or_else(|| Refused::BadAsk(format!("it has no setting {}", ask.setting)))?;
-    match setting.changes {
-        Changes::Live => {}
-        Changes::TakeOver => return Err(Refused::Told("Take over to change it.".into())),
-        Changes::Cannot { why: CannotChange::HolderTooOld } => return Err(Refused::Told("Update airband on its computer to change it.".into())),
-        Changes::Cannot { why: CannotChange::ToolCannot } => return Err(Refused::Told("Its tool cannot change that while it runs.".into())),
-    }
     let choice = setting.choices.iter().find(|c| c.id == ask.value);
     if !setting.choices.is_empty() && choice.is_none() {
         return Err(Refused::BadAsk(format!("{} is not one of its values", ask.value)));
@@ -152,6 +149,12 @@ fn checked<'a>(now: &'a AgentSettings, rows: &'a [RowSetting], ask: &SetSetting)
     if rows.iter().any(|r| r.id == setting.id && r.not_live.contains(&ask.value)) {
         let name = choice.map_or(ask.value.as_str(), |c| c.name.as_str());
         return Err(Refused::Told(format!("It was started without {name}. End it and start it again with {name} to use it.")));
+    }
+    match setting.changes {
+        Changes::Live => {}
+        Changes::TakeOver => return Err(Refused::Told("Take over to change it.".into())),
+        Changes::Cannot { why: CannotChange::HolderTooOld } => return Err(Refused::Told("Update airband on its computer to change it.".into())),
+        Changes::Cannot { why: CannotChange::ToolCannot } => return Err(Refused::Told("Its tool cannot change that while it runs.".into())),
     }
     if needs_confirm(setting, &ask.value) && !ask.confirmed {
         return Err(Refused::BadAsk("full access needs your confirmation first".into()));
@@ -282,6 +285,12 @@ mod tests {
         let mut not_live = rows.clone();
         not_live[0].not_live = vec!["all".into()];
         assert!(matches!(checked(&now, &not_live, &ask("all", true)), Err(Refused::Told(t)) if t.contains("End it")));
+        // and so it is for one whose setting does not change while it runs, and one in his terminal: neither an
+        // update nor taking it over gets it there
+        for changes in [shown(&agent(true, false, Some(lines_launcher(&[]))), &rows, Some(&[]), &[]), shown(&agent(true, false, Some(lines_launcher(&["mode"]))), &rows, None, &[]), shown(&agent(false, true, None), &rows, None, &[])] {
+            let now = AgentSettings { agent: "a1".into(), settings: changes };
+            assert!(matches!(checked(&now, &not_live, &ask("all", false)), Err(Refused::Told(t)) if t.contains("End it")), "{:?}", now.settings[0].changes);
+        }
         // one in his terminal: take it over first
         let watched = AgentSettings { agent: "a1".into(), settings: shown(&agent(false, true, None), &rows, None, &[]) };
         assert_eq!(checked(&watched, &rows, &ask("ask", false)), Err(Refused::Told("Take over to change it.".into())));
