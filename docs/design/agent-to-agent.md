@@ -62,7 +62,7 @@ that matches several agents is refused with the list, and no model guesses.
 
 | Agent runs | Does |
 |---|---|
-| `airband peers` | Lists his linked computers and their agents (callsign, team, folder name, working or waiting) |
+| `airband peers` | Lists this computer (first, marked `here`) and his linked computers, and their agents (callsign, team, folder name, working or waiting). `list_agents` leaves out the agent asking. `send_to_agent` reaches an agent on this computer the same way, delivered by this tower with the same hop, limits, turn queue and chat line; an agent's name alone is looked up on every computer, and a name more than one agent answers to sends nothing and is refused `several` with each as `<computer>/<agent>` |
 | `airband send mac/airband "Package, publish and install 0.9.19"` | `SendMessage`; prints the task id at once |
 | `airband send --wait <task>` / `airband task <task>` | `GetTask`, or held open on `SubscribeToTask`; prints the state and the reply |
 | `airband cancel <task>` | `CancelTask` |

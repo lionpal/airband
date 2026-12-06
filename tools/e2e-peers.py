@@ -8,7 +8,8 @@ stand-in agents on `command` delivery (tools/stand_ins/agent.py).
 
 It covers: the introduction (a radio of the newest version, over the route a phone uses), a message sent with
 `airband send` and its answer read with `airband task --wait`, an answer delivered back to the agent that asked,
-the agents' cards (`airband peers`), a message for a team with no agent running (a card on the phone that names
+the agents' cards (`airband peers`, this computer's first), an agent asking an agent on its own computer through
+the MCP server (and a name two agents answer to sending nothing), a message for a team with no agent running (a card on the phone that names
 who asked; he denies it, or the asker cancels it), a loop of agents stopped at the hop limit, a thread paused at
 its limit, his off switch on either computer, a peer key that reaches no radio route, airband's MCP server put in
 each coding tool's own settings in the throwaway home while it is on (and taken out exactly when off), agents
@@ -217,7 +218,8 @@ with Suite("peers-e2e") as s:
 
     with s.section("An agent asks an agent on the other computer"):
         listed = json.loads(mac.run("peers", "--json").stdout or "{}")
-        s.check("airband peers lists the other computer's agents", [c["name"] for c in listed.get("computers", [])] == ["win"] and len(listed["computers"][0].get("agents") or []) == 1, listed)
+        s.check("airband peers lists this computer first, marked here, then the other computer's agents",
+                [(c["name"], c.get("here", False)) for c in listed.get("computers", [])] == [("mac", True), ("win", False)] and len(listed["computers"][1].get("agents") or []) == 1, listed)
         sent = send(mac, "m1", "win/site", WORDS)
         s.must("it is answered at once with a task", sent.get("id") and sent.get("state") in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"), sent)
         s.must("the agent there is given it", until(lambda: given(w1), 20), given(w1))
@@ -245,6 +247,27 @@ with Suite("peers-e2e") as s:
         s.must("a second is sent", again.get("id"), again)
         s.check("with nobody waiting on it, its answer is delivered to the agent that asked", until(lambda: given(m1), 30) and given(m1)[0]["line"] == answer_of("Tag the release"), given(m1))
         s.check("and the tower says so", until(lambda: (task_on(mac, again["id"]) or {}).get("delivered_back"), 10), task_on(mac, again["id"]))
+
+    with s.section("An agent asks an agent on its own computer"):
+        m2 = agent(mac, "m2", s.folder("mac", "site"))
+        _, listed = mcp_session(mac, "m1", [("tools/call", {"name": "list_agents", "arguments": {}})])
+        listed = json.loads(((listed or {}).get("content") or [{}])[0].get("text") or "{}")
+        here = next((c for c in listed.get("computers", []) if c.get("here")), {})
+        s.check("list_agents lists this computer's agents, marked here, without the one asking", here.get("name") == "mac" and [a["agent"] for a in here.get("agents") or []] == ["m2"], listed)
+        mine = here["agents"][0]["callsign"] if here.get("agents") else "?"
+        _, called = mcp_session(mac, "m1", [("tools/call", {"name": "send_to_agent", "arguments": {"to": "site", "text": "Which site?"}})])
+        said = json.loads(((called or {}).get("content") or [{}])[0].get("text") or "{}")
+        theirs = next((a["callsign"] for c in listed.get("computers", []) if c["name"] == "win" for a in c.get("agents") or []), "?")
+        s.check("a name an agent here and one on the other computer answer to sends nothing, and names both", (called or {}).get("isError") is True
+                and sorted(refused(said).get("names", [])) == sorted([f"mac/{mine}", f"win/{theirs}"]) and not given(m2), (called, given(m2)))
+        _, called = mcp_session(mac, "m1", [("tools/call", {"name": "send_to_agent", "arguments": {"to": f"mac/{mine}", "text": "Run the site checks"}})])
+        sent = json.loads(((called or {}).get("content") or [{}])[0].get("text") or "{}")
+        s.check("send_to_agent to an agent here answers with a task", (called or {}).get("isError") is False and sent.get("id"), called)
+        s.check("and the agent here is given it, as from another agent", until(lambda: given(m2), 20) and given(m2)[0]["line"] == "Run the site checks", given(m2))
+        done = task(mac, sent.get("id", "x"), wait=True)
+        s.check("its answer comes back", done.get("state") == "TASK_STATE_COMPLETED" and done.get("reply") == answer_of("Run the site checks"), done)
+        s.check("nothing of it went to the other computer", not any(t["id"] == sent.get("id") for t in tasks(win)))
+        mac.run("report", "--id", "m2", "--harness", "script", "--cwd", s.folder("mac", "site"), "signoff")
 
     with s.section("A team with no agent running"):
         r = win.run("report", "--id", "gone", "--harness", "script", "--cwd", empty, "checkin")

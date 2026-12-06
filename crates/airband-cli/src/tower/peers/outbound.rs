@@ -1,7 +1,13 @@
 //! An agent here asking an agent on another of his computers: `airband send` and `airband mcp` call the routes
-//! (`/v1/agent/send`, `peers`, `task`, `cancel`); this calls the other computer over the pair's channel toward
-//! it, as a radio calls its tower, follows the task there, and brings the answer back to the agent that asked.
+//! (`/v1/agent/send`, `peers`, `agents`, `task`, `cancel`); this calls the other computer over the pair's channel
+//! toward it, as a radio calls its tower, follows the task there, and brings the answer back to the agent that
+//! asked.
+//!
+//! An agent here asking another agent here goes the same way, with this tower in the other computer's place
+//! ([`Toward::Here`]): the same hop, limits, one turn at a time, the same line in his chat, and the same delivery
+//! his coding tool lets in or holds for him. Nothing else of the wire is involved, so no other computer sees it.
 use super::*;
+use airband_core::peer::Address;
 use airband_core::peer::local::{Computer, Peers as PeersList, Send, Sender, TaskView};
 use airband_core::radio::wire::{Endpoint, Method, Refusal};
 use airband_core::relay::{Call, Keys, Route};
@@ -52,10 +58,46 @@ pub(super) async fn call(_app: &App, to: &config::Peer, method: Method, path: &s
     }
 }
 
-/// An A2A call to another computer, answered as its result type.
-async fn rpc<T: serde::de::DeserializeOwned>(app: &App, to: &config::Peer, request: a2a::Call) -> Result<T, NotCalled> {
+/// What a task with an agent on this same computer is kept under, where another computer's is under its pair's
+/// name (16 hex characters, so never this).
+pub(super) const HERE: &str = "here";
+
+/// Where a message goes: an agent on this computer, by this tower's own delivery, or another computer, over the
+/// pair's channel toward it.
+#[derive(Clone)]
+pub(super) enum Toward {
+    Here,
+    Peer(config::Peer),
+}
+
+impl Toward {
+    fn pair(&self) -> String {
+        match self {
+            Toward::Here => HERE.into(),
+            Toward::Peer(p) => p.pair(),
+        }
+    }
+    /// Where the tasks kept under `pair` went, while that is still linked.
+    fn of(app: &App, pair: &str) -> Option<Toward> {
+        if pair == HERE {
+            return Some(Toward::Here);
+        }
+        app.cfg().peers.iter().find(|p| p.pair() == pair).cloned().map(Toward::Peer)
+    }
+}
+
+/// An A2A call to another computer, or to this one's own agents, answered as its result type.
+async fn rpc<T: serde::de::DeserializeOwned>(app: &Arc<App>, to: &Toward, request: a2a::Call) -> Result<T, NotCalled> {
     let body = serde_json::to_value(a2a::Request::new(airband_core::encode::random_hex(8), request)).unwrap_or_default();
-    let (status, answer) = call(app, to, <peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH, body).await?;
+    let (method, path) = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
+    let (status, answer) = match to {
+        // answered as another computer's tower would answer it, by this one, for an agent here
+        Toward::Here => {
+            let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() };
+            Box::pin(inbound::answer(app, HERE, &call)).await
+        }
+        Toward::Peer(p) => call(app, p, method, path, body).await?,
+    };
     if status != 200 {
         return Err(NotCalled::Unreachable(format!("it answered {status}")));
     }
@@ -75,55 +117,68 @@ fn view_of(id: &str, t: &Outbound) -> TaskView {
 }
 
 /// `POST /v1/agent/send`: answered at once with the task.
-pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
+pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     let cfg = app.cfg();
     let asker = sender(&app.read(), &ask.from);
     let hop = asker.as_ref().map_or(1, |(id, _, _)| app.peers.look(|st| st.hop_for(id)));
     let thread = ask.thread.clone().or_else(|| asker.as_ref().and_then(|(id, _, _)| app.peers.look(|st| st.thread_for(id)))).unwrap_or_else(airband_core::encode::uuid_v4);
-    let to = cfg.peers.iter().find(|p| p.name.eq_ignore_ascii_case(&ask.to.computer)).cloned();
-    let refused = |refused: Refused| -> TaskView {
+    let refused = |refused: Refused, to: &Address, toward: Option<&Toward>| -> TaskView {
         let id = airband_core::encode::uuid_v4();
-        log(format!("a message for another computer was not sent ({refused:?}, hop {hop})"));
-        let t = Outbound { pair: to.as_ref().map(|p| p.pair()).unwrap_or_default(), to: ask.to.clone(), thread: thread.clone(), asker: asker.as_ref().map(|a| a.0.clone()).unwrap_or_default(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, rev: 0 };
+        log(format!("a message for another agent was not sent ({}, hop {hop})", ended_why(TaskState::Rejected, Some(&refused))));
+        let t = Outbound { pair: toward.map(Toward::pair).unwrap_or_default(), to: to.clone(), thread: thread.clone(), asker: asker.as_ref().map(|a| a.0.clone()).unwrap_or_default(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, rev: 0 };
         let view = view_of(&id, &t);
         app.peers.with(|st| st.outbound.insert(id, t));
         view
     };
-    let Some((asker_id, callsign, team)) = asker.clone() else { return refused(Refused::UnknownSender) };
+    let Some((asker_id, callsign, team)) = asker.clone() else { return refused(Refused::UnknownSender, &ask.to, None) };
     if !cfg.peers_on {
-        return refused(Refused::Off);
-    }
-    let Some(to_peer) = to.clone() else { return refused(Refused::NoSuchComputer { names: cfg.peers.iter().map(|p| p.name.clone()).collect() }) };
-    if !peer::hop_allowed(hop) {
-        return refused(Refused::HopLimit { hop });
-    }
-    if app.peers.look(|st| st.stopped.contains(&thread)) {
-        return refused(Refused::Stopped);
-    }
-    if let Err(why) = app.peers.with(|st| st.limits_out.entry(to_peer.pair()).or_default().admit(&thread, now_ms())) {
-        return refused(Refused::Paused { why });
+        return refused(Refused::Off, &ask.to, None);
     }
     let station = config::station(&cfg);
+    let toward = match where_to(app, &cfg, &station, &asker_id, &ask).await {
+        Ok((toward, to)) => {
+            ask.to = to;
+            toward
+        }
+        Err((no, here)) => return refused(no, &ask.to, here.then_some(&Toward::Here)),
+    };
+    if !peer::hop_allowed(hop) {
+        return refused(Refused::HopLimit { hop }, &ask.to, Some(&toward));
+    }
+    if app.peers.look(|st| st.stopped.contains(&thread)) {
+        return refused(Refused::Stopped, &ask.to, Some(&toward));
+    }
+    if let Err(why) = app.peers.with(|st| st.limits_out.entry(toward.pair()).or_default().admit(&thread, now_ms())) {
+        return refused(Refused::Paused { why }, &ask.to, Some(&toward));
+    }
     let teammate = Teammate { computer: station.clone(), agent: asker_id.clone(), callsign: callsign.clone(), hop, to: Some(ask.to.agent.clone()), start: ask.start };
     let message = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(thread.clone()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(ask.text.clone())], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &teammate);
     let message_id = message.message_id.clone();
-    let sent = rpc::<a2a::SendMessageResponse>(app, &to_peer, a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None }))).await;
+    let write_line = |app: &App| {
+        let mut inner = app.change();
+        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", ask.to.computer, ask.to.agent), Some(team.clone()), &ask.text, PeerLine { wrote: true, ..peer_line(&thread, Some(&asker_id), false) });
+    };
+    // to an agent here, the line in his chat is the asking agent's, written before the other has it: one line,
+    // under one id, that says which agent here wrote it
+    if matches!(toward, Toward::Here) {
+        write_line(app);
+    }
+    let sent = rpc::<a2a::SendMessageResponse>(app, &toward, a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None }))).await;
     let task = match sent {
         Ok(a2a::SendMessageResponse::Task(task)) => task,
-        Ok(a2a::SendMessageResponse::Message(_)) => return refused(Refused::Unreachable),
-        Err(NotCalled::OtherVersion) => return refused(Refused::OtherVersion),
+        Ok(a2a::SendMessageResponse::Message(_)) => return refused(Refused::Unreachable, &ask.to, Some(&toward)),
+        Err(NotCalled::OtherVersion) => return refused(Refused::OtherVersion, &ask.to, Some(&toward)),
         Err(NotCalled::Unreachable(why)) => {
-            log(format!("{}: could not be reached ({why})", tag(&to_peer.pair())));
-            return refused(Refused::Unreachable);
+            log(format!("{}: could not be reached ({why})", tag(&toward.pair())));
+            return refused(Refused::Unreachable, &ask.to, Some(&toward));
         }
     };
-    {
-        let mut inner = app.change();
-        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", to_peer.name, ask.to.agent), Some(team), &ask.text, PeerLine { wrote: true, ..peer_line(&thread, Some(&asker_id), false) });
-    }
-    let note = task.said_by::<Note>(peer::TEAMMATE).unwrap_or(Note { hop, ..Note::default() });
-    log(format!("{}: agent {} sent task {} ({} characters, hop {hop}): {:?}", tag(&to_peer.pair()), short_id(&asker_id), short_id(&task.id), ask.text.chars().count(), task.status.state));
-    let t = Outbound { pair: to_peer.pair(), to: ask.to.clone(), thread, asker: asker_id, line: Some(message_id), state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 };
+    write_line(app);
+    let mut note = task.said_by::<Note>(peer::TEAMMATE).unwrap_or(Note { hop, ..Note::default() });
+    // the names a refusal offers are named as list_agents names them, on the computer that has them
+    note.refused = note.refused.map(|r| at_computer(r, &ask.to.computer));
+    log(format!("{}: agent {} sent task {} ({} characters, hop {hop}): {:?}", tag(&toward.pair()), short_id(&asker_id), short_id(&task.id), ask.text.chars().count(), task.status.state));
+    let t = Outbound { pair: toward.pair(), to: ask.to.clone(), thread, asker: asker_id, line: Some(message_id), state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 };
     let view = view_of(&task.id, &t);
     let ended = t.state.ended();
     app.peers.with(|st| st.outbound.insert(task.id.clone(), t));
@@ -136,12 +191,107 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
     view
 }
 
+/// The names a refusal from `computer` offers, as `<computer>/<agent>`.
+fn at_computer(refused: Refused, computer: &str) -> Refused {
+    let at = |names: Vec<String>| names.into_iter().map(|agent| Address { computer: computer.into(), agent }.to_string()).collect();
+    match refused {
+        Refused::Several { names } => Refused::Several { names: at(names) },
+        Refused::NoSuchAgent { names } => Refused::NoSuchAgent { names: at(names) },
+        other => other,
+    }
+}
+
+/// Where a message goes, and the agent it is for there: by the computer it names, and with none named, the one
+/// agent of that name on any of his computers. A name that finds no one, or more than one, goes nowhere: the
+/// refusal names who it could be, as `<computer>/<agent>`, and the agent asks him which. By the tower's typed
+/// lookup of callsigns and team names (as [`inbound::find`] does it), never guessed. A refusal says whether it
+/// was this computer's.
+async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &str, ask: &Send) -> Result<(Toward, Address), (Refused, bool)> {
+    let anywhere = ask.to.anywhere_at_all();
+    let named = |name: &str| anywhere || name.eq_ignore_ascii_case(ask.to.computer.trim());
+    let here = named(station);
+    let peers: Vec<&config::Peer> = cfg.peers.iter().filter(|p| named(&p.name)).collect();
+    let agent = ask.to.agent.trim().to_lowercase();
+    let address = |computer: &str, agent: String| Address { computer: computer.into(), agent };
+    match (here, peers.as_slice()) {
+        (false, []) => Err((Refused::NoSuchComputer { names: std::iter::once(station.to_string()).chain(cfg.peers.iter().map(|p| p.name.clone())).collect() }, false)),
+        // another computer, named: it finds the agent itself, or the team to start one in
+        (false, [one]) if !anywhere => Ok((Toward::Peer((*one).clone()), ask.to.clone())),
+        // agents here are reached here: never a start, which is his other computers' to ask for
+        (true, []) if !anywhere => {
+            let (found, others) = here_called(&app.read(), &agent, asker);
+            match found.as_slice() {
+                _ if ask.start => Err((Refused::NoSuchComputer { names: cfg.peers.iter().map(|p| p.name.clone()).collect() }, false)),
+                [one] => Ok((Toward::Here, address(station, one.clone()))),
+                [] => Err((Refused::NoSuchAgent { names: others.into_iter().map(|a| address(station, a).to_string()).collect() }, true)),
+                several => Err((Refused::Several { names: several.iter().map(|a| address(station, a.clone()).to_string()).collect() }, true)),
+            }
+        }
+        // no computer named, or more than one of that name: each one's agents of that name
+        _ => {
+            if ask.start {
+                return Err((Refused::NoSuchComputer { names: cfg.peers.iter().map(|p| p.name.clone()).collect() }, false));
+            }
+            let mut found: Vec<(Toward, Address)> = Vec::new();
+            let mut everyone: Vec<String> = Vec::new();
+            if here {
+                let (here_found, others) = here_called(&app.read(), &agent, asker);
+                found.extend(here_found.into_iter().map(|a| (Toward::Here, address(station, a))));
+                everyone.extend(others.into_iter().map(|a| address(station, a).to_string()));
+            }
+            for p in peers {
+                let Some(cards) = cards_of(app, p).await else { continue };
+                let (there, all) = called(&cards, &agent);
+                found.extend(there.into_iter().map(|a| (Toward::Peer(p.clone()), address(&p.name, a))));
+                everyone.extend(all.into_iter().map(|a| address(&p.name, a).to_string()));
+            }
+            match found.len() {
+                1 => Ok(found.remove(0)),
+                0 => Err((Refused::NoSuchAgent { names: everyone }, false)),
+                _ => Err((Refused::Several { names: found.iter().map(|(_, a)| a.to_string()).collect() }, false)),
+            }
+        }
+    }
+}
+
+/// The agents here that `named` (lowercase) finds, but the one asking, by callsign: those it names, or else those
+/// of the team it names (by their callsigns or the team's name). And every agent here but the one asking.
+fn here_called(inner: &Inner, named: &str, asker: &str) -> (Vec<String>, Vec<String>) {
+    let others: Vec<&Session> = inner.sessions.iter().filter(|s| s.agent.id != asker).collect();
+    let all = others.iter().map(|s| s.callsign.text()).collect();
+    let by_name: Vec<String> = others.iter().filter(|s| inner.called(s).shown == named || s.callsign.text() == named).map(|s| s.callsign.text()).collect();
+    if !by_name.is_empty() {
+        return (by_name, all);
+    }
+    let in_team = |s: &&&Session| s.callsign.project == named || inner.team_name(&s.team).is_some_and(|t| t.to_lowercase() == named);
+    (others.iter().filter(in_team).map(|s| s.callsign.text()).collect(), all)
+}
+
+/// The agents on another computer that `named` (lowercase) finds, as its cards say, by callsign: those it names,
+/// or else those of the team it names. And all of them.
+fn called(cards: &[peer::Card], named: &str) -> (Vec<String>, Vec<String>) {
+    let all = cards.iter().map(|c| c.callsign.clone()).collect();
+    let by_name: Vec<String> = cards.iter().filter(|c| c.callsign.to_lowercase() == named).map(|c| c.callsign.clone()).collect();
+    if !by_name.is_empty() {
+        return (by_name, all);
+    }
+    (cards.iter().filter(|c| c.team.to_lowercase() == named).map(|c| c.callsign.clone()).collect(), all)
+}
+
+/// Another computer's agents, as its cards say, or nothing when it does not answer.
+async fn cards_of(app: &App, p: &config::Peer) -> Option<Vec<peer::Card>> {
+    match call(app, p, <peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH, Value::Null).await {
+        Ok((200, body)) => serde_json::from_value::<peer::Cards>(body).ok().map(|c| c.agents.iter().filter_map(peer::Card::of).collect()),
+        _ => None,
+    }
+}
+
 /// Follow a task on the other computer until it ends, then bring its end back.
 async fn follow(app: &Arc<App>, id: &str) {
     let mut pause = FIRST_PAUSE;
     loop {
         let Some(pair) = app.peers.look(|st| st.outbound.get(id).filter(|t| !t.state.ended()).map(|t| t.pair.clone())) else { return };
-        let Some(to) = app.cfg().peers.iter().find(|p| p.pair() == pair).cloned() else { return };
+        let Some(to) = Toward::of(app, &pair) else { return };
         if !app.cfg().peers_on {
             tokio::time::sleep(LONGEST_PAUSE).await;
             continue;
@@ -252,10 +402,10 @@ pub(in crate::tower) async fn view(app: &App, id: &str, wait: u64) -> Option<Tas
     })
 }
 
-/// `DELETE /v1/agent/task/{id}`: `CancelTask` on the other computer.
-pub(in crate::tower) async fn cancel(app: &App, id: &str) -> Option<TaskView> {
+/// `DELETE /v1/agent/task/{id}`: `CancelTask` on the other computer (or here, for an agent here).
+pub(in crate::tower) async fn cancel(app: &Arc<App>, id: &str) -> Option<TaskView> {
     let pair = app.peers.look(|st| st.outbound.get(id).map(|t| t.pair.clone()))?;
-    if let Some(to) = app.cfg().peers.iter().find(|p| p.pair() == pair).cloned()
+    if let Some(to) = Toward::of(app, &pair)
         && let Ok(task) = rpc::<a2a::Task>(app, &to, a2a::Call::CancelTask(a2a::TaskIdRequest { id: id.into() })).await
     {
         taken(app, id, task);
@@ -263,20 +413,21 @@ pub(in crate::tower) async fn cancel(app: &App, id: &str) -> Option<TaskView> {
     app.peers.look(|st| st.outbound.get(id).map(|t| view_of(id, t)))
 }
 
-/// `GET /v1/agent/peers`: each linked computer and its agents, as its cards say.
-pub(in crate::tower) async fn list(app: &App) -> PeersList {
+/// `GET /v1/agent/peers` and `POST /v1/agent/agents`: this computer and its agents but the one asking (any it
+/// does not know asks as nobody of these), then each linked computer and its agents, as its cards say. Off, none
+/// are listed: messages between agents through airband are off, here as between computers.
+pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersList {
     let cfg = app.cfg();
     let mut computers = Vec::new();
+    if cfg.peers_on {
+        let inner = app.read();
+        let asker = asking.and_then(|s| sender(&inner, s)).map(|(id, _, _)| id);
+        let agents = inner.sessions.iter().filter(|s| asker.as_deref() != Some(s.agent.id.as_str())).map(|s| peer::Card { agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }).collect();
+        computers.push(Computer { name: config::station(&cfg), here: true, agents: Some(agents) });
+    }
     for p in &cfg.peers {
-        let agents = if !cfg.peers_on {
-            None
-        } else {
-            match call(app, p, <peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH, Value::Null).await {
-                Ok((200, body)) => serde_json::from_value::<peer::Cards>(body).ok().map(|c| c.agents.iter().filter_map(peer::Card::of).collect()),
-                _ => None,
-            }
-        };
-        computers.push(Computer { name: p.name.clone(), agents });
+        let agents = if cfg.peers_on { cards_of(app, p).await } else { None };
+        computers.push(Computer { name: p.name.clone(), here: false, agents });
     }
     PeersList { off: !cfg.peers_on, computers }
 }

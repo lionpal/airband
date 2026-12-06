@@ -482,8 +482,10 @@ pub mod at {
         PermissionWithdraw: Delete "/v1/agent/permission/{id}", WithdrawQuery, Nothing => Done;
         /// A message for an agent on another of his computers ([`crate::peer`]): answered at once with its task.
         Send: Post "/v1/agent/send", Nothing, crate::peer::local::Send => crate::peer::local::TaskView;
-        /// The computers this one is linked to, and their agents.
+        /// The computers this one is linked to, and their agents, with this computer's own first.
         Peers: Get "/v1/agent/peers", Nothing, Nothing => crate::peer::local::Peers;
+        /// The same, as the agent that asks sees them: this computer's agents but itself.
+        Agents: Post "/v1/agent/agents", Nothing, crate::peer::local::Sender => crate::peer::local::Peers;
         /// A task this computer's agents asked for: held open up to `wait` seconds until it changes.
         Task: Get "/v1/agent/task/{id}", crate::peer::local::TaskQuery, Nothing => crate::peer::local::TaskView;
         /// Cancel a task this computer's agents asked for.

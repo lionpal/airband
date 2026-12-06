@@ -247,6 +247,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Thread, _, _>(r, peer_thread);
     let r = serve::<agent::at::Send, _, _>(r, agent_send);
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
+    let r = serve::<agent::at::Agents, _, _>(r, agent_agents);
     let r = serve::<agent::at::Move, _, _>(r, agent_move);
     let r = serve::<agent::at::Task, _, _>(r, agent_task);
     let r = serve::<agent::at::Cancel, _, _>(r, agent_cancel);
