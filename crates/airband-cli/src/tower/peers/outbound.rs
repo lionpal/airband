@@ -119,7 +119,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, ask: Send) -> TaskView {
     };
     {
         let mut inner = app.change();
-        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", to_peer.name, ask.to.agent), Some(team), &ask.text, PeerLine { wrote: true, ..peer_line(&thread, Some(&asker_id), false) });
+        line(&mut inner, &message_id, Some(team), &ask.text, PeerLine { wrote: true, ..peer_line(&thread, Some(&asker_id), false, here_end(&station, &callsign, Some(&asker_id)), there_end(&to_peer.name, &ask.to.agent, None)) });
     }
     let note = task.said_by::<Note>(peer::TEAMMATE).unwrap_or(Note { hop, ..Note::default() });
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}): {:?}", tag(&to_peer.pair()), short_id(&asker_id), short_id(&task.id), ask.text.chars().count(), task.status.state));
@@ -195,7 +195,7 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
     if let (Some(reply), Some(reply_line)) = (&reply, &reply_line) {
         let mut inner = app.change();
         let (name, team) = (here_name(&inner, &asker).unwrap_or_default(), inner.find(&asker).map(|s| s.team.clone()));
-        line(&mut inner, reply_line, format!("{} · {} → {station} · {name}", to.computer, to.agent), team, reply, peer_line(&turn.thread, Some(&asker), false));
+        line(&mut inner, reply_line, team, reply, peer_line(&turn.thread, Some(&asker), false, there_end(&to.computer, &to.agent, None), here_end(&station, &name, Some(&asker))));
     }
     if told {
         return;

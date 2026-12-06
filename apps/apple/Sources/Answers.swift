@@ -289,7 +289,8 @@ struct ContextView: View {
     private var page: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(model.fromAndComputer(m)).font(.system(size: 20, weight: .bold))
+                LineHead(m: m, size: 20, weight: .bold, colour: Palette.ink, badge: 28)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(LineHead.spoken(m, model))
                 Spacer()
                 Button { dismiss() } label: {
                     RoundIcon("xmark", side: 34, glyph: 14, weight: .bold)

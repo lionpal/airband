@@ -11,8 +11,7 @@ private struct Speaker: View {
     var body: some View {
         Button { if m.peer != nil { model.openThread(m) } else { model.look(agent: m.agent) } } label: {
             HStack(spacing: 7) {
-                if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 20) }
-                Text(model.fromAndComputer(m)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet)
+                LineHead(m: m)
                 // what is true of it beside its words, each a small mark: as the agent wrote it, or not read aloud
                 ForEach(m.marks.indices, id: \.self) { i in
                     Image(systemName: LineMenu.symbol(m.marks[i])).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
@@ -20,7 +19,7 @@ private struct Speaker: View {
                 }
             }
         }
-        .buttonStyle(.plain).accessibilityLabel(m.peer != nil ? "\(m.from). See the whole conversation." : "\(m.from). Show only this agent.")
+        .buttonStyle(.plain).accessibilityLabel(m.peer != nil ? "\(LineHead.spoken(m, model)). See the whole conversation." : "\(LineHead.spoken(m, model)). Show only this agent.")
     }
 }
 /// Something an agent reported: who, one line, and any pictures and links that came with it. Tap it to answer

@@ -170,7 +170,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
             (None, Some((place, team))) => (format!("a new agent in {}", place.name), Some(team.clone())),
             (None, None) => (String::new(), None),
         };
-        line(&mut inner, &message.message_id, format!("{} · {} → {station} · {name}", from.computer, from.callsign), team, &words, peer_line(&thread, agent.as_deref(), false));
+        line(&mut inner, &message.message_id, team, &words, peer_line(&thread, agent.as_deref(), false, there_end(&from.computer, &from.callsign, Some(&from.agent)), here_end(&station, &name, agent.as_deref())));
     }
     let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
     // started by itself when he lets agents start agents; otherwise his card asks him first

@@ -73,10 +73,16 @@ impl ChatAgent {
     }
 }
 
-pub(crate) fn chat(m: airband_core::radio::Message) -> ChatMessage {
+pub(crate) fn chat(mut m: airband_core::radio::Message) -> ChatMessage {
+    // a message between agents names both ends; any other line, whoever said it
+    let ends = m.peer.as_mut().map(|p| (p.writer.take(), p.reader.take()));
+    let (writer, reader) = match ends {
+        Some((writer, reader)) => (writer.map(ChatWho::end).unwrap_or_else(|| ChatWho { name: m.from.clone(), ..ChatWho::default() }), reader.map(ChatWho::end)),
+        None => (ChatWho { agent: m.agent.as_ref().map(|a| a.to_string()), name: m.from.clone(), badge: m.badge.clone(), ..ChatWho::default() }, None),
+    };
     let fyi = m.kind == Some(Kind::Fyi) || m.peer.is_some() || (m.delivery == airband_core::radio::Delivery::Cancelled);
     let starts = Fold::of(m.peer.is_some(), m.kind == Some(Kind::NeedsYou), m.open, fyi, m.whole);
-    ChatMessage { starts, seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, multiple: m.multiple, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None, id: f.id }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer) }
+    ChatMessage { starts, seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, multiple: m.multiple, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None, id: f.id }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer), writer, reader }
 }
 
 pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
@@ -188,11 +194,50 @@ pub struct ChatMessage {
     /// It is a message between agents on two of his computers: tapping it opens their whole conversation
     /// ([`Desk::open_thread`]). Nothing for any other line.
     pub peer: Option<ChatPeer>,
+    /// Who wrote it, as its header draws them: the agent's badge, its name, and the picture of its computer.
+    /// For a message between agents, the agent on either computer that wrote it.
+    pub writer: ChatWho,
+    /// For a message between agents: the agent it was written to, drawn after the writer the same way.
+    /// Nothing for any other line.
+    pub reader: Option<ChatWho>,
     /// How it is first drawn ([`Fold::of`]). A question's follows whether it is still open.
     pub starts: Fold,
 }
 
+/// An agent at the head of a line, by the typed parts its header is drawn from: its badge on its colour, what it
+/// is called, and the computer it is on. Every line's header is drawn from these, one way.
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct ChatWho {
+    /// The agent, by id, when it is known.
+    pub agent: Option<String>,
+    /// What it is called now.
+    pub name: String,
+    /// Its two characters; empty when no computer he is paired with has it now.
+    pub badge: String,
+    /// Its team's place in the host's list of team colours.
+    pub colour: Option<u8>,
+    /// The computer it is on, by its [`crate::DeskComputer::id`], to show as that computer's picture: only when
+    /// he has several, and that computer is known.
+    pub computer: Option<String>,
+}
+
+impl ChatWho {
+    /// One end of a message between agents as the computer that made the line named it, before the desk knows
+    /// more of it.
+    pub(crate) fn end(e: airband_core::radio::PeerEnd) -> ChatWho {
+        ChatWho { agent: e.id.map(|a| a.into_string()), name: e.agent, ..ChatWho::default() }
+    }
+    /// An agent the desk has, as it is now.
+    pub(crate) fn agent(a: &ChatAgent, colour: Option<u8>, computer: Option<String>) -> ChatWho {
+        ChatWho { agent: Some(a.id.clone()), name: a.callsign.clone(), badge: a.badge.clone(), colour, computer }
+    }
+}
+
 impl ChatMessage {
+    /// Its writer as its own fields say: whoever said a line that is not between agents.
+    pub(crate) fn said_by(&self) -> ChatWho {
+        ChatWho { agent: self.agent.clone(), name: self.from.clone(), badge: self.badge.clone(), colour: self.colour, computer: self.station.clone() }
+    }
     /// The same line, open (waiting on him) or not as the desk now knows it, starting as that makes it.
     pub(crate) fn opened(self, open: bool) -> ChatMessage {
         let starts = if self.needs_you && self.peer.is_none() { Fold::of(false, true, open, self.fyi, false) } else { self.starts };

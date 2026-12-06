@@ -225,6 +225,26 @@ extension RadioModel {
     }
 
     #if DEBUG
+    /// Development only (`-airband.devPeerLine`): the demo as if he had two computers, its agents on the first,
+    /// and the signup report written to an agent on the second.
+    static func peered(_ view: inout DeskView) {
+        guard var first = view.stations.first else { return }
+        first.picture = .mini
+        let pc = DeskComputer(id: "dev-pc", name: "PC", shape: first.shape, picture: .pc)
+        view.stations = [first, pc]
+        view.feed = view.feed.map { m in
+            var m = m
+            guard !m.his else { return m }
+            m.writer.computer = first.id
+            if m.id == "demo-line-signup" {
+                m.reader = ChatWho(agent: nil, name: "web one", badge: "W1", colour: 3, computer: pc.id)
+                m.peer = ChatPeer(thread: "dev-thread", agents: [], writer: m.agent)
+            }
+            return m
+        }
+        // last, so it is on screen with the questions above it
+        if let at = view.feed.firstIndex(where: { $0.peer != nil }) { view.feed.append(view.feed.remove(at: at)) }
+    }
     /// Development only: pictures of this shape (`upright` a phone screenshot, `wide` the same on its side, `two`
     /// two screenshots) on what he says, made ready as he would attach them, so his line takes its shape as it
     /// would from his phone.

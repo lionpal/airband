@@ -353,8 +353,6 @@ import AppKit
     var computers: [DeskComputer] { view.stations }
     /// What a computer is called to him, by its id.
     func computerName(_ id: String) -> String { view.stations.first { $0.id == id }?.name ?? "" }
-    /// Who a message is from, and on which computer when he has several.
-    func fromAndComputer(_ m: ChatMessage) -> String { [m.from, m.computerName ?? ""].filter { !$0.isEmpty }.joined(separator: " · ") }
     /// What he is told when a computer cannot be reached: which, when more than one could be meant.
     var cannotReach: String { view.cannotReach }
     /// A state as it is read out for someone who cannot see its dot.
@@ -384,6 +382,9 @@ import AppKit
             // development only: `-airband.devPicture upright|wide|two` gives what he says in the demo pictures of
             // that shape, made ready as one he attached would be, for a screenshot and the UI test
             if let shape = Dev.text("devPicture"), now.demo { now.feed = now.feed.map { Self.pictured($0, shape) } }
+            // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
+            // between agents on the two, so both kinds of header show in a screenshot
+            if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
             #endif
             view = now
             #if os(macOS)

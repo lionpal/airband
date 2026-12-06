@@ -576,7 +576,7 @@ impl State {
             .iter()
             .flat_map(|s| {
                 s.messages.iter().map(move |m| {
-                    ChatMessage {
+                    let mut line = ChatMessage {
                         answer_apart: apart(m),
                         station: several.then(|| s.id().to_string()),
                         computer_name: several.then(|| self.computer_name(&s.id())),
@@ -592,7 +592,16 @@ impl State {
                         // and those with no picture, by name and size
                         files: if m.his { uploads::files_of(self, &m.id) } else { None }.unwrap_or_else(|| m.files.clone()),
                         ..m.clone()
+                    };
+                    // of a message between agents, the end that is on this computer is on it, whatever else is
+                    // known of it: the end whose agent this computer said wrote it, or else the one written to
+                    if let Some(writer_here) = line.peer.as_ref().map(|p| p.writer.is_some()) {
+                        let here = if writer_here { Some(&mut line.writer) } else { line.reader.as_mut() };
+                        if let Some(end) = here {
+                            end.computer = several.then(|| s.id().to_string());
+                        }
                     }
+                    line
                 })
             })
             .collect();
@@ -629,8 +638,32 @@ impl State {
                 p.agents = agents;
                 p.writer = writer;
             }
+            self.head(m, &agents);
         }
         all
+    }
+    /// Who a line's header shows, as the desk knows them now. A line not between agents is headed by whoever
+    /// said it. A message between agents, by the agent that wrote it and the one it was written to: each by
+    /// its id, from the computer that made the line, or else from what the computers that have the line say
+    /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now.
+    fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent]) {
+        let Some(p) = &m.peer else {
+            m.writer = m.said_by();
+            return;
+        };
+        // from a computer whose airband is older there are no ends: its words are all there is
+        if m.reader.is_none() {
+            return;
+        }
+        let writer = m.writer.agent.clone().or_else(|| p.writer.clone());
+        let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).or_else(|| p.agents.iter().find(|a| Some(*a) != writer.as_ref()).cloned());
+        let several = self.computers.len() > 1;
+        let now = |id: Option<String>, was: ChatWho| match id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)) {
+            Some(a) => ChatWho::agent(a, self.colours.of(&a.room), several.then(|| self.with_agent(&a.id).map(|c| c.id().to_string())).flatten().or(was.computer)),
+            None => ChatWho { agent: id, ..was },
+        };
+        m.writer = now(writer, std::mem::take(&mut m.writer));
+        m.reader = m.reader.take().map(|r| now(reader, r));
     }
     /// What every agent on every computer is called, short, worked out across all of them: its name of its own
     /// alone when that tells it apart ([`airband_core::routing::short_names`]). Done each time the agents
