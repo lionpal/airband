@@ -129,7 +129,7 @@ fn a_message_his_computer_only_ever_says_it_has_ends_and_he_is_told() {
 #[test]
 fn a_picture_that_stops_coming_part_way_is_not_kept_as_the_whole() {
     let tower = Arc::new(FakeTower::default());
-    tower.answers::<at::Picture>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"\xff\xd8 half"), next: 0, done: false });
+    tower.answers::<at::Picture>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"\xff\xd8 half"), next: 0, done: false, total: None });
     let desk = desk_with(vec![(link(1), tower.clone())]);
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
@@ -138,6 +138,61 @@ fn a_picture_that_stops_coming_part_way_is_not_kept_as_the_whole() {
     desk.stop();
     assert!(matches!(&got, Err(RadioError::Told { reason }) if reason == "Your computer sent only part of that picture."), "{got:?}");
     assert!(!radio.store.pictures().join(format!("{id}.jpg")).exists(), "part of a picture was kept as the whole");
+}
+
+/// A stand-in tower that has `file` as a picture's copy: each part from where it is asked, after `wait` (the
+/// round trip through a relay), saying how long the whole is when `says_total`, as a tower since it did. How many
+/// parts were being asked for at once, at most, is counted.
+fn serving(file: Vec<u8>, says_total: bool, wait: Duration) -> (Arc<FakeTower>, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let tower = Arc::new(FakeTower::default());
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let counted = most.clone();
+    tower.makes_by_query::<at::Picture>(move |q| {
+        most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        thread::sleep(wait);
+        now.fetch_sub(1, Ordering::SeqCst);
+        let from = (q.from as usize).min(file.len());
+        let to = (from + airband_core::radio::PICTURE_PART).min(file.len());
+        Ok(airband_core::radio::PicturePart { data: airband_core::encode::base64(&file[from..to]), next: to as u32, done: to >= file.len(), total: says_total.then_some(file.len() as u64) })
+    });
+    (tower, counted)
+}
+/// A picture's copy `parts` parts long and a little more, each byte telling where it is.
+fn copy_of(parts: usize) -> Vec<u8> {
+    (0..airband_core::radio::PICTURE_PART * parts + 1000).map(|i| (i % 251) as u8).collect()
+}
+fn fetched(tower: Arc<FakeTower>) -> (Result<String, RadioError>, Vec<String>) {
+    let desk = desk_with(vec![(link(1), tower.clone())]);
+    desk.set_links(vec![link(1)]);
+    let radio = radio_of(&desk, &link(1));
+    let got = radio.picture(airband_core::encode::random_hex(8));
+    desk.stop();
+    let asked = tower.asked.lock().unwrap().iter().map(|(_, p)| p.clone()).filter(|p| p.starts_with("/v1/radio/picture/")).collect();
+    (got, asked)
+}
+
+// A picture many parts long, from a tower that says how long it is, is asked for several parts at once, and comes
+// whole and in order, each part asked for once.
+#[test]
+fn a_picture_of_many_parts_is_asked_for_several_at_once_and_comes_whole_and_in_order() {
+    let file = copy_of(13);
+    let (tower, most) = serving(file.clone(), true, Duration::from_millis(30));
+    let (got, asked) = fetched(tower);
+    let kept = std::fs::read(got.unwrap()).unwrap();
+    assert!(kept == file, "{} bytes kept of {}, or out of order", kept.len(), file.len());
+    assert!(most.load(std::sync::atomic::Ordering::SeqCst) > 1, "its parts were asked for one at a time");
+    assert_eq!(asked.len(), 14, "each part once: {asked:?}");
+}
+
+// A tower from before parts said how long the whole is still has its pictures fetched, one part after another.
+#[test]
+fn a_picture_from_a_tower_that_does_not_say_its_length_comes_one_part_after_another() {
+    let file = copy_of(3);
+    let (tower, most) = serving(file.clone(), false, Duration::from_millis(5));
+    let (got, asked) = fetched(tower);
+    assert!(std::fs::read(got.unwrap()).unwrap() == file);
+    assert_eq!((most.load(std::sync::atomic::Ordering::SeqCst), asked.len()), (1, 4));
 }
 
 // A file that did not get there says why, for the tray to show.
@@ -338,7 +393,7 @@ fn video_settled(desk: &Desk, id: &str) -> Option<DeskVideo> {
 #[test]
 fn a_video_not_on_the_phone_is_fetched_from_his_computer_once_and_kept() {
     let tower = Arc::new(FakeTower::default());
-    tower.answers::<at::Video>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"a whole clip"), next: 12, done: true });
+    tower.answers::<at::Video>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"a whole clip"), next: 12, done: true, total: None });
     let desk = desk_with(vec![(link(1), tower.clone())]);
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
@@ -362,7 +417,7 @@ fn a_video_not_on_the_phone_is_fetched_from_his_computer_once_and_kept() {
 #[test]
 fn a_video_that_stops_coming_part_way_is_not_kept_and_says_why() {
     let tower = Arc::new(FakeTower::default());
-    tower.answers::<at::Video>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"half"), next: 4, done: false });
+    tower.answers::<at::Video>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"half"), next: 4, done: false, total: None });
     let desk = desk_with(vec![(link(1), tower.clone())]);
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
@@ -392,7 +447,7 @@ fn file_settled(desk: &Desk, id: &str) -> Option<DeskVideo> {
 #[test]
 fn a_file_an_agent_sent_is_fetched_from_his_computer_once_and_kept_and_a_broken_one_says_why() {
     let tower = Arc::new(FakeTower::default());
-    tower.answers::<at::File>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"%PDF report"), next: 11, done: true });
+    tower.answers::<at::File>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"%PDF report"), next: 11, done: true, total: None });
     let desk = desk_with(vec![(link(1), tower.clone())]);
     desk.set_links(vec![link(1)]);
     let radio = radio_of(&desk, &link(1));
@@ -412,7 +467,7 @@ fn a_file_an_agent_sent_is_fetched_from_his_computer_once_and_kept_and_a_broken_
     assert_eq!(tower.asked_on::<at::File>(), 1, "one he attached is his phone's own");
     let _ = std::fs::remove_file(&kept);
     // parts that leave a hole: not kept, and he is told
-    tower.answers::<at::File>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"half"), next: 4, done: false });
+    tower.answers::<at::File>(&airband_core::radio::PicturePart { data: airband_core::encode::base64(b"half"), next: 4, done: false, total: None });
     let broken = airband_core::encode::random_hex(12);
     let file = ChatFile { name: "big.zip".into(), bytes: 400_000, sent: None, id: Some(broken.clone()) };
     desk.open_file("m1".into(), file);

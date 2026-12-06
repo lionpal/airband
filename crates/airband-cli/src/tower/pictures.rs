@@ -193,7 +193,7 @@ pub(super) fn part_of(path: &Path, from: usize, unread: Say<'static>) -> Result<
     }
     let buf = airband_io::files::read_part(path, from as u64, PICTURE_PART.min(len - from) as u64).map_err(gone_or)?;
     let next = from + buf.len();
-    Ok(PicturePart { data: airband_core::encode::base64(&buf), next: next as u32, done: next >= len })
+    Ok(PicturePart { data: airband_core::encode::base64(&buf), next: next as u32, done: next >= len, total: Some(len as u64) })
 }
 
 /// Drop copies nobody will ask for again.
