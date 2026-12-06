@@ -230,6 +230,10 @@ In `crates/airband-radio/src/desk/joining.rs` and `desk/clients.rs`:
 - `join_words(on: DeviceKind) -> JoinWords`: the words around them that are in no view: the first run's "I already
   use airband on my phone", the Settings rows and their buttons, Clients and its line, what the system unlock says
   it is asked for, Copied.
+- `is_join_code(text) -> bool`: whether a scanned code is one of these (the scanner's filter; the core still checks it).
+- `Desk::demo_join(stage)`: development builds and UI tests only. In the demo, pretend clients in Clients and a
+  pretend adding at `stage` (`joiner-showing`, `joiner-asking`, `joiner-checking`, `inviter-showing`,
+  `inviter-asking`), with a real adding's words and no meeting. Nothing when a computer of his is paired.
 
 `JoinView` is `{ stage, title, body, qr?, link?, code?, joining?, computers, yes?, no, copy?, owner, keep }`: every word
 from the core; `stage` (`showing`, `checking`, `asking`, `working`, `done`, `failed`) only to choose a layout.

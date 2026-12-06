@@ -294,3 +294,42 @@ fn an_agent_in_the_demo_is_renamed_from_its_menu_and_a_name_another_has_is_refus
     assert_eq!(member("demo-shop-2").callsign, "demo shop 2");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The demo's pretend adding and clients, for development builds and UI tests: the words of a real adding at each
+/// stage, his yes going on to the demo's computer, and a pretend client disconnected. None of it with a computer
+/// of his paired, and no meeting is ever opened.
+#[test]
+fn the_demos_pretend_adding_and_clients_say_what_a_real_one_says() {
+    let dir = temp("demo-join");
+    let desk = opened(&dir);
+    in_demo(&desk);
+    desk.demo_join("inviter-asking".into());
+    let asking = desk.join_view().expect("the pretend adding");
+    assert_eq!((asking.stage, asking.title.as_str(), asking.yes.as_deref(), asking.owner), (JoinStage::Asking, "Add PC?", Some("Add"), true));
+    assert!(asking.code.as_deref().is_some_and(|c| c.len() == 7), "no check code: {:?}", asking.code);
+    desk.join_yes();
+    let start = std::time::Instant::now();
+    while desk.join_view().is_some_and(|v| v.stage != JoinStage::Done) {
+        assert!(start.elapsed() < Duration::from_secs(10), "the pretend adding never ended");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let done = desk.join_view().unwrap();
+    assert_eq!(done.title, "PC was added");
+    assert!(done.computers.iter().all(|c| c.added) && !done.computers.is_empty());
+    desk.join_cancel();
+    assert!(desk.join_view().is_none());
+
+    desk.demo_join("joiner-showing".into());
+    let showing = desk.join_view().unwrap();
+    assert!(showing.qr.is_some() && showing.link.is_none() && showing.copy.is_none(), "a joiner's code is a QR alone");
+    desk.join_cancel();
+
+    let list = desk.clients();
+    let names: Vec<&str> = list.rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["iPhone (this phone)", "Mac", "PC"]);
+    assert!(list.rows[0].you && list.rows[0].disconnect.is_none() && list.rows[1..].iter().all(|r| r.disconnect.as_ref().is_some_and(|d| d.owner)));
+    let said = desk.disconnect_client(list.rows[2].id.clone());
+    assert!(said.starts_with("PC was disconnected from "), "{said}");
+    assert_eq!(desk.clients().rows.len(), 2);
+    drop(std::fs::remove_dir_all(&dir));
+}

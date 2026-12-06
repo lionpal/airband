@@ -56,6 +56,29 @@ pub(crate) struct Made {
     name: String,
     kind: Option<ClientKind>,
     you: bool,
+    /// One of the demo's pretend clients ([`Desk::demo_join`]).
+    demo: bool,
+}
+
+/// The demo's pretend clients on its computer: this device, and two others, less those disconnected.
+fn demo_clients(on: DeviceKind, gone: &[String]) -> Vec<Client> {
+    let now = airband_core::clock::now_secs();
+    let others: [(&str, ClientKind); 2] = match on {
+        DeviceKind::Phone => [("PC", ClientKind::Pc), ("Mac", ClientKind::Mac)],
+        DeviceKind::Mac => [("iPhone", ClientKind::Phone), ("PC", ClientKind::Pc)],
+        DeviceKind::Pc => [("iPhone", ClientKind::Phone), ("Mac", ClientKind::Mac)],
+    };
+    let me = match on {
+        DeviceKind::Phone => ("iPhone", ClientKind::Phone),
+        DeviceKind::Mac => ("Mac", ClientKind::Mac),
+        DeviceKind::Pc => ("PC", ClientKind::Pc),
+    };
+    std::iter::once((me, true, now))
+        .chain(others.into_iter().zip([now - 300, now - 86_400]).map(|(o, seen)| (o, false, seen)))
+        .filter(|((name, _), you, _)| *you || !gone.iter().any(|g| g == name))
+        .enumerate()
+        .map(|(n, ((name, kind), you, seen))| Client { id: format!("demo-{n}"), name: name.into(), kind: Some(kind), device: Some(format!("demo-{n}")), seen: Some(seen), you, ..Client::default() })
+        .collect()
 }
 
 fn kind_words(kind: Option<ClientKind>) -> (&'static str, &'static str) {
@@ -98,11 +121,20 @@ pub(super) fn tell_me(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Statio
 impl Desk {
     /// Every client paired with his computers, asked of each now. Blocks: call it off the main thread.
     pub fn clients(&self) -> ClientsView {
+        // the demo's pretend clients, when they are asked for and none of his computers is paired
+        let demo = self.shared.demo_clients.lock().unwrap().clone().filter(|_| !self.shared.state.lock().unwrap().computers.iter().any(|c| c.origin.link().is_some()));
         let computers: Vec<(StationId, String, Arc<Radio>)> = {
             let state = self.shared.state.lock().unwrap();
-            state.computers.iter().filter(|c| c.origin.link().is_some()).map(|c| (c.id(), state.computer_name(&c.id()), c.radio.clone())).collect()
+            state.computers.iter().filter(|c| if demo.is_some() { c.is_demo() } else { c.origin.link().is_some() }).map(|c| (c.id(), state.computer_name(&c.id()), c.radio.clone())).collect()
         };
-        let asked: Vec<_> = computers.into_iter().map(|(id, name, radio)| thread::spawn(move || (id, name, radio.clients()))).collect();
+        let on = self.shared.chooser.kind();
+        let asked: Vec<_> = computers
+            .into_iter()
+            .map(|(id, name, radio)| {
+                let pretend = demo.as_ref().map(|gone| demo_clients(on, gone));
+                thread::spawn(move || (id, name, pretend.map_or_else(|| radio.clients(), |clients| Ok(airband_core::join::Clients { clients }))))
+            })
+            .collect();
         let mut rows: Vec<(String, Made, Option<u64>)> = Vec::new();
         let mut unasked = Vec::new();
         let mut old = Vec::new();
@@ -125,7 +157,7 @@ impl Desk {
                 let at = match rows.iter().position(|(k, _, _)| *k == key) {
                     Some(at) => at,
                     None => {
-                        rows.push((key, Made { name: name.clone(), kind, ..Made::default() }, None));
+                        rows.push((key, Made { name: name.clone(), kind, demo: demo.is_some(), ..Made::default() }, None));
                         rows.len() - 1
                     }
                 };
@@ -189,6 +221,14 @@ impl Desk {
         };
         if made.you {
             return format!("To disconnect {}, forget its computers here.", self.shared.chooser.kind().this());
+        }
+        if made.demo {
+            if let Some(gone) = self.shared.demo_clients.lock().unwrap().as_mut() {
+                gone.push(made.name.clone());
+            }
+            self.shared.clients_made.lock().unwrap().remove(&id);
+            let names: Vec<String> = made.pairings.iter().map(|(_, c, _)| c.clone()).collect();
+            return format!("{} was disconnected from {}.", made.name, super::joining::listed(&names));
         }
         let radios: Vec<(String, String, Option<Arc<Radio>>)> = {
             let state = self.shared.state.lock().unwrap();
