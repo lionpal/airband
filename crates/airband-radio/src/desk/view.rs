@@ -232,7 +232,7 @@ impl Desk {
             Some(p) => !p.agents.is_empty() && agent.as_ref().is_none_or(|a| p.agents.contains(a)) && room.as_ref().is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && p.agents.contains(&x.id))),
             None => !m.fyi && here(m),
         };
-        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| shown(m)).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
+        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| shown(m)).cloned().map(|m| { let open = state.is_open(&m.id) && !answering.contains(&m.id); m.opened(open) }).collect();
         let extra = feed.len().saturating_sub(FEED_SHOWN);
         feed.drain(..extra);
         // what the notifications brought while the app was away, in their words until the chat has it
@@ -245,7 +245,7 @@ impl Desk {
         let behind: Vec<ChatMessage> = if room.is_none() && agent.is_none() {
             Vec::new()
         } else {
-            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
+            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).cloned().map(|m| { let open = state.is_open(&m.id) && !answering.contains(&m.id); m.opened(open) }).collect();
             behind.extend(on_its_way(&state, &agents));
             behind.drain(..behind.len().saturating_sub(BEHIND_SHOWN));
             behind
@@ -621,6 +621,7 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         news: false,
         sending: true,
         peer: None,
+        starts: Fold::Folded,
     }
 }
 

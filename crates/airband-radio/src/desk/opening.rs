@@ -137,6 +137,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         news: false,
         sending: false,
         peer: None,
+        starts: Fold::Folded,
     })
 }
 

@@ -66,7 +66,8 @@ pub(in crate::tower) const NOTICE_DEADLINE: Duration = Duration::from_secs(8);
 async fn judge_one(app: &Arc<App>, model: &dyn Model, cfg: &Config, id: &str, item: &Item) {
     let summary = summarize_by(model, cfg, item);
     tokio::pin!(summary);
-    let first = if app.push.any() { tokio::time::timeout(NOTICE_DEADLINE, summary.as_mut()).await.ok() } else { Some(summary.as_mut().await) };
+    // a message between agents wakes nobody, so nothing waits on its summary but its own line
+    let first = if app.push.any() && !item.peer { tokio::time::timeout(NOTICE_DEADLINE, summary.as_mut()).await.ok() } else { Some(summary.as_mut().await) };
     if let Some(j) = first {
         let mut inner = app.change();
         inner.fill(id, &j.unwrap_or_else(|| Judged::unread(item)));
@@ -296,6 +297,77 @@ mod tests {
         let sent_fast = sent(&app, &keys, 2).await;
         assert_eq!(sent_fast.len(), 1);
         assert_eq!((sent_fast[0].0.text.as_str(), sent_fast[0].1), (WRITTEN, false));
+    }
+
+    /// A tower with a phone to wake, and a message one agent sent another on another computer, recorded as its
+    /// chat records one (`peers::line`): a quiet note, read aloud by nobody.
+    fn between_agents(name: &str) -> (Arc<App>, airband_core::relay::Keys) {
+        let (app, keys) = waking(name);
+        {
+            let mut inner = app.change();
+            let peer = airband_core::radio::PeerLine { thread: "th1".into(), agent: Some("a".into()), own_answer: false, wrote: false };
+            inner.record(Entry { id: "p1".into(), from: "windows · site → mac · shop".into(), kind: Some(Kind::Fyi), full: BETWEEN.into(), peer: Some(peer), ..Entry::default() });
+        }
+        (app, keys)
+    }
+    const BETWEEN: &str = "Merged the importer into main.\n\n- 4f2a1c fix the row count\n- 9b3e07 drop the old table\n\nThe tests pass: 412 of 412. Next I will tag the release and write the notes for it, then hand the build to the site.";
+
+    fn peer_item(app: &Arc<App>) -> Item {
+        let inner = app.read();
+        Item { say: None, ..inner.item(inner.entry("p1").unwrap()) }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_between_agents_is_summed_up_as_a_note_that_folds_and_wakes_nobody() {
+        let (app, keys) = between_agents("peer-summed");
+        let item = peer_item(&app);
+        assert!(item.peer, "the judge is told it is between agents");
+        // however long the summary takes, and whatever the model calls it, it is a note
+        let asks = r#"{"say":"The importer is merged and its tests pass.","kind":"needs-you","options":["Yes","No"],"recommended":0,"read":"the commit list","background":false,"own_session":false,"as_written":false}"#;
+        let model = FakeModel::answers(Ok(asks)).taking(Duration::from_secs(60));
+        judge_one(&app, &model, &app.cfg(), "p1", &item).await;
+        assert!(crate::lock::held(&model.heard)[0].contains(super::super::BETWEEN_AGENTS), "the model is told it is not to him");
+        let inner = app.read();
+        let e = inner.entry("p1").unwrap();
+        assert_eq!((e.kind, e.short.as_deref(), e.more, e.aloud.clone()), (Some(Kind::Fyi), Some("The importer is merged and its tests pass."), true, Aloud::No));
+        assert!(e.options.is_empty() && e.recommended.is_none() && e.read.is_none(), "nothing for him to answer");
+        let m = inner.message(e);
+        assert_eq!((m.kind, m.text.as_str(), m.long, m.news), (Some(Kind::Fyi), "The importer is merged and its tests pass.", true, false));
+        drop(inner);
+        assert!(sent(&app, &keys, 1).await.is_empty(), "nobody is woken for it");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_between_agents_no_model_read_is_marked_so_and_wakes_nobody() {
+        let (app, keys) = between_agents("peer-unread");
+        let item = peer_item(&app);
+        judge_one(&app, &FakeModel::answers(Err("no answer")), &app.cfg(), "p1", &item).await;
+        let inner = app.read();
+        let e = inner.entry("p1").unwrap();
+        // as written, and marked as read by no model, so his phone folds it as it folds any such line; its
+        // list and paragraphs are more than its one plain line, so all of it, as laid out, is one tap away
+        assert_eq!((e.kind, e.more, e.aloud.clone()), (Some(Kind::Unjudged), true, Aloud::No));
+        let m = inner.message(e);
+        assert_eq!((m.kind, m.long, m.text), (Some(Kind::Unjudged), true, airband_core::prose::plain(BETWEEN)));
+        drop(inner);
+        assert!(sent(&app, &keys, 1).await.is_empty(), "nobody is woken for it");
+    }
+
+    /// The model's verdict that he is given all of it reaches his phone as typed data, after a restart too.
+    #[tokio::test(start_paused = true)]
+    async fn a_line_the_model_gives_him_whole_says_so_to_his_phone() {
+        let (app, _keys) = waking("given-whole");
+        let whole = r#"{"say":"The importer is rebuilt.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":true}"#;
+        judge_one(&app, &FakeModel::answers(Ok(whole)), &app.cfg(), "l1", &item(&app)).await;
+        let inner = app.read();
+        let m = inner.message(&inner.log[0]);
+        assert_eq!((m.kind, m.whole, m.text.as_str()), (Some(Kind::Report), true, WRITTEN));
+        drop(inner);
+        // a summary instead: not whole
+        let (app, _keys) = waking("given-summary");
+        judge_one(&app, &FakeModel::answers(Ok(SUMMARY)), &app.cfg(), "l1", &item(&app)).await;
+        let inner = app.read();
+        assert!(!inner.message(&inner.log[0]).whole);
     }
 
     #[tokio::test]

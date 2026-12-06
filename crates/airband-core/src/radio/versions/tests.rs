@@ -36,6 +36,7 @@ fn full() -> Feed {
         news: true,
         note: Some(Note::Moved),
         peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true, wrote: true }),
+        whole: true,
     };
     let roster = RosterEntry {
         id: "a1".into(),
@@ -148,7 +149,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "answers[].reply.ask_all", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].hidden", "roster[].renames", "roster[].takes_over", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer"] {
+    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "answers[].reply.ask_all", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].hidden", "roster[].renames", "roster[].takes_over", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer", "messages[].whole"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }

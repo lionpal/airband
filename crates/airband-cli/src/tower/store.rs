@@ -85,7 +85,7 @@ enum Written {
 
 /// The columns of `messages`, each with how the table declares it and whether it is written again. The table is
 /// made, written and read from this one list.
-const MESSAGE_COLUMNS: [(&str, &str, Written); 28] = [
+const MESSAGE_COLUMNS: [(&str, &str, Written); 29] = [
     ("seq", "integer primary key", Written::Once),
     ("id", "text not null unique", Written::Once),
     ("at", "integer not null", Written::Always),
@@ -114,6 +114,7 @@ const MESSAGE_COLUMNS: [(&str, &str, Written); 28] = [
     ("more", "integer", Written::Always),
     ("background", "integer", Written::Always),
     ("files", "text", Written::Always),
+    ("whole", "integer", Written::Always),
 ];
 
 /// The `messages` table, made from its columns.
@@ -136,7 +137,7 @@ static PUT_MESSAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 });
 
 /// What a message writes under each of [`MESSAGE_COLUMNS`], by the column's name.
-fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 28] {
+fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 29] {
     use rusqlite::types::Value;
     let text = |t: Option<String>| t.map_or(Value::Null, Value::Text);
     let json = |v: String| Value::Text(v);
@@ -171,6 +172,7 @@ fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 28] {
         ("more", flag(e.more)),
         ("background", flag(e.background)),
         ("files", if e.files.is_empty() { Value::Null } else { json(serde_json::to_string(&e.files).unwrap()) }),
+        ("whole", flag(e.whole)),
     ]
 }
 
@@ -217,8 +219,8 @@ impl Store {
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         // a file an older build made has the columns added since
         // (an added column keeps the version: an older build reads past it)
-        for (table, column) in [("receipts", "intended"), ("deliveries", "agent"), ("receipts", "trail"), ("messages", "files")] {
-            Store::add_column(&db, table, column).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
+        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text"), ("messages", "files", "text"), ("messages", "whole", "integer")] {
+            Store::add_column(&db, table, column, decl).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // made now, or from before the version was kept (which has this shape): stamped with the shape it has
         if version < DATABASE.newest {
@@ -229,11 +231,11 @@ impl Store {
         Ok(Store { db: Mutex::new(db) })
     }
 
-    /// Add a text column to a table that does not have it yet.
-    fn add_column(db: &Connection, table: &str, column: &str) -> rusqlite::Result<()> {
+    /// Add a column, declared `decl`, to a table that does not have it yet.
+    fn add_column(db: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
         let has = db.prepare(&format!("select 1 from pragma_table_info('{table}') where name = ?1"))?.exists(params![column])?;
         if !has {
-            db.execute(&format!("alter table {table} add column {column} text"), [])?;
+            db.execute(&format!("alter table {table} add column {column} {decl}"), [])?;
         }
         Ok(())
     }
@@ -305,6 +307,7 @@ impl Store {
                 agent: r.get("agent")?,
                 his: flag("his")?,
                 more: flag("more")?,
+                whole: flag("whole")?,
                 to_agents: read_json(seq, "to_agents", column("to_agents")?).unwrap_or_default(),
                 rev: r.get::<_, Option<i64>>("rev")?.unwrap_or(0) as u64,
                 read: r.get("read")?,
@@ -648,6 +651,23 @@ mod tests {
         let (s, path) = store("background");
         s.put_messages(&[Entry { seq: 1, id: "a".into(), short: Some("Waiting on the build.".into()), background: true, ..Entry::default() }]);
         assert!(s.load(10).unwrap().1[0].background);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A line the model chose to give him whole is still given whole after a restart; a file an older build
+    /// made, with no such column, is given it, and its lines read as summed up as before.
+    #[test]
+    fn a_line_given_whole_stays_so_after_a_restart_and_an_older_file_takes_the_column() {
+        let (s, path) = store("whole");
+        s.put_messages(&[Entry { seq: 1, id: "a".into(), short: Some("Done.".into()), whole: true, ..Entry::default() }]);
+        assert!(s.load(10).unwrap().1[0].whole);
+        crate::lock::held(&s.db).execute_batch("alter table messages drop column whole").unwrap();
+        drop(s);
+        let again = Store::open(&path).unwrap();
+        let lines = again.load(10).unwrap().1;
+        assert_eq!((lines.len(), lines[0].whole), (1, false));
+        again.put_messages(&[Entry { seq: 2, id: "b".into(), whole: true, ..Entry::default() }]);
+        assert!(again.load(10).unwrap().1[1].whole);
         let _ = std::fs::remove_file(path);
     }
 

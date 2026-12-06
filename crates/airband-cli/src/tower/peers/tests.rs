@@ -394,3 +394,21 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     let log = logged::take();
     assert!(!log.iter().any(|l| l.contains("secret-plan") || l.contains("Shipped") || l.contains("build pass")), "{log:?}");
 }
+
+/// A message between agents is recorded as a quiet note that is still to be summed up like an agent's report:
+/// its line is the opening, folded, until the model has read it, and the judge is told it is between agents.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
+    let (app, _) = tower("peer-summed");
+    let long = format!("{WORDS}. Merged the importer. The tests pass. {}", "Then the notes for the release, and the site. ".repeat(12));
+    {
+        let mut inner = app.change();
+        line(&mut inner, "m-out", "mac · shop → windows · airband".into(), None, &long, peer_line("th1", Some("a1"), false));
+    }
+    let inner = app.read();
+    let e = inner.entry("m-out").unwrap();
+    assert_eq!((e.kind, e.short.as_deref(), e.aloud.clone(), e.agent.as_deref()), (Some(Kind::Fyi), None, Aloud::No, None), "a note, read by nobody aloud and waking nobody");
+    assert!(inner.item(e).peer, "summed up as a message between agents");
+    let m = inner.message(e);
+    assert!(m.long && m.text.chars().count() < long.chars().count() && !m.news, "folded until summed up");
+}

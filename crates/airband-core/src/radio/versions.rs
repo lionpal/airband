@@ -53,7 +53,7 @@ impl InVersion for Feed {
 
 impl InVersion for Message {
     fn in_version(self, version: u32) -> Self {
-        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer } = self;
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer, whole } = self;
         Message {
             seq,
             id,
@@ -90,6 +90,8 @@ impl InVersion for Message {
             note: note.in_version(version),
             // a message between his computers' agents is new within 9
             peer: if version >= 9 { peer } else { None },
+            // shown whole by the model's verdict: new within 9
+            whole: version >= 9 && whole,
         }
     }
 }

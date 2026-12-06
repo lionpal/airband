@@ -283,7 +283,8 @@ extension RadioModel {
     /// Fetch what the agent actually wrote. The core keeps it, and says while it is on its way and why when it
     /// could not be had (`view.whole`); asked again only after a failure.
     func loadFull(_ m: ChatMessage) {
-        guard m.long else { return }
+        // one no model read is shown on one line: all of it, as it was laid out, is fetched too
+        guard m.long || m.marks.contains(.unjudged) else { return }
         desk.openWhole(messageId: m.id)
     }
 

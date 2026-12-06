@@ -447,7 +447,7 @@ fn every_way_out_of_the_reading_queue_is_written_down_with_its_reason() {
     joins(&mut inner, &agent("b", "/x/backoffice", None));
     // routine: the judge found nothing for his ears
     let routine = queued(&mut inner, "a", Kind::Report, "Still going.");
-    inner.fill(&routine, &judge::Judged { kind: Kind::Fyi, say: "Still going.".into(), cut: false, options: Vec::new(), recommended: None, read: None, background: false, own_session: false });
+    inner.fill(&routine, &judge::Judged { kind: Kind::Fyi, say: "Still going.".into(), cut: false, options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole: false });
     assert_eq!(aloud(&inner, &routine), dropped(Dropped::Routine));
     // dismissed, and a request for leave that is over
     let leave = asks_leave(&mut inner, "a", "p1", "run `make`");
@@ -752,7 +752,7 @@ fn whether_there_is_more_to_read_is_the_verdict_kept_on_the_line_never_a_compari
     let mut inner = Inner::default();
     joins(&mut inner, &agent("a", "/x/shop", None));
     let id = queued(&mut inner, "a", Kind::Report, "Refunds sent. All forty of them, each checked against the order.");
-    let verdict = |say: &str, cut: bool| judge::Judged { kind: Kind::Report, say: say.into(), cut, options: Vec::new(), recommended: None, read: None, background: false, own_session: false };
+    let verdict = |say: &str, cut: bool| judge::Judged { kind: Kind::Report, say: say.into(), cut, options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole: false };
     // the model cut it down, though its line reads like the start of the message
     inner.fill(&id, &verdict("Refunds sent.", true));
     let e = inner.log.iter().find(|e| e.id == id).unwrap().clone();
@@ -788,7 +788,7 @@ fn of_two_free_radios_the_one_he_showed_was_there_last_takes_it_never_the_first_
 
 /// What the model reading a line made of it, as nothing worth his attention.
 fn routine(say: &str) -> judge::Judged {
-    judge::Judged { kind: Kind::Fyi, say: say.into(), cut: false, options: Vec::new(), recommended: None, read: None, background: true, own_session: false }
+    judge::Judged { kind: Kind::Fyi, say: say.into(), cut: false, options: Vec::new(), recommended: None, read: None, background: true, own_session: false, whole: false }
 }
 /// He said something to this agent from a radio, and it went.
 fn he_says(inner: &mut Inner, agent_id: &str, text: &str) -> String {
