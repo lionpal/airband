@@ -227,6 +227,9 @@ In `crates/airband-radio/src/desk/joining.rs` and `desk/clients.rs`:
 - `Desk::clients() -> ClientsView` (blocks: off the main thread): the list, its words, and for each one that can
   be disconnected, the confirmation's words.
 - `Desk::disconnect_client(id: String) -> String`: what came of it, in words.
+- `join_words(on: DeviceKind) -> JoinWords`: the words around them that are in no view: the first run's "I already
+  use airband on my phone", the Settings rows and their buttons, Clients and its line, what the system unlock says
+  it is asked for, Copied.
 
 `JoinView` is `{ stage, title, body, qr?, link?, code?, joining?, computers, yes?, no, copy?, owner, keep }`: every word
 from the core; `stage` (`showing`, `checking`, `asking`, `working`, `done`, `failed`) only to choose a layout.
@@ -241,7 +244,8 @@ computers, seen, you, disconnect? }], note?, empty }` (`note` names computers th
   setup steps and shows the join code large: "Open airband on your phone, then Settings → Add a computer or app,
   and scan this" (no Copy: a joiner's code is scanned). Then "Does your phone show 482 193?" with It matches and Cancel, then
   "Paired with studio and linux."
-- **First run, last screen**: the QR beside Paste link.
+- **First run, last screen**: the QR beside Paste link. Where the code cannot be shown at all (no relay with
+  meetings), the card goes quietly and Paste link is the way.
 - **Settings → Pair a computer**: offers the same code, beside the paste box (which takes an invitation link too).
 - **Settings → Pair new client**: shows an invitation (inviter) with Copy link; on hello, "Add iPhone? It shows
   482 193" with Add and Cancel (Windows Hello first), then each computer as it is added.

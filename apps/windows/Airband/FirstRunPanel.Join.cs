@@ -16,6 +16,10 @@ sealed partial class FirstRunPanel
     bool joining;
     /// The code drawn here, while there is one.
     JoinPanel? join;
+    /// The card the code sits in beside Paste link.
+    Border? joinBox;
+    /// The code beside Paste link was scanned.
+    bool met;
 
     void SetUpJoin(StackPanel foot)
     {
@@ -52,8 +56,10 @@ sealed partial class FirstRunPanel
     {
         join = new JoinPanel(radio, 180, 20);
         join.Closed += () => { join = null; drawnAt = null; Draw(); };
-        page.Children.Add(new Border { Child = join, Padding = new Thickness(16), CornerRadius = new CornerRadius(16), Background = Palette.Brush(Palette.Card), BorderBrush = Palette.Brush(Palette.Raised), BorderThickness = new Thickness(1) });
-        join.Draw(radio.Desk.JoinShow(Role.Joiner));
+        met = false;
+        joinBox = new Border { Child = join, Padding = new Thickness(16), CornerRadius = new CornerRadius(16), Background = Palette.Brush(Palette.Card), BorderBrush = Palette.Brush(Palette.Raised), BorderThickness = new Thickness(1) };
+        page.Children.Add(joinBox);
+        Beside(radio.Desk.JoinShow(Role.Joiner));
     }
 
     /// The screen he leaves had the code on it: it is let go.
@@ -73,8 +79,20 @@ sealed partial class FirstRunPanel
             if (joining) StopJoining();
             return true;
         }
-        join.Draw(v);
+        if (joining) join.Draw(v);
+        else Beside(v);
         return true;
+    }
+
+    /// The code beside Paste link is the second way, not the screen's: where it cannot be shown at all (the relay
+    /// cannot be reached, or has no meetings yet) the card goes quietly, and Paste link is the way.
+    void Beside(JoinView v)
+    {
+        if (join == null || joinBox == null) return;
+        // his phone scanned it: what comes of it is shown, a failure too
+        met |= v.Stage is not (JoinStage.Showing or JoinStage.Failed);
+        joinBox.Visibility = v.Stage == JoinStage.Failed && !met ? Visibility.Collapsed : Visibility.Visible;
+        join.Draw(v);
     }
 
     /// The first screen offers the way from his phone; while the code fills the screen, nothing else is offered.

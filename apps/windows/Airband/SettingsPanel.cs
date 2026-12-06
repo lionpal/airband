@@ -316,13 +316,15 @@ sealed partial class SettingsPanel : Grid
         ((Grid)pairRow.Child).Children.OfType<StackPanel>().First().Children.Add(how);
         body.Children.Add(pairRow);
         // or his phone adds this PC to every computer it is paired with, from a code shown here
-        var showCode = new Button { Content = Radio.Joining.ShowCode };
+        var showCode = new Button { Content = Radio.Joining.ShowCodeButton };
+        AutomationProperties.SetName(showCode, Radio.Joining.ShowCodeButton);
         showCode.Click += (_, _) => radio.JoinShow(Role.Joiner);
         body.Children.Add(SettingsKit.Row(Radio.Joining.ShowCode, Radio.Joining.ShowCodeNote, showCode, ""));
         // and a new phone or computer is invited from here, to every computer this PC is paired with
         if (!view.Demo && computers.Length > 0)
         {
-            var invite = new Button { Content = Radio.Joining.PairNew };
+            var invite = new Button { Content = Radio.Joining.PairNewButton };
+            AutomationProperties.SetName(invite, Radio.Joining.PairNewButton);
             invite.Click += (_, _) => radio.JoinShow(Role.Inviter);
             body.Children.Add(SettingsKit.Row(Radio.Joining.PairNew, Radio.Joining.PairNewNote, invite, ""));
         }
