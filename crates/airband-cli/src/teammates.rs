@@ -1,4 +1,4 @@
-//! What an agent runs to ask an agent on another of his computers (`airband.peer/1`): `airband send
+//! What an agent runs to ask an agent on another of his computers, or on this one (`airband.peer/1`): `airband send
 //! <computer>/<agent> "..."`, `airband task`, `airband cancel`, `airband peers`. Each asks the tower on this
 //! computer with its own token, as `airband report` does, and names the agent asking by what its command can tell
 //! ([`sender`]); the tower refuses one it does not know. `airband peers off|on` is his switch for this computer.
@@ -121,8 +121,13 @@ pub(crate) fn move_command(cfg: &Config, args: &[String]) -> Result<(), String> 
     }
 }
 
+/// This computer and his other computers, and their agents, as the agent asking sees them: not itself among this
+/// computer's. A tower older than this command lists them without leaving it out.
 pub(crate) fn peers_list(cfg: &Config) -> Result<local::Peers, String> {
-    read(tower(cfg, ASK_WITHIN).call::<at::Peers>(None, &Default::default(), None))
+    match tower(cfg, ASK_WITHIN).call::<at::Agents>(None, &Default::default(), Some(&sender())) {
+        Ok(Said::Trouble(404 | 405)) => read(tower(cfg, ASK_WITHIN).call::<at::Peers>(None, &Default::default(), None)),
+        said => read(said),
+    }
 }
 
 /// A task's state in a word.
@@ -263,15 +268,16 @@ pub(crate) fn peers(cfg: Config, args: &[String]) -> Result<(), String> {
                 println!("{OFF}");
                 return Ok(());
             }
-            if list.computers.is_empty() {
+            if !list.computers.iter().any(|c| !c.here) {
                 println!("No other computer is linked. Your phone links them.");
             }
             for c in &list.computers {
+                let name = if c.here { format!("{} (this computer)", c.name) } else { c.name.clone() };
                 match &c.agents {
-                    None => println!("{}: not answering", c.name),
-                    Some(agents) if agents.is_empty() => println!("{}: no agents", c.name),
+                    None => println!("{name}: not answering"),
+                    Some(agents) if agents.is_empty() => println!("{name}: no agents"),
                     Some(agents) => {
-                        println!("{}:", c.name);
+                        println!("{name}:");
                         for a in agents {
                             println!("  {}/{:<24} {:<10} {}", c.name, a.callsign, if a.working { "working" } else { "waiting" }, a.team);
                         }

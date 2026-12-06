@@ -53,8 +53,11 @@ pub(in crate::tower) fn thread(app: &App, id: &str) -> Option<PeerThread> {
         return None;
     }
     let inner = app.read();
+    // between two agents here, a task is both one this computer asked and one it was asked: each line once
+    let mut seen = HashSet::new();
     let mut turns: Vec<PeerTurn> = said
         .into_iter()
+        .filter(|s| seen.insert(s.line.clone()))
         .filter_map(|s| {
             let e = inner.entry(&s.line)?;
             let (agent, was) = s.here;
