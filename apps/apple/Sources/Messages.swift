@@ -257,12 +257,18 @@ struct Mine: View {
                 Button { if m.toAgents.count == 1 { model.look(agent: m.toAgents[0]) } } label: {
                     HStack(spacing: 5) {
                         Text("to").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
-                        if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 16) }
-                        Text(m.to.joined(separator: ", ")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet).lineLimit(1)
+                        // to one agent the core knows: drawn as every header draws an agent
+                        if let reader = m.reader {
+                            LineHead.Who(who: reader, size: 12, weight: .semibold, colour: Palette.quiet, badge: 16)
+                        } else {
+                            if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 16) }
+                            Text(m.to.joined(separator: ", ")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
+                        }
                     }
+                    .lineLimit(1)
                     .frame(minHeight: 26).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("To \(m.to.joined(separator: ", ")). Show only this agent.")
+                .buttonStyle(.plain).accessibilityLabel("To \(m.reader.map { LineHead.spoken($0, model) } ?? m.to.joined(separator: ", ")). Show only this agent.")
             }
             if m.queued {
                 // it waits until the agent stops what it is doing: until then he can take it back

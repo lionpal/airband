@@ -659,7 +659,10 @@ impl State {
     /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now.
     fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent]) {
         let Some(p) = &m.peer else {
-            m.writer = m.said_by();
+            m.writer = m.said_by(agents);
+            // his own line to one agent names it as a header does
+            let one = if m.his && m.to_agents.len() == 1 { agents.iter().find(|a| a.id == m.to_agents[0]) } else { None };
+            m.reader = one.map(|a| self.who(a, None));
             return;
         };
         // from a computer whose airband is older there are no ends: its words are all there is
@@ -668,13 +671,18 @@ impl State {
         }
         let writer = m.writer.agent.clone().or_else(|| p.writer.clone());
         let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).or_else(|| p.agents.iter().find(|a| Some(*a) != writer.as_ref()).cloned());
-        let several = self.computers.len() > 1;
         let now = |id: Option<String>, was: ChatWho| match id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)) {
-            Some(a) => ChatWho::agent(a, self.colours.of(&a.room), several.then(|| self.with_agent(&a.id).map(|c| c.id().to_string())).flatten().or(was.computer)),
+            Some(a) => self.who(a, was.computer),
             None => ChatWho { agent: id, ..was },
         };
         m.writer = now(writer, std::mem::take(&mut m.writer));
         m.reader = m.reader.take().map(|r| now(reader, r));
+    }
+    /// An agent the desk has, at the head of a line as it is now: its name, its team's name, its badge on its
+    /// team's colour, and its computer when he has several (else the one the line said, when it is not known).
+    pub(crate) fn who(&self, a: &ChatAgent, was: Option<String>) -> ChatWho {
+        let computer = (self.computers.len() > 1).then(|| self.with_agent(&a.id).map(|c| c.id().to_string())).flatten().or(was);
+        ChatWho::agent(a, self.colours.of(&a.room), computer)
     }
     /// What every agent on every computer is called, short, worked out across all of them: its name of its own
     /// alone when that tells it apart ([`airband_core::routing::short_names`]). Done each time the agents

@@ -87,7 +87,7 @@ fn an_agent_on_no_computer_he_has_is_headed_by_its_name_alone() {
     let desk = desk_of(State { computers: vec![station("mini", 1, &[("shop one", "shop")], vec![line]), station("win", 2, &[("web one", "web")], Vec::new())], ..State::default() });
     let (mini, _) = ids(&desk);
     let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "ask").unwrap();
-    assert_eq!(m.writer, ChatWho { agent: Some("data one".into()), name: "data one".into(), badge: String::new(), colour: None, computer: None });
+    assert_eq!(m.writer, ChatWho { agent: Some("data one".into()), name: "data one".into(), team: None, badge: String::new(), colour: None, computer: None });
     let reader = m.reader.unwrap();
     assert_eq!((reader.name.as_str(), reader.computer.as_deref()), ("shop one", Some(mini.as_str())));
     // and from a computer whose airband is older, with no ends: its words, as they were, and no one written to
@@ -95,4 +95,47 @@ fn an_agent_on_no_computer_he_has_is_headed_by_its_name_alone() {
     let desk = desk_of(State { computers: vec![station("mini", 1, &[("shop one", "shop")], vec![old])], ..State::default() });
     let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "old").unwrap();
     assert_eq!((m.writer.name.as_str(), m.reader), ("lab · data one → mini · shop one", None));
+}
+
+/// Each end of a header carries its team's name as the desk has it now: an agent's own line, both ends of a
+/// line between agents, and the one agent his own line went to. A team renamed shows its new name.
+#[test]
+fn every_end_of_a_header_names_its_team_as_it_is_now() {
+    let between = wire("ask", "mini · shop one → win · web one", None, Some(serde_json::json!({ "thread": "th", "agent": "shop one", "wrote": true, "writer": end("mini", "shop one", Some("shop one"), true), "reader": end("win", "web one", Some("web one"), false) })));
+    let his = ChatMessage { to: vec!["web one".into()], to_agents: vec!["web one".into()], ..msg("his", 3, "you", "", false) };
+    let desk = coloured(vec![station("mini", 1, &[("shop one", "shop")], vec![wire("own", "shop one", Some("shop one"), None), between]), station("win", 2, &[("web one", "web")], vec![his])]);
+    let (_, win) = ids(&desk);
+    let heads = |desk: &Desk| {
+        let feed = looked(desk, None, None).feed;
+        let line = |id: &str| feed.iter().find(|m| m.id == id).unwrap().clone();
+        let team = |w: Option<&ChatWho>| w.and_then(|w| w.team.clone());
+        let (own, ask, his) = (line("own"), line("ask"), line("his"));
+        (team(Some(&own.writer)), team(Some(&ask.writer)), team(ask.reader.as_ref()), team(his.reader.as_ref()), his.reader.map(|r| (r.name, r.computer)))
+    };
+    let (own, writer, reader, his, to) = heads(&desk);
+    assert_eq!((own.as_deref(), writer.as_deref(), reader.as_deref(), his.as_deref()), (Some("shop"), Some("shop"), Some("web"), Some("web")));
+    assert_eq!(to, Some(("web one".to_string(), Some(win))), "his line names the agent it went to, on its computer");
+    // the team on the mini is renamed: every header shows its new name
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        for a in state.computers_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.group == "shop") {
+            a.call(airband_core::routing::Callsign { project: "store".into(), ..a.parts() });
+        }
+        state.name_everyone();
+    }
+    let (own, writer, reader, _, _) = heads(&desk);
+    assert_eq!((own.as_deref(), writer.as_deref(), reader.as_deref()), (Some("store"), Some("store"), Some("web")));
+}
+
+/// An end whose agent no computer he has knows has no team: nothing is guessed. And an agent called just what
+/// its team is never has its team said twice.
+#[test]
+fn a_team_unknown_or_the_agents_own_name_is_not_shown() {
+    let line = wire("ask", "lab · data one → mini · shop one", None, Some(serde_json::json!({ "thread": "th", "agent": "shop one", "writer": end("lab", "data one", Some("data one"), false), "reader": end("mini", "shop one", Some("shop one"), true) })));
+    let desk = desk_of(State { computers: vec![station("mini", 1, &[("shop one", "shop"), ("mcat", "mcat")], vec![line, wire("own", "mcat", Some("mcat"), None)]), station("win", 2, &[("web one", "web")], Vec::new())], ..State::default() });
+    let feed = looked(&desk, None, None).feed;
+    let ask = feed.iter().find(|m| m.id == "ask").unwrap();
+    assert_eq!((ask.writer.team.as_deref(), ask.reader.as_ref().and_then(|r| r.team.as_deref())), (None, Some("shop")), "an agent on no computer he has: no team");
+    let own = feed.iter().find(|m| m.id == "own").unwrap();
+    assert_eq!((own.writer.name.as_str(), own.writer.team.as_deref()), ("mcat", None), "never \"mcat · mcat\"");
 }
