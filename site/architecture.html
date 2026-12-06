@@ -280,6 +280,7 @@ strong { color: var(--ink); font-weight: 600; }
       <ul>
         <li>The app only ever connects directly to your computer.</li>
         <li>It works on the same Wi-Fi, or anywhere if both are on Tailscale.</li>
+        <li>The code you scan holds your computer&rsquo;s own addresses, so the app finds it with no server in between.</li>
         <li>No notifications: those need the relay to reach Apple.</li>
       </ul>
       <p style="margin: 8px 0 0; font-size: 15px">Run <code>airband relay off</code> before you pair.</p>
@@ -424,7 +425,7 @@ strong { color: var(--ink); font-weight: 600; }
   </div>
   <p>Three ways to set it up:</p>
   <ul>
-    <li><strong>Free.</strong> Your coding tool&rsquo;s own login for reading, and the two models on the phone. No keys, no bills. The listening model takes about 15 minutes to get ready the first time.</li>
+    <li><strong>Free.</strong> Your coding tool&rsquo;s own login for reading, and the two models on the phone. No keys, no bills. With Claude Code this is what you get until you choose otherwise: airband reads with Claude Haiku, the small, cheap model, through the Claude login you already have. The listening model takes about 15 minutes to get ready the first time.</li>
     <li><strong>Fast.</strong> A free ElevenLabs key for listening works the moment you paste it. <a href="/setup">Setup</a> walks through it.</li>
     <li><strong>Sealed off.</strong> A model on your own machine for reading, the models on the phone, and the relay off. Then the only thing that leaves your devices is what your coding agents send their own providers.</li>
   </ul>

@@ -154,6 +154,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .r.speaking p b.said { opacity: 1; }
 .me { align-self: flex-end; max-width: 84%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-right: 2px; }
 .me small { font-size: 10.5px; font-weight: 600; color: var(--quiet); }
+.me small .bd { margin: 0 4px 0 3px; vertical-align: -3px; }
 .me p { margin: 0; background: var(--ink); color: var(--ground); border-radius: 17px 17px 5px 17px; padding: 8px 13px; font-size: 14px; line-height: 1.3; font-weight: 500; transform-origin: bottom right; animation: pop 0.32s cubic-bezier(0.2, 1.4, 0.4, 1); }
 @keyframes pop { from { transform: scale(0.5); opacity: 0; } to { transform: none; opacity: 1; } }
 .sys { align-self: center; font-size: 11px; font-weight: 500; color: var(--quiet); }
@@ -819,6 +820,13 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
   const chips = $("chips"), feed = $("feed"), foot = $("foot");
   const working = () => agents.filter((a) => a.state === "working");
   // who is at work, at the foot of the chat: up to five badges, then how many more; one by its name, more by count
+  // in the app's words: one or two by name, more by how many, with the subagents they have running after a plus
+  const says = (busy) => {
+    const subs = busy.reduce((n, a) => n + (a.subs || 0), 0), plus = subs ? "+" + subs : "";
+    if (busy.length === 1) return busy[0].short + plus + " is working";
+    if (busy.length === 2 && !plus) return busy[0].short + " and " + busy[1].short + " are working";
+    return busy.length + plus + " agents are working";
+  };
   function drawFoot() {
     const busy = working(), key = busy.map((a) => a.id).join();
     if (foot.dataset.key === key) return;
@@ -826,7 +834,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
     foot.classList.toggle("none", !busy.length);
     if (!busy.length) return;
     foot.innerHTML = '<span class="tiles">' + busy.slice(0, 5).map((a) => badge(a.name)).join("") + (busy.length > 5 ? '<i class="bd more">+' + (busy.length - 5) + "</i>" : "") + "</span>"
-      + '<span class="w">' + (busy.length === 1 ? busy[0].short + " is working" : busy.length + " working") + '</span><span class="dots"><i></i><i></i><i></i></span>';
+      + '<span class="w">' + says(busy) + '</span><span class="dots"><i></i><i></i><i></i></span>';
   }
   function counts() {
     drawFoot();
@@ -877,7 +885,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
   // a link an agent wrote, as a button: an artifact, a pull request, a preview
   const LINK = (label) => '<div class="link">' + label + '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></div>';
   const row = (a, text, step, quiet, pic, link) => post("r" + (step ? " step" : ""), "<small>" + badge(a.name) + a.short + EQ + "</small><p>" + words(text) + "</p>" + (pic ? PIC : "") + (link ? LINK(link) : ""), quiet);
-  const mine = (text, to) => post("me", (to ? "<small>to " + to + "</small>" : "") + "<p>" + text + "</p>");
+  const mine = (text, to) => { const a = to && agents.find((x) => x.short === to); return post("me", (to ? "<small>to " + (a ? badge(a.name) : "") + to + "</small>" : "") + "<p>" + text + "</p>"); };
   function card(a) {
     const q = asks[a.id];
     a.card = post("q", "<small>" + badge(a.name) + a.short + EQ + "</small>" + (q.shot ? '<div class="shots"><div class="shot"></div><div class="shot b"></div></div>' : "") + "<p>" + words(q.say) + '</p><div class="answers">' +
