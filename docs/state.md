@@ -64,7 +64,7 @@ could call it by". The summaries run on the computer itself (`local.rs`) still s
 and unpack it with `/usr/bin/tar`, so they do not work on Windows yet. The rest was written from Windows' own
 documentation and from Claude Code's Windows build, and not yet run on a Windows computer with a real tool:
 
-- `site/install.ps1` (`irm https://airband.dev/install.ps1 | iex`) downloads the release's zip, checks it, puts
+- `site/install.ps1` (`irm https://airband.dev/install.ps1 | iex`) downloads the release's zip, checks it against the release's signed list of files (docs/release-signing.md), puts
   `%USERPROFILE%\.airband\bin` on his PATH and runs `airband start`.
 - At sign-in Windows' task scheduler starts `airbandw.exe` (`launcher.rs`), which runs `airband run` with no
   window, its output to `airband.log`, again two seconds after it stops with an error, and in a job that ends the
