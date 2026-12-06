@@ -54,6 +54,11 @@ class Radio private constructor(context: Context) : DeskHost {
 
     @Volatile private var front = true
 
+    /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
+    val chosenWhole = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    /// He reads everything each agent wrote, not the short form, unless he closes one.
+    var showWhole by mutableStateOf(false)
+
     init {
         val dir = File(context.filesDir, "radio").apply { mkdirs() }
         // the newest catalogue of services and models this phone has kept, before anything is listed from it
@@ -142,6 +147,51 @@ class Radio private constructor(context: Context) : DeskHost {
         hearing = ""
         refresh()
     }
+
+    /// He took the microphone's words to the keyboard: it closes, and what he said comes to the box once made out.
+    fun recordToKeyboard() { desk.recordToKeyboard(); refresh() }
+    /// What he said is in the box: the core lets go of its recording.
+    fun inBox(turn: ULong) = desk.inBox(turn)
+    /// The box holds this, for this agent: the core decides the lists above it ("/" and "@").
+    fun typing(text: String, agent: String?) { desk.typing(text, agent); refresh() }
+
+    /// Open or close the list of his agents.
+    fun showAgents(open: Boolean) { desk.showAgents(open); refresh() }
+    /// Set going again everyone who has stopped without finishing: in the team he is looking at, or everywhere.
+    fun poke() { desk.poke(view?.focus?.room); refresh() }
+    /// Turn reading aloud on or off. Off: the core is told first, so it hands over no more sound, then what plays is cut.
+    fun setCalling(on: Boolean) {
+        desk.setCallMode(on)
+        if (!on) sound.stopPlaying()
+        refresh()
+    }
+    /// Let a question go without answering it.
+    fun dismiss(m: ChatMessage) = call("It was not let go.") { desk.dismiss(m.id) }
+    fun pickSeveral(m: ChatMessage, picks: List<UInt>) = call("It was not sent.") { desk.pickSeveral(m.id, picks) }
+    /// His words could not be placed and he has said who they are for, or let them go.
+    fun choose(agent: String?) { if (agent != null) desk.choose(agent) else desk.dropAsk(); refresh() }
+    fun chooseAll() { desk.chooseAll(); refresh() }
+    fun unsend(m: ChatMessage) = call("It was not taken back.") { desk.unsend(m.id) }
+    fun sendAgain(o: uniffi.airband_radio.DeskOutgoing) { desk.sendAgain(o.id); refresh() }
+    fun discardUnsent(o: uniffi.airband_radio.DeskOutgoing): String? = desk.discardUnsent(o.id).also { refresh() }
+    /// Fetch what the agent actually wrote; the core keeps it (`view.whole`).
+    fun loadFull(m: ChatMessage) {
+        if (!m.long && m.marks.none { it is uniffi.airband_radio.LineMark.Unjudged }) return
+        desk.openWhole(m.id)
+        refresh()
+    }
+    /// The words of a message whole, once fetched; as it came until then.
+    fun whole(m: ChatMessage): String = (view?.whole?.get(m.id) as? uniffi.airband_radio.DeskWhole.Here)?.text ?: m.text
+    /// An agent, by its id, with the team it is in.
+    fun member(id: String): Pair<uniffi.airband_radio.DeskMember, uniffi.airband_radio.DeskRoom>? {
+        view?.rooms?.forEach { room -> room.members.firstOrNull { it.id == id }?.let { return it to room } }
+        return null
+    }
+
+    fun discardTake(id: String) { desk.discardTake(id); refresh() }
+    fun takeAgain(id: String) { desk.takeAgain(id); refresh() }
+    /// A question's keyboard button was tapped: the screen opens the text box for it.
+    var typeNow by mutableStateOf(false)
 
     fun tap(m: ChatMessage, tapped: Tapped) = call("It was not sent.") { desk.tap(m.id, tapped) }
     fun openWhole(m: ChatMessage) { desk.openWhole(m.id); refresh() }

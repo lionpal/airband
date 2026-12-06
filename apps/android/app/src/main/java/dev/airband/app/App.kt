@@ -1,16 +1,30 @@
 package dev.airband.app
 
+// One screen: a feed (FeedView.swift). Everything his agents report or ask arrives in one stream, newest at the
+// bottom, with what he said back. Above it, his teams and what each is doing. Below it, the talk button, with
+// attaching to its left and the keyboard to its right. The design is the one on airband.dev.
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -18,28 +32,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,167 +63,410 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import uniffi.airband_radio.ChatMessage
+import androidx.core.content.ContextCompat
+import uniffi.airband_radio.AgentState
+import uniffi.airband_radio.ButtonWords
+import uniffi.airband_radio.DeskPoking
+import uniffi.airband_radio.DeskRoom
+import uniffi.airband_radio.DeskUnreachable
 import uniffi.airband_radio.DeskView
+import uniffi.airband_radio.MicState
 import uniffi.airband_radio.NoteLevel
+import uniffi.airband_radio.RadioStatus
+import uniffi.airband_radio.labelWords
 
-/// The app's screens: the first run until a computer is paired (or the demo opened), then the chat.
 @Composable
 fun App(radio: Radio) {
     MaterialTheme(colorScheme = darkColorScheme(background = Palette.ground, surface = Palette.card, primary = Palette.signal, onBackground = Palette.ink, onSurface = Palette.ink)) {
+        val view = radio.view
+        val paired = view != null && (view.paired || view.demo)
         Box(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
-            val view = radio.view
-            if (view == null || (!view.paired && !view.demo)) Welcome(radio) else Chat(radio, view)
-            radio.notice?.let { (text, level) -> Notice(text, level, Modifier.align(Alignment.TopCenter)) { radio.notice = null } }
-        }
-    }
-}
-
-@Composable
-private fun Notice(text: String, level: NoteLevel, modifier: Modifier, dismiss: () -> Unit) {
-    val tint = if (level == NoteLevel.ERROR) Color(0.95f, 0.35f, 0.30f) else Palette.raised
-    Text(
-        text,
-        color = Palette.ink,
-        modifier = modifier.padding(12.dp).clip(RoundedCornerShape(12.dp)).background(tint).clickable(onClick = dismiss).padding(horizontal = 16.dp, vertical = 10.dp),
-    )
-}
-
-/// Nothing paired yet: how to pair a computer, a box to paste its link, and the demo to try meanwhile.
-@Composable
-private fun Welcome(radio: Radio) {
-    var link by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
-        Text("airband", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Palette.ink)
-        Spacer(Modifier.height(20.dp))
-        Text(Words.desk.howToPairBefore, color = Palette.soft)
-        Text(Words.desk.pairCommand, fontFamily = FontFamily.Monospace, color = Palette.signal, modifier = Modifier.padding(vertical = 8.dp))
-        Text(Words.desk.howToPairAfter, color = Palette.soft)
-        Spacer(Modifier.height(20.dp))
-        OutlinedTextField(link, { link = it }, label = { Text(Words.desk.pasteLink) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
-        Button(onClick = { if (radio.pair(link) == null) link = "" }, enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Pair") }
-        TextButton(onClick = { radio.tryDemo() }, modifier = Modifier.fillMaxWidth()) { Text(Words.desk.tryDemo, color = Palette.soft) }
-    }
-}
-
-/// The chat: everything said with his agents, newest at the bottom, and the box he types in.
-@Composable
-private fun Chat(radio: Radio, view: DeskView) {
-    Column(Modifier.fillMaxSize()) {
-        Top(radio, view)
-        val list = rememberLazyListState()
-        LaunchedEffect(view.feed.lastOrNull()?.id) { if (view.feed.isNotEmpty()) list.scrollToItem(view.feed.size - 1) }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
-            if (view.feed.isEmpty()) item { Text(Words.desk.noMessages, color = Palette.dim, modifier = Modifier.padding(24.dp)) }
-            items(view.feed, key = { it.id }) { Line(radio, it) }
-        }
-        Composer(radio, view)
-    }
-}
-
-@Composable
-private fun Top(radio: Radio, view: DeskView) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        val dot = when {
-            view.online -> Palette.signal
-            view.connecting -> Palette.ask
-            else -> Palette.dim
-        }
-        Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
-        Spacer(Modifier.width(10.dp))
-        Text(if (view.connecting && !view.online) Words.desk.connecting else "airband", color = Palette.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        if (view.demo) TextButton(onClick = { radio.leaveDemo() }) { Text(Words.feed.close, color = Palette.soft) }
-    }
-}
-
-/// One line of the chat: who said it, under their badge, and what they said.
-@Composable
-private fun Line(radio: Radio, m: ChatMessage) {
-    val whole = radio.view?.whole?.get(m.id)
-    val text = (whole as? uniffi.airband_radio.DeskWhole.Here)?.text ?: m.text
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = if (m.his) Arrangement.End else Arrangement.Start) {
-        if (!m.his) {
-            Box(Modifier.size(30.dp).clip(CircleShape).background(Palette.team(m.colour)), contentAlignment = Alignment.Center) {
-                Text(m.badge, color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.fillMaxSize()) {
+                Header(radio, view, paired)
+                if (!paired) Unpaired(radio) else Below(radio, view!!)
             }
-            Spacer(Modifier.width(8.dp))
-        }
-        Column(Modifier.weight(1f, fill = false)) {
-            if (!m.his) Text(m.from, color = if (m.needsYou) Palette.ask else Palette.soft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                text,
-                color = Palette.ink,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (m.his) Palette.raised else Palette.card)
-                    .clickable(enabled = m.long) { radio.openWhole(m) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-            if (m.options.isNotEmpty()) Options(radio, m)
+            if (paired) Drawer(radio, view!!)
         }
     }
 }
 
-/// The answers a question offers, as the core lays them out for every host: a tap sends one.
+/// What sits over the chat: the chat shows through it, darkened (the iPhone blurs it too).
+fun Modifier.frosted(shape: Shape, strength: Float = 0.5f): Modifier =
+    clip(shape).background(Palette.raised.copy(alpha = 0.55f)).background(Palette.field.copy(alpha = strength))
+
+/// The top: the list of agents, the mark and the name, and Poke (FeedView+Top.swift `header`).
 @Composable
-private fun Options(radio: Radio, m: ChatMessage) {
-    Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        uniffi.airband_radio.answerButtons(m.permission, m.options, m.recommended).forEach { b ->
-            Button(
-                onClick = { radio.tap(m, b.tapped) },
-                colors = ButtonDefaults.buttonColors(containerColor = if (b.recommended) Palette.signal.copy(alpha = 0.25f) else Palette.raised, contentColor = Palette.ink),
-            ) { Text(b.words) }
+private fun Header(radio: Radio, view: DeskView?, paired: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (paired) Box(Modifier.clip(CircleShape).clickable { radio.showAgents(true) }) { RoundIcon(Icons.Filled.Menu, 40.dp, 20.dp, description = "Agents") }
+        Image(painterResource(R.drawable.mark), null, Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)))
+        Text("airband", color = Palette.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, maxLines = 1)
+        if (view?.unreachable is DeskUnreachable.SomeAway) Text("⚠", color = Palette.ask, fontSize = 15.sp, modifier = Modifier.clickable { radio.reconnect() })
+        Spacer(Modifier.weight(1f))
+        if (paired && view!!.online) Poke(radio, view)
+    }
+}
+
+/// Poke: set going again whoever has stopped without finishing, with their badges in it. Faint until someone has.
+@Composable
+private fun Poke(radio: Radio, view: DeskView) {
+    val none = view.poked.isEmpty()
+    val sending = view.poking is DeskPoking.Sending
+    val done = view.poking is DeskPoking.Done
+    Row(
+        Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(13.dp)).background(Palette.raised.copy(alpha = if (none && !done) 0.3f else 1f))
+            .clickable(enabled = !none && !sending) { radio.poke() }
+            .padding(start = if (none || done) 16.dp else 10.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!none && !done) BadgePile(view.poked, most = 3, step = 12.dp, size = 20.dp, ground = Palette.raised)
+        if (sending) CircularProgressIndicator(Modifier.size(14.dp), color = Palette.ink, strokeWidth = 2.dp)
+        if (done) Icon(Icons.Filled.Check, null, tint = Palette.signal, modifier = Modifier.size(15.dp))
+        Text(if (done) "Poked" else "Poke", color = Palette.ink.copy(alpha = if (none && !done) 0.3f else 1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/// The team he is in: the one he picked, or the team of the agent he is looking at.
+private fun team(radio: Radio, view: DeskView): DeskRoom? =
+    view.focus.room?.let { r -> view.rooms.firstOrNull { it.id == r } } ?: view.focus.agent?.let { radio.member(it)?.second }
+
+/// One chip in the row of teams.
+@Composable
+private fun Chip(label: String, on: Boolean, dot: AgentState? = null, working: Boolean = false, colour: UByte? = null, badge: Pair<String, UByte?>? = null, unread: UInt = 0u, onTap: () -> Unit) {
+    Row(
+        Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (on) Palette.ink else Palette.field).clickable(onClick = onTap).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        if (dot != null) StateDot(dot, working)
+        if (badge != null) Badge(badge.first, badge.second, 20.dp)
+        Text(
+            label, color = if (on) Palette.ground else Palette.ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
+            modifier = Modifier.then(if (colour != null) Modifier.underline(Palette.team(colour)) else Modifier).padding(bottom = 3.dp),
+        )
+        if (!on) Unread(unread)
+    }
+}
+
+/// The teams bar: one chip per team, each showing what its agents are doing; inside a team, the team and its agents.
+@Composable
+private fun Teams(radio: Radio, view: DeskView) {
+    val team = team(radio, view)
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (team != null) Box(Modifier.padding(start = 8.dp, end = 6.dp)) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(Palette.field).clickable { radio.look() }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.ChevronLeft, "All teams", tint = Palette.ink)
+            }
+            Unread(view.unreadElsewhere, Modifier.align(Alignment.TopEnd).offset(5.dp, (-4).dp))
+        }
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (team != null) 0.dp else 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (team != null) {
+                Chip(team.name, on = view.focus.agent == null, dot = team.state, working = team.working, colour = team.colour, unread = team.unread) { radio.look(room = team.id) }
+                team.members.forEach { a ->
+                    Chip(a.number.ifEmpty { a.callsign }, on = view.focus.agent == a.id, dot = a.state, badge = a.badge to team.colour, unread = a.unread) {
+                        radio.look(room = team.id, agent = if (view.focus.agent == a.id) null else a.id)
+                    }
+                }
+            } else {
+                Chip("all", on = true) { radio.look() }
+                view.pinned.forEach { pin -> Box(Modifier.clickable { radio.look(agent = pin.agent) }) { PinnedAgent(pin) } }
+                view.rooms.forEach { room ->
+                    val on = view.focus.room == room.id
+                    Chip(room.name, on = on, dot = room.state, working = room.working, colour = room.colour) { radio.look(room = if (on) null else room.id) }
+                }
+            }
         }
     }
 }
 
-/// The box he types in with its send button; while it is empty, the microphone.
+/// Paired: the teams, the chat and the bar, one under another. The chat runs on under the buttons: they sit over
+/// it, and it fades towards the bottom edge.
 @Composable
-private fun Composer(radio: Radio, view: DeskView) {
-    var text by remember { mutableStateOf("") }
-    val context = LocalContext.current
-    // the phone's own leave to use the microphone, asked for the first time he taps it
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) radio.talk() }
-    val talking = view.mic != uniffi.airband_radio.MicState.SHUT
-    if (talking) {
-        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { radio.cancelTalk() }) { Icon(Icons.Filled.Close, contentDescription = Words.feed.cancel, tint = Palette.soft) }
-            Text(radio.hearing.ifEmpty { "�" }, color = Palette.ink, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-            Big(Palette.ask) { radio.talk() }
+private fun Below(radio: Radio, view: DeskView) {
+    if (view.rooms.size > 1 || view.focus.agent != null || view.focus.room != null) Teams(radio, view)
+    val empty = view.feed.isEmpty() && view.sending.isEmpty() && view.takes.isEmpty()
+    if (empty) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) { Blank(radio, view) }
+            Bar(radio, view)
         }
         return
     }
-    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextField(
-            text, { text = it },
-            placeholder = { Text(view.composer.placeholder, color = Palette.dim) },
-            modifier = Modifier.weight(1f).clip(RoundedCornerShape(22.dp)),
-            colors = TextFieldDefaults.colors(focusedContainerColor = Palette.field, unfocusedContainerColor = Palette.field, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-        )
-        Spacer(Modifier.width(8.dp))
-        if (text.isNotBlank()) {
-            IconButton(onClick = { val back = radio.send(text); text = back ?: "" }) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = Words.feed.send, tint = Palette.signal)
+    var barHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    Box(Modifier.fillMaxSize()) {
+        val list = rememberLazyListState()
+        LaunchedEffect(view.feed.lastOrNull()?.id, view.sending.size, view.takes.size, view.focus) {
+            list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1))
+        }
+        // his messages that follow another of his to the same agents within a few minutes: drawn close under it
+        val following = remember(view.feed) {
+            view.feed.zipWithNext().filter { (b, m) -> b.his && m.his && m.to.isNotEmpty() && m.to == b.to && m.at >= b.at && m.at - b.at < 600_000u }.map { it.second.id }.toSet()
+        }
+        LazyColumn(
+            Modifier.fillMaxSize(), state = list,
+            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = barHeight + 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(view.feed, key = { it.id }) { m ->
+                when {
+                    m.his -> Mine(radio, m, m.id in following)
+                    m.needsYou -> Question(radio, m)
+                    else -> Report(radio, m)
+                }
             }
-        } else {
-            Big(Palette.signal) {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) radio.talk()
-                else ask.launch(Manifest.permission.RECORD_AUDIO)
+            items(view.sending, key = { "o:" + it.id }) { Unsent(radio, it) }
+            items(view.takes, key = { "t:" + it.id }) { TakeBanner(radio, it) }
+            item(key = "working") { WorkingFoot(view.working) }
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(Brush.verticalGradient(0f to Palette.ground.copy(alpha = 0f), 0.4f to Palette.ground.copy(alpha = 0.5f), 1f to Palette.ground.copy(alpha = 0.82f)))
+                .onSizeChanged { barHeight = with(density) { it.height.toDp() } },
+        ) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (view.connecting) Row(Modifier.frosted(CircleShape).padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    CircularProgressIndicator(Modifier.size(12.dp), color = Palette.quiet, strokeWidth = 2.dp)
+                    Text(Words.desk.connecting, color = Palette.soft, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                } else if (view.unreachable is DeskUnreachable.AllAway) Row(
+                    Modifier.heightIn(min = 30.dp).frosted(CircleShape).clickable { radio.reconnect() }.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(view.cannotReach, color = Palette.ask, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Icon(Icons.Filled.Refresh, "Try again", tint = Palette.soft, modifier = Modifier.size(13.dp))
+                }
+                Bar(radio, view)
             }
         }
     }
 }
 
-/// The microphone button: green to start talking, amber while he talks (a tap sends what he said).
+/// Nothing to show, said in the middle of where it would be.
 @Composable
-private fun Big(colour: Color, onTap: () -> Unit) {
-    Box(Modifier.size(52.dp).clip(CircleShape).background(colour).clickable(onClick = onTap), contentAlignment = Alignment.Center) {
-        Icon(Icons.Filled.Mic, contentDescription = "Talk", tint = Color.Black)
+private fun Blank(radio: Radio, view: DeskView) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+        when {
+            view.connecting -> {
+                CircularProgressIndicator(color = Palette.quiet)
+                Text(Words.desk.connecting, color = Palette.quiet, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+            view.online -> Text(if (view.noAgents) Words.feed.noAgents else "No messages yet", color = Palette.quiet, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            else -> {
+                Icon(Icons.Filled.WifiOff, null, tint = Palette.dim, modifier = Modifier.size(28.dp))
+                Text(view.cannotReach, color = Palette.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Text("Check it’s awake and online.\nThen run airband status on it.", color = Palette.quiet, fontSize = 16.sp, textAlign = TextAlign.Center)
+                Row(Modifier.padding(top = 12.dp).heightIn(min = 46.dp).clip(RoundedCornerShape(15.dp)).background(Palette.ink).clickable { radio.reconnect() }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Refresh, null, tint = Palette.ground)
+                    Text("Try again", color = Palette.ground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+/// Nothing paired: how to pair, pasting the link `airband pair` prints, and the demo (FeedView+Top.swift `unpaired`).
+@Composable
+private fun Unpaired(radio: Radio) {
+    val clipboard = LocalClipboardManager.current
+    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
+        Text(Words.desk.howToPairBefore + Words.desk.pairCommand + Words.desk.howToPairAfter, color = Palette.quiet, fontSize = 17.sp, textAlign = TextAlign.Center)
+        Box(
+            Modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.ink).clickable {
+                val link = clipboard.getText()?.text
+                if (link.isNullOrBlank()) radio.tell("Copy the link first.", NoteLevel.WARNING) else radio.pair(link)
+            }.padding(horizontal = 26.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(Words.desk.pasteLink, color = Palette.ground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+        Text(Words.desk.tryDemo, color = Palette.quiet, fontSize = 15.sp, modifier = Modifier.heightIn(min = 44.dp).clickable { radio.tryDemo() }.padding(12.dp))
+        radio.notice?.let { (text, level) -> Text(text, color = if (level == NoteLevel.ERROR) Color(0xFFFF453A) else Palette.quiet, fontSize = 13.sp, textAlign = TextAlign.Center) }
+    }
+}
+
+/// The bottom of the chat: what he is told, who he is answering, and the buttons (FeedView+Bar.swift).
+@Composable
+private fun Bar(radio: Radio, view: DeskView) {
+    var typingOpen by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val allowed = { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
+    var afterAllowed by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) afterAllowed?.invoke() else radio.tell("Allow the microphone for airband in Settings to talk.", NoteLevel.WARNING)
+        afterAllowed = null
+    }
+    val withMic = { then: () -> Unit -> if (allowed()) then() else { afterAllowed = then; ask.launch(Manifest.permission.RECORD_AUDIO) } }
+    LaunchedEffect(radio.typeNow) { if (radio.typeNow) { radio.typeNow = false; typingOpen = true } }
+    LaunchedEffect(view.mic) { if (view.mic != MicState.SHUT) typingOpen = false }
+    // what he said before he moved to the keyboard, made out: after what he has typed since
+    LaunchedEffect(view.composer.intoBox) {
+        view.composer.intoBox?.let { words ->
+            draft += (if (draft.isEmpty() || draft.last().isWhitespace()) "" else " ") + words.text
+            typingOpen = true
+            radio.inBox(words.turn)
+        }
+    }
+    val listening = view.mic == MicState.OPEN || view.mic == MicState.REPLY
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        radio.notice?.let { (text, level) ->
+            Text(
+                text, color = when (level) { NoteLevel.ERROR -> Color(0xFFFF453A); NoteLevel.WARNING -> Color(0xFFFF9F0A); else -> Palette.soft }, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().frosted(RoundedCornerShape(12.dp)).clickable { radio.notice = null }.padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+        view.asking?.let { AskCard(radio, it) }
+        if (typingOpen) {
+            view.composer.sendTo?.let { to ->
+                Row(
+                    Modifier.frosted(CircleShape).clickable { if (to.undo != null) radio.pick(null) }.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text("to", color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    val badge = to.badge
+                    if (badge != null) Badge(badge, to.colour, 16.dp) else Box(Modifier.size(10.dp).background(Palette.team(to.colour), RoundedCornerShape(3.dp)))
+                    Text(to.name, color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    to.undo?.let { Text("· $it", color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
+                }
+            }
+            TypingRow(radio, view, draft, { draft = it; radio.typing(it, view.composer.agent) }) {
+                if (draft.isBlank()) typingOpen = false
+                else { val back = radio.send(draft); draft = back ?: "" }
+            }
+        } else {
+            TalkingStatus(radio, view)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                // +: attach; while he talks, the way out: a cross that closes the microphone and sends nothing
+                val cancellable = view.mic != MicState.SHUT
+                Box(
+                    Modifier.size(56.dp).then(if (cancellable) Modifier.clip(CircleShape).background(Palette.ink) else Modifier.frosted(CircleShape))
+                        .clickable { if (cancellable) radio.cancelTalk() else radio.tell("Attaching comes next on Android.", NoteLevel.INFO) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Add, if (cancellable) "Cancel" else "Attach", tint = if (cancellable) Palette.ground else Palette.ink, modifier = Modifier.size(28.dp).rotate(if (cancellable) 45f else 0f)) }
+                Spacer(Modifier.weight(1f))
+                // reading aloud, hands free: as large as the microphone beside it. Green while it is on
+                Box(Modifier.size(96.dp, 112.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(88.dp).then(if (view.calling) Modifier.clip(CircleShape).background(Palette.signal) else Modifier.frosted(CircleShape))
+                            .clickable { if (!view.calling) withMic { radio.setCalling(true) } else radio.setCalling(false) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (view.calling) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                            if (view.calling) "Stop reading aloud" else labelWords(ButtonWords.READ_ALOUD),
+                            tint = if (view.calling) Palette.ground else Palette.ink, modifier = Modifier.size(34.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                // the microphone: open, it is the send button; nothing goes until he taps it
+                val waiting = !view.micOpens && !listening
+                Box(Modifier.size(104.dp, 112.dp), contentAlignment = Alignment.Center) {
+                    if (listening) Box(Modifier.size(104.dp).clip(CircleShape).background(Palette.signal.copy(alpha = 0.25f)))
+                    Box(
+                        Modifier.size(88.dp).clip(CircleShape).background(if (listening) Palette.signal else if (waiting) Palette.raised else Palette.ink)
+                            .clickable(enabled = !waiting) { if (listening) radio.talk() else withMic { radio.talk() } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(if (listening) Icons.Filled.ArrowUpward else Icons.Filled.Mic, if (listening) "Send what you said" else labelWords(ButtonWords.TALK), tint = if (waiting) Palette.soft else Palette.ground, modifier = Modifier.size(38.dp))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                // the keyboard; while he talks, what he said so far goes into the box to carry on typing
+                Box(Modifier.size(56.dp).frosted(CircleShape).clickable { if (listening) radio.recordToKeyboard(); typingOpen = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Keyboard, "Type", tint = Palette.ink, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
+}
+
+/// One quiet line above the buttons: what he is saying, who he is answering, or what the radio is doing.
+@Composable
+private fun TalkingStatus(radio: Radio, view: DeskView) {
+    if (radio.hearing.isNotEmpty()) {
+        Text(
+            "“${radio.hearing}”", color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().frosted(RoundedCornerShape(16.dp), 0.8f).padding(horizontal = 14.dp, vertical = 4.dp),
+        )
+        return
+    }
+    val line = view.composer.line ?: when (val s = radio.status) {
+        is RadioStatus.Listening -> "listening · tap to send"
+        is RadioStatus.Sending -> "sending"
+        is RadioStatus.Speaking -> s.callsign ?: "airband"
+        else -> view.micReadying?.line
+    }
+    Row(
+        Modifier.height(26.dp).then(if (line != null) Modifier.frosted(CircleShape) else Modifier).clickable { if (view.mic == MicState.SHUT) radio.pick(null) }.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val agent = view.composer.agent
+        if (view.composer.showsTo && agent != null) radio.member(agent)?.let { (a, t) -> Badge(a.badge, t.colour, 16.dp) }
+        Text(line ?: " ", color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/// The box he types in, with the way to attach and the button that sends; empty, it is the way back to talking.
+@Composable
+private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, send: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(54.dp).clip(CircleShape).background(Palette.field).clickable { radio.tell("Attaching comes next on Android.", NoteLevel.INFO) }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Add, "Attach", tint = Palette.ink, modifier = Modifier.size(24.dp))
+        }
+        Box(Modifier.weight(1f).heightIn(min = 54.dp).frosted(RoundedCornerShape(27.dp), 0.8f).padding(horizontal = 14.dp, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+            if (draft.isEmpty()) Text(view.composer.placeholder, color = Palette.quiet, fontSize = 17.sp)
+            BasicTextField(draft, onDraft, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Palette.ink, fontSize = 17.sp), cursorBrush = SolidColor(Palette.signal), maxLines = 4)
+        }
+        val empty = draft.isBlank()
+        Box(Modifier.size(54.dp).clip(CircleShape).background(if (empty) Palette.raised else Palette.ink).clickable(onClick = send), contentAlignment = Alignment.Center) {
+            Icon(if (empty) Icons.Filled.Mic else Icons.Filled.ArrowUpward, if (empty) "Back to talking" else "Send", tint = if (empty) Palette.ink else Palette.ground, modifier = Modifier.size(26.dp))
+        }
+    }
+}
+
+/// The list of his agents as a drawer from the left: everyone, every team, and each agent in it (AgentsMenu.swift).
+@Composable
+private fun Drawer(radio: Radio, view: DeskView) {
+    if (!view.agentsOpen) return
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable { radio.showAgents(false) })
+        Column(Modifier.fillMaxHeight().width(340.dp).background(Palette.card).verticalScroll(rememberScrollState()).padding(top = 16.dp)) {
+            Text("Everyone", color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth().clickable { radio.look(); radio.showAgents(false) }.padding(horizontal = 18.dp, vertical = 12.dp))
+            view.rooms.forEach { room ->
+                Row(Modifier.fillMaxWidth().clickable { radio.look(room = room.id); radio.showAgents(false) }.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StateDot(room.state, room.working)
+                    Text(room.name, color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.underline(Palette.team(room.colour)).padding(bottom = 3.dp))
+                }
+                room.members.forEach { a ->
+                    Row(Modifier.fillMaxWidth().clickable { radio.look(room = room.id, agent = a.id); radio.showAgents(false) }.padding(start = 34.dp, end = 18.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Badge(a.badge, room.colour, 24.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(a.callsign, color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            a.doing?.let { Text(it, color = Palette.quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                        StateDot(a.state)
+                        Unread(a.unread)
+                    }
+                }
+            }
+        }
     }
 }
