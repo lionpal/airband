@@ -118,6 +118,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 48px 0 0; }
 h2 { scroll-margin-top: 20px; }
 .exp { display: inline-block; vertical-align: 3px; margin-left: 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 6px; padding: 2px 7px; background: rgba(255,180,84,0.14); color: var(--ask); }
 strong { color: var(--ink); font-weight: 600; }
+main table td:first-child code { white-space: nowrap; }
+main table th.grp { padding-top: 18px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--quiet); border-bottom: 0; }
 </style>
 </head>
 <body>
@@ -444,17 +446,28 @@ strong { color: var(--ink); font-weight: 600; }
   </div>
 
   <h2 id="code">The code</h2>
+  <p>One repository, <a href="https://github.com/lionpal/airband">on GitHub</a>, under the Apache 2.0 license. The rules are written once in Rust; each app is a thin layer that draws them.</p>
   <div class="scroll">
   <table>
-    <tr><th>Folder</th><th>What is in it</th></tr>
-    <tr><td><code>crates/airband-core</code></td><td>The message formats, pairing and encryption, and the catalog reader. Shared by everything.</td></tr>
-    <tr><td><code>crates/airband-cli</code></td><td>The <code>airband</code> command: the program on your computer and the adapters for each coding tool.</td></tr>
-    <tr><td><code>crates/airband-radio</code></td><td>Everything the phone does that is not drawing: the chat's rules, sending and retrying, listening and speaking. Written once in Rust.</td></tr>
-    <tr><td><code>apps/apple</code></td><td>The iPhone, iPad and CarPlay app. A thin layer of Swift over the radio crate.</td></tr>
+    <tr><th colspan="2" class="grp">Shared by everything</th></tr>
+    <tr><td><code>crates/airband-core</code></td><td>The message formats, pairing and encryption, and the catalog reader.</td></tr>
+    <tr><td><code>crates/airband-io</code></td><td>Files, the network client and fetching the catalog, so the core touches neither disk nor network.</td></tr>
+    <tr><td><code>catalog</code></td><td>The data that describes each coding tool, terminal and speech model. Adding one is usually a file here, not code.</td></tr>
+    <tr><th colspan="2" class="grp">On your computer</th></tr>
+    <tr><td><code>crates/airband-cli</code></td><td>The <code>airband</code> command: the tower and the adapters for each coding tool. Mac, Linux and Windows.</td></tr>
+    <tr><th colspan="2" class="grp">The apps</th></tr>
+    <tr><td><code>crates/airband-radio</code></td><td>Everything an app does that is not drawing: the chat&rsquo;s rules, sending and retrying, listening and speaking. Every app below runs on it.</td></tr>
+    <tr><td><code>apps/apple</code></td><td>The iPhone, iPad and CarPlay app in Swift, with the Mac app in <code>apps/apple/Mac</code>, the widgets and the notification extension.</td></tr>
+    <tr><td><code>apps/windows</code></td><td>The Windows app, drawn with WinUI 3.</td></tr>
+    <tr><th colspan="2" class="grp">The relay</th></tr>
     <tr><td><code>crates/airband-relay</code></td><td>The relay. Run your own with <code>airband relay &lt;address&gt;</code>.</td></tr>
+    <tr><td><code>infra</code></td><td>How airband.dev and the relay are hosted.</td></tr>
+    <tr><th colspan="2" class="grp">Around it</th></tr>
+    <tr><td><code>docs</code></td><td>The wire formats (<code>docs/protocols.md</code>), release signing and design notes.</td></tr>
+    <tr><td><code>site</code></td><td>This website and the install scripts.</td></tr>
+    <tr><td><code>scripts</code>, <code>tools</code></td><td>Checks, releases and the end-to-end tests.</td></tr>
   </table>
   </div>
-  <p>The code is <a href="https://github.com/lionpal/airband">on GitHub</a>. The wire formats are written down in <code>docs/protocols.md</code>.</p>
   <hr>
   <p class="cap" style="margin-top:16px"><a href="/setup">Setup</a> · <a href="/help">Help</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
 </main>
