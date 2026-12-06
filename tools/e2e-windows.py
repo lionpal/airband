@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End to end on Windows: a real tower, a throwaway home, a stand-in agent it holds, and a stand-in Claude Code
-session. Run by CI on a Windows machine; never on his computer (it registers and removes the sign-in task, and
-takes it out again at the end whatever happened).
+session. Run by CI on a Windows machine, and safe on his: the sign-in task it registers and removes (and takes out
+again at the end whatever happened) is one of its own, named in AIRBAND_STAND_IN_TASK, never his `airband`.
 
     python tools/e2e-windows.py
 
@@ -47,8 +47,15 @@ def long_path(path):
     return out.value
 
 
+# The sign-in task of this run's own: the build with the stand-ins makes and takes out only the one named here,
+# so his own `airband` task, the tower he signs in with, is never ended or deleted.
+TASK = "airband-test-" + os.urandom(6).hex()
+if TASK.strip().lstrip("\\").lower() == "airband":
+    sys.exit("This suite would end and delete his own sign-in task (airband); it uses one of its own, or none.")
+
+
 def task_there():
-    return subprocess.run(["schtasks", "/Query", "/TN", "airband"], capture_output=True).returncode == 0
+    return subprocess.run(["schtasks", "/Query", "/TN", TASK], capture_output=True).returncode == 0
 
 
 with Suite("windows") as s:
@@ -58,6 +65,7 @@ with Suite("windows") as s:
                   launchers={"stand-in": {"argv": [sys.executable, AGENT, "held", wire.BIN, "{id}", "{cwd}", got],
                                           "held": {"by": "lines", "fresh": [], "resume": [], "line": '{"text":{text}}'}}})
     tower.env.pop("AIRBAND_INTERNAL", None)
+    tower.env["AIRBAND_STAND_IN_TASK"] = TASK
     home = tower.home
 
     # A Claude Code session open in a terminal: its record, its key file, and its inbox, a named pipe.
@@ -160,7 +168,7 @@ with Suite("windows") as s:
         s.check("airband install copies itself and its launcher, and registers the task", install.returncode == 0 and os.path.isfile(os.path.join(home, ".airband", "bin", "airbandw.exe")) and task_there(), install.stdout + install.stderr)
         task_log = os.path.join(home, ".airband", "airband.log")
         s.check("the task starts the tower, with no window of its own", until(lambda: tower.status() is not None, 30),
-                subprocess.run(["schtasks", "/Query", "/TN", "airband", "/V", "/FO", "LIST"], capture_output=True, text=True, errors="replace").stdout[-1500:]
+                subprocess.run(["schtasks", "/Query", "/TN", TASK, "/V", "/FO", "LIST"], capture_output=True, text=True, errors="replace").stdout[-1500:]
                 + (open(task_log, encoding="utf-8", errors="replace").read()[-2000:] if os.path.exists(task_log) else "no log"))
         settings = os.path.join(claude, "settings.json")
         hooks = json.load(open(settings)) if os.path.exists(settings) else {}

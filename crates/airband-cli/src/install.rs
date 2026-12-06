@@ -346,8 +346,28 @@ fn start_at_login(start: &Start) -> Result<(), String> {
 #[cfg(windows)]
 const LAUNCHER: &str = "airbandw.exe";
 /// The task Windows' task scheduler keeps the tower in.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const TASK: &str = "airband";
+
+/// The task's name. A build with the stand-ins (the suites' build) never touches his own: it is told a name of the
+/// suite's own in AIRBAND_STAND_IN_TASK, and refuses to make or take out a task without one, or with his name, so
+/// a suite run on his computer cannot end or delete the tower he signs in with. A release reads no such name.
+#[cfg(windows)]
+fn task() -> Result<String, String> {
+    if !cfg!(feature = "stand-ins") {
+        return Ok(TASK.into());
+    }
+    suites_task(crate::adapters::stand_in("AIRBAND_STAND_IN_TASK"))
+}
+
+/// The name a suite gave, unless it is none or his (`airband` and `\airband` are one task to the task scheduler).
+#[cfg(any(windows, test))]
+fn suites_task(given: Option<String>) -> Result<String, String> {
+    match given.map(|name| name.trim().to_string()) {
+        Some(name) if !name.trim_start_matches('\\').is_empty() && !name.trim_start_matches('\\').eq_ignore_ascii_case(TASK) => Ok(name),
+        _ => Err(format!("this build has the stand-ins in it, so it keeps its task under a name of its own: set AIRBAND_STAND_IN_TASK to one that is not {TASK}")),
+    }
+}
 
 /// The task that starts airband each time he signs in to Windows, as the task scheduler reads it: started by his
 /// own sign-in (unless `at_login` is false: then only when `airband start` runs it), as him, with no more rights
@@ -411,15 +431,16 @@ fn start_at_login(start: &Start) -> Result<(), String> {
     bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
     let file = config::dir().join(format!("task-{}.xml", config::random_hex(4)));
     airband_io::files::write_atomic(&file, bytes).map_err(|e| e.to_string())?;
-    let made = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &file.display().to_string()]);
+    let task = task()?;
+    let made = schtasks(&["/Create", "/F", "/TN", &task, "/XML", &file.display().to_string()]);
     airband_io::files::remove(&file).ok();
     made.map_err(|why| format!("airband could not be put in the task scheduler: {why}"))?;
     /// How long the one stopped is given to end before the new one starts.
     const ENDING: std::time::Duration = std::time::Duration::from_millis(500);
     // the one running is stopped (its launcher, and with it the tower), and the one just put in place started
-    schtasks(&["/End", "/TN", TASK]).ok();
+    schtasks(&["/End", "/TN", &task]).ok();
     std::thread::sleep(ENDING);
-    schtasks(&["/Run", "/TN", TASK]).map_err(|why| format!("airband is in the task scheduler, but did not start now: {why}"))?;
+    schtasks(&["/Run", "/TN", &task]).map_err(|why| format!("airband is in the task scheduler, but did not start now: {why}"))?;
     said_running(start.at_login, "when you sign in to Windows", &log);
     Ok(())
 }
@@ -466,9 +487,10 @@ fn stop_at_login() -> Result<(), String> {
 }
 #[cfg(windows)]
 fn stop_at_login() -> Result<(), String> {
-    if schtasks(&["/Query", "/TN", TASK]).is_ok() {
-        schtasks(&["/End", "/TN", TASK]).ok();
-        schtasks(&["/Delete", "/TN", TASK, "/F"]).map_err(|why| format!("airband could not be taken out of what starts when you sign in: {why}"))?;
+    let task = task()?;
+    if schtasks(&["/Query", "/TN", &task]).is_ok() {
+        schtasks(&["/End", "/TN", &task]).ok();
+        schtasks(&["/Delete", "/TN", &task, "/F"]).map_err(|why| format!("airband could not be taken out of what starts when you sign in: {why}"))?;
     }
     Ok(())
 }
@@ -566,6 +588,14 @@ mod xml_tests {
         let xml = super::task_xml(std::path::Path::new(r"C:\a\airbandw.exe"), "S-1", std::path::Path::new(r"C:\a"), false);
         assert!(xml.contains("<LogonTrigger><Enabled>false</Enabled>"), "{xml}");
         assert!(xml.contains("<AllowStartOnDemand>true</AllowStartOnDemand>"), "`airband start` still runs it");
+    }
+
+    #[test]
+    fn a_suites_build_keeps_its_task_under_a_name_of_its_own_never_his() {
+        assert_eq!(super::suites_task(Some("airband-test-1a2b".into())), Ok("airband-test-1a2b".into()));
+        for his in [None, Some(""), Some("  "), Some("airband"), Some("AirBand"), Some(r"\airband"), Some(" airband ")] {
+            assert!(super::suites_task(his.map(String::from)).is_err(), "{his:?}");
+        }
     }
 }
 
