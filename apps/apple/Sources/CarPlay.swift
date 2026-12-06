@@ -231,14 +231,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             guard let self else { return }
             if up { self.show() } else if self.voiceScreen === screen { (self.voiceScreen, self.voiceFor) = (nil, nil); self.stack.gone(.voice) }
         }
+        // an SDK before iOS 27's (Xcode 26, as CI has) has no overlay: it builds the screen over everything
+        #if compiler(>=6.4)
         if #available(iOS 27, *) {
             // over the lists, which stay where they are: he can pick who he talks with while he talks
             overlaid = true
             car.showOverlayTemplate(screen, animated: true, completion: up)
-        } else {
-            overlaid = false
-            car.presentTemplate(screen, animated: true, completion: up)
+            return
         }
+        #endif
+        overlaid = false
+        car.presentTemplate(screen, animated: true, completion: up)
     }
 
     /// The voice screen for the conversation as it is now, with its buttons.
@@ -269,6 +272,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// Only what is drawn changes; the microphone and what he is saying are the core's, and carry on.
     private func renew() {
         guard overlaid, voiceScreen != nil, let car, let was = voiceFor, was != carView().voice.agent else { return }
+        #if compiler(>=6.4)
         guard #available(iOS 27, *) else { return }
         let screen = made()
         voiceScreen = screen
@@ -279,6 +283,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 if up { self.show() } else { (self.voiceScreen, self.voiceFor) = (nil, nil); self.stack.gone(.voice) }
             }
         }
+        #endif
     }
 
     private func close() {
@@ -287,11 +292,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         voiceFor = nil
         stack.gone(.voice)
         started = false
+        var hidden = false
+        #if compiler(>=6.4)
         if overlaid, #available(iOS 27, *) {
             car?.hideOverlayTemplate(animated: true, completion: nil)
-        } else {
-            car?.dismissTemplate(animated: true, completion: nil)
+            hidden = true
         }
+        #endif
+        if !hidden { car?.dismissTemplate(animated: true, completion: nil) }
         overlaid = false
         redraw()
     }
@@ -454,12 +462,12 @@ enum CarTemplates {
     static func voice(_ voice: CarVoice, badge: @escaping (CGFloat) -> UIImage?, waiting: UIImage?, press: @escaping (CarVoiceAction) -> Void) -> CPVoiceControlTemplate {
         CPVoiceControlTemplate(voiceControlStates: voice.states.map { state in
             let picture = (state.badge ? badge(120) : nil) ?? (state.kind == .ready ? waiting : nil) ?? UIImage(systemName: state.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 72, weight: .semibold))
-            let made: CPVoiceControlState
+            var made = CPVoiceControlState(identifier: identifier(state.kind), titleVariants: state.titles, image: picture, repeats: false)
+            #if compiler(>=6.4)
             if #available(iOS 27, *) {
                 made = CPVoiceControlState(identifier: identifier(state.kind), titleVariants: state.titles, image: picture, backgroundImage: backdrop, repeats: false)
-            } else {
-                made = CPVoiceControlState(identifier: identifier(state.kind), titleVariants: state.titles, image: picture, repeats: false)
             }
+            #endif
             if #available(iOS 26.4, *) {
                 made.actionButtons = state.buttons.prefix(CPVoiceControlState.maximumActionButtonCount).map { button in
                     let b = CPButton(image: UIImage(systemName: button.symbol) ?? UIImage()) { _ in press(button.action) }
