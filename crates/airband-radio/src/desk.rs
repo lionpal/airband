@@ -748,12 +748,15 @@ pub(crate) struct Shared {
     pub(crate) told_me: Mutex<HashSet<(StationId, u64)>>,
     /// The rows of the list of his clients last made ([`clients`]), by their ids.
     pub(crate) clients_made: Mutex<HashMap<String, clients::Made>>,
+    /// The demo's pretend clients are listed ([`Desk::demo_join`]), less those disconnected since, by name.
+    /// Nothing outside development builds and UI tests.
+    pub(crate) demo_clients: Mutex<Option<Vec<String>>>,
 }
 impl Shared {
     /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
     /// ([`Unlocked`]).
     pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
-        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default(), joining: Mutex::default(), join_turns: Default::default(), meet: Default::default(), device_id: Default::default(), told_me: Mutex::default(), clients_made: Mutex::default() }
+        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default(), joining: Mutex::default(), join_turns: Default::default(), meet: Default::default(), device_id: Default::default(), told_me: Mutex::default(), clients_made: Mutex::default(), demo_clients: Mutex::default() }
     }
 }
 /// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how

@@ -74,6 +74,10 @@ import AppKit
     /// drawn) so the phone can finish making it ready and keep its file until the desk lets go of it.
     var sentFiles: [TrayItem] = []
     @Published var accounts: [StationAccounts] = [] // each computer's accounts, as last read
+    /// A device being added from this one, or this one being added, as the core says it stands now (`Joining.swift`).
+    @Published var join: JoinView?
+    /// How many screens up now draw the adding themselves: while any is, the chat's own sheet for it stays away.
+    @Published var joinHeld = 0
     @Published var accountsLoading = false
     /// The account being switched to: on which computer, and which account.
     struct Switching: Equatable { let station: String; let account: String }
@@ -132,6 +136,11 @@ import AppKit
         // development only: `-airband.devDemo YES` opens the demo, as its button would, for a screenshot (the car's)
         if Dev.flag("devDemo") && !Dev.flag("devEmptyDemo") {
             if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.tryDemo() } }
+        }
+        // `-airband.devJoin <stage>` opens the demo with pretend clients in Settings, Clients, and a pretend adding of
+        // a device at that stage (`inviter-asking`, `joiner-checking`, `joiner-showing`...; any other word: none)
+        if let stage = Dev.text("devJoin") {
+            if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.desk.demoJoin(stage: stage); self.refresh() } }
         }
         // `-airband.devTray YES`: a photo in the tray once the demo is open
         if Dev.flag("devTray") { DispatchQueue.main.async { self.attachDevPhoto() } }
@@ -283,6 +292,9 @@ import AppKit
         return wrong
     }
 
+    /// The pairings a device added from another brought, kept as after `pair`. The core gives them once.
+    func keepJoined() { links(desk.joinKeep()) }
+
     /// Try the app with the pretend computer the core has.
     func tryDemo() {
         desk.openDemo()
@@ -395,6 +407,10 @@ import AppKit
             followOnMac(now)
             #endif
         }
+        // a device being added: drawn as the core says it stands; the pairings it brought kept once they are here
+        let joinNow = desk.joinView()
+        if joinNow != join { join = joinNow }
+        if joinNow?.keep == true { DispatchQueue.main.async { self.keepJoined() } }
         letGoOfSent()
         let behindNow = desk.listeningBehind()
         if behindNow != behind { behind = behindNow }

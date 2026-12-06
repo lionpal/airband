@@ -39,6 +39,13 @@ pub fn is_pairing_link(link: String) -> bool {
     airband_core::pairing::Pairing::parse(link.trim()).is_ok()
 }
 
+/// Is this a code another of his devices shows, to add a device from one he already has (`airband.join`)? Only
+/// its start is read: what it says is the core's to check when it is scanned or pasted.
+#[uniffi::export]
+pub fn is_join_code(text: String) -> bool {
+    airband_core::join::is_code(&text)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

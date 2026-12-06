@@ -76,6 +76,20 @@ impl Desk {
         self.open_demo();
     }
 
+    /// For development builds and UI tests: the demo lists pretend clients in Settings, Clients, and, for a
+    /// `stage` (`joiner-showing`, `joiner-asking`, `joiner-checking`, `inviter-showing`, `inviter-asking`), shows a
+    /// pretend adding of a device at that stage, with the words of a real one and no meeting. Opens the demo first;
+    /// nothing happens when one of his computers is paired.
+    pub fn demo_join(&self, stage: String) {
+        if self.shared.state.lock().unwrap().computers.iter().any(|c| !c.is_demo()) {
+            return;
+        }
+        self.open_demo();
+        self.shared.demo_clients.lock().unwrap().get_or_insert_with(Vec::new);
+        self.demo_joining(&stage);
+        self.shared.host.changed();
+    }
+
     /// Done with the demo: its computer goes, with everything said on it.
     pub fn leave_demo(&self) {
         let gone: Vec<Computer> = {
