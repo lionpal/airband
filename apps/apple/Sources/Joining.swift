@@ -111,9 +111,6 @@ struct JoinPanel: View {
                     .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.raised, lineWidth: 1))
                     .accessibilityIdentifier("join-code")
             }
-            if let joining = view.joining, view.stage == .asking || view.stage == .checking {
-                Text(joining).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.quiet)
-            }
             if view.stage == .working && view.computers.isEmpty {
                 HStack(spacing: 10) {
                     ProgressView()
