@@ -102,7 +102,7 @@ fn choose(cfg: &mut Config, title: &str, about: &str, none: &str) {
             }
         };
         let none_chosen = chosen.is_none();
-        cfg.summarizer = chosen;
+        cfg.choose_reader(chosen);
         match if none_chosen { Ok("Set to none.".into()) } else { crate::tower::try_model(cfg) } {
             Ok(said) => {
                 println!("  {said}");
@@ -132,7 +132,7 @@ pub(crate) fn setup(mut cfg: Config, start: bool, at_login: Option<bool>) -> Res
     // what he answered goes into the settings as they are now: questions take a while, and what another
     // airband process changed meanwhile (a pairing) is kept
     config::change(|now| {
-        now.summarizer = cfg.summarizer.clone();
+        (now.summarizer, now.summaries_off) = (cfg.summarizer.clone(), cfg.summaries_off);
         // a key he gave is the provider's one key: it takes the place of the one before, under any name
         for key in cfg.keys.iter().filter(|(name, key)| before.keys.get(*name) != Some(*key)).map(|(_, key)| key) {
             now.keep_key(&key.provider, key.secret.to_string());

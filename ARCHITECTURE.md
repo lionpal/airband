@@ -93,8 +93,12 @@ new version, which the tower answers in each version's own shape (`docs/protocol
 
 ## Settings and keys
 
-`airband setup` asks what makes summaries and tries the choice with a real call. What listens and what speaks
-are chosen in the app and run on the phone: nothing of either is set or done on the computer.
+`airband setup` asks what makes summaries and tries the choice with a real call. Until he has chosen, every
+computer with Claude Code on it (its folder, and its program on the tower's PATH) reads with Claude Haiku through
+it (`config::usual_reader`, applied as the settings are read; the next change to them writes it), on a Mac, Linux
+or Windows alike. A "none" he chose is kept apart from never choosing (`summaries_off`, `config::ReaderChoice`)
+and is never replaced. What listens and what speaks are chosen in the app and run on the phone: nothing of
+either is set or done on the computer.
 A provider is one file under `catalog/providers/`: what it can do, whether it needs a key, and what else it
 has to be told.
 
