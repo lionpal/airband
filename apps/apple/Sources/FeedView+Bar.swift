@@ -38,7 +38,9 @@ extension FeedView {
             if !model.tray.isEmpty { Tray(sends: !model.listening && !typingOpen) }
             // what he pasted, to go with what he says next; the tray's arrow sends both when both are there
             if let pasted = model.view.composer.pasted { PastedChip(pasted: pasted, sends: !model.listening && !typingOpen && model.tray.isEmpty) }
-            if showQuick { quickGrid }
+            // over the buttons it rests right on them: the stack's spacing and the room above the round buttons
+            // in their row are taken back
+            if showQuick { quickGrid.padding(.bottom, typingOpen ? 0 : -Self.panelOverRow) }
             // the commands and skills of the agent his words go to, while the box holds "/" and the start of a name
             if typingOpen, let list = model.view.commands {
                 // as tall as the chat's room above the box allows, less the box itself and a little of the chat
@@ -58,16 +60,26 @@ extension FeedView {
                 }
             }
             if typingOpen {
-                // answering a message he picked: who his words go to stays in view once he types over the box's
-                // own words for it, as it does while he talks; a tap lets go of the message
-                if model.view.composer.showsTo, let line = model.view.composer.line {
-                    HStack(spacing: 6) {
-                        if let agent = aimedAgent, let badge = model.badge(of: agent) { Badge(text: badge.0, colour: badge.1, size: 16) }
-                        Text(line).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(1)
+                // who his words go to, as the core says, in the bubble that shows while he talks: just above the
+                // box, so above the keyboard; a tap lets go of a message he picked
+                if let to = model.view.composer.sendTo {
+                    HStack(spacing: 5) {
+                        Text("to")
+                        if let badge = to.badge {
+                            Badge(text: badge, colour: to.colour, size: 16)
+                        } else {
+                            RoundedRectangle(cornerRadius: 3).fill(Palette.team(to.colour)).frame(width: 10, height: 10)
+                        }
+                        Text(to.name).lineLimit(1)
+                        if let undo = to.undo { Text("\u{b7} \(undo)").lineLimit(1).fixedSize() }
                     }
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft)
                     .frame(height: 18).padding(.horizontal, 12).padding(.vertical, 4).frosted(Capsule())
-                    .onTapGesture { model.pick(nil) }
-                    .accessibilityLabel(line).accessibilityAddTraits(.isButton)
+                    .onTapGesture { if to.undo != nil { model.pick(nil) } }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(["to \(to.name)", to.undo].compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityAddTraits(to.undo != nil ? .isButton : [])
+                    .accessibilityIdentifier("send-to")
                 }
                 typingRow
                     // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
@@ -77,15 +89,16 @@ extension FeedView {
                             Button { typing = false } label: {
                                 RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
                             }
-                            .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.showsTo ? 44 : 10)))
+                            .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
                             .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
                         }
                     }
                     .animation(.easeOut(duration: 0.15), value: typing)
             } else {
-                talkingStatus
+                // while the panel is open it rests on the buttons: the line above them waits until it closes
+                if !showQuick { talkingStatus }
                 // what the speaker does, once: a line of its own above the buttons, so it covers none of them
-                if speakerHint && !model.listening {
+                if speakerHint && !model.listening && !showQuick {
                     speakerPop.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .bottom)))
                 }
                 buttonRow
@@ -165,15 +178,14 @@ extension FeedView {
             TextField("", text: $draft, prompt: Text(placeholder).foregroundColor(Palette.quiet), axis: .vertical)
                 .lineLimit(1...4).focused($typing).font(.system(size: 17)).id(boxMade)
                 // room above and below, so lines never touch the box's edge; one line is as tall as the buttons
-                .padding(.horizontal, 14).padding(.vertical, 14).frame(minWidth: 96, minHeight: 54)
+                .padding(.horizontal, 14).padding(.vertical, 14).frame(minHeight: 54)
                 .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
             // what he pasted is something to send with nothing typed
             let empty = draft.isBlank && model.view.composer.pasted == nil
             // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
             let shows = empty ? boxSend : nil
-            // who it goes to, when the core says that is settled: on the button, beside the arrow
-            let sendTo = !empty && shows == nil ? model.view.composer.sendTo : nil
-            let sendLabel = sendTo.map { "Send to \($0.name)" } ?? "Send"
+            // who it goes to, when the core says that is settled, for VoiceOver: the bubble above the box shows it
+            let sendLabel = model.view.composer.sendTo.map { "Send to \($0.name)" } ?? "Send"
             Button {
                 if shows == .failed, let last = model.view.sending.last {
                     boxSend = .going
@@ -194,43 +206,26 @@ extension FeedView {
                     boxSend = back == nil ? .going : nil
                 }
             } label: {
-                if let sendTo {
-                    HStack(spacing: 7) {
-                        if let badge = sendTo.badge {
-                            Badge(text: badge, colour: sendTo.colour, size: 24)
-                        } else {
-                            RoundedRectangle(cornerRadius: 3).fill(Palette.team(sendTo.colour)).frame(width: 10, height: 10)
-                        }
-                        // the core cut the name to fit beside the box, even on the narrowest phone
-                        Text(sendTo.short).font(.system(size: 15, weight: .semibold)).lineLimit(1).fixedSize()
-                        Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
+                ZStack {
+                    switch shows {
+                    case .going: ProgressView().tint(Palette.ground)
+                    case .there: Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).transition(.scale.combined(with: .opacity))
+                    case .failed: Image(systemName: "arrow.clockwise").font(.system(size: 20, weight: .bold))
+                    case nil: Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 22, weight: .bold))
                     }
-                    .padding(.leading, 15).padding(.trailing, 17).frame(height: 54)
-                    .background(Palette.ink, in: Capsule()).foregroundStyle(Palette.ground)
-                    .transition(.opacity)
-                } else {
-                    ZStack {
-                        switch shows {
-                        case .going: ProgressView().tint(Palette.ground)
-                        case .there: Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).transition(.scale.combined(with: .opacity))
-                        case .failed: Image(systemName: "arrow.clockwise").font(.system(size: 20, weight: .bold))
-                        case nil: Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 22, weight: .bold))
-                        }
-                    }
-                    .frame(width: 54, height: 54).background(empty && shows == nil ? Palette.raised : Palette.ink, in: Circle())
-                    .foregroundStyle(empty && shows == nil ? Palette.ink : Palette.ground)
-                    // the microphone, while the listening model gets ready: how far, as around the big one. Only while it
-                    // is the microphone: never around the send button or a tick
-                    .overlay {
-                        if empty && shows == nil, let readying = model.micReadying {
-                            MicRing(readying: readying, width: 3).frame(width: 62, height: 62).allowsHitTesting(false)
-                        }
-                    }
-                    .animation(.snappy(duration: 0.2), value: shows)
                 }
+                .frame(width: 54, height: 54).background(empty && shows == nil ? Palette.raised : Palette.ink, in: Circle())
+                .foregroundStyle(empty && shows == nil ? Palette.ink : Palette.ground)
+                // the microphone, while the listening model gets ready: how far, as around the big one. Only while it
+                // is the microphone: never around the send button or a tick
+                .overlay {
+                    if empty && shows == nil, let readying = model.micReadying {
+                        MicRing(readying: readying, width: 3).frame(width: 62, height: 62).allowsHitTesting(false)
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: shows)
             }
             .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : sendLabel).tip(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : sendLabel)
-            .animation(.snappy(duration: 0.2), value: sendTo)
             #if os(macOS)
             // on a Mac, Command-Return sends what he typed
             .keyboardShortcut(.return, modifiers: .command)
@@ -255,6 +250,10 @@ extension FeedView {
         }
         .padding(.horizontal, 8)
     }
+
+    /// What lies between the panel and the round buttons under it, taken back so it rests on them: the bar's
+    /// spacing, and the room above the buttons' circles in their row (112 tall, the circles 88).
+    private static let panelOverRow: CGFloat = 10 + (112 - 88) / 2
 
     /// How often the words the voice is saying are lit again, in seconds.
     private static let captionEvery = 0.06

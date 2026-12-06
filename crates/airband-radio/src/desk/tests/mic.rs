@@ -955,30 +955,27 @@ fn the_hint_names_one_of_his_agents_only_while_his_words_are_for_nobody_in_parti
 }
 
 #[test]
-fn the_send_button_names_who_his_words_go_to_when_that_is_settled() {
+fn the_bubble_over_the_box_names_who_his_words_go_to_when_that_is_settled() {
     let dir = crate::takes::tests::Folder::new();
     let desk = agents_desk(Arc::new(Phone::default()), &dir.path());
     let shop = room(&desk.shared.state.lock().unwrap(), "shop");
     let team = |desk: &Desk| desk.view().rooms.into_iter().find(|r| r.id == shop).unwrap();
     let badge_of = |desk: &Desk, id: &str| desk.view().rooms.into_iter().flat_map(|r| r.members).find(|m| m.id == id).map(|m| m.badge).unwrap();
-    // everyone, nothing picked: the plain arrow
-    assert_eq!(looked(&desk, None, None).composer.send_to, None, "the button named someone with his words for nobody in particular");
-    // a team's view: the team, on its colour
-    let to = looked(&desk, Some(shop.clone()), None).composer.send_to.expect("the team is not on the button");
+    // everyone, nothing picked: no bubble
+    assert_eq!(looked(&desk, None, None).composer.send_to, None, "the bubble named someone with his words for nobody in particular");
+    // a team's view: the team, on its colour, and nothing to undo
+    let to = looked(&desk, Some(shop.clone()), None).composer.send_to.expect("the team is not named over the box");
     let shop_team = team(&desk);
-    assert_eq!(to, DeskSendTo { badge: None, colour: shop_team.colour, name: shop_team.name.clone(), short: shop_team.name.clone() });
-    // looking at one agent: that agent, with its badge, its long name cut to fit
-    let to = looked(&desk, None, Some("backoffice login fix".into())).composer.send_to.expect("the agent he is looking at is not on the button");
-    assert_eq!(to.name, "backoffice login fix");
-    assert_eq!(to.short, "backoffice\u{2026}");
-    assert_eq!(to.badge, Some(badge_of(&desk, "backoffice login fix")));
-    assert!(to.short.chars().count() <= 12, "too long for the button: {}", to.short);
-    // a message he picked: its writer, wherever he is looking
+    assert_eq!(to, DeskSendTo { badge: None, colour: shop_team.colour, name: shop_team.name.clone(), undo: None });
+    // looking at one agent: that agent, with its badge, and nothing to undo
+    let to = looked(&desk, None, Some("backoffice login fix".into())).composer.send_to.expect("the agent he is looking at is not named over the box");
+    assert_eq!(to, DeskSendTo { badge: Some(badge_of(&desk, "backoffice login fix")), colour: to.colour, name: "backoffice login fix".into(), undo: None });
+    // a message he picked: its writer, wherever he is looking, and a tap lets go of it
     looked(&desk, None, None);
     desk.pick(Some("q1".into()));
-    let to = desk.view().composer.send_to.expect("the writer of the message he picked is not on the button");
-    assert_eq!((to.name.as_str(), to.short.as_str(), to.badge, to.colour), ("shop two", "shop two", Some(badge_of(&desk, "shop two")), team(&desk).colour));
-    // let go of it: the plain arrow again
+    let to = desk.view().composer.send_to.expect("the writer of the message he picked is not named over the box");
+    assert_eq!(to, DeskSendTo { badge: Some(badge_of(&desk, "shop two")), colour: team(&desk).colour, name: "shop two".into(), undo: Some("tap here to undo".into()) });
+    // let go of it: no bubble again
     desk.pick(None);
     assert_eq!(desk.view().composer.send_to, None);
 }

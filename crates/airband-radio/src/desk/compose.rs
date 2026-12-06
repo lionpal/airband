@@ -32,9 +32,9 @@ pub struct DeskComposer {
     /// when his words go to nobody in particular. Nothing when they are for someone already: a message he
     /// picked or answers, the agent he is looking at, or a picture's.
     pub hint: Option<DeskMicHint>,
-    /// Who what he types goes to, for the send button: one agent (the writer of the message he picked, or the
-    /// one he is looking at) or the team he is looking at. Nothing when that is nobody in particular: the button
-    /// is the plain arrow.
+    /// Who what he types goes to, for the bubble above the box while he types ("to [badge] name"): one agent
+    /// (the writer of the message he picked, or the one he is looking at) or the team he is looking at. Nothing
+    /// when that is nobody in particular: no bubble.
     pub send_to: Option<DeskSendTo>,
     /// Words he said and then moved to the keyboard, made out: the app adds them to the box and says so
     /// ([`Desk::in_box`]). Nothing otherwise.
@@ -52,28 +52,22 @@ pub struct DeskIntoBox {
     pub text: String,
 }
 
-/// Who the send button says his words go to ([`DeskComposer::send_to`]).
+/// Who his typed words go to ([`DeskComposer::send_to`]).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeskSendTo {
     /// The agent's two characters; nothing for a team.
     pub badge: Option<String>,
     /// Its team's place in the host's list of team colours.
     pub colour: Option<u8>,
-    /// What it is called, whole: for "Send to <name>".
+    /// What it is called: "to <name>" above the box, "Send to <name>" for VoiceOver.
     pub name: String,
-    /// What it is called, cut to fit on the button.
-    pub short: String,
+    /// What a tap on the bubble does, in words, when it does something: lets go of the message he picked.
+    /// Nothing when he is looking at an agent or a team: there is nothing to undo.
+    pub undo: Option<String>,
 }
 
-/// The most characters of a name the send button shows; longer ones end in an ellipsis.
-const SEND_TO_CHARS: usize = 12;
-
-impl DeskSendTo {
-    fn new(badge: Option<String>, colour: Option<u8>, name: &str) -> Self {
-        let short = if name.chars().count() > SEND_TO_CHARS { format!("{}\u{2026}", name.chars().take(SEND_TO_CHARS - 1).collect::<String>().trim_end()) } else { name.to_string() };
-        DeskSendTo { badge, colour, name: name.to_string(), short }
-    }
-}
+/// What a tap on who his words go to does while a message is picked.
+const UNDO: &str = "tap here to undo";
 
 /// The hint while he talks to nobody in particular ([`DeskComposer::hint`]).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -126,14 +120,16 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
             None => "say anything".into(),
         },
     };
-    // the send button: the agent, with its badge on its team's colour, or the team he is looking at
+    // above the box: the agent, with its badge on its team's colour, or the team he is looking at; a tap lets go
+    // of a message he picked
+    let undo = picked.map(|_| UNDO.to_string());
     let send_to = match (&agent, &to) {
         (Some(id), Some(name)) => {
             let found = rooms.iter().find_map(|r| r.members.iter().find(|m| m.id == *id).map(|m| (m.badge.clone(), r.colour)));
             let (badge, colour) = found.or_else(|| picked.filter(|m| !m.badge.is_empty()).map(|m| (m.badge.clone(), m.colour))).map_or((None, None), |(b, c)| (Some(b), c));
-            Some(DeskSendTo::new(badge, colour, name))
+            Some(DeskSendTo { badge, colour, name: name.clone(), undo })
         }
-        (None, None) => team.map(|r| DeskSendTo::new(None, r.colour, &r.name)),
+        (None, None) => team.map(|r| DeskSendTo { badge: None, colour: r.colour, name: r.name.clone(), undo: None }),
         // a message he picked whose writer is nobody in particular
         _ => None,
     };
@@ -145,7 +141,7 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
         (true, _, Some(to)) => Some(format!("to {to} \u{b7} tap to send")),
         (true, _, None) => Some("listening \u{b7} tap to send".into()),
         // a tap on the line lets go of the message he picked
-        (false, true, Some(to)) => Some(format!("to {to} \u{b7} tap here to undo")),
+        (false, true, Some(to)) => Some(format!("to {to} \u{b7} {UNDO}")),
         _ => None,
     };
     let commands_title = agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map_or_else(|| super::slash::title_for(None), |a| super::slash::title_for(Some(&a.harness)));
