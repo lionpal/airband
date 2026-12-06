@@ -326,7 +326,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         let inner = app.read();
         inner.focused(radio).cloned().or((inner.sessions.len() == 1).then(|| inner.sessions[0].clone())).into_iter().collect()
     } else {
-        match route(app, radio, &rest, said.re.as_deref(), said.scope.as_deref(), &said.others, projects, said.began_after.as_ref()).await {
+        match route(app, radio, &rest, said.re.as_deref(), said.scope.as_deref(), &said.others, projects, said.began_after.as_ref(), &said.recent).await {
             Routed::Sure(t) => t,
             Routed::Elsewhere(other) => {
                 log(format!("← radio: {} characters → {}, on another computer", text.chars().count(), short_id(&other.id)));
@@ -854,6 +854,110 @@ mod tests {
         // an agent this computer does not have is no one to lean to
         let (reply, _, _) = began_after("began-no-model-gone", None, Some(("m-x", "x"))).await;
         assert_eq!(reply.ask, ids(&["a", "b", "c"]));
+    }
+
+    /// The model's question, and what he was answered, for words he typed in the chat of everyone with a routing
+    /// model that answers `answer`: this computer has agents a, b and c (b wrote about pictures earlier), and
+    /// `setup` adds whatever else the case needs.
+    #[cfg(unix)]
+    async fn asked_with(name: &str, answer: &str, setup: impl FnOnce(&mut Inner), said: airband_core::radio::Utterance) -> (Reply, Vec<(String, String)>, String) {
+        let asked = std::env::temp_dir().join(format!("airband-{name}-{}.txt", crate::config::random_hex(6)));
+        let reader = serde_json::json!({ "summarizer": { "kind": "command", "offer": "own", "argv": ["sh", "-c", format!("cat > '{}'; echo '{answer}'", asked.display())] } });
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on(name, reader, Arc::new(crate::tower::edges::procs::SystemProcs), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            for id in ["a", "b", "c"] {
+                let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+                inner.check_in(&a).unwrap();
+            }
+            let s = inner.find("b").unwrap().clone();
+            inner.record(Entry::said("m-b".into(), &s, Some(Kind::Report), "Agent pictures now load from the asset store.".into()));
+            setup(&mut inner);
+        }
+        let text = said.text.clone();
+        let reply = on_utterance(&app, "radio", &text, &said).await;
+        let reached = ways.0.lock().unwrap().clone();
+        let question = std::fs::read_to_string(&asked).unwrap_or_default();
+        let _ = std::fs::remove_file(&asked);
+        (reply, reached, question)
+    }
+
+    /// What he typed on build 142, in the chat of everyone, with nobody picked, right after airband 1 (on his
+    /// other computer, the Mac mini) wrote him two lines about builds 142 and 143: "how come 142 still doesn't have
+    /// the avatar pic for agent to agent messages". The words went to his main computer, which has none of the
+    /// Mac mini's agents; the Mac mini's were listed in the phone's order and cut at eight, so airband 1, the agent he
+    /// began after, was never shown to the model, nobody was marked, and he was asked "Who is this for?".
+    /// Now it is listed first among the other computer's agents, marked, with the lines he was reading under who
+    /// said each: an unsure answer that points nowhere else goes to it on the Mac mini.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn words_about_what_an_agent_on_another_computer_just_said_go_to_it() {
+        let text = "how come 142 still doesn't have the avatar pic for agent to agent messages";
+        // the Mac mini's agents, airband 1 the ninth of them in his list
+        let mut others: Vec<airband_core::radio::Other> = (1..=8)
+            .map(|i| airband_core::radio::Other { id: format!("mini-{i}").as_str().into(), callsign: format!("catalog {i}"), group: "catalog".into(), team: airband_core::ids::TeamId::new("/mini/catalog"), badge: format!("C{i}"), said: format!("Catalog step {i} done."), ago: 3600 })
+            .collect();
+        others.push(airband_core::radio::Other { id: "a1".into(), callsign: "airband 1".into(), group: "airband".into(), team: airband_core::ids::TeamId::new("/mini/airband"), badge: "A1".into(), said: "143 adds the Settings fix; I'll upload it next.".into(), ago: 60 });
+        let recent = vec![
+            airband_core::radio::RecentLine { agent: Some("b".into()), his: false, to: Vec::new(), said: "Agent pictures now load from the asset store.".into(), ago: 900 },
+            airband_core::radio::RecentLine { agent: Some("a1".into()), his: false, to: Vec::new(), said: "TestFlight 142 is up: the route fix and the picture swipe.".into(), ago: 120 },
+            airband_core::radio::RecentLine { agent: Some("a1".into()), his: false, to: Vec::new(), said: "143 adds the Settings fix; I'll upload it next.".into(), ago: 60 },
+        ];
+        let said = airband_core::radio::Utterance { text: text.into(), id: "u1".into(), others, began_after: Some(airband_core::radio::BeganAfter { message: "on-the-mini".into(), agent: "a1".into() }), recent, ..Default::default() };
+        let unsure = r#"{"to":[],"all":false,"sure":false,"outright":false,"not_for_marked":false,"new":null}"#;
+        let (reply, reached, question) = asked_with("route-142", unsure, |_| {}, said).await;
+        // it goes to airband 1, on the computer that has it: nothing here, and nothing asked
+        assert_eq!(reply.elsewhere.as_ref().map(|a| a.as_str()), Some("a1"), "{}: {question}", reply.say);
+        assert!(reached.is_empty() && reply.question.is_none() && reply.ask.is_empty());
+        // the model was shown it, marked, ahead of the other computer's agents
+        let marked: Vec<&str> = question.lines().filter(|l| l.contains("; wrote to the user last before the user began this message")).collect();
+        let [line] = marked.as_slice() else { panic!("one agent marked: {question}") };
+        let n = line.split('.').next().unwrap();
+        assert!(line.starts_with(&format!("{n}. airband 1 (")), "{line}");
+        assert!(question.lines().position(|l| l == *line) < question.lines().position(|l| l.starts_with("catalog 1") || l.contains(". catalog 1 (")), "{question}");
+        // with the lines he was reading, oldest first, each under who said it: airband 1 by its number
+        let latest: Vec<&str> = question.lines().filter(|l| l.starts_with("- ")).collect();
+        assert_eq!(latest.len(), 3, "{question}");
+        assert!(latest[1].starts_with(&format!("- {n}. airband 1 (")) && latest[1].ends_with("TestFlight 142 is up: the route fix and the picture swipe."), "{latest:?}");
+        assert!(latest[2].starts_with(&format!("- {n}. airband 1 (")), "{latest:?}");
+        assert!(question.contains("are for the agent that said it"), "the rule that reads them: {question}");
+        // read as for another agent, plainly: it goes there, as before
+        let other = r#"{"to":[2],"all":false,"sure":true,"outright":false,"not_for_marked":true,"new":null}"#;
+        let said = airband_core::radio::Utterance { text: text.into(), id: "u2".into(), began_after: Some(airband_core::radio::BeganAfter { message: "on-the-mini".into(), agent: "a1".into() }), ..Default::default() };
+        let (reply, reached, _) = asked_with("route-142-other", other, |_| {}, said).await;
+        assert!(reply.elsewhere.is_none() && reached.len() == 1, "{}", reply.say);
+        // and when it is truly unclear (pointing away, nowhere in particular), he is still asked
+        let away = r#"{"to":[],"all":false,"sure":false,"outright":false,"not_for_marked":true,"new":null}"#;
+        let said = airband_core::radio::Utterance { text: text.into(), id: "u3".into(), began_after: Some(airband_core::radio::BeganAfter { message: "on-the-mini".into(), agent: "a1".into() }), ..Default::default() };
+        let (reply, reached, _) = asked_with("route-142-away", away, |_| {}, said).await;
+        assert!(reached.is_empty() && reply.elsewhere.is_none() && reply.question.is_some(), "{}", reply.say);
+    }
+
+    /// The same words, when airband 1 is on the computer they went to, from a phone that sends no lines of its
+    /// own (build 142): the model is shown this computer's last lines, airband 1's two among them under its
+    /// number, so "142" can be read as answering the line that said it, not only its last.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn without_the_phones_lines_the_model_reads_this_computers_last_lines() {
+        let text = "how come 142 still doesn't have the avatar pic for agent to agent messages";
+        let unsure = r#"{"to":[],"all":false,"sure":false,"outright":false,"not_for_marked":false,"new":null}"#;
+        let setup = |inner: &mut Inner| {
+            let a = airband_core::agent::Agent { cwd: Some("/x/airband".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with("a1", "test") };
+            inner.check_in(&a).unwrap();
+            let s = inner.find("a1").unwrap().clone();
+            inner.record(Entry::said("m-142".into(), &s, Some(Kind::Report), "TestFlight 142 is up: the route fix and the picture swipe.".into()));
+            inner.record(Entry::said("m-143".into(), &s, Some(Kind::Report), "143 adds the Settings fix; I'll upload it next.".into()));
+        };
+        let said = airband_core::radio::Utterance { text: text.into(), id: "u1".into(), began_after: Some(airband_core::radio::BeganAfter { message: "m-143".into(), agent: "a1".into() }), ..Default::default() };
+        let (reply, reached, question) = asked_with("route-142-here", unsure, setup, said).await;
+        assert_eq!(sent_to(&reply), Some(vec!["a1".to_string()]), "{}: {question}", reply.say);
+        assert_eq!(reached.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["a1"]);
+        let latest: Vec<&str> = question.lines().filter(|l| l.starts_with("- ")).collect();
+        assert_eq!(latest.len(), 3, "b's, then airband 1's two: {question}");
+        assert!(latest[0].ends_with("Agent pictures now load from the asset store.") && !latest[0].starts_with("- 1. "), "{latest:?}");
+        assert!(latest[1].starts_with("- 1. ") && latest[1].ends_with("TestFlight 142 is up: the route fix and the picture swipe."), "{latest:?}");
+        assert!(latest[2].starts_with("- 1. ") && latest[2].ends_with("143 adds the Settings fix; I'll upload it next."), "{latest:?}");
     }
 
     #[test]

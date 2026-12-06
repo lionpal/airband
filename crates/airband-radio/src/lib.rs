@@ -391,6 +391,10 @@ pub struct Outgoing {
     /// that message: sent only when his computer works out who they are for, which leans towards it.
     #[serde(default)]
     pub began_after: Option<LastToHim>,
+    /// The last lines of the chat he was looking at when he sent it, oldest first, each with who said it: sent
+    /// with `began_after`, for his computer to read his words against.
+    #[serde(default)]
+    pub recent: Vec<airband_core::radio::RecentLine>,
     /// How many times it has been tried.
     #[serde(default)]
     pub tries: u32,
@@ -547,7 +551,7 @@ pub enum Stage {
 impl Outgoing {
     /// Something he has just said, not yet tried.
     pub(crate) fn new(id: String, text: String, re: Option<String>, scope: Option<String>, label: Option<String>, attachments: Vec<String>, others: Vec<airband_core::radio::Other>) -> Outgoing {
-        Outgoing { id, text, re, at: now_ms(), scope, label, attachments, others, to: Vec::new(), act: None, answers: None, tries: 0, last_tried: 0, trail: Vec::new(), undelivered: None, sent_from: SentFrom::default(), stage: Stage::Trying, taken_at: None, spoken: false, picks: Vec::new(), began_after: None }
+        Outgoing { id, text, re, at: now_ms(), scope, label, attachments, others, to: Vec::new(), act: None, answers: None, tries: 0, last_tried: 0, trail: Vec::new(), undelivered: None, sent_from: SentFrom::default(), stage: Stage::Trying, taken_at: None, spoken: false, picks: Vec::new(), began_after: None, recent: Vec::new() }
     }
     /// Words to send, under a new id, with nothing else yet: the rest is set by whoever sends them.
     pub(crate) fn of(text: String) -> Outgoing {
@@ -576,7 +580,7 @@ impl Outgoing {
     }
     /// What the tower is sent for it: the one place an utterance is made from something he said.
     pub(crate) fn utterance(&self) -> Utterance {
-        Utterance { text: self.text.clone(), id: self.id.as_str().into(), re: self.re.as_deref().map(Into::into), scope: self.scope.as_deref().map(Into::into), label: self.label.clone(), attachments: self.attachments.clone(), others: self.others.clone(), to: self.to.iter().map(Into::into).collect(), act: self.act.clone(), answers: self.answers.clone().map(airband_core::ids::QuestionId::new), spoken: self.spoken, picks: self.picks.clone(), began_after: self.began_after.as_ref().map(|b| airband_core::radio::BeganAfter { message: b.message.as_str().into(), agent: b.agent.as_str().into() }) }
+        Utterance { text: self.text.clone(), id: self.id.as_str().into(), re: self.re.as_deref().map(Into::into), scope: self.scope.as_deref().map(Into::into), label: self.label.clone(), attachments: self.attachments.clone(), others: self.others.clone(), to: self.to.iter().map(Into::into).collect(), act: self.act.clone(), answers: self.answers.clone().map(airband_core::ids::QuestionId::new), spoken: self.spoken, picks: self.picks.clone(), began_after: self.began_after.as_ref().map(|b| airband_core::radio::BeganAfter { message: b.message.as_str().into(), agent: b.agent.as_str().into() }), recent: self.recent.clone() }
     }
 }
 

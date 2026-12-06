@@ -190,6 +190,38 @@ pub struct Utterance {
     /// about something else. Added within `airband.radio/9`; a tower that does not read it reads his words as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began_after: Option<BeganAfter>,
+    /// The last lines of the chat he was looking at when he said these words, oldest first, each with who said
+    /// it: what the tower reads his words against, across every computer his screen shows ("why does 142 still…"
+    /// answers the agent that just told him about 142). Sent only with `began_after`'s conditions: no tag, no `re`,
+    /// nobody in `to`. Added within `airband.radio/9`; without it the tower reads its own chat's last lines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<RecentLine>,
+}
+
+/// A line of the chat he was looking at, one of the last few before he spoke ([`Utterance::recent`]).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentLine {
+    /// The agent that said it, by its id on the computer that has it. Nothing for his own line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::ids::AgentId>,
+    /// He said it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub his: bool,
+    /// For his own line: the agents it went to, by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<crate::ids::AgentId>,
+    /// What his screen shows it saying, in its short form, up to a few hundred characters.
+    pub said: String,
+    /// How long before he spoke it was said, in seconds.
+    #[serde(default)]
+    pub ago: u64,
+}
+
+/// What a line says (his own words among them) is left out of its debug form: its length only.
+impl std::fmt::Debug for RecentLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecentLine").field("agent", &self.agent).field("his", &self.his).field("to", &self.to).field("said", &crate::redact::Withheld(&self.said)).field("ago", &self.ago).finish()
+    }
 }
 
 /// An agent's message to him, the newest before he began what he says ([`Utterance::began_after`]).
@@ -217,6 +249,7 @@ impl std::fmt::Debug for Utterance {
             .field("spoken", &self.spoken)
             .field("picks", &self.picks)
             .field("began_after", &self.began_after)
+            .field("recent", &self.recent)
             .finish()
     }
 }

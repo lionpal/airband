@@ -59,6 +59,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
    | `ask_all` on a reply (added within 9) | not sent: he picks one agent of `ask` | ignored: he picks one agent of `ask`; his words are still held and asked about |
    | `began_after` on an utterance (added within 9) | not sent by a radio of 8 | ignored: his words are read as before |
+   | `recent` on an utterance (added within 9) | not sent by a radio of 8: the tower reads its own chat's last lines | ignored: his words are read as before |
    | `multiple` on a message, `picks` on an utterance (added within 9) | not sent: he picks one answer | not said: he picks one answer; `picks` sent to it are passed over, and `text` says them all |
    | `POST peer` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: it cannot be introduced |
    | `POST /v1/radio/clients/add`, `GET /v1/radio/clients`, `POST /v1/radio/clients/me`, `POST /v1/radio/clients/remove` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: the client says to update airband on that computer |
@@ -288,7 +289,7 @@ retry: the tower takes each id once. `re` is the message he is answering, when h
 room he was in (the team's id). `label` is the button's words when it is a quick message. `attachments` are
 ids of files sent with `POST attachment`. `others` are the agents on his screen that another of his computers
 has, each `{ id, callsign, group, team, badge, said, ago }`. `to` is the agents he picked on his screen, by id;
-`act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `picks`, added within `airband.radio/9`, are the positions of the answers he marked of a message with `multiple`; `text` is then their words, comma-separated, which is what the chat shows and what a tower that does not read `picks` passes on. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are. `began_after`, added within `airband.radio/9`, is `{ message, agent }`: the newest message an agent wrote him in the chat he was looking at when he began these words (his first keystroke in an empty box, or the moment the microphone opened); what came while he wrote does not count. It is sent only when the tower has to work out who his words are for.
+`act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `picks`, added within `airband.radio/9`, are the positions of the answers he marked of a message with `multiple`; `text` is then their words, comma-separated, which is what the chat shows and what a tower that does not read `picks` passes on. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are. `began_after`, added within `airband.radio/9`, is `{ message, agent }`: the newest message an agent wrote him in the chat he was looking at when he began these words (his first keystroke in an empty box, or the moment the microphone opened); what came while he wrote does not count. It is sent only when the tower has to work out who his words are for. `recent`, added within `airband.radio/9`, is the last lines (up to eight) of the chat he was looking at, across every computer his screen shows, oldest first, each `{ agent?, his?, to?, said, ago }`: who said it by id (or `his` with the agents it went to), its short words, and how many seconds before he spoke. Not routine lines, not lines between agents. It goes on the same terms as `began_after`.
 
 A `Reply` is `{ say, done, listen, ask, ask_all, elsewhere, question, undelivered, request_over, pending, settles, effect, stale_answer }`.
 `done` and `request_over` are one state (`Came`): at most one is set. `done` says that what he asked was done whole and
@@ -520,6 +521,10 @@ Nothing is decided by matching his words.
   and told to read his words as for it unless they name another agent or are plainly about something else; it
   says which in its typed answer. When it is not sure and nothing points away from that agent, his words go to
   it rather than asking him. Read as for several agents, he is still asked (`ask_all`).
+- The model is also shown the last lines in front of him (`recent`, or this computer's own when the radio sends
+  none), oldest first, each under who said it; words that point back at one of them ("why does 142 still…") are
+  for the agent that said it. The agent of `began_after` on another computer is always listed among that
+  computer's agents, first.
 - When no model answers: with one agent running and no way to start another it is for that one; otherwise he
   is asked, with the agent of `began_after` offered first.
 
