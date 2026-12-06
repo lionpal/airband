@@ -983,6 +983,53 @@ fn the_send_button_names_who_his_words_go_to_when_that_is_settled() {
     assert_eq!(desk.view().composer.send_to, None);
 }
 
+#[test]
+fn the_keyboard_while_he_talks_puts_all_he_said_in_the_box_and_sending_it_sends_it_once() {
+    let dir = crate::takes::tests::Folder::new();
+    // his words are made out only once he has moved to the keyboard: the box waits for them
+    let phone = Arc::new(Phone { hears: true, slow: Mutex::new(true), ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let agent = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.record_to_keyboard(), MicTap::Closed);
+    phone.close();
+    assert!(within(|| *phone.stops.lock().unwrap() == 1), "the microphone never closed");
+    let composer = desk.view().composer;
+    assert!(composer.into_box_waiting, "the box is not told his words are coming");
+    assert_eq!(composer.into_box, None);
+    assert_eq!(desk.shared.senses.takes.all().len(), 1, "his recording was not kept while his words were made out");
+    // made out: in the box, and sent to nobody
+    *phone.slow.lock().unwrap() = false;
+    phone.made_out.notify_all();
+    assert!(within(|| desk.view().composer.into_box.is_some()), "his words never came to the box");
+    let words = desk.view().composer.into_box.unwrap();
+    assert_eq!(words.text, "ship it");
+    assert!(!desk.view().composer.into_box_waiting);
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+    thread::sleep(Duration::from_millis(200));
+    assert!(waiting(&desk).is_empty(), "words for the box were sent");
+    // the recording stays until the app says the words are in the box
+    assert_eq!(desk.shared.senses.takes.all().len(), 1, "his recording was let go before his words were in the box");
+    desk.in_box(words.turn + 1);
+    assert_eq!(desk.shared.senses.takes.all().len(), 1, "another turn's word let go of this recording");
+    desk.in_box(words.turn);
+    assert!(desk.shared.senses.takes.all().is_empty(), "his recording was kept after his words were in the box");
+    assert_eq!(desk.view().composer.into_box, None, "the same words were offered to the box again");
+    // he sends what is in the box: it goes once
+    assert_eq!(desk.send(words.text.clone(), None, None, Some(agent)), None);
+    let sent: Vec<String> = waiting(&desk).into_iter().map(|o| o.text).collect();
+    assert_eq!(sent, ["ship it"], "what he sent from the box went other than once");
+}
+
+#[test]
+fn the_keyboard_with_the_microphone_shut_does_nothing() {
+    let dir = crate::takes::tests::Folder::new();
+    let desk = agents_desk(Arc::new(Phone::default()), &dir.path());
+    assert_eq!(desk.record_to_keyboard(), MicTap::Nothing);
+    assert!(!desk.view().composer.into_box_waiting);
+}
+
 /// He takes back what he was saying, and the microphone is shut again.
 fn over(desk: &Desk, phone: &Phone) {
     phone.wait_open();

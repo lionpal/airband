@@ -36,6 +36,20 @@ pub struct DeskComposer {
     /// one he is looking at) or the team he is looking at. Nothing when that is nobody in particular: the button
     /// is the plain arrow.
     pub send_to: Option<DeskSendTo>,
+    /// Words he said and then moved to the keyboard, made out: the app adds them to the box and says so
+    /// ([`Desk::in_box`]). Nothing otherwise.
+    pub into_box: Option<DeskIntoBox>,
+    /// He moved what he was saying to the keyboard and its words are still being made out: they come to the
+    /// box ([`DeskComposer::into_box`]) once they are.
+    pub into_box_waiting: bool,
+}
+
+/// Words for the box he types in ([`DeskComposer::into_box`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskIntoBox {
+    /// The turn at the microphone they were said in: what [`Desk::in_box`] takes.
+    pub turn: u64,
+    pub text: String,
 }
 
 /// Who the send button says his words go to ([`DeskComposer::send_to`]).
@@ -139,5 +153,5 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
     // picture's agent)
     let aimed = picked.is_some() || looking.is_some() || (state.turn_aimed && shown != MicState::Shut);
     let hint = (!aimed).then(|| DeskMicHint { example: listed.iter().filter(|r| state.focus.room.as_ref().is_none_or(|x| r.id == *x)).flat_map(|r| r.members.first()).next().map(|m| m.callsign.clone()) });
-    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered(), hint, send_to }
+    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered(), hint, send_to, into_box: state.into_box.as_ref().map(|b| DeskIntoBox { turn: b.turn, text: b.text.clone() }), into_box_waiting: state.to_keyboard.is_some() }
 }

@@ -14,7 +14,7 @@ mod agents;
 mod car;
 pub(crate) mod colours;
 mod compose;
-pub use compose::{DeskComposer, DeskMicHint, DeskSendTo};
+pub use compose::{DeskComposer, DeskIntoBox, DeskMicHint, DeskSendTo};
 mod demo;
 mod fanout;
 mod follow;
@@ -287,6 +287,12 @@ pub(crate) struct State {
     demo_empty: bool,
     /// A turn he cancelled before its take was made: let go of as soon as it is ([`Desk::talk`]).
     cancelled_turn: Option<u64>,
+    /// A turn he moved to the keyboard while it recorded: its words go into the box he types in, not to an
+    /// agent ([`Desk::record_to_keyboard`]). Set until they are made out.
+    to_keyboard: Option<u64>,
+    /// Words of a turn he moved to the keyboard, made out, for the box; with their recording, kept until the
+    /// app says they are in the box ([`Desk::in_box`]).
+    into_box: Option<talk::IntoBox>,
     /// Whether the host's microphone is recording, and for what: the one thing the screens draw of it
     /// ([`State::mic_shown`]), whichever way it was opened.
     recording: talk::Recording,

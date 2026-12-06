@@ -60,6 +60,15 @@ pub(crate) struct Recording {
     pub(super) unheard: bool,
 }
 
+/// Words of a turn he moved to the keyboard, made out ([`State::into_box`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IntoBox {
+    pub(super) turn: u64,
+    pub(super) text: String,
+    /// Its recording: let go of only once the words are in the box.
+    pub(super) take: Option<String>,
+}
+
 impl State {
     /// The microphone as the screens draw it, from whether the host's microphone is recording: open while it
     /// records for him, whatever became of the listening; closing once he closed it and what he said is still
@@ -171,6 +180,28 @@ impl Turn {
         // as he aims it now: he may have picked someone else while he talked ([`Desk::address`])
         let aim = self.shared.senses.takes.aim(&self.capture.id).unwrap_or_else(|| self.capture.aim.clone());
         self.shared.host.hearing(String::new());
+        // he moved this turn to the keyboard: its words go into the box, and nowhere else
+        let to_box = {
+            let mut state = self.shared.state.lock().unwrap();
+            let to_box = state.to_keyboard == Some(self.n);
+            if to_box {
+                state.to_keyboard = None;
+            }
+            to_box
+        };
+        if to_box && let Listened::Said { text, take } = heard {
+            // he cancelled it as it was heard: nothing comes
+            if !take.as_deref().is_some_and(|t| !self.shared.senses.takes.has(t)) {
+                let mut state = self.shared.state.lock().unwrap();
+                state.into_box = Some(IntoBox { turn: self.n, text, take });
+                // what he answered is what he answers when he sends it from the box
+                if aim.re.is_some() {
+                    state.picked = aim.re;
+                }
+            }
+            self.heard();
+            return;
+        }
         match heard {
             // under the id of its recording, which is kept until his computer has it, with what he pasted;
             // words that could go nowhere wait in the chat with their recording: nothing comes back
@@ -315,6 +346,48 @@ impl Desk {
         let turn = Turn { shared: self.shared.clone(), n, capture: capture.clone(), mic: mic.clone(), done: false };
         radio.dictate(capture, mic, Box::new(move |heard| turn.finish(heard)));
         MicTap::Opened
+    }
+    /// The keyboard, while he talks: the microphone closes, and what he said goes into the box he types in
+    /// rather than to anyone ([`DeskComposer::into_box`]), once it is made out; nothing of it is sent and its
+    /// recording is kept until the app says the words are in the box ([`Desk::in_box`]). Closed already and
+    /// still being made out, the words go to the box all the same. The host stops capturing on `Closed`, as for
+    /// [`Desk::talk`].
+    pub fn record_to_keyboard(&self) -> MicTap {
+        let tap = {
+            let mut state = self.shared.state.lock().unwrap();
+            match state.mic {
+                Mic::Open(n) => {
+                    state.mic = Mic::Closing(n);
+                    state.to_keyboard = Some(n);
+                    MicTap::Closed
+                }
+                Mic::Closing(n) | Mic::Taken(n) => {
+                    state.to_keyboard = Some(n);
+                    MicTap::Closed
+                }
+                Mic::Shut => MicTap::Nothing,
+            }
+        };
+        self.shared.host.changed();
+        tap
+    }
+    /// The words of `turn` are in the box he types in ([`DeskComposer::into_box`]): their recording is let go
+    /// of. What he sends from the box goes as anything he types.
+    pub fn in_box(&self, turn: u64) {
+        let take = {
+            let mut state = self.shared.state.lock().unwrap();
+            match state.into_box.take() {
+                Some(b) if b.turn == turn => b.take,
+                other => {
+                    state.into_box = other;
+                    return;
+                }
+            }
+        };
+        if let Some(take) = take {
+            self.shared.senses.takes.discard(&take);
+        }
+        self.shared.host.changed();
     }
     /// He picked who he talks with while the conversation is on (in the car, from the list under the voice
     /// screen): one agent, or with none, everyone. He looks at them, and the turn he is in the middle of goes
