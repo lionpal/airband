@@ -198,7 +198,10 @@ extension RadioModel {
             if let id = now.attachment { desk.attachUnmade(id: id, why: unmade.why) }
             return
         }
-        change(item) { $0.thumb = made.2 }
+        change(item) { now in
+            now.thumb = made.2
+            now.photo = now.video || now.file != nil ? nil : made.0
+        }
         let video = now.video
         Task { @MainActor in
             let look = await Self.look(of: made.0, thumb: made.2, video: video)
