@@ -1239,6 +1239,7 @@ mod reading_back;
 mod recent;
 mod reopen;
 mod scenarios;
+mod scope;
 mod sending;
 mod settings_words;
 mod teams;
