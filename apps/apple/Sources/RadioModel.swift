@@ -397,6 +397,12 @@ import AppKit
             // development only: `-airband.devPicture upright|wide|two|four` gives what he says in the demo pictures of
             // that shape, made ready as one he attached would be, for a screenshot and the UI test
             if let shape = Dev.text("devPicture"), now.demo { now.feed = now.feed.map { Self.pictured($0, shape) } }
+            // `-airband.devAgentPicture <agent id>`: that agent's newest line comes with a screenshot it sent
+            if let agent = Dev.text("devAgentPicture"), now.demo {
+                let (feed, files) = Self.agentPictured(now.feed, agent)
+                now.feed = feed
+                for (id, path) in files where pictureFiles[id] == nil { pictureFiles[id] = path }
+            }
             // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
             // between agents on the two, so both kinds of header show in a screenshot
             if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
