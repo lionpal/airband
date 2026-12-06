@@ -1022,3 +1022,71 @@ final class NewAgentCardUITests: DemoTestCase {
         XCTAssert(steady(5) { !self.refused.exists }, "Cancel started an agent")
     }
 }
+
+/// A swipe from the left edge always settles: the chat all the way back to everyone's or back in its place, the
+/// list of agents fully open or closed. A swipe iOS cancels rather than ends (the chat starting to scroll under the
+/// finger as it moves up or down, the keyboard going down with it) once left the chat pulled part way to the right,
+/// everyone's showing dimmed beside it, and nothing on screen answering.
+final class EdgeSwipeUITests: DemoTestCase {
+    private var edgeBack: XCUIElement { app.buttons["Back"] }
+    private var box: XCUIElement {
+        let field = app.textFields.firstMatch
+        return field.exists ? field : app.textViews.firstMatch
+    }
+    private var messages: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "message") }
+    /// How far right the chat's messages start: near the left edge, unless the chat is pulled across.
+    private var chatLeft: CGFloat { messages.allElementsBoundByIndex.map(\.frame.minX).filter { $0 > -1 }.min() ?? 0 }
+
+    /// Settled: on everyone's chat, or on the agent's with the half button back and the chat in its place.
+    private func settled() -> Bool {
+        everyone.exists || (edgeBack.exists && chatLeft < 40)
+    }
+
+    /// From the left edge, `across` of the screen to the right and `down` of it, at the pace of a slow thumb.
+    private func swipe(across: CGFloat, down: CGFloat, hold: TimeInterval = 0) {
+        let window = app.windows.firstMatch
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.3)).withOffset(CGVector(dx: 4, dy: 0))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: window.frame.width * across, dy: window.frame.height * down)), withVelocity: .slow, thenHoldForDuration: hold)
+    }
+
+    private func openAgentAndType() {
+        launch(["-airband.devLook", "demo-shop-1"])
+        XCTAssert(edgeBack.waitForExistence(timeout: 20), "the agent's chat did not open")
+        app.buttons["Type"].tap()
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        if !app.keyboards.firstMatch.exists { box.tap() }
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard came up")
+    }
+
+    /// Across and down at once, the keyboard up: the chat scrolls and the keyboard follows the finger down.
+    func testASwipeThatAlsoScrollsSettles() {
+        openAgentAndType()
+        for (across, down) in [(0.6, 0.3), (0.35, 0.3), (0.7, 0.45)] {
+            if everyone.exists { break }
+            swipe(across: across, down: down)
+            XCTAssert(until(3) { self.settled() }, "a swipe \(across) across and \(down) down was left part way (the chat starts at \(chatLeft))")
+        }
+    }
+
+    /// Settings opened over the chat while the finger is still pulling it (as a call or a notification he opens
+    /// would): iOS cancels the swipe, and the chat is there in its place once Settings closes.
+    func testASwipeCancelledUnderTheFingerSettles() {
+        launch(["-airband.devLook", "demo-shop-1", "-airband.devInterruptSwipe", "YES"])
+        XCTAssert(edgeBack.waitForExistence(timeout: 20), "the agent's chat did not open")
+        swipe(across: 0.6, down: 0, hold: 2)
+        let done = app.navigationBars["Settings"].buttons["Done"]
+        XCTAssert(done.waitForExistence(timeout: 5), "Settings did not open over the swipe")
+        done.tap()
+        XCTAssert(app.navigationBars["Settings"].waitForNonExistence(timeout: 10), "Settings did not close")
+        XCTAssert(until(3) { self.settled() }, "the swipe cancelled under the finger was left part way (the chat starts at \(chatLeft))")
+    }
+
+    /// Held part way while a message goes and its answer comes in, then let go.
+    func testASwipeHeldWhileTheChatChangesSettles() {
+        openAgentAndType()
+        box.typeText("While I swipe")
+        app.buttons["Send"].tap()
+        swipe(across: 0.3, down: 0.02, hold: 2)
+        XCTAssert(until(3) { self.settled() }, "a swipe held as the answer came was left part way (the chat starts at \(chatLeft))")
+    }
+}
