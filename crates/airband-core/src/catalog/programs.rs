@@ -80,6 +80,22 @@ pub struct Contact {
     pub name: String,
     /// The number a text message to him goes to, in international form (`+` and digits).
     pub sms: String,
+    /// The number a WhatsApp message to him goes to, in the same form. None in a catalogue from before there was
+    /// one: the app then offers only a text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whatsapp: Option<String>,
+}
+
+impl Contact {
+    /// The address that opens a WhatsApp chat with him with `body` written in (`https://wa.me/<digits>?text=`),
+    /// or nothing when he has no WhatsApp number. WhatsApp opens it where it is installed, its web page where not.
+    pub fn whatsapp_link(&self, body: &str) -> Option<String> {
+        let digits: String = self.whatsapp.as_deref()?.chars().filter(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        Some(if body.is_empty() { format!("https://wa.me/{digits}") } else { format!("https://wa.me/{digits}?text={}", crate::encode::address_part(body)) })
+    }
 }
 
 /// Who makes airband. The catalogue has exactly one (`form::check`).
@@ -108,5 +124,32 @@ mod frames_tests {
     fn a_path_holding_a_placeholder_is_put_in_as_it_is() {
         let f = Frames { id: "f".into(), name: "f".into(), program: "p".into(), args: vec!["-i".into(), "{video}".into(), "-frames".into(), "{frames}".into(), "{out}/%04d.jpg".into(), "{other}".into()] };
         assert_eq!(f.run("/v/{out}.mov", 3, "/o"), ["-i", "/v/{out}.mov", "-frames", "3", "/o/%04d.jpg", "{other}"]);
+    }
+}
+
+#[cfg(test)]
+mod contact_tests {
+    use super::*;
+
+    #[test]
+    fn the_whatsapp_link_takes_the_numbers_digits_and_the_message_encoded() {
+        let who = Contact { id: "d".into(), name: "Sam".into(), sms: "+15550100".into(), whatsapp: Some("+1 555-0100".into()) };
+        assert_eq!(who.whatsapp_link("Hi Sam, a&b?").as_deref(), Some("https://wa.me/15550100?text=Hi%20Sam%2C%20a%26b%3F"));
+        assert_eq!(who.whatsapp_link("").as_deref(), Some("https://wa.me/15550100"));
+    }
+
+    #[test]
+    fn a_contact_row_from_before_whatsapp_reads_and_has_no_link() {
+        let who: Contact = serde_json::from_str(r#"{"id": "d", "name": "Sam", "sms": "+15550100"}"#).unwrap();
+        assert_eq!(who.whatsapp, None);
+        assert_eq!(who.whatsapp_link("Hi"), None);
+        // and it is still a catalogue's one well-formed contact
+        let mut c = super::super::read(super::super::BUILT_IN).unwrap();
+        c.contact = vec![who.clone()];
+        assert_eq!(super::super::form::check(&c), Ok(()));
+        c.contact = vec![Contact { whatsapp: Some("555".into()), ..who }];
+        assert!(super::super::form::check(&c).is_err(), "a WhatsApp number in another form");
+        // the built-in catalogue has one
+        assert!(contact().and_then(|w| w.whatsapp_link("")).is_some());
     }
 }

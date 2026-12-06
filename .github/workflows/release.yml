@@ -4,7 +4,9 @@ name: Release
 #   https://airband.dev/releases/<version>/airband-<version>-<target>.zip       Windows' (install.ps1 takes it)
 #   https://airband.dev/releases/<version>/airband-<version>.<tag>.bottle.tar.gz   the same, as Homebrew wants it
 #   (each with its checksum at the same address plus .sha256)
-#   https://airband.dev/releases/latest.json      ({"version": "<version>", "speaks": {"radio": {"oldest", "newest"}, "agent": …}})
+#   https://airband.dev/releases/<version>/release.json (and .sig)   every file of it with its SHA-256, signed with
+#                                                 airband's release key: what install.sh and install.ps1 check against
+#   https://airband.dev/releases/latest.json     ({"version": "<version>", "speaks": {"radio": {"oldest", "newest"}, "agent": …}})
 # The files are served from airband.dev, so an install does not depend on GitHub. They go in
 # the homepage's bucket under releases/, which the site's deploy leaves alone (see `exclude` in infra/cdk.mjs).
 # The Homebrew tap (github.com/lionpal/homebrew-airband) reads latest.json and the checksums and updates its
@@ -29,6 +31,17 @@ name: Release
 # (it refuses a binary not signed with the Developer ID certificate; all four of the Mac's files, each checksum
 # first, then each checked as served), then run this again: it finds every file published and names the version.
 #
+# The release key is not here: it is held offline (docs/release-signing.md), so neither this workflow nor anyone who
+# took GitHub's secrets or airband.dev can sign a release. The Mac signs it, once every file is served:
+# scripts/publish-mac.sh runs scripts/sign-release.sh tower, which signs the Mac's files as they are in its dist/,
+# and the files built here only once each carries this workflow's attestation (below). latest.json is written only
+# once that list is served, signed with the key pinned in site/install.sh, and names every file as served
+# (scripts/check-signed.sh); before a key was pinned there is no list, and that step says so and passes.
+#
+# Each file built here, and each binary in it, is attested (actions/attest-build-provenance): anyone can tie a
+# download to the commit and the run of this workflow that built it, with
+#   gh attestation verify <file> --repo lionpal/airband --signer-workflow lionpal/airband/.github/workflows/release.yml
+#
 # 0.1.1 was published by hand, all four systems, because Actions was not running jobs for this account that day
 # (a billing notice). The Linux binaries were built in a Debian 12 container.
 on:
@@ -47,6 +60,7 @@ jobs:
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions: { contents: read, id-token: write, attestations: write }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -56,6 +70,12 @@ jobs:
         run: |
           tar -xzf dist/airband-*-${{ matrix.target }}.tar.gz -C "$RUNNER_TEMP" airband
           "$RUNNER_TEMP/airband" --version
+      - name: Attest that this run built them, from this commit
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            target/${{ matrix.target }}/release/airband
       - uses: actions/upload-artifact@v4
         with: { name: 'dist-${{ matrix.target }}', path: dist/, if-no-files-found: error }
   windows:
@@ -68,6 +88,7 @@ jobs:
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    permissions: { contents: read, id-token: write, attestations: write }
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +103,13 @@ jobs:
           & "$env:RUNNER_TEMP\airband\airband.exe" --version
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if (-not (Test-Path "$env:RUNNER_TEMP\airband\airbandw.exe")) { throw 'airbandw.exe is not in the zip' }
+      - name: Attest that this run built them, from this commit
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.zip
+            target/${{ matrix.target }}/release/airband.exe
+            target/${{ matrix.target }}/release/airbandw.exe
       - uses: actions/upload-artifact@v4
         with: { name: 'dist-${{ matrix.target }}', path: dist/, if-no-files-found: error }
   publish:
@@ -116,6 +144,10 @@ jobs:
       # Mac: the tap updates from it and would fail on a file that is not there
       - name: Check every file of the release is served and matches its checksum
         run: scripts/check-release.sh --all
+      # signed on the Mac, which holds the key (scripts/sign-release.sh tower): checked here as install.sh checks it
+      # (openssl, with the key it pins) and as this build would (the key built into it)
+      - name: Check the release's signed list names every file as served
+        run: AIRBAND="$RUNNER_TEMP/airband" scripts/check-signed.sh tower
       - name: Name it the latest
         env: { BUCKET: '${{ secrets.RELEASES_BUCKET }}' }
         run: |

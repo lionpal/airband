@@ -72,7 +72,7 @@ impl std::fmt::Display for Malformed {
             Malformed::ModelName(kind) => write!(f, "\"{kind}\" cannot be a model's name, or is there twice"),
             Malformed::ModelFiles(kind) => write!(f, "{kind}: a file outside its own folder, or one with no size or hash"),
             Malformed::NotHttps(kind) => write!(f, "{kind}: its files are not fetched over https"),
-            Malformed::Contact => f.write_str("the catalog names no one to write to, more than one, or a number a text cannot go to"),
+            Malformed::Contact => f.write_str("the catalog names no one to write to, more than one, or a number a message cannot go to"),
             Malformed::Links(why) => f.write_str(why),
             Malformed::Machines(why) => write!(f, "{why}"),
             Malformed::Server(id) => write!(f, "{id}: not a program that can be fetched safely"),
@@ -170,9 +170,10 @@ pub fn check(c: &Catalog) -> Result<(), Malformed> {
             return Err(Malformed::NotHttps(m.kind.clone()));
         }
     }
-    // one person to write to, by a name and a number a text message can go to
+    // one person to write to, by a name and a number a text message can go to, and maybe one WhatsApp can
+    let number = |n: &str| n.strip_prefix('+').is_some_and(|d| (8..=15).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()));
     match c.contact.as_slice() {
-        [one] if !one.name.trim().is_empty() && one.sms.strip_prefix('+').is_some_and(|d| (8..=15).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit())) => {}
+        [one] if !one.name.trim().is_empty() && number(&one.sms) && one.whatsapp.as_deref().is_none_or(number) => {}
         _ => return Err(Malformed::Contact),
     }
     crate::links::check(&c.links).map_err(Malformed::Links)?;

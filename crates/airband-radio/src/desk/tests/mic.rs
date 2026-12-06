@@ -954,10 +954,117 @@ fn the_hint_names_one_of_his_agents_only_while_his_words_are_for_nobody_in_parti
     over(&desk, &phone);
 }
 
+#[test]
+fn the_bubble_over_the_box_names_who_his_words_go_to_when_that_is_settled() {
+    let dir = crate::takes::tests::Folder::new();
+    let desk = agents_desk(Arc::new(Phone::default()), &dir.path());
+    let shop = room(&desk.shared.state.lock().unwrap(), "shop");
+    let team = |desk: &Desk| desk.view().rooms.into_iter().find(|r| r.id == shop).unwrap();
+    let badge_of = |desk: &Desk, id: &str| desk.view().rooms.into_iter().flat_map(|r| r.members).find(|m| m.id == id).map(|m| m.badge).unwrap();
+    // everyone, nothing picked: no bubble
+    assert_eq!(looked(&desk, None, None).composer.send_to, None, "the bubble named someone with his words for nobody in particular");
+    // a team's view: the team, on its colour, and nothing to undo
+    let to = looked(&desk, Some(shop.clone()), None).composer.send_to.expect("the team is not named over the box");
+    let shop_team = team(&desk);
+    assert_eq!(to, DeskSendTo { badge: None, colour: shop_team.colour, name: shop_team.name.clone(), undo: None });
+    // looking at one agent: that agent, with its badge, and nothing to undo
+    let to = looked(&desk, None, Some("backoffice login fix".into())).composer.send_to.expect("the agent he is looking at is not named over the box");
+    assert_eq!(to, DeskSendTo { badge: Some(badge_of(&desk, "backoffice login fix")), colour: to.colour, name: "backoffice login fix".into(), undo: None });
+    // a message he picked: its writer, wherever he is looking, and a tap lets go of it
+    looked(&desk, None, None);
+    desk.pick(Some("q1".into()));
+    let to = desk.view().composer.send_to.expect("the writer of the message he picked is not named over the box");
+    assert_eq!(to, DeskSendTo { badge: Some(badge_of(&desk, "shop two")), colour: team(&desk).colour, name: "shop two".into(), undo: Some("tap here to undo".into()) });
+    // let go of it: no bubble again
+    desk.pick(None);
+    assert_eq!(desk.view().composer.send_to, None);
+}
+
+#[test]
+fn the_keyboard_while_he_talks_puts_all_he_said_in_the_box_and_sending_it_sends_it_once() {
+    let dir = crate::takes::tests::Folder::new();
+    // his words are made out only once he has moved to the keyboard: the box waits for them
+    let phone = Arc::new(Phone { hears: true, slow: Mutex::new(true), ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let agent = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.record_to_keyboard(), MicTap::Closed);
+    phone.close();
+    assert!(within(|| *phone.stops.lock().unwrap() == 1), "the microphone never closed");
+    let composer = desk.view().composer;
+    assert!(composer.into_box_waiting, "the box is not told his words are coming");
+    assert_eq!(composer.into_box, None);
+    assert_eq!(desk.shared.senses.takes.all().len(), 1, "his recording was not kept while his words were made out");
+    // made out: in the box, and sent to nobody
+    *phone.slow.lock().unwrap() = false;
+    phone.made_out.notify_all();
+    assert!(within(|| desk.view().composer.into_box.is_some()), "his words never came to the box");
+    let words = desk.view().composer.into_box.unwrap();
+    assert_eq!(words.text, "ship it");
+    assert!(!desk.view().composer.into_box_waiting);
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+    thread::sleep(Duration::from_millis(200));
+    assert!(waiting(&desk).is_empty(), "words for the box were sent");
+    // the recording stays until the app says the words are in the box
+    assert_eq!(desk.shared.senses.takes.all().len(), 1, "his recording was let go before his words were in the box");
+    desk.in_box(words.turn + 1);
+    assert_eq!(desk.shared.senses.takes.all().len(), 1, "another turn's word let go of this recording");
+    desk.in_box(words.turn);
+    assert!(desk.shared.senses.takes.all().is_empty(), "his recording was kept after his words were in the box");
+    assert_eq!(desk.view().composer.into_box, None, "the same words were offered to the box again");
+    // he sends what is in the box: it goes once
+    assert_eq!(desk.send(words.text.clone(), None, None, Some(agent)), None);
+    let sent: Vec<String> = waiting(&desk).into_iter().map(|o| o.text).collect();
+    assert_eq!(sent, ["ship it"], "what he sent from the box went other than once");
+}
+
+#[test]
+fn the_keyboard_with_the_microphone_shut_does_nothing() {
+    let dir = crate::takes::tests::Folder::new();
+    let desk = agents_desk(Arc::new(Phone::default()), &dir.path());
+    assert_eq!(desk.record_to_keyboard(), MicTap::Nothing);
+    assert!(!desk.view().composer.into_box_waiting);
+}
+
 /// He takes back what he was saying, and the microphone is shut again.
 fn over(desk: &Desk, phone: &Phone) {
     phone.wait_open();
     desk.cancel_talk();
     phone.close();
     assert_eq!(until(desk, MicState::Shut), MicState::Shut);
+}
+
+#[test]
+fn the_microphone_opening_marks_the_newest_message_to_him_and_his_words_go_with_it() {
+    // he opens the microphone in the chat of everyone, with nobody picked: ff one's question is the newest to him
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let main = state.computers[0].id();
+        state.read.marks.main = Some(main);
+    }
+    let marked = Some(crate::LastToHim { message: "q2".into(), agent: "ff one".into() });
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    phone.wait_open();
+    assert_eq!(desk.shared.senses.takes.all()[0].aim.began, marked, "kept with the take, which outlives the app");
+    // shop two writes while he talks: he began after ff one's, and still did
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let room = state.computers[0].agents[0].room.clone();
+        state.changing().computers[0].messages.push(ChatMessage { room, ..msg("n1", 10, "shop two", "shop", false) });
+    }
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said never went");
+    assert_eq!(waiting(&desk)[0].began_after, marked);
+    // his next turn begins after what is newest now
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    phone.wait_open();
+    assert!(desk.shared.senses.takes.all().iter().any(|t| t.aim.began == Some(crate::LastToHim { message: "n1".into(), agent: "shop two".into() })));
+    desk.cancel_talk();
+    phone.close();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
 }

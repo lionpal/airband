@@ -182,6 +182,20 @@ pub struct Utterance {
     /// shows and what a tower that does not read this passes on. Added within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picks: Vec<u32>,
+    /// The agent whose message to him was the newest in the chat he was looking at when he began these words
+    /// (his first keystroke in an empty box, or the moment the microphone opened), and that message. Messages
+    /// that came while he wrote or spoke are not it. Sent only when the tower works out who his words are for (no
+    /// tag, no `re`, nobody in `to`): it leans towards this agent unless his words name another or are plainly
+    /// about something else. Added within `airband.radio/9`; a tower that does not read it reads his words as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began_after: Option<BeganAfter>,
+}
+
+/// An agent's message to him, the newest before he began what he says ([`Utterance::began_after`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeganAfter {
+    pub message: crate::ids::MessageId,
+    pub agent: crate::ids::AgentId,
 }
 
 /// His words, and the label of the button he tapped, are left out of its debug form: their length only.
@@ -201,6 +215,7 @@ impl std::fmt::Debug for Utterance {
             .field("answers", &self.answers)
             .field("spoken", &self.spoken)
             .field("picks", &self.picks)
+            .field("began_after", &self.began_after)
             .finish()
     }
 }

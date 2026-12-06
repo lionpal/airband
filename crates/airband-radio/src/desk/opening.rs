@@ -98,7 +98,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
     let several = state.computers.len() > 1;
     let agent = state.everyone().into_iter().find(|a| a.id == o.agent);
     let room = agent.map_or_else(|| o.room.clone(), |a| a.room.clone());
-    Some(ChatMessage {
+    let m = ChatMessage {
         seq: u64::MAX,
         id: o.message.clone(),
         at: o.at,
@@ -137,8 +137,12 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         news: false,
         sending: false,
         peer: None,
+        writer: ChatWho::default(),
+        reader: None,
         starts: Fold::Folded,
-    })
+    };
+    // who said it, drawn as every other line's header is
+    Some(ChatMessage { writer: m.said_by(), ..m })
 }
 
 /// Where opening stands, from what the phone holds: the computers paired, how far each one's chat has been

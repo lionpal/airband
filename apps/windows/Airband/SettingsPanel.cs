@@ -16,7 +16,7 @@ namespace Airband;
 sealed partial class SettingsPanel : Grid
 {
     /// A page of Settings: the list itself, or one it opens.
-    enum Page { Main, Job, Brief, Tools, Connection, Accounts, Acknowledgments }
+    enum Page { Main, Job, Brief, Tools, Connection, Accounts, Clients, Acknowledgments }
 
     readonly Radio radio;
     readonly BreadcrumbBar crumbs = new();
@@ -32,6 +32,7 @@ sealed partial class SettingsPanel : Grid
     BriefPage? brief;
     ConnectionPage? connection;
     AccountsPage? accounts;
+    ClientsPage? clients;
     /// What was wrong with the link he pasted here, under the way to pair, as the Mac's Settings shows it.
     readonly TextBlock pairWrong = PairingPanel.Told();
 
@@ -61,6 +62,10 @@ sealed partial class SettingsPanel : Grid
         scroll = new ScrollViewer { Content = column, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         SetRow(scroll, 1);
         Children.Add(scroll);
+        // The scroll's content is laid out at the width it asks for, then centred: a page whose rows ask for little
+        // (a list still loading, a few short lines) would be a narrow column set off to the right and overflowing it.
+        // The column is the page's width up to its most, whatever is on it.
+        scroll.SizeChanged += (_, e) => column.Width = Math.Min(column.MaxWidth, e.NewSize.Width);
     }
 
     /// Open it on its list, telling the core. In development, AIRBAND_DEV_PAGE opens one of its pages
@@ -100,18 +105,20 @@ sealed partial class SettingsPanel : Grid
             case Page.Brief: brief = new BriefPage(radio); break;
             case Page.Connection: connection = new ConnectionPage(radio); break;
             case Page.Accounts: accounts = new AccountsPage(radio); break;
+            case Page.Clients: clients = new ClientsPage(radio); break;
         }
         Draw();
         // what the page asks of the core once it is up: the core says what changed, and the page is drawn again
         connection?.Opened();
         if (to == Page.Accounts) radio.LoadAccounts(false);
+        clients?.Load();
     }
 
     /// The page he is leaving: the connection page tells the core it closed.
     void Leave()
     {
         connection?.Close();
-        (picker, tools, brief, connection, accounts) = (null, null, null, null, null);
+        (picker, tools, brief, connection, accounts, clients) = (null, null, null, null, null, null);
     }
 
     public void Draw()
@@ -126,6 +133,7 @@ sealed partial class SettingsPanel : Grid
             Page.Tools => Radio.Said.CodingAgents,
             Page.Connection => Radio.Said.Connection,
             Page.Accounts => Radio.Said.Accounts,
+            Page.Clients => Radio.Joining.Clients,
             _ => Radio.Said.Acknowledgments,
         };
         crumbs.ItemsSource = title == null ? new[] { Radio.Said.Settings } : new[] { Radio.Said.Settings, title };
@@ -145,6 +153,7 @@ sealed partial class SettingsPanel : Grid
             case Page.Brief: Once(() => body.Children.Add(brief!)); brief!.Draw(); break;
             case Page.Connection: Once(() => body.Children.Add(connection!)); connection!.Draw(); break;
             case Page.Accounts: Once(() => body.Children.Add(accounts!)); accounts!.Draw(); break;
+            case Page.Clients: Once(() => body.Children.Add(clients!)); break;
             case Page.Acknowledgments:
                 Once(() =>
                 {
@@ -211,6 +220,8 @@ sealed partial class SettingsPanel : Grid
             body.Children.Add(SettingsKit.Heading(Radio.Said.Connection));
             body.Children.Add(SettingsKit.Link(Radio.Said.Connection, "", () => Go(Page.Connection), "\uE701"));
             body.Children.Add(SettingsKit.Link(Radio.Said.Accounts, "", () => Go(Page.Accounts), "\uE77B"));
+            // every phone and app paired with his computers, below Connection and Accounts
+            body.Children.Add(SettingsKit.Link(Radio.Joining.Clients, "", () => Go(Page.Clients), "\uE8EA"));
             if (!Notifications())
             {
                 var turnOn = new Button { Content = Radio.Said.SystemSettings };
@@ -219,10 +230,10 @@ sealed partial class SettingsPanel : Grid
             }
         }
 
-        if (SettingsKit.Contact(s?.Contact) is { } contact)
+        if (s?.Contact is { } ways)
         {
-            body.Children.Add(new Border { Height = 12 });
-            body.Children.Add(contact);
+            body.Children.Add(SettingsKit.Heading(Radio.Said.Support));
+            body.Children.Add(SettingsKit.Support(ways));
         }
 
         body.Children.Add(SettingsKit.Heading(Radio.Said.About));
@@ -312,6 +323,19 @@ sealed partial class SettingsPanel : Grid
         var pairRow = SettingsKit.Row(Radio.Said.PairAnother, null, paste, "\uE710");
         ((Grid)pairRow.Child).Children.OfType<StackPanel>().First().Children.Add(how);
         body.Children.Add(pairRow);
+        // or his phone adds this PC to every computer it is paired with, from a code shown here
+        var showCode = new Button { Content = Radio.Joining.ShowCodeButton };
+        AutomationProperties.SetName(showCode, Radio.Joining.ShowCodeButton);
+        showCode.Click += (_, _) => radio.JoinShow(Role.Joiner);
+        body.Children.Add(SettingsKit.Row(Radio.Joining.ShowCode, Radio.Joining.ShowCodeNote, showCode, ""));
+        // and a new phone or computer is invited from here, to every computer this PC is paired with
+        if (!view.Demo && computers.Length > 0)
+        {
+            var invite = new Button { Content = Radio.Joining.PairNewButton };
+            AutomationProperties.SetName(invite, Radio.Joining.PairNewButton);
+            invite.Click += (_, _) => radio.JoinShow(Role.Inviter);
+            body.Children.Add(SettingsKit.Row(Radio.Joining.PairNew, Radio.Joining.PairNewNote, invite, ""));
+        }
         pairWrong.HorizontalAlignment = HorizontalAlignment.Left;
         pairWrong.Margin = new Thickness(14, 0, 14, 4);
         body.Children.Add(pairWrong);

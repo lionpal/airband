@@ -55,6 +55,7 @@ public sealed partial class MainWindow : Window
         KeepRunning();
         SetUpSettings();
         CheckForUpdate();
+        SetUpJoin();
         Activated += (_, e) => radio.SetFront(e.WindowActivationState != WindowActivationState.Deactivated);
         radio.Changed += Draw;
         radio.Problem += Tell;

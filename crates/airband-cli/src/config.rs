@@ -90,6 +90,11 @@ pub(crate) struct Config {
     /// One per paired radio. Removing an entry cuts that radio off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) pairings: Vec<PairedRadio>,
+    /// What is known of each paired client beyond its secret, by its pairing's name: what kind it is, which device,
+    /// and, for one added from another client, when and by which (docs/pairing-from-phone.md). Apart from
+    /// `pairings`, so a change here never changes what is served.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) clients: std::collections::BTreeMap<String, ClientNote>,
     /// His other computers this one was introduced to by his phone, one per pair ([`airband_core::peer`]): what
     /// lets an agent here ask an agent there. Each pair's secret is kept as every secret is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -205,7 +210,7 @@ impl Config {
     /// Whether the keys were read with these settings: the one refusal, for whatever needs them.
     pub(crate) fn keys_read(&self) -> Result<(), String> {
         match &self.keyless {
-            Some(why) => Err(format!("airband's keys are in the keychain and could not be read here ({why})")),
+            Some(why) => Err(format!("airband's keys could not be read here ({why})")),
             None => Ok(()),
         }
     }
@@ -245,6 +250,26 @@ pub(crate) struct PairedRadio {
     pub(crate) name: String,
     /// 32 random bytes as hex, shared with that radio and nobody else, the relay included.
     pub(crate) secret: Secret,
+}
+
+/// What is known of one paired client beyond its secret. Every field is optional: a pairing made by `airband
+/// pair` has none until its client says which device it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ClientNote {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<airband_core::join::ClientKind>,
+    /// The device id it says it is: a label that groups its pairings on his computers, never who it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) device: Option<String>,
+    /// When it was added from another client, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) added: Option<u64>,
+    /// The pairing name of the client that added it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) added_by: Option<String>,
+    /// A hash of the one-time key it was added for: the same key asked again gets this pairing again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) key: Option<String>,
 }
 
 /// Another of his computers, as his phone introduced it to this one.
