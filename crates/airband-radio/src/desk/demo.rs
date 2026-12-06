@@ -90,6 +90,12 @@ impl Desk {
         self.shared.host.changed();
     }
 
+    /// For development builds and UI tests: the new device comes to the demo's pretend invitation
+    /// (`inviter-showing`), wherever he is, as a real one would.
+    pub fn demo_join_arrives(&self) {
+        self.demo_arrives();
+    }
+
     /// Done with the demo: its computer goes, with everything said on it.
     pub fn leave_demo(&self) {
         let gone: Vec<Computer> = {

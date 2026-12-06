@@ -94,12 +94,14 @@ private struct CheckAgain: View {
 private struct ComputerAccountsSections: View {
     @EnvironmentObject var model: RadioModel
     let computer: ComputerAccounts
+    /// The account he tapped, with its tool's name, while he confirms the switch.
+    @State private var asking: (row: AccountRow, tool: String)?
 
     var body: some View {
         ForEach(computer.tools, id: \.harness) { tool in
             Section {
                 ForEach(tool.rows.filter { $0.entry.live } + tool.rows.filter { !$0.entry.live }, id: \.key) { r in
-                    Button { model.useAccount(r.station, r.entry) } label: { AccountRowView(r: r) }
+                    Button { asking = (r, tool.name) } label: { AccountRowView(r: r) }
                         .buttonStyle(.plain).allowsHitTesting(!r.entry.live && model.switching == nil) // not disabled: that would fade the one in use
                         .accessibilityLabel(r.entry.live ? "\(r.shown), in use" : "Switch to \(r.shown)")
                 }
@@ -112,8 +114,30 @@ private struct ComputerAccountsSections: View {
         }
         if !(model.accounts.isEmpty && model.accountsLoading) {
             AddAccount()
+                // a switch moves every session on the computer at once: asked first, and warned when the account
+                // has nothing left in one of its windows
+                // an alert, not a dialog: a phone draws a dialog as a popover with no Cancel, pointing anywhere
+                .alert(asking.map { "Switch \(computer.name)’s \($0.tool) to \($0.row.shown)?" } ?? "",
+                       isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                       presenting: asking) { a in
+                    Button("Switch", role: a.row.entry.usedUp == nil ? nil : .destructive) { model.useAccount(a.row.station, a.row.entry) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { a in
+                    if let limit = a.row.entry.usedUp {
+                        if let at = limit.resetsAt {
+                            Text("Its \(limit.name) is used up until \(Date(ms: at), format: .dateTime.weekday(.abbreviated).hour().minute()).")
+                        } else {
+                            Text("Its \(limit.name) is used up.")
+                        }
+                    }
+                }
         }
     }
+}
+
+extension AccountEntry {
+    /// The first of its windows with nothing left, by how much of it is used.
+    var usedUp: AccountLimit? { limits.first { $0.used >= 1 } }
 }
 
 /// One account: its name, a check on the one in use, and under it each allowance and how much of it is used.

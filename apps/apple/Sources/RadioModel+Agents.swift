@@ -547,7 +547,7 @@ extension RadioModel {
         let soon = UInt64(Date().addingTimeInterval(3 * 3600).timeIntervalSince1970 * 1000)
         let later = UInt64(Date().addingTimeInterval(4 * 86400).timeIntervalSince1970 * 1000)
         func limits(_ day: Double, _ week: Double) -> [AccountLimit] {
-            [AccountLimit(name: "5 hours", used: day, resetsAt: soon), AccountLimit(name: "Week", used: week, resetsAt: later)]
+            [AccountLimit(name: "5 hours", used: day, resetsAt: soon), AccountLimit(name: "week", used: week, resetsAt: later)]
         }
         func entry(_ id: String, _ harness: String, _ label: String, live: Bool, _ l: [AccountLimit]) -> AccountEntry {
             AccountEntry(id: id, harness: harness, label: label, who: .known, live: live, limits: l, problem: nil, limitsFrom: nil)
@@ -555,7 +555,7 @@ extension RadioModel {
         return computers.enumerated().map { i, c in
             StationAccounts(station: c.0, name: c.1, accounts: [
                 entry("work", "claude-code", "work@example.com", live: i == 0, limits(0.42, 0.81)),
-                entry("home", "claude-code", "home@example.com", live: i != 0, limits(0.08, 0.93)),
+                entry("home", "claude-code", "home@example.com", live: i != 0, limits(0.08, 1)),
                 entry("codex", "codex", "home@example.com", live: true, limits(0.15, 0.3)),
             ], note: nil, checkedAt: 0)
         }

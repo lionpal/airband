@@ -224,7 +224,7 @@ struct AgentsMenu: View {
         .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
         .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
         .onDisappear { place.left(rows) }
-        .sheet(isPresented: $makingTeam) { NewAgentSheet().environmentObject(model).windowButtons() }
+        .sheet(isPresented: $makingTeam) { NewAgentSheet().joinSheet().environmentObject(model).windowButtons() }
         // Settings stays at the bottom, whatever the list above it is scrolled to
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button(action: openSetup) {

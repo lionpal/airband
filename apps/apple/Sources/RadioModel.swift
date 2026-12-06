@@ -77,6 +77,8 @@ import AppKit
     @Published var join: JoinView?
     /// How many screens up now draw the adding themselves: while any is, the chat's own sheet for it stays away.
     @Published var joinHeld = 0
+    /// The screens that can show an adding as a sheet (`joinSheet`), the top one last.
+    @Published var joinTops: [UUID] = []
     @Published var accountsLoading = false
     /// The account being switched to: on which computer, and which account.
     struct Switching: Equatable { let station: String; let account: String }

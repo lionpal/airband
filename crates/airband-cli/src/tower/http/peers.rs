@@ -61,9 +61,14 @@ pub(super) async fn agent_share(State(app): State<Arc<App>>, Sent(ask): Sent<age
     Ok(Json(super::super::sent::share(&app, ask).await))
 }
 
-/// His other computers and their agents.
+/// This computer and his other computers, and their agents.
 pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
-    Ok(Json(super::super::peers::list(&app).await))
+    Ok(Json(super::super::peers::list(&app, None).await))
+}
+
+/// The same, as the agent that asks sees them: not itself among this computer's agents.
+pub(super) async fn agent_agents(State(app): State<Arc<App>>, Sent(asking): Sent<agent::at::Agents>) -> Answer<agent::at::Agents> {
+    Ok(Json(super::super::peers::list(&app, Some(&asking)).await))
 }
 
 /// Bring a session here from another of his computers: answered once it runs here, or with why not.

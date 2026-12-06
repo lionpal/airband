@@ -202,7 +202,9 @@ struct JoinPage: View {
 }
 
 /// A code shown here, as the new device (`joiner`) or as the one inviting it (`inviter`): asked of the core when
-/// this appears, and cancelled when it goes. What it shows after is the adding's.
+/// this appears, and cancelled when it goes, but for an invitation still waiting for the new device (`waits`): he
+/// may leave to send its link, and once the new device comes the adding is drawn wherever he is (`joinSheet`). A
+/// new device's own code is scanned in front of it: nothing to leave for. What it shows after is the adding's.
 struct JoinShow: View {
     @EnvironmentObject var model: RadioModel
     let role: Role
@@ -221,9 +223,15 @@ struct JoinShow: View {
             }
         }
         .joinHeld()
-        // one shown already (by a development switch, for a screenshot) is drawn as it is
-        .onAppear { if model.join == nil { start() } }
+        // one shown already is drawn as it is: the invitation he left to send, or one a development switch showed.
+        // An invitation that ran out while he was away, or one in the way of a new device's code, gives way to a
+        // new code
+        .onAppear {
+            if let now = model.join, !(now.waits && (now.stage == .failed || role == .joiner)) { return }
+            start()
+        }
         .onDisappear {
+            if let now = model.join, now.waits, now.stage == .showing { return }
             model.desk.joinCancel()
             model.refresh()
         }
@@ -273,13 +281,51 @@ struct JoinShowPage: View {
 extension View {
     /// This screen draws the adding: the chat's own sheet for it stays away while it is up.
     func joinHeld() -> some View { modifier(JoinHeld()) }
+    /// An adding no screen up draws, as a sheet over this one while it is the top of those that can show it (the
+    /// chat, Settings, a conversation, a new agent): a device pasted or scanned on the chat's own screen, or the
+    /// new device come to an invitation he left to send it. `free`: nothing else covers this one.
+    func joinSheet(free: Bool = true) -> some View { modifier(JoinSheet(free: free)) }
 }
 private struct JoinHeld: ViewModifier {
     @EnvironmentObject var model: RadioModel
     func body(content: Content) -> some View {
         content
             .onAppear { model.joinHeld += 1 }
-            .onDisappear { model.joinHeld -= 1 }
+            .onDisappear {
+                model.joinHeld -= 1
+                model.joinScreenLeft()
+            }
+    }
+}
+private struct JoinSheet: ViewModifier {
+    @EnvironmentObject var model: RadioModel
+    let free: Bool
+    @State private var place = UUID()
+    func body(content: Content) -> some View {
+        content
+            .onAppear { model.joinTops.append(place) }
+            .onDisappear { model.joinTops.removeAll { $0 == place } }
+            .sheet(isPresented: Binding(get: { free && model.joinUp != nil && model.joinHeld == 0 && model.joinTops.last == place }, set: { if !$0 { model.desk.joinCancel(); model.refresh() } })) {
+                JoinPage {}.environmentObject(model).interactiveDismissDisabled()
+            }
+    }
+}
+
+extension RadioModel {
+    /// The adding to draw wherever he is: any but an invitation still waiting for the new device.
+    var joinUp: JoinView? { join.flatMap { $0.waits ? nil : $0 } }
+
+    /// A screen that draws the adding went.
+    func joinScreenLeft() {
+        #if DEBUG
+        // development only: `-airband.devArrive <seconds>`: that long after he leaves the demo's pretend invitation
+        // (`-airband.devJoin inviter-showing`), its new device comes, for the UI test
+        guard joinHeld == 0, join?.waits == true, let after = Dev.text("devArrive").flatMap(Double.init) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
+            self?.desk.demoJoinArrives()
+            self?.refresh()
+        }
+        #endif
     }
 }
 

@@ -78,6 +78,10 @@ final class SettingsUITests: DemoTestCase {
         XCTAssert(mini.waitForExistence(timeout: 30), "Accounts does not list the computers")
         XCTAssert(app.buttons["MacBook Air"].exists, "Accounts lists one computer of two")
         XCTAssertFalse(app.staticTexts["Claude Code"].exists, "the tools are shown before a computer is opened")
+        let list = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        list.name = "accounts-computers"
+        list.lifetime = .keepAlways
+        add(list)
         mini.tap()
         let inUse = app.buttons["work@example.com, in use"]
         XCTAssert(inUse.waitForExistence(timeout: 10), "the computer's page has no account in use")
@@ -87,6 +91,22 @@ final class SettingsUITests: DemoTestCase {
         XCTAssert(claude.exists && codex.exists, "the tools are not headings")
         XCTAssert(claude.frame.minY < inUse.frame.minY && inUse.frame.minY < other.frame.minY && other.frame.minY < codex.frame.minY,
                   "the accounts are not under their tool, the one in use first")
+        let page = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        page.name = "accounts-computer"
+        page.lifetime = .keepAlways
+        add(page)
+        // a switch is asked first, and an account with a window used up says so; Cancel leaves the one in use
+        other.tap()
+        let ask = app.staticTexts["Switch Mac mini’s Claude Code to home@example.com?"]
+        XCTAssert(ask.waitForExistence(timeout: 5), "the switch was not asked first")
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Its week is used up until'")).firstMatch.exists, "no warning for a week used up")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "accounts-switch"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Cancel"].tap()
+        XCTAssert(ask.waitForNonExistence(timeout: 5), "Cancel did not close it")
+        XCTAssert(steady(2) { inUse.exists && other.exists }, "Cancel changed the account in use")
     }
 
     private func openSettings() {

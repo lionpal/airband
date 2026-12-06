@@ -79,13 +79,10 @@ struct SetupView: View {
                             }
                         }
                     }
-                    // every way to pair another device, on one page; and the phones and apps paired already
+                    // the ways to pair another computer (`airband pair`), on a page of their own
                     NavigationLink {
-                        AddDevicePage(invites: invites, scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
-                    } label: { Label(Words.join.add, systemImage: "plus") }
-                    if model.paired && (!model.view.demo || Dev.text("devJoin") != nil) {
-                        NavigationLink { ClientsPage().environmentObject(model) } label: { Label(Words.join.clients, systemImage: "iphone") }
-                    }
+                        AddComputerPage(scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
+                    } label: { Label(Words.join.addComputer, systemImage: "plus") }
                     if model.view.demo {
                         Button("Leave the demo", role: .destructive) { model.leaveDemo() }
                     }
@@ -99,6 +96,17 @@ struct SetupView: View {
                     Button("Forget", role: .destructive) { model.forget(c.id) }
                 } message: { _ in
                     Text("Its agents leave this \(DeviceKind.here.word). Pair it again any time.")
+                }
+                // his airband apps (this one, his phones, the Mac and PC apps), and the ways to add another
+                Section {
+                    if model.paired && (!model.view.demo || Dev.text("devJoin") != nil) {
+                        NavigationLink(Words.join.clients) { ClientsPage().environmentObject(model) }
+                    }
+                    NavigationLink {
+                        AddDevicePage(invites: invites, scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
+                    } label: { Label(Words.join.add, systemImage: "plus") }
+                } header: {
+                    Text(Words.join.devices)
                 }
                 if model.paired && !model.view.demo {
                     Section {
@@ -152,6 +160,10 @@ struct SetupView: View {
             .navigationDestination(isPresented: Binding(get: { devPage == "AddDevice" }, set: { if !$0 { devPage = nil } })) {
                 AddDevicePage(invites: invites, scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
             }
+            // development only: `-airband.devPage AddComputer` opens Settings on the ways to add a computer
+            .navigationDestination(isPresented: Binding(get: { devPage == "AddComputer" }, set: { if !$0 { devPage = nil } })) {
+                AddComputerPage(scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
+            }
             .navigationDestination(isPresented: Binding(get: { devPage == "Connection" }, set: { if !$0 { devPage = nil } })) { ConnectionPage().environmentObject(model) }
             .navigationDestination(isPresented: $showAccounts) { AccountsView().environmentObject(model) }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
@@ -165,6 +177,8 @@ struct SetupView: View {
         #endif
         .onAppear { if !opened { opened = true; model.settingsShown(true) } }
         .onDisappear { if !scanning { opened = false; model.settingsShown(false) } }
+        // the new device come to an invitation he left to send, while he is in Settings
+        .joinSheet(free: !scanning)
     }
 }
 extension SetupView {
@@ -210,68 +224,91 @@ struct ContactLabel: View {
     }
 }
 
-/// Settings, Add a device: every way to pair another device, one to a section, each with the line that says when it
-/// is the one. A phone scans a code, takes a link, or invites a new device; a Mac, with no camera, shows a code for
-/// his phone in place of the scan. `scan` opens the camera; `close` closes Settings, once a link pasted paired.
+/// Settings, Add a computer: a computer `airband pair` was run on. A phone scans the code it shows, or takes the link
+/// it prints; a Mac, with no camera, takes the link. `scan` opens the camera; `close` closes Settings once paired.
+struct AddComputerPage: View {
+    @EnvironmentObject var model: RadioModel
+    var scan: () -> Void = {}
+    let close: () -> Void
+
+    var body: some View {
+        Form {
+            Section {
+                #if os(iOS)
+                Button(action: scan) { Label(Words.join.scan, systemImage: "qrcode.viewfinder") }
+                #endif
+                PasteRow(label: Words.join.paste, scan: scan, close: close)
+            } footer: {
+                #if os(iOS)
+                Words.howToPair()
+                #else
+                Words.howToPair() + Text(" Keep the link private.")
+                #endif
+            }
+        }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
+        .navigationTitle(Words.join.addComputer).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Settings, Add a device: another of his airband apps. From here: an invitation for the new one. On the new one: a
+/// phone scans the code the other shows, a Mac shows a code for his phone, and either takes an invitation pasted.
 struct AddDevicePage: View {
     @EnvironmentObject var model: RadioModel
     /// A new device can be invited: one of his computers is paired here.
     let invites: Bool
     var scan: () -> Void = {}
     let close: () -> Void
+    /// The invitation's page, and (on a Mac) the code for his phone, while open.
+    @State private var inviting = false
+    @State private var showing = false
 
     var body: some View {
         Form {
-            #if os(iOS)
-            // the camera takes the code `airband pair` shows, and the one another of his airband apps shows
-            Section {
-                Button(action: scan) { Label(Words.join.scan, systemImage: "qrcode.viewfinder") }
-            } footer: {
-                Words.howToPair()
-            }
-            #else
-            // a Mac has no camera to scan with: it shows a code for his phone to scan
-            Section {
-                NavigationLink {
-                    JoinShowPage(role: .joiner, title: Words.join.showCode, paste: true)
-                } label: { Label(Words.join.showCode, systemImage: "qrcode") }
-            } footer: {
-                Text(Words.join.showCodeNote)
-            }
-            #endif
-            // a link sent here: `airband pair`'s, or an invitation from another of his devices. An invitation
-            // pasted opens the adding where the scanner would
-            Section {
-                Button {
-                    guard model.pairPasted() == nil else { return }
-                    #if os(iOS)
-                    if model.join != nil { scan() } else { close() }
-                    #else
-                    if model.join == nil { close() }
-                    #endif
-                } label: { Label(Words.join.paste, systemImage: "doc.on.clipboard") }
-                if let notice = model.notice { NoticeText(notice: notice, font: .body) }
-            } footer: {
-                #if os(iOS)
-                Text(Words.join.pasteNote)
-                #else
-                Words.howToPair() + Text(" Keep the link private.")
-                #endif
-            }
-            // an invitation for a new device to scan, or paste: this one adds it to his computers
             if invites {
                 Section {
-                    NavigationLink {
-                        JoinShowPage(role: .inviter, title: Words.join.pairNew)
-                    } label: { Label(Words.join.pairNew, systemImage: "person.badge.plus") }
-                } footer: {
-                    Text(Words.join.pairNewNote)
+                    // pushed by state, not by a link inside a pushed page: that link did not always open
+                    Button { inviting = true } label: { Label(Words.join.pairNew, systemImage: "person.badge.plus") }
                 }
+            }
+            Section {
+                #if os(iOS)
+                // the code a new device shows: this phone adds it to every computer it has
+                Button(action: scan) { Label(Words.join.scan, systemImage: "qrcode.viewfinder") }
+                #else
+                Button { showing = true } label: { Label(Words.join.showCode, systemImage: "qrcode") }
+                #endif
+                PasteRow(label: Words.join.pasteInvite, scan: scan, close: close)
             }
         }
         #if os(macOS)
         .formStyle(.grouped)
         #endif
+        .navigationDestination(isPresented: $inviting) { JoinShowPage(role: .inviter, title: Words.join.pairNew) }
+        .navigationDestination(isPresented: $showing) { JoinShowPage(role: .joiner, title: Words.join.showCode, paste: true) }
         .navigationTitle(Words.join.add).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Pair from what is copied: a pairing link, or an invitation, which opens the adding where the scanner would. What
+/// went wrong shows under it.
+private struct PasteRow: View {
+    @EnvironmentObject var model: RadioModel
+    let label: String
+    let scan: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        Button {
+            guard model.pairPasted() == nil else { return }
+            #if os(iOS)
+            if model.joinUp != nil { scan() } else { close() }
+            #else
+            if model.joinUp == nil { close() }
+            #endif
+        } label: { Label(label, systemImage: "doc.on.clipboard") }
+        if let notice = model.notice { NoticeText(notice: notice, font: .body) }
     }
 }

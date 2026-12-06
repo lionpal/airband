@@ -407,6 +407,124 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     assert!(!log.iter().any(|l| l.contains("secret-plan") || l.contains("Shipped") || l.contains("build pass")), "{log:?}");
 }
 
+/// A tower called `station` linked to one other computer called `other`, with deliveries kept.
+fn tower_linked(name: &str, station: &str, other: &str, side: &str) -> (Arc<App>, Arc<FakeWays>) {
+    let ways = Arc::new(FakeWays::default());
+    let settings = serde_json::json!({ "station": station, "peers_on": true, "peers": [{ "name": other, "side": side, "secret": SECRET }] });
+    (app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone())), ways)
+}
+
+fn as_agent(id: &str) -> peer::local::Sender {
+    peer::local::Sender { held: None, agent: Some(id.into()), ancestors: Vec::new() }
+}
+
+async fn send_to(app: &Arc<App>, from: &str, to: peer::Address, words: &str) -> peer::local::TaskView {
+    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false }).await
+}
+
+/// The agents on this computer are listed first, marked as here, without the agent that asks; his other
+/// computers after, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_has_this_computers_agents_marked_here_but_not_the_one_asking() {
+    let (app, _) = tower_linked("own-list", "mac", "pc-aa", "a");
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    let two = here_name(&app.read(), "a2").unwrap();
+    let listed = outbound::list(&app, Some(&as_agent("a1"))).await;
+    assert!(!listed.off);
+    let here = &listed.computers[0];
+    assert_eq!((here.name.as_str(), here.here), ("mac", true));
+    let agents: Vec<(&str, &str)> = here.agents.as_ref().unwrap().iter().map(|c| (c.agent.as_str(), c.callsign.as_str())).collect();
+    assert_eq!(agents, vec![("a2", two.as_str())]);
+    assert_eq!((listed.computers[1].name.as_str(), listed.computers[1].here), ("pc-aa", false));
+    assert_eq!(serde_json::to_value(&listed).unwrap()["computers"][0]["here"], true, "marked as data");
+    assert!(serde_json::to_value(&listed).unwrap()["computers"][1].get("here").is_none(), "another computer reads as before");
+    // asked by nobody it knows (his own terminal), every agent here
+    assert_eq!(outbound::list(&app, None).await.computers[0].agents.as_ref().unwrap().len(), 2);
+    // off, nothing here is listed: the rule for agents here is the switch's, as between computers
+    app.settings.change(|c| c.peers_on = false).unwrap();
+    let off = outbound::list(&app, Some(&as_agent("a1"))).await;
+    assert!(off.off && off.computers.iter().all(|c| !c.here && c.agents.is_none()), "{off:?}");
+}
+
+/// A message to an agent on this computer is delivered here, by the tower's own delivery, as one from another
+/// agent; its answer comes back to the agent that asked; the hop and the line in his chat are as between computers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_an_agent_here_is_delivered_here_and_its_answer_comes_back() {
+    let (app, ways) = tower_linked("own-send", "mac", "pc-ab", "a");
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    let (one, two) = {
+        let inner = app.read();
+        (here_name(&inner, "a1").unwrap(), here_name(&inner, "a2").unwrap())
+    };
+    let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{two}")).unwrap(), WORDS).await;
+    assert_eq!((t.note.refused.as_ref(), t.to.computer.as_str(), t.to.agent.as_str()), (None, "mac", two.as_str()), "{t:?}");
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    let (to, words) = crate::lock::held(&ways.0)[0].clone();
+    assert_eq!(to, "a2");
+    assert!(words.starts_with(&format!("From {one} on mac, another agent.")) && words.ends_with(WORDS), "{words}");
+    // the turn it starts is the asking agent's message's: what it sends now is one hop further
+    assert_eq!(app.peers.look(|st| st.hop_for("a2")), 2);
+    // one line in his chat, the asking agent's
+    let line_id = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
+    let said = {
+        let inner = app.read();
+        inner.entry(&line_id).and_then(|e| inner.message(e).peer)
+    }
+    .unwrap();
+    assert_eq!((said.agent.as_ref().map(|a| a.as_str()), said.wrote), (Some("a1"), true));
+    // its answer ends the task, and goes to the agent that asked
+    turn_ended(&app, "a2", TurnEnd::Said("Tests pass".into()));
+    until(|| crate::lock::held(&ways.0).iter().any(|(to, w)| to == "a1" && w.ends_with("Tests pass"))).await;
+    let done = outbound::view(&app, &t.id, 0).await.unwrap();
+    assert_eq!((done.state, done.reply.as_deref()), (TaskState::Completed, Some("Tests pass")));
+    // his phone reads it once, each line once
+    let thread = thread(&app, &t.thread).unwrap();
+    assert_eq!(thread.turns.iter().map(|t| (t.text.as_str(), t.answer)).collect::<Vec<_>>(), vec![(WORDS, false), ("Tests pass", true)]);
+    // an agent's name alone finds it here too; its own name finds nobody
+    let t = send_to(&app, "a1", peer::Address::anywhere(&two), "again").await;
+    assert_eq!((t.note.refused, t.to.computer.as_str()), (None, "mac"));
+    let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{one}")).unwrap(), "me").await;
+    assert_eq!(t.note.refused, Some(Refused::NoSuchAgent { names: vec![format!("mac/{two}")] }));
+}
+
+/// A name more than one agent answers to, here and on another computer, sends nothing: the agent is told who it
+/// could be, as `<computer>/<agent>`, to ask him which.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_more_than_one_agent_answers_to_sends_nothing_and_names_them() {
+    let (mac, mac_ways) = tower_linked("own-several-mac", "mac", "pc-ac", "a");
+    let (pc, pc_ways) = tower_linked("own-several-pc", "pc-ac", "mac", "b");
+    outbound::in_process::link("pc-ac", &pc);
+    agent(&mac, "a1", "/w/shop");
+    agent(&mac, "a2", "/w/airband");
+    agent(&pc, "p1", "/w/airband");
+    agent(&pc, "p2", "/w/site");
+    let two = here_name(&mac.read(), "a2").unwrap();
+    let (there, only_there) = {
+        let inner = pc.read();
+        (here_name(&inner, "p1").unwrap(), here_name(&inner, "p2").unwrap())
+    };
+    let t = send_to(&mac, "a1", peer::Address::anywhere("airband"), WORDS).await;
+    assert_eq!(t.state, TaskState::Rejected);
+    let Some(Refused::Several { mut names }) = t.note.refused else { panic!("{t:?}") };
+    names.sort();
+    assert_eq!(names, vec![format!("mac/{two}"), format!("pc-ac/{there}")]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(crate::lock::held(&mac_ways.0).is_empty() && crate::lock::held(&pc_ways.0).is_empty(), "nothing was delivered");
+    // the same callsign on both (each team counts its own) is as ambiguous as a team's name
+    let t = send_to(&mac, "a1", peer::Address::anywhere(&there), WORDS).await;
+    assert!(matches!(t.note.refused, Some(Refused::Several { .. })), "{t:?}");
+    // a name only the other computer's agent has finds it there
+    let t = send_to(&mac, "a1", peer::Address::anywhere(&only_there), WORDS).await;
+    assert_eq!((t.note.refused.as_ref(), t.to.computer.as_str()), (None, "pc-ac"), "{t:?}");
+    until(|| crate::lock::held(&pc_ways.0).iter().any(|(to, _)| to == "p2")).await;
+    // and one nobody has finds nobody, and says who there is
+    let t = send_to(&mac, "a1", peer::Address::anywhere("nobody"), WORDS).await;
+    let Some(Refused::NoSuchAgent { names }) = t.note.refused else { panic!("{t:?}") };
+    assert!(names.contains(&format!("mac/{two}")) && names.contains(&format!("pc-ac/{there}")), "{names:?}");
+}
+
 /// A message between agents is recorded as a quiet note that is still to be summed up like an agent's report:
 /// its line is the opening, folded, until the model has read it, and the judge is told it is between agents.
 #[tokio::test(flavor = "multi_thread")]

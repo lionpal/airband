@@ -234,13 +234,23 @@ In `crates/airband-radio/src/desk/joining.rs` and `desk/clients.rs`:
 - `Desk::demo_join(stage)`: development builds and UI tests only. In the demo, pretend clients in Clients and a
   pretend adding at `stage` (`joiner-showing`, `joiner-asking`, `joiner-checking`, `inviter-showing`,
   `inviter-asking`), with a real adding's words and no meeting. Nothing when a computer of his is paired.
+  `Desk::demo_join_arrives()`: the pretend new device comes to the pretend invitation (`inviter-showing`).
 
-`JoinView` is `{ stage, title, body, qr?, link?, code?, joining?, computers, yes?, no, copy?, owner, keep }`: every word
+`JoinView` is `{ stage, title, body, qr?, link?, code?, joining?, computers, yes?, no, copy?, owner, keep, waits }`: every word
 from the core; `stage` (`showing`, `checking`, `asking`, `working`, `done`, `failed`) only to choose a layout.
 `qr` is `{ size, dots }` (`size` by `size` booleans, row by row). `computers` is each computer with where it
 stands ("added", "waiting", "update airband on linux"). `ClientsView` is `{ title, rows: [{ id, name, kind, icon,
 computers, seen, you, disconnect? }], note?, empty }` (`note` names computers that could not be asked), `disconnect` being `{ button, title, message, confirm, owner }`.
 `owner` says the owner's check is needed before the answer is given.
+
+**An invitation outlives its screen.** He leaves the invitation's screen to send its link (on the phone, airband
+itself is often where he sends it). `waits` is set on an invitation no device has come to yet (or one that ran
+out waiting): leaving its screen does not cancel it, and the host draws it only on its own screen. It waits
+until it runs out (`until`, ten minutes) or he cancels it there; a dropped connection meanwhile does not end it
+(it listens again). Once the new device comes, `waits` is false and the host shows the adding (check code, Add
+behind the owner's unlock, Cancel) over whatever screen he is on. Opening the invitation's screen again shows
+the same invitation; one that ran out gives way to a new one. A new device's own code (`joiner`) is scanned in
+front of it, so leaving that screen still cancels it.
 
 ## Windows
 
@@ -264,6 +274,10 @@ words.
   `desk.pair` as now. A pasted one goes to `desk.pair`, which takes an invitation and refuses a joiner's code.
 - **Owner check**: when `JoinView.owner` is set, `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` before
   `join_yes()`; the same for `disconnect.owner` before `disconnect_client`.
+- **Settings → Computers → Add a computer** (iPhone): Scan a code and Paste a link, for `airband pair`'s code or
+  link only; on a Mac, Paste a link. His airband apps are apart from it, under Devices.
+- **Settings → Devices → Add a device**: Invite a new device; and, as the new one, Scan a code (iPhone) or Show a
+  code for your phone (Mac), and Paste an invitation.
 - **Settings → Add a device → Scan a code** (iPhone): opens the scanner. After a scan, a sheet drawn from
   `join_view()`: `asking` shows `title` ("Add PC?"), `body` (its kind and which computers), the check code large,
   and `yes`/`no` as buttons; `working` and `done` list `computers` with their states; `failed` shows `body` and
@@ -273,6 +287,6 @@ words.
   shows the same code", then `done`. When `keep` is set, call `join_keep()` and keep the links as after `pair`.
 - **Mac**: Settings → Add a device → Invite a new device (`join_show(Inviter)`, with Copy link), and in the first run and the
   pairing sheet the join code (`join_show(Joiner)`, QR alone). A Mac has no scanner: it pastes invitations.
-- **Settings → Clients** on both, under Add a device in Computers, from `clients()`: a row per client with its icon
+- **Settings → Devices → Clients** on both, above Add a device, from `clients()`: a row per client with its icon
   by `icon`, `name`, `computers` and `seen`; `you` first and with no Disconnect; Disconnect asks with
   `disconnect`'s words, then `disconnect_client(id)` and shows what it says.

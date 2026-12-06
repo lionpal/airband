@@ -86,19 +86,19 @@ final class PairingUITests: DemoTestCase {
         XCTAssert(until(5) { !self.app.staticTexts["PC"].exists }, "the client is still listed")
     }
 
-    func testAddADeviceOffersEveryWayAndScans() {
+    /// Add a computer offers only the ways for a computer `airband pair` was run on, and its scan opens the camera.
+    func testAddAComputerOffersTheComputerWaysAndScans() {
         launchJoining("clients")
         openSettings()
-        let add = app.buttons["Add a device"]
+        let add = app.buttons["Add a computer"]
         reveal(add)
         shot("settings-entry")
         add.tap()
-        // one page with every way: scan, paste, and invite (a computer is paired in the demo)
         let scan = app.buttons["Scan a code"]
-        XCTAssert(scan.waitForExistence(timeout: 10), "Add a device has no Scan a code")
-        XCTAssert(app.buttons["Paste a link"].exists, "Add a device has no Paste a link")
-        XCTAssert(app.buttons["Invite a new device"].exists, "Add a device has no Invite a new device")
-        shot("add-device")
+        XCTAssert(scan.waitForExistence(timeout: 10), "Add a computer has no Scan a code")
+        XCTAssert(app.buttons["Paste a link"].exists, "Add a computer has no Paste a link")
+        XCTAssertFalse(app.buttons["Invite a new device"].exists || app.buttons["Paste an invitation"].exists, "Add a computer offers a device's ways")
+        shot("add-computer")
         scan.tap()
         // the simulator may ask for the camera: either way the scanner is up, with its close and its paste
         addUIInterruptionMonitor(withDescription: "camera") { alert in
@@ -107,6 +107,23 @@ final class PairingUITests: DemoTestCase {
         }
         XCTAssert(app.buttons["Close"].waitForExistence(timeout: 10), "the scanner did not open")
         XCTAssert(app.buttons["Paste a link instead"].exists, "the scanner offers no paste")
+    }
+
+    /// Add a device, under Devices beside Clients, offers only the ways for another airband app.
+    func testAddADeviceOffersTheDeviceWays() {
+        launchJoining("clients")
+        openSettings()
+        let add = app.buttons["Add a device"]
+        reveal(add)
+        XCTAssert(app.staticTexts["Devices"].exists || app.otherElements["Devices"].exists, "no Devices heading")
+        XCTAssert(app.buttons["Clients"].frame.minY < add.frame.minY, "Clients is not above Add a device")
+        add.tap()
+        let invite = app.buttons["Invite a new device"]
+        XCTAssert(invite.waitForExistence(timeout: 10), "Add a device has no Invite a new device")
+        XCTAssert(app.buttons["Scan a code"].exists, "Add a device has no Scan a code")
+        XCTAssert(app.buttons["Paste an invitation"].exists, "Add a device has no Paste an invitation")
+        XCTAssertFalse(app.buttons["Paste a link"].exists, "Add a device offers a computer's way")
+        shot("add-device")
     }
 
     /// The new phone scanned an invitation: it shows the check code and waits, with nothing to say yes to.
@@ -142,6 +159,42 @@ final class PairingUITests: DemoTestCase {
         XCTAssert(title.waitForExistence(timeout: 30), "the adding is not shown")
         app.buttons["Add"].tap()
         XCTAssert(steady(4) { self.title.label == "Add PC?" && self.app.buttons["Add"].exists }, "it went on without the owner's unlock: \(title.label)")
+    }
+
+    /// He copies an invitation and leaves its screen to send the link: it goes on, and when the new device comes
+    /// the phone asks to add it over the chat, with the check code, Add (behind the owner's unlock) and Cancel.
+    func testAnInvitationHeLeftAsksOverTheChatWhenTheDeviceComes() {
+        // the pretend new device comes five seconds after he leaves the invitation's screen: time to go back twice and close Settings
+        launchJoining("inviter-showing", ["-airband.devArrive", "5", "-airband.devOwner", "yes"])
+        // waiting for a device, it is drawn only on its own screen
+        XCTAssert(steady(2) { !self.title.exists }, "the waiting invitation covers the chat")
+        openSettings()
+        let add = app.buttons["Add a device"]
+        reveal(add)
+        add.tap()
+        let invite = app.buttons["Invite a new device"]
+        XCTAssert(until(10) { invite.isHittable }, "Add a device has no Invite a new device")
+        invite.tap()
+        XCTAssert(until(10) { self.title.exists && self.title.label == "Scan this on the new device" }, "the invitation is not shown")
+        // its picture may be read out with it
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy invitation link'")).firstMatch.tap()
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copied'")).firstMatch.waitForExistence(timeout: 5), "Copy did not copy")
+        // he leaves to send it: back to Settings, and Settings closed, onto the chat
+        app.navigationBars.buttons["Add a device"].tap()
+        XCTAssert(app.navigationBars.buttons["Settings"].waitForExistence(timeout: 5), "back did not reach Add a device")
+        app.navigationBars.buttons["Settings"].tap()
+        app.navigationBars["Settings"].buttons["Done"].tap()
+        XCTAssert(app.navigationBars["Settings"].waitForNonExistence(timeout: 5), "Settings did not close")
+        // the new device comes: the adding is asked over the chat
+        XCTAssert(until(15) { self.title.exists && self.title.label == "Add PC?" }, "the phone did not ask to add the device that came")
+        XCTAssert(code.exists && code.label.range(of: #"^\d{3} \d{3}$"#, options: .regularExpression) != nil, "no check code: \(code.label)")
+        XCTAssert(app.buttons["Add"].exists && app.buttons["Cancel"].exists, "no Add and Cancel")
+        XCTAssertFalse(app.navigationBars["Settings"].exists, "it was not asked over the chat")
+        shot("invite-arrived")
+        app.buttons["Add"].tap()
+        XCTAssert(until(15) { self.title.label == "PC was added" }, "the owner said yes and it was not added: \(title.label)")
+        app.buttons["Done"].tap()
+        XCTAssert(title.waitForNonExistence(timeout: 5), "Done did not close it")
     }
 
     /// The first run's way in for one who has airband on a computer already.

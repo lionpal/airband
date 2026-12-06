@@ -120,12 +120,11 @@ struct FeedView: View {
             Text(RadioModel.mainComputerNote)
         }
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
-        // a device being added that no screen up draws (an invitation pasted on the chat's own screen, or a
-        // pairing that ended after the first run closed): a sheet of its own until it is over
-        .sheet(isPresented: Binding(get: { model.join != nil && model.joinHeld == 0 && !onboarding && !showSetup && !showScan }, set: { if !$0 { model.desk.joinCancel(); model.refresh() } })) {
-            JoinPage {}.environmentObject(model).interactiveDismissDisabled()
-        }
-        .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model).windowButtons() }
+        // a device being added that no screen up draws (an invitation pasted on the chat's own screen, a pairing
+        // that ended after the first run closed, the new device come to an invitation he left to send): a sheet of
+        // its own until it is over
+        .joinSheet(free: !onboarding && !showSetup && !showScan)
+        .sheet(isPresented: $showNewAgent) { NewAgentSheet().joinSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)

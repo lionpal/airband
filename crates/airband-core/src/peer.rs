@@ -313,6 +313,14 @@ pub struct Address {
 }
 
 impl Address {
+    /// An agent named with no computer: the one agent of that name on any of his computers, this one among them.
+    pub fn anywhere(agent: &str) -> Address {
+        Address { computer: String::new(), agent: agent.trim().into() }
+    }
+    /// No computer is named ([`Address::anywhere`]).
+    pub fn anywhere_at_all(&self) -> bool {
+        self.computer.trim().is_empty()
+    }
     /// `mac/airband`: a computer and an agent, each named, with one `/` between.
     pub fn parse(said: &str) -> Option<Address> {
         let (computer, agent) = said.split_once('/')?;
@@ -323,7 +331,7 @@ impl Address {
 
 impl std::fmt::Display for Address {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.computer, self.agent)
+        if self.anywhere_at_all() { write!(f, "{}", self.agent) } else { write!(f, "{}/{}", self.computer, self.agent) }
     }
 }
 
@@ -427,7 +435,8 @@ pub mod local {
         },
     }
 
-    /// `GET /v1/agent/peers`: the computers this one is linked to, and their agents.
+    /// `GET /v1/agent/peers` and `POST /v1/agent/agents`: this computer and the computers it is linked to, and
+    /// their agents. This computer is first, marked [`Computer::here`]; the agent that asks is not among its agents.
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     pub struct Peers {
         /// Turned off here (`airband peers off`).
@@ -438,6 +447,10 @@ pub mod local {
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     pub struct Computer {
         pub name: String,
+        /// It is this computer, the one the agent that asks runs on: a message to one of its agents is delivered
+        /// here, by this computer's tower.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub here: bool,
         /// Its agents, when it answered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub agents: Option<Vec<Card>>,
