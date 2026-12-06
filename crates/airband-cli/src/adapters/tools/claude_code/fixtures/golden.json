@@ -1046,7 +1046,7 @@
               {
                 "type": "command",
                 "command": "\"/x/airband\" hook claude-code --put-there-by-airband",
-                "timeout": 5
+                "timeout": 30
               }
             ]
           }
@@ -1068,7 +1068,7 @@
               {
                 "type": "command",
                 "command": "\"/x/airband\" hook claude-code --put-there-by-airband",
-                "timeout": 5
+                "timeout": 30
               }
             ]
           }
@@ -1101,7 +1101,7 @@
               {
                 "type": "command",
                 "command": "\"/x/airband\" hook claude-code --put-there-by-airband",
-                "timeout": 5
+                "timeout": 30
               }
             ]
           }
@@ -1112,7 +1112,7 @@
               {
                 "type": "command",
                 "command": "\"/x/airband\" hook claude-code --put-there-by-airband",
-                "timeout": 5
+                "timeout": 30
               }
             ]
           }

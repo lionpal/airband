@@ -356,7 +356,7 @@ fn glance(agent: &Agent) -> crate::adapters::Glance {
 static HOOKS: &[(HookEvent, On)] = &[
     (HookEvent::SessionStart, crate::adapters::hooks::on("SessionStart", 5)),
     (HookEvent::PreInvocation, crate::adapters::hooks::on("PreInvocation", 5)),
-    (HookEvent::Stop, crate::adapters::hooks::on("Stop", 5)),
+    (HookEvent::Stop, crate::adapters::hooks::on("Stop", crate::adapters::hooks::NOT_TO_LOSE)),
 ];
 
 /// What Antigravity CLI can do: report through hooks, list its open conversations, read a request for leave

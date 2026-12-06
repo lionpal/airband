@@ -102,7 +102,15 @@ pub(super) async fn settle(app: &Arc<App>, seen: &mut HashMap<String, crate::ada
         }
         seen.remove(&agent.id);
         log(format!("{}: its turn ended with no word from its tool ({ended:?})", short_id(&agent.id)));
-        if let Err(e) = intake::take(app, agent::AgentEvent::new(agent, agent::Event::Stopped { why: None, ended: Some(ended) })) {
+        // what it said as it ended is in its record: he hears it as he would have from its tool. The record's
+        // id for the answer goes with it, so its tool's own word of that turn, coming late, is not a second one.
+        let read = agent.clone();
+        let closing = if ended == agent::TurnEnded::Unsaid { tokio::task::spawn_blocking(move || crate::adapters::closing(&read)).await.ok().flatten() } else { None };
+        let event = match closing {
+            Some(closing) => agent::Event::Said { text: closing.text, kind: None, turn: closing.turn },
+            None => agent::Event::Stopped { why: None, ended: Some(ended) },
+        };
+        if let Err(e) = intake::take(app, agent::AgentEvent::new(agent, event)) {
             log(format!("its ended turn was not taken: {e:?}"));
         }
     }
@@ -207,6 +215,35 @@ mod tests {
         intake::take(&app, ev(&done, Event::Working)).unwrap();
         settle(&app, &mut seen).await;
         assert!(!waiting(&app, "done"), "it read ended once since it went back to work");
+    }
+
+    /// What an agent has said to him, oldest first.
+    fn said(app: &Arc<App>, id: &str) -> Vec<String> {
+        app.read().log.iter().filter(|e| !e.his && e.agent.as_deref() == Some(id)).map(|e| e.full.clone()).collect()
+    }
+
+    /// Claude Code's Stop did not reach the tower in time (its hook ran past its limit on a loaded computer): the
+    /// turn's last answer is taken from the transcript when the turn is settled, as the one line the Stop would
+    /// have been. The Stop coming after all, with the same answer's id, is not a second line; his next turn's is.
+    #[tokio::test]
+    async fn a_turn_settled_by_its_record_says_what_it_said_once_however_late_its_tool_says_so() {
+        let app = crate::tower::http::tests::app("settle-said");
+        let agent = at_work(&app, "late", "said.jsonl");
+        let mut seen = HashMap::new();
+        settle(&app, &mut seen).await;
+        assert!(said(&app, "late").is_empty() && !waiting(&app, "late"));
+        settle(&app, &mut seen).await;
+        assert!(waiting(&app, "late"));
+        assert_eq!(said(&app, "late"), ["The cart is tidy.\n\nAll 31 tests pass."]);
+        // the hook that was slow arrives: the same turn, by the id its transcript has for the answer
+        let stop = |turn: &str, text: &str| ev(&agent, Event::Said { text: text.into(), kind: None, turn: Some(turn.into()) });
+        intake::take(&app, stop("msg_01last", "All 31 tests pass.")).unwrap();
+        assert_eq!(said(&app, "late").len(), 1);
+        assert!(waiting(&app, "late"));
+        // the turn after it is another
+        intake::take(&app, ev(&agent, Event::Working)).unwrap();
+        intake::take(&app, stop("msg_02next", "Shipped.")).unwrap();
+        assert_eq!(said(&app, "late").len(), 2);
     }
 
     /// What the roster says of one agent at `at` (milliseconds since 1970).

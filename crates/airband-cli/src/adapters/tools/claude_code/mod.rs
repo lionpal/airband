@@ -4,7 +4,7 @@
 /// Claude Code's id: its row's, and the harness its agents report under.
 pub(crate) const HARNESS: &str = "claude-code";
 use crate::adapters::env;
-use crate::adapters::hooks::{On, on, text};
+use crate::adapters::hooks::{NOT_TO_LOSE, On, on, text};
 use airband_core::agent::{Agent, AgentEvent, Deliver, Event, PermissionAsk};
 use serde::Deserialize;
 use serde_json::Value;
@@ -337,12 +337,22 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
     });
     // a turn that ends with helpers of its own still running in the background is still at work
     let events = match kind {
-        Some(Hook::Stop) => events.into_iter().chain(helpers(hook, None).map(|running| Event::Helpers { running })).collect(),
+        Some(Hook::Stop) => events.into_iter().map(|event| by_its_record(event, hook)).chain(helpers(hook, None).map(|running| Event::Helpers { running })).collect(),
         _ => events,
     };
     // what its turn made that Claude Code wrote down itself comes first, so it goes with what the turn said
     let made = if matches!(kind, Some(Hook::Stop | Hook::SessionStart)) { pull_requests(hook) } else { Vec::new() };
     crate::adapters::hooks::from_agent(agent_of(hook), made.into_iter().chain(events).collect())
+}
+
+/// What a turn said, with the id its transcript has for that answer. Claude Code's Stop names no turn, and the
+/// tower may have read the same answer from the transcript already, when this hook was slow to reach it: by the
+/// id the tower takes it once. Left as it is when the transcript does not end with that answer yet.
+fn by_its_record(event: Event, hook: &Value) -> Event {
+    match event {
+        Event::Said { text, kind, turn: None } => Event::Said { text, kind, turn: agent_of(hook).and_then(|agent| transcript::closing(&agent)).and_then(|closing| closing.turn) },
+        other => other,
+    }
 }
 
 /// How many of the session's helpers are still running in the background, of the kinds its row says end by
@@ -490,15 +500,18 @@ fn before_tools() -> String {
     crate::adapters::words::with_role(HARNESS, &["subagent"]).join("|")
 }
 /// Permission is asked on the radio first. The time allowed is long because he is the one being waited for; the
-/// tower says how long to wait and the hook gives up by itself well before this.
+/// tower says how long to wait and the hook gives up by itself well before this. The hooks whose loss costs him
+/// something are allowed longer than the rest ([`NOT_TO_LOSE`]): what a turn said, why it failed, that he stopped
+/// it (nothing else ends that turn for the tower), and that Claude Code wants him at its keyboard. The others
+/// are made up for by the next one, or by the transcript.
 static HOOKS: &[(Hook, On)] = &[
     (Hook::SessionStart, on("SessionStart", 5)),
-    (Hook::Stop, on("Stop", 5)),
-    (Hook::Notification, on("Notification", 5)),
+    (Hook::Stop, on("Stop", NOT_TO_LOSE)),
+    (Hook::Notification, on("Notification", NOT_TO_LOSE)),
     (Hook::UserPromptSubmit, on("UserPromptSubmit", 5)),
     (Hook::SessionEnd, on("SessionEnd", 5)),
-    (Hook::StopFailure, on("StopFailure", 5)),
-    (Hook::Interrupt, on("Interrupt", 5)),
+    (Hook::StopFailure, on("StopFailure", NOT_TO_LOSE)),
+    (Hook::Interrupt, on("Interrupt", NOT_TO_LOSE)),
     (Hook::SubagentStop, on("SubagentStop", 5)),
     (Hook::PostToolUse, On { event: "PostToolUse", timeout: 5, only: Some(after_tools) }),
     (Hook::PreToolUse, On { event: "PreToolUse", timeout: 5, only: Some(before_tools) }),
@@ -548,7 +561,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
-    record: Some(&crate::adapters::Record { touched, told, steps, turn, heard }),
+    record: Some(&crate::adapters::Record { touched, told, steps, turn, closing, heard }),
     ran: Some(ran),
     accounts: Some(&ACCOUNTS),
     moves: Some(&crate::adapters::Moves { files: moving::files, place: moving::place }),
@@ -786,6 +799,20 @@ mod tests {
         assert_eq!(crate::adapters::row_says(HARNESS, airband_core::catalog::ToolKey::HomeEnv), "CLAUDE_CONFIG_DIR");
         assert_eq!(crate::adapters::home_given(HARNESS, Some("/elsewhere/claude".into())), std::path::PathBuf::from("/elsewhere/claude"));
         assert_eq!(crate::adapters::home_given(HARNESS, None), crate::config::home().join(".claude"));
+    }
+
+    /// Claude Code's Stop names no turn: the hook gives what it said the id the transcript has for that answer, so
+    /// the tower, which may have read the same answer from the transcript already, takes it once. A Stop whose
+    /// transcript is not there, or does not end with an answer yet, goes as it always did.
+    #[test]
+    fn a_stop_carries_the_id_its_transcript_has_for_the_answer() {
+        crate::adapters::test_env::clear();
+        let transcript = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/turns");
+        let stop = |fixture: &str| json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "Stop", "last_assistant_message": "All 31 tests pass.", "transcript_path": transcript.join(fixture) });
+        let turn_of = |hook: Value| events(&hook).into_iter().find_map(|e| match e.event { Event::Said { turn, .. } => Some(turn), _ => None }).unwrap();
+        assert_eq!(turn_of(stop("said.jsonl")), Some("msg_01last".to_string()));
+        assert_eq!(turn_of(stop("long-tool.jsonl")), None);
+        assert_eq!(turn_of(stop("not-there.jsonl")), None);
     }
 
     /// A hook is read with the environment and home the test gives it, never this process's: run from inside one of

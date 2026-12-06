@@ -209,6 +209,9 @@ pub(crate) struct Record {
     /// Where its latest turn stands, by what the tool's record says last: for a turn whose end the tool sent no
     /// word of. Read only of one thought at work that has written nothing for a while.
     pub(crate) turn: fn(&Agent) -> Turn,
+    /// What its latest turn said as it ended, by the tool's record: for a turn that ended with no word from its
+    /// tool. Nothing for a turn still going, one that ended any other way, or one that said nothing.
+    pub(crate) closing: fn(&Agent) -> Option<Closing>,
     /// When its record and its helpers' records were last written, and whether a tool call in it is open now:
     /// what says whether it is doing anything, for a turn whose tool sends no word as it goes.
     pub(crate) heard: fn(&Agent) -> Heard,
@@ -263,6 +266,16 @@ pub(crate) enum Turn {
     Ended(airband_core::agent::TurnEnded),
     /// The record does not say: none, or it ends part way through a line.
     Unsaid,
+}
+
+/// What a turn said as it ended, as its tool's record has it ([`Record::closing`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Closing {
+    /// Its last answer, whole.
+    pub(crate) text: String,
+    /// The record's own id for that answer, when it gives one. The tool's word of the same turn's end carries
+    /// it too, so whichever comes second is known for the same turn.
+    pub(crate) turn: Option<String>,
 }
 
 /// What a tool held through the Agent Client Protocol reads in a way of its own.
@@ -503,6 +516,11 @@ pub(crate) fn heard(agent: &Agent) -> Heard {
 /// Where this agent's latest turn stands, if its harness's adapter can tell.
 pub(crate) fn turn(agent: &Agent) -> Turn {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.turn)(agent)).unwrap_or(Turn::Unsaid)
+}
+
+/// What this agent's latest turn said as it ended, if its harness's adapter can read that from its record.
+pub(crate) fn closing(agent: &Agent) -> Option<Closing> {
+    harness(&agent.harness).and_then(|h| h.record).and_then(|r| (r.closing)(agent))
 }
 
 /// What he has typed to this agent at its keyboard since `from`, if its harness's adapter can tell.

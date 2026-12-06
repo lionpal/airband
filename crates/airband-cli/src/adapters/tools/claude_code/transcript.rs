@@ -451,6 +451,69 @@ pub(super) fn turn_in(tail: &str) -> crate::adapters::Turn {
     Turn::Unsaid
 }
 
+/// One answer of the model's as the transcript keeps it. Claude Code writes an answer a part at a time, each
+/// part a record of its own under the answer's one id.
+#[derive(serde::Deserialize)]
+struct Answer {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    content: Vec<Part>,
+}
+
+/// A part of an answer: what it wrote for him, or anything else (its thinking, a tool call).
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Part {
+    Text { text: String },
+    #[serde(other)]
+    Other,
+}
+
+/// What a session's latest turn said as it ended, by the end of its transcript: for a turn Claude Code sent no
+/// Stop for.
+pub(crate) fn closing(agent: &Agent) -> Option<crate::adapters::Closing> {
+    tail_of(agent, LATELY_READ).and_then(|tail| closing_in(&tail))
+}
+
+/// What the turn that `tail` ends with said as it ended: the text of its last answer, every part the transcript
+/// has under that answer's id, in the order written. Nothing unless the turn ended as a turn does that has said
+/// all it will ([`turn_in`]): not one still going, failed, or taken from under it. Its helpers' records are left out.
+pub(super) fn closing_in(tail: &str) -> Option<crate::adapters::Closing> {
+    if turn_in(tail) != crate::adapters::Turn::Ended(airband_core::agent::TurnEnded::Unsaid) {
+        return None;
+    }
+    let mut last: Option<Option<String>> = None;
+    let mut parts: Vec<String> = Vec::new();
+    for line in tail.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        if entry["isSidechain"] == true {
+            continue;
+        }
+        match entry["type"].as_str() {
+            Some("assistant") => {
+                let Ok(answer) = serde_json::from_value::<Answer>(entry["message"].clone()) else { break };
+                match &last {
+                    None => last = Some(answer.id.clone()),
+                    // an earlier answer of the turn, or a part with no id to say it is the same answer
+                    Some(id) if id.is_none() || *id != answer.id => break,
+                    Some(_) => {}
+                }
+                parts.extend(answer.content.into_iter().rev().filter_map(|part| match part {
+                    Part::Text { text } => Some(text),
+                    Part::Other => None,
+                }));
+            }
+            // what the answer answered: nothing before it is the answer's
+            Some("user") => break,
+            _ => {}
+        }
+    }
+    parts.reverse();
+    let text = parts.join("\n\n").trim().to_string();
+    (!text.is_empty()).then(|| crate::adapters::Closing { text, turn: last.flatten() })
+}
+
 /// The permission mode a session's transcript last wrote down (`permission-mode`), from its last 1 MB.
 pub(super) fn mode_written(agent: &Agent) -> Option<String> {
     tail_of(agent, LONGER_READ).and_then(|tail| mode_in(&tail))
@@ -506,6 +569,20 @@ mod tests {
     use super::*;
 
     /// Where a turn stands, by the records at the end of transcripts shaped as Claude Code 2.1 writes them.
+    /// A turn Claude Code sent no Stop for: what it said as it ended is its last answer's text, every part the
+    /// transcript has under that answer's id (its thinking and its helpers' records left out), with that id.
+    /// Nothing for a turn that is still going, failed, was stopped or taken away, and no id from a record with none.
+    #[test]
+    fn what_a_turn_said_as_it_ended_is_read_from_its_transcript_with_the_id_of_that_answer() {
+        use crate::adapters::Closing;
+        let said = closing_in(include_str!("fixtures/turns/said.jsonl")).unwrap();
+        assert_eq!(said, Closing { text: "The cart is tidy.\n\nAll 31 tests pass.".into(), turn: Some("msg_01last".into()) });
+        assert_eq!(closing_in(include_str!("fixtures/turns/ended.jsonl")), Some(Closing { text: "Tidied.".into(), turn: None }));
+        for other in [include_str!("fixtures/turns/long-tool.jsonl"), include_str!("fixtures/turns/api-error.jsonl"), include_str!("fixtures/turns/disconnected.jsonl"), include_str!("fixtures/turns/interrupted.jsonl"), ""] {
+            assert_eq!(closing_in(other), None);
+        }
+    }
+
     #[test]
     fn a_turn_reads_ended_by_its_records_and_never_while_a_tool_call_runs() {
         use crate::adapters::Turn;

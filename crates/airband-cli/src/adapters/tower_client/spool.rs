@@ -91,6 +91,28 @@ pub(super) fn spooled(path: &std::path::Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.') && n.ends_with(".json"))
 }
 
+/// A file a hook was still writing when it was ended lies in the folder for ever under its hidden name: no
+/// writer will give it its name, and nothing takes it. One older than this was left so.
+const LEFT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The tower, as it starts, throws away what hooks left half written in the folder long ago, and says how many.
+pub(crate) fn sweep_spool() -> usize {
+    sweep(&config::dir().join("spool"))
+}
+
+/// A file some writer has not yet given its name ([`airband_io::files`] writes each beside its place as
+/// `.<name>.part-<random>`).
+fn being_written(path: &std::path::Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.') && n.rsplit_once(".part-").is_some_and(|(whole, _)| whole.ends_with(".json")))
+}
+
+/// Remove from `dir` each file still under a writer's hidden name that was last written more than a day ago, and
+/// say how many went. One written since is its writer's: a hook may be writing it now.
+pub(super) fn sweep(dir: &std::path::Path) -> usize {
+    let left = airband_io::files::entries(dir).unwrap_or_default().into_iter().filter(|p| being_written(p) && airband_io::files::age(p).is_some_and(|age| age > LEFT_FOR));
+    left.filter(|path| airband_io::files::remove(path).is_ok()).count()
+}
+
 pub(super) fn drain(dir: &std::path::Path, take: impl Fn(AgentEvent) -> Result<(), Untaken>) {
     let Ok(mut kept) = airband_io::files::entries(dir).map(|d| d.into_iter().filter(|p| spooled(p)).collect::<Vec<_>>()) else { return };
     kept.sort();
