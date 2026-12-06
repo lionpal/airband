@@ -99,13 +99,22 @@ fn a_colour_kept_for_a_team_no_computer_has_is_let_go_and_the_rest_stay() {
     assert_eq!((again.of("mini/shop"), again.of("laptop/shop")), (colours.of("mini/shop"), colours.of("laptop/shop")));
 }
 
-/// Every picture, written and read back, is itself.
+/// Every picture, written and read back, is itself, alone and kept for a computer in `read.json`; and only the
+/// nine older builds know are kept where they read it. (`computer_pictures()` is checked to list every one.)
 #[test]
 fn every_computer_picture_reads_back_as_itself() {
-    use ComputerPicture::*;
-    for picture in [Laptop, Mini, Studio, Imac, Pro, Plain, Pc, Server, Chip, Tower, Cat, Alien, Paw, Game, Flame, Bolt, Star, Leaf] {
+    let every: Vec<ComputerPicture> = crate::desk::computer_pictures().into_iter().map(|p| p.picture).collect();
+    assert_eq!(every.len(), 51);
+    for picture in every {
         let text = serde_json::to_string(&picture).unwrap();
         assert_eq!(serde_json::from_str::<ComputerPicture>(&text).unwrap(), picture, "{text}");
+        let mut marks = Marks::default();
+        marks.set_picture("c1".into(), picture);
+        let text = serde_json::to_string(&marks).unwrap();
+        let back: Marks = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.picture("c1"), Some(picture), "{text}");
+        let older: OlderMarks = serde_json::from_str(&text).expect("an older build reads it");
+        assert_eq!(matches!(older.pictures.get("c1"), Some(OlderPicture::Plain)), !picture.read_by_older() || picture == ComputerPicture::Plain, "{text}");
     }
 }
 

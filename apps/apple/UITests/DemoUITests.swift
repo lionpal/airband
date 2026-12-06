@@ -42,21 +42,30 @@ final class SettingsUITests: DemoTestCase {
 
     func testVoiceKeepsItsChoices() { keepsItsChoices("Voice") }
 
-    /// A computer's picture is picked from computers, then fun ones: a tower and a cat among them.
-    func testComputerPicturesOfferATowerAndACat() {
+    /// A computer's picture is picked from one grid, computers then fun ones: the cat is tapped, the grid closes,
+    /// and the computer is drawn as a cat; opened again, the cat is the one marked.
+    func testComputerPictureGridPicksTheCat() {
         launch()
         openSettings()
         let picker = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'picture '")).firstMatch
         XCTAssert(picker.waitForExistence(timeout: 10), "Settings has no computer to pick a picture for")
         picker.tap()
-        XCTAssert(app.buttons["Cat"].waitForExistence(timeout: 10), "the pictures offer no cat")
-        XCTAssert(app.buttons["PC tower"].exists, "the pictures offer no tower")
+        let cat = app.buttons["Cat"]
+        XCTAssert(cat.waitForExistence(timeout: 10), "the grid offers no cat")
+        XCTAssert(app.buttons["PC tower"].exists, "the grid offers no tower")
+        XCTAssert(app.buttons["Octopus"].exists, "the grid offers no octopus")
+        XCTAssert(!app.staticTexts["Fun"].exists, "the grid has headings")
+        XCTAssert(app.buttons["Laptop"].frame.minY < cat.frame.minY, "the computers do not come before the fun ones")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = "computer-pictures"
+        shot.name = "picture-grid"
         shot.lifetime = .keepAlways
         add(shot)
-        app.buttons["Cat"].tap()
-        XCTAssert(until(10) { picker.label.contains("Cat") || (picker.value as? String)?.contains("Cat") == true }, "the cat was not picked: \(picker.label)")
+        cat.tap()
+        XCTAssert(until(10) { !cat.exists }, "the grid did not close")
+        XCTAssert(until(10) { picker.value as? String == "Cat" }, "the cat was not picked: \(String(describing: picker.value))")
+        picker.tap()
+        XCTAssert(cat.waitForExistence(timeout: 10), "the grid did not open again")
+        XCTAssert(cat.isSelected, "the cat is not the one marked")
     }
 
     private func openSettings() {

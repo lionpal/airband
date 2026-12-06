@@ -62,7 +62,55 @@ pub struct PictureChoice {
 pub fn computer_pictures() -> Vec<PictureChoice> {
     use ComputerPicture::*;
     let computers = [(Laptop, "Laptop"), (Mini, "Mac mini"), (Studio, "Mac Studio"), (Imac, "iMac"), (Pro, "Mac Pro"), (Tower, "PC tower"), (Pc, "PC"), (Plain, "Display"), (Server, "Server"), (Chip, "Chip")];
-    let fun = [(Cat, "Cat"), (Alien, "Alien"), (Paw, "Paw"), (Game, "Game controller"), (Flame, "Flame"), (Bolt, "Bolt"), (Star, "Star"), (Leaf, "Leaf")];
+    let fun = [
+        // animals
+        (Cat, "Cat"),
+        (Dog, "Dog"),
+        (Fox, "Fox"),
+        (Rabbit, "Rabbit"),
+        (Panda, "Panda"),
+        (Owl, "Owl"),
+        (Frog, "Frog"),
+        (Fish, "Fish"),
+        (Octopus, "Octopus"),
+        (Paw, "Paw"),
+        // faces
+        (Alien, "Alien"),
+        (Ghost, "Ghost"),
+        (Robot, "Robot"),
+        (Skull, "Skull"),
+        (Smiley, "Smiley"),
+        // space and weather
+        (Rocket, "Rocket"),
+        (Ufo, "UFO"),
+        (Planet, "Planet"),
+        (Moon, "Moon"),
+        (Sun, "Sun"),
+        (Star, "Star"),
+        (Cloud, "Cloud"),
+        (Rainbow, "Rainbow"),
+        (Bolt, "Bolt"),
+        (Flame, "Flame"),
+        // plants
+        (Leaf, "Leaf"),
+        (Tree, "Tree"),
+        (Flower, "Flower"),
+        (Mushroom, "Mushroom"),
+        (Cactus, "Cactus"),
+        // food
+        (Pizza, "Pizza"),
+        (Coffee, "Coffee"),
+        (Donut, "Donut"),
+        // things
+        (Crown, "Crown"),
+        (Gem, "Gem"),
+        (Heart, "Heart"),
+        (Music, "Music"),
+        (Headphones, "Headphones"),
+        (Game, "Game controller"),
+        (Dice, "Dice"),
+        (Anchor, "Anchor"),
+    ];
     let computers = computers.into_iter().map(|(picture, name)| PictureChoice { picture, name: name.into(), fun: false });
     computers.chain(fun.into_iter().map(|(picture, name)| PictureChoice { picture, name: name.into(), fun: true })).collect()
 }

@@ -20,9 +20,12 @@ fn each_job_has_its_own_page_title_and_every_picture_is_offered_once() {
     // every one, matched by name so a picture added to the enum and not here fails to compile
     let every = |p: ComputerPicture| match p {
         Laptop | Mini | Studio | Imac | Pro | Pc | Server | Chip | Tower | Plain => false,
-        Cat | Alien | Paw | Game | Flame | Bolt | Star | Leaf => true,
+        Cat | Dog | Fox | Rabbit | Panda | Owl | Frog | Fish | Octopus | Paw | Alien | Ghost | Robot | Skull | Smiley | Rocket | Ufo | Planet | Moon
+        | Sun | Star | Cloud | Rainbow | Bolt | Flame | Leaf | Tree | Flower | Mushroom | Cactus | Pizza | Coffee | Donut | Crown | Gem
+        | Heart | Music | Headphones | Game | Dice | Anchor => true,
     };
-    assert_eq!(pictures.len(), 18, "every picture a computer can have");
+    assert_eq!(pictures.len(), 51, "every picture a computer can have");
+    assert_eq!(pictures.iter().filter(|p| p.fun).count(), 41, "the fun ones");
     assert_eq!(pictures[0].picture, ComputerPicture::Laptop, "in the picker's order");
     for p in &pictures {
         assert_eq!(p.fun, every(p.picture), "{p:?} in its group");

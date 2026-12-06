@@ -78,16 +78,8 @@ struct SetupView: View {
                     }
                     ForEach(model.computers, id: \.id) { c in
                         HStack(spacing: 12) {
-                            Picker(selection: Binding(get: { c.picture }, set: { model.setPicture($0, of: c.id) })) {
-                                ForEach([false, true], id: \.self) { fun in
-                                    Section(fun ? "Fun" : "Computers") {
-                                        ForEach(RadioModel.pictures.filter { $0.fun == fun }, id: \.picture) { p in RadioModel.glyph(p.picture).image.accessibilityLabel(p.name).tag(p.picture) }
-                                    }
-                                }
-                            } label: {
-                                Text(c.name)
-                            }
-                            .accessibilityIdentifier("picture \(c.id)")
+                            PicturePicker(computer: c) { model.setPicture($0, of: c.id) }
+                                .accessibilityIdentifier("picture \(c.id)")
                             if !model.view.demo {
                                 Button { forgetting = c } label: {
                                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
