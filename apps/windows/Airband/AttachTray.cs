@@ -84,12 +84,15 @@ sealed partial class FeedPanel
             if (item.Retries) { tray.GetAgain(item); return; }
             if ((item.Why ?? upload?.Why) is { } why) radio.Show(why);
             if (item.Source != null) Trim(item);
+            // a photo: full size, to see and draw on (Ink.cs)
+            else if (Tray.Drawable(item) is { } photo) InkScreen.Open(radio, photo, entry.XamlRoot, drawing: false, drawn => tray.MarkUp(item, drawn));
         };
         var state = item.Retries ? item.Why ?? "" : failed ? Said.DidNotSend : ready ? Said.Ready : Said.OnItsWay;
         AutomationName(entry, $"{name}, {state}");
         if (item.Retries) ToolTipService.SetToolTip(entry, Said.TryAgain);
         else if ((item.Why ?? upload?.Why) is { } said) ToolTipService.SetToolTip(entry, said);
         else if (item.Source != null) ToolTipService.SetToolTip(entry, Said.WatchAndTrim);
+        else if (Tray.Drawable(item) != null) ToolTipService.SetToolTip(entry, AirbandRadioMethods.InkWords().Opens);
 
         var remove = new Button
         {

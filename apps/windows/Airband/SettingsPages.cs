@@ -98,9 +98,22 @@ sealed partial class AccountsPage : StackPanel
         Spacing = 14;
     }
 
+    /// With several computers, the one whose accounts are shown, by id: nothing while the computers are listed.
+    public string? Station { get; private set; }
+    /// That computer's name, for the way back to the list.
+    public string? StationName => Station is { } id ? radio.Accounts.FirstOrDefault(a => a.Station == id)?.Name ?? id : null;
+
+    /// One computer's accounts, or (nothing) the list of computers again.
+    public void Show(string? station)
+    {
+        Station = station;
+        shape = "";
+        Draw();
+    }
+
     public void Draw()
     {
-        var now = string.Join("|", radio.Accounts.Select(a => $"{a}{string.Join(",", a.Accounts.Select(x => $"{x}{string.Join(";", x.Limits)}"))}")) + $"|{radio.AccountsLoading}|{radio.AccountsProblem}|{radio.Switching}|{copied}";
+        var now = string.Join("|", radio.Accounts.Select(a => $"{a}{string.Join(",", a.Accounts.Select(x => $"{x}{string.Join(";", x.Limits)}"))}")) + $"|{radio.AccountsLoading}|{radio.AccountsProblem}|{radio.Switching}|{copied}|{Station}";
         if (now == shape) return;
         shape = now;
         Children.Clear();
@@ -117,22 +130,37 @@ sealed partial class AccountsPage : StackPanel
         }
         Children.Add(top);
 
-        foreach (var computer in AirbandRadioMethods.AccountsByComputer(radio.Accounts))
-        {
-            Children.Add(new TextBlock { Text = computer.Name, FontSize = 20, FontWeight = FontWeights.Bold });
-            foreach (var tool in computer.Tools)
-            {
-                Children.Add(new TextBlock { Text = tool.Name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = SettingsKit.Quiet });
-                foreach (var r in tool.Rows) Children.Add(Row(r));
-            }
-            if (computer.Note is { } note) Children.Add(SettingsKit.Note(note, 14));
-        }
         if (radio.AccountsProblem is { } problem) Children.Add(SettingsKit.Wrong(problem));
-        if (radio.Accounts.Length == 0 && radio.AccountsLoading) Children.Add(SettingsKit.Note(Radio.Said.Checking, 15));
-        else Children.Add(AddAccount());
+        if (radio.Accounts.Length == 0 && radio.AccountsLoading) { Children.Add(SettingsKit.Note(Radio.Said.Checking, 15)); return; }
+        // by computer, then tool, then account (the one in use first); with several computers each opens its own
+        var computers = AirbandRadioMethods.AccountsShown(radio.Accounts);
+        var one = computers.FirstOrDefault(c => c.Station == Station);
+        if (computers.Length > 1 && one == null)
+        {
+            foreach (var c in computers)
+            {
+                var picture = radio.Computers.FirstOrDefault(x => x.Id == c.Station)?.Picture;
+                var station = c.Station;
+                Children.Add(SettingsKit.Link(c.Name, "", () => { Show(station); Opened?.Invoke(); }, picture is { } p ? SettingsKit.Glyph(p) : ""));
+            }
+            return;
+        }
+        var computer = computers.Length > 1 ? one : computers.FirstOrDefault();
+        if (computer == null) { Children.Add(AddAccount()); return; }
+        foreach (var tool in computer.Tools)
+        {
+            // each tool under its name, its accounts in it
+            Children.Add(new TextBlock { Text = tool.Name, FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
+            foreach (var r in tool.Rows) Children.Add(Row(r, computer.Name, tool.Name));
+        }
+        if (computer.Note is { } note) Children.Add(SettingsKit.Note(note, 14));
+        Children.Add(AddAccount());
     }
 
-    FrameworkElement Row(AccountRow r)
+    /// He opened one computer's accounts: the breadcrumb goes one deeper.
+    public event Action? Opened;
+
+    FrameworkElement Row(AccountRow r, string computer, string tool)
     {
         var a = r.Entry;
         var column = new StackPanel { Spacing = 10 };
@@ -167,8 +195,31 @@ sealed partial class AccountsPage : StackPanel
         };
         AutomationProperties.SetName(card, a.Live ? $"{r.Shown}, {Radio.Said.InUse}" : $"{Radio.Said.SwitchTo} {r.Shown}");
         // not disabled: that would fade the one in use
-        card.Click += (_, _) => { if (!a.Live && radio.Switching == null) radio.UseAccount(r.Station, a); };
+        card.Click += async (_, _) => { if (!a.Live && radio.Switching == null && await Asked(r, computer, tool)) radio.UseAccount(r.Station, a); };
         return card;
+    }
+
+    /// A switch moves every session on that computer at once: asked first, in the core's words, and warned when the
+    /// account has an allowance used up (then Switch is drawn as one that does harm).
+    async Task<bool> Asked(AccountRow r, string computer, string tool)
+    {
+        var ask = AirbandRadioMethods.AccountSwitch(computer, tool, r);
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = ask.Question, PrimaryButtonText = ask.Switch, CloseButtonText = ask.Cancel, DefaultButton = ask.UsedUp == null ? ContentDialogButton.Primary : ContentDialogButton.Close };
+        if (ask.UsedUp is { } limit)
+        {
+            var until = limit.ResetsAt is { } at ? $"{DateTimeOffset.FromUnixTimeMilliseconds((long)at).LocalDateTime:ddd h:mm tt}" : null;
+            dialog.Content = new TextBlock { Text = AirbandRadioMethods.AccountUsedUp(limit, until), TextWrapping = TextWrapping.Wrap };
+            dialog.PrimaryButtonStyle = Danger();
+        }
+        return await SettingsKit.Ask(dialog) == ContentDialogResult.Primary;
+    }
+
+    /// A button drawn as one that does harm: red.
+    static Style Danger()
+    {
+        var style = new Style(typeof(Button)) { BasedOn = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        style.Setters.Add(new Setter(Control.BackgroundProperty, SettingsKit.Red));
+        return style;
     }
 
     /// How he adds an account: the command to run on his computer, which he can copy.
