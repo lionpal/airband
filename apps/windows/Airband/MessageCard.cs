@@ -168,9 +168,9 @@ static class MessageCard
         var body = new Grid { ColumnSpacing = 6 };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        FrameworkElement text = whole ? ProseView.Blocks(Radio.Whole(m, view), 16, Palette.Soft) : ProseView.Plain(m.Text, 16, Palette.Soft, cut ? 5 : 0);
+        FrameworkElement text = whole ? ProseView.Blocks(Radio.Whole(m, view), 16, Palette.Soft) : ProseView.Line(m.Text, 16, Palette.Soft, cut ? 5 : 0);
         // written again: the old words fade out as the new come in (Rewritten.cs)
-        text = Rewritten.Words(m.Id, whole ? "" : m.Text, text, was => ProseView.Plain(was, 16, Palette.Soft, cut ? 5 : 0));
+        text = Rewritten.Words(m.Id, whole ? "" : m.Text, text, was => ProseView.Line(was, 16, Palette.Soft, cut ? 5 : 0));
         // a call it asked to make is drawn as the call itself (CallCard.cs), with all of it on the card
         body.Children.Add(m.Call is { } call ? CallCard.Build(radio, m, call, false) : text);
         if (m.Call == null && (m.Long || AirbandRadioMethods.FeedCut(m)))

@@ -1,7 +1,7 @@
 // Development only: with AIRBAND_DEV_SAMPLES=1 the chat of everyone also draws one line of each kind the demo has
-// none of (a reply with every kind of formatting, links, a picture and a video, a file, a question that takes
-// several answers, one an answer from here would not count for, a line between agents, his lines waiting, held and
-// not delivered), with who is at work and what fetching each stands at, for a screenshot of each, as the Mac's
+// none of (a reply with every kind of formatting, short lines in their styles, an answered request for leave,
+// links, a picture and a video, a file, a question that takes several answers, one an answer from here would not
+// count for, a line between agents, his lines waiting, held and not delivered), with who is at work and what fetching each stands at, for a screenshot of each, as the Mac's
 // `-airband.dev…` flags do. The lines are made here, not by the core: clicking them does nothing real.
 using uniffi.airband_core;
 using uniffi.airband_radio;
@@ -43,6 +43,10 @@ static class DevSamples
             Line("dev-prose", "demo shop one", "Fixed the duplicate charges; 14 customers, refunds next.", 30) with { Long = true, Links = [new ChatLink("https://github.com/you/shop/pull/42", "Pull request", "arrow.triangle.pull", "Stop charging twice on a retry", "github.com"), new ChatLink("https://example.com/run/1", "", "", "", "example.com")] },
             Line("dev-unjudged", "demo site two", string.Concat(Enumerable.Repeat("The photos on the signup page are now served at the size they are shown, from the same folder as before. ", 5)), 28) with { Marks = [new LineMark.Unjudged()], Badge = "S2", Colour = 2 },
             Line("dev-media", "demo site two", "Here is the new header, and a clip of it loading.", 26) with { Badge = "S2", Colour = 2, Pictures = [new ChatPicture("dev-pic", 1024, 1024, Path.Combine(AppContext.BaseDirectory, "Assets", "airband-256.png"), null, null, null), new ChatPicture("dev-vid", 1280, 720, null, 14.5, null, new ChatVideo("dev-video", 2_400_000, null))], Files = [new ChatFile("signup-report.pdf", 184_000, null, "dev-file")] },
+            // a short line in its styles, and one with marks that would make blocks, shown as written (ProseView.Line)
+            Line("dev-marks", "demo shop two", "Moved the retry check into `payments/charge.ts`: **14 customers** were charged twice, *none* will be again, ~~three~~. [See the run](https://example.com/run/1)", 24) with { Badge = "S2", Colour = 0, Starts = Fold.Folded },
+            Line("dev-noblocks", "demo shop two", "## Done\n- the payment tests pass\n```sh\nnpm test -- payments\n```", 23) with { Badge = "S2", Colour = 0, Starts = Fold.Folded },
+            Line("dev-allowed", "demo shop one", "Wants to run `rm -rf build/cache`. Allowed on your phone.", 22) with { NeedsYou = true, Permission = true, Options = ["Allow", "Deny"], Starts = Fold.Folded },
             Line("dev-peer", "demo shop one", "Asked the site agent on the Mac mini for the new header sizes.", 20) with { Peer = new ChatPeer("dev-thread", [], null), Reader = new ChatWho("demo-site-1", "demo site one", "demo site", "S1", 1, null), Starts = Fold.Folded },
             Line("dev-several", "demo shop two", "Which of these should go in the release notes?", 12) with { NeedsYou = true, Open = true, Multiple = true, Options = ["Tax on totals", "Faster signup", "Merged accounts"], Recommended = 1, Badge = "S2", Colour = 0 },
             Line("dev-apart", "demo site one", "Run the database migration now?", 8) with { NeedsYou = true, Open = true, Options = ["Yes", "Later"], OwnSession = true, AnswerApart = true, Agent = "demo-site-1", Badge = "S1", Colour = 1 },
