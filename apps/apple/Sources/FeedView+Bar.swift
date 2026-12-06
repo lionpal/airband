@@ -4,8 +4,11 @@ import SwiftUI
 extension FeedView {
     // MARK: bottom
 
-    /// What the box he types in says while it is empty, as the core says it.
-    private var placeholder: String { model.view.composer.placeholder }
+    /// What the box he types in says while it is empty, as the core says it; while what he said on the way to
+    /// the keyboard is being made out, his words as heard so far, until the made-out ones take their place.
+    private var placeholder: String {
+        model.view.composer.intoBoxWaiting && !model.hearing.isEmpty ? model.hearing : model.view.composer.placeholder
+    }
     /// The agent his words go to, by id, as the core says: the one that wrote the message he picked, or the one
     /// he is looking at.
     var aimedAgent: String? { model.view.composer.agent }
@@ -35,7 +38,9 @@ extension FeedView {
             if !model.tray.isEmpty { Tray(sends: !model.listening && !typingOpen) }
             // what he pasted, to go with what he says next; the tray's arrow sends both when both are there
             if let pasted = model.view.composer.pasted { PastedChip(pasted: pasted, sends: !model.listening && !typingOpen && model.tray.isEmpty) }
-            if showQuick { quickGrid }
+            // over the buttons it rests right on them: the stack's spacing and the room above the round buttons
+            // in their row are taken back
+            if showQuick { quickGrid.padding(.bottom, typingOpen ? 0 : -Self.panelOverRow) }
             // the commands and skills of the agent his words go to, while the box holds "/" and the start of a name
             if typingOpen, let list = model.view.commands {
                 // as tall as the chat's room above the box allows, less the box itself and a little of the chat
@@ -55,16 +60,26 @@ extension FeedView {
                 }
             }
             if typingOpen {
-                // answering a message he picked: who his words go to stays in view once he types over the box's
-                // own words for it, as it does while he talks; a tap lets go of the message
-                if model.view.composer.showsTo, let line = model.view.composer.line {
-                    HStack(spacing: 6) {
-                        if let agent = aimedAgent, let badge = model.badge(of: agent) { Badge(text: badge.0, colour: badge.1, size: 16) }
-                        Text(line).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(1)
+                // who his words go to, as the core says, in the bubble that shows while he talks: just above the
+                // box, so above the keyboard; a tap lets go of a message he picked
+                if let to = model.view.composer.sendTo {
+                    HStack(spacing: 5) {
+                        Text("to")
+                        if let badge = to.badge {
+                            Badge(text: badge, colour: to.colour, size: 16)
+                        } else {
+                            RoundedRectangle(cornerRadius: 3).fill(Palette.team(to.colour)).frame(width: 10, height: 10)
+                        }
+                        Text(to.name).lineLimit(1)
+                        if let undo = to.undo { Text("\u{b7} \(undo)").lineLimit(1).fixedSize() }
                     }
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft)
                     .frame(height: 18).padding(.horizontal, 12).padding(.vertical, 4).frosted(Capsule())
-                    .onTapGesture { model.pick(nil) }
-                    .accessibilityLabel(line).accessibilityAddTraits(.isButton)
+                    .onTapGesture { if to.undo != nil { model.pick(nil) } }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(["to \(to.name)", to.undo].compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityAddTraits(to.undo != nil ? .isButton : [])
+                    .accessibilityIdentifier("send-to")
                 }
                 typingRow
                     // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
@@ -74,15 +89,16 @@ extension FeedView {
                             Button { typing = false } label: {
                                 RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
                             }
-                            .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.showsTo ? 44 : 10)))
+                            .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
                             .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
                         }
                     }
                     .animation(.easeOut(duration: 0.15), value: typing)
             } else {
-                talkingStatus
+                // while the panel is open it rests on the buttons: the line above them waits until it closes
+                if !showQuick { talkingStatus }
                 // what the speaker does, once: a line of its own above the buttons, so it covers none of them
-                if speakerHint && !model.listening {
+                if speakerHint && !model.listening && !showQuick {
                     speakerPop.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .bottom)))
                 }
                 buttonRow
@@ -107,8 +123,32 @@ extension FeedView {
         // the core reads the box: what it holds, and who it is for, decide the list above it
         .onChange(of: draft) { _, text in model.desk.typing(text: text, agent: aimedAgent) }
         .onChange(of: aimedAgent) { _, agent in model.desk.typing(text: draft, agent: agent) }
+        // what he said before he moved to the keyboard, made out: after what he has typed since, and then the
+        // core lets go of its recording
+        .onChange(of: model.view.composer.intoBox) { _, words in takeIntoBox(words) }
         // his words go to an agent as the chat opens: its list is asked for then, so it is here when he types "/"
-        .onAppear { model.desk.typing(text: draft, agent: aimedAgent) }
+        .onAppear {
+            model.desk.typing(text: draft, agent: aimedAgent)
+            takeIntoBox(model.view.composer.intoBox)
+        }
+    }
+
+    /// His words from the microphone, into the box he types in, with the keyboard up.
+    private func takeIntoBox(_ words: DeskIntoBox?) {
+        guard let words else { return }
+        let gap = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
+        draft += gap + words.text
+        typingOpen = true
+        typing = true
+        model.inBox(words)
+    }
+
+    /// The keyboard: while he talks, what he said so far goes into the box to carry on by hand.
+    private func toKeyboard() {
+        showQuick = false
+        if model.listening { model.recordToKeyboard() }
+        typingOpen = true
+        typing = true
     }
 
     /// Open the list of commands as if he had typed "/": the keyboard, and "/" in the box with the cursor after it.
@@ -144,6 +184,8 @@ extension FeedView {
             let empty = draft.isBlank && model.view.composer.pasted == nil
             // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
             let shows = empty ? boxSend : nil
+            // who it goes to, when the core says that is settled, for VoiceOver: the bubble above the box shows it
+            let sendLabel = model.view.composer.sendTo.map { "Send to \($0.name)" } ?? "Send"
             Button {
                 if shows == .failed, let last = model.view.sending.last {
                     boxSend = .going
@@ -183,7 +225,7 @@ extension FeedView {
                 }
                 .animation(.snappy(duration: 0.2), value: shows)
             }
-            .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send").tip(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : "Send")
+            .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : sendLabel).tip(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : sendLabel)
             #if os(macOS)
             // on a Mac, Command-Return sends what he typed
             .keyboardShortcut(.return, modifiers: .command)
@@ -208,6 +250,10 @@ extension FeedView {
         }
         .padding(.horizontal, 8)
     }
+
+    /// What lies between the panel and the round buttons under it, taken back so it rests on them: the bar's
+    /// spacing, and the room above the buttons' circles in their row (112 tall, the circles 88).
+    private static let panelOverRow: CGFloat = 10 + (112 - 88) / 2
 
     /// How often the words the voice is saying are lit again, in seconds.
     private static let captionEvery = 0.06
@@ -278,11 +324,7 @@ extension FeedView {
                 }
                 .animation(.easeOut(duration: 0.2), value: model.behind != nil)
                 // a tap on his words closes the microphone and puts them in the box, to finish by hand
-                .onTapGesture {
-                    draft = model.cancelTalk()
-                    typingOpen = true
-                    typing = true
-                }
+                .onTapGesture { toKeyboard() }
                 .accessibilityLabel("What you said. Tap to edit.").accessibilityAddTraits(.isButton)
         }
     }
@@ -343,24 +385,28 @@ extension FeedView {
                 .animation(.snappy(duration: 0.2), value: model.view.composer.paste)
             Spacer(minLength: 0)
             // Join the channel: what arrives is read aloud, hands free. As large as the microphone beside
-            // it, since talking and listening are the two things this is for. Green while it is on. It
-            // keeps its place while he talks, dimmed: nothing is read over him.
-            Button {
-                let on = !model.calling
-                Task { await model.setCalling(on) }
-                joinedNote += 1
-                withAnimation(.easeOut(duration: 0.2)) { joined = on }
-            } label: {
-                ZStack {
-                    if model.calling { Circle().fill(Palette.signal).frame(width: 88, height: 88) } else { Circle().fill(.clear).frame(width: 88, height: 88).frosted(Circle()) }
-                    Image(systemName: model.calling ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(model.calling ? Palette.ground : Palette.ink)
+            // it, since talking and listening are the two things this is for. Green while it is on. While he
+            // talks its place is the way to add a photo or a video to what he is saying
+            if model.listening {
+                AttachButton().frame(width: 96, height: 112)
+            } else {
+                Button {
+                    let on = !model.calling
+                    Task { await model.setCalling(on) }
+                    joinedNote += 1
+                    withAnimation(.easeOut(duration: 0.2)) { joined = on }
+                } label: {
+                    ZStack {
+                        if model.calling { Circle().fill(Palette.signal).frame(width: 88, height: 88) } else { Circle().fill(.clear).frame(width: 88, height: 88).frosted(Circle()) }
+                        Image(systemName: model.calling ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.system(size: 30, weight: .semibold))
+                            .foregroundStyle(model.calling ? Palette.ground : Palette.ink)
+                    }
+                    .frame(width: 96, height: 112)
                 }
-                .frame(width: 96, height: 112)
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud)).tip(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud))
+                .accessibilityAddTraits(model.calling ? .isSelected : [])
             }
-            .buttonStyle(.plain).disabled(model.listening).opacity(model.listening ? 0.35 : 1)
-            .accessibilityLabel(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud)).tip(model.calling ? "Stop reading aloud" : labelWords(label: .readAloud))
-            .accessibilityAddTraits(model.calling ? .isSelected : [])
             Spacer(minLength: 0)
             Button { showQuick = false; Task { await model.talk() } } label: {
                 ZStack {
@@ -381,19 +427,13 @@ extension FeedView {
             // not ready yet: it shows how far, and opens nothing
             .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
-                                Spacer(minLength: 0)
-            HStack(spacing: 8) {
-            if model.listening {
-                // while he talks, this adds a photo or a video to what he is saying
-                AttachButton()
-            } else {
-                Button { showQuick = false; typingOpen = true; typing = true } label: {
-                    Image(systemName: "keyboard").font(.system(size: 20, weight: .semibold))
-                        .frame(width: 56, height: 56).frosted(Circle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("Type").tip("Type")
+            Spacer(minLength: 0)
+            // the keyboard; while he talks, what he said so far goes into the box to carry on typing
+            Button { toKeyboard() } label: {
+                Image(systemName: "keyboard").font(.system(size: 20, weight: .semibold))
+                    .frame(width: 56, height: 56).frosted(Circle())
             }
-            }
+            .buttonStyle(.plain).accessibilityIdentifier("type").accessibilityLabel("Type").tip("Type")
         }
         .padding(.horizontal, 18)
         // said once when he joins, then gone: what the green button now does

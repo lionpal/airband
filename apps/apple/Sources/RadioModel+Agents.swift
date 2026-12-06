@@ -500,6 +500,16 @@ extension RadioModel {
 
     /// He took back what he was saying: the microphone closes and nothing is sent. Returns what had been heard,
     /// for when he wants to finish it by hand.
+    /// The keyboard while he talks: the microphone closes, and what he said comes to the box once it is made
+    /// out (`view.composer.intoBox`). Nothing is sent, and his words show where they will go meanwhile.
+    @MainActor func recordToKeyboard() {
+        follow(desk.recordToKeyboard())
+    }
+    /// What he said is in the box: the core lets go of its recording.
+    func inBox(_ words: DeskIntoBox) {
+        desk.inBox(turn: words.turn)
+    }
+
     @discardableResult func cancelTalk() -> String {
         let heard = hearing
         desk.cancelTalk()
