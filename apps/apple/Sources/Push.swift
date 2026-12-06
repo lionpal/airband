@@ -16,15 +16,7 @@ final class Push: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
 
     override init() {
         super.init()
-        // he is looking at the chat: what the notifications said is in front of him
-        #if os(iOS)
-        let active = UIApplication.didBecomeActiveNotification
-        #else
-        let active = NSApplication.didBecomeActiveNotification
-        #endif
-        NotificationCenter.default.addObserver(forName: active, object: nil, queue: .main) { _ in
-            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        }
+        // His notifications are his history: opening the app never clears them, only he puts them away.
     }
 
     /// Called at every launch once a computer is paired, and when one is added. Asks him the first time; after

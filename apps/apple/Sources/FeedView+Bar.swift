@@ -86,6 +86,8 @@ extension FeedView {
                     // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
                     // right, above the button that sends. Not over a list that is open above the box
                     .overlay(alignment: .topTrailing) {
+                        // a Mac has no keyboard on screen to put down
+                        #if os(iOS)
                         if typing, model.view.commands == nil, model.view.mentions == nil, !showQuick {
                             Button { typing = false } label: {
                                 RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
@@ -93,6 +95,7 @@ extension FeedView {
                             .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
                             .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
                         }
+                        #endif
                     }
                     .animation(.easeOut(duration: 0.15), value: typing)
             } else {
