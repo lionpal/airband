@@ -232,7 +232,7 @@ In `crates/airband-radio/src/desk/joining.rs` and `desk/clients.rs`:
 from the core; `stage` (`showing`, `checking`, `asking`, `working`, `done`, `failed`) only to choose a layout.
 `qr` is `{ size, dots }` (`size` by `size` booleans, row by row). `computers` is each computer with where it
 stands ("added", "waiting", "update airband on linux"). `ClientsView` is `{ title, rows: [{ id, name, kind, icon,
-computers, seen, you, disconnect? }], empty }`, `disconnect` being `{ button, title, message, confirm, owner }`.
+computers, seen, you, disconnect? }], note?, empty }` (`note` names computers that could not be asked), `disconnect` being `{ button, title, message, confirm, owner }`.
 `owner` says the owner's check is needed before the answer is given.
 
 ## Windows

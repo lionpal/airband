@@ -1221,6 +1221,7 @@ mod fake;
 mod feed;
 mod host_decides;
 mod intents;
+mod joining;
 mod kept_files;
 mod live;
 mod lifetimes;

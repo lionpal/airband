@@ -114,6 +114,7 @@ dependencies = [
  "image",
  "ort",
  "ptts",
+ "qrcode",
  "rustls",
  "serde",
  "serde_json",
