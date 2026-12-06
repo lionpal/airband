@@ -16,7 +16,7 @@ namespace Airband;
 sealed partial class SettingsPanel : Grid
 {
     /// A page of Settings: the list itself, or one it opens.
-    enum Page { Main, Job, Brief, Tools, Connection, Accounts, Clients, Acknowledgments }
+    enum Page { Main, Job, Brief, Tools, Connection, Accounts, Clients, Acknowledgments, AddComputer, AddDevice }
 
     readonly Radio radio;
     readonly BreadcrumbBar crumbs = new();
@@ -49,7 +49,12 @@ sealed partial class SettingsPanel : Grid
         var top = new Grid { Padding = new Thickness(28, 12, 20, 8), ColumnSpacing = 12 };
         top.ColumnDefinitions.Add(new ColumnDefinition());
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        crumbs.ItemClicked += (_, e) => { if (e.Index == 0) Go(Page.Main); };
+        crumbs.ItemClicked += (_, e) =>
+        {
+            if (e.Index == 0) Go(Page.Main);
+            // one computer's accounts: back to the list of computers
+            else if (e.Index == 1 && page == Page.Accounts && accounts?.Station != null) { accounts.Show(null); Draw(); }
+        };
         top.Children.Add(crumbs);
         AutomationProperties.SetName(close, $"{Radio.Said.Close} {Radio.Said.Settings}");
         ToolTipService.SetToolTip(close, Radio.Said.Close);
@@ -104,7 +109,7 @@ sealed partial class SettingsPanel : Grid
             case Page.Tools: tools = new ToolsPicker(radio, false); break;
             case Page.Brief: brief = new BriefPage(radio); break;
             case Page.Connection: connection = new ConnectionPage(radio); break;
-            case Page.Accounts: accounts = new AccountsPage(radio); break;
+            case Page.Accounts: accounts = new AccountsPage(radio); accounts.Opened += Draw; break;
             case Page.Clients: clients = new ClientsPage(radio); break;
         }
         Draw();
@@ -134,9 +139,13 @@ sealed partial class SettingsPanel : Grid
             Page.Connection => Radio.Said.Connection,
             Page.Accounts => Radio.Said.Accounts,
             Page.Clients => Radio.Joining.Clients,
+            Page.AddComputer => Radio.Joining.AddComputer,
+            Page.AddDevice => Radio.Joining.Add,
             _ => Radio.Said.Acknowledgments,
         };
-        crumbs.ItemsSource = title == null ? new[] { Radio.Said.Settings } : new[] { Radio.Said.Settings, title };
+        // one computer's accounts, when he has several: under Accounts, by its name
+        var under = page == Page.Accounts ? accounts?.StationName : null;
+        crumbs.ItemsSource = title == null ? new[] { Radio.Said.Settings } : under == null ? new[] { Radio.Said.Settings, title } : new[] { Radio.Said.Settings, title, under };
         switch (page)
         {
             case Page.Main: Main(view); break;
@@ -154,6 +163,9 @@ sealed partial class SettingsPanel : Grid
             case Page.Connection: Once(() => body.Children.Add(connection!)); connection!.Draw(); break;
             case Page.Accounts: Once(() => body.Children.Add(accounts!)); accounts!.Draw(); break;
             case Page.Clients: Once(() => body.Children.Add(clients!)); break;
+            // the ways to add a computer, and another of his airband apps (SettingsAdd.cs)
+            case Page.AddComputer: Once(() => AddComputer(view)); break;
+            case Page.AddDevice: Once(() => AddDevice(view)); break;
             case Page.Acknowledgments:
                 Once(() =>
                 {
@@ -199,8 +211,29 @@ sealed partial class SettingsPanel : Grid
         body.Children.Add(SettingsKit.Heading(Radio.Said.CodingAgents));
         var used = (s?.CodingTools ?? []).Where(t => s!.Tools.Contains(t.Id)).Select(t => t.Name);
         body.Children.Add(SettingsKit.Link(Radio.Said.CodingAgents, string.Join(", ", used), () => Go(Page.Tools), "\uE943"));
+        // the accounts those agents run under, on each computer
+        if (view.Paired && (!view.Demo || DevSamples.Accounts() != null)) body.Children.Add(SettingsKit.Link(Radio.Said.Accounts, "", () => Go(Page.Accounts), "\uE77B"));
         body.Children.Add(SettingsKit.Row(Radio.Said.ShowWhole, Radio.Said.ShowWholeNote, SettingsKit.Switch(Radio.Said.ShowWhole, ShowWhole.On, on => ShowWhole.On = on), "\uE8A4"));
         Outside();
+
+        Computers(view);
+
+        // his airband apps (this one, his phones, the Mac and PC apps), and the way to add another
+        body.Children.Add(SettingsKit.Heading(Radio.Joining.Devices));
+        if (view.Paired && !view.Demo) body.Children.Add(SettingsKit.Link(Radio.Joining.Clients, "", () => Go(Page.Clients), "\uE8EA"));
+        body.Children.Add(SettingsKit.Link(Radio.Joining.Add, "", () => Go(Page.AddDevice), "\uE710"));
+
+        if (view.Paired && !view.Demo)
+        {
+            body.Children.Add(SettingsKit.Heading(Radio.Said.Connection));
+            body.Children.Add(SettingsKit.Link(Radio.Said.Connection, "", () => Go(Page.Connection), "\uE701"));
+            if (!Notifications())
+            {
+                var turnOn = new Button { Content = Radio.Said.SystemSettings };
+                turnOn.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:notifications"));
+                body.Children.Add(SettingsKit.Row(Radio.Said.NotificationsOff, null, turnOn, "\uEA8F"));
+            }
+        }
 
         if (computers.Length > 0 && !view.Demo && s != null)
         {
@@ -211,23 +244,6 @@ sealed partial class SettingsPanel : Grid
             if (s.Peers) body.Children.Add(SettingsKit.Row(Radio.Said.PeersStart, null, SettingsKit.Switch(Radio.Said.PeersStart, s.PeersStart, radio.SetPeersStart), "\uE768"));
             // off until he turns it on; on, a session can be moved from one computer to another
             if (s.Peers) body.Children.Add(SettingsKit.Row(Radio.Said.PeersMove, null, SettingsKit.Switch(Radio.Said.PeersMove, s.PeersMove, radio.SetPeersMove), "\uE8AB"));
-        }
-
-        Computers(view);
-
-        if (view.Paired && !view.Demo)
-        {
-            body.Children.Add(SettingsKit.Heading(Radio.Said.Connection));
-            body.Children.Add(SettingsKit.Link(Radio.Said.Connection, "", () => Go(Page.Connection), "\uE701"));
-            body.Children.Add(SettingsKit.Link(Radio.Said.Accounts, "", () => Go(Page.Accounts), "\uE77B"));
-            // every phone and app paired with his computers, below Connection and Accounts
-            body.Children.Add(SettingsKit.Link(Radio.Joining.Clients, "", () => Go(Page.Clients), "\uE8EA"));
-            if (!Notifications())
-            {
-                var turnOn = new Button { Content = Radio.Said.SystemSettings };
-                turnOn.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:notifications"));
-                body.Children.Add(SettingsKit.Row(Radio.Said.NotificationsOff, null, turnOn, "\uEA8F"));
-            }
         }
 
         if (s?.Contact is { } ways)
@@ -306,39 +322,8 @@ sealed partial class SettingsPanel : Grid
             body.Children.Add(SettingsKit.Row(c.Name, null, controls, SettingsKit.Glyph(c.Picture)));
         }
 
-        // a computer has no camera to scan with: the link is the one way in
-        var paste = new Button { Content = Radio.Wording.PasteLink, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-        paste.Click += async (_, _) =>
-        {
-            var content = Clipboard.GetContent();
-            var wrong = radio.Pair(content.Contains(StandardDataFormats.Text) ? await content.GetTextAsync() : "");
-            // paired: Settings closes, onto the chat, as on the Mac; if not, it says why where he pasted
-            if (wrong == null) Closing?.Invoke();
-            else PairingPanel.Show(pairWrong, wrong);
-        };
-        var how = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = SettingsKit.Quiet };
-        how.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = Radio.Wording.HowToPairBefore });
-        how.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = Radio.Wording.PairCommand, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") });
-        how.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = Radio.Wording.HowToPairAfter + " " + Radio.Said.KeepLinkPrivate });
-        var pairRow = SettingsKit.Row(Radio.Said.PairAnother, null, paste, "\uE710");
-        ((Grid)pairRow.Child).Children.OfType<StackPanel>().First().Children.Add(how);
-        body.Children.Add(pairRow);
-        // or his phone adds this PC to every computer it is paired with, from a code shown here
-        var showCode = new Button { Content = Radio.Joining.ShowCodeButton };
-        AutomationProperties.SetName(showCode, Radio.Joining.ShowCodeButton);
-        showCode.Click += (_, _) => radio.JoinShow(Role.Joiner);
-        body.Children.Add(SettingsKit.Row(Radio.Joining.ShowCode, Radio.Joining.ShowCodeNote, showCode, ""));
-        // and a new phone or computer is invited from here, to every computer this PC is paired with
-        if (!view.Demo && computers.Length > 0)
-        {
-            var invite = new Button { Content = Radio.Joining.PairNewButton };
-            AutomationProperties.SetName(invite, Radio.Joining.PairNewButton);
-            invite.Click += (_, _) => radio.JoinShow(Role.Inviter);
-            body.Children.Add(SettingsKit.Row(Radio.Joining.PairNew, Radio.Joining.PairNewNote, invite, ""));
-        }
-        pairWrong.HorizontalAlignment = HorizontalAlignment.Left;
-        pairWrong.Margin = new Thickness(14, 0, 14, 4);
-        body.Children.Add(pairWrong);
+        // the ways to pair another computer (`airband pair`), on a page of their own (SettingsAdd.cs)
+        body.Children.Add(SettingsKit.Link(Radio.Joining.AddComputer, "", () => Go(Page.AddComputer), "\uE710"));
 
         if (view.Demo)
         {
