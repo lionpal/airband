@@ -70,6 +70,11 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .direct button { padding: 0; border: 0; background: none; color: var(--quiet); font: 500 14px var(--sans); cursor: pointer; }
 .direct button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 .direct p { margin: 6px 0 0; font-size: 14px; line-height: 1.4; color: var(--quiet); }
+.try { margin-top: 128px; text-align: center; }
+.try h2 { margin: 0 0 26px; font-size: clamp(30px, 3.6vw, 46px); line-height: 1.06; letter-spacing: -0.035em; font-weight: 700; text-wrap: balance; }
+.try button { height: 58px; padding: 0 30px; border: 0; border-radius: 18px; background: var(--ink); color: var(--ground); font: 700 18px var(--sans); cursor: pointer; }
+.try button:hover { opacity: 0.9; }
+.try button:focus-visible { outline: 3px solid var(--signal); outline-offset: 3px; }
 .store { display: inline-flex; align-items: center; height: 54px; padding: 0 24px; border: 1px solid #2A2C2D; border-radius: 16px; background: var(--field); color: var(--ink); font: 600 17px var(--sans); text-decoration: none; white-space: nowrap; }
 .works li small { font-size: 14px; font-weight: 600; }
 .step .other { margin-left: 8px; color: var(--quiet); font-size: 14px; font-weight: 500; white-space: nowrap; }
@@ -719,6 +724,11 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
   </section>
 
+  <section class="try">
+    <h2>Never keep an agent waiting.</h2>
+    <button type="button" id="try">Try airband now ↑</button>
+  </section>
+
   <p class="foot">airband is not affiliated with Anthropic, OpenAI, OpenCode or Google. Claude is a trademark of Anthropic; Codex is a trademark of OpenAI. <a href="/help">Help</a> · <a href="/architecture">How it works</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
 </div>
 
@@ -749,6 +759,10 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   };
   direct.addEventListener("click", () => choose(!relay));
   // further down, under "Without the relay": the same choice, made here and shown with the command it gives
+  document.getElementById("try").addEventListener("click", () => {
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.querySelector(".steps").scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
+  });
   document.getElementById("usedirect").addEventListener("click", () => {
     choose(false);
     document.getElementById("cmd").closest(".get").scrollIntoView({ behavior: "smooth", block: "center" });
