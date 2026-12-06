@@ -50,6 +50,8 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(carUnderVoice(act: .open(agent: "a2")), .talk(agent: "a2", re: nil, listen: false))
         XCTAssertEqual(carUnderVoice(act: .talk(agent: nil, re: nil, listen: true)), .talk(agent: nil, re: nil, listen: true))
         let voice = CarTemplates.voice(sample.voice, badge: { _ in nil }, waiting: nil, press: { _ in })
+        // the backdrop is iOS 27's, built only by an SDK that has it (as in CarTemplates.voice)
+        #if compiler(>=6.4)
         if #available(iOS 27, *) {
             // the car keeps it at its own scale: the same picture, the same shape
             for state in voice.voiceControlStates {
@@ -57,6 +59,9 @@ final class CarPlayTests: XCTestCase {
                 XCTAssertEqual(size.width / size.height, CarTemplates.backdrop.size.width / CarTemplates.backdrop.size.height, accuracy: 0.01)
             }
         }
+        #else
+        _ = voice
+        #endif
     }
 
     func testNoTapEverPutsUpMoreThanThreeScreens() {
