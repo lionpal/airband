@@ -164,3 +164,44 @@ fn a_team_keeps_its_colour_when_it_moves_into_its_projects_room_and_a_notificati
     assert_eq!(colours.of(&room), was, "the project's room has the colour its team had");
     assert_eq!(colours.of("mini//w/shop"), was, "and a notification naming the old room shows the same");
 }
+
+#[test]
+fn a_colour_he_chooses_for_a_team_is_kept_and_everything_drawn_in_it_has_it() {
+    let dir = temp("recolour");
+    let laptop = tower("laptop", vec![entry("a1", "shop", "/Users/him/shop", None, None), entry("a2", "garden", "/Users/him/garden", None, None)], vec![said("m1", 1, "a1", "/Users/him/shop")]);
+    let desk = desk_with(&dir, vec![(link(1), laptop.clone())]);
+    desk.shared.state.lock().unwrap().colours = super::super::colours::Colours::open(dir.to_str().unwrap(), 6);
+    desk.set_links(vec![link(1)]);
+    assert!(until(|| looked(&desk, None, None).rooms.iter().filter(|r| r.colour.is_some()).count() == 2));
+    let view = looked(&desk, None, None);
+    let shop = view.rooms.iter().find(|r| r.name == "shop").unwrap().clone();
+    let garden = view.rooms.iter().find(|r| r.name == "garden").unwrap().colour;
+    // one no team has: the shop's colour is not its own choice
+    let to = (0..6).find(|c| Some(*c) != shop.colour && Some(*c) != garden).unwrap();
+    // on the team's own view its menu has its colour checked, and offers every other
+    let menu = looked(&desk, Some(shop.id.clone()), None).team_menu.unwrap();
+    let [DeskTeamMenuItem::Rename, DeskTeamMenuItem::Colour { choices }, DeskTeamMenuItem::NewAgent] = menu.items.as_slice() else { panic!("{:?}", menu.items) };
+    assert_eq!(choices.iter().filter(|c| c.chosen).map(|c| Some(c.place)).collect::<Vec<_>>(), [shop.colour]);
+    assert_eq!(choices.len(), 6);
+    // not while he looks at one of its agents alone: that chip opens the agent's menu
+    assert!(looked(&desk, Some(shop.id.clone()), Some("a1".into())).team_menu.is_none());
+    desk.pin("a1".into());
+    desk.recolour_team(shop.id.clone(), to).unwrap();
+    let view = looked(&desk, None, None);
+    let menu = looked(&desk, Some(shop.id.clone()), None).team_menu.unwrap();
+    // a colour the host does not have, and a team that is not there, are refused
+    let too_far = desk.recolour_team(shop.id.clone(), 6);
+    let gone = desk.recolour_team("nowhere".into(), 1);
+    desk.stop();
+    let kept = super::super::colours::Colours::open(dir.to_str().unwrap(), 6).of(&shop.id);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(view.rooms.iter().find(|r| r.id == shop.id).unwrap().colour, Some(to), "its chip");
+    assert_eq!(view.rooms.iter().find(|r| r.name == "garden").unwrap().colour, garden, "another team keeps its own");
+    assert_eq!(view.pinned.iter().find(|p| p.agent == "a1").map(|p| p.colour), Some(Some(to)), "its agents' badges");
+    assert_eq!(view.colours.get(&shop.id), Some(&to), "the colours a notification is drawn in");
+    let line = view.feed.iter().find(|m| m.id == "m1").unwrap();
+    assert_eq!(line.writer.colour, Some(to), "its agents' lines");
+    assert!(matches!(menu.items.as_slice(), [_, DeskTeamMenuItem::Colour { choices }, _] if choices.iter().filter(|c| c.chosen).map(|c| c.place).eq([to])));
+    assert_eq!(kept, Some(to), "kept for when the app opens again");
+    assert!(too_far.is_err() && gone.is_err());
+}

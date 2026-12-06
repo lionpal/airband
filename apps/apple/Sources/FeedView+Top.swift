@@ -122,11 +122,19 @@ extension FeedView {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 if let team {
-                    // inside a team: the team itself, then its agents
-                    Button { model.look(room: team.id) } label: {
-                        chip(team.name, on: model.only == nil, dot: team.state, working: team.working, colour: team.colour, unread: team.unread)
+                    // inside a team: the team itself, then its agents. Looked at itself, its chip opens its menu (Rename,
+                    // its colour, a new agent in it), as the core builds it
+                    if model.only == nil, let menu = model.view.teamMenu, menu.room == team.id {
+                        TeamMenuButton(menu: menu, team: team) {
+                            chip(team.name, on: true, dot: team.state, working: team.working, colour: team.colour, unread: team.unread, opens: true)
+                        }
+                        .id("team:" + team.id)
+                    } else {
+                        Button { model.look(room: team.id) } label: {
+                            chip(team.name, on: model.only == nil, dot: team.state, working: team.working, colour: team.colour, unread: team.unread)
+                        }
+                        .buttonStyle(.plain).id("team:" + team.id).accessibilityLabel(team.unread > 0 && model.only != nil ? "\(team.name), \(team.unread) unread" : team.name)
                     }
-                    .buttonStyle(.plain).id("team:" + team.id).accessibilityLabel(team.unread > 0 && model.only != nil ? "\(team.name), \(team.unread) unread" : team.name)
                     ForEach(team.members, id: \.id) { agent in
                         let short = agent.number.isEmpty ? agent.callsign : agent.number
                         // the one he is looking at opens its own menu (Stop, its settings, Rename, Move to, Take over,

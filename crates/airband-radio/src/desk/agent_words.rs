@@ -56,6 +56,8 @@ pub struct DeskAgentWords {
     pub rename_agent_line: String,
     pub rename_team: String,
     pub rename_team_line: String,
+    /// The team menu's colours, which show its colour now.
+    pub colour: String,
     pub move_yes: String,
     /// An agent given back to a terminal: what carries it on there, to copy.
     pub carry_on: String,
@@ -130,6 +132,7 @@ pub fn agent_words() -> DeskAgentWords {
         rename_agent_line: "Say this name to talk to it.".into(),
         rename_team: "Rename team".into(),
         rename_team_line: "Its agents keep working in it.".into(),
+        colour: "Colour".into(),
         move_yes: "Move".into(),
         carry_on: "Carry it on in a terminal".into(),
         copy: "Copy".into(),

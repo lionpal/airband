@@ -254,6 +254,9 @@ pub struct DeskView {
     pub stopping: Option<DeskStopAsk>,
     /// The menu at the top of the one agent's chat he is looking at alone ([`DeskAgentMenu`]).
     pub agent_menu: Option<super::agent_menu::DeskAgentMenu>,
+    /// The menu on the chip of the team he is looking at, while he is not looking at one of its agents alone
+    /// ([`DeskTeamMenu`]).
+    pub team_menu: Option<super::team_menu::DeskTeamMenu>,
     /// The agents he put away, listed apart at the foot of the agents list.
     pub archived: Vec<DeskArchived>,
     /// The agents he hid: not followed at all, listed apart from the ones he put away, for him to follow again.

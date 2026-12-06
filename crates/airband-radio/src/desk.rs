@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Condvar;
 pub(crate) use airband_core::ids::StationId;
 mod agent_menu;
+mod team_menu;
+pub use team_menu::*;
 mod alerts;
 mod presence;
 pub use presence::*;

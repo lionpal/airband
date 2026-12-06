@@ -280,6 +280,7 @@ impl Desk {
         let stoppable = agent.as_ref().and_then(|a| rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.can_stop && m.id == *a)).cloned();
         let stopping = state.stopping.as_ref().and_then(|id| stop_ask(&state, &agents, id));
         let agent_menu = state.agent_menu(&rooms);
+        let team_menu = state.team_menu(&rooms);
         let pinned = state.pinned(&rooms);
         let archived: Vec<DeskArchived> = archived.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         let hidden: Vec<DeskArchived> = hidden.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
@@ -319,6 +320,7 @@ impl Desk {
             stoppable,
             stopping,
             agent_menu,
+            team_menu,
             archived,
             hidden,
             poking: super::poke::poking(&state),
