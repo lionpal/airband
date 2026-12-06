@@ -42,7 +42,7 @@ results = {}
 for name, repo in MODELS:
     home = tempfile.mkdtemp(prefix="airband-bench-")
     port = free_port()
-    henv = dict(os.environ, HOME=home)
+    henv = dict(os.environ, HOME=home, USERPROFILE=home)
     subprocess.run([AIRBAND, "model", "local", "--url", f"http://127.0.0.1:{port}/v1", "--model", name], env=henv, capture_output=True, check=True)
     args = [SERVER, "-hf", repo, "--no-mmproj", "--reasoning", "off", "-c", "24576", "-np", "3", "--host", "127.0.0.1", "--port", str(port)]
     began = time.time()
