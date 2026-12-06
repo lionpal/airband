@@ -79,6 +79,12 @@ pub(crate) struct On {
     /// Only for the tools this names, in the tool's own pattern language, made from its row.
     pub(crate) only: Option<fn() -> String>,
 }
+/// How long, in seconds, a tool is asked to wait on a hook whose loss costs him something: the one that carries
+/// what a turn said, why it failed, that it was stopped, or that the tool wants him at its keyboard. The hook is
+/// done in well under a second, and gives the tower a second and a half before it keeps the event for later; on a
+/// computer too busy to run it, a tool that waits five seconds ends it before it has said anything.
+pub(crate) const NOT_TO_LOSE: u32 = 30;
+
 pub(crate) const fn on(event: &'static str, timeout: u32) -> On {
     On { event, timeout, only: None }
 }
@@ -263,6 +269,24 @@ mod tests {
     const EVENTS: &[On] = &[on("Stop", 5), On { event: "PostToolUse", timeout: 5, only: Some(read) }];
     fn file(dir: &Path) -> File {
         File { name: "some-tool", path: dir.join("settings.json"), events: EVENTS.iter().collect(), shape: Shape::Common, shell: Shell::Own }
+    }
+
+    /// A hook put there with one time allowed is put again with another: an install made before a limit was
+    /// raised has the new one after `airband install`, and nothing is written when nothing differs.
+    #[test]
+    fn a_hook_whose_time_allowed_changed_is_put_again_with_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("airband-hooks-limit-{}", crate::config::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        static NOW: &[On] = &[on("Stop", NOT_TO_LOSE)];
+        let (was, now) = (file(&dir), File { events: NOW.iter().collect(), ..file(&dir) });
+        let exe = Path::new("/x/airband");
+        assert!(was.install(exe).unwrap());
+        let limit = || serde_json::from_str::<Value>(&std::fs::read_to_string(&was.path).unwrap()).unwrap()["hooks"]["Stop"][0]["hooks"][0]["timeout"].as_u64();
+        assert_eq!(limit(), Some(5));
+        assert!(now.install(exe).unwrap());
+        assert_eq!(limit(), Some(30));
+        assert!(!now.install(exe).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

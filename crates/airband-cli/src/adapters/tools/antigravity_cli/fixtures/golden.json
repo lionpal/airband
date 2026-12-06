@@ -139,7 +139,7 @@
           {
             "type": "command",
             "command": "\"/x/airband\" hook antigravity-cli --put-there-by-airband",
-            "timeout": 5
+            "timeout": 30
           }
         ]
       }

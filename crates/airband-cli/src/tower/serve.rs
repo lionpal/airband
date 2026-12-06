@@ -185,6 +185,11 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
         tasks.thread("worked folders", every::WORKED, move || read_worked_folders(&app));
     }
     {
+        // what hooks that were ended part way left in the folder long ago goes, once, as the tower starts
+        match crate::adapters::sweep_spool() {
+            0 => {}
+            left => log(format!("spool: {left} reports left half written more than a day ago were removed")),
+        }
         let (app, runtime) = (on(app), tokio::runtime::Handle::current());
         tasks.thread("spool", every::SPOOL, move || drain_spool(&app, &runtime));
     }

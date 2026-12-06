@@ -111,6 +111,31 @@ mod tests {
         airband_io::files::remove_folder(&dir).ok();
     }
 
+    /// A hook ended part way through writing leaves its file under the hidden name for good. The tower's start
+    /// removes one a day old; one written since (a hook may be writing it now), a whole report however old,
+    /// and anything else in the folder are left.
+    #[test]
+    fn a_report_left_half_written_long_ago_is_swept_and_one_being_written_now_is_not() {
+        let dir = std::env::temp_dir().join(format!("airband-spool-{}", config::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let days_old = |path: &std::path::Path, days: u64| std::fs::File::options().write(true).open(path).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60 + 60)).unwrap();
+        let names = [".00000000000000000001-aaaa.json.part-1111", ".00000000000000000002-bbbb.json.part-2222", ".00000000000000000003-cccc.json.part-3333", "00000000000000000004-dddd.json", ".notes"];
+        for name in names {
+            std::fs::write(dir.join(name), b"{}").unwrap();
+        }
+        // the first two were left a day and more ago; the third is being written; the whole report and the other file are old too
+        for (name, days) in [(names[0], 1), (names[1], 9), (names[3], 9), (names[4], 9)] {
+            days_old(&dir.join(name), days);
+        }
+        assert_eq!(sweep(&dir), 2);
+        let mut left: Vec<String> = airband_io::files::entries(&dir).unwrap().iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        left.sort();
+        assert_eq!(left, [names[2], names[4], names[3]]);
+        assert_eq!(sweep(&dir), 0);
+        assert_eq!(sweep(&dir.join("not-there")), 0);
+        airband_io::files::remove_folder(&dir).ok();
+    }
+
     #[test]
     fn a_kept_report_still_being_written_is_neither_taken_nor_counted() {
         let dir = std::env::temp_dir().join(format!("airband-spool-{}", config::random_hex(4)));
