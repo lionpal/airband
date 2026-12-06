@@ -42,6 +42,23 @@ final class SettingsUITests: DemoTestCase {
 
     func testVoiceKeepsItsChoices() { keepsItsChoices("Voice") }
 
+    /// A computer's picture is picked from computers, then fun ones: a tower and a cat among them.
+    func testComputerPicturesOfferATowerAndACat() {
+        launch()
+        openSettings()
+        let picker = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'picture '")).firstMatch
+        XCTAssert(picker.waitForExistence(timeout: 10), "Settings has no computer to pick a picture for")
+        picker.tap()
+        XCTAssert(app.buttons["Cat"].waitForExistence(timeout: 10), "the pictures offer no cat")
+        XCTAssert(app.buttons["PC tower"].exists, "the pictures offer no tower")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "computer-pictures"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Cat"].tap()
+        XCTAssert(until(10) { picker.label.contains("Cat") || (picker.value as? String)?.contains("Cat") == true }, "the cat was not picked: \(picker.label)")
+    }
+
     private func openSettings() {
         app.buttons["airband. Pairing."].tap()
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 10), "Settings did not open")

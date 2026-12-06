@@ -89,6 +89,11 @@ static class SettingsKit
         ComputerPicture.Pc => "\uE839",
         ComputerPicture.Server => "\uE968",
         ComputerPicture.Chip => "\uEEA1",
+        ComputerPicture.Tower => "\uE977",
+        ComputerPicture.Game => "\uE7FC",
+        ComputerPicture.Star => "\uE734",
+        ComputerPicture.Bolt => "\uE945",
+        // the rest have no glyph in Windows' icons: a plain computer
         _ => "\uE7F4",
     };
 

@@ -52,7 +52,7 @@ struct NewAgentSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if model.onlyComputer == nil {
                         label("Computer")
-                        chips(model.view.stations.map { ($0.id, $0.name, .symbol(RadioModel.symbol($0.picture))) }, chosen: computer) { computer = $0; (place, name) = (nil, ""); load() }
+                        chips(model.view.stations.map { ($0.id, $0.name, .glyph(RadioModel.glyph($0.picture))) }, chosen: computer) { computer = $0; (place, name) = (nil, ""); load() }
                     }
                     if model.onlyTool == nil {
                         label("Coding agent")
@@ -150,8 +150,8 @@ struct NewAgentSheet: View {
     }
 
     /// A few choices side by side, one of them chosen: (what it is, what it is called, its mark).
-    /// A chip's picture: a system symbol, or one of the app's own images when it has it.
-    private enum Mark { case symbol(String), asset(String) }
+    /// A chip's picture: a mark drawn like a letter, or one of the app's own images when it has it.
+    private enum Mark { case glyph(Glyph), asset(String) }
 
     private func chips(_ all: [(String, String, Mark)], chosen: String, pick: @escaping (String) -> Void) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -161,7 +161,7 @@ struct NewAgentSheet: View {
                     Button { pick(id) } label: {
                         HStack(spacing: 8) {
                             switch mark {
-                            case .symbol(let name): Image(systemName: name).font(.system(size: 16, weight: .medium)).frame(width: 18, height: 18)
+                            case .glyph(let glyph): glyph.image.font(.system(size: 16, weight: .medium)).frame(width: 18, height: 18)
                             case .asset(let name): if UIImage(named: name) != nil { Image(name).resizable().scaledToFit().frame(width: 18, height: 18) }
                             }
                             Text(called).font(.system(size: 15, weight: .semibold))

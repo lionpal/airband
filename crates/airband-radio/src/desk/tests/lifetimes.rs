@@ -305,15 +305,15 @@ fn a_computer_is_drawn_as_his_pick_else_its_shape_else_a_plain_computer_and_his_
     // his pick, over its shape and over no shape
     let ids: Vec<String> = first.view().stations.into_iter().map(|c| c.id).collect();
     first.set_computer_picture(ids[0].clone(), ComputerPicture::Server);
-    first.set_computer_picture(ids[1].clone(), ComputerPicture::Laptop);
-    assert_eq!(pictures(&first), [ComputerPicture::Server, ComputerPicture::Laptop]);
+    first.set_computer_picture(ids[1].clone(), ComputerPicture::Cat);
+    assert_eq!(pictures(&first), [ComputerPicture::Server, ComputerPicture::Cat]);
     // the shape itself is still what the identifier says
     assert_eq!(first.view().stations[0].shape, MachineShape::Mini);
     first.stop();
     // after the app opens again
     let again = Desk::open(dir.display().to_string(), host);
     again.set_links(vec![mini, other]);
-    assert_eq!(pictures(&again), [ComputerPicture::Server, ComputerPicture::Laptop]);
+    assert_eq!(pictures(&again), [ComputerPicture::Server, ComputerPicture::Cat]);
     again.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -60,6 +60,11 @@ static partial class AgentMarks
         ComputerPicture.Laptop => "\uE7F8",
         ComputerPicture.Imac or ComputerPicture.Plain => "\uE7F4",
         ComputerPicture.Chip => "\uE950",
+        ComputerPicture.Game => "\uE7FC",
+        ComputerPicture.Star => "\uE734",
+        ComputerPicture.Bolt => "\uE945",
+        // fun ones with no glyph in Windows' icons: a plain computer
+        ComputerPicture.Cat or ComputerPicture.Alien or ComputerPicture.Paw or ComputerPicture.Flame or ComputerPicture.Leaf => "\uE7F4",
         // a box of a computer: a mini, a studio, a tower
         _ => "\uE977",
     };

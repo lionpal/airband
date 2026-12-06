@@ -504,7 +504,7 @@ impl State {
     pub(super) fn shown(&self, computer: &Computer) -> DeskComputer {
         let shape = MachineShape::of(&computer.model);
         // his pick, else its shape, else a plain computer
-        let picture = self.read.marks.pictures.get(computer.id().as_str()).copied().unwrap_or_else(|| ComputerPicture::of(shape));
+        let picture = self.read.marks.picture(computer.id().as_str()).unwrap_or_else(|| ComputerPicture::of(shape));
         DeskComputer { id: computer.id().to_string(), name: self.computer_name(&computer.id()), shape, picture }
     }
     /// Every computer's radio with its id and what it is called.
