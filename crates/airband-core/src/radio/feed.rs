@@ -215,7 +215,7 @@ pub const NOTICE_MOST: usize = 400;
 pub const PICTURE_PART: usize = 120 * 1024;
 
 /// A picture that goes with a message: one the agent looked at or made for him. The tower holds a compressed
-/// copy (JPEG, 1600 pixels at most on its long side); `picture/<id>` has it.
+/// copy (JPEG, 4096 pixels at most on its long side); `picture/<id>` has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
     pub id: String,

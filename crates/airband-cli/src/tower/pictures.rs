@@ -1,19 +1,29 @@
-//! Pictures an agent looked at or made for him. The tower keeps a small copy of each (a JPEG, 1600 pixels at
-//! most on its long side) in `~/.airband/pictures`, named by what the original was, so the same file seen twice
-//! is kept once. A copy goes to the phone only when it asks, in parts.
+//! Pictures an agent looked at or made for him. The tower keeps a copy of each (a JPEG, 4096 pixels at most on
+//! its long side) in `~/.airband/pictures`, named by what the original was, so the same file seen twice is kept
+//! once. A copy goes to the phone only when it asks, in parts.
 use super::*;
 use airband_core::radio::{PICTURE_PART, Picture, PicturePart, wire::Refusal};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-/// The longest side of a kept copy, in pixels.
-const LONG_SIDE: u32 = 1600;
+/// The longest side of a kept copy, in pixels: sharp on a phone held close and zoomed, and as large as a photo he
+/// attaches is made.
+const LONG_SIDE: u32 = 4096;
 /// An original larger than this is not read: it is not a screenshot or a chart.
 const TOO_LARGE: u64 = 40 * 1024 * 1024;
+/// A JPEG no larger than [`LONG_SIDE`], already upright, and no more bytes than this is kept as it came: made
+/// again it would only lose detail. One saved at a quality far above what a phone shows is made again.
+const KEPT_AS_IT_CAME: usize = 12 * 1024 * 1024;
 /// How many pictures one message carries.
 pub(super) const PER_MESSAGE: usize = 4;
-/// The JPEG quality a copy is kept at.
-const QUALITY: u8 = 75;
+/// The JPEG quality a copy is made at.
+const QUALITY: u8 = 90;
+/// Said in each copy's id, so a picture first kept by a tower that made smaller copies is made again, and never
+/// found as the small one a phone already has under the old id.
+const MADE_AS: &str = "4096/90";
 
 /// A picture an agent touched since it last spoke.
 #[derive(Clone, Serialize, Deserialize)]
@@ -37,8 +47,11 @@ fn file(id: &str) -> Option<PathBuf> {
 pub(super) fn keep(path: &Path) -> Option<Picture> {
     let meta = airband_io::files::metadata(path).ok().filter(|m| m.is_file() && m.len() <= TOO_LARGE)?;
     let modified = crate::adapters::written(path)?;
-    let digest = Sha256::digest(format!("{}\n{}\n{modified}", path.display(), meta.len()));
-    keep_as(airband_core::encode::hex(&digest[..12]), || image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok())
+    let digest = Sha256::digest(format!("{MADE_AS}
+{}
+{}
+{modified}", path.display(), meta.len()));
+    keep_as(airband_core::encode::hex(&digest[..12]), || airband_io::files::read_bytes(path).ok().flatten())
 }
 
 /// The pictures he pasted in with each thing he typed at an agent's keyboard, kept: one list per thing typed,
@@ -51,24 +64,46 @@ fn keep_bytes(bytes: &[u8]) -> Option<Picture> {
     if bytes.len() as u64 > TOO_LARGE {
         return None;
     }
-    keep_as(airband_core::encode::hex(&Sha256::digest(bytes)[..12]), || image::load_from_memory(bytes).ok())
+    let mut digest = Sha256::new();
+    digest.update(MADE_AS);
+    digest.update(bytes);
+    keep_as(airband_core::encode::hex(&digest.finalize()[..12]), || Some(bytes.to_vec()))
 }
 
-/// The small copy kept under `id`: the one already there, or one made now from the picture `decode` gives.
-fn keep_as(id: String, decode: impl FnOnce() -> Option<image::DynamicImage>) -> Option<Picture> {
+/// The copy kept under `id`: the one already there, or one made now from the picture `read` gives.
+fn keep_as(id: String, read: impl FnOnce() -> Option<Vec<u8>>) -> Option<Picture> {
     let out = file(&id)?;
     // seen before: read its size from the copy's header and not the whole picture
     if let Ok(kept) = airband_io::files::metadata(&out) {
         let (width, height) = image::image_dimensions(&out).ok()?;
         return Some(Picture { id, width, height, bytes: kept.len() as u32, video: None });
     }
-    let img = decode()?;
-    let img = if img.width().max(img.height()) > LONG_SIDE { img.resize(LONG_SIDE, LONG_SIDE, image::imageops::FilterType::Triangle) } else { img };
+    let original = read()?;
+    let (bytes, width, height) = copy_of(&original)?;
+    airband_io::files::write_atomic(&out, &bytes).ok()?;
+    Some(Picture { id, width, height, bytes: bytes.len() as u32, video: None })
+}
+
+/// The copy of a picture, as JPEG, and how wide and tall it shows. A JPEG already small enough and upright is
+/// itself, byte for byte. Anything else (larger, turned by what the camera wrote, or another kind: PNG, GIF,
+/// WebP) is turned upright and made no larger than [`LONG_SIDE`]: the copy says nothing of how it was held, so
+/// every app shows it the same way up, and its width and height are the ones he sees.
+fn copy_of(original: &[u8]) -> Option<(std::borrow::Cow<'_, [u8]>, u32, u32)> {
+    let reader = ImageReader::new(Cursor::new(original)).with_guessed_format().ok()?;
+    let jpeg = reader.format() == Some(ImageFormat::Jpeg);
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    if jpeg && width.max(height) <= LONG_SIDE && orientation == Orientation::NoTransforms && original.len() <= KEPT_AS_IT_CAME {
+        return Some((original.into(), width, height));
+    }
+    let mut img = DynamicImage::from_decoder(decoder).ok()?;
+    img.apply_orientation(orientation);
+    let img = if img.width().max(img.height()) > LONG_SIDE { img.resize(LONG_SIDE, LONG_SIDE, image::imageops::FilterType::CatmullRom) } else { img };
     let rgb = img.to_rgb8();
     let mut bytes = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, QUALITY).encode_image(&rgb).ok()?;
-    airband_io::files::write_atomic(&out, &bytes).ok()?;
-    Some(Picture { id, width: rgb.width(), height: rgb.height(), bytes: bytes.len() as u32, video: None })
+    Some((bytes.into(), rgb.width(), rgb.height()))
 }
 
 /// The picture files an agent put in what it wrote as pictures: Markdown images (`![chart](out/chart.png)`),
@@ -236,6 +271,113 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+    /// A picture `width` by `height`, red on its left half and blue on its right.
+    fn halves(width: u32, height: u32) -> image::RgbImage {
+        image::RgbImage::from_fn(width, height, |x, _| if x < width / 2 { image::Rgb([255, 0, 0]) } else { image::Rgb([0, 0, 255]) })
+    }
+    fn encoded(image: &image::RgbImage, format: ImageFormat) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        image.write_to(&mut out, format).unwrap();
+        out.into_inner()
+    }
+    fn jpeg(image: &image::RgbImage, quality: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(image).unwrap();
+        out
+    }
+    /// The same JPEG, saying the camera was held turned (EXIF orientation 6: to be turned a quarter clockwise).
+    fn turned(plain: &[u8]) -> Vec<u8> {
+        let mut exif = b"Exif  II*     ".to_vec();
+        exif.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        let mut out = plain[..2].to_vec();
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&exif);
+        out.extend_from_slice(&plain[2..]);
+        out
+    }
+    /// A home of the test's own, so what is kept goes nowhere real.
+    fn home(name: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("airband-pictures-{name}-{}", crate::config::random_hex(4)));
+        crate::config::tests_home::set(home.clone());
+        home
+    }
+    fn kept(p: &Picture) -> Vec<u8> {
+        airband_io::files::read_bytes(&file(&p.id).unwrap()).unwrap().unwrap()
+    }
+    fn format_of(bytes: &[u8]) -> Option<ImageFormat> {
+        ImageReader::new(Cursor::new(bytes)).with_guessed_format().unwrap().format()
+    }
+
+    #[test]
+    fn a_picture_larger_than_the_long_side_is_made_that_size_smoothly_at_the_quality() {
+        let home = home("large");
+        let original = halves(LONG_SIDE * 2, 600);
+        let p = keep_bytes(&encoded(&original, ImageFormat::Png)).unwrap();
+        assert_eq!((p.width, p.height), (LONG_SIDE, 300));
+        let copy = kept(&p);
+        assert_eq!(p.bytes as usize, copy.len());
+        let made = DynamicImage::ImageRgb8(original).resize_exact(LONG_SIDE, 300, image::imageops::FilterType::CatmullRom).to_rgb8();
+        assert_eq!(copy, jpeg(&made, QUALITY), "made with CatmullRom at the quality, and nothing else");
+        // a large JPEG is made smaller too, on whichever side is long
+        let p = keep_bytes(&jpeg(&halves(500, LONG_SIDE + 1000), 95)).unwrap();
+        assert_eq!((p.width, p.height), (402, LONG_SIDE));
+        assert_eq!(image::load_from_memory(&kept(&p)).unwrap().height(), LONG_SIDE);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_jpeg_already_small_enough_and_upright_is_kept_byte_for_byte() {
+        let home = home("as-it-came");
+        for (width, height) in [(1200, 800), (LONG_SIDE, 3072)] {
+            let original = jpeg(&halves(width, height), 70);
+            let p = keep_bytes(&original).unwrap();
+            assert_eq!((p.width, p.height, p.bytes as usize), (width, height, original.len()));
+            assert_eq!(kept(&p), original, "{width} by {height} is kept as it came");
+        }
+        // from a file as from bytes: and seen again, the same copy
+        let dir = home.join("agent");
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = jpeg(&halves(640, 480), 80);
+        std::fs::write(dir.join("shot.jpg"), &original).unwrap();
+        let p = keep(&dir.join("shot.jpg")).unwrap();
+        assert_eq!(kept(&p), original);
+        assert_eq!(keep(&dir.join("shot.jpg")).unwrap(), p);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_jpeg_the_camera_says_was_held_turned_is_kept_upright() {
+        let home = home("turned");
+        // wide as stored, red on the left: held upright, so its copy is tall, red at the top
+        let original = turned(&jpeg(&halves(400, 200), 90));
+        let p = keep_bytes(&original).unwrap();
+        assert_eq!((p.width, p.height), (200, 400), "the size it shows, which the apps lay it out by");
+        let copy = kept(&p);
+        assert_ne!(copy, original, "made again, upright, and saying nothing of how it was held");
+        let mut decoder = ImageReader::new(Cursor::new(&copy)).with_guessed_format().unwrap().into_decoder().unwrap();
+        assert_eq!(decoder.orientation().unwrap(), Orientation::NoTransforms);
+        let shown = DynamicImage::from_decoder(decoder).unwrap().to_rgb8();
+        assert_eq!(shown.dimensions(), (200, 400));
+        assert!(shown.get_pixel(100, 20).0[0] > 200 && shown.get_pixel(100, 380).0[2] > 200, "red at the top, blue at the bottom");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_png_or_gif_or_webp_is_kept_as_a_jpeg_and_what_is_not_read_here_is_no_picture() {
+        let home = home("kinds");
+        let image = halves(300, 200);
+        for format in [ImageFormat::Png, ImageFormat::Gif, ImageFormat::WebP] {
+            let p = keep_bytes(&encoded(&image, format)).unwrap_or_else(|| panic!("{format:?} was not kept"));
+            assert_eq!((p.width, p.height), (300, 200), "{format:?}");
+            assert_eq!(format_of(&kept(&p)), Some(ImageFormat::Jpeg), "{format:?}");
+        }
+        // a HEIC is not read on this computer (the phone sends its photos as JPEG), nor is what is no picture
+        assert!(keep_bytes(b"   ftypheic    mif1heic and the rest of a HEIC").is_none());
+        assert!(keep_bytes(b"not a picture").is_none());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn only_our_own_ids_name_a_file() {
         assert!(file("../../etc/passwd").is_none() && file("0123456789abcdef01234567").is_some());

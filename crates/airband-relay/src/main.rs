@@ -221,6 +221,44 @@ async fn asked_to_stop() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use airband_core::relay::{Answer, Call, Keys};
+
+    /// A photo he attaches is made as large as 4096 pixels on its long side (3 to 4 MB, more for a detailed one),
+    /// and a picture's copy on his computer as large again: each goes through the relay in parts, and the largest
+    /// part, sealed, is a message the relay takes. One byte past what it passes is refused, as before.
+    #[tokio::test]
+    #[expect(clippy::disallowed_types, reason = "the test reaches the relay it started over HTTP, as a radio and a tower do, and not through the relay's own way out")]
+    async fn the_largest_part_of_a_picture_goes_through_and_one_byte_more_than_a_message_does_not() {
+        let folder = std::env::temp_dir().join(format!("airband-relay-parts-{}", random_hex(6)));
+        std::fs::create_dir_all(&folder).unwrap();
+        let relay = Arc::new(Relay::new(push::Push::default(), HashMap::new(), store::folder(folder.clone()), None));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, routes(relay)).await });
+        let keys = Keys::derive(&airband_core::relay::new_secret()).unwrap();
+        let web = reqwest::Client::new();
+        let opened = web.put(keys.to(&at, Route::Channel)).bearer_auth(&keys.pull_token).header(RADIO_HASH_HEADER, token_hash(&keys.radio_token)).send().await.unwrap();
+        assert_eq!(opened.status().as_u16(), 201);
+
+        // a part of a photo he attaches, the largest a part may be: a radio's parts are smaller than a picture's
+        let data = airband_core::encode::base64(&vec![0xA5; airband_core::radio::PICTURE_PART]);
+        let part = airband_core::radio::AttachmentPart { id: "ab".repeat(8), name: "photo-1.jpg".into(), from: 0, total: 4 * 1024 * 1024, data: data.clone() };
+        let call: Call = serde_json::from_value(serde_json::json!({ "t": 0, "id": "c1", "method": "POST", "path": "attachment", "body": part })).unwrap();
+        let sealed = keys.seal_call(&call);
+        assert!(sealed.len() <= MAX_MESSAGE, "{} bytes", sealed.len());
+        let leave = |body: Vec<u8>, id: &str| web.post(keys.to(&at, Route::Queue)).bearer_auth(&keys.radio_token).header(ID_HEADER, id).body(body).send();
+        assert_eq!(leave(sealed, "aaaaaaaa01").await.unwrap().status().as_u16(), 202, "the relay took it");
+        assert_eq!(leave(vec![1; MAX_MESSAGE + 1], "aaaaaaaa02").await.unwrap().status().as_u16(), 413);
+
+        // the tower's answer with the largest part of a picture fits as it is, and is not turned into a refusal
+        let answer = Answer { id: "c1".into(), status: 200, body: serde_json::json!({ "data": data, "next": airband_core::radio::PICTURE_PART, "done": false }) };
+        let sealed = keys.seal_answer_for_relay(&answer);
+        assert!(sealed.len() <= MAX_MESSAGE);
+        assert_eq!(keys.open_answer(&sealed, "c1").unwrap().status, 200);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// The server's setup (infra/host/setup.sh), run against a stand-in server: a deploy whose relay or Caddy
     /// does not take its new files puts back every file it changed, not only the relay's binary.
     #[cfg(unix)]
