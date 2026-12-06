@@ -68,8 +68,10 @@ pub struct DeskSendTo {
     pub undo: Option<String>,
 }
 
-/// What a tap on who his words go to does while a message is picked.
-const UNDO: &str = "tap to deselect";
+/// What a tap (a click on a Mac or a PC) on who his words go to does while a message is picked.
+fn deselect(on: DeviceKind) -> String {
+    format!("{} to deselect", on.tap())
+}
 
 /// The hint while he talks to nobody in particular ([`DeskComposer::hint`]).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -161,8 +163,9 @@ fn agent_here(state: &State, m: &ChatMessage) -> bool {
 }
 
 /// The place he types and talks, from what he picked, what he is looking at and the microphone. `all` is every
-/// message, `rooms` every team, `listed` the same teams as the list of agents orders them.
-pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], listed: &[DeskRoom], agents: &[&ChatAgent]) -> DeskComposer {
+/// message, `rooms` every team, `listed` the same teams as the list of agents orders them. `on` is the kind of
+/// device it is drawn on: a phone's line says tap, a computer's click.
+pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], listed: &[DeskRoom], agents: &[&ChatAgent], on: DeviceKind) -> DeskComposer {
     // a message he picked that is no longer in the chat, or whose agent ended or was put away, is not picked
     let picked = state.picked.as_ref().and_then(|id| all.iter().find(|m| m.id == *id)).filter(|m| agent_here(state, m));
     let looking = state.focus.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id));
@@ -183,7 +186,7 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
     };
     // above the box: the agent, with its badge on its team's colour, or the team he is looking at; a tap lets go
     // of a message he picked
-    let undo = picked.map(|_| UNDO.to_string());
+    let undo = picked.map(|_| deselect(on));
     let send_to = match (&agent, &to) {
         (Some(id), Some(name)) => {
             let found = rooms.iter().find_map(|r| r.members.iter().find(|m| m.id == *id).map(|m| (m.badge.clone(), r.colour)));
@@ -198,11 +201,11 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
     let open = shown == MicState::Open;
     let line = match (open, picked.is_some(), &to) {
         // the listening stopped and the microphone records on: he is shown it is, and that a tap ends it
-        _ if state.recording.unheard && matches!(shown, MicState::Open | MicState::Reply) => Some("still recording \u{b7} tap to send".into()),
-        (true, _, Some(to)) => Some(format!("to {to} \u{b7} tap to send")),
-        (true, _, None) => Some("listening \u{b7} tap to send".into()),
+        _ if state.recording.unheard && matches!(shown, MicState::Open | MicState::Reply) => Some(format!("still recording \u{b7} {} to send", on.tap())),
+        (true, _, Some(to)) => Some(format!("to {to} \u{b7} {} to send", on.tap())),
+        (true, _, None) => Some(format!("listening \u{b7} {} to send", on.tap())),
         // a tap on the line lets go of the message he picked
-        (false, true, Some(to)) => Some(format!("to {to} \u{b7} {UNDO}")),
+        (false, true, Some(to)) => Some(format!("to {to} \u{b7} {}", deselect(on))),
         _ => None,
     };
     let commands_title = agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map_or_else(|| super::slash::title_for(None), |a| super::slash::title_for(Some(&a.harness)));

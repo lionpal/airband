@@ -51,8 +51,9 @@ use airband_core::schema::Older;
 use crate::engines::DeviceKind;
 
 /// The kind of device the app runs on, as its desk was opened ([`runs_on`]): what it is called where an error
-/// names it ("pair this PC again"). An error is made far from any desk, and an app runs one desk, so it is kept
-/// for the whole app. A phone until a desk says otherwise.
+/// names it ("pair this PC again"), and whether the line above a desktop's buttons says tap or click. An error
+/// is made far from any desk, and an app runs one desk, so it is kept for the whole app. A phone until a desk
+/// says otherwise.
 static THIS_DEVICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// This app runs on `kind`: errors name it so from now on.
@@ -63,7 +64,7 @@ pub(crate) fn runs_on(kind: DeviceKind) {
     }
 }
 
-fn this_device() -> DeviceKind {
+pub(crate) fn this_device() -> DeviceKind {
     match THIS_DEVICE.load(std::sync::atomic::Ordering::Relaxed) {
         x if x == DeviceKind::Mac as u8 => DeviceKind::Mac,
         x if x == DeviceKind::Pc as u8 => DeviceKind::Pc,

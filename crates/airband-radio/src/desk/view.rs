@@ -311,9 +311,9 @@ impl Desk {
         }
         let tools = crate::services::coding_tools();
         let used: Vec<crate::services::CodingTool> = self.shared.chooser.tools().iter().filter_map(|id| tools.iter().find(|t| t.id == *id).cloned()).collect();
-        let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { TAP_TO_ANSWER.into() } else { m.question.clone() } }).collect() } else { Vec::new() };
+        let banners = if state.calling { rooms.iter().flat_map(|r| r.members.iter()).filter(|m| m.state == AgentState::Asking).map(|m| DeskBanner { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), line: if m.question.is_empty() { tap_to_answer(self.shared.chooser.kind()) } else { m.question.clone() } }).collect() } else { Vec::new() };
         let latest = feed.iter().rev().find(|m| m.his).filter(|m| !m.queued && !m.held_there && (m.sending || !m.to.is_empty())).map(|m| DeskLatest { message: m.id.clone(), read_at: m.seen, sending: m.sending });
-        let composer = super::compose::composer(&state, &all, &rooms, &listed, &agents);
+        let composer = super::compose::composer(&state, &all, &rooms, &listed, &agents, self.shared.chooser.kind());
         let whole = feed.iter().filter_map(|m| state.whole.get(&m.id).map(|w| (m.id.clone(), w.clone()))).collect();
         let view = DeskView {
             mic: state.mic_shown(),
@@ -501,8 +501,10 @@ pub(super) fn moves_only_on(callsign: &str, computer: &str) -> String {
     format!("{callsign} can only join a team on {computer}.")
 }
 
-/// A banner's line for an agent that asked nothing it can show.
-const TAP_TO_ANSWER: &str = "Tap to answer";
+/// A banner's line for an agent that asked nothing it can show: tapped on a phone, clicked on a computer.
+fn tap_to_answer(on: DeviceKind) -> String {
+    format!("{} to answer", on.tap_capital())
+}
 
 /// What the place he types says of an agent his words cannot reach.
 /// The agent he asked to stop, named as the chat shows it and with its computer: nothing once it has left.

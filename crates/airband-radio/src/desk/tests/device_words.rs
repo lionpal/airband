@@ -31,3 +31,43 @@ fn a_pairing_to_do_again_on_a_pc_never_names_two_computers_as_one() {
     assert_eq!(super::super::unread_links(1, DeviceKind::Pc).expect("one link unread"), "A pairing link on this PC can't be used. Pair again from the computer it links to.");
     assert_eq!(super::super::unread_links(2, DeviceKind::Mac).expect("two links unread"), "2 pairing links on this Mac can't be used. Pair each of those computers again from the computer.");
 }
+
+/// A desk drawn on this kind of device, with two computers' agents and a question.
+fn desk_on(kind: DeviceKind) -> super::Desk {
+    use super::*;
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let device = HostDevice { kind, ..HostDevice::default() };
+    Desk { shared: Arc::new(Shared::new(two(), host, crate::choices::Chooser::open("", device), Arc::default(), crate::keys::pretend, None)), data_dir: String::new() }
+}
+
+#[test]
+fn a_phone_says_tap_and_a_mac_or_a_pc_says_click() {
+    use super::*;
+    for (kind, tap, capital) in [(DeviceKind::Phone, "tap", "Tap"), (DeviceKind::Mac, "click", "Click"), (DeviceKind::Pc, "click", "Click")] {
+        let desk = desk_on(kind);
+        // a line he picked: the bubble and the line above the buttons say how to let go of it
+        desk.pick(Some("q1".into()));
+        let composer = desk.view().composer;
+        assert_eq!(composer.line, Some(format!("to shop two \u{b7} {tap} to deselect")), "{kind:?}");
+        assert_eq!(composer.send_to.and_then(|s| s.undo), Some(format!("{tap} to deselect")), "{kind:?}");
+        // the microphone open: how to send what he says
+        desk.shared.state.lock().unwrap().mic = Mic::Open(1);
+        assert_eq!(desk.view().composer.line, Some(format!("to shop two \u{b7} {tap} to send")), "{kind:?}");
+        desk.pick(None);
+        desk.look(None, None);
+        assert_eq!(desk.view().composer.line, Some(format!("listening \u{b7} {tap} to send")), "{kind:?}");
+        // still recording after the listening stopped
+        desk.shared.state.lock().unwrap().recording.unheard = true;
+        assert_eq!(desk.view().composer.line, Some(format!("still recording \u{b7} {tap} to send")), "{kind:?}");
+        // on a call, an agent waiting on him that asked nothing that shows
+        {
+            let mut state = desk.shared.state.lock().unwrap();
+            state.calling = true;
+            state.computers[0].agents[1].state = AgentState::Asking;
+        }
+        let banners = desk.view().banners;
+        assert!(banners.iter().any(|b| b.line == format!("{capital} to answer")), "{kind:?}: {banners:?}");
+        // the desktop's line above the buttons, while the radio listens
+        assert_eq!(super::super::speaking::voice_line_on(kind, None, RadioStatus::Listening, None), Some(format!("listening \u{b7} {tap} to send")), "{kind:?}");
+    }
+}
