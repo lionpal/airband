@@ -26,6 +26,11 @@ struct AtRelay;
 const NO_RELAY: &str = "Couldn\u{2019}t reach airband\u{2019}s relay. Check the connection and try again.";
 const OLD_RELAY: &str = "This relay can\u{2019}t add devices yet.";
 const GONE: &str = "The code ran out. Show a new one.";
+/// How long a waiting invitation rests after the relay could not be reached, before it listens again.
+#[cfg(not(test))]
+const LISTEN_AGAIN: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const LISTEN_AGAIN: Duration = Duration::from_millis(20);
 
 impl AtRelay {
     fn at(relay: &str, meeting: &str) -> String {
@@ -117,6 +122,10 @@ pub struct JoinView {
     pub owner: bool,
     /// The new pairings are here: the host calls [`Desk::join_keep`] and keeps the links as after `pair`.
     pub keep: bool,
+    /// An invitation waiting for the new device (or one that ran out waiting): he may leave its screen to send
+    /// the link, and it goes on until it runs out or he cancels it. Drawn only on its own screen; once the new
+    /// device arrives this is false, and the host shows the adding wherever he is.
+    pub waits: bool,
 }
 
 // a code is never written down: what is shown of a view says where it stands
@@ -180,6 +189,10 @@ impl Joining {
             Side::Shower => self.yes_here,
             Side::Scanner => self.yes_there,
         }
+    }
+    /// An invitation shown here that no device has come to yet.
+    fn waits(&self) -> bool {
+        self.role == Role::Inviter && self.side == Side::Shower && self.key.is_none() && !self.done
     }
     fn fail(&mut self, why: impl Into<String>) {
         if !self.done && self.failed.is_none() {
@@ -327,6 +340,9 @@ impl Desk {
                         self.heard(turn, &one);
                     }
                 }
+                // an invitation he left to send keeps waiting through a dropped connection (the app put away, a
+                // plane's Wi-Fi): the meeting is kept at the relay until it runs out
+                Err(_) if self.with_joining_quiet(turn, |j| j.waits()).unwrap_or(false) => thread::sleep(LISTEN_AGAIN),
                 Err(why) => {
                     self.with_joining(turn, |j| j.fail(why));
                     return;
@@ -512,7 +528,7 @@ impl Desk {
         let code = j.key.as_ref().map(Key::check_code);
         let joining = j.other.as_ref().map(|o| format!("{}, {}", o.name, o.kind.a())).or_else(|| (j.side == Side::Scanner).then(|| format!("{}, {}", j.code.name, j.code.kind.a())));
         let other_name = j.other.as_ref().map(|o| o.name.clone()).unwrap_or_else(|| j.code.name.clone());
-        let base = JoinView { stage: JoinStage::Showing, title: String::new(), body: String::new(), qr: None, link: None, copy: None, code: code.clone(), joining, computers: j.computers.clone(), yes: None, no: "Cancel".into(), owner: false, keep: false };
+        let base = JoinView { stage: JoinStage::Showing, title: String::new(), body: String::new(), qr: None, link: None, copy: None, code: code.clone(), joining, computers: j.computers.clone(), yes: None, no: "Cancel".into(), owner: false, keep: false, waits: j.waits() };
         if let Some(why) = &j.failed {
             return JoinView { stage: JoinStage::Failed, title: "Nothing was paired".into(), body: why.clone(), no: "Close".into(), code: None, ..base };
         }
@@ -588,7 +604,7 @@ fn capital(s: &str) -> String {
 }
 
 fn failed_view(why: &str) -> JoinView {
-    JoinView { stage: JoinStage::Failed, title: "Nothing was paired".into(), body: why.into(), qr: None, link: None, copy: None, code: None, joining: None, computers: Vec::new(), yes: None, no: "Close".into(), owner: false, keep: false }
+    JoinView { stage: JoinStage::Failed, title: "Nothing was paired".into(), body: why.into(), qr: None, link: None, copy: None, code: None, joining: None, computers: Vec::new(), yes: None, no: "Close".into(), owner: false, keep: false, waits: false }
 }
 
 /// What he is told when he pastes a code shown by a device to add: it is scanned, never pasted.
@@ -775,6 +791,24 @@ impl Desk {
         *self.shared.joining.lock().unwrap() = Some(Joining { turn, role, side, me, code, key, other, their_key, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0, demo: true });
         self.shared.host.changed();
         true
+    }
+
+    /// The new device comes to the demo's pretend invitation (`inviter-showing`), as a real one's hello would.
+    /// Whether one was waiting.
+    pub(super) fn demo_arrives(&self) -> bool {
+        let on = self.shared.chooser.kind();
+        let (other_name, other_kind) = if on == DeviceKind::Phone { ("PC".to_string(), ClientKind::Pc) } else { ("iPhone".to_string(), ClientKind::Phone) };
+        let came = {
+            let mut j = self.shared.joining.lock().unwrap();
+            j.as_mut().filter(|j| j.demo && j.waits() && j.failed.is_none()).map(|j| {
+                let scanner = OneTime::new().public();
+                j.key = j.me.meet(&scanner, &j.code.key, &scanner);
+                j.their_key = Some(scanner);
+                j.other = Some(Other { name: other_name, kind: other_kind, device: String::new() });
+            })
+        };
+        self.shared.host.changed();
+        came.is_some()
     }
 
     /// After his yes on a pretend adding: the other side says yes, and the demo's computers take it.

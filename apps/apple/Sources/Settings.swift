@@ -95,7 +95,7 @@ struct SetupView: View {
                     // the other way in, for a link sent to the phone: smaller, under the scan. An invitation
                     // pasted opens the adding where the scanner would
                     Button(Words.pasteLink) {
-                        if model.pairPasted() == nil { if model.join != nil { scanning = true } else { dismiss() } }
+                        if model.pairPasted() == nil { if model.joinUp != nil { scanning = true } else { dismiss() } }
                     }
                     .font(.footnote).foregroundStyle(.secondary)
                     #else
@@ -104,7 +104,7 @@ struct SetupView: View {
                         JoinShowPage(role: .joiner, title: Words.join.showCode, paste: true)
                     } label: { Label(Words.join.showCode, systemImage: "qrcode").font(.body.weight(.semibold)) }
                     Button {
-                        if model.pairPasted() == nil && model.join == nil { dismiss() }
+                        if model.pairPasted() == nil && model.joinUp == nil { dismiss() }
                     } label: { Label(Words.pasteLink, systemImage: "doc.on.clipboard").font(.body.weight(.semibold)) }
                     #endif
                     // an invitation for a new device to scan, or paste: this one adds it to his computers
@@ -182,6 +182,8 @@ struct SetupView: View {
         #endif
         .onAppear { if !opened { opened = true; model.settingsShown(true) } }
         .onDisappear { if !scanning { opened = false; model.settingsShown(false) } }
+        // the new device come to an invitation he left to send, while he is in Settings
+        .joinSheet(free: !scanning)
     }
 }
 extension SetupView {

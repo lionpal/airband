@@ -234,13 +234,23 @@ In `crates/airband-radio/src/desk/joining.rs` and `desk/clients.rs`:
 - `Desk::demo_join(stage)`: development builds and UI tests only. In the demo, pretend clients in Clients and a
   pretend adding at `stage` (`joiner-showing`, `joiner-asking`, `joiner-checking`, `inviter-showing`,
   `inviter-asking`), with a real adding's words and no meeting. Nothing when a computer of his is paired.
+  `Desk::demo_join_arrives()`: the pretend new device comes to the pretend invitation (`inviter-showing`).
 
-`JoinView` is `{ stage, title, body, qr?, link?, code?, joining?, computers, yes?, no, copy?, owner, keep }`: every word
+`JoinView` is `{ stage, title, body, qr?, link?, code?, joining?, computers, yes?, no, copy?, owner, keep, waits }`: every word
 from the core; `stage` (`showing`, `checking`, `asking`, `working`, `done`, `failed`) only to choose a layout.
 `qr` is `{ size, dots }` (`size` by `size` booleans, row by row). `computers` is each computer with where it
 stands ("added", "waiting", "update airband on linux"). `ClientsView` is `{ title, rows: [{ id, name, kind, icon,
 computers, seen, you, disconnect? }], note?, empty }` (`note` names computers that could not be asked), `disconnect` being `{ button, title, message, confirm, owner }`.
 `owner` says the owner's check is needed before the answer is given.
+
+**An invitation outlives its screen.** He leaves the invitation's screen to send its link (on the phone, airband
+itself is often where he sends it). `waits` is set on an invitation no device has come to yet (or one that ran
+out waiting): leaving its screen does not cancel it, and the host draws it only on its own screen. It waits
+until it runs out (`until`, ten minutes) or he cancels it there; a dropped connection meanwhile does not end it
+(it listens again). Once the new device comes, `waits` is false and the host shows the adding (check code, Add
+behind the owner's unlock, Cancel) over whatever screen he is on. Opening the invitation's screen again shows
+the same invitation; one that ran out gives way to a new one. A new device's own code (`joiner`) is scanned in
+front of it, so leaving that screen still cancels it.
 
 ## Windows
 

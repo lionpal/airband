@@ -65,6 +65,11 @@ fn temp(what: &str) -> String {
 /// A desk paired with these computers (by link), meeting at `rooms`; every computer it pairs with later is a
 /// stand-in that says its name.
 fn desk(what: &str, rooms: &Arc<Rooms>, towers: Vec<(String, Arc<FakeTower>)>) -> Desk {
+    desk_meeting(what, rooms.clone(), towers)
+}
+
+/// As [`desk`], meeting through `meet`.
+fn desk_meeting(what: &str, meet: Arc<dyn crate::desk::joining::Meet>, towers: Vec<(String, Arc<FakeTower>)>) -> Desk {
     let links: Vec<String> = towers.iter().map(|(l, _)| l.clone()).collect();
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
     let desk = Desk::through(&temp(what), host, move |l| {
@@ -74,7 +79,6 @@ fn desk(what: &str, rooms: &Arc<Rooms>, towers: Vec<(String, Arc<FakeTower>)>) -
             t
         })
     });
-    let meet: Arc<dyn crate::desk::joining::Meet> = rooms.clone();
     assert!(desk.shared.meet.set(meet).is_ok());
     desk.links_read(KeptLinks::Found { links });
     desk
@@ -243,4 +247,70 @@ fn his_clients_are_one_row_each_across_his_computers_and_disconnect_removes_exac
     assert_eq!(removed(&linux), ["l2"]);
     assert!(pc.disconnect_client(phone.id.clone()).contains("out of date"));
     pc.stop();
+}
+
+/// The relay out of reach for a while: the first `drops` listens fail.
+struct Dropping {
+    rooms: Arc<Rooms>,
+    drops: std::sync::atomic::AtomicU32,
+}
+
+impl crate::desk::joining::Meet for Dropping {
+    fn open(&self, relay: &str, meeting: &str, until: u64) -> Result<(), String> {
+        self.rooms.open(relay, meeting, until)
+    }
+    fn speak(&self, relay: &str, meeting: &str, said: &str) -> Result<(), String> {
+        self.rooms.speak(relay, meeting, said)
+    }
+    fn listen(&self, relay: &str, meeting: &str, after: u32) -> Result<Vec<String>, String> {
+        let left = self.drops.load(std::sync::atomic::Ordering::SeqCst);
+        if left > 0 {
+            self.drops.store(left - 1, std::sync::atomic::Ordering::SeqCst);
+            return Err("Couldn\u{2019}t reach airband\u{2019}s relay.".into());
+        }
+        self.rooms.listen(relay, meeting, after)
+    }
+}
+
+#[test]
+fn an_invitation_waits_for_the_new_device_through_a_dropped_connection_and_stops_waiting_once_it_comes() {
+    let rooms = Arc::new(Rooms::default());
+    let studio = tower("studio");
+    let meet = Arc::new(Dropping { rooms: rooms.clone(), drops: std::sync::atomic::AtomicU32::new(5) });
+    let phone = desk_meeting("waits-phone", meet.clone(), vec![(link_to("studio", &"9".repeat(64)), studio.clone())]);
+    let pc = desk("waits-pc", &rooms, Vec::new());
+    let shown = phone.join_show(Role::Inviter);
+    // he may leave its screen to send the link: it waits
+    assert!(shown.waits && shown.stage == JoinStage::Showing);
+    // the relay out of reach while he is away does not end it
+    for _ in 0..500 {
+        if meet.drops.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let still = phone.join_view().unwrap();
+    assert!(still.waits && still.stage == JoinStage::Showing, "{still:?}");
+    // the new device comes: it asks, with the check code and his yes behind the owner's unlock, wherever he is
+    assert_eq!(pc.pair(shown.link.unwrap()).told, None);
+    let asked = until(&phone, |v| v.stage == JoinStage::Asking);
+    assert!(!asked.waits && asked.code.is_some() && asked.yes.is_some() && asked.owner);
+    // nothing was asked of his computers before his yes
+    assert_eq!(studio.asked_on::<at::AddClient>(), 0);
+    // a code shown by the new device itself never waits: it is scanned in front of the screen
+    assert!(!pc.join_show(Role::Joiner).waits);
+    phone.stop();
+    pc.stop();
+}
+
+#[test]
+fn the_demo_invitation_asks_once_its_pretend_device_comes() {
+    let rooms = Arc::new(Rooms::default());
+    let phone = desk("demo-arrives", &rooms, Vec::new());
+    phone.demo_join("inviter-showing".into());
+    assert!(phone.join_view().unwrap().waits);
+    phone.demo_join_arrives();
+    let asked = phone.join_view().unwrap();
+    assert!(asked.stage == JoinStage::Asking && !asked.waits && asked.code.is_some() && asked.owner, "{asked:?}");
+    phone.stop();
 }
