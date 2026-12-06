@@ -417,7 +417,7 @@ mod tests {
     impl Screen for Quiet {
         fn told(&self, _: String) {}
         fn status(&self, _: RadioStatus) {}
-        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+        fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
         fn hearing(&self, _: String) {}
         fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
     }
@@ -496,7 +496,7 @@ mod tests {
     impl Screen for Car {
         fn told(&self, _: String) {}
         fn status(&self, _: RadioStatus) {}
-        fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+        fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
         fn hearing(&self, _: String) {}
         fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
     }

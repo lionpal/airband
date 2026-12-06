@@ -61,7 +61,7 @@ impl DeskHost for Phone {
     }
     fn changed(&self) {}
     fn status(&self, _: RadioStatus) {}
-    fn note(&self, text: String) {
+    fn note(&self, text: String, _: NoteLevel) {
         self.notes.lock().unwrap().push(text);
     }
     fn hearing(&self, _: String) {}
@@ -391,7 +391,7 @@ impl DeskHost for Timed {
     }
     fn changed(&self) {}
     fn status(&self, _: RadioStatus) {}
-    fn note(&self, _: String) {}
+    fn note(&self, _: String, _: NoteLevel) {}
     fn hearing(&self, text: String) {
         if !text.is_empty() {
             let at = self.ms();

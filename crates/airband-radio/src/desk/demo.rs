@@ -59,7 +59,7 @@ impl Desk {
             if state.computers.is_empty() { state.demo.set(true) } else { None }
         };
         if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.resume_demo();
         self.shared.host.changed();
@@ -138,7 +138,7 @@ impl Desk {
             tower.leave();
         }
         self.shared.floor.clear_for(&demo.iter().map(|d| d.id()).collect::<Vec<_>>());
-        lost.into_iter().for_each(|lost| self.shared.host.note(lost));
+        lost.into_iter().for_each(|lost| self.shared.host.note(lost, NoteLevel::Error));
     }
 }
 

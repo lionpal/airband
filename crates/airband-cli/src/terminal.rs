@@ -45,7 +45,7 @@ impl Screen for Terminal {
         println!("{text}");
     }
     fn hearing(&self, _: String) {}
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<airband_radio::Note>) {}
     fn unplaced(&self, message: airband_radio::Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
         match elsewhere {
             Some(_) => println!("{}", for_elsewhere(&message.text)),
@@ -118,8 +118,8 @@ impl Screen for Silent {
     fn told(&self, _: String) {}
     fn status(&self, _: RadioStatus) {}
     fn hearing(&self, _: String) {}
-    fn outbox(&self, _: Vec<Outgoing>, note: Option<String>) {
-        match note.filter(|n| !n.is_empty()) {
+    fn outbox(&self, _: Vec<Outgoing>, note: Option<airband_radio::Note>) {
+        match note.map(|n| n.text).filter(|n| !n.is_empty()) {
             Some(n) if self.data_out => eprintln!("{n}"),
             Some(n) => println!("{n}"),
             None => {}

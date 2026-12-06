@@ -53,7 +53,7 @@ impl Desk {
     pub(super) fn want(&self, change: impl FnOnce(&mut Intents) -> bool) {
         let (changed, save) = self.shared.state.lock().unwrap().intents.change(change);
         if let Some(lost) = save.write(self.shared.chooser.kind()) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.shared.host.changed();
         if !changed {
@@ -127,7 +127,7 @@ pub(super) fn settle<T, R>(shared: &Shared, kind: IntentKind, station: &StationI
         state.intents.change(|i| if let Some(now) = slot(i).as_mut().filter(|n| n.rev == rev) { now.record(station, reach) }).1
     };
     if let Some(lost) = save.write(shared.chooser.kind()) {
-        shared.host.note(lost);
+        shared.host.note(lost, NoteLevel::Error);
     }
 }
 
@@ -148,7 +148,7 @@ pub(super) fn tell_tools(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
         (!same).then(|| state.intents.change(|i| i.want_tools(tools)).1)
     };
     if let Some(lost) = lost.and_then(|s| s.write(shared.chooser.kind())) {
-        shared.host.note(lost);
+        shared.host.note(lost, NoteLevel::Error);
     }
     let Some((rev, tools)) = owed(shared, IntentKind::Tools, station, epoch, |i| &i.tools) else { return };
     let reach = Reach::of(radio.uses_tools(&tools));

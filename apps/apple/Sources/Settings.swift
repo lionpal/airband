@@ -113,7 +113,7 @@ struct SetupView: View {
                     if model.view.demo {
                         Button("Leave the demo", role: .destructive) { model.leaveDemo() }
                     }
-                    if let problem = model.problem { Text(problem).foregroundStyle(.red) }
+                    if let notice = model.notice { NoticeText(notice: notice, font: .body) }
                 } header: {
                     Text("Computers")
                 } footer: {

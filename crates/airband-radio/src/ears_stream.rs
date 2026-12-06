@@ -577,7 +577,7 @@ impl Speaker for Tape {}
 impl Screen for Tape {
     fn told(&self, _: String) {}
     fn status(&self, _: RadioStatus) {}
-    fn outbox(&self, _: Vec<Outgoing>, _: Option<String>) {}
+    fn outbox(&self, _: Vec<Outgoing>, _: Option<crate::Note>) {}
     fn unplaced(&self, _: Outgoing, _: Option<String>, _: Vec<String>) {}
     fn hearing(&self, text: String) {
         let at = self.began.elapsed().as_millis();

@@ -87,7 +87,7 @@ impl Screen for ComputerHost {
     }
     fn told(&self, text: String) {
         // what he chose stays chosen and now says why it did not work: the screens that show it are told too
-        self.shared.host.note(text);
+        self.shared.host.note(text, NoteLevel::Error);
         self.shared.host.changed();
     }
     fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
@@ -141,7 +141,7 @@ impl Screen for ComputerHost {
         self.shared.state.lock().unwrap().behind = seconds;
         self.shared.host.changed();
     }
-    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
+    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<crate::Note>) {
         {
             let mut state = self.shared.state.lock().unwrap();
             // the outbox is the computer's, shared by its connections: what an old one reports of it is still so
@@ -159,8 +159,8 @@ impl Screen for ComputerHost {
             s.was_waiting = waiting;
         }
         self.shared.host.changed();
-        if let Some(note) = note.filter(|n| !n.is_empty()) {
-            self.shared.host.note(note);
+        if let Some(note) = note.filter(|n| !n.text.is_empty()) {
+            self.shared.host.note(note.text, note.level);
         }
     }
 }

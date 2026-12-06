@@ -103,7 +103,7 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
                 backoff.worked();
                 if !matches!(next.stage, Stage::Left | Stage::Handed) {
                     // said once, when it is first left: it will get there, and it has not yet
-                    host.outbox(staged(Stage::Left), away.then(|| AWAY.to_string()));
+                    host.outbox(staged(Stage::Left), away.then(|| Note::new(AWAY, NoteLevel::Info)));
                 }
                 ask_at.insert(next.id.clone(), now + ASK_AFTER_LEFT);
             }
@@ -184,7 +184,7 @@ fn fail(store: &Store, host: &dyn RadioHost, id: &str, why: NotDelivered) {
         (text, s.outbox.clone())
     });
     if let Some(text) = text {
-        host.outbox(waiting, Some(format!("Not delivered: “{}”.", opening(&text))));
+        host.outbox(waiting, Some(Note::error(format!("Not delivered: “{}”.", opening(&text)))));
     }
 }
 
@@ -226,7 +226,7 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
             s.outbox.retain(|o| o.id != id && !(settled && matches!(&o.undelivered, Some(NotDelivered::WhoFor { question: Some(q), .. }) if q == question)));
             s.outbox.clone()
         });
-        return host.outbox(waiting, Some(stale_said(stale.why)));
+        return host.outbox(waiting, Some(Note::new(stale_said(stale.why), stale_level(stale.why))));
     }
     match kept_for(&reply) {
         // The agents it was for did not get it, all or some: it stays, with why, wherever he sent it from. It
@@ -251,10 +251,36 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
                 s.outbox.iter_mut().filter(|o| o.id == id).for_each(|o| o.stage = Stage::Handed);
                 s.outbox.clone()
             });
-            host.outbox(waiting, (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done).then_some(reply.say));
+            host.outbox(waiting, (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done).then(|| Note::new(reply.say.clone(), reply_level(&reply))));
         }
         // what was done as he asked shows as his own line in the chat; anything else he has to see
-        None => host.outbox(gone(), (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done && was.stage != Stage::Handed).then_some(reply.say)),
+        None => host.outbox(gone(), (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done && was.stage != Stage::Handed).then(|| Note::new(reply.say.clone(), reply_level(&reply)))),
+    }
+}
+
+/// How to take what his computer said of something he sent, from what came of it: an agent started or his words
+/// went is done, one that did not start is a failure, an answer that decided nothing asks something of him, and
+/// anything else (a question back, a request for leave already over) is news.
+pub(crate) fn reply_level(reply: &Reply) -> NoteLevel {
+    use airband_core::radio::{Came, Effect};
+    if reply.came == Came::RequestOver {
+        return NoteLevel::Info;
+    }
+    match reply.effect.as_deref() {
+        Some(Effect::Launching(_) | Effect::Sent { .. } | Effect::Leave { .. } | Effect::Answered) => NoteLevel::Done,
+        Some(Effect::NotLaunched { .. }) => NoteLevel::Error,
+        Some(Effect::NeedsYesOrNo) => NoteLevel::Warning,
+        Some(Effect::NobodyStopped) | None => NoteLevel::Info,
+    }
+}
+
+/// How to take why nothing went with his answer to a "Who is that for?": words that went or were let go are
+/// news; words his computer no longer has may need sending again.
+pub(crate) fn stale_level(why: airband_core::radio::Stale) -> NoteLevel {
+    use airband_core::radio::Stale;
+    match why {
+        Stale::Sent | Stale::LetGo => NoteLevel::Info,
+        Stale::NotHeld => NoteLevel::Warning,
     }
 }
 
@@ -423,13 +449,15 @@ mod tests {
 
     /// A host that only keeps what it is told about the outbox.
     #[derive(Default)]
-    struct Watching(Mutex<Vec<(Vec<Outgoing>, Option<String>)>>);
+    /// What the outbox showed, and how each note in it was to be taken.
+    struct Watching(Mutex<Vec<(Vec<Outgoing>, Option<String>)>>, Mutex<Vec<NoteLevel>>);
     impl Microphone for Watching {}
     impl Speaker for Watching {}
     impl Screen for Watching {
         fn told(&self, _: String) {}
-        fn outbox(&self, waiting: Vec<Outgoing>, note: Option<String>) {
-            self.0.lock().unwrap().push((waiting, note));
+        fn outbox(&self, waiting: Vec<Outgoing>, note: Option<crate::Note>) {
+            self.1.lock().unwrap().extend(note.as_ref().map(|n| n.level));
+            self.0.lock().unwrap().push((waiting, note.map(|n| n.text)));
         }
         fn unplaced(&self, message: Outgoing, _: Option<String>, ask: Vec<String>) {
             self.0.lock().unwrap().push((vec![message], Some(format!("unplaced: {}", ask.join(", ")))));
@@ -528,6 +556,39 @@ mod tests {
         put("f");
         settle(&store, &host, &takes, "f", Outcome::Answered { reply: Reply { say: "Sent to shop one.".into(), came: airband_core::radio::Came::Done, ..Reply::default() } });
         assert!(kept("f").is_none());
+    }
+
+    /// What his computer says of something he sent is drawn as what came of it: an agent started or his words
+    /// went is done, one that did not start a failure, words that did not reach the agents a failure, and an
+    /// answer that decided nothing something to act on. Only a failure is drawn as one.
+    #[test]
+    fn what_his_computer_says_of_a_message_carries_how_to_take_it() {
+        use airband_core::radio::{Came, Effect, Launching, NotLaunched, Outcome, Stale, Undelivered};
+        let host = Watching::default();
+        let store = Store::open("", None);
+        let takes = crate::takes::Takes::default();
+        let put = |id: &str| store.change(|s| s.outbox.push(Outgoing { stage: Stage::Taken, ..Outgoing::new(id.into(), format!("words of {id}"), None, None, None, Vec::new(), Vec::new()) }));
+        let said = |say: &str, effect: Option<Effect>| Reply { say: say.into(), effect: effect.map(Box::new), ..Reply::default() };
+        let launching = Effect::Launching(Launching { team: "arcady".into(), model: None, effort: None, task: false });
+        for (id, reply, level) in [
+            ("ready", said("A new agent is ready in arcady.", Some(launching)), NoteLevel::Done),
+            ("not started", said("The folder is gone.", Some(Effect::NotLaunched { why: NotLaunched::FolderGone })), NoteLevel::Error),
+            ("neither", said("Say yes or no.", Some(Effect::NeedsYesOrNo)), NoteLevel::Warning),
+            ("nobody", said("None of them had stopped.", Some(Effect::NobodyStopped)), NoteLevel::Info),
+            ("over", Reply { came: Came::RequestOver, ..said("That request had already ended.", Some(Effect::Leave { allow: true })) }, NoteLevel::Info),
+            ("plain", said("Which project is that for?", None), NoteLevel::Info),
+            ("missed", Reply { undelivered: Some(Box::new(Undelivered::NobodyRunning)), ..said("No agents are running.", None) }, NoteLevel::Error),
+        ] {
+            put(id);
+            settle(&store, &host, &takes, id, Outcome::Answered { reply });
+            assert_eq!(host.1.lock().unwrap().pop(), Some(level), "{id}");
+        }
+        // what was done whole is not told at all: his words in the chat say it
+        put("done");
+        settle(&store, &host, &takes, "done", Outcome::Answered { reply: Reply { came: Came::Done, ..said("Sent to shop one.", Some(Effect::Sent { to: vec!["x1".into()] })) } });
+        assert!(host.1.lock().unwrap().is_empty());
+        // a stale answer: news when its words went or were let go, to act on when his computer lost them
+        assert_eq!([Stale::Sent, Stale::LetGo, Stale::NotHeld].map(stale_level), [NoteLevel::Info, NoteLevel::Info, NoteLevel::Warning]);
     }
 
     /// His pick for a "Who is that for?" came after its words were sent, let go, or forgotten: he is told

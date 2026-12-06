@@ -139,8 +139,9 @@ pub trait DeskHost: Send + Sync {
     fn changed(&self);
     /// For a call screen: what is happening.
     fn status(&self, status: RadioStatus);
-    /// Something he must be told: a message could not be placed, or expired unsent.
-    fn note(&self, text: String);
+    /// Something he must be told: a message could not be placed, or expired unsent, or an agent is ready.
+    /// `level` says how to take it, for the host to draw it so: only an [`NoteLevel::Error`] is a failure.
+    fn note(&self, text: String, level: NoteLevel);
     /// What he has said so far, while he is still speaking, revised as more is heard. Empty when he has stopped.
     fn hearing(&self, text: String);
     /// What the voice is saying in the clip now starting to play, and when each word is said: where each word
@@ -796,17 +797,17 @@ impl Desk {
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
         let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), state.paste.file.opened.take()];
-        damaged.into_iter().flatten().for_each(|d| host.note(d.told(on)));
+        damaged.into_iter().flatten().for_each(|d| host.note(d.told(on), NoteLevel::Error));
         if let Some(told) = chooser.opened.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            host.note(told);
+            host.note(told, NoteLevel::Error);
         }
         // what he said and has not gone yet, kept from before: what was left partway is shown again
         let (takes, damaged) = crate::takes::Takes::open(&data_dir, on);
         if let Some(told) = damaged {
-            host.note(told);
+            host.note(told, NoteLevel::Error);
         }
         let tell = host.clone();
-        takes.told_by(Arc::new(move |text| tell.note(text)));
+        takes.told_by(Arc::new(move |text| tell.note(text, NoteLevel::Error)));
         let senses: Arc<Senses> = Arc::new(Senses { takes, ..Senses::default() });
         // what he chose to listen and speak with is in use from the start
         chooser.apply(&*host, &senses);
@@ -908,7 +909,7 @@ impl Desk {
             (taken, was, forgotten)
         };
         for lost in forgotten.into_iter().filter_map(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         if !taken.is_empty() {
             self.demo_over(gone.iter().find(|s| s.is_demo()));

@@ -192,7 +192,7 @@ impl Desk {
             (save, state.paste.now.cut && state.paste.text().is_some())
         };
         if cut {
-            self.shared.host.note(CUT.into());
+            self.shared.host.note(CUT.into(), NoteLevel::Warning);
         }
         self.paste_saved(save);
     }
@@ -211,7 +211,7 @@ impl Desk {
 impl Desk {
     fn paste_saved(&self, save: Option<crate::kept::Save>) {
         if let Some(lost) = save.and_then(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, NoteLevel::Error);
         }
         self.shared.host.changed();
     }

@@ -100,7 +100,7 @@ pub(super) fn go(shared: &Arc<Shared>, leaving: Vec<Leaving>) {
             // the computer they were for was let go meanwhile: said aloud, they wait in the chat to send again
             match &said {
                 Some(take) => shared.senses.takes.unsent(take),
-                None => shared.host.note(format!("Not sent: that computer is no longer paired. \u{201c}{}\u{201d}", out.label.as_deref().unwrap_or(&out.text))),
+                None => shared.host.note(format!("Not sent: that computer is no longer paired. \u{201c}{}\u{201d}", out.label.as_deref().unwrap_or(&out.text)), NoteLevel::Error),
             }
             continue;
         };

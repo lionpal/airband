@@ -208,7 +208,7 @@ struct OnboardingView: View {
     /// microphone shows how far it has got. What goes wrong is told where he is then.
     private func fetch() {
         let model = self.model
-        model.finishChoices { problem in if let problem { model.problem = problem } }
+        model.finishChoices { problem in if let problem { model.notice = .error(problem) } }
         close(nil)
     }
 
@@ -216,7 +216,7 @@ struct OnboardingView: View {
     /// says how it stands. What went wrong is told where he lands, since this closes.
     private func close(_ problem: String?) {
         UserDefaults.standard.set(true, forKey: "airband.onboarded")
-        if let problem { model.problem = problem }
+        if let problem { model.notice = .error(problem) }
         dismiss()
     }
 }

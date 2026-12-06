@@ -300,13 +300,13 @@ impl Desk {
             }
             if state.computers.is_empty() {
                 drop(state);
-                self.shared.host.note(NO_COMPUTER.into());
+                self.shared.host.note(NO_COMPUTER.into(), NoteLevel::Warning);
                 return MicTap::Nothing;
             }
             // nothing is chosen to listen with, or what he chose cannot: he is told, and it stays shut
             if let Some(why) = self.shared.senses.ears.cannot() {
                 drop(state);
-                self.shared.host.note(why);
+                self.shared.host.note(why, NoteLevel::Warning);
                 return MicTap::Nothing;
             }
             // the message he answers is answered when his words go (`deliver`), not when the microphone opens: he
@@ -431,7 +431,7 @@ impl Desk {
             room.map(|room| (room, question))
         };
         let Some((room, question)) = found else {
-            self.shared.host.note(crate::RadioError::gone("agent").said());
+            self.shared.host.note(crate::RadioError::gone("agent").said(), NoteLevel::Error);
             return MicTap::Nothing;
         };
         self.look(Some(room.clone()), Some(agent.clone()));
