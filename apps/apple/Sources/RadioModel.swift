@@ -394,7 +394,7 @@ import AppKit
             #endif
             #if DEBUG
             var now = now
-            // development only: `-airband.devPicture upright|wide|two` gives what he says in the demo pictures of
+            // development only: `-airband.devPicture upright|wide|two|four` gives what he says in the demo pictures of
             // that shape, made ready as one he attached would be, for a screenshot and the UI test
             if let shape = Dev.text("devPicture"), now.demo { now.feed = now.feed.map { Self.pictured($0, shape) } }
             // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
