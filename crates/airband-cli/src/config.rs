@@ -27,13 +27,23 @@ pub(crate) struct Config {
     /// sealed requests only. `airband lan off` turns it off.
     #[serde(default = "airband_core::yes")]
     pub(crate) lan: bool,
-    /// What cuts a long message down to a sentence or two: the one he chose, on his phone or in `airband
-    /// setup`. Until he has chosen, nothing does, and he gets each message as it was written. When it does not
-    /// answer he is told so; no other model is asked in its place, and nothing is ever worked out from the
-    /// words themselves in place of a model. Its key is its provider's kept key (`keys`), and is written there
-    /// only.
+    /// Whether the tower starts each time he logs in: his answer when `airband start` asked, a flag, or `airband
+    /// startup on|off`. Nothing until he has answered, which is on: a computer set up before it was asked, or
+    /// with nobody at the keyboard to ask, keeps starting as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) start_at_login: Option<bool>,
+    /// What cuts a long message down to a sentence or two: the one he chose, on his phone, in `airband setup` or
+    /// with `airband model`. Until he has chosen, the usual one ([`usual_reader`]) when it is on this computer,
+    /// the same on every kind of computer; else nothing does, and he gets each message as it was written. When
+    /// it does not answer he is told so; no other model is asked in its place, and nothing is ever worked out
+    /// from the words themselves in place of a model. Its key is its provider's kept key (`keys`), and is
+    /// written there only. Changed with [`Config::choose_reader`], which keeps `summaries_off` with it.
     #[serde(default, serialize_with = "without_key")]
     pub(crate) summarizer: Summarizer,
+    /// He chose that nothing reads ("None" in `airband setup`, `airband model none`): kept apart from never
+    /// having chosen, so the usual reader never takes the place of his "none".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) summaries_off: bool,
     /// How the model that writes his summaries is to write them, in his own words, set on his phone; nothing
     /// for the usual text (`airband_core::summary`). Only that part of the question is his. Never logged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,6 +90,11 @@ pub(crate) struct Config {
     /// One per paired radio. Removing an entry cuts that radio off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) pairings: Vec<PairedRadio>,
+    /// What is known of each paired client beyond its secret, by its pairing's name: what kind it is, which device,
+    /// and, for one added from another client, when and by which (docs/pairing-from-phone.md). Apart from
+    /// `pairings`, so a change here never changes what is served.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) clients: std::collections::BTreeMap<String, ClientNote>,
     /// His other computers this one was introduced to by his phone, one per pair ([`airband_core::peer`]): what
     /// lets an agent here ask an agent there. Each pair's secret is kept as every secret is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -150,11 +165,52 @@ pub(crate) struct StoredKey {
     pub(crate) secret: Secret,
 }
 
+/// What reads until he chooses, on every kind of computer: Claude Haiku through Claude Code on this computer,
+/// with his own Claude login. Used only when it is here ([`crate::programs::reader_here`]).
+pub(crate) fn usual_reader() -> Summarizer {
+    Use::of("claude", "haiku")
+}
+
+/// Where he has said what reads, as these settings have it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReaderChoice {
+    /// He never has: no provider is named and he did not choose none.
+    Never,
+    /// He chose that nothing reads.
+    Nothing,
+    /// He chose a provider (one this build may lack).
+    Provider,
+}
+
 impl Config {
+    /// Where he has said what reads.
+    pub(crate) fn reader_choice(&self) -> ReaderChoice {
+        match (self.summarizer.kind.is_empty(), self.summaries_off) {
+            (false, _) => ReaderChoice::Provider,
+            (true, true) => ReaderChoice::Nothing,
+            (true, false) => ReaderChoice::Never,
+        }
+    }
+    /// What he chose to read: a provider, or none (`Use::default()`), which is kept as his choice.
+    pub(crate) fn choose_reader(&mut self, chosen: Summarizer) {
+        self.summaries_off = chosen.kind.is_empty();
+        self.summarizer = chosen;
+    }
+    /// Until he has chosen what reads, the usual reader when `here` says it is on this computer. Never in place
+    /// of a choice of his, "none" included. Done as the settings are read; reading writes nothing, and the next
+    /// change to the settings writes it with the rest.
+    pub(crate) fn with_usual_reader(&mut self, here: impl FnOnce(&Summarizer) -> bool) {
+        if self.reader_choice() == ReaderChoice::Never {
+            let usual = usual_reader();
+            if here(&usual) {
+                self.summarizer = usual;
+            }
+        }
+    }
     /// Whether the keys were read with these settings: the one refusal, for whatever needs them.
     pub(crate) fn keys_read(&self) -> Result<(), String> {
         match &self.keyless {
-            Some(why) => Err(format!("airband's keys are in the keychain and could not be read here ({why})")),
+            Some(why) => Err(format!("airband's keys could not be read here ({why})")),
             None => Ok(()),
         }
     }
@@ -194,6 +250,26 @@ pub(crate) struct PairedRadio {
     pub(crate) name: String,
     /// 32 random bytes as hex, shared with that radio and nobody else, the relay included.
     pub(crate) secret: Secret,
+}
+
+/// What is known of one paired client beyond its secret. Every field is optional: a pairing made by `airband
+/// pair` has none until its client says which device it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ClientNote {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<airband_core::join::ClientKind>,
+    /// The device id it says it is: a label that groups its pairings on his computers, never who it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) device: Option<String>,
+    /// When it was added from another client, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) added: Option<u64>,
+    /// The pairing name of the client that added it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) added_by: Option<String>,
+    /// A hash of the one-time key it was added for: the same key asked again gets this pairing again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) key: Option<String>,
 }
 
 /// Another of his computers, as his phone introduced it to this one.

@@ -362,7 +362,7 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     // then it asks back in the same conversation, and is still waiting on the answer
     {
         let mut inner = app.change();
-        line(&mut inner, "m-out", "mac · shop → windows · airband".into(), None, "Did the build pass?", peer_line("th1", Some("a1"), false));
+        line(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)));
     }
     app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
     // and a conversation of its own, which is not in it
@@ -387,6 +387,18 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     let asked = peer_of(thread.turns[0].id.as_str()).unwrap();
     assert_eq!((asked.thread.as_str(), asked.agent.as_ref().map(|a| a.as_str()), asked.own_answer), ("th1", Some("a1"), false));
     assert!(peer_of(thread.turns[1].id.as_str()).unwrap().own_answer);
+    // and who wrote it to whom, as typed ends: the agent there by the id it sent, the agent here by its own
+    let a1 = here_name(&app.read(), "a1").unwrap();
+    let (there, here) = (there_end("windows", "airband one", Some("w1")), here_end("mac", &a1, Some("a1")));
+    assert_eq!((asked.writer.as_ref(), asked.reader.as_ref()), (Some(&there), Some(&here)), "asked from there");
+    let answered = peer_of(thread.turns[1].id.as_str()).unwrap();
+    assert_eq!((answered.writer.as_ref(), answered.reader.as_ref()), (Some(&here), Some(&there)), "answered from here");
+    // the words that stand for them, for what is said rather than drawn, are made from those ends
+    let from_of = |id: &str| {
+        let inner = app.read();
+        inner.entry(id).map(|e| inner.message(e).from)
+    };
+    assert_eq!(from_of(thread.turns[0].id.as_str()), Some(PeerLine::said(&there, &here)));
     // one this computer has none of is gone
     let (status, _) = radio_get(router, "/v1/radio/thread/nothing").await;
     assert_eq!(status, Refusal::Gone.status());
@@ -442,7 +454,10 @@ async fn a_message_to_an_agent_here_is_delivered_here_and_its_answer_comes_back(
     let (app, ways) = tower_linked("own-send", "mac", "pc-ab", "a");
     agent(&app, "a1", "/w/airband");
     agent(&app, "a2", "/w/airband");
-    let (one, two) = (here_name(&app.read(), "a1").unwrap(), here_name(&app.read(), "a2").unwrap());
+    let (one, two) = {
+        let inner = app.read();
+        (here_name(&inner, "a1").unwrap(), here_name(&inner, "a2").unwrap())
+    };
     let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{two}")).unwrap(), WORDS).await;
     assert_eq!((t.note.refused.as_ref(), t.to.computer.as_str(), t.to.agent.as_str()), (None, "mac", two.as_str()), "{t:?}");
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
@@ -484,7 +499,12 @@ async fn a_name_more_than_one_agent_answers_to_sends_nothing_and_names_them() {
     agent(&mac, "a1", "/w/shop");
     agent(&mac, "a2", "/w/airband");
     agent(&pc, "p1", "/w/airband");
-    let (two, there) = (here_name(&mac.read(), "a2").unwrap(), here_name(&pc.read(), "p1").unwrap());
+    agent(&pc, "p2", "/w/site");
+    let two = here_name(&mac.read(), "a2").unwrap();
+    let (there, only_there) = {
+        let inner = pc.read();
+        (here_name(&inner, "p1").unwrap(), here_name(&inner, "p2").unwrap())
+    };
     let t = send_to(&mac, "a1", peer::Address::anywhere("airband"), WORDS).await;
     assert_eq!(t.state, TaskState::Rejected);
     let Some(Refused::Several { mut names }) = t.note.refused else { panic!("{t:?}") };
@@ -492,12 +512,33 @@ async fn a_name_more_than_one_agent_answers_to_sends_nothing_and_names_them() {
     assert_eq!(names, vec![format!("mac/{two}"), format!("pc-ac/{there}")]);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(crate::lock::held(&mac_ways.0).is_empty() && crate::lock::held(&pc_ways.0).is_empty(), "nothing was delivered");
-    // a name only the other computer's agent has finds it there
+    // the same callsign on both (each team counts its own) is as ambiguous as a team's name
     let t = send_to(&mac, "a1", peer::Address::anywhere(&there), WORDS).await;
+    assert!(matches!(t.note.refused, Some(Refused::Several { .. })), "{t:?}");
+    // a name only the other computer's agent has finds it there
+    let t = send_to(&mac, "a1", peer::Address::anywhere(&only_there), WORDS).await;
     assert_eq!((t.note.refused.as_ref(), t.to.computer.as_str()), (None, "pc-ac"), "{t:?}");
-    until(|| crate::lock::held(&pc_ways.0).iter().any(|(to, _)| to == "p1")).await;
+    until(|| crate::lock::held(&pc_ways.0).iter().any(|(to, _)| to == "p2")).await;
     // and one nobody has finds nobody, and says who there is
     let t = send_to(&mac, "a1", peer::Address::anywhere("nobody"), WORDS).await;
     let Some(Refused::NoSuchAgent { names }) = t.note.refused else { panic!("{t:?}") };
     assert!(names.contains(&format!("mac/{two}")) && names.contains(&format!("pc-ac/{there}")), "{names:?}");
+}
+
+/// A message between agents is recorded as a quiet note that is still to be summed up like an agent's report:
+/// its line is the opening, folded, until the model has read it, and the judge is told it is between agents.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
+    let (app, _) = tower("peer-summed");
+    let long = format!("{WORDS}. Merged the importer. The tests pass. {}", "Then the notes for the release, and the site. ".repeat(12));
+    {
+        let mut inner = app.change();
+        line(&mut inner, "m-out", None, &long, peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)));
+    }
+    let inner = app.read();
+    let e = inner.entry("m-out").unwrap();
+    assert_eq!((e.kind, e.short.as_deref(), e.aloud.clone(), e.agent.as_deref()), (Some(Kind::Fyi), None, Aloud::No, None), "a note, read by nobody aloud and waking nobody");
+    assert!(inner.item(e).peer, "summed up as a message between agents");
+    let m = inner.message(e);
+    assert!(m.long && m.text.chars().count() < long.chars().count() && !m.news, "folded until summed up");
 }

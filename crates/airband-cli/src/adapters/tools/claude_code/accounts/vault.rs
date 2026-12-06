@@ -167,6 +167,14 @@ impl Files {
         let plain = crate::vault::open_apart(&sealed, SEALED_AS).map_err(|e| format!("the saved logins cannot be opened: {e}"))?;
         serde_json::from_slice(&plain).map_err(|_| "the saved logins cannot be read".to_string())
     }
+    /// Saved logins sealed by this machine's id alone, sealed again under a secret of his own where this run has
+    /// one (`crate::vault::stronger_apart`). True when they were; the file is as it was when they were not.
+    pub(super) fn strengthen(&self) -> Res<bool> {
+        let Some(sealed) = airband_io::files::read_bytes(&self.sealed).map_err(|e| format!("cannot read the saved logins: {e}"))? else { return Ok(false) };
+        let Some(again) = crate::vault::stronger_apart(&sealed, SEALED_AS).map_err(|e| format!("the saved logins could not be sealed again: {e}"))? else { return Ok(false) };
+        config::write_private(&self.sealed, again).map_err(|e| format!("cannot write the saved logins: {e}"))?;
+        Ok(true)
+    }
     fn put_logins(&self, logins: &std::collections::BTreeMap<String, String>) -> Res<()> {
         let sealed = crate::vault::seal_apart(&serde_json::to_vec(logins).map_err(|e| e.to_string())?, SEALED_AS).map_err(|e| format!("the saved logins could not be sealed: {e}"))?;
         config::write_private(&self.sealed, sealed).map_err(|e| format!("cannot write the saved logins: {e}"))

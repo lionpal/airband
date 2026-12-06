@@ -150,7 +150,7 @@ async fn start(app: &Arc<App>, peer: &config::Peer, o: &Offered, arrived: Arrive
         let callsign = inner.find(&o.agent).map(|s| s.callsign.text()).unwrap_or_else(|| o.callsign.clone());
         if let Some(s) = inner.find(&o.agent).cloned() {
             let said = format!("Moved here from {from}.");
-            inner.record(Entry { short: Some(said.clone()), ..Entry::said(config::random_hex(8), &s, Some(Kind::Fyi), said) });
+            inner.record(Entry { short: Some(said.clone()), ..Entry::said(config::random_hex(8), &s, Some(Kind::Report), said) });
         }
         inner.tell();
         callsign

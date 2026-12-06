@@ -12,6 +12,10 @@
 # `git config core.hooksPath .githooks`). CI on GitHub runs on every push too: every system the tower is meant
 # for, the phone build, and the end-to-end suites that need no model.
 set -e
+# Run by `git push` in a linked worktree, git hands its hook the repository by name (GIT_DIR and its kin), and
+# every git a test starts would then act on this repository and not on the test's own: one `git init --bare` in
+# a test made the real one bare. The tests get none of it.
+unset $(git rev-parse --local-env-vars 2>/dev/null) 2>/dev/null || true
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 # the linter first: a warning from it fails the check
@@ -31,7 +35,22 @@ for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
     exit 1
   fi
   t=$(printf '%s' "$target" | tr - _)
-  env -u RUSTC_WRAPPER "CC_$t=/usr/bin/true" "AR_$t=$none/ar" cargo clippy -q --workspace --all-targets --target "$target" -- -D warnings
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*)
+      # On Windows, under Git Bash: its own target is read with its own compiler, and the stand-ins for Linux are
+      # batch files, as a build script there cannot start a shell script
+      if [ "$target" = x86_64-pc-windows-msvc ]; then
+        cargo clippy -q --workspace --all-targets --target "$target" -- -D warnings
+        continue
+      fi
+      printf '@exit /b 0
+' >"$none/cc.cmd"
+      printf '@if not "%%~2"=="" type nul >"%%~2"
+' >"$none/ar.cmd"
+      env -u RUSTC_WRAPPER "CC_$t=$(cygpath -w "$none/cc.cmd")" "AR_$t=$(cygpath -w "$none/ar.cmd")" cargo clippy -q --workspace --all-targets --target "$target" -- -D warnings
+      ;;
+    *) env -u RUSTC_WRAPPER "CC_$t=/usr/bin/true" "AR_$t=$none/ar" cargo clippy -q --workspace --all-targets --target "$target" -- -D warnings ;;
+  esac
 done
 cargo test -q --release -p airband-core -p airband-io -p airband-relay -p airband-radio -p airband-cli
 [ "$1" = "--full" ] || exit 0

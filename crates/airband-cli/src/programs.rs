@@ -90,6 +90,37 @@ pub(crate) fn needed(cfg: &Config) -> Vec<Program> {
     out
 }
 
+/// Whether a reader can run on this computer as it is: the coding tool whose sign-in it uses (its offer's
+/// `login`), when it uses one, is used here, and the program it starts by name, when it starts one, is found on
+/// `path`. A reader that is a service is always here.
+pub(crate) fn reader_here(reader: &config::Summarizer, path: &OsStr) -> bool {
+    let Some((_, offer)) = reader.offer(airband_core::providers::Job::Summary) else { return false };
+    let signed_in_here = offer.login.is_empty() || crate::adapters::tool_row(&offer.login).is_some_and(used_here);
+    signed_in_here && crate::tower::judge::summary_program(reader).is_none_or(|program| found(&program, path).is_some())
+}
+
+/// The PATH a reader's program is looked for on: the one the tower starts programs with ([`own_path`]). A test
+/// never looks on his: it gets the one it put in place (`tests_path::set`), else none.
+pub(crate) fn reader_path() -> OsString {
+    #[cfg(test)]
+    return tests_path::get();
+    #[cfg(not(test))]
+    own_path()
+}
+
+#[cfg(test)]
+pub(crate) mod tests_path {
+    use std::ffi::OsString;
+    thread_local!(static PATH: std::cell::RefCell<OsString> = const { std::cell::RefCell::new(OsString::new()) });
+    /// Give this test thread a PATH of its own.
+    pub(crate) fn set(path: OsString) {
+        PATH.with(|p| *p.borrow_mut() = path);
+    }
+    pub(crate) fn get() -> OsString {
+        PATH.with(|p| p.borrow().clone())
+    }
+}
+
 /// A coding tool is used on this computer when the folder it keeps its own files in is here, as its row places
 /// it: its home (moved or usual), and the folder in it its row names, when it names one.
 fn used_here(tool: &airband_core::catalog::Tool) -> bool {
@@ -279,7 +310,6 @@ pub(crate) fn missing(shell: &Path, unfound: &[Program]) -> String {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn home(name: &str) -> PathBuf {
         let home = std::env::temp_dir().join(format!("airband-programs-{name}-{}-{}", std::process::id(), config::random_hex(4)));
         airband_io::files::make_folder(&home).unwrap();
@@ -432,6 +462,86 @@ mod tests {
         for other in &others {
             assert!(all.iter().any(|p| p == other) && !usual.iter().any(|p| p == other), "{other}");
         }
+        airband_io::files::remove_folder(&home).ok();
+    }
+
+    /// A program of this name in `dir` that the system runs, as the coding tool's installer leaves it: on
+    /// Windows a `.cmd` shim, as npm makes, found by its ending (PATHEXT); elsewhere a file that may be run.
+    fn installed(dir: &Path, name: &str) {
+        airband_io::files::make_folder(dir).unwrap();
+        #[cfg(windows)]
+        airband_io::files::write_atomic(&dir.join(format!("{name}.cmd")), "@echo off\r\n").unwrap();
+        #[cfg(not(windows))]
+        {
+            let p = dir.join(name);
+            airband_io::files::write_atomic(&p, "#!/bin/sh\n").unwrap();
+            airband_io::files::set_mode(&p, 0o755).unwrap();
+        }
+    }
+
+    /// The settings as read from a file with this text.
+    fn read(home: &Path, text: &str) -> config::Config {
+        let file = home.join("config.json");
+        airband_io::files::write_atomic(&file, text).unwrap();
+        config::read_from(&file).unwrap().unwrap()
+    }
+
+    /// Until he has chosen what reads, every kind of computer with Claude Code on it reads with Claude Haiku
+    /// through it, as the Macs whose settings were written while that was the default do; his own choice,
+    /// "none" included, is never taken from him.
+    #[test]
+    fn until_he_chooses_claude_haiku_reads_where_claude_code_is_here() {
+        let home = home("usual-reader");
+        config::tests_home::set(home.clone());
+        crate::adapters::test_env::clear();
+        let bin = home.join("bin");
+        let usual = config::usual_reader();
+        let tool = usual.offer(airband_core::providers::Job::Summary).map(|(_, o)| o.login.clone()).expect("the usual reader is a row of this build");
+        let program = crate::tower::judge::summary_program(&usual).expect("the usual reader runs a program");
+        // the catalogue still has it: Claude Code's sign-in, its own program
+        assert_eq!((tool.as_str(), (usual.kind.as_str(), usual.offer.as_str())), ("claude-code", ("claude", "haiku")));
+        tests_path::set(std::env::join_paths([&bin]).unwrap());
+
+        // not here: nothing reads, as before
+        assert!(read(&home, "{}").summarizer.is_none(), "no Claude Code at all");
+        installed(&bin, &program);
+        assert!(read(&home, "{}").summarizer.is_none(), "its program, and never signed in on this computer");
+        airband_io::files::remove_folder(&bin).unwrap();
+        airband_io::files::make_folder(&crate::adapters::tool_home(&tool)).unwrap();
+        assert!(read(&home, "{}").summarizer.is_none(), "signed in once, and its program is not on the PATH");
+
+        // here: Claude Haiku reads, with no settings at all, and with what the Windows tower wrote before (an
+        // empty provider, which no choice of his ever was)
+        installed(&bin, &program);
+        assert!(reader_here(&usual, &reader_path()));
+        for never in ["{}", r#"{"summarizer":{"kind":""}}"#] {
+            let cfg = read(&home, never);
+            assert_eq!(cfg.summarizer, usual, "{never}");
+            assert!(needed(&cfg).iter().any(|p| p.program == program && p.uses.contains(&Use::Summaries)), "install looks for its program");
+        }
+
+        // his "none" stays none, and is written as his
+        let mut cfg = read(&home, "{}");
+        cfg.choose_reader(config::Summarizer::default());
+        let (doc, _) = config::secret::seal(&cfg).unwrap();
+        assert_eq!((doc["summaries_off"].clone(), doc["summarizer"]["kind"].clone()), (serde_json::json!(true), serde_json::json!("")));
+        let cfg = read(&home, &serde_json::json!({ "summarizer": doc["summarizer"], "summaries_off": doc["summaries_off"] }).to_string());
+        assert!(cfg.summarizer.is_none() && cfg.reader_choice() == config::ReaderChoice::Nothing);
+        // the end-to-end suites' way of saying none, a provider this build lacks, is a choice too
+        assert!(read(&home, r#"{"summarizer":{"kind":"none"}}"#).summarizer.is_none());
+
+        // any other choice of his is kept, and choosing one again takes back his "none"
+        let other = read(&home, r#"{"summarizer":{"kind":"command","offer":"own","argv":["my-reader"]},"summaries_off":true}"#);
+        assert_eq!((other.summarizer.kind.as_str(), other.summarizer.offer.as_str(), other.reader_choice()), ("command", "own", config::ReaderChoice::Provider));
+        let mut cfg = read(&home, r#"{"summarizer":{"kind":""},"summaries_off":true}"#);
+        cfg.choose_reader(config::Summarizer::of("command", "own"));
+        assert!(!cfg.summaries_off && config::secret::seal(&cfg).unwrap().0.get("summaries_off").is_none());
+        // a choice of the usual one is his too: it stays when Claude Code goes
+        cfg.choose_reader(usual.clone());
+        airband_io::files::remove_folder(&bin).unwrap();
+        let (doc, _) = config::secret::seal(&cfg).unwrap();
+        assert_eq!(read(&home, &serde_json::json!({ "summarizer": doc["summarizer"] }).to_string()).summarizer, usual);
+        tests_path::set(OsString::new());
         airband_io::files::remove_folder(&home).ok();
     }
 }

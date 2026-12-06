@@ -36,6 +36,17 @@ pub(crate) struct Keep {
     pub(crate) bytes: u64,
 }
 pub(crate) const KEEP: Keep = Keep { takes: 20, bytes: 64 * 1024 * 1024 };
+/// The longest one take can be: eight hours of sound. The microphone stays open as long as he talks, and nobody
+/// talks longer than this in one go; a recording past it was left by something gone wrong (a capture that never
+/// ended), and is not played: a computer reading it would run out of memory, and nothing in it is his words.
+pub(crate) const LONGEST_SECONDS: u64 = 8 * 60 * 60;
+/// The most of a recording read at once to be played ([`Takes::part`]): a host asks for a few seconds at a time.
+pub(crate) const PART_MOST: u32 = 1024 * 1024;
+
+/// Can a recording of this many bytes be a take ([`LONGEST_SECONDS`])?
+pub(crate) fn could_be_a_take(bytes: u64) -> bool {
+    bytes <= LONGEST_SECONDS * u64::from(crate::ears::RATE) * 2
+}
 /// How much sound is written between flushes to the disk: about a second. A piece written and not yet flushed
 /// is still the system's to write if the app is killed.
 /// How long a call waits, once his computer has his words, for it to say what came of them before he is told it
@@ -130,12 +141,15 @@ impl std::fmt::Debug for Stage {
 }
 
 /// Where his words go, as he aimed them when he spoke: the message he answered, the room and the agent he was
-/// looking at. Ids only.
+/// looking at, and the agent's message to him that was the newest when the microphone opened. Ids only.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Aim {
     pub(crate) re: Option<String>,
     pub(crate) room: Option<String>,
     pub(crate) agent: Option<String>,
+    /// Kept with the take, so words heard later (after the app was away, or heard again) still lean the same way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) began: Option<crate::LastToHim>,
 }
 
 /// One time he talked.
@@ -295,7 +309,11 @@ impl Takes {
             (!was && over(l)).then_some(l.takes.len())
         });
         if let Some(n) = full {
-            self.say(format!("{} is keeping {n} recordings your computer does not have yet. Let go of the ones you don't need in the chat.", self.on.your_capital()));
+            self.say(match self.on {
+                // on a PC "your computer" could be this one
+                crate::engines::DeviceKind::Pc => format!("This PC is keeping {n} recordings the computer they are for does not have yet. Let go of the ones you don't need in the chat."),
+                on => format!("{} is keeping {n} recordings your computer does not have yet. Let go of the ones you don't need in the chat.", on.your_capital()),
+            });
         }
         // the record first, then its file: a file is never without one
         let file = self.path(&id).map(|p| airband_io::files::appending(&p));
@@ -499,9 +517,9 @@ impl Takes {
 
     /// The recording of a take being heard again; nothing when it cannot be read, and it is back as it was.
     /// Whether he spoke in it is looked at again from the whole recording: a take the app closed on, or one
-    /// found with no take, was never looked at to the end.
+    /// found with no take, was never looked at to the end. One longer than a take can be is never read.
     pub(crate) fn replay(&self, id: &str) -> Option<Vec<u8>> {
-        let sound = self.path(id).and_then(|p| airband_io::files::read_bytes(&p).ok().flatten());
+        let sound = self.clip(id).and(self.path(id)).and_then(|p| airband_io::files::read_bytes(&p).ok().flatten());
         match &sound {
             None => self.back(id),
             Some(pcm) if spoken(pcm) => self.stage(id, |t| t.spoke = true),
@@ -525,11 +543,29 @@ impl Takes {
 
     /// The recording, as a WAV file to play.
     pub(crate) fn sound(&self, id: &str) -> Option<Vec<u8>> {
-        self.get(id)?;
+        self.clip(id)?;
         let pcm = self.path(id).and_then(|p| airband_io::files::read_bytes(&p).ok().flatten())?;
         let mut wav = crate::hears::wav_header(crate::ears::RATE, Some(pcm.len() as u32));
         wav.extend_from_slice(&pcm);
         Some(wav)
+    }
+
+    /// How long the recording is, in bytes of its sound (16-bit mono at [`crate::ears::RATE`]), to be played a
+    /// part at a time ([`Takes::part`]) and never read whole. Nothing when it is no longer kept, cannot be read,
+    /// or is longer than a take can be ([`could_be_a_take`]).
+    pub(crate) fn clip(&self, id: &str) -> Option<u64> {
+        self.get(id)?;
+        let bytes = airband_io::files::metadata(&self.path(id)?).ok()?.len();
+        could_be_a_take(bytes).then_some(bytes)
+    }
+
+    /// Up to `length` bytes of the recording's sound from `from` (at most [`PART_MOST`]), on a whole sample:
+    /// empty past its end. Nothing when it is not kept, or cannot be read.
+    pub(crate) fn part(&self, id: &str, from: u64, length: u32) -> Option<Vec<u8>> {
+        self.get(id)?;
+        let mut part = airband_io::files::read_part(&self.path(id)?, from, u64::from(length.min(PART_MOST) & !1)).ok()?;
+        part.truncate(part.len() & !1);
+        Some(part)
     }
 }
 

@@ -165,12 +165,15 @@ with Suite("windows") as s:
         settings = os.path.join(claude, "settings.json")
         hooks = json.load(open(settings)) if os.path.exists(settings) else {}
         ours = [h for groups in hooks.get("hooks", {}).values() for g in groups for h in g["hooks"]]
-        s.check("Claude Code is given hooks it runs in PowerShell", ours and all(h.get("shell") == "powershell" for h in ours), ours)
+        s.check("Claude Code is given hooks that name no shell", ours and not any("shell" in h for h in ours), ours)
         starts = next((g["hooks"][0] for g in hooks.get("hooks", {}).get("SessionStart", [])), None)
         if s.check("one of them is for a session starting", starts):
-            # what Claude Code hands a hook on its standard input reaches airband through PowerShell
+            # what Claude Code hands a hook on its standard input reaches airband: started with no shell when the
+            # hook lists its arguments, as a Claude Code that can does; otherwise in Git Bash, its shell
             told = json.dumps({"hook_event_name": "SessionStart", "session_id": "hooked-session", "cwd": barn, "source": "startup"})
-            ran = subprocess.run(["powershell", "-NoProfile", "-Command", starts["command"]], env=tower.env, input=told, capture_output=True, text=True)
-            s.check("and PowerShell runs that command as written, handing it what Claude Code said", ran.returncode == 0 and until(lambda: [a for a in tower.roster() if a.get("id") == "hooked-session"], 10), ran.stderr[-500:])
+            git_bash = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Git", "bin", "bash.exe")
+            run = [starts["command"], *starts["args"]] if "args" in starts else [git_bash, "-c", starts["command"]]
+            ran = subprocess.run(run, env=tower.env, input=told, capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            s.check("and it runs as written, handed what Claude Code said", ran.returncode == 0 and until(lambda: [a for a in tower.roster() if a.get("id") == "hooked-session"], 10), (run, ran.stderr[-500:]))
         uninstall = tower.run("uninstall")
         s.check("airband uninstall ends the task and takes it out", uninstall.returncode == 0 and until(lambda: tower.status() is None, 15) and not task_there(), uninstall.stdout + uninstall.stderr)

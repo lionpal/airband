@@ -20,9 +20,13 @@ pub(crate) const LINKS: &str = "airband.links";
 /// Apple's systems give for it (`errSecDecode`), as the app gave it before.
 pub const UNDECODABLE: i32 = -26275;
 
-/// What he is told when his keys cannot be read yet (the device has not been unlocked since it started).
+/// What he is told when his keys cannot be read yet (the device has not been unlocked since it started; a PC
+/// has no such lock, and can only be asked again).
 pub(crate) fn keys_unread(on: DeviceKind) -> String {
-    format!("Can\u{2019}t read your keys yet. Unlock {} and try again.", on.your())
+    match on {
+        DeviceKind::Pc => "Can\u{2019}t read your keys right now. Try again.".into(),
+        _ => format!("Can\u{2019}t read your keys yet. Unlock {} and try again.", on.your()),
+    }
 }
 /// What he is told when a key could not be kept.
 pub(crate) fn key_not_kept(on: DeviceKind) -> String {

@@ -65,7 +65,7 @@ pub(crate) struct Agent {
 
 impl Agent {
     fn callsign(&self) -> Callsign {
-        Callsign { project: self.project.clone(), number: self.number.clone(), named: false }
+        Callsign { project: self.project.clone(), number: self.number.clone(), named: false, with_team: false }
     }
 }
 
@@ -188,7 +188,7 @@ impl Chat {
 
 /// A line with nothing in it but its words and whose it is.
 fn line(id: String, at: u64, text: String) -> Message {
-    Message { seq: 0, id: id.into(), at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, multiple: false, read: None, own_session: false, delivery: airband_core::radio::Delivery::Free, seen: None, permission: false, pictures: Vec::new(), files: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None, peer: None }
+    Message { seq: 0, id: id.into(), at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, multiple: false, read: None, own_session: false, delivery: airband_core::radio::Delivery::Free, seen: None, permission: false, pictures: Vec::new(), files: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None, peer: None, whole: false }
 }
 
 impl DemoTower {

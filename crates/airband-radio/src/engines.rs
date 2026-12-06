@@ -10,6 +10,8 @@ use super::*;
 use crate::models::Model;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "phonon-onnx")]
+mod phonon_onnx;
 #[cfg(feature = "phonon")]
 mod ptts;
 
@@ -42,7 +44,7 @@ pub(crate) enum Trouble {
     /// that gave back nothing.
     Said(String),
     /// What the engine's own program said: for the log, never for him.
-    #[cfg_attr(not(feature = "phonon"), allow(dead_code, reason = "made only by an engine in this build"))]
+    #[cfg_attr(not(any(feature = "phonon", feature = "phonon-onnx")), allow(dead_code, reason = "made only by an engine in this build"))]
     Engine(String),
 }
 
@@ -51,7 +53,7 @@ impl Trouble {
         Trouble::Said(why.into())
     }
     /// What an engine's program said went wrong.
-    #[cfg_attr(not(feature = "phonon"), allow(dead_code, reason = "made only by an engine in this build"))]
+    #[cfg_attr(not(any(feature = "phonon", feature = "phonon-onnx")), allow(dead_code, reason = "made only by an engine in this build"))]
     pub(crate) fn engine(e: impl std::fmt::Display) -> Trouble {
         Trouble::Engine(e.to_string())
     }
@@ -61,6 +63,8 @@ impl Trouble {
 const HERE: &[(&str, &dyn Engine)] = &[
     #[cfg(feature = "phonon")]
     ("ptts", &ptts::Ptts),
+    #[cfg(feature = "phonon-onnx")]
+    ("phonon-onnx", &phonon_onnx::PhononOnnx),
 ];
 
 /// What kind of device this runs on, as its host says: what it is called in what he is told.
@@ -69,14 +73,17 @@ pub enum DeviceKind {
     #[default]
     Phone,
     Mac,
+    /// A Windows computer, which Windows itself calls "this PC".
+    Pc,
 }
 
 impl DeviceKind {
-    /// What he calls it: "phone", "Mac".
+    /// What he calls it: "phone", "Mac", "PC".
     pub(crate) fn word(self) -> &'static str {
         match self {
             DeviceKind::Phone => "phone",
             DeviceKind::Mac => "Mac",
+            DeviceKind::Pc => "PC",
         }
     }
     /// "this phone", "this Mac".
@@ -84,6 +91,7 @@ impl DeviceKind {
         match self {
             DeviceKind::Phone => "this phone",
             DeviceKind::Mac => "this Mac",
+            DeviceKind::Pc => "this PC",
         }
     }
     /// The same, starting a sentence: "This phone", "This Mac".
@@ -91,6 +99,7 @@ impl DeviceKind {
         match self {
             DeviceKind::Phone => "This phone",
             DeviceKind::Mac => "This Mac",
+            DeviceKind::Pc => "This PC",
         }
     }
     /// "your phone", "your Mac".
@@ -98,6 +107,7 @@ impl DeviceKind {
         match self {
             DeviceKind::Phone => "your phone",
             DeviceKind::Mac => "your Mac",
+            DeviceKind::Pc => "your PC",
         }
     }
     /// The same, starting a sentence: "Your phone", "Your Mac".
@@ -105,6 +115,7 @@ impl DeviceKind {
         match self {
             DeviceKind::Phone => "Your phone",
             DeviceKind::Mac => "Your Mac",
+            DeviceKind::Pc => "Your PC",
         }
     }
 }

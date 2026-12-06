@@ -54,7 +54,7 @@ The compiler keeps some of them, so they cannot drift:
 | The tower | `crates/airband-cli/src/tower/` | What is remembered and the rules about it (`state`), events in (`intake`), importance and wording (`judge`), recipients and controls (`route`), permission (`permit`), reaching agents (`deliver`) and what a tool that took his words says later of them: held at his computer, let in, turned away (`handed`), starting new ones (`launch`), running them itself (`held`), which team one belongs in (`place`), call mode's queue (`pump`), the routes (`http`, each handler thin), what it reaches outside itself through, each a trait (`edges`), the relay connection and sealed requests (`relay_link`), waking his phone (`push`), and the jobs it keeps doing, each by name (`tasks`). The list of every module, with what each holds, is at the top of `tower/mod.rs` | Have a rule that depends on which harness an agent runs in or which client is asking |
 | Adapters | `crates/airband-cli/src/adapters/` | Turning one harness's notifications into `airband.agent/1` events, and setting that harness up to send them (`airband install` asks each adapter) | Hold a harness up, or decide anything |
 | The radio | `crates/airband-radio` | The whole client side. `desk`: every paired computer as one, what is waiting and done, where his messages go, who has the floor on a call. Under it, per computer: reaching the tower (`link`), the call loop (`call`), sending over bad connections (`outbox`), what is kept on the device (`store`), sound in and out (`voice`, `ears`), and what he says kept from first sample to last until his computer has it (`takes`). His own line is in the chat from the moment he sends it, under the id his computer's chat will give it, with his files as they look on the phone; a take-over or a poke says how it went on the screen until it is done (`desk/takeover.rs`, `desk/poke.rs`). What the tile outside the app shows (Home Screen, lock screen, a car's dashboard), from the chat and from each notification as it opens, kept in the folder the app shares with its extensions (`tile`) | Draw, make sound or capture it |
-| Hosts | `apps/apple`, `crates/airband-cli/src/terminal.rs` | Drawing the view the desk gives, playing and capturing audio, keeping pairing links and a speech key of his own safe | Decide order, routing, retries, or what counts as waiting or done |
+| Hosts | `apps/apple`, `apps/windows`, `crates/airband-cli/src/terminal.rs` | Drawing the view the desk gives, playing and capturing audio, keeping pairing links and a speech key of his own safe | Decide order, routing, retries, or what counts as waiting or done |
 | The relay | `crates/airband-relay` | Passing sealed bytes between a radio and its tower; remembering which channels exist; handing a sealed notification to a push service. Behind its `admin` feature (on by default): the admin page, the waiting list it reads and the TestFlight invites it sends | Hold a pairing key or read a message |
 | Deployment | `infra/`, `.github/workflows/` | Running the relay: one small server in us-west-2 with DynamoDB behind it (`AirbandRelayUs` in `infra/cdk.mjs`, what runs on the server in `infra/host/`), deployed by `deploy-relay.yml` on a push when what changed since the last deploy that answered (the `relay-deployed` tag, moved only by a deploy) touches what the relay is built from, as cargo says (`scripts/relay-sources.py`) | |
 
@@ -80,7 +80,7 @@ The compiler keeps some of them, so they cannot drift:
 | A better judgement of what is worth showing | `tower/judge.rs`. Try it with `airband triage < message.txt` on real messages first, then measure it against the build before with the summary eval (`tools/evals/run.py`, scored against `tools/evals/rubric.md`). | One file |
 | A better guess at who a reply is for | `tower/route/understand.rs` for the model's reading; `airband-core/src/routing/` for tags | One of two files |
 | Something else a button can tell the tower (mute, today) | A `Control` in `airband-core/src/routing/tags.rs` and its arm in `tower/route/utterance.rs` (`controlled`). A radio's button sends it as `Act::Control`, never as words. | Two files |
-| Another client (Android, Windows, a watch, a car) | A host: implement `DeskHost` (thirteen calls: four for raw audio, `changed`, `status`, `note`, `hearing`, `words`, `watching`, `device`, `run_model`, `vault`) and `Vault` (bytes under a name where the system keeps secrets: read, write, delete) over the bindings `crates/uniffi-bindgen` generates, draw `Desk.view()`, and keep the links with `pairing_links` and `keep_pairing_links`. The Swift one is `apps/apple/Sources/RadioModel.swift`. `terminal.rs` is a single-computer host on `RadioHost`. | A new folder under `apps/` |
+| Another client (Android, Windows, a watch, a car) | A host: implement `DeskHost` (thirteen calls: four for raw audio, `changed`, `status`, `note`, `hearing`, `words`, `watching`, `device`, `run_model`, `vault`) and `Vault` (bytes under a name where the system keeps secrets: read, write, delete) over the bindings `crates/uniffi-bindgen` generates, draw `Desk.view()`, and keep the links with `pairing_links` and `keep_pairing_links`. The Swift one is `apps/apple/Sources/RadioModel.swift`; the C# one, `apps/windows/Airband/Radio.cs`. What only a desktop draws (the grid, its own notifications, team colours, its words) is decided once in `airband-radio/src/desk/desktop.rs`. `terminal.rs` is a single-computer host on `RadioHost`. | A new folder under `apps/` |
 | Another transport to the tower (a local socket) | A variant of `Route` in `airband-radio/src/link.rs` | One file |
 | What happens in the demo (the pretend computer someone with none paired can try) | Its lines, in `airband-radio/src/demo/script.json`. What it answers to each request of the radio protocol is `demo.rs`, which decides and says what the tower does by the same rules (`airband-core/src/radio/rules.rs`); when it is in his list of computers is `desk/demo.rs`. The desk treats it as any computer but one capability, `Origin::his` (it is told nothing about this device). `airband-core/src/radio/contract.rs` is one script both the tower and the demo must answer the same; what the demo does not do as the tower does is listed at the top of `demo.rs`. | One file |
 | Another push service (Android's, a desktop's) | A variant of `PushService` in `airband-core/src/relay/push.rs`, a struct beside `Apns` in `airband-relay/src/push.rs` and an arm in `Push::send`. The client opens the notification with `open_notice` and reports its address with `Desk.set_push`. | Two files, and the client |
@@ -93,8 +93,12 @@ new version, which the tower answers in each version's own shape (`docs/protocol
 
 ## Settings and keys
 
-`airband setup` asks what makes summaries and tries the choice with a real call. What listens and what speaks
-are chosen in the app and run on the phone: nothing of either is set or done on the computer.
+`airband setup` asks what makes summaries and tries the choice with a real call. Until he has chosen, every
+computer with Claude Code on it (its folder, and its program on the tower's PATH) reads with Claude Haiku through
+it (`config::usual_reader`, applied as the settings are read; the next change to them writes it), on a Mac, Linux
+or Windows alike. A "none" he chose is kept apart from never choosing (`summaries_off`, `config::ReaderChoice`)
+and is never replaced. What listens and what speaks are chosen in the app and run on the phone: nothing of
+either is set or done on the computer.
 A provider is one file under `catalog/providers/`: what it can do, whether it needs a key, and what else it
 has to be told.
 
@@ -102,12 +106,22 @@ A key is kept once in `keys` in `~/.airband/config.json`, under its provider's i
 is read with its provider's key and never writes it. `airband keys` lists keys by name and use and never shows one.
 
 No secret is written in that file. Each is a `config::Secret`, which is written only sealed: as the name it is
-kept under (`{"kept": "<name>"}`), with the secret itself kept encrypted (`vault.rs`), in one of two stores behind the same three calls (`get`, `put`, `settle`):
+kept under (`{"kept": "<name>"}`), with the secret itself kept encrypted (`vault.rs`), in one of two stores behind the same calls (`get`, `put`, `settle`, `strengthen`):
 
 | Store | Used by | Encrypted with |
 |---|---|---|
 | The login keychain, one item | a build signed with a developer certificate (`scripts/sign-mac.sh`) on a Mac | his login password, by the system. Read without a prompt only by the same signed program |
-| `~/.airband/keys.sealed` | everything else: Linux, Windows, an unsigned build. A signed build whose keychain will not take the keys says so and keeps nothing; a machine with no id of its own keeps nothing either | ChaCha20-Poly1305, with a key made from the machine's own id and a salt beside the file. A copy on another machine or in a backup opens nothing; a program running as him on this machine can still read it |
+| `~/.airband/keys.sealed`, under his own | Windows; Linux where the session's bus has a login keyring (the Secret Service) unlocked | Inside the machine's seal (below), the keys sealed again (`vault/held.rs`): on Windows by the Data Protection API for him alone, which opens them only in a session he signed in to with his password, PIN or face (at the computer, over Remote Desktop, the task that starts airband at sign-in; not SSH signed in with a key, nor a service); on Linux with ChaCha20-Poly1305 and a key kept in his login keyring, given only while it is unlocked. Version 2 of the keys (`airband.kept.keys/2`) |
+| `~/.airband/keys.sealed`, the weaker form | a Linux server with no keyring, an unsigned build on a Mac, and Windows until the tower first starts there (below). A signed build whose keychain will not take the keys says so and keeps nothing; a machine with no id of its own keeps nothing either | ChaCha20-Poly1305, with a key made from the machine's own id and a salt beside the file. A copy on another machine opens nothing; but the id is no secret, so anyone with a copy of the folder and the id can, and so can any program running as him. `airband keys`, `airband status`, setup and the tower's log say so, and why |
+
+Keys sealed by the id alone (by an airband from before, or where nothing of his own was there) are sealed again
+under his own when the tower starts where it can (`vault::strengthen`), and by any change of them made there:
+written beside the file, read back, and only then put in its place, so a step that fails leaves the file as it
+was. The saved Claude Code logins (`logins.sealed`, `vault::seal_apart`) are sealed again the same way. Once under
+his own, the keys are never sealed by the id alone again: where it will not open them, what needs them says why
+and what to do, and the tower on Linux waits for the keyring to be unlocked rather than stopping. An airband that
+reads the keys only up to version 1 sees version 2 as newer: it neither reads them nor writes over them, and says
+to run the newer airband. (One from before keys had versions would take the file for damaged.)
 
 The loopback token, which hooks and commands on this computer show the tower, always stays in the settings
 file: it opens nothing from outside, and a shell over SSH cannot read the keychain.
@@ -139,7 +153,7 @@ relay lends nothing.
 |---|---|---|---|
 | Outbound: text to audio | `Synth` (text in, PCM out a piece at a time), one file for each under `airband-radio/src/voices/` | `airband-radio/src/mouth.rs` makes the calls, on the phone | Any service that speaks OpenAI's `/audio/speech` (a row); services with a route of their own by the protocol's name (`generate-content`, `ssml`, `timed-stream`, `bidi`), every address and header from the row |
 | Outbound, made on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by its engine (`engines/ptts.rs`) | Phonon (Gradium, open weights, no key) |
-| Inbound, on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by the host's engine `phonon-coreml` (`run_model`) | Phonon 2.5 English (Fermion Research, open weights, no key) |
+| Inbound, on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by the host's engine `phonon-coreml` (`run_model`); on Windows by the core's own `engines/phonon_onnx.rs` (ONNX Runtime), from the same numbers, its row a `form_of` the phone's | Phonon 2.5 English (Fermion Research, open weights, no key) |
 | Inbound, live as he speaks | a dialect: a file under `airband-radio/src/ears/` and a line of `LISTENERS` | `airband-radio/src/ears.rs` | by the protocol's name (`usp`, `bidi`, `chunks`); which company speaks it is the row's to say |
 | Inbound, a finished recording | `transcribe` (a WAV in, words out), a line of `UPLOADS` | `airband-radio/src/hears.rs` | Any service that speaks OpenAI's `/audio/transcriptions` (a row) |
 

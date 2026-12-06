@@ -24,9 +24,13 @@ pub(super) struct Marks {
     #[serde(default)]
     pub(super) main: Option<StationId>,
     /// The picture he picked for each computer, by its [`DeskComputer::id`]. One he has not picked for is
-    /// drawn by its shape.
+    /// drawn by its shape. Only pictures an older build reads: one it does not is here as a plain computer, and
+    /// in `newer_pictures` as it is, so the app put back to an older version still reads this file.
     #[serde(default)]
     pub(super) pictures: BTreeMap<String, ComputerPicture>,
+    /// His picks an older build does not read ([`ComputerPicture::read_by_older`]), over `pictures`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) newer_pictures: BTreeMap<String, ComputerPicture>,
 }
 
 /// `read.json` (`airband.kept.read/1`; version 0, from before versions, has the same shape).
@@ -40,11 +44,30 @@ impl Marks {
     fn begun() -> Marks {
         Marks { since: airband_core::clock::now_ms(), ..Marks::default() }
     }
+    /// The picture he picked for a computer, by its [`DeskComputer::id`].
+    pub(super) fn picture(&self, computer: &str) -> Option<ComputerPicture> {
+        self.newer_pictures.get(computer).or_else(|| self.pictures.get(computer)).copied()
+    }
+    pub(super) fn set_picture(&mut self, computer: String, picture: ComputerPicture) {
+        if picture.read_by_older() {
+            self.newer_pictures.remove(&computer);
+            self.pictures.insert(computer, picture);
+        } else {
+            self.pictures.insert(computer.clone(), ComputerPicture::Plain);
+            self.newer_pictures.insert(computer, picture);
+        }
+    }
 }
 
 impl crate::kept::Rejoin for Marks {
     /// What was read since is kept over what the file held, and so is a main computer chosen since.
     fn rejoin(&mut self, since: Marks) {
+        // his picks since, each as he made it, whichever of the two maps it is kept in
+        for computer in since.pictures.keys() {
+            if let Some(picture) = since.picture(computer) {
+                self.set_picture(computer.clone(), picture);
+            }
+        }
         for (agent, at) in since.upto {
             let mine = self.upto.entry(agent).or_insert(at);
             *mine = (*mine).max(at);
@@ -53,7 +76,6 @@ impl crate::kept::Rejoin for Marks {
         if since.main.is_some() {
             self.main = since.main;
         }
-        self.pictures.extend(since.pictures);
     }
 }
 
@@ -104,7 +126,7 @@ impl Desk {
     pub fn set_computer_picture(&self, computer: String, picture: ComputerPicture) {
         let lost = {
             let mut state = self.shared.state.lock().unwrap();
-            state.read.marks.pictures.insert(computer, picture);
+            state.read.marks.set_picture(computer, picture);
             state.read.keep()
         };
         if let Some(lost) = lost.write(self.shared.chooser.kind()) {
@@ -232,7 +254,7 @@ impl Desk {
             Some(p) => !p.agents.is_empty() && agent.as_ref().is_none_or(|a| p.agents.contains(a)) && room.as_ref().is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && p.agents.contains(&x.id))),
             None => !m.fyi && here(m),
         };
-        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| shown(m)).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
+        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| shown(m)).cloned().map(|m| { let open = state.is_open(&m.id) && !answering.contains(&m.id); m.opened(open) }).collect();
         let extra = feed.len().saturating_sub(FEED_SHOWN);
         feed.drain(..extra);
         // what the notifications brought while the app was away, in their words until the chat has it
@@ -245,7 +267,7 @@ impl Desk {
         let behind: Vec<ChatMessage> = if room.is_none() && agent.is_none() {
             Vec::new()
         } else {
-            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).cloned().map(|m| ChatMessage { open: state.is_open(&m.id) && !answering.contains(&m.id), ..m }).collect();
+            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).cloned().map(|m| { let open = state.is_open(&m.id) && !answering.contains(&m.id); m.opened(open) }).collect();
             behind.extend(on_its_way(&state, &agents));
             behind.drain(..behind.len().saturating_sub(BEHIND_SHOWN));
             behind
@@ -621,6 +643,9 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         news: false,
         sending: true,
         peer: None,
+        writer: ChatWho::default(),
+        reader: None,
+        starts: Fold::Folded,
     }
 }
 

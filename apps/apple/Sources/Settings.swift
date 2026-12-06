@@ -54,11 +54,6 @@ struct SetupView: View {
                 } footer: {
                     Text("Messages read aloud stay short.")
                 }
-                #if os(macOS)
-                Section {
-                    OpenAtLogin()
-                }
-                #endif
                 if !model.computers.isEmpty && !model.view.demo {
                     Section {
                         // off until he turns it on; on, his computers are introduced to each other
@@ -78,22 +73,27 @@ struct SetupView: View {
                     if model.view.severalComputers {
                         Picker("Default computer", selection: Binding(get: { model.view.mainComputer ?? "" }, set: { model.setMainComputer($0) })) {
                             if model.view.mainComputer == nil { Text("Not chosen").tag("") }
-                            ForEach(model.computers, id: \.self) { c in Label(c.name, systemImage: RadioModel.symbol(c.picture)).tag(c.id) }
+                            ForEach(model.computers, id: \.self) { c in Label(c.name, glyph: RadioModel.glyph(c.picture)).tag(c.id) }
                         }
                     }
                     ForEach(model.computers, id: \.id) { c in
                         HStack(spacing: 12) {
                             Picker(selection: Binding(get: { c.picture }, set: { model.setPicture($0, of: c.id) })) {
-                                ForEach(RadioModel.computerPictures, id: \.self) { picture in Image(systemName: RadioModel.symbol(picture)).tag(picture) }
+                                ForEach([false, true], id: \.self) { fun in
+                                    Section(fun ? "Fun" : "Computers") {
+                                        ForEach(RadioModel.pictures.filter { $0.fun == fun }, id: \.picture) { p in RadioModel.glyph(p.picture).image.accessibilityLabel(p.name).tag(p.picture) }
+                                    }
+                                }
                             } label: {
                                 Text(c.name)
                             }
+                            .accessibilityIdentifier("picture \(c.id)")
                             if !model.view.demo {
                                 Button { forgetting = c } label: {
                                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
                                         .frame(width: 28, height: 28).background(Color(.tertiarySystemFill), in: Circle())
                                 }
-                                .buttonStyle(.borderless).accessibilityLabel("Forget \(c.name)").tip("Forget \(c.name)")
+                                .buttonStyle(.borderless).accessibilityLabel("Forget \(c.name)")
                             }
                         }
                     }
@@ -136,8 +136,12 @@ struct SetupView: View {
                         }
                     }
                 }
-                Section {
-                    ContactRow(note: model.settings?.contact, plain: true)
+                if let ways = model.settings?.contact {
+                    Section {
+                        SupportRow(ways: ways)
+                    } header: {
+                        Text("Support")
+                    }
                 }
                 Section {
                     Link("Privacy policy", destination: URL(string: "https://airband.dev/privacy")!)
@@ -175,5 +179,37 @@ extension SetupView {
     /// One row of the settings list: what it is, and what is chosen for it now.
     func row(_ title: String, _ now: String) -> some View {
         HStack { Text(title); Spacer(); Text(now).foregroundStyle(.secondary).lineLimit(1) }
+    }
+}
+
+/// Under Support in Settings: a text to the person who makes airband, and WhatsApp where the catalogue gives him a
+/// number for it, side by side and as wide as each other. The WhatsApp link opens WhatsApp where it is installed,
+/// its web page where not.
+struct SupportRow: View {
+    let ways: ContactWays
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ContactRow(note: ways.text, wide: true)
+            if let whatsapp = ways.whatsapp, let url = URL(string: whatsapp.url) {
+                Link(destination: url) { ContactLabel(text: whatsapp.label, wide: true) }
+            }
+        }
+        // each its own button: a row of a Settings list otherwise takes a tap anywhere on it for every button in it
+        .buttonStyle(.bordered)
+    }
+}
+
+/// What a button to write to him says: across the whole of its half of the row when `wide`.
+struct ContactLabel: View {
+    let text: String
+    let wide: Bool
+
+    var body: some View {
+        if wide {
+            Text(text).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+        } else {
+            Text(text)
+        }
     }
 }

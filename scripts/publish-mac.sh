@@ -4,8 +4,10 @@
 #   BUCKET=<the site's bucket> scripts/publish-mac.sh
 # Every Mac file package.sh makes goes (both systems' binaries and both Homebrew bottles, each checksum before
 # its file, with the workflow's cache-control: scripts/publish-release.sh), then each is checked as airband.dev
-# serves it. latest.json is not written here: run the workflow again, which finds these published, checks
-# every file of the release is served, and only then names the version as the latest.
+# serves it. Once every file of the release is served, the workflow's too, the release's list of files is signed
+# with airband's release key, here, where the key is kept (scripts/sign-release.sh tower; docs/release-signing.md).
+# latest.json is not written here: run the workflow again, which finds these published, checks every file of the
+# release is served and as the signed list names it, and only then names the version as the latest.
 set -eu
 cd "$(dirname "$0")/.."
 # Only a binary signed with the Developer ID certificate goes out: one built without it (as on a GitHub runner)
@@ -23,3 +25,10 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
 done
 scripts/publish-release.sh aarch64-apple-darwin x86_64-apple-darwin
 scripts/check-release.sh aarch64-apple-darwin x86_64-apple-darwin
+if grep -qx unset crates/airband-core/src/release.key; then
+  echo "No release key is pinned yet: nothing to sign."
+elif scripts/check-release.sh --all >/dev/null 2>&1; then
+  scripts/sign-release.sh tower
+else
+  echo "Not every file of $version is served yet: once the Release workflow has published its own, sign the release with scripts/sign-release.sh tower, then run the workflow again."
+fi

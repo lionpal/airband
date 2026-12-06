@@ -43,48 +43,51 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
     <svg width="30" height="30" viewBox="0 0 512 512" aria-hidden="true"><g transform="translate(256 350) scale(0.88)"><g fill="none" stroke="#3DDC97" stroke-width="40" stroke-linecap="round"><path d="M-93.3 -93.3 A132 132 0 0 1 93.3 -93.3"/><path d="M-151.3 -151.3 A214 214 0 0 1 151.3 -151.3"/><path d="M-209.3 -209.3 A296 296 0 0 1 209.3 -209.3"/></g><g transform="scale(0.82)" fill="#F4F4F0" stroke="#F4F4F0" stroke-width="10" stroke-linejoin="round"><path d="M0 -92 C10 -92 14 -70 14 -50 L14 70 C14 82 8 90 0 92 C-8 90 -14 82 -14 70 L-14 -50 C-14 -70 -10 -92 0 -92 Z"/><path d="M0 -40 L96 20 L96 36 L0 8 L-96 36 L-96 20 Z"/><path d="M0 54 L40 84 L40 94 L0 82 L-40 94 L-40 84 Z"/></g></g></svg>
       airband
     </a>
-    <nav class="sitenav" aria-label="airband"><a href="/setup">Setup</a><a href="/agents">Agents</a><a href="/architecture">How it works</a><a href="/help">Help</a></nav>
+    <nav class="sitenav" aria-label="airband"><a href="/setup">Setup</a><a href="/architecture">How it works</a><a href="/help">Help</a></nav>
     <a class="gh" href="https://github.com/lionpal/airband"><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
   </div>
   <h1>Privacy Policy</h1>
-  <p class="when">Last updated: December 3, 2026</p>
+  <p class="when">Last updated: December 5, 2026</p>
 
   <p>This Privacy Policy describes Our policies and procedures on the collection, use and disclosure of Your information when You use the Service and tells You about Your privacy rights and how the law protects You.</p>
 <p>We use Your Personal data to provide and improve the Service. By using the Service, You agree to the collection and use of information in accordance with this Privacy Policy.</p>
 
   <h2>In plain words</h2>
-  <p>airband has no accounts. The app has no analytics and no tracking, and nothing in it reports back to us.</p>
+  <p>airband is an app for iPhone, Mac and Windows, and a program on the computer that runs your agents. It has no accounts. The apps have no analytics and no tracking, and nothing in them reports back to us.</p>
 
   <h2>What stays on your devices</h2>
   <ul>
-    <li>Your messages, your agents' messages and your settings are kept on your phone and your computer.</li>
-    <li>API keys you enter are stored encrypted on the phone or computer that uses them.</li>
+    <li>Your messages, your agents' messages and your settings are kept on your phone and your computers.</li>
+    <li>API keys you enter, and the links that pair the apps with your computer, are stored encrypted on the device that uses them: in the Keychain on an iPhone or Mac, and with Windows' Data Protection, for your Windows account only, on a PC.</li>
+    <li>When you talk, the recording stays on the device you said it to. It is deleted once your computer has the message, or when you discard it. On a PC it is kept in a folder only your Windows account can open.</li>
     <li>Logs stay on the device that wrote them. A diagnostic is only ever shared if you copy it and send it yourself.</li>
-    <li>Models that run on your phone or your computer send nothing anywhere.</li>
+    <li>Models that run on your phone, your Mac, your PC or your computer send nothing anywhere.</li>
   </ul>
 
   <h2>What passes through our server</h2>
-  <p>Messages between your phone and your computer are end-to-end encrypted with a key that only your phone and your computer hold. Your phone sends them straight to your computer when it can reach it, on the same network or over a private network such as Tailscale. At those addresses your computer answers only encrypted requests from a paired phone. When your phone can't reach it that way, the messages go through our relay, which cannot read them.</p>
+  <p>Messages between the app, on your phone, Mac or PC, and your computer are end-to-end encrypted with a key that only the app and your computer hold. The app sends them straight to your computer when it can reach it, on the same network or over a private network such as Tailscale. At those addresses your computer answers only encrypted requests from a paired app. When the app can't reach it that way, the messages go through our relay, which cannot read them.</p>
   <ul>
     <li>If your computer is off, the relay holds the encrypted messages for it for up to seven days, then deletes them.</li>
     <li>For each pairing the relay keeps a random name for the connection and two codes that let it tell your devices from anyone else's. Neither says who you are.</li>
-    <li>To send a notification, your computer hands the relay an encrypted note, your phone's notification address and the delivery details Apple needs, such as whether to make a sound. The relay passes them to Apple and does not keep or record them.</li>
+    <li>To send a notification to your phone, your computer hands the relay an encrypted note, your phone's notification address and the delivery details Apple needs, such as whether to make a sound. The relay passes them to Apple and does not keep or record them.</li>
+    <li>The Mac and Windows apps have no notification address. They show notifications themselves, from messages they already have, while they run. None go through the relay, Apple or Microsoft.</li>
     <li>For a request that fails, the relay records the time, the kind of request, its result, how long it took, its size, how many requests were waiting on that connection, and the first six characters of that random name. These records are kept for two weeks. The relay also counts requests by internet address, in memory, to limit abuse.</li>
   </ul>
-  <p>You can pair your phone directly with your computer and not use the relay at all. You then get no notifications.</p>
+  <p>You can pair the app directly with your computer and not use the relay at all. Your phone then gets no notifications. The Mac and Windows apps still show theirs while they run.</p>
 
   <h2>Services you choose</h2>
   <p>You pick what writes your summaries, what listens and what speaks. If you pick a service from another company, such as Anthropic, OpenAI, Google or ElevenLabs, the text or audio for that job goes from your device to that company, under your own login or key and their terms. It does not pass through us.</p>
   <p>Summaries are made by your computer: it sends your agents' messages to the model you picked, with keys and tokens in them masked first.</p>
-  <p>Listening and speaking happen on your phone. With a model on the phone, your voice never leaves it. With a service, your phone sends the audio or the text directly to that company, with a key you entered on the phone. Your computer never receives your voice.</p>
-  <p>When you enter a key, your phone asks that company once whether the key works, before keeping it. The key goes to that company and nowhere else.</p>
+  <p>Listening and speaking happen in the app you talk to, on your phone, Mac or PC. With a model in the app, your voice never leaves that device. With a service, the app sends the audio or the text directly to that company, with a key you entered in that app. The program that runs your agents never receives your voice, only your words.</p>
+  <p>The apps use the microphone only while you talk: from when you press to talk, or when a call waits for your reply, until you stop.</p>
+  <p>When you enter a key, the app asks that company once whether the key works, before keeping it. The key goes to that company and nowhere else.</p>
   <p>Your coding agents talk to their own providers as they always have.</p>
 
   <h2>This website</h2>
   <ul>
     <li>The website no longer asks for your email. If you left it earlier for a TestFlight invite, we still keep it in the relay's database, on our server, with the time you left it. If we sent you an invite, we gave it to Apple, which emailed you through TestFlight. We also use it to send news about airband. Ask and we delete it.</li>
     <li>The page loads its typeface from Google Fonts, so Google sees the request. There are no cookies and no analytics.</li>
-    <li>The app and the program on your computer download airband's list of services and tools from airband.dev, and the app downloads the models that run on your phone from there. Nothing of yours is sent with these downloads.</li>
+    <li>The apps and the program on your computer download airband's list of services and tools from airband.dev, and the apps download the models that run on your phone, Mac or PC from there. Nothing of yours is sent with these downloads.</li>
   </ul>
 
 
@@ -111,7 +114,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
 <li><strong>Do Not Track</strong> (DNT) is a concept that has been promoted by US regulatory authorities, in particular the U.S. Federal Trade Commission (FTC), for the Internet industry to develop and implement a mechanism for allowing internet users to control the tracking of their online activities across websites.</li>
 <li><strong>GDPR</strong> refers to EU General Data Protection Regulation.</li>
 <li><strong>Personal Data</strong> is any information that relates to an identified or identifiable individual. For the purposes of GDPR, Personal Data means any information relating to You such as a name, an identification number, location data, online identifier or to one or more factors specific to the physical, physiological, genetic, mental, economic, cultural or social identity. For the purposes of the CCPA/CPRA, Personal Data means any information that identifies, relates to, describes or is capable of being associated with, or could reasonably be linked, directly or indirectly, with You.</li>
-<li><strong>Service</strong> refers to the Website, the airband application for phones, the airband program You run on Your own computer, and the relay the Company operates at relay.airband.dev.</li>
+<li><strong>Service</strong> refers to the Website, the airband applications for phones, Mac and Windows, the airband program You run on Your own computer, and the relay the Company operates at relay.airband.dev.</li>
 <li><strong>Service Provider</strong> means any natural or legal person who processes the data on behalf of the Company. It refers to third-party companies or individuals employed by the Company to facilitate the Service, to provide the Service on behalf of the Company, to perform services related to the Service or to assist the Company in analyzing how the Service is used. For the purposes of the GDPR, Service Providers are considered Data Processors.</li>
 <li><strong>Usage Data</strong> refers to data collected automatically, either generated by the use of the Service or from the Service infrastructure itself (for example, the duration of a page visit).</li>
 <li><strong>Website</strong> refers to airband.dev, accessible from <a href="https://airband.dev">https://airband.dev</a></li>

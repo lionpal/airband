@@ -12,6 +12,7 @@ use axum::extract::{FromRequest, FromRequestParts};
 use axum::handler::Handler;
 
 mod agents;
+mod clients;
 mod events;
 mod feed;
 mod peers;
@@ -19,6 +20,8 @@ mod settings;
 mod talk;
 mod teams;
 use agents::*;
+use clients::*;
+pub(crate) use clients::Sealed;
 use events::*;
 use feed::*;
 use peers::*;
@@ -190,6 +193,8 @@ async fn presence_said(State(app): State<Arc<App>>, req: Request, next: Next) ->
     // tower's place whether it could still talk to it (`reached::unanswered`)
     if let (Some(RadioId(radio)), Some(Speaking(version))) = (req.extensions().get::<RadioId>(), req.extensions().get::<Speaking>()) {
         app.reached.spoke(radio, *version);
+        // when each client was last heard from, for his list of clients
+        app.reached.seen(radio);
     }
     next.run(req).await
 }
@@ -245,6 +250,10 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Hide, _, _>(r, hide);
     let r = serve::<at::Peer, _, _>(r, peer_change);
     let r = serve::<at::Thread, _, _>(r, peer_thread);
+    let r = serve::<at::AddClient, _, _>(r, client_add);
+    let r = serve::<at::Clients, _, _>(r, clients_list);
+    let r = serve::<at::ClientMe, _, _>(r, client_me);
+    let r = serve::<at::RemoveClient, _, _>(r, client_remove);
     let r = serve::<agent::at::Send, _, _>(r, agent_send);
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
     let r = serve::<agent::at::Agents, _, _>(r, agent_agents);

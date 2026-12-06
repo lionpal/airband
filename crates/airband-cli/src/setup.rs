@@ -10,7 +10,7 @@ use crate::config::{self, Config};
 use crate::providers::{self, Job, Provider, Use};
 use std::io::{BufRead, IsTerminal, Write};
 
-fn line(ask: &str) -> String {
+pub(crate) fn line(ask: &str) -> String {
     print!("{ask}");
     std::io::stdout().flush().ok();
     let mut s = String::new();
@@ -102,7 +102,7 @@ fn choose(cfg: &mut Config, title: &str, about: &str, none: &str) {
             }
         };
         let none_chosen = chosen.is_none();
-        cfg.summarizer = chosen;
+        cfg.choose_reader(chosen);
         match if none_chosen { Ok("Set to none.".into()) } else { crate::tower::try_model(cfg) } {
             Ok(said) => {
                 println!("  {said}");
@@ -117,8 +117,9 @@ fn choose(cfg: &mut Config, title: &str, about: &str, none: &str) {
     }
 }
 
-/// `airband setup [--no-start]`. With `--no-start` the choices are saved and nothing is started or paired.
-pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
+/// `airband setup [--no-start] [--no-start-at-login]`. With `--no-start` the choices are saved and nothing is
+/// started or paired. `at_login`: whether it starts at login, from a flag; else it is asked as it starts.
+pub(crate) fn setup(mut cfg: Config, start: bool, at_login: Option<bool>) -> Result<(), String> {
     if !std::io::stdin().is_terminal() {
         return Err("airband setup asks questions: run it in a terminal.".into());
     }
@@ -126,15 +127,22 @@ pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
         return Err(format!("Setup needs the keys, which cannot be read from here: {why}"));
     }
     println!("One choice, then your phone. What listens to you and what speaks are chosen in the app. A key you give stays on this computer, {}.\nIt goes to the service it is for and nowhere else: never to airband's servers.", crate::vault::place());
+    if let Some(weaker) = crate::vault::weaker() {
+        println!("{weaker}");
+    }
     let before = cfg.clone();
     choose(&mut cfg, "Summaries", "What reads your agents' messages and tells you the short of them.", "None: you get every message in full");
     // what he answered goes into the settings as they are now: questions take a while, and what another
     // airband process changed meanwhile (a pairing) is kept
     config::change(|now| {
-        now.summarizer = cfg.summarizer.clone();
+        (now.summarizer, now.summaries_off) = (cfg.summarizer.clone(), cfg.summaries_off);
         // a key he gave is the provider's one key: it takes the place of the one before, under any name
         for key in cfg.keys.iter().filter(|(name, key)| before.keys.get(*name) != Some(*key)).map(|(_, key)| key) {
             now.keep_key(&key.provider, key.secret.to_string());
+        }
+        // kept for when it is started, with --no-start too
+        if at_login.is_some() {
+            now.start_at_login = at_login;
         }
         Ok(())
     })?;
@@ -143,7 +151,7 @@ pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
         return Ok(());
     }
     println!("\nSaved. Starting airband with these.");
-    crate::install::install()?;
+    crate::install::install(at_login)?;
     crate::commands::first_phone()
 }
 
@@ -168,6 +176,9 @@ pub(crate) fn keys(args: &[String]) -> Result<(), String> {
     match words.as_slice() {
         [] => {
             println!("Kept encrypted, {}. The settings file holds none.", crate::vault::place());
+            if let Some(weaker) = crate::vault::weaker() {
+                println!("{weaker}");
+            }
             if cfg.keys.is_empty() {
                 println!("No keys yet. Add them with:  airband setup");
             }

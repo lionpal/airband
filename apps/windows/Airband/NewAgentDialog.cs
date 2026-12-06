@@ -1,0 +1,367 @@
+// Start a new agent, as NewAgent.swift on the Mac: the computer, the coding tool, and the folder it works in. The
+// folders his coding tools have lately had sessions in are offered first; any other folder on the computer is
+// reached by walking to it, in the same dialog. The agent is started there with nothing to do yet. Ctrl+N, the
+// "New agent" at the foot of the list, and the button on an empty chat open it.
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using uniffi.airband_radio;
+
+namespace Airband;
+
+sealed class NewAgentDialog
+{
+    /// How many recent folders are offered.
+    const int RecentShown = 8;
+    static DeskAgentWords W => Radio.AgentWording;
+
+    /// Where the agent is to work: a folder, and whether a new one is made inside it (called as the team is),
+    /// whether a team works there already (it joins it, and its name is not his to change), and that team's name.
+    sealed record Place(string Folder, string Shown, string? Called = null, bool Make = false, bool Team = false, string Name = "");
+
+    readonly Radio radio;
+    readonly AgentActions actions;
+    readonly ContentDialog dialog = new() { DefaultButton = ContentDialogButton.Primary };
+    readonly StackPanel page = new() { Spacing = 12, Width = 520 };
+    readonly TextBox nameBox = new() { IsSpellCheckEnabled = false, PlaceholderText = W.TeamPlaceholder };
+
+    string computer = "";
+    string tool = "";
+    DeskRecent[] recent = [];
+    string projects = "";
+    string projectsShown = "";
+    bool loading;
+    Place? place;
+    bool starting;
+    string? wrong;
+
+    // walking to another folder
+    bool walking;
+    DeskFolders? here;
+    readonly Dictionary<string, string> named = [];
+    bool makeNew;
+    bool walkLoading;
+    string? walkWrong;
+
+    NewAgentDialog(Radio radio, AgentActions actions)
+    {
+        this.radio = radio;
+        this.actions = actions;
+        dialog.Resources["ContentDialogMaxWidth"] = 640.0;
+        dialog.Content = new ScrollViewer { Content = page, MaxHeight = 560, Padding = new Thickness(0, 0, 12, 0) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nameBox, W.Team);
+        nameBox.TextChanged += (_, _) => Buttons();
+        dialog.PrimaryButtonClick += (_, e) =>
+        {
+            // nothing closes it but Cancel, or the agent started
+            e.Cancel = true;
+            if (walking) Use(); else Start();
+        };
+        dialog.SecondaryButtonClick += (_, e) =>
+        {
+            e.Cancel = true;
+            walking = false;
+            Draw();
+        };
+    }
+
+    /// Open it. Nothing is picked for him: the one computer and the one tool there are, when there is only one.
+    public static async void Open(Radio radio, AgentActions actions)
+    {
+        var made = new NewAgentDialog(radio, actions);
+        made.computer = radio.OnlyComputer ?? "";
+        made.tool = radio.OnlyTool?.Id ?? "";
+        made.Load();
+        made.Draw();
+        // the computers can become known after it opens: the only one is taken, as above
+        void Known()
+        {
+            if (made.computer.Length == 0 && radio.OnlyComputer is { } only) { made.computer = only; made.Load(); made.Draw(); }
+        }
+        radio.Changed += Known;
+        await actions.Show(made.dialog);
+        radio.Changed -= Known;
+    }
+
+    /// What the computer will call the team: the core names it by the computer's own rule.
+    string Team => AirbandRadioMethods.TeamName(place?.Team == true ? place.Name : nameBox.Text);
+    bool Ready => place != null && Team.Length > 0 && !starting && (radio.OnlyComputer != null || computer.Length > 0) && (radio.OnlyTool != null || tool.Length > 0);
+    bool InProjects(Place p) => p.Make && projects.Length > 0 && p.Folder == projects;
+    Place NewInProjects => new(projects, projectsShown, Make: true);
+    /// A folder he walked to, when it is none of the recent ones: shown with them, chosen.
+    Place? Walked => place is { } p && !((recent.Any(r => r.Folder == p.Folder) && !p.Make) || InProjects(p)) ? p : null;
+
+    void Choose(Place p, string name)
+    {
+        place = p;
+        nameBox.Text = name;
+        Draw();
+    }
+
+    void Buttons()
+    {
+        if (walking)
+        {
+            dialog.Title = W.WalkTitle;
+            var words = AirbandRadioMethods.FolderWords(here?.Shown ?? "");
+            dialog.PrimaryButtonText = makeNew ? words.NewFolderIn : words.UseIt;
+            dialog.IsPrimaryButtonEnabled = here != null;
+            dialog.SecondaryButtonText = W.Back;
+        }
+        else
+        {
+            dialog.Title = W.NewAgent;
+            dialog.PrimaryButtonText = W.Start;
+            dialog.IsPrimaryButtonEnabled = Ready;
+            dialog.SecondaryButtonText = "";
+        }
+        dialog.CloseButtonText = W.Cancel;
+    }
+
+    void Draw()
+    {
+        Buttons();
+        page.Children.Clear();
+        if (walking) { DrawWalk(); return; }
+
+        if (radio.OnlyComputer == null)
+        {
+            page.Children.Add(Label(W.Computer));
+            page.Children.Add(Chips((radio.View?.Stations ?? []).Select(s => (s.Id, s.Name, (FrameworkElement)new FontIcon { Glyph = AgentMarks.Glyph(s.Picture), FontSize = 16 })), computer, id =>
+            {
+                computer = id;
+                place = null;
+                nameBox.Text = "";
+                Load();
+                Draw();
+            }));
+        }
+        if (radio.OnlyTool == null)
+        {
+            page.Children.Add(Label(W.CodingAgent));
+            page.Children.Add(Chips(radio.UsedTools.Select(t => (t.Id, t.Name, AgentMarks.Tool(t.Id, 18, Palette.Ink))), tool, id => { tool = id; Draw(); }));
+        }
+
+        page.Children.Add(Label(W.RecentFolders));
+        var folders = new StackPanel { Spacing = 8 };
+        if (loading && recent.Length == 0) folders.Children.Add(new ProgressRing { IsActive = true, Width = 24, Height = 24, Margin = new Thickness(0, 14, 0, 14) });
+        if (projects.Length > 0)
+            folders.Children.Add(Row(AirbandRadioMethods.FolderWords(projectsShown).NewFolderIn, "", "", place is { } p && InProjects(p), () => Choose(NewInProjects, "")));
+        foreach (var r in recent.Take(RecentShown))
+        {
+            var chosen = place?.Folder == r.Folder && place?.Make == false;
+            folders.Children.Add(Row(r.Name.Length == 0 ? r.Shown : r.Name, r.Shown, Meta(r), chosen, () => Choose(new Place(r.Folder, r.Shown, Team: r.Team), r.Name)));
+        }
+        if (Walked is { } walked)
+            folders.Children.Add(Row(walked.Make ? W.NewFolder : walked.Called ?? walked.Shown, walked.Make ? AirbandRadioMethods.FolderWords(walked.Shown).Inside : walked.Shown, "", true, () => { }));
+        if (!loading && recent.Length == 0 && Walked == null && projects.Length == 0)
+            folders.Children.Add(new TextBlock { Text = computer.Length == 0 ? W.PickComputer : W.NoFoldersYet, Foreground = Palette.Brush(Palette.Quiet), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) });
+        var another = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 48, IsEnabled = computer.Length > 0, Padding = new Thickness(14, 8, 14, 8) };
+        var anotherRow = new Grid();
+        anotherRow.Children.Add(new TextBlock { Text = W.ChooseFolder, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        anotherRow.Children.Add(new FontIcon { Glyph = "", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, Foreground = Palette.Brush(Palette.Dim) });
+        another.Content = anotherRow;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(another, W.ChooseFolder);
+        another.Click += (_, _) =>
+        {
+            walking = true;
+            if (here == null) Open("");
+            Draw();
+        };
+        folders.Children.Add(another);
+        page.Children.Add(folders);
+
+        if (place != null)
+        {
+            page.Children.Add(Label(W.Team));
+            if (place.Team)
+                page.Children.Add(new Border { Background = Palette.Brush(Palette.Field), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Child = new TextBlock { Text = place.Name, Foreground = Palette.Brush(Palette.Soft) } });
+            else
+                page.Children.Add(nameBox);
+        }
+        if (starting) page.Children.Add(new ProgressBar { IsIndeterminate = true });
+        if (wrong != null) page.Children.Add(Wrong(wrong));
+    }
+
+    void DrawWalk()
+    {
+        page.Children.Add(new TextBlock { Text = here?.Shown ?? " ", Foreground = Palette.Brush(Palette.Soft), TextWrapping = TextWrapping.Wrap });
+        var list = new StackPanel { Background = Palette.Brush(Palette.Card), CornerRadius = new CornerRadius(10) };
+        if (here != null)
+        {
+            if (here.Up is { } up) list.Children.Add(Line("", W.Up, true, () => Open(up)));
+            foreach (var folder in here.Folders)
+            {
+                var path = folder.Path;
+                list.Children.Add(Line("", folder.Name, false, () => Open(path)));
+            }
+            if (here.Folders.Length == 0) list.Children.Add(new TextBlock { Text = W.NoFoldersInside, Foreground = Palette.Brush(Palette.Quiet), Margin = new Thickness(14, 14, 14, 14) });
+        }
+        else if (walkLoading) list.Children.Add(new ProgressRing { IsActive = true, Width = 24, Height = 24, Margin = new Thickness(0, 30, 0, 30) });
+        page.Children.Add(list);
+        var make = new ToggleSwitch { Header = null, OnContent = W.MakeFolder, OffContent = W.MakeFolder, IsOn = makeNew };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(make, W.MakeFolder);
+        make.Toggled += (_, _) => { makeNew = make.IsOn; Buttons(); };
+        page.Children.Add(make);
+        if (walkWrong != null) page.Children.Add(Wrong(walkWrong));
+    }
+
+    static TextBlock Label(string text) => new() { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), Margin = new Thickness(0, 4, 0, 0) };
+    static TextBlock Wrong(string text) => new() { Text = text, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.IndianRed), TextWrapping = TextWrapping.Wrap };
+
+    /// A few choices side by side, one of them chosen: (what it is, what it is called, its mark).
+    static FrameworkElement Chips(IEnumerable<(string id, string called, FrameworkElement mark)> all, string chosen, Action<string> pick)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var (id, called, mark) in all)
+        {
+            var inside = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            inside.Children.Add(mark);
+            inside.Children.Add(new TextBlock { Text = called, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            var chip = new ToggleButton { Content = inside, IsChecked = id == chosen, MinHeight = 40, Padding = new Thickness(12, 6, 14, 6) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, called);
+            chip.Click += (_, _) => pick(id);
+            row.Children.Add(chip);
+        }
+        return new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Disabled };
+    }
+
+    /// One folder to pick: its name, where it is, and which tools worked there and when.
+    static FrameworkElement Row(string title, string path, string meta, bool chosen, Action tap)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(new FontIcon { Glyph = "", FontSize = 18, Foreground = Palette.Brush(chosen ? Palette.Ink : Palette.Quiet), VerticalAlignment = VerticalAlignment.Center });
+        var words = new StackPanel { Spacing = 2 };
+        words.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (path.Length > 0) words.Children.Add(new TextBlock { Text = path, FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(words, 1);
+        grid.Children.Add(words);
+        if (meta.Length > 0)
+        {
+            var m = new TextBlock { Text = meta, FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(m, 2);
+            grid.Children.Add(m);
+        }
+        var button = new Button
+        {
+            Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(14, 9, 14, 9),
+            MinHeight = 52,
+            BorderBrush = chosen ? Palette.Brush(Palette.Ink) : Palette.Clear,
+            BorderThickness = new Thickness(chosen ? 2 : 1),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, path.Length > 0 && path != title ? $"{title}, {path}" : title);
+        if (chosen) Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(button, "chosen");
+        button.Click += (_, _) => tap();
+        return button;
+    }
+
+    /// One line of the walk: a folder to go into, or the way up.
+    static FrameworkElement Line(string glyph, string text, bool dim, Action tap)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16, Foreground = Palette.Brush(dim ? Palette.Soft : Palette.Quiet) });
+        var words = new TextBlock { Text = text, Foreground = Palette.Brush(dim ? Palette.Soft : Palette.Ink), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(words, 1);
+        grid.Children.Add(words);
+        if (!dim)
+        {
+            var chevron = new FontIcon { Glyph = "", FontSize = 12, Foreground = Palette.Brush(Palette.Dim) };
+            Grid.SetColumn(chevron, 2);
+            grid.Children.Add(chevron);
+        }
+        var button = new Button { Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(14, 10, 14, 10), Background = Palette.Clear, BorderThickness = new Thickness(0), MinHeight = 44 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, text);
+        button.Click += (_, _) => tap();
+        return button;
+    }
+
+    /// Which coding tools worked there, and how long ago.
+    static string Meta(DeskRecent r)
+    {
+        var lines = new List<string>();
+        if (r.Tools.Length > 0) lines.Add(string.Join(", ", r.Tools));
+        if (r.At > 0) lines.Add(AirbandRadioMethods.AgoWords(r.At));
+        return string.Join("\n", lines);
+    }
+
+    void Load()
+    {
+        // with no computer picked there is nowhere to list folders from yet
+        if (computer.Length == 0) { (recent, projects, projectsShown, loading, wrong) = ([], "", "", false, null); return; }
+        (loading, wrong) = (true, null);
+        var asked = computer;
+        radio.RecentFolders(computer, (found, problem) =>
+        {
+            if (asked != computer) return;
+            loading = false;
+            if (found != null)
+            {
+                (recent, projects, projectsShown) = (found.Folders, found.Projects, found.ProjectsShown);
+                // nowhere he has worked yet: a new folder in the projects folder is chosen for him, and he names it
+                if (found.Folders.Length == 0 && found.Projects.Length > 0 && place == null) { place = NewInProjects; nameBox.Text = ""; }
+            }
+            else (recent, projects, projectsShown, wrong) = ([], "", "", problem);
+            Draw();
+        });
+    }
+
+    /// Go into a folder on the walk: "" is his home folder.
+    void Open(string path)
+    {
+        (walkLoading, walkWrong) = (true, null);
+        radio.Folders(computer, path, (found, problem) =>
+        {
+            walkLoading = false;
+            if (found != null)
+            {
+                here = found;
+                foreach (var f in found.Folders) named[f.Path] = f.Name;
+            }
+            else walkWrong = problem;
+            if (walking) Draw();
+        });
+    }
+
+    /// The folder he walked to is the one: a folder that is there gives the team its name; a new one he names.
+    void Use()
+    {
+        if (here == null) return;
+        named.TryGetValue(here.Path, out var called);
+        var chosen = new Place(here.Path, here.Shown, called, makeNew, here.HasTeam && !makeNew, makeNew ? "" : here.Team);
+        walking = false;
+        Choose(chosen, chosen.Name);
+    }
+
+    void Start()
+    {
+        if (place is not { } p || !Ready) return;
+        (starting, wrong) = (true, null);
+        Draw();
+        // the team's name as the core cleans it: also what a new folder is called
+        radio.NewTeam(Team, computer, p.Folder, p.Make, tool, (made, problem) =>
+        {
+            starting = false;
+            if (made != null)
+            {
+                radio.OpenMade();
+                GridShown.On = false;
+                dialog.Hide();
+            }
+            else
+            {
+                wrong = problem;
+                Draw();
+            }
+        });
+    }
+}

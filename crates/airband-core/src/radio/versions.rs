@@ -53,7 +53,7 @@ impl InVersion for Feed {
 
 impl InVersion for Message {
     fn in_version(self, version: u32) -> Self {
-        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer } = self;
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer, whole } = self;
         Message {
             seq,
             id,
@@ -90,6 +90,8 @@ impl InVersion for Message {
             note: note.in_version(version),
             // a message between his computers' agents is new within 9
             peer: if version >= 9 { peer } else { None },
+            // shown whole by the model's verdict: new within 9
+            whole: version >= 9 && whole,
         }
     }
 }
@@ -97,7 +99,15 @@ impl InVersion for Message {
 impl InVersion for RosterEntry {
     fn in_version(self, version: u32) -> Self {
         let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops, taking_over, gives_back, settings, archived, hidden, renames, takes_over, team_key, folder_key } = self;
-        RosterEntry { id, callsign, team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, taking_over: if version >= 9 { taking_over } else { None }, gives_back: if version >= 9 { gives_back } else { None }, settings: if version >= 9 { settings } else { 0 }, archived: version >= 9 && archived, hidden: version >= 9 && hidden, renames: if version >= 9 { renames } else { None }, takes_over: if version >= 9 { takes_over } else { None }, team_key: if version >= 9 { team_key } else { None }, folder_key: if version >= 9 { folder_key } else { None } }
+        RosterEntry { id, callsign: callsign.in_version(version), team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, taking_over: if version >= 9 { taking_over } else { None }, gives_back: if version >= 9 { gives_back } else { None }, settings: if version >= 9 { settings } else { 0 }, archived: version >= 9 && archived, hidden: version >= 9 && hidden, renames: if version >= 9 { renames } else { None }, takes_over: if version >= 9 { takes_over } else { None }, team_key: if version >= 9 { team_key } else { None }, folder_key: if version >= 9 { folder_key } else { None } }
+    }
+}
+
+impl InVersion for crate::routing::Callsign {
+    fn in_version(self, version: u32) -> Self {
+        // a name he gave with its team's in front is new within 9: 8 reads it as a name of its own
+        let crate::routing::Callsign { project, number, named, with_team } = self;
+        crate::routing::Callsign { project, number, named, with_team: version >= 9 && with_team }
     }
 }
 

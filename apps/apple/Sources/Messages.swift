@@ -11,8 +11,7 @@ private struct Speaker: View {
     var body: some View {
         Button { if m.peer != nil { model.openThread(m) } else { model.look(agent: m.agent) } } label: {
             HStack(spacing: 7) {
-                if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 20) }
-                Text(model.fromAndComputer(m)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet)
+                LineHead(m: m)
                 // what is true of it beside its words, each a small mark: as the agent wrote it, or not read aloud
                 ForEach(m.marks.indices, id: \.self) { i in
                     Image(systemName: LineMenu.symbol(m.marks[i])).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
@@ -20,7 +19,7 @@ private struct Speaker: View {
                 }
             }
         }
-        .buttonStyle(.plain).accessibilityLabel(m.peer != nil ? "\(m.from). See the whole conversation." : "\(m.from). Show only this agent.")
+        .buttonStyle(.plain).accessibilityLabel(m.peer != nil ? "\(LineHead.spoken(m, model)). See the whole conversation." : "\(LineHead.spoken(m, model)). Show only this agent.")
     }
 }
 /// Something an agent reported: who, one line, and any pictures and links that came with it. Tap it to answer
@@ -28,15 +27,16 @@ private struct Speaker: View {
 struct Report: View {
     @EnvironmentObject var model: RadioModel
     let m: ChatMessage
-    /// He turned this one the other way from his usual: opened it when he reads the short form, or closed it
-    /// when he reads everything.
-    @State private var expanded = false
+    /// He opened or folded this one himself: that stands, however it would start, as long as the app runs.
+    private var chosen: Bool? { model.chosenWhole[m.id] }
     private var picked: Bool { model.picked == m.id }
-    /// Showing everything it wrote, and not the short form.
-    private var whole: Bool { expanded != model.showWhole }
-    /// No model could shorten it, so what came is all it wrote: a long one is cut to a few lines all the same,
-    /// unless he reads everything, and the button beside it opens the rest.
-    private var unshortened: Bool { !m.long && m.marks.contains(.unjudged) && m.text.count > Self.unshortenedLong }
+    /// Showing everything it wrote, and not the short form: his own choice for it, else how the core says it
+    /// starts, else whether he reads everything.
+    private var whole: Bool { chosen ?? (m.starts == .open || model.showWhole) }
+    /// No model could shorten it, so its line is all it wrote, on one line: a long one, or one laid out in
+    /// paragraphs, lists or code (`long`), is cut to a few lines all the same, unless he reads everything, and
+    /// the button beside it opens all of it as it was laid out.
+    private var unshortened: Bool { m.marks.contains(.unjudged) && (m.long || m.text.count > Self.unshortenedLong) }
     private static let unshortenedLong = 280
     private var cut: Bool { unshortened && !whole }
 
@@ -59,8 +59,8 @@ struct Report: View {
                 .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
                 if m.long || unshortened {
                     Button {
-                        expanded.toggle()
-                        if whole && m.long { model.loadFull(m) }
+                        model.chosenWhole[m.id] = !whole
+                        if whole { model.loadFull(m) }
                     } label: {
                         // while all of it is on its way, the button says so in its own place
                         ZStack {
@@ -136,7 +136,7 @@ struct Question: View {
     /// A request for leave, or any long question, already answered is worth a glance, no more: three lines, and
     /// a tap shows it all. Long is told by its height, as for one still open: what he answered may come back
     /// without its mark as a request for leave.
-    private var settled: Bool { !m.open && (m.permission || tall) }
+    private var settled: Bool { m.starts == .folded && (m.permission || tall) }
 
     /// The words' size: an open question stands out, one answered sits back.
     private var size: CGFloat { m.open ? 18 : 16 }

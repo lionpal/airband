@@ -156,7 +156,8 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     let message_id = message.message_id.clone();
     let write_line = |app: &App| {
         let mut inner = app.change();
-        line(&mut inner, &message_id, format!("{station} · {callsign} → {} · {}", ask.to.computer, ask.to.agent), Some(team.clone()), &ask.text, PeerLine { wrote: true, ..peer_line(&thread, Some(&asker_id), false) });
+        let reader = if matches!(toward, Toward::Here) { here_end(&station, &ask.to.agent, None) } else { there_end(&ask.to.computer, &ask.to.agent, None) };
+        line(&mut inner, &message_id, Some(team.clone()), &ask.text, PeerLine { wrote: true, ..peer_line(&thread, Some(&asker_id), false, here_end(&station, &callsign, Some(&asker_id)), reader) });
     };
     // to an agent here, the line in his chat is the asking agent's, written before the other has it: one line,
     // under one id, that says which agent here wrote it
@@ -345,7 +346,7 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
     if let (Some(reply), Some(reply_line)) = (&reply, &reply_line) {
         let mut inner = app.change();
         let (name, team) = (here_name(&inner, &asker).unwrap_or_default(), inner.find(&asker).map(|s| s.team.clone()));
-        line(&mut inner, reply_line, format!("{} · {} → {station} · {name}", to.computer, to.agent), team, reply, peer_line(&turn.thread, Some(&asker), false));
+        line(&mut inner, reply_line, team, reply, peer_line(&turn.thread, Some(&asker), false, there_end(&to.computer, &to.agent, None), here_end(&station, &name, Some(&asker))));
     }
     if told {
         return;

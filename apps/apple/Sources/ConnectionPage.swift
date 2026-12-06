@@ -24,7 +24,7 @@ struct ConnectionPage: View {
                         Text(why).font(.footnote).foregroundStyle(Palette.soft)
                     }
                 } header: {
-                    Label(r.computerName, systemImage: model.icon(of: r.id))
+                    Label(r.computerName, glyph: model.icon(of: r.id))
                 }
             }
             Section {
@@ -56,8 +56,8 @@ extension DeskReach {
 /// them, and the relay above, with the way through it.
 private struct WaysDiagram: View {
     let reach: DeskReach
-    /// The computer's own symbol, as everywhere else it is shown.
-    let computer: String
+    /// The computer's own mark, as everywhere else it is shown.
+    let computer: Glyph
 
     var body: some View {
         GeometryReader { g in
@@ -70,8 +70,8 @@ private struct WaysDiagram: View {
                 // straight: across from the phone to the computer
                 WayLine(points: [CGPoint(x: phone.x + 30, y: phone.y), CGPoint(x: mac.x - 30, y: mac.y)], second: nil,
                         path: reach.near, inUse: reach.now == .near, title: "On this network")
-                Node(symbol: "iphone", lit: true).position(phone)
-                Node(symbol: "cloud", lit: reach.relay != .off).position(relay)
+                Node(symbol: .sf("iphone"), lit: true).position(phone)
+                Node(symbol: .sf("cloud"), lit: reach.relay != .off).position(relay)
                 Node(symbol: computer, lit: true).position(mac)
             }
         }
@@ -82,11 +82,11 @@ private struct WaysDiagram: View {
 
 /// A place a way starts, passes or ends at: the phone, the relay or the computer, as a symbol on a raised tile.
 private struct Node: View {
-    let symbol: String
+    let symbol: Glyph
     /// Off when this pairing does not use it: the relay, paired without one.
     let lit: Bool
     var body: some View {
-        Image(systemName: symbol)
+        symbol.image
             .font(.system(size: 22, weight: .regular))
             .foregroundStyle(lit ? Palette.ink : Palette.dim)
             .frame(width: 52, height: 52)

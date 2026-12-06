@@ -109,7 +109,7 @@ fn the_demo_is_read_answered_spoken_to_and_left_and_each_line_of_his_is_there_on
     let rec = desk.shared.senses.takes.begin(crate::takes::Aim::default());
     let take = rec.id.clone();
     desk.shared.senses.takes.ended(rec, crate::ears::Got::Words(Some("spoken words".into())));
-    let back = send::deliver(&desk.shared, "spoken words".into(), None, None, None, Some("demo-site-1".into()), Some(take.clone()), None);
+    let back = send::deliver(&desk.shared, "spoken words".into(), None, None, None, Some("demo-site-1".into()), Some(take.clone()), None, None);
     assert_eq!(back, None);
     let v = went(&desk, "spoken words");
     assert_eq!((times(&v, "spoken words"), after(&v, "spoken words").len(), v.takes.len()), (1, 1, 0));
@@ -284,10 +284,13 @@ fn an_agent_in_the_demo_is_renamed_from_its_menu_and_a_name_another_has_is_refus
     desk.look(None, Some("demo-shop-1".into()));
     let items = desk.view().agent_menu.map(|m| m.items).unwrap_or_default();
     assert!(items.contains(&crate::desk::agent_menu::DeskMenuItem::Rename) && items.contains(&crate::desk::agent_menu::DeskMenuItem::Move), "{items:?}");
-    // with its team's name in front or without, the same name; shown alone, at once and on the next look
+    // with its team's name in front, shown as he typed it, at once and on the next look
     assert_eq!(desk.rename_agent("demo-shop-1".into(), "  Demo Shop Invoices ".into()), Ok("demo shop invoices".into()));
-    assert_eq!(member("demo-shop-1").callsign, "invoices");
-    until(&desk, "the roster carries the new name", |v| v.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "demo-shop-1" && m.callsign == "invoices"));
+    assert_eq!((member("demo-shop-1").callsign, member("demo-shop-1").badge), ("demo shop invoices".to_string(), "DI".to_string()));
+    until(&desk, "the roster carries the new name", |v| v.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "demo-shop-1" && m.callsign == "demo shop invoices"));
+    // without it, the same name, shown alone
+    assert_eq!(desk.rename_agent("demo-shop-1".into(), "invoices".into()), Ok("demo shop invoices".into()));
+    until(&desk, "the roster carries the name shown alone", |v| v.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "demo-shop-1" && m.callsign == "invoices"));
     // the same name for another agent of its team is refused, saying why, and nothing changes
     let refused = desk.rename_agent("demo-shop-2".into(), "invoices".into());
     assert_eq!(refused, Err(RadioError::Told { reason: "Another agent is already called demo shop invoices, here or on another of your computers.".into() }));

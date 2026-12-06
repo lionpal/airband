@@ -25,6 +25,7 @@ airband_core::row_keys! {
         Quant = "quant",
         Lang = "lang",
         Device = "device",
+        FormOf = "form_of",
     }
 }
 
@@ -37,6 +38,9 @@ pub(crate) const PREPARE_MINUTES: Field = Field::PrepareMinutes;
 /// A model row that is got ready after its download: the part of the way to ready its download is, from 0 to
 /// 1, as the two were measured on a phone.
 pub(crate) const DOWNLOAD_PART: Field = Field::DownloadPart;
+/// A model row: the model it is another form of, for devices that cannot run that one (Phonon for ONNX Runtime
+/// where Core ML is not). Where that one is the one to start with but cannot run, this one is.
+pub(crate) const FORM_OF: Field = Field::FormOf;
 /// A model row: the lowest system it runs on, for each kind of device.
 pub(crate) const MIN_OS: Field = Field::MinOs;
 /// A voice: the rate of its sound.

@@ -289,11 +289,13 @@ class AirbandSite extends Stack {
     // Pages are files named <page>.html and are addressed without the ending: /privacy is privacy.html. The old
     // address with the ending goes to the plain one. Anything with an ending of its own (a release, the
     // catalogue, a model's file) is left as it is.
+    // The page about agents that work together is now part of the one on how it works: its old address goes there.
     const pages = new cloudfront.Function(this, 'Pages2', {
       runtime: cloudfront.FunctionRuntime.JS_2_0,
       code: cloudfront.FunctionCode.fromInline(`function handler(event) {
   var request = event.request, uri = request.uri;
   if (uri === '/admin' || uri === '/admin/') return { statusCode: 302, headers: { location: { value: 'https://${DOMAIN}/admin' } } };
+  if (uri === '/agents' || uri === '/agents/' || uri === '/agents.html') return { statusCode: 301, headers: { location: { value: '/architecture#agents' } } };
   if (uri.length > 1 && uri.endsWith('/')) return { statusCode: 301, headers: { location: { value: uri.slice(0, -1) } } };
   if (uri.endsWith('.html') && uri !== '/index.html') return { statusCode: 301, headers: { location: { value: uri.slice(0, -5) } } };
   var last = uri.slice(uri.lastIndexOf('/') + 1);
@@ -313,7 +315,8 @@ class AirbandSite extends Stack {
     });
     // five minutes: a new version of the page is what people see soon after a deploy, without a cache to chase.
     // Publishing removes whatever in the bucket is not in site/, except releases/: the built `airband` binaries
-    // that Homebrew downloads (https://airband.dev/releases/<version>/…) are put there by the Release workflow.
+    // that Homebrew downloads (https://airband.dev/releases/<version>/…) are put there by the Release workflow,
+    // and the Windows client (releases/client/windows/…) by scripts/publish-windows-client.sh.
     // And models/: the speech models a phone fetches when he chooses one made on the phone, put there by
     // scripts/host-model.sh (https://airband.dev/models/<name>/<version>/…).
     new s3deploy.BucketDeployment(this, 'Publish', { sources: [s3deploy.Source.asset(join(HERE, '..', 'site'))], destinationBucket: bucket, distribution: cdn, distributionPaths: ['/*'], cacheControl: [s3deploy.CacheControl.fromString('public, max-age=300')], exclude: ['releases/*', 'models/*', 'catalog/*'] });

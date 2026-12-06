@@ -10,16 +10,41 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Condvar;
 pub(crate) use airband_core::ids::StationId;
 mod agent_menu;
+mod alerts;
+mod presence;
+pub use presence::*;
+pub use alerts::*;
+mod agent_words;
+mod attach_words;
+pub use attach_words::*;
+pub use agent_words::*;
 mod agents;
+mod began;
+pub(crate) use began::Began;
 mod car;
+mod client_release;
 pub(crate) mod colours;
 mod compose;
-pub use compose::{DeskComposer, DeskMicHint};
+pub use compose::{DeskComposer, DeskIntoBox, DeskMicHint, DeskSendTo};
+mod composer_words;
+pub use composer_words::*;
+mod computer_move;
+pub use computer_move::*;
 mod demo;
+mod desktop;
+pub use desktop::*;
+mod desktop_sound;
+pub use desktop_sound::*;
 mod fanout;
+mod feed;
+pub use feed::*;
 mod follow;
 mod ids;
 mod intents;
+mod joining;
+pub use joining::{JoinComputer, JoinQr, JoinStage, JoinView};
+mod clients;
+pub use clients::{ClientRow, ClientsView, Disconnect};
 mod kept_shared;
 mod live;
 pub use live::{LiveItem, LiveKind};
@@ -32,6 +57,8 @@ mod mention;
 mod notice;
 mod notices;
 mod opening;
+mod opened;
+pub use opened::*;
 mod paste;
 pub use paste::DeskPasted;
 mod peers;
@@ -39,28 +66,40 @@ mod pins;
 mod pairing;
 pub use pairing::{KeptLinks, LinksNow};
 mod reading;
+mod reading_back;
+pub use reading_back::*;
 mod recent;
 mod records;
 mod rules;
 mod send;
 mod settings;
 pub use settings::{DeskJob, DeskSettings, FirstRun, FirstRunGo, FirstRunNext, FirstRunPage};
+mod settings_words;
+pub use settings_words::*;
 mod slash;
+mod speaking;
+pub use speaking::*;
 pub use mention::{MentionOffer, MentionsView};
 pub use slash::{AgentPick, CommandOffer, CommandsView};
 mod talk;
 pub use talk::{MicState, MicTap};
 use talk::Mic;
 mod station_host;
+mod take_clip;
+pub use take_clip::DeskTakeClip;
 mod takes;
 pub(crate) use takes::hear_held_back;
 mod takeover;
+mod voice_host;
+pub use voice_host::*;
 mod poke;
 pub use poke::DeskPoking;
 pub use takeover::DeskTakeOver;
 mod tell;
 mod conversation;
 mod tile;
+mod toast;
+pub use toast::*;
 #[cfg(test)]
 mod tests;
 mod uploads;
@@ -287,6 +326,12 @@ pub(crate) struct State {
     demo_empty: bool,
     /// A turn he cancelled before its take was made: let go of as soon as it is ([`Desk::talk`]).
     cancelled_turn: Option<u64>,
+    /// A turn he moved to the keyboard while it recorded: its words go into the box he types in, not to an
+    /// agent ([`Desk::record_to_keyboard`]). Set until they are made out.
+    to_keyboard: Option<u64>,
+    /// Words of a turn he moved to the keyboard, made out, for the box; with their recording, kept until the
+    /// app says they are in the box ([`Desk::in_box`]).
+    into_box: Option<talk::IntoBox>,
     /// Whether the host's microphone is recording, and for what: the one thing the screens draw of it
     /// ([`State::mic_shown`]), whichever way it was opened.
     recording: talk::Recording,
@@ -329,6 +374,9 @@ pub(crate) struct State {
     slash: slash::Slash,
     /// The message he picked to answer, by id ([`Desk::pick`]).
     picked: Option<String>,
+    /// When he began the words in the box he types in, and the agent's message to him that was the newest then
+    /// ([`began`]). Nothing while the box is empty.
+    began: Option<Began>,
     /// A screen that chooses things is open ([`Desk::settings_open`]).
     settings: bool,
     /// When a newer catalogue was last asked for.
@@ -474,7 +522,7 @@ impl State {
     pub(super) fn shown(&self, computer: &Computer) -> DeskComputer {
         let shape = MachineShape::of(&computer.model);
         // his pick, else its shape, else a plain computer
-        let picture = self.read.marks.pictures.get(computer.id().as_str()).copied().unwrap_or_else(|| ComputerPicture::of(shape));
+        let picture = self.read.marks.picture(computer.id().as_str()).unwrap_or_else(|| ComputerPicture::of(shape));
         DeskComputer { id: computer.id().to_string(), name: self.computer_name(&computer.id()), shape, picture }
     }
     /// Every computer's radio with its id and what it is called.
@@ -546,7 +594,7 @@ impl State {
             .iter()
             .flat_map(|s| {
                 s.messages.iter().map(move |m| {
-                    ChatMessage {
+                    let mut line = ChatMessage {
                         answer_apart: apart(m),
                         station: several.then(|| s.id().to_string()),
                         computer_name: several.then(|| self.computer_name(&s.id())),
@@ -562,7 +610,16 @@ impl State {
                         // and those with no picture, by name and size
                         files: if m.his { uploads::files_of(self, &m.id) } else { None }.unwrap_or_else(|| m.files.clone()),
                         ..m.clone()
+                    };
+                    // of a message between agents, the end that is on this computer is on it, whatever else is
+                    // known of it: the end whose agent this computer said wrote it, or else the one written to
+                    if let Some(writer_here) = line.peer.as_ref().map(|p| p.writer.is_some()) {
+                        let here = if writer_here { Some(&mut line.writer) } else { line.reader.as_mut() };
+                        if let Some(end) = here {
+                            end.computer = several.then(|| s.id().to_string());
+                        }
                     }
+                    line
                 })
             })
             .collect();
@@ -579,16 +636,52 @@ impl State {
             }
         }
         // one computer paired by two links (one through the relay, one straight to it) is still one computer:
-        // each of its messages is shown once
-        let mut seen = HashSet::new();
-        all.retain(|m| seen.insert(m.id.clone()));
+        // each of its messages is shown once. Of a message between agents, the copy a model summed up is the
+        // one shown, over a copy the other computer has as written.
+        let as_written = |m: &ChatMessage| m.marks.contains(&LineMark::Unjudged);
+        let mut shown: HashMap<String, usize> = HashMap::new();
+        for (at, m) in all.iter().enumerate() {
+            let kept = shown.entry(m.id.clone()).or_insert(at);
+            if as_written(&all[*kept]) && !as_written(m) {
+                *kept = at;
+            }
+        }
+        let mut at = 0;
+        all.retain(|m| {
+            at += 1;
+            shown.get(&m.id) == Some(&(at - 1))
+        });
         for m in &mut all {
             if let (Some(p), Some((agents, writer))) = (m.peer.as_mut(), peers.remove(&m.id)) {
                 p.agents = agents;
                 p.writer = writer;
             }
+            self.head(m, &agents);
         }
         all
+    }
+    /// Who a line's header shows, as the desk knows them now. A line not between agents is headed by whoever
+    /// said it. A message between agents, by the agent that wrote it and the one it was written to: each by
+    /// its id, from the computer that made the line, or else from what the computers that have the line say
+    /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now.
+    fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent]) {
+        let Some(p) = &m.peer else {
+            m.writer = m.said_by();
+            return;
+        };
+        // from a computer whose airband is older there are no ends: its words are all there is
+        if m.reader.is_none() {
+            return;
+        }
+        let writer = m.writer.agent.clone().or_else(|| p.writer.clone());
+        let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).or_else(|| p.agents.iter().find(|a| Some(*a) != writer.as_ref()).cloned());
+        let several = self.computers.len() > 1;
+        let now = |id: Option<String>, was: ChatWho| match id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)) {
+            Some(a) => ChatWho::agent(a, self.colours.of(&a.room), several.then(|| self.with_agent(&a.id).map(|c| c.id().to_string())).flatten().or(was.computer)),
+            None => ChatWho { agent: id, ..was },
+        };
+        m.writer = now(writer, std::mem::take(&mut m.writer));
+        m.reader = m.reader.take().map(|r| now(reader, r));
     }
     /// What every agent on every computer is called, short, worked out across all of them: its name of its own
     /// alone when that tells it apart ([`airband_core::routing::short_names`]). Done each time the agents
@@ -636,17 +729,31 @@ pub(crate) struct Shared {
     pub(crate) dial: Option<Dial>,
     /// The folder shared with the app's extensions, and what was last kept there ([`Desk::use_shared`]).
     pub(crate) kept_shared: Mutex<kept_shared::KeptShared>,
+    /// What a desktop app's notifications were last told ([`Desk::alerts`]).
+    pub(crate) alerted: Mutex<alerts::Alerted>,
     /// What the host was last given of what the screens show ([`Desk::update`]): the next update gives it again
     /// only when it is different.
     pub(crate) given: Mutex<Option<DeskView>>,
     /// The notifications a host that follows the chat itself was given ([`Desk::notices`]).
     pub(crate) noticed: Mutex<notices::Noticed>,
+    /// A device being added, from its code to its end ([`joining`]).
+    pub(crate) joining: Mutex<Option<joining::Joining>>,
+    /// How many addings there have been: a thread of an older one finds it is not the one now.
+    pub(crate) join_turns: std::sync::atomic::AtomicU64,
+    /// How a meeting is reached: the relay's routes, or a stand-in in tests.
+    pub(crate) meet: std::sync::OnceLock<Arc<dyn joining::Meet>>,
+    /// This device's id ([`Desk::device_id`]), told to each computer once per connection.
+    pub(crate) device_id: std::sync::OnceLock<String>,
+    /// Which connections were told it, by computer and connection.
+    pub(crate) told_me: Mutex<HashSet<(StationId, u64)>>,
+    /// The rows of the list of his clients last made ([`clients`]), by their ids.
+    pub(crate) clients_made: Mutex<HashMap<String, clients::Made>>,
 }
 impl Shared {
     /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
     /// ([`Unlocked`]).
     pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
-        Shared { kept_shared: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default() }
+        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default(), joining: Mutex::default(), join_turns: Default::default(), meet: Default::default(), device_id: Default::default(), told_me: Mutex::default(), clients_made: Mutex::default() }
     }
 }
 /// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how
@@ -700,6 +807,8 @@ impl Desk {
     pub fn open(data_dir: String, host: Arc<dyn DeskHost>) -> Arc<Self> {
         let device = host.device();
         let on = device.kind;
+        // what an error says this device is, wherever it is made
+        crate::link::runs_on(on);
         let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
@@ -719,6 +828,8 @@ impl Desk {
         // what he chose to listen and speak with is in use from the start
         chooser.apply(&*host, &senses);
         let desk = Arc::new(Desk { shared: Arc::new(Shared::new(state, host, chooser, senses, crate::keys::check, None)), data_dir });
+        // what tells his computers which device this is, so its pairings are one row in his list of clients
+        drop(desk.shared.device_id.set(desk.device_id()));
         warm_passes(Arc::downgrade(&desk.shared));
         takes::when_back_on_calls(&desk.shared);
         settings::watch_work(Arc::downgrade(&desk.shared));
@@ -988,9 +1099,12 @@ pub struct PairedLinks {
 /// computers is to be paired again.
 fn unread_links(n: usize, on: DeviceKind) -> Option<String> {
     let this = on.this();
-    match n {
-        0 => None,
-        1 => Some(format!("A pairing link on {this} can't be used. Pair that computer again from the computer.")),
-        n => Some(format!("{n} pairing links on {this} can't be used. Pair each of those computers again from the computer.")),
+    match (n, on) {
+        (0, _) => None,
+        // on a PC "that computer" and "the computer" could be this one: it is said as the one it links to
+        (1, DeviceKind::Pc) => Some("A pairing link on this PC can't be used. Pair again from the computer it links to.".into()),
+        (n, DeviceKind::Pc) => Some(format!("{n} pairing links on this PC can't be used. Pair again from each computer they link to.")),
+        (1, _) => Some(format!("A pairing link on {this} can't be used. Pair that computer again from the computer.")),
+        (n, _) => Some(format!("{n} pairing links on {this} can't be used. Pair each of those computers again from the computer.")),
     }
 }

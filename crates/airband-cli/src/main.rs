@@ -15,6 +15,7 @@ mod platform;
 mod programs;
 mod projects;
 mod providers;
+mod release;
 mod teammates;
 mod mcp;
 mod terminal;
@@ -145,6 +146,7 @@ enum Command {
     Setup,
     Start,
     Install,
+    Startup,
     Uninstall,
     Status,
     Relay,
@@ -164,6 +166,7 @@ enum Command {
     Report,
     Hold,
     Catalog,
+    Release,
     Triage,
     Progress,
     Version,
@@ -200,9 +203,10 @@ struct Listed {
 /// Every command, in the order they are listed to him. The one list of them.
 const COMMANDS: &[Listed] = &[
     Listed { command: Command::Run, names: &["run"], usage: "run", does: "the tower itself, in the foreground (also with no command)", catalogue: Catalogue::Logged },
-    Listed { command: Command::Setup, names: &["setup"], usage: "setup [--no-start]", does: "choose the coding tools and what reads, then install", catalogue: Catalogue::Fresh },
-    Listed { command: Command::Start, names: &["start"], usage: "start", does: "install, and show the code a phone scans when none is paired", catalogue: Catalogue::Kept },
-    Listed { command: Command::Install, names: &["install"], usage: "install", does: "add the hooks of the coding tools you use and start the tower at login", catalogue: Catalogue::Kept },
+    Listed { command: Command::Setup, names: &["setup"], usage: "setup [--no-start] [--no-start-at-login]", does: "choose the coding tools and what reads, then install", catalogue: Catalogue::Fresh },
+    Listed { command: Command::Start, names: &["start"], usage: "start [--no-start-at-login]", does: "install, and show the code a phone scans when none is paired (the first time, it asks whether airband starts at login)", catalogue: Catalogue::Kept },
+    Listed { command: Command::Install, names: &["install"], usage: "install [--no-start-at-login]", does: "add the hooks of the coding tools you use and start the tower, and at login unless you said not to", catalogue: Catalogue::Kept },
+    Listed { command: Command::Startup, names: &["startup"], usage: "startup [on | off]", does: "whether the tower starts each time you log in", catalogue: Catalogue::Kept },
     Listed { command: Command::Uninstall, names: &["uninstall"], usage: "uninstall", does: "remove both", catalogue: Catalogue::Kept },
     Listed { command: Command::Status, names: &["status"], usage: "status [--json]", does: "agents, and what is waiting to be heard (`--json`: as the tower's own page has it)", catalogue: Catalogue::Kept },
     Listed { command: Command::Keys, names: &["keys"], usage: "keys [add <provider> | remove <name>]", does: "the keys you gave, one per provider", catalogue: Catalogue::Kept },
@@ -215,6 +219,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Quick, names: &["quick"], usage: "quick [add | remove]", does: "the quick messages a phone offers", catalogue: Catalogue::Kept },
     Listed { command: Command::Accounts, names: &["accounts"], usage: "accounts", does: "the logins of a coding tool, and which one its agents run under", catalogue: Catalogue::Kept },
     Listed { command: Command::Catalog, names: &["catalog"], usage: "catalog ...", does: "the catalogue built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Release, names: &["release"], usage: "release ...", does: "the signed list of a release's files: list, sign, key, check (scripts/sign-release.sh)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Radio, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies (it makes no sound: voice is the phone's)", catalogue: Catalogue::Kept },
     Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once] [--json]", does: "the chat in this terminal: every message, cut to a line or two (`--json`: one message a line, as data)", catalogue: Catalogue::Kept },
     Listed { command: Command::Send, names: &["send"], usage: "send \"@shop2 ...\" [--keep-trying [--json]]", does: "say something; @group and @all work too (`--keep-trying --json`: what came of it, as data)", catalogue: Catalogue::Kept },
@@ -278,10 +283,11 @@ fn main() {
         Command::Report => std::process::exit(adapters::report::exit_code(rest)),
         Command::Hold => hold::run(rest),
         Command::Run => cfg().and_then(tower::run),
-        Command::Install => install::install(),
+        Command::Install => words("install", rest, &[], &install::START_FLAGS).and_then(|w| install::start_flag(&w)).and_then(install::install),
+        Command::Startup => cfg().and_then(|cfg| install::startup(cfg, rest)),
         // what a new computer runs: start the tower, keep it running, and show the code a phone scans. What
         // reads, speaks and listens is chosen on the phone.
-        Command::Start => install::install().and_then(|()| commands::first_phone()),
+        Command::Start => words("start", rest, &[], &install::START_FLAGS).and_then(|w| install::start_flag(&w)).and_then(install::install).and_then(|()| commands::first_phone()),
         Command::Uninstall => install::uninstall(),
         Command::Status => words("status", rest, &[], &["--json"]).and_then(|w| cfg().map(|cfg| commands::status(&cfg, w.is_on("json")))),
         Command::Pair => words("pair", rest, &[], &[]).and_then(|w| one_at_most("pair", &w)).and_then(|name| cfg().and_then(|cfg| commands::pair(cfg, name.as_deref().unwrap_or("phone")))),
@@ -293,7 +299,8 @@ fn main() {
         Command::Projects => cfg().and_then(|cfg| projects::command(cfg, rest)),
         Command::Keys => setup::keys(rest),
         Command::Catalog => catalog::command(rest),
-        Command::Setup => words("setup", rest, &[], &["--no-start"]).and_then(|w| cfg().and_then(|cfg| setup::setup(cfg, !w.is_on("no-start")))),
+        Command::Release => release::command(rest),
+        Command::Setup => words("setup", rest, &[], &["--no-start", install::START_FLAGS[0], install::START_FLAGS[1]]).and_then(|w| install::start_flag(&w).and_then(|at_login| cfg().and_then(|cfg| setup::setup(cfg, !w.is_on("no-start"), at_login)))),
         Command::Model => cfg().and_then(|cfg| commands::model(cfg, rest)),
         Command::Radio => cfg().and_then(|cfg| terminal::run(&cfg, rest)),
         Command::Launch => cfg().and_then(|cfg| terminal::launch(&cfg, rest)),
