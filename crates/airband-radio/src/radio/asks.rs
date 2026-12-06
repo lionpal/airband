@@ -48,8 +48,8 @@ impl Radio {
         self.done::<at::End>(&airband_core::radio::EndAgent { agent: agent.into() })
     }
     /// Tell this computer which names his other computers' agents go by. Blocks.
-    pub(crate) fn taken(&self, callsigns: &[airband_core::routing::Callsign], teams: &[airband_core::radio::KeyedTeam]) -> bool {
-        self.done::<at::Taken>(&airband_core::radio::Taken { callsigns: callsigns.to_vec(), teams: teams.to_vec() }).is_ok()
+    pub(crate) fn taken(&self, taken: &airband_core::radio::Taken) -> bool {
+        self.done::<at::Taken>(taken).is_ok()
     }
 
     /// Tell the tower his choices about his teams, whole (`POST /v1/radio/teams`). A computer too old to have the
@@ -116,7 +116,7 @@ impl Radio {
     /// Make a new team on this computer, or start another agent in one that is there. Blocks.
     /// Answers with the team's id on the computer.
     pub(crate) fn new_project(&self, name: String, folder: String, make: bool, tool: Option<String>) -> Result<String, RadioError> {
-        Ok(self.link.call::<at::Project>(None, &Nothing {}, &airband_core::radio::NewProject { name, folder, make, tool })?.id.into_string())
+        Ok(self.link.call::<at::Project>(None, &Nothing {}, &airband_core::radio::NewProject { name, folder, make, tool, settings: Default::default() })?.id.into_string())
     }
 
     /// Take back something he said that is still waiting its turn. Blocks: call it off the main thread.
@@ -125,9 +125,10 @@ impl Radio {
     }
 
     /// Have the tower take over an agent he started in a terminal: that session ends there and carries on in a
-    /// process the tower holds. Blocks: call it off the main thread.
-    pub(crate) fn take_over(&self, agent: String) -> Result<(), RadioError> {
-        self.done::<at::TakeOver>(&airband_core::radio::TakeOver { agent: agent.into() })
+    /// process the tower holds. Blocks: call it off the main thread. Ok says whether it is only under way, with
+    /// how it ends to come on the roster; a tower from before that answered once it was done.
+    pub(crate) fn take_over(&self, agent: String) -> Result<airband_core::radio::TakeOverAnswer, RadioError> {
+        Ok(self.link.call::<at::TakeOver>(None, &Nothing {}, &airband_core::radio::TakeOver { agent: agent.into() })?)
     }
 
     /// Have the tower give an agent it runs back to a terminal of his own: what carries the session on there.
@@ -169,6 +170,18 @@ impl Radio {
     /// Disconnect another client from this computer, by its id there. Blocks.
     pub(crate) fn remove_client(&self, id: &str) -> Result<(), crate::link::LinkError> {
         self.link.call::<at::RemoveClient>(None, &Nothing {}, &airband_core::join::RemoveClient { id: id.into() }).map(|_| ())
+    }
+
+    /// Tell the tower his defaults for new agents as this device holds them, and ask what it holds, the
+    /// settings of each tool it starts, and where a new agent of a team would work there. Blocks.
+    pub(crate) fn defaults(&self, ask: &airband_core::defaults::DefaultsAsk) -> Result<airband_core::defaults::DefaultsHere, RadioError> {
+        Ok(self.link.call::<at::Defaults>(None, &Nothing {}, ask)?)
+    }
+
+    /// Start a new agent in a folder, as a [`airband_core::radio::NewProject`] says: in the team that works there,
+    /// or a new one. Answers with the team's id there. Blocks.
+    pub(crate) fn new_agent_in(&self, ask: &airband_core::radio::NewProject) -> Result<String, RadioError> {
+        Ok(self.link.call::<at::Project>(None, &Nothing {}, ask)?.id.into_string())
     }
 
     /// Tell the tower how his summaries are to be written, in his words, or with nothing to use the usual text.

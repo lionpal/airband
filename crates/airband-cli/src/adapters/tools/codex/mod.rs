@@ -113,9 +113,12 @@ pub(crate) fn glance(agent: &Agent) -> crate::adapters::Glance {
 pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     let (tool, input) = crate::adapters::hooks::permission_hook(HOOKS, hook)?;
     // the row's words for one of Codex's own tools; any other says what it is doing itself
-    let what = crate::adapters::leave::what(NAME, tool, input, Some(text(input, "description").unwrap_or_else(|| crate::adapters::leave::as_given(tool, input))))?;
+    // its row names no mark for a server's tool: any other tool is Codex's by its own name, carried typed for a
+    // radio to draw as itself
+    let call = crate::adapters::leave::call(tool, input, "");
+    let what = crate::adapters::leave::what(NAME, tool, input, Some(text(input, "description").unwrap_or_else(|| call.asks())))?;
     // one too long to put in front of him whole is not asked on the phone: Codex asks at its keyboard
-    crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, None)
+    crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, None, crate::adapters::leave::unworded(NAME, tool, call))
 }
 
 /// His words into that session as a turn of his own, by Codex's own queue.
@@ -341,7 +344,7 @@ fn leave_of(agent: Agent, request: &Value) -> Option<PermissionAsk> {
     // in its row's words for a command its shell runs
     let input = Value::Object(input);
     let what = crate::adapters::leave::what(NAME, SHELL, &input, None)?;
-    crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::Rest::AtKeyboard, None)
+    crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::Rest::AtKeyboard, None, None)
 }
 
 /// Put a session's pending request to him, of the kinds `wanted` (leave, its agent's questions), and give Codex his

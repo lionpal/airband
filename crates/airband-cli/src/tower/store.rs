@@ -278,6 +278,7 @@ impl Store {
             hidden: Self::kept(&db, "hidden")?,
             given: Self::kept(&db, "given")?,
             team_choices: Self::kept(&db, "team_choices")?,
+            elsewhere: Self::kept(&db, "elsewhere")?,
         };
         Ok((saved, Self::messages(&db, keep)))
     }
@@ -854,6 +855,40 @@ mod tests {
     /// each table is the same text, so no field of it is lost or read as something else on the way. (The 0.9.0
     /// upgrade set aside a whole kept state that an older build had written in another shape; nothing of the
     /// current shape may ever go that way.)
+    /// The numbers agents go by are kept with them, from when each was given: a tower that starts again calls
+    /// every agent what it was called, and gives a new one the lowest number nobody has, here or on his other
+    /// computers as a radio last said.
+    #[test]
+    fn agents_are_called_the_same_after_the_tower_starts_again() {
+        let (s, path) = store("numbers");
+        let mut inner = Inner::default();
+        let shop = |id: &str| airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with(id, "test") };
+        for id in ["a", "b", "c", "d"] {
+            inner.check_in(&shop(id)).unwrap();
+        }
+        inner.remove("b");
+        inner.rename_agent("c", "refunds").unwrap();
+        let far = Callsign { project: "shop".into(), number: "two".into(), named: false, with_team: false };
+        inner.taken_elsewhere(airband_core::radio::Taken { later: vec![far], ..Default::default() });
+        let before: Vec<(String, String, Option<u64>)> = inner.sessions.iter().map(|s| (s.agent.id.clone(), s.callsign.text(), s.numbered_at)).collect();
+        s.write(&inner.changes()).unwrap();
+        let (saved, _) = s.load(10).unwrap();
+        let mut again = Inner::default();
+        (again.sessions, again.teams, again.given, again.elsewhere) = (saved.sessions, saved.teams, saved.given, saved.elsewhere);
+        again.numbers_from_before();
+        let after: Vec<(String, String, Option<u64>)> = again.sessions.iter().map(|s| (s.agent.id.clone(), s.callsign.text(), s.numbered_at)).collect();
+        assert_eq!(after, before);
+        // they report in again, in another order: nothing changes
+        for id in ["d", "c", "a"] {
+            again.check_in(&shop(id)).unwrap();
+        }
+        assert_eq!(again.sessions.iter().map(|s| s.callsign.text()).collect::<Vec<_>>(), ["shop one", "shop refunds", "shop four"]);
+        // a new one keeps off two, in use on another computer, though no radio has said so since
+        again.check_in(&shop("e")).unwrap();
+        assert_eq!(again.find("e").unwrap().callsign.text(), "shop three");
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn every_kept_table_reads_back_as_this_build_wrote_it() {
         let (s, path) = store("round-trip");
@@ -886,7 +921,7 @@ mod tests {
         s.write(&wrote).unwrap();
         let (saved, _) = s.load(10).unwrap();
         let mut again = Inner::default();
-        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links, again.archived, again.hidden, again.given, again.team_choices) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links, saved.archived, saved.hidden, saved.given, saved.team_choices);
+        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links, again.archived, again.hidden, again.given, again.team_choices, again.elsewhere) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links, saved.archived, saved.hidden, saved.given, saved.team_choices, saved.elsewhere);
         let read = again.changes();
         for (key, text) in &wrote.tables {
             let back = read.tables.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str());

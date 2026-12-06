@@ -110,6 +110,12 @@ pub fn prose(text: String) -> Vec<prose::ProseBlock> {
     prose::blocks(&text)
 }
 
+/// The short line of a message, as words in their styles and its line breaks, with nothing made a block.
+#[uniffi::export]
+pub fn prose_line(text: String) -> Vec<prose::ProseSpan> {
+    prose::line(&text)
+}
+
 /// What he chose to listen and speak with on this device itself, and the models loaded for it; and what he
 /// said, kept until his computer has it. A desk has one, and every radio of the desk's uses it; nothing of it
 /// is kept in the process at large.

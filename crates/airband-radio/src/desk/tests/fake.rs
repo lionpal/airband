@@ -30,8 +30,8 @@ pub(crate) struct FakeTower {
     made: Mutex<HashMap<(String, &'static str), Arc<Making>>>,
 }
 
-/// An answer made from a request's body.
-type Making = dyn Fn(&Value) -> Scripted + Send + Sync;
+/// An answer made from a request's query and body.
+type Making = dyn Fn(&Value, &Value) -> Scripted + Send + Sync;
 
 impl FakeTower {
     /// `E` answers `answer`, as the tower does when it has one.
@@ -44,8 +44,20 @@ impl FakeTower {
     }
     /// `E` answers what `make` makes of each request's body.
     pub(crate) fn makes<E: Endpoint>(&self, make: impl Fn(&E::Body) -> Result<E::Answer, Refusal> + Send + Sync + 'static) -> &Self {
-        let making: Arc<Making> = Arc::new(move |body: &Value| match serde_json::from_value::<E::Body>(body.clone()) {
+        let making: Arc<Making> = Arc::new(move |_: &Value, body: &Value| match serde_json::from_value::<E::Body>(body.clone()) {
             Ok(body) => match make(&body) {
+                Ok(answer) => (200, serde_json::to_value(answer).expect("an answer writes as JSON")),
+                Err(no) => (no.status(), serde_json::to_value(no).expect("a refusal writes as JSON")),
+            },
+            Err(e) => (400, serde_json::to_value(Refusal::BadAsk { reason: e.to_string() }).unwrap()),
+        });
+        self.made.lock().unwrap().insert((E::METHOD.to_string(), E::PATH), making);
+        self
+    }
+    /// `E` answers what `make` makes of each request's query: a part of a file, from where it is asked from.
+    pub(crate) fn makes_by_query<E: Endpoint>(&self, make: impl Fn(&E::Query) -> Result<E::Answer, Refusal> + Send + Sync + 'static) -> &Self {
+        let making: Arc<Making> = Arc::new(move |query: &Value, _: &Value| match serde_json::from_value::<E::Query>(query.clone()) {
+            Ok(query) => match make(&query) {
                 Ok(answer) => (200, serde_json::to_value(answer).expect("an answer writes as JSON")),
                 Err(no) => (no.status(), serde_json::to_value(no).expect("a refusal writes as JSON")),
             },
@@ -98,7 +110,7 @@ impl Transport for FakeTower {
             }
         let making = self.made.lock().unwrap().iter().find(|((m, p), _)| *m == method.to_string() && fits(p, path)).map(|(_, f)| f.clone());
         if let Some(make) = making {
-            return Ok(make(&asked.body));
+            return Ok(make(&asked.query, &asked.body));
         }
         if let Some(turn) = self.turns.lock().unwrap().iter_mut().find(|((m, p), _)| *m == method.to_string() && fits(p, path)).and_then(|(_, t)| t.pop_front()) {
             return Ok(turn);

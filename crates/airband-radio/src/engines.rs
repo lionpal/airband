@@ -118,6 +118,22 @@ impl DeviceKind {
             DeviceKind::Pc => "Your PC",
         }
     }
+    /// What he does to something on its screen: a phone's is tapped (an iPad says it is one), a Mac's or a PC's
+    /// clicked. By the kind and not [`HostDevice::os`], which the Mac gives as "ios" so the catalogue's rows
+    /// for the phone count for it too.
+    pub(crate) fn tap(self) -> &'static str {
+        match self {
+            DeviceKind::Phone => "tap",
+            DeviceKind::Mac | DeviceKind::Pc => "click",
+        }
+    }
+    /// The same, starting a sentence: "Tap", "Click".
+    pub(crate) fn tap_capital(self) -> &'static str {
+        match self {
+            DeviceKind::Phone => "Tap",
+            DeviceKind::Mac | DeviceKind::Pc => "Click",
+        }
+    }
 }
 
 /// What the host calls this kind of device in what he is told ("phone", "Mac"): the core's own word, so the

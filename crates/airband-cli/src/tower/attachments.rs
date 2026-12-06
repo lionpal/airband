@@ -445,7 +445,7 @@ mod tests {
         put(&arriving, "clip.mp4", &video[..100], false);
         put(&other, "note.txt", b"just words", true);
         let first = kept.video_part(&id, 0).unwrap();
-        assert_eq!((first.next as usize, first.done), (PICTURE_PART, false));
+        assert_eq!((first.next as usize, first.done, first.total), (PICTURE_PART, false, Some(video.len() as u64)), "each part says how long the whole is");
         let last = kept.video_part(&id, first.next as usize).unwrap();
         assert!(last.done);
         let got: Vec<u8> = [first.data, last.data].iter().flat_map(|d| airband_core::encode::unbase64(d).unwrap()).collect();

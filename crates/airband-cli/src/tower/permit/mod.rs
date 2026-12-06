@@ -194,7 +194,7 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     if !pictures.is_empty() {
         log(format!("{}: {} with what it asks", short_id(&agent_id), if pictures.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", pictures.len()) }));
     }
-    inner.record(Entry { pictures, files, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request { harness: ask.agent.harness.clone(), ..Request::waiting(what) }), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
+    inner.record(Entry { pictures, files, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request { harness: ask.agent.harness.clone(), call: ask.call.clone().map(airband_core::tool_call::ToolCall::bounded), ..Request::waiting(what) }), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
     inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), multiple, until: ask.until, asker: None });
     // he had the chat open a moment ago and may have put the phone down since: it is woken if so
     push::consider(app, &mut inner, &entry_id);
@@ -327,6 +327,9 @@ pub(crate) struct Request {
     /// The coding tool of the agent that asked, by its id. Empty for a line kept before this was written down.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(super) harness: String,
+    /// The call it asked leave to make, typed, when its tool's row has no words for it: radios draw it as itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) call: Option<airband_core::tool_call::ToolCall>,
 }
 
 /// How a request for leave ended: typed in one place, the same on the wire (`Message::ended`) and in the log.

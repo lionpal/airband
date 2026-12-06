@@ -194,8 +194,13 @@ const LOOKED_AT_EVERY: Duration = Duration::from_millis(200);
 
 /// Ask a process to end and wait until it is gone. Err when it is still running after [`ENDS_WITHIN`].
 pub(in crate::tower) async fn end_and_wait(procs: &dyn Procs, pid: u32) -> Result<(), ()> {
+    end_and_wait_within(procs, pid, ENDS_WITHIN).await
+}
+
+/// [`end_and_wait`], giving it `within` to end: Err when it is still running after that.
+pub(in crate::tower) async fn end_and_wait_within(procs: &dyn Procs, pid: u32, within: Duration) -> Result<(), ()> {
     procs.terminate(pid);
-    let until = tokio::time::Instant::now() + ENDS_WITHIN;
+    let until = tokio::time::Instant::now() + within;
     while procs.alive(pid) {
         if tokio::time::Instant::now() >= until {
             return Err(());

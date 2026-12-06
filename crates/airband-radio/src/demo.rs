@@ -16,7 +16,8 @@
 //!   agent answers with the line the script has for it;
 //! - it delivers nothing to any agent and keeps nothing: no database, no receipts, nothing after he leaves;
 //! - it sends no notifications and has no pictures, attachments, accounts, readers to choose or commands;
-//! - its agents never change on their own, and a stop only ends what the script has an agent doing;
+//! - its agents never change on their own, and a stop only ends what the script has an agent doing; one he
+//!   starts is there at once, waiting, and does nothing, whatever it was started with;
 //! - it answers on the phone's own threads, as soon as it is asked, with no network between.
 use crate::link::{Asked, LinkError, Transport, Way};
 use airband_core::clock::now_ms;
@@ -145,6 +146,10 @@ struct Chat {
     on_call: bool,
     /// He left the demo.
     left: bool,
+    /// The agents he started, after the script's.
+    started: Vec<Agent>,
+    /// His defaults for new agents, as he set them here.
+    defaults: airband_core::defaults::AgentDefaults,
 }
 
 impl Chat {
@@ -192,7 +197,7 @@ impl Chat {
 
 /// A line with nothing in it but its words and whose it is.
 fn line(id: String, at: u64, text: String) -> Message {
-    Message { seq: 0, id: id.into(), at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, multiple: false, read: None, own_session: false, delivery: airband_core::radio::Delivery::Free, seen: None, permission: false, pictures: Vec::new(), files: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None, peer: None, whole: false, ended: None, transfer: None, secret_send: None }
+    Message { seq: 0, id: id.into(), at, from: String::new(), badge: String::new(), his: false, group: String::new(), team: None, to: Vec::new(), to_agents: Vec::new(), kind: None, text, long: false, options: Vec::new(), recommended: None, multiple: false, read: None, own_session: false, delivery: airband_core::radio::Delivery::Free, seen: None, permission: false, pictures: Vec::new(), files: Vec::new(), agent: None, rev: 0, links: Vec::new(), open: false, not_read: None, news: false, note: None, peer: None, whole: false, ended: None, transfer: None, secret_send: None, call: None }
 }
 
 impl DemoTower {
@@ -233,6 +238,7 @@ impl DemoTower {
         self.script
             .agents
             .iter()
+            .chain(chat.started.iter())
             .map(|a| {
                 let asking = chat.lines.iter().any(|m| m.open && m.agent.as_deref() == Some(a.id.as_str()));
                 let doing = a.doing.clone().filter(|_| !asking && !chat.stopped.contains(&a.id));
@@ -243,7 +249,7 @@ impl DemoTower {
                 };
                 let project = chat.teams.get(&a.team).cloned().unwrap_or_else(|| a.project.clone());
                 let callsign = Callsign { project, ..chat.named.get(&a.id).cloned().unwrap_or_else(|| a.callsign()) };
-                RosterEntry { id: a.id.to_string().into(), callsign, team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, hidden: false, renames: Some(true), takes_over: None, team_key: None, folder_key: None, team_colour: chat.colours.get(&a.team).copied() }
+                RosterEntry { id: a.id.to_string().into(), callsign, team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, hidden: false, renames: Some(true), takes_over: None, team_key: None, folder_key: None, team_colour: chat.colours.get(&a.team).copied(), numbered_at: None }
             })
             .collect()
     }
@@ -318,7 +324,11 @@ impl DemoTower {
                 Some(Is::Permission { .. }) => told(&self.script.cannot),
                 _ => self.words(chat, u, waiting),
             },
-            Some(Act::Control { .. } | Act::Launch(_)) => told(&self.script.cannot),
+            Some(Act::Launch(l)) => match self.start(chat, &l.team, None) {
+                Ok(project) => told(&format!("A new agent is ready in {project}.")),
+                Err(_) => told(rules::GONE),
+            },
+            Some(Act::Control { .. }) => told(&self.script.cannot),
             None => self.words(chat, u, waiting),
         }
     }
@@ -454,6 +464,43 @@ impl DemoTower {
         Ok(airband_core::radio::TeamRenamed { team: name })
     }
 
+    /// He started a new agent in a team (`team`), or in a folder (`folder`, a new team there when no agent of
+    /// the demo is in it): it shows up at once, with nothing to do, as one a computer runs does. What it is called.
+    fn start(&self, chat: &mut Chat, team: &TeamId, name: Option<&str>) -> Result<String, Refusal> {
+        let project = match self.script.agents.iter().chain(chat.started.iter()).find(|a| a.team == *team) {
+            Some(a) => chat.teams.get(&a.team).cloned().unwrap_or_else(|| a.project.clone()),
+            None => name.map(String::from).ok_or_else(|| Refusal::told(rules::GONE))?,
+        };
+        let live: Vec<Callsign> = self.script.agents.iter().chain(chat.started.iter()).filter(|a| a.team == *team).map(Agent::callsign).collect();
+        let callsign = Callsign::next_in(&project, &live);
+        let id = AgentId::new(format!("demo-new-{}", chat.started.len() + 1));
+        chat.started.push(Agent { id, team: team.clone(), project: project.clone(), number: callsign.number, doing: None });
+        chat.changed();
+        self.moved.notify_all();
+        Ok(project)
+    }
+
+    /// A new agent in a folder: in the team of the demo that works there, by its id or its name, else a new one.
+    fn new_in(&self, ask: &airband_core::radio::NewProject) -> Result<airband_core::radio::ProjectMade, Refusal> {
+        let mut chat = self.chat.lock().unwrap();
+        let named = airband_core::routing::TeamName::new(&ask.name).map(airband_core::routing::TeamName::into_string).map_err(Refusal::told)?;
+        let team = self.script.agents.iter().chain(chat.started.iter()).find(|a| a.team.as_str() == ask.folder || a.project == named).map_or_else(|| TeamId::new(ask.folder.clone()), |a| a.team.clone());
+        let project = self.start(&mut chat, &team, Some(&named))?;
+        Ok(airband_core::radio::ProjectMade { say: format!("A new agent is ready in {project}."), team: project, id: team, effect: None })
+    }
+
+    /// His defaults for new agents, kept, and what its agents can be started with: one setting, for the card to
+    /// show.
+    fn defaults(&self, ask: airband_core::defaults::DefaultsAsk) -> airband_core::defaults::DefaultsHere {
+        use airband_core::defaults::{DefaultRow, DefaultsHere, FolderGuess, ToolDefaults};
+        let mut chat = self.chat.lock().unwrap();
+        chat.defaults.take(ask.defaults);
+        let folder = ask.team.filter(|t| self.script.agents.iter().chain(chat.started.iter()).any(|a| a.team == *t)).map(|t| FolderGuess { shown: format!("~/{t}"), path: t.into_string(), make: false, name: String::new() });
+        let choice = |id: &str, name: &str| airband_core::settings::SettingChoice { id: id.into(), name: name.into(), widest: false };
+        let model = DefaultRow { id: "model".into(), role: airband_core::settings::Role::Model, name: "Model".into(), choices: vec![choice("quick", "Quick"), choice("careful", "Careful")] };
+        DefaultsHere { defaults: chat.defaults.clone(), tools: vec![ToolDefaults { harness: HARNESS.into(), name: "Demo agent".into(), settings: vec![model] }], folder, usual: Some(HARNESS.into()) }
+    }
+
     /// What is asked is done by `f`, under the lock, and whoever waits looks again.
     fn change(&self, f: impl FnOnce(&mut Chat)) -> Result<Done, Refusal> {
         f(&mut self.chat.lock().unwrap());
@@ -533,6 +580,8 @@ impl Transport for DemoTower {
                 })
             }))
             .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))
+            .or_else(|| on::<at::Project>(&asked, |_, ask| self.new_in(&ask)))
+            .or_else(|| on::<at::Defaults>(&asked, |_, ask| Ok(self.defaults(ask))))
             // its agents have no settings of their own tool's to change
             .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { agent: ask.agent, settings: Vec::new() })))
             // everything else is something only a real computer does

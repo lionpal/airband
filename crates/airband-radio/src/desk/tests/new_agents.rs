@@ -1,0 +1,188 @@
+//! His defaults for new agents, and the New agent card: what his computers say each tool has, his defaults kept
+//! the same on every computer (one away told when it is back, the newest of each winning), the question before
+//! a default that lets new agents do everything, and the card's start. Against stand-in towers that keep the
+//! defaults as a tower does ([`airband_core::defaults::AgentDefaults::take`]).
+use super::fake::FakeTower;
+use super::*;
+use airband_core::defaults::{AgentDefaults, DefaultRow, DefaultsHere, FolderGuess, ToolDefaults};
+use airband_core::radio::wire::{Done, at};
+use airband_core::radio::{Feed, ProjectMade, RosterEntry};
+use airband_core::settings::{Role, SettingChoice};
+
+fn link(n: u8) -> String {
+    format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t{n}&name=computer%20{n}")
+}
+fn entry(id: &str, team: &str) -> RosterEntry {
+    serde_json::from_value(serde_json::json!({ "id": id, "callsign": { "project": "shop", "number": "one", "named": false }, "team": team, "harness": "tool", "waiting": false, "state": "idle", "subagents": 0, "held": true, "reach": { "kind": "reaches" } })).unwrap()
+}
+fn choice(id: &str, widest: bool) -> SettingChoice {
+    SettingChoice { id: id.into(), name: id.to_uppercase(), widest }
+}
+/// What the tool's row says, as a computer reads it: a model, a mode whose widest is `all`, and a setting no
+/// code in the app knows of.
+fn tools() -> Vec<ToolDefaults> {
+    vec![ToolDefaults {
+        harness: "tool".into(),
+        name: "Tool".into(),
+        settings: vec![
+            DefaultRow { id: "model".into(), role: Role::Model, name: "Model".into(), choices: vec![choice("big", false), choice("small", false)] },
+            DefaultRow { id: "mode".into(), role: Role::Access, name: "Permissions".into(), choices: vec![choice("ask", false), choice("all", true)] },
+            DefaultRow { id: "voice".into(), role: Role::Speed, name: "Voice".into(), choices: vec![choice("loud", false), choice("quiet", false)] },
+        ],
+    }]
+}
+/// A stand-in computer with one agent in the team `/w/shop`, that keeps his defaults as a tower does.
+fn tower(name: &str) -> (Arc<FakeTower>, Arc<Mutex<AgentDefaults>>) {
+    let t = Arc::new(FakeTower::default());
+    t.answers::<at::Feed>(&Feed { station: name.into(), roster: vec![entry(&format!("{name}-a1"), "/w/shop")], seq: 1, ..Feed::default() });
+    t.answers::<at::Teams>(&Done {});
+    t.answers::<at::Tools>(&Done {});
+    t.answers::<at::Project>(&ProjectMade { say: "Started.".into(), team: "shop".into(), id: airband_core::ids::TeamId::new("/w/shop"), effect: None });
+    let held = Arc::new(Mutex::new(AgentDefaults::default()));
+    let kept = held.clone();
+    t.makes::<at::Defaults>(move |ask| {
+        let mut h = kept.lock().unwrap();
+        h.take(ask.defaults.clone());
+        let folder = ask.team.as_ref().map(|t| FolderGuess { path: t.to_string(), shown: "~/shop".into(), make: false, name: String::new() });
+        Ok(DefaultsHere { defaults: h.clone(), tools: tools(), folder, usual: Some("tool".into()) })
+    });
+    (t, held)
+}
+fn desk_with(dir: &std::path::Path, towers: Vec<(String, Arc<FakeTower>)>) -> Desk {
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    Desk::through(dir.to_str().unwrap(), host, move |l| towers.iter().find(|(k, _)| k == l).map(|(_, t)| t.clone()).unwrap_or_default())
+}
+fn until(mut done: impl FnMut() -> bool) -> bool {
+    (0..500).any(|_| {
+        let now = done();
+        if !now {
+            thread::sleep(Duration::from_millis(10));
+        }
+        now
+    })
+}
+fn temp(what: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("airband-new-agents-{what}-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+fn mode(d: &Mutex<AgentDefaults>) -> Option<String> {
+    d.lock().unwrap().value("tool", "mode").map(String::from)
+}
+/// The page, once a computer has said what it starts.
+fn page(desk: &Desk) -> crate::desk::new_agents::DeskNewAgents {
+    assert!(until(|| {
+        desk.load_new_agents();
+        !desk.new_agents().tools.is_empty()
+    }));
+    desk.new_agents()
+}
+
+#[test]
+fn a_setting_a_tools_row_has_is_on_the_page_with_no_code_for_it_and_unset_is_the_tools_own() {
+    let dir = temp("rows");
+    let (laptop, _) = tower("laptop");
+    let desk = desk_with(&dir, vec![(link(1), laptop)]);
+    desk.set_links(vec![link(1)]);
+    let page = page(&desk);
+    desk.stop();
+    let tool = &page.tools[0];
+    assert_eq!(tool.settings.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["model", "mode", "voice"]);
+    let voice = &tool.settings[2];
+    assert_eq!((voice.value.as_deref(), voice.shown.as_str(), voice.choices.len()), (None, airband_core::defaults::UNSET, 2));
+    assert!(voice.choices.iter().all(|c| !c.chosen && c.asks_first.is_none()));
+}
+
+#[test]
+fn a_default_that_lets_new_agents_do_everything_is_asked_once_and_reaches_every_computer() {
+    let dir = temp("widest");
+    let (laptop, held) = tower("laptop");
+    let desk = desk_with(&dir, vec![(link(1), laptop)]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    desk.set_new_agent_default("tool".into(), "mode".into(), Some("all".into())).unwrap();
+    let asking = desk.new_agents().asking.expect("asked first");
+    assert_eq!((asking.value.as_str(), asking.question.yes.as_str()), ("all", "Allow everything"));
+    assert!(asking.question.title.contains("Tool"), "{}", asking.question.title);
+    // nothing is made until he says yes; no is nothing
+    desk.cancel_new_agent_default();
+    assert!(desk.new_agents().asking.is_none());
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(mode(&held), None);
+    desk.set_new_agent_default("tool".into(), "mode".into(), Some("all".into())).unwrap();
+    desk.confirm_new_agent_default();
+    assert!(until(|| mode(&held).as_deref() == Some("all")));
+    // once he said yes, it is not asked again
+    desk.set_new_agent_default("tool".into(), "mode".into(), Some("ask".into())).unwrap();
+    desk.set_new_agent_default("tool".into(), "mode".into(), Some("all".into())).unwrap();
+    assert!(desk.new_agents().asking.is_none());
+    assert!(until(|| mode(&held).as_deref() == Some("all")));
+    // a value that does not ask is made at once; cleared, it is the tool's own
+    desk.set_new_agent_default("tool".into(), "model".into(), Some("big".into())).unwrap();
+    desk.set_new_agent_default("tool".into(), "mode".into(), None).unwrap();
+    assert!(until(|| mode(&held).is_none() && held.lock().unwrap().value("tool", "model") == Some("big")));
+    let shown = desk.new_agents();
+    desk.stop();
+    assert_eq!(shown.tools[0].settings[0].shown, "BIG");
+}
+
+#[test]
+fn a_computer_away_during_a_change_is_told_when_it_is_back_and_one_made_elsewhere_reaches_the_others() {
+    let dir = temp("away");
+    let (laptop, on_laptop) = tower("laptop");
+    let (mini, on_mini) = tower("mini");
+    mini.away.store(true, std::sync::atomic::Ordering::SeqCst);
+    let desk = desk_with(&dir, vec![(link(1), laptop.clone()), (link(2), mini.clone())]);
+    desk.set_links(vec![link(1), link(2)]);
+    page(&desk);
+    desk.set_new_agent_default("tool".into(), "mode".into(), Some("ask".into())).unwrap();
+    assert!(until(|| mode(&on_laptop).as_deref() == Some("ask")));
+    assert_eq!(mode(&on_mini), None);
+    // back: it catches up from this phone
+    mini.away.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(until(|| mode(&on_mini).as_deref() == Some("ask")));
+    // a newer one made on another device reaches the laptop: this phone takes it, and passes it on
+    on_laptop.lock().unwrap().set("tool", "mode", Some("all".into()), "other-device", airband_core::clock::now_ms() + 60_000);
+    desk.load_new_agents();
+    assert!(until(|| mode(&on_mini).as_deref() == Some("all")));
+    // an older one arriving late changes nothing
+    on_mini.lock().unwrap().take(AgentDefaults { tools: [("tool".to_string(), [("mode".to_string(), airband_core::defaults::DefaultValue { value: Some("ask".into()), stamp: airband_core::defaults::Stamp { at: 1, by: "old".into() } })].into())].into() });
+    desk.load_new_agents();
+    thread::sleep(Duration::from_millis(100));
+    let shown = desk.new_agents().tools[0].settings[1].value.clone();
+    desk.stop();
+    assert_eq!((mode(&on_laptop).as_deref(), mode(&on_mini).as_deref(), shown.as_deref()), (Some("all"), Some("all"), Some("all")));
+}
+
+#[test]
+fn the_card_has_his_defaults_in_place_and_starts_the_agent_with_what_he_chose() {
+    let dir = temp("card");
+    let (laptop, _) = tower("laptop");
+    let desk = desk_with(&dir, vec![(link(1), laptop.clone())]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    desk.set_new_agent_default("tool".into(), "model".into(), Some("small".into())).unwrap();
+    let room = looked(&desk, None, None).rooms[0].id.clone();
+    let card = desk.new_agent_card(room.clone(), None, None).unwrap();
+    assert_eq!((card.tool.as_deref(), card.can_start, card.computers.len()), (Some("tool"), true, 1));
+    assert_eq!(card.folder.as_ref().map(|f| f.path.as_str()), Some("/w/shop"));
+    let model = card.settings.iter().find(|s| s.id == "model").unwrap();
+    assert_eq!(model.value.as_deref(), Some("small"));
+    // the widest asks first, for this one agent
+    let mode = card.settings.iter().find(|s| s.id == "mode").unwrap();
+    assert!(mode.choices.iter().find(|c| c.id == "all").unwrap().asks_first.is_some());
+    // the same for one tool on one computer, as the agent's own menu shows a setting
+    let menu = desk.agent_defaults(None, "tool".into()).unwrap();
+    assert_eq!(menu.iter().find(|s| s.id == "model").map(|s| s.now.as_str()), Some("SMALL"));
+    assert_eq!(desk.computer_tools(None).unwrap().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["tool"]);
+    // started with what he chose: the model he changed, and nothing for the voice
+    let picks = vec![crate::desk::new_agents::DeskSettingPick { id: "model".into(), value: Some("big".into()) }, crate::desk::new_agents::DeskSettingPick { id: "voice".into(), value: None }];
+    let computer = card.computer.clone().unwrap();
+    let all = vec![crate::desk::new_agents::DeskSettingPick { id: "mode".into(), value: Some("all".into()) }];
+    assert!(desk.start_new_agent(room.clone(), computer.clone(), "tool".into(), card.folder.clone().unwrap(), all, false).is_err(), "the widest needs his yes");
+    desk.start_new_agent(room, computer, "tool".into(), card.folder.unwrap(), picks, false).unwrap();
+    let sent = laptop.bodies.lock().unwrap().iter().rev().find(|(p, _)| p == "/v1/radio/project").map(|(_, b)| b.clone()).unwrap();
+    desk.stop();
+    assert_eq!(sent["settings"], serde_json::json!({ "model": "big", "voice": null }));
+    assert_eq!((sent["folder"].as_str(), sent["tool"].as_str()), (Some("/w/shop"), Some("tool")));
+}

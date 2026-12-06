@@ -443,6 +443,7 @@ impl Inner {
             ended: e.leave.as_ref().and_then(|r| r.over()),
             transfer: e.transfer.clone(),
             secret_send: e.secret_send.clone(),
+            call: e.leave.as_ref().and_then(|r| r.call.clone()),
         }
     }
     /// Does this line belong in one team's view (`team`), or one agent's (`agent`, its id)? With neither, every

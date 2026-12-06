@@ -16,6 +16,7 @@ use a2a::TaskState;
 use airband_core::radio::{PeerEnd, PeerLine};
 
 mod cards;
+pub(super) mod defaults;
 pub(super) mod files;
 pub(super) mod inbound;
 pub(super) mod moving;

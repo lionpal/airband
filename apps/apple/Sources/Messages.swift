@@ -81,8 +81,13 @@ struct Report: View {
                 Button { if m.peer != nil { model.openThread(m) } else { model.pick(picked ? nil : m.id) } } label: {
                     // words are laid out once for their width and never moved by an animation: a change to them
                     // (opened, closed, made shorter) is drawn at once, never word by word across the line
-                    Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
-                        .lineLimit(cut ? 5 : nil)
+                    if let call = m.shownCall {
+                        // a call it asked leave to make, answered: the call itself, never its input as JSON
+                        CallCard(m: m, call: call)
+                    } else {
+                        Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
+                            .lineLimit(cut ? 5 : nil)
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
@@ -161,7 +166,7 @@ struct Question: View {
     @State private var tall = false
     @State private var opened = false
     private let leaveCap: CGFloat = 200
-    private var capped: Bool { m.permission && m.open && tall && !opened }
+    private var capped: Bool { m.permission && m.open && tall && !opened && m.shownCall == nil }
     /// A request for leave, or any long question, already answered is worth a glance, no more: three lines, and
     /// a tap shows it all. Long is told by its height, as for one still open: what he answered may come back
     /// without its mark as a request for leave.
@@ -185,14 +190,21 @@ struct Question: View {
             Speaker(m: m)
             Button {
                 // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
-                if m.permission && m.open && tall { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
+                if m.permission && m.open && tall && m.shownCall == nil { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
                 else if m.open { model.pick(picked ? nil : m.id) } else { showContext = true }
             } label: {
-                Text(text)
+                Group {
+                    if let call = m.shownCall {
+                        // a call it asks leave to make: the call itself, never its input as JSON
+                        CallCard(m: m, call: call, size: size, weight: m.open ? .semibold : .regular, colour: m.open ? Palette.ink : Palette.soft, saidInset: m.open ? 72 : 0)
+                    } else {
+                        Text(text)
+                    }
+                }
                     .font(.system(size: size, weight: m.open ? .semibold : .regular)).tracking(m.open ? -0.2 : 0)
                     .foregroundStyle(m.open ? Palette.ink : Palette.soft)
                     .lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, m.open ? 72 : 0)
+                    .padding(.trailing, m.open && m.shownCall == nil ? 72 : 0)
                     .lineLimit(settled ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: Bool.self) { $0.size.height > leaveCap + 40 } action: { long in
@@ -212,7 +224,7 @@ struct Question: View {
             .buttonStyle(.plain)
             .accessibilityHint(m.permission && m.open && tall ? (opened ? "Show less" : "Show the whole command") : m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
             .accessibilityAddTraits(picked ? .isSelected : [])
-            if m.permission && m.open && tall {
+            if m.permission && m.open && tall && m.shownCall == nil {
                 Button { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } } label: {
                     Label(opened ? "Show less" : "Show all", systemImage: opened ? "chevron.up" : "chevron.down")
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft).frame(minHeight: 32)

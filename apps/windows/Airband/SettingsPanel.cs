@@ -16,7 +16,7 @@ namespace Airband;
 sealed partial class SettingsPanel : Grid
 {
     /// A page of Settings: the list itself, or one it opens.
-    enum Page { Main, Job, Brief, Tools, Connection, Accounts, Clients, Acknowledgments, AddComputer, AddDevice }
+    enum Page { Main, Job, Brief, Tools, NewAgents, Connection, Accounts, Clients, Acknowledgments, AddComputer, AddDevice }
 
     readonly Radio radio;
     readonly BreadcrumbBar crumbs = new();
@@ -33,6 +33,7 @@ sealed partial class SettingsPanel : Grid
     ConnectionPage? connection;
     AccountsPage? accounts;
     ClientsPage? clients;
+    NewAgentsPage? newAgents;
     /// What was wrong with the link he pasted here, under the way to pair, as the Mac's Settings shows it.
     readonly TextBlock pairWrong = PairingPanel.Told();
 
@@ -111,19 +112,21 @@ sealed partial class SettingsPanel : Grid
             case Page.Connection: connection = new ConnectionPage(radio); break;
             case Page.Accounts: accounts = new AccountsPage(radio); accounts.Opened += Draw; break;
             case Page.Clients: clients = new ClientsPage(radio); break;
+            case Page.NewAgents: newAgents = new NewAgentsPage(radio); break;
         }
         Draw();
         // what the page asks of the core once it is up: the core says what changed, and the page is drawn again
         connection?.Opened();
         if (to == Page.Accounts) radio.LoadAccounts(false);
         clients?.Load();
+        newAgents?.Load();
     }
 
     /// The page he is leaving: the connection page tells the core it closed.
     void Leave()
     {
         connection?.Close();
-        (picker, tools, brief, connection, accounts, clients) = (null, null, null, null, null, null);
+        (picker, tools, brief, connection, accounts, clients, newAgents) = (null, null, null, null, null, null, null);
     }
 
     public void Draw()
@@ -136,6 +139,7 @@ sealed partial class SettingsPanel : Grid
             Page.Job => AirbandRadioMethods.JobWords(job).Title,
             Page.Brief => Radio.Said.SummaryBrief,
             Page.Tools => Radio.Said.CodingAgents,
+            Page.NewAgents => NewAgentsTitle,
             Page.Connection => Radio.Said.Connection,
             Page.Accounts => Radio.Said.Accounts,
             Page.Clients => Radio.Joining.Clients,
@@ -160,6 +164,7 @@ sealed partial class SettingsPanel : Grid
                 tools!.Draw();
                 break;
             case Page.Brief: Once(() => body.Children.Add(brief!)); brief!.Draw(); break;
+            case Page.NewAgents: Once(() => body.Children.Add(newAgents!)); newAgents!.Draw(); break;
             case Page.Connection: Once(() => body.Children.Add(connection!)); connection!.Draw(); break;
             case Page.Accounts: Once(() => body.Children.Add(accounts!)); accounts!.Draw(); break;
             case Page.Clients: Once(() => body.Children.Add(clients!)); break;
@@ -211,6 +216,8 @@ sealed partial class SettingsPanel : Grid
         body.Children.Add(SettingsKit.Heading(Radio.Said.CodingAgents));
         var used = (s?.CodingTools ?? []).Where(t => s!.Tools.Contains(t.Id)).Select(t => t.Name);
         body.Children.Add(SettingsKit.Link(Radio.Said.CodingAgents, string.Join(", ", used), () => Go(Page.Tools), "\uE943"));
+        // what a new agent airband starts is set to, tool by tool (SettingsNewAgents.cs)
+        if (view.Paired) body.Children.Add(SettingsKit.Link(NewAgentsTitle, "", () => Go(Page.NewAgents), "\uE713"));
         // the accounts those agents run under, on each computer
         if (view.Paired && (!view.Demo || DevSamples.Accounts() != null)) body.Children.Add(SettingsKit.Link(Radio.Said.Accounts, "", () => Go(Page.Accounts), "\uE77B"));
         body.Children.Add(SettingsKit.Row(Radio.Said.ShowWhole, Radio.Said.ShowWholeNote, SettingsKit.Switch(Radio.Said.ShowWhole, ShowWhole.On, on => ShowWhole.On = on), "\uE8A4"));
@@ -261,6 +268,9 @@ sealed partial class SettingsPanel : Grid
         links.Children.Add(thanks);
         body.Children.Add(links);
     }
+
+    /// The "New agents" page's title, as the core names it.
+    string NewAgentsTitle => radio.Desk.NewAgents().Title;
 
     static string JobGlyph(ChoiceJob job) => job switch
     {

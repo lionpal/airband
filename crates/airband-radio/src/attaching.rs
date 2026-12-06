@@ -2,11 +2,12 @@
 //! called, how many he can pick at once, and where the handles of a trim may go. A photo is shrunk in `shrink`; a
 //! video the host makes with its system, to the size here.
 
-/// How many pixels a photo is made on its long side, at most: an agent can read it, and it does not take long
-/// on a phone connection.
-const PHOTO_LONG_SIDE: u32 = 2400;
+/// How many pixels a photo is made on its long side, at most: a 12-megapixel camera's whole width, so small
+/// writing in a photo of a screen or a page is still sharp when he or an agent looks closely. It comes to 3 or
+/// 4 MB, which goes in parts like any file.
+const PHOTO_LONG_SIDE: u32 = 4096;
 /// How a photo is kept: JPEG at this quality, from 0 to 1.
-const PHOTO_QUALITY: f64 = 0.85;
+const PHOTO_QUALITY: f64 = 0.92;
 /// How many he can pick from his whole library at once, and from the row of recent ones.
 const MOST_AT_ONCE: u32 = 6;
 const RECENT_AT_ONCE: u32 = 1;
@@ -136,6 +137,7 @@ mod tests {
         let rules = attach_rules();
         assert_eq!(rules.kinds, [AttachKind::Photo, AttachKind::Video]);
         assert!(rules.photo_quality > 0.0 && rules.photo_quality <= 1.0);
+        assert_eq!((rules.photo_long_side, rules.photo_quality), (4096, 0.92), "sharp enough to read writing in a photo");
         assert!(rules.recent_at_once <= rules.most_at_once && rules.thumb_side <= rules.frame_side);
     }
 

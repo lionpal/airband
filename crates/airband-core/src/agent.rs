@@ -162,6 +162,11 @@ pub struct PermissionAsk {
     /// on the phone however the hook that asked ended. Nothing for a tool that writes no such record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_in: Option<CallRecord>,
+    /// The call it asks leave to make, typed, when its tool's row has no words of its own for it: a radio draws
+    /// the call itself (`tool_call`), and `what` and `detail` say it in words. Nothing for a call put in its row's
+    /// words, and from an adapter from before this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<crate::tool_call::ToolCall>,
 }
 
 /// A tool call as its tool writes it down: the file it is written in, and the tool and input it was made with.

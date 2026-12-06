@@ -16,7 +16,7 @@ const PAIRINGS_MOST: usize = 32;
 const DAY: u64 = 24 * 3600;
 
 fn sealed_only(sealed: Option<axum::Extension<Sealed>>) -> Result<(), No> {
-    sealed.map(|_| ()).ok_or(No(Refusal::NotAllowed))
+    sealed.map(|_| ()).ok_or(No(Shut::ClientsSealedOnly.refusal()))
 }
 
 /// The pairing a radio asks with, by its channel.
@@ -42,7 +42,7 @@ pub(super) async fn client_add(State(app): State<Arc<App>>, RadioId(radio): Radi
         return Err(bad("a code is never good for that long"));
     }
     let cfg = app.cfg();
-    let by = asker(&cfg, &radio).ok_or(No(Refusal::NotAllowed))?;
+    let by = asker(&cfg, &radio).ok_or_else(|| No(Shut::NotAClient.refusal()))?;
     let hash = key_hash(&key);
     let made = app
         .settings
@@ -120,7 +120,7 @@ pub(super) async fn client_me(State(app): State<Arc<App>>, RadioId(radio): Radio
 pub(super) async fn client_remove(State(app): State<Arc<App>>, RadioId(radio): RadioId, sealed: Option<axum::Extension<Sealed>>, Sent(RemoveClient { id }): Sent<at::RemoveClient>) -> Answer<at::RemoveClient> {
     sealed_only(sealed)?;
     let cfg = app.cfg();
-    let by = asker(&cfg, &radio).ok_or(No(Refusal::NotAllowed))?;
+    let by = asker(&cfg, &radio).ok_or_else(|| No(Shut::NotAClient.refusal()))?;
     let Some(gone) = cfg.pairings.iter().find(|p| super::super::push::channel_of(p).is_some_and(|c| client_id(&c) == id)).cloned() else {
         return Err(No(Refusal::Gone));
     };

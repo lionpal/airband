@@ -431,7 +431,8 @@
       ],
       "not_live": [
         "bypassPermissions"
-      ]
+      ],
+      "usual": "default"
     }
   ]
 }

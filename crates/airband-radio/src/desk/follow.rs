@@ -8,7 +8,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
     let mut first = true;
     // what writes his summaries is being sent on a thread of its own: one at a time
     let reads_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut told_taken: Option<Taken> = None;
+    let mut told_taken: Option<airband_core::radio::Taken> = None;
     loop {
         // the tower is told whether the chat is in front of him: only then does having it count as seeing it
         radio.set_away(!shared.host.watching());
@@ -253,25 +253,29 @@ pub(super) fn read_agents(state: &mut State) -> Option<crate::kept::Save> {
     state.read.keep_only(&agents)
 }
 
-/// What a computer was told of the names its earlier ones use: their agents' callsigns, and their teams with
-/// which project each is.
-type Taken = (Vec<airband_core::routing::Callsign>, Vec<airband_core::radio::KeyedTeam>);
-
-/// Two computers number their agents without knowing of each other. The later one in his list is told the
-/// names the earlier ones use, whenever those change, and keeps off them, but for the names of teams of the
-/// same project as one of its own, which are the same team. `told` is what it was told last.
-fn tell_taken(shared: &Shared, radio: &Radio, station: &StationId, told: &mut Option<Taken>) {
-    let (earliest, elsewhere): (bool, Taken) = {
+/// Two computers number their agents without knowing of each other. Each is told the names the others use,
+/// whenever those change, and keeps off them when it gives a number: the names on the computers before it in his
+/// list, with their teams and which project each is (a team of the same project as one of its own is the same
+/// team, and may have the same name); the names on the computers after it; and when each numbered agent there
+/// was given its number, so that of two given the same one before either knew, the one that had it first keeps
+/// it ([`airband_core::radio::Taken`]). An agent he put away is left out: its number is free for a new one.
+/// `told` is what it was told last.
+fn tell_taken(shared: &Shared, radio: &Radio, station: &StationId, told: &mut Option<airband_core::radio::Taken>) {
+    let taken = {
         let state = shared.state.lock().unwrap();
-        let mut names: Vec<airband_core::routing::Callsign> = Vec::new();
-        let mut teams: Vec<airband_core::radio::KeyedTeam> = Vec::new();
-        // the computers before this one in his list, as it is now
-        let before: Vec<&Computer> = state.computers.iter().take_while(|s| s.id() != *station).collect();
-        before.iter().flat_map(|s| s.agents.iter().map(|a| a.parts())).for_each(|c| if !names.contains(&c) { names.push(c) });
-        before.iter().flat_map(|s| s.agents.iter()).filter_map(|a| Some(airband_core::radio::KeyedTeam { name: a.group.clone(), key: a.team_key.clone()? })).for_each(|t| if !teams.contains(&t) { teams.push(t) });
-        (before.is_empty(), (names, teams))
+        let mut taken = airband_core::radio::Taken::default();
+        let (before, after): (Vec<&Computer>, Vec<&Computer>) = {
+            let at = state.computers.iter().position(|s| s.id() == *station).unwrap_or(state.computers.len());
+            (state.computers[..at].iter().collect(), state.computers.iter().skip(at + 1).collect())
+        };
+        let kept = |a: &&ChatAgent| !(a.archived && a.parts().numbered());
+        before.iter().flat_map(|s| s.agents.iter().filter(kept).map(|a| a.parts())).for_each(|c| if !taken.callsigns.contains(&c) { taken.callsigns.push(c) });
+        before.iter().flat_map(|s| s.agents.iter().filter(kept)).filter_map(|a| Some(airband_core::radio::KeyedTeam { name: a.group.clone(), key: a.team_key.clone()? })).for_each(|t| if !taken.teams.contains(&t) { taken.teams.push(t) });
+        after.iter().flat_map(|s| s.agents.iter().filter(kept).map(|a| a.parts())).for_each(|c| if !taken.later.contains(&c) { taken.later.push(c) });
+        taken.since = before.iter().chain(after.iter()).flat_map(|s| s.agents.iter().filter(kept)).filter(|a| a.parts().numbered()).filter_map(|a| Some(airband_core::radio::NumberedSince { callsign: a.parts(), agent: a.id.as_str().into(), at: a.numbered_at? })).collect();
+        taken
     };
-    if !earliest && told.as_ref() != Some(&elsewhere) && radio.taken(&elsewhere.0, &elsewhere.1) {
-        *told = Some(elsewhere);
+    if told.as_ref() != Some(&taken) && radio.taken(&taken) {
+        *told = Some(taken);
     }
 }

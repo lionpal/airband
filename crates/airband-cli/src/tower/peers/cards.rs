@@ -102,7 +102,9 @@ async fn start(app: &Arc<App>, place: &Place, framed: &str) -> Result<Option<Str
     let (named, launcher) = starter(app, &idea, None).map_err(|_| log("a start request was allowed and no launcher could start one"))?;
     if launcher.held.is_some() {
         let line = config::random_hex(8);
-        return held::start(app, &named, &place.folder, None, None, "", &line).await.map(Some).map_err(|why| log(format!("a start request was allowed and the agent did not start: {why}")));
+        // started with his defaults for new agents, as one he starts from his phone is
+        let new = crate::tower::defaults::for_launcher(app, &named, &launcher, &Default::default()).map_err(|why| log(format!("a start request was allowed and its defaults could not be used: {why}")))?;
+        return held::start(app, &named, &place.folder, new, "", &line).await.map(Some).map_err(|why| log(format!("a start request was allowed and the agent did not start: {why}")));
     }
     launch(app, place, &Idea { task: framed.to_string(), ..idea }).await.map(|_| None).map_err(|_| log("a start request was allowed and the launcher did not start one"))
 }

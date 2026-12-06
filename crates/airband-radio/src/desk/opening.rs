@@ -140,6 +140,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         writer: ChatWho::default(),
         reader: None,
         starts: Fold::Folded,
+        call: None,
     };
     // who said it, drawn as every other line's header is
     Some(ChatMessage { writer: m.said_by(agent.as_slice()), ..m })
