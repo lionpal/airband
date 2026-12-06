@@ -22,7 +22,7 @@ static class DevSamples
         NeedsYou: false, Fyi: false, Stalled: false, Marks: [], Text: text, Long: false, Queued: false, HeldThere: false, Seen: null, Options: [],
         Recommended: null, Multiple: false, Permission: false, Pictures: [], Files: [], Links: [], Agent: "dev-" + id, Station: null, ComputerName: null,
         Open: false, Badge: "S1", Colour: 0, Read: null, OwnSession: false, AnswerApart: false, News: false, Sending: false, Peer: null,
-        Writer: new ChatWho("dev-" + id, from, null, "S1", 0, null), Reader: null, Starts: Fold.Open);
+        Writer: new ChatWho("dev-" + id, from, null, "S1", 0, null), Reader: null, Starts: Fold.Open, Call: null);
 
     const string Formatted = "## Duplicate charges\n\nThe bug is fixed in `payments/webhook.ts`. **14 customers** were charged twice, and *none* ~~three~~ twice over.\n\n" +
         "- Found the retry that ran without checking the charge id\n- Added the check, with two tests\n  - one for a retry inside a minute\n- [x] All 63 payment tests pass\n- [ ] Refunds not sent yet\n\n" +
@@ -47,6 +47,10 @@ static class DevSamples
             Line("dev-several", "demo shop two", "Which of these should go in the release notes?", 12) with { NeedsYou = true, Open = true, Multiple = true, Options = ["Tax on totals", "Faster signup", "Merged accounts"], Recommended = 1, Badge = "S2", Colour = 0 },
             Line("dev-apart", "demo site one", "Run the database migration now?", 8) with { NeedsYou = true, Open = true, Options = ["Yes", "Later"], OwnSession = true, AnswerApart = true, Agent = "demo-site-1", Badge = "S1", Colour = 1 },
             Line("dev-leave", "demo shop one", "Run this command?\n\n" + string.Join("\n", Enumerable.Range(1, 18).Select(i => $"psql staging -c \"update orders set refunded = true where batch = {i}\"")), 7) with { NeedsYou = true, Open = true, Permission = true, Options = ["Allow", "Deny"] },
+            // requests to call a tool, drawn from the core's card for each: a message to another agent, and a
+            // server's tool with many arguments, one of them huge
+            Line("dev-call-peer", "demo shop one", "", 4) with { NeedsYou = true, Open = true, Permission = true, Options = ["Allow", "Deny"], Call = AirbandRadioMethods.CallCard("airband", "send_to_agent", "{\"to\":\"charles's Mac mini/airband three\",\"text\":\"Hi — can you run the UI tests on the Mac and tell me which fail?\"}") },
+            Line("dev-call-tool", "demo site two", "", 3) with { NeedsYou = true, Open = true, Permission = true, Options = ["Allow", "Deny"], Badge = "S2", Colour = 2, Call = AirbandRadioMethods.CallCard("chrome-devtools", "evaluate_script", System.Text.Json.JsonSerializer.Serialize(new { function = "() => {\n" + new string('x', 20000) + "\n}", url = "https://example.com/signup", args = new[] { 1, 2 }, page = new { id = 3, reload = false }, timeout = 5000 })) },
             Line("dev-queued", "you", "When you are done, update the changelog too.", 6) with { His = true, To = ["demo shop one"], ToAgents = ["demo-shop-1"], Queued = true, Agent = null },
             Line("dev-held", "you", "Use the staging database for this.", 5) with { His = true, To = ["demo site one"], ToAgents = ["demo-site-1"], HeldThere = true, Agent = null },
         };

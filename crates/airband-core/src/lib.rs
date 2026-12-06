@@ -44,6 +44,7 @@ pub mod settings;
 pub mod summary;
 pub mod template;
 pub mod token;
+pub mod tool_call;
 pub mod tools;
 pub mod wire;
 

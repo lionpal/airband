@@ -389,6 +389,11 @@ pub struct Message {
     /// this. New within `airband.radio/9`; left out by a tower from before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<LeaveEnded>,
+    /// The call a request for leave asks to make, typed, when its tool's row has no words for it: a client draws
+    /// the call itself (`tool_call`), and `text` says it in the tower's words for a client that does not read
+    /// this. Kept on the line once the request is over. New within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<crate::tool_call::ToolCall>,
 }
 
 /// A request for leave that is over, as its line carries it ([`Message::ended`]).

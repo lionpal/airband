@@ -639,10 +639,12 @@ fn leave(params: &Value, agent: Agent) -> Option<airband_core::agent::Permission
     let call = &params["toolCall"];
     let (input, kind) = (&call["rawInput"], call["kind"].as_str().filter(|k| !k.is_empty()));
     let title = call["title"].as_str().map(str::trim).filter(|t| !t.is_empty());
-    // the title as it finishes "wants to …", with what the call was given; a call given nothing is all in its title
-    let own = title.and_then(|t| t.chars().next().map(|c| c.to_lowercase().collect::<String>() + &t[c.len_utf8()..])).map(|title| match input {
-        Value::Null => title,
-        input => format!("{title} {input}"),
+    // the title as it finishes "wants to …", with what the call was given said shortly as its rows, and never as
+    // JSON; all of it goes with it typed, for a radio to draw as the call's rows
+    let given = airband_core::tool_call::ToolCall::new(None, "", input.clone()).given();
+    let own = title.and_then(|t| t.chars().next().map(|c| c.to_lowercase().collect::<String>() + &t[c.len_utf8()..])).map(|title| match &given {
+        Some(given) => format!("{title} with {given}"),
+        None => title,
     });
     let what = match kind {
         Some(kind) => adapters::leave::what(&agent.harness, kind, input, own)?,
@@ -650,7 +652,9 @@ fn leave(params: &Value, agent: Agent) -> Option<airband_core::agent::Permission
     };
     // what the request is called: its title, or with none the protocol's own kind for the call
     let tool = title.or(kind)?;
-    adapters::leave::ask(agent, tool, what, input, adapters::leave::Rest::Unsaid, None)
+    let worded = kind.is_some_and(|kind| !adapters::words::tool_use(&agent.harness, kind)["asks"].is_null());
+    let call = (!worded && !input.is_null()).then(|| airband_core::tool_call::ToolCall::new(None, tool, input.clone()).bounded());
+    adapters::leave::ask(agent, tool, what, input, adapters::leave::Rest::Unsaid, None, call)
 }
 
 /// One field of a form the agent asks him to fill (`elicitation/create`, form mode): its key, what kind of value
@@ -952,12 +956,13 @@ mod tests {
         assert_eq!(option(&json!({ "options": [{ "optionId": "always", "kind": "allow_always" }] }), true), None);
         let me = airband_core::agent::Agent { deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a", "some-tool") };
         let ask = leave(&params, me.clone()).unwrap();
-        assert_eq!(ask.what, r#"run echo hi {"command":"echo hi"}"#);
+        assert_eq!(ask.what, "run echo hi with command: echo hi");
+        assert_eq!(ask.call.as_ref().map(|c| c.tool.as_str()), Some("Run echo hi"));
         assert!(ask.detail.contains("echo hi"));
         // a command is put as the command itself only where its tool's row says which field holds it: nothing
         // is guessed of a tool that says nothing
         let command = json!({ "toolCall": { "title": "echo hi", "kind": "execute", "rawInput": { "command": ["bash", "-lc", "echo hi"] } } });
-        assert_eq!(leave(&command, me.clone()).unwrap().what, r#"echo hi {"command":["bash","-lc","echo hi"]}"#);
+        assert_eq!(leave(&command, me.clone()).unwrap().what, "echo hi with command: bash, -lc, echo hi");
         let with_row = |harness: &str| airband_core::agent::Agent { deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a", harness) };
         let tool = airband_core::catalog::built().tools.iter().find(|t| t.said(airband_core::catalog::ToolKey::Tools).is_some_and(|all| all["execute"]["asks"].is_string())).expect("a row with words for a command it runs");
         assert_eq!(leave(&command, with_row(&tool.id)).unwrap().what, "run `bash -lc echo hi`");

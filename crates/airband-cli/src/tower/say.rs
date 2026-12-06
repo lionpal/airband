@@ -117,6 +117,8 @@ impl Say<'_> {
             Say::HowToLaunch(None) => "What should it do? Say launch, then the task.".into(),
             Say::ProjectReady(name) => format!("{name} is ready. Say launch {name}, then what it should do."),
             Say::Leave { what, ended } => format!("{}{}", Say::Asked { what }.said(), leave_ending(ended)),
+            // words that end a sentence of their own (a message it would send) take no second stop
+            Say::Asked { what } if what.ends_with(['.', '?', '!', '\u{2026}']) => format!("Wants to {what}"),
             Say::Asked { what } => format!("Wants to {what}."),
             Say::Answered { allow } => airband_core::radio::rules::answered(allow).into(),
             Say::SentToIt => "Sent to it.".into(),
