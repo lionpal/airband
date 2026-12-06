@@ -862,6 +862,8 @@ mod tests {
         inner.check_in(&agent("c", "/x/garden", None)).unwrap();
         let (shop, garden) = (inner.team_at("/x/shop").unwrap(), inner.team_at("/x/garden").unwrap());
         inner.rename_team(&shop, "store front").unwrap();
+        // drawn in a colour he chose: kept with the team
+        inner.recolour_team(&shop, 4).unwrap();
         // placed by him in another team: the placement, the mover and the time are all kept
         inner.move_to("b", &garden, sessions::Mover::Him).unwrap();
         // named by him from a radio: the name and the title it had then are kept

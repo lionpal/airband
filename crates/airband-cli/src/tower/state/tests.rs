@@ -175,6 +175,35 @@ fn a_renamed_team_keeps_its_lines_its_folder_and_its_id() {
 }
 
 #[test]
+fn a_colour_he_chooses_for_a_team_is_kept_with_it_and_said_to_every_radio_in_the_roster() {
+    let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
+    joins(&mut inner, &agent("a", "/x/shop", None));
+    joins(&mut inner, &agent("b", "/x/shop", None));
+    joins(&mut inner, &agent("c", "/x/garden", None));
+    let (shop, garden) = (inner.team_at("/x/shop").unwrap(), inner.team_at("/x/garden").unwrap());
+    let colours = |inner: &Inner| inner.roster_entries(&Default::default()).into_iter().map(|r| (r.id.to_string(), r.team_colour)).collect::<BTreeMap<_, _>>();
+    // none chosen: no radio is told one, and each draws its own
+    assert!(colours(&inner).values().all(Option::is_none));
+    let before = inner.roster_rev(&Default::default());
+    inner.recolour_team(&shop, 3).unwrap();
+    let now = colours(&inner);
+    assert_eq!((now["a"], now["b"], now["c"]), (Some(3), Some(3), None), "every agent of the team, and no other");
+    assert_ne!(inner.roster_rev(&Default::default()), before, "radios look at the roster again");
+    // a radio of 8 is not told it
+    let roster = airband_core::radio::Feed { roster: inner.roster_entries(&Default::default()), ..Default::default() };
+    assert!(airband_core::radio::InVersion::in_version(roster, 8).roster.iter().all(|r| r.team_colour.is_none()));
+    // renamed, it keeps its colour; a team that is gone is refused
+    inner.rename_team(&shop, "store").unwrap();
+    assert_eq!(colours(&inner)["a"], Some(3));
+    assert!(inner.recolour_team(&TeamId::new("gone"), 1).is_err());
+    // chosen on another radio for the project: its team here takes it, as its name does
+    let mut told = airband_core::radio::TeamChoices::default();
+    told.colour(inner.key_of(&garden).cloned().unwrap(), 5, 1);
+    assert!(inner.chosen(told));
+    assert_eq!(colours(&inner)["c"], Some(5));
+}
+
+#[test]
 fn a_configured_team_with_no_agents_is_one_team_and_can_be_renamed() {
     let here = std::env::temp_dir().join(format!("airband-configured-{}", config::random_hex(6)));
     std::fs::create_dir_all(here.join("Shop")).unwrap();

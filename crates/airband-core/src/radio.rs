@@ -732,7 +732,7 @@ mod tests {
     fn team_choices_come_to_the_same_on_every_tower_whatever_order_they_are_told_in() {
         use crate::routing::TeamKey;
         let (shop, garden) = (TeamKey::Remote("github.com/him/shop".into()), TeamKey::Folder("work/garden".into()));
-        let phone = |name: &str, at: u64| TeamChoices { teams: vec![TeamChoice { key: shop.clone(), name: Some(name.into()), at }], moves: vec![TeamMove { from: garden.clone(), to: shop.clone(), agent: None, at }] };
+        let phone = |name: &str, at: u64| TeamChoices { teams: vec![TeamChoice { key: shop.clone(), name: Some(name.into()), colour: None, at }], moves: vec![TeamMove { from: garden.clone(), to: shop.clone(), agent: None, at }] };
         let (older, newer, same_moment) = (phone("store", 1), phone("front", 2), phone("shopfront", 2));
         let mut one = TeamChoices::default();
         let mut two = TeamChoices::default();
@@ -755,6 +755,28 @@ mod tests {
         }
         assert_eq!(many.teams.len(), TEAM_CHOICES_KEEP);
         assert!(many.name_of(&TeamKey::Named("t0".into())).is_none());
+    }
+
+    #[test]
+    fn a_teams_name_and_colour_chosen_on_two_radios_are_both_kept_whatever_order_they_are_told_in() {
+        use crate::routing::TeamKey;
+        let shop = TeamKey::Remote("github.com/him/shop".into());
+        let mut phone = TeamChoices::default();
+        phone.name(shop.clone(), "store".into(), 1);
+        let mut mac = TeamChoices::default();
+        mac.colour(shop.clone(), 3, 2);
+        let (mut one, mut two) = (TeamChoices::default(), TeamChoices::default());
+        assert!(one.take(phone.clone()) && one.take(mac.clone()));
+        assert!(two.take(mac) && two.take(phone));
+        assert_eq!(one, two);
+        assert_eq!((one.name_of(&shop), one.colour_of(&shop)), (Some("store"), Some(3)));
+        // a later colour replaces the earlier and the name stays; the same told again changes nothing
+        one.colour(shop.clone(), 5, 3);
+        assert_eq!((one.name_of(&shop), one.colour_of(&shop)), (Some("store"), Some(5)));
+        assert!(!one.clone().take(one.clone()));
+        // a tower from before colours reads a choice that has one, and sends none back
+        let old: serde_json::Value = serde_json::json!({ "teams": [{ "key": serde_json::to_value(&shop).unwrap(), "name": "store", "at": 1 }] });
+        assert_eq!(serde_json::from_value::<TeamChoices>(old).unwrap().colour_of(&shop), None);
     }
 
     #[test]

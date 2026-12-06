@@ -100,6 +100,24 @@ impl Colours {
     fn again(&mut self) {
         self.file.again(&mut self.by_team);
     }
+    /// He chose a room's colour: it has that one from now on, over the one it was given, and so does each id
+    /// it had before (`was`), for a notification naming one. A colour the host does not have changes nothing.
+    /// The save, when it changed.
+    pub(crate) fn choose(&mut self, room: &str, was: &[String], colour: u8) -> Option<crate::kept::Save> {
+        self.again();
+        if colour >= self.count {
+            return None;
+        }
+        let mut changed = false;
+        for r in std::iter::once(room).chain(was.iter().map(String::as_str)) {
+            changed |= self.by_team.colours.insert(r.to_string(), colour) != Some(colour);
+        }
+        changed.then(|| self.file.save(&self.by_team))
+    }
+    /// How many colours the host draws teams with.
+    pub(crate) fn count(&self) -> u8 {
+        self.count
+    }
     /// A room's colour: its place in the host's list of team colours. Nothing for one not seen yet.
     pub(crate) fn of(&self, room: &str) -> Option<u8> {
         self.by_team.colours.get(room).copied()

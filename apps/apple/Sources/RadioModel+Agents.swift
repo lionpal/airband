@@ -383,6 +383,11 @@ extension RadioModel {
         }
     }
 
+    /// Draw a team, by its room, in another of the team colours: kept on this device, for everything drawn in it.
+    func recolourTeam(_ room: String, _ colour: UInt8) {
+        tell("Its color did not change.") { try self.desk.recolourTeam(room: room, colour: colour) }
+    }
+
     /// Give an agent a name of its own. Nothing typed, or the name it has, changes nothing; what its computer
     /// says against the name goes to the line at the foot of the chat.
     func renameAgent(_ agent: String, to typed: String, was: String) {

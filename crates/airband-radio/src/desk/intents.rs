@@ -169,6 +169,10 @@ impl Intents {
     pub(crate) fn want_team_name(&mut self, key: airband_core::routing::TeamKey, name: String) -> bool {
         self.want_teams(|c, at| c.name(key, name, at))
     }
+    /// He chose the colour of the team of this project, on every computer.
+    pub(crate) fn want_team_colour(&mut self, key: airband_core::routing::TeamKey, colour: u8) -> bool {
+        self.want_teams(|c, at| c.colour(key, colour, at))
+    }
     /// He put `agent`, opened in the project's folder `from`, in the team of the project `to`: every agent opened
     /// there goes there, on every computer.
     pub(crate) fn want_team_move(&mut self, from: airband_core::routing::TeamKey, to: airband_core::routing::TeamKey, agent: Option<airband_core::ids::AgentId>) -> bool {

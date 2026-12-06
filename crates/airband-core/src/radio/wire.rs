@@ -186,6 +186,7 @@ pub mod at {
         UseAccount: Post "/v1/radio/accounts/use", Nothing, crate::radio::UseAccount => crate::radio::Accounts;
         Team: Post "/v1/radio/team", Nothing, MoveAgent => Moved;
         RenameTeam: Post "/v1/radio/team/rename", Nothing, crate::radio::RenameTeam => TeamRenamed;
+        RecolourTeam: Post "/v1/radio/team/colour", Nothing, crate::radio::RecolourTeam => Done;
         Folders: Post "/v1/radio/folders", Nothing, FoldersAsk => crate::radio::Folders;
         Recent: Get "/v1/radio/recent", Nothing, Nothing => crate::radio::Recent;
         Project: Post "/v1/radio/project", Nothing, NewProject => ProjectMade;

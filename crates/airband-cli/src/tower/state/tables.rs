@@ -16,6 +16,10 @@ pub(in crate::tower) struct Team {
     /// kept by. Nothing in a team kept before keys, until the tower starts again and works it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::tower) key: Option<TeamKey>,
+    /// The colour he chose for it, from a radio (`POST team/colour`, or his choices): a place in a radio's list
+    /// of team colours, said in the roster so every radio of his draws it the same. Nothing until he chooses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::tower) colour: Option<u8>,
 }
 impl Team {
     /// Its folder, when it has one that was not among the `missing` when the disk was last looked at.

@@ -226,6 +226,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::UseAccount, _, _>(r, accounts_use);
     let r = serve::<at::Team, _, _>(r, team);
     let r = serve::<at::RenameTeam, _, _>(r, team_rename);
+    let r = serve::<at::RecolourTeam, _, _>(r, team_colour);
     let r = serve::<at::RenameAgent, _, _>(r, agent_rename);
     let r = serve::<at::Teams, _, _>(r, team_choices);
     let r = serve::<at::Folders, _, _>(r, folders);

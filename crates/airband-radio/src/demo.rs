@@ -131,6 +131,10 @@ struct Chat {
     stopped: Vec<AgentId>,
     /// What he renamed agents to, by id.
     named: HashMap<AgentId, Callsign>,
+    /// What he renamed teams to, by id.
+    teams: HashMap<TeamId, String>,
+    /// The colours he chose for teams, by id.
+    colours: HashMap<TeamId, u8>,
     /// What came of each thing he said, by its id: said again, it is answered the same.
     outcomes: HashMap<String, Outcome>,
     /// What is still to be read out to him while he has reading aloud on.
@@ -237,7 +241,9 @@ impl DemoTower {
                     (false, Some(_)) => AgentState::Working,
                     (false, None) => AgentState::Idle,
                 };
-                RosterEntry { id: a.id.to_string().into(), callsign: chat.named.get(&a.id).cloned().unwrap_or_else(|| a.callsign()), team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, hidden: false, renames: Some(true), takes_over: None, team_key: None, folder_key: None }
+                let project = chat.teams.get(&a.team).cloned().unwrap_or_else(|| a.project.clone());
+                let callsign = Callsign { project, ..chat.named.get(&a.id).cloned().unwrap_or_else(|| a.callsign()) };
+                RosterEntry { id: a.id.to_string().into(), callsign, team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, hidden: false, renames: Some(true), takes_over: None, team_key: None, folder_key: None, team_colour: chat.colours.get(&a.team).copied() }
             })
             .collect()
     }
@@ -434,6 +440,20 @@ impl DemoTower {
         Ok(airband_core::radio::AgentRenamed { callsign })
     }
 
+    /// He renamed a team, by the rule a computer names one by; words that make no name are refused, as a
+    /// computer refuses them.
+    fn rename_team(&self, team: &TeamId, to: &str) -> Result<airband_core::radio::TeamRenamed, Refusal> {
+        if !self.script.agents.iter().any(|a| a.team == *team) {
+            return Err(Refusal::told(rules::GONE));
+        }
+        let name = airband_core::routing::TeamName::new(to).map(airband_core::routing::TeamName::into_string).map_err(Refusal::told)?;
+        let mut chat = self.chat.lock().unwrap();
+        chat.teams.insert(team.clone(), name.clone());
+        chat.changed();
+        self.moved.notify_all();
+        Ok(airband_core::radio::TeamRenamed { team: name })
+    }
+
     /// What is asked is done by `f`, under the lock, and whoever waits looks again.
     fn change(&self, f: impl FnOnce(&mut Chat)) -> Result<Done, Refusal> {
         f(&mut self.chat.lock().unwrap());
@@ -502,6 +522,16 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.dismiss(&gone.message)))
             .or_else(|| on::<at::Stop>(&asked, |_, stop| self.stop(&stop.agent)))
             .or_else(|| on::<at::RenameAgent>(&asked, |_, to| self.rename(to.agent.as_str(), &to.to)))
+            .or_else(|| on::<at::RenameTeam>(&asked, |_, to| self.rename_team(&to.team, &to.to)))
+            .or_else(|| on::<at::RecolourTeam>(&asked, |_, to| {
+                if !self.script.agents.iter().any(|a| a.team == to.team) {
+                    return Err(Refusal::told(rules::GONE));
+                }
+                self.change(|c| {
+                    c.colours.insert(to.team.clone(), to.colour);
+                    c.changed();
+                })
+            }))
             .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))
             // its agents have no settings of their own tool's to change
             .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { agent: ask.agent, settings: Vec::new() })))

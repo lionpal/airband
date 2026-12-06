@@ -273,6 +273,48 @@ final class AgentsListUITests: DemoTestCase {
     }
 }
 
+/// The team he is looking at: its chip opens its menu, where it is renamed and drawn in another colour.
+final class TeamMenuUITests: DemoTestCase {
+    func testTheTeamsChipRenamesItAndChangesItsColour() {
+        launch(["-airband.devLook", "demo-shop-1"])
+        XCTAssert(app.buttons["agent menu"].waitForExistence(timeout: 20), "the agent's chat did not open")
+        // its team's chip: the team itself, with no agent of it alone
+        let team = app.buttons.matching(NSPredicate(format: "label == 'demo shop' OR label BEGINSWITH 'demo shop,'")).firstMatch
+        XCTAssert(team.waitForExistence(timeout: 5), "no chip for its team")
+        team.tap()
+        let menu = app.buttons["team menu"]
+        XCTAssert(menu.waitForExistence(timeout: 5), "the team's chip does not open a menu")
+        XCTAssertFalse(app.buttons["agent menu"].exists, "an agent's menu is still there on the team's view")
+        menu.tap()
+        let rename = app.buttons["Rename team"]
+        XCTAssert(rename.waitForExistence(timeout: 5), "the menu has no Rename team")
+        XCTAssert(app.buttons["Color"].exists, "the menu has no Color")
+        XCTAssert(app.buttons["New agent"].exists, "the menu has no New agent")
+        rename.tap()
+        let alert = app.alerts["Rename team"]
+        let field = alert.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5), "Rename team did not ask for a name")
+        XCTAssertEqual(field.value as? String, "demo shop", "the box does not hold the name it has")
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "storefront")
+        alert.buttons["Rename"].tap()
+        XCTAssert(until(10) { menu.label == "storefront" }, "the chip does not call the team by its new name (it says \(menu.label))")
+        // another colour: the one it is drawn in is checked, and a tap on another draws it in that one
+        let was = menu.value as? String ?? ""
+        let to = ["Green", "Blue"].first { $0 != was }!
+        menu.tap()
+        app.buttons["Color"].tap()
+        let pick = app.buttons[to]
+        XCTAssert(pick.waitForExistence(timeout: 5), "Color offers no \(to)")
+        if let shots = ProcessInfo.processInfo.environment["AIRBAND_UI_SHOTS"] {
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: shots + "/team-menu.png"))
+        }
+        pick.tap()
+        XCTAssert(until(10) { (menu.value as? String) == to }, "the team is not drawn in \(to) (it is \(menu.value ?? "nothing"))")
+        XCTAssert(steady(1) { menu.label == "storefront" }, "the name went with the colour")
+    }
+}
+
 /// The paste button by the + button, and the way to add an account.
 final class ComposerUITests: DemoTestCase {
     func testPasteButtonClearsThePlusButton() throws {
@@ -396,9 +438,9 @@ final class PenUITests: DemoTestCase {
     func testDrawOnATrayPictureKeepsOnePicture() {
         launch(["-airband.devTray", "YES"])
         open()
-        XCTAssertFalse(app.buttons["Colour"].exists, "the colour button shows with the pen off")
+        XCTAssertFalse(app.buttons["Color"].exists, "the colour button shows with the pen off")
         app.buttons["Draw"].tap()
-        let colour = app.buttons["Colour"]
+        let colour = app.buttons["Color"]
         XCTAssert(colour.waitForExistence(timeout: 3), "the pen on shows no colour button")
         XCTAssertEqual(colour.value as? String, "Pink", "the pen does not start pink")
         XCTAssert(app.buttons["Undo"].exists, "the pen on shows no Undo")

@@ -18,12 +18,30 @@ enum TeamColours {
         (0.224, 0.529, 0.898), (0.851, 0.349, 0.149), (0.565, 0.522, 0.914),
         (0.835, 0.318, 0.506), (0.788, 0.522, 0.0), (0.098, 0.620, 0.439),
     ]
+    /// What each is called, in the same order: for the team menu's colours.
+    static let names = ["Blue", "Orange", "Violet", "Magenta", "Amber", "Green"]
+    static func name(_ place: UInt8) -> String { names[Int(place) % names.count] }
     /// For a team the phone has not given a colour yet: a plain grey, no team's colour.
     static let none: (Double, Double, Double) = (0.557, 0.557, 0.576)
     static func rgb(_ place: UInt8?) -> (Double, Double, Double) { place.map { rgb[Int($0) % rgb.count] } ?? none }
     static func ui(_ place: UInt8?) -> UIColor {
         let c = rgb(place)
         return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+    }
+}
+
+extension TeamColours {
+    /// A dot of one team colour, drawn in its own colour where the system would tint a picture (a menu).
+    static func swatch(_ place: UInt8, side: CGFloat = 18) -> UIImage {
+        let dot = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            ui(place).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).fill()
+        }
+        #if os(iOS)
+        return dot.withRenderingMode(.alwaysOriginal)
+        #else
+        return dot
+        #endif
     }
 }
 
