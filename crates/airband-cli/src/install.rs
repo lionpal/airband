@@ -1,4 +1,5 @@
-//! `airband install` / `uninstall`: putting the tower in place and starting it at login.
+//! `airband install` / `uninstall`: putting the tower in place and starting it at login, if he wants it to.
+//! `airband startup`: whether it starts at login.
 use crate::config;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,83 @@ fn installed_exe() -> PathBuf {
 #[cfg(target_os = "macos")]
 fn plist_path() -> PathBuf {
     config::home().join("Library/LaunchAgents").join(format!("{LABEL}.plist"))
+}
+/// Where the tower's plist is kept when it is not to start at login: launchd keeps it running from here until he
+/// logs out, and reads only `plist_path`'s folder when he logs in.
+#[cfg(target_os = "macos")]
+fn plist_not_at_login() -> PathBuf {
+    config::dir().join(format!("{LABEL}.plist"))
+}
+
+/// What logging in is called on this system.
+const LOG_IN: &str = if cfg!(windows) { "sign in to Windows" } else { "log in" };
+
+/// The question, asked once, at the keyboard: return keeps it on.
+fn start_question() -> String {
+    format!("Start airband each time you {LOG_IN}, so your agents can reach your phone without you starting it? [Y/n] ")
+}
+
+/// His answer to [`start_question`]: return is yes. Anything else is no answer.
+fn yes_or_no(said: &str) -> Option<bool> {
+    match said.trim().to_ascii_lowercase().as_str() {
+        "" | "y" | "yes" => Some(true),
+        "n" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether the tower starts at login, and the answer to keep, if it is a new one. A flag decides; else what he
+/// answered before; else he is asked, when he is at the keyboard; else it does, as it always did, and nothing is
+/// kept, so a later run at a keyboard asks him.
+fn starts_at_login(flag: Option<bool>, kept: Option<bool>, at_keyboard: bool, mut ask: impl FnMut() -> String) -> (bool, Option<bool>) {
+    if let Some(on) = flag {
+        return (on, Some(on));
+    }
+    if let Some(on) = kept {
+        return (on, None);
+    }
+    if !at_keyboard {
+        return (true, None);
+    }
+    loop {
+        if let Some(on) = yes_or_no(&ask()) {
+            return (on, Some(on));
+        }
+        println!("  Press return for yes, or type n for no.");
+    }
+}
+
+/// Someone is at the keyboard to answer: not a pipe, not a script, not CI.
+fn at_keyboard() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && std::env::var_os("CI").is_none()
+}
+
+/// The flags of `install`, `start` and `setup` that say whether it starts at login, without asking: neither is
+/// nothing said.
+pub(crate) const START_FLAGS: [&str; 2] = ["--start-at-login", "--no-start-at-login"];
+pub(crate) fn start_flag(w: &crate::Words) -> Result<Option<bool>, String> {
+    match (w.is_on("start-at-login"), w.is_on("no-start-at-login")) {
+        (true, true) => Err("--start-at-login and --no-start-at-login say opposite things: give one".into()),
+        (on, off) => Ok((on || off).then_some(on)),
+    }
+}
+
+/// `airband startup [on | off]`: whether the tower starts at login. A change is put in place at once.
+pub(crate) fn startup(cfg: config::Config, args: &[String]) -> Result<(), String> {
+    let read = crate::words("startup", args, &[], &[])?;
+    let on = match read.rest.as_slice() {
+        [] => None,
+        [one] if one == "on" => Some(true),
+        [one] if one == "off" => Some(false),
+        _ => return Err("airband startup takes on or off".into()),
+    };
+    let Some(on) = on else {
+        println!("{}", if cfg.start_at_login.unwrap_or(true) { format!("On: airband starts each time you {LOG_IN}.") } else { format!("Off: airband does not start when you {LOG_IN}. It runs from `airband start` until you log out.") });
+        println!("Change it:  airband startup on  |  airband startup off");
+        return Ok(());
+    };
+    install(Some(on))
 }
 
 /// The lasting path to this binary when a package manager installed it, given where the binary really is. A
@@ -29,11 +107,20 @@ fn in_lasting(installer: &airband_core::catalog::Installer, lasting: &Path, real
     lasting.join(&installer.bin).join(real.file_name().unwrap_or_default())
 }
 
-pub(crate) fn install() -> Result<(), String> {
+/// Put the tower in place and start it. `at_login`, from a flag: whether it starts at login, said without asking.
+pub(crate) fn install(at_login: Option<bool>) -> Result<(), String> {
     let cfg = config::load()?;
     // a tower of this build must still talk to every phone paired with this computer: one whose phone last spoke
     // a version of the radio protocol it does not read is not put in place, and the one running is left as it is
     refuse_unanswered(&crate::tower::unanswered(&cfg)?)?;
+    // asked before anything is put in place, so the answer goes with the rest
+    let (at_login, answered) = starts_at_login(at_login, cfg.start_at_login, at_keyboard(), || crate::setup::line(&start_question()));
+    if let Some(on) = answered {
+        config::change(|now| {
+            now.start_at_login = Some(on);
+            Ok(())
+        })?;
+    }
     // the PATH the tower is started with, and what of the programs it is set up to run is
     // not found on it. Each fails when it is needed, which is said here and in `airband status`; it does not stop the
     // rest (the folder of a tool he no longer has may still be here)
@@ -94,12 +181,14 @@ pub(crate) fn install() -> Result<(), String> {
     for line in crate::adapters::mcp_servers::set_all(true, &exe).said {
         println!("{line}");
     }
-    start_at_login(&Start { exe, path })
+    start_at_login(&Start { exe, path, at_login })
 }
 
-/// What the tower is started with at login: this program, and on unix the PATH it is given.
+/// What the tower is started with: this program, on unix the PATH it is given, and whether it starts at login too
+/// or only now.
 struct Start {
     exe: PathBuf,
+    at_login: bool,
     #[cfg_attr(windows, allow(dead_code, reason = "the tower takes Windows' own PATH when it starts a program"))]
     path: Option<String>,
 }
@@ -142,7 +231,7 @@ fn xml_text(text: &str) -> String {
 
 #[cfg(target_os = "macos")]
 fn start_at_login(start: &Start) -> Result<(), String> {
-    let (exe, path) = (start.exe.as_path(), start.path()?);
+    let (exe, path, at_login) = (start.exe.as_path(), start.path()?, start.at_login);
     let log = config::dir().join("airband.log");
     // the tower finds the coding tools where his terminal does: by his login shell's PATH (`programs::login_path`),
     // never the PATH of whatever ran this, which over ssh leaves out the folders his shell adds
@@ -161,15 +250,18 @@ fn start_at_login(start: &Start) -> Result<(), String> {
         log = xml_text(&log.display().to_string()),
         path = xml_text(path),
     );
-    airband_io::files::make_folder(plist_path().parent().unwrap()).map_err(|e| e.to_string())?;
-    airband_io::files::write_atomic(&plist_path(), plist).map_err(|e| e.to_string())?;
+    // kept where launchd reads at login, or else beside airband's own files, and only the one
+    let (kept, other) = if at_login { (plist_path(), plist_not_at_login()) } else { (plist_not_at_login(), plist_path()) };
+    airband_io::files::make_folder(kept.parent().unwrap()).map_err(|e| e.to_string())?;
+    airband_io::files::write_atomic(&kept, plist).map_err(|e| e.to_string())?;
+    airband_io::files::remove(&other).map_err(|e| format!("{} could not be removed: {e}", other.display()))?;
     let uid = unsafe { libc::getuid() };
     // the one running is stopped first; one not running answers with an error, which is no trouble here, and
     // launchctl that cannot be run at all is said by the start below
     airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootout", &format!("gui/{uid}/{LABEL}")]).output().ok();
     // stopping the old one takes a moment, and starting before it has gone fails ("Input/output error"): this left
     // the tower down for some minutes once. Try again until it takes.
-    let start = || airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootstrap", &format!("gui/{uid}"), &plist_path().display().to_string()]).output().map_err(|e| e.to_string());
+    let start = || airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootstrap", &format!("gui/{uid}"), &kept.display().to_string()]).output().map_err(|e| e.to_string());
     /// How many times, and how far apart, the start is tried again: four seconds in all.
     const TRIES: u32 = 8;
     const APART: std::time::Duration = std::time::Duration::from_millis(500);
@@ -182,9 +274,9 @@ fn start_at_login(start: &Start) -> Result<(), String> {
         out = start()?;
     }
     if !out.status.success() {
-        return Err(format!("airband could not be set to start at login: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!("airband could not be started: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    println!("airband is running, and starts again when you log in. Its log: {}", log.display());
+    said_running(at_login, "when you log in", &log);
     Ok(())
 }
 
@@ -232,13 +324,18 @@ fn start_at_login(start: &Start) -> Result<(), String> {
     let log = config::dir().join("airband.log");
     airband_io::files::make_folder(unit_path().parent().unwrap()).map_err(|e| e.to_string())?;
     airband_io::files::write_atomic(&unit_path(), unit(exe, path, &log)).map_err(|e| e.to_string())?;
-    let cannot = |why: String| format!("airband could not be set to start at login: {why}");
+    let cannot = |why: String| format!("airband could not be started: {why}");
     systemctl(&["daemon-reload"]).map_err(cannot)?;
-    systemctl(&["enable", UNIT]).map_err(cannot)?;
+    // enabled, it starts at login; disabled, it runs until he logs out
+    systemctl(&[if start.at_login { "enable" } else { "disable" }, UNIT]).map_err(cannot)?;
     systemctl(&["restart", UNIT]).map_err(cannot)?;
+    if !start.at_login {
+        said_running(false, "", &log);
+        return Ok(());
+    }
     // a server is logged out of: without this, systemd stops the account's services when its last session ends
     let lingers = airband_io::child::command(crate::platform::LOGINCTL).arg("enable-linger").output().is_ok_and(|o| o.status.success());
-    println!("airband is running, and starts again {}. Its log: {}", if lingers { "with this computer" } else { "when you log in" }, log.display());
+    said_running(true, if lingers { "with this computer" } else { "when you log in" }, &log);
     if !lingers {
         println!("It stops when you log out. To keep it running:  sudo loginctl enable-linger $USER");
     }
@@ -253,17 +350,18 @@ const LAUNCHER: &str = "airbandw.exe";
 const TASK: &str = "airband";
 
 /// The task that starts airband each time he signs in to Windows, as the task scheduler reads it: started by his
-/// own sign-in, as him, with no more rights than he has; on battery too, for as long as it runs, and again a
+/// own sign-in (unless `at_login` is false: then only when `airband start` runs it), as him, with no more rights
+/// than he has; on battery too, for as long as it runs, and again a
 /// minute after it fails. At the priority his own programs run at (4): the task scheduler's usual 7 is below
 /// normal, for the processor and the disk, so anything else busy (a build, a model training) left the tower,
 /// and every agent it starts, waiting seconds to answer a hook.
 #[cfg(any(windows, test))]
-fn task_xml(launcher: &Path, sid: &str, dir: &Path) -> String {
+fn task_xml(launcher: &Path, sid: &str, dir: &Path, at_login: bool) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>airband: your phone's line to the coding agents on this computer</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{sid}</UserId></LogonTrigger></Triggers>
+  <Triggers><LogonTrigger><Enabled>{at_login}</Enabled><UserId>{sid}</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -308,22 +406,31 @@ fn start_at_login(start: &Start) -> Result<(), String> {
     }
     let sid = crate::win::user_sid()?;
     // the task scheduler reads its file as UTF-16, as the file says
-    let xml = task_xml(&launcher, &sid, &config::dir());
+    let xml = task_xml(&launcher, &sid, &config::dir(), start.at_login);
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
     let file = config::dir().join(format!("task-{}.xml", config::random_hex(4)));
     airband_io::files::write_atomic(&file, bytes).map_err(|e| e.to_string())?;
     let made = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &file.display().to_string()]);
     airband_io::files::remove(&file).ok();
-    made.map_err(|why| format!("airband could not be set to start when you sign in: {why}"))?;
+    made.map_err(|why| format!("airband could not be put in the task scheduler: {why}"))?;
     /// How long the one stopped is given to end before the new one starts.
     const ENDING: std::time::Duration = std::time::Duration::from_millis(500);
     // the one running is stopped (its launcher, and with it the tower), and the one just put in place started
     schtasks(&["/End", "/TN", TASK]).ok();
     std::thread::sleep(ENDING);
-    schtasks(&["/Run", "/TN", TASK]).map_err(|why| format!("airband is set to start when you sign in, but did not start now: {why}"))?;
-    println!("airband is running, and starts again when you sign in to Windows. Its log: {}", log.display());
+    schtasks(&["/Run", "/TN", TASK]).map_err(|why| format!("airband is in the task scheduler, but did not start now: {why}"))?;
+    said_running(start.at_login, "when you sign in to Windows", &log);
     Ok(())
+}
+
+/// What is said once it runs: whether it starts again, and `again`, when; and where its log is.
+fn said_running(at_login: bool, again: &str, log: &Path) {
+    if at_login {
+        println!("airband is running, and starts again {again}. Its log: {}", log.display());
+    } else {
+        println!("airband is running until you {}, and does not start by itself. Start it with  airband start  or have it start each time with  airband startup on. Its log: {}", if cfg!(windows) { "sign out" } else { "log out" }, log.display());
+    }
 }
 
 pub(crate) fn uninstall() -> Result<(), String> {
@@ -345,7 +452,7 @@ fn stop_at_login() -> Result<(), String> {
         // one not running cannot be stopped, and that is no error: whether it is still loaded after is the fact
         airband_io::child::command(crate::platform::LAUNCHCTL).args(["bootout", &service]).output().map_err(|e| format!("could not run launchctl: {e}"))?;
         let loaded = airband_io::child::command(crate::platform::LAUNCHCTL).args(["print", &service]).output().is_ok_and(|o| o.status.success());
-        stopped(loaded, airband_io::files::remove(&plist_path()))
+        stopped(loaded, airband_io::files::remove(&plist_path()).and_then(|()| airband_io::files::remove(&plist_not_at_login())))
     }
 }
 #[cfg(target_os = "linux")]
@@ -389,6 +496,36 @@ mod tests {
     }
 
     #[test]
+    fn pressing_return_keeps_it_starting_at_login() {
+        let never = || -> String { panic!("asked when it should not have been") };
+        // at the keyboard, asked once: return is yes, and the answer is kept either way
+        assert_eq!(starts_at_login(None, None, true, String::new), (true, Some(true)));
+        assert_eq!(starts_at_login(None, None, true, || "Y\n".into()), (true, Some(true)));
+        assert_eq!(starts_at_login(None, None, true, || "no".into()), (false, Some(false)));
+        // something that is no answer is asked again
+        let mut said = vec!["n", "maybe"];
+        assert_eq!(starts_at_login(None, None, true, || said.pop().unwrap().into()), (false, Some(false)));
+        // answered before: not asked again
+        assert_eq!(starts_at_login(None, Some(false), true, never), (false, None));
+        // nobody at the keyboard (a pipe, CI, the end-to-end suites): on, as it always was, and nothing kept
+        assert_eq!(starts_at_login(None, None, false, never), (true, None));
+        assert!(start_question().ends_with("[Y/n] "), "{}", start_question());
+    }
+
+    #[test]
+    fn a_flag_says_it_without_asking_and_is_kept() {
+        let never = || -> String { panic!("asked with a flag given") };
+        assert_eq!(starts_at_login(Some(false), Some(true), true, never), (false, Some(false)));
+        assert_eq!(starts_at_login(Some(true), Some(false), false, never), (true, Some(true)));
+        let read = |a: &[&str]| crate::words("install", &a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[], &START_FLAGS).and_then(|w| start_flag(&w));
+        assert_eq!(read(&[]), Ok(None));
+        assert_eq!(read(&["--no-start-at-login"]), Ok(Some(false)));
+        assert_eq!(read(&["--start-at-login"]), Ok(Some(true)));
+        assert!(read(&["--start-at-login", "--no-start-at-login"]).is_err());
+        assert!(read(&["--no-start-at-logon"]).is_err(), "a mistyped one is refused");
+    }
+
+    #[test]
     fn a_packaged_binary_is_used_from_the_path_that_outlives_an_update() {
         let installer = airband_core::catalog::installers().into_iter().next().expect("this build compiles an installer row in");
         assert!(!installer.lasting.is_empty() && !installer.install.is_empty());
@@ -416,11 +553,19 @@ mod xml_tests {
 
     #[test]
     fn the_sign_in_task_names_the_launcher_and_the_account_as_text() {
-        let xml = super::task_xml(std::path::Path::new(r"C:\Users\a&b\.airband\bin\airbandw.exe"), "S-1-5-21-1-2-3-1001", std::path::Path::new(r"C:\Users\a&b\.airband"));
+        let xml = super::task_xml(std::path::Path::new(r"C:\Users\a&b\.airband\bin\airbandw.exe"), "S-1-5-21-1-2-3-1001", std::path::Path::new(r"C:\Users\a&b\.airband"), true);
         assert!(xml.contains(r"<Command>C:\Users\a&amp;b\.airband\bin\airbandw.exe</Command>"), "{xml}");
         assert_eq!(xml.matches("<UserId>S-1-5-21-1-2-3-1001</UserId>").count(), 2);
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") && xml.contains("<LogonType>InteractiveToken</LogonType>"));
         assert!(xml.contains("<Priority>4</Priority>"), "the priority of his own programs, not the scheduler's below-normal 7");
+        assert!(xml.contains("<LogonTrigger><Enabled>true</Enabled>"), "{xml}");
+    }
+
+    #[test]
+    fn a_task_not_to_start_at_sign_in_has_its_sign_in_turned_off_and_still_runs_now() {
+        let xml = super::task_xml(std::path::Path::new(r"C:\a\airbandw.exe"), "S-1", std::path::Path::new(r"C:\a"), false);
+        assert!(xml.contains("<LogonTrigger><Enabled>false</Enabled>"), "{xml}");
+        assert!(xml.contains("<AllowStartOnDemand>true</AllowStartOnDemand>"), "`airband start` still runs it");
     }
 }
 

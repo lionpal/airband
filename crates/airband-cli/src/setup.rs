@@ -10,7 +10,7 @@ use crate::config::{self, Config};
 use crate::providers::{self, Job, Provider, Use};
 use std::io::{BufRead, IsTerminal, Write};
 
-fn line(ask: &str) -> String {
+pub(crate) fn line(ask: &str) -> String {
     print!("{ask}");
     std::io::stdout().flush().ok();
     let mut s = String::new();
@@ -117,8 +117,9 @@ fn choose(cfg: &mut Config, title: &str, about: &str, none: &str) {
     }
 }
 
-/// `airband setup [--no-start]`. With `--no-start` the choices are saved and nothing is started or paired.
-pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
+/// `airband setup [--no-start] [--no-start-at-login]`. With `--no-start` the choices are saved and nothing is
+/// started or paired. `at_login`: whether it starts at login, from a flag; else it is asked as it starts.
+pub(crate) fn setup(mut cfg: Config, start: bool, at_login: Option<bool>) -> Result<(), String> {
     if !std::io::stdin().is_terminal() {
         return Err("airband setup asks questions: run it in a terminal.".into());
     }
@@ -136,6 +137,10 @@ pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
         for key in cfg.keys.iter().filter(|(name, key)| before.keys.get(*name) != Some(*key)).map(|(_, key)| key) {
             now.keep_key(&key.provider, key.secret.to_string());
         }
+        // kept for when it is started, with --no-start too
+        if at_login.is_some() {
+            now.start_at_login = at_login;
+        }
         Ok(())
     })?;
     if !start {
@@ -143,7 +148,7 @@ pub(crate) fn setup(mut cfg: Config, start: bool) -> Result<(), String> {
         return Ok(());
     }
     println!("\nSaved. Starting airband with these.");
-    crate::install::install()?;
+    crate::install::install(at_login)?;
     crate::commands::first_phone()
 }
 
