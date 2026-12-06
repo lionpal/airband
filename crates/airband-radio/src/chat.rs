@@ -197,8 +197,8 @@ pub struct ChatMessage {
     /// Who wrote it, as its header draws them: the agent's badge, its name, and the picture of its computer.
     /// For a message between agents, the agent on either computer that wrote it.
     pub writer: ChatWho,
-    /// For a message between agents: the agent it was written to, drawn after the writer the same way.
-    /// Nothing for any other line.
+    /// For a message between agents: the agent it was written to, drawn after the writer the same way. For his
+    /// own line to one agent the desk has, that agent. Nothing for any other line.
     pub reader: Option<ChatWho>,
     /// How it is first drawn ([`Fold::of`]). A question's follows whether it is still open.
     pub starts: Fold,
@@ -212,6 +212,9 @@ pub struct ChatWho {
     pub agent: Option<String>,
     /// What it is called now.
     pub name: String,
+    /// What its team is called now, shown after its name: nothing when its team is not known, or when the
+    /// agent is called just what its team is.
+    pub team: Option<String>,
     /// Its two characters; empty when no computer he is paired with has it now.
     pub badge: String,
     /// Its team's place in the host's list of team colours.
@@ -229,14 +232,21 @@ impl ChatWho {
     }
     /// An agent the desk has, as it is now.
     pub(crate) fn agent(a: &ChatAgent, colour: Option<u8>, computer: Option<String>) -> ChatWho {
-        ChatWho { agent: Some(a.id.clone()), name: a.callsign.clone(), badge: a.badge.clone(), colour, computer }
+        ChatWho { agent: Some(a.id.clone()), name: a.callsign.clone(), team: ChatWho::team_of(a), badge: a.badge.clone(), colour, computer }
+    }
+    /// What an agent's team is called, to show after its name: the one place a header takes it from, so a team
+    /// renamed is shown by its new name. Nothing when the agent is called just that.
+    pub(crate) fn team_of(a: &ChatAgent) -> Option<String> {
+        (!a.group.is_empty() && a.group != a.callsign).then(|| a.group.clone())
     }
 }
 
 impl ChatMessage {
-    /// Its writer as its own fields say: whoever said a line that is not between agents.
-    pub(crate) fn said_by(&self) -> ChatWho {
-        ChatWho { agent: self.agent.clone(), name: self.from.clone(), badge: self.badge.clone(), colour: self.colour, computer: self.station.clone() }
+    /// Its writer as its own fields say: whoever said a line that is not between agents, with its team as the
+    /// desk has that agent now.
+    pub(crate) fn said_by(&self, agents: &[&ChatAgent]) -> ChatWho {
+        let team = self.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).and_then(|a| ChatWho::team_of(a));
+        ChatWho { agent: self.agent.clone(), name: self.from.clone(), team, badge: self.badge.clone(), colour: self.colour, computer: self.station.clone() }
     }
     /// The same line, open (waiting on him) or not as the desk now knows it, starting as that makes it.
     pub(crate) fn opened(self, open: bool) -> ChatMessage {

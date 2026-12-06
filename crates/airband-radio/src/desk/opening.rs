@@ -142,7 +142,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         starts: Fold::Folded,
     };
     // who said it, drawn as every other line's header is
-    Some(ChatMessage { writer: m.said_by(), ..m })
+    Some(ChatMessage { writer: m.said_by(agent.as_slice()), ..m })
 }
 
 /// Where opening stands, from what the phone holds: the computers paired, how far each one's chat has been

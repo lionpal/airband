@@ -240,7 +240,7 @@ extension RadioModel {
             guard !m.his else { return m }
             m.writer.computer = first.id
             if m.id == "demo-line-signup" {
-                m.reader = ChatWho(agent: nil, name: "web one", badge: "W1", colour: 3, computer: pc.id)
+                m.reader = ChatWho(agent: nil, name: "web one", team: "web", badge: "W1", colour: 3, computer: pc.id)
                 m.peer = ChatPeer(thread: "dev-thread", agents: [], writer: m.agent)
             }
             return m

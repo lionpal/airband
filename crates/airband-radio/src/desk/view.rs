@@ -647,7 +647,7 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         sending: true,
         peer: None,
         writer: ChatWho::default(),
-        reader: None,
+        reader: one.map(|a| state.who(a, None)),
         starts: Fold::Folded,
     }
 }
