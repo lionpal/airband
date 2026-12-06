@@ -91,7 +91,7 @@ fn feed(on: &mut impl Answers) -> Feed {
 /// which step, at the first answer that is not the one every computer gives.
 pub fn run(on: &mut impl Answers) {
     let world = &WORLD;
-    let callsign = |a: &WorldAgent| crate::routing::Callsign { project: world.project.into(), number: a.number.into(), named: false };
+    let callsign = |a: &WorldAgent| crate::routing::Callsign { project: world.project.into(), number: a.number.into(), named: false, with_team: false };
 
     // the chat and roster: whom he can stop is said of each agent by the one rule, and what reads there
     let first = feed(on);

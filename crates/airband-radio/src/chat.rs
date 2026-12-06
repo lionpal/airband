@@ -65,11 +65,11 @@ impl ChatAgent {
     /// Called this now: every form of its name shown, from the typed parts, as the feed would give them.
     pub(crate) fn call(&mut self, c: airband_core::routing::Callsign) {
         (self.callsign, self.badge, self.number) = (c.shown(), c.badge(), c.shown_rest());
-        (self.group, self.number_kept, self.named) = (c.project, c.number, c.named);
+        (self.group, self.number_kept, self.named, self.with_team) = (c.project, c.number, c.named, c.with_team);
     }
     /// Its callsign as the typed parts it was made from.
     pub fn parts(&self) -> airband_core::routing::Callsign {
-        airband_core::routing::Callsign { project: self.group.clone(), number: self.number_kept.clone(), named: self.named }
+        airband_core::routing::Callsign { project: self.group.clone(), number: self.number_kept.clone(), named: self.named, with_team: self.with_team }
     }
 }
 
@@ -90,7 +90,7 @@ pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
         seq: feed.seq,
         messages: feed.messages.into_iter().map(chat).collect(),
         agents: feed.roster.into_iter().map(|r| {
-            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true } || (r.reach == airband_core::radio::Reach::Reaches && r.takes_over == Some(true)), commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, hidden: r.hidden, renames: r.renames == Some(true), team_key: r.team_key, folder_key: r.folder_key };
+            let mut agent = ChatAgent { id: r.id.into_string(), callsign: String::new(), badge: String::new(), group: String::new(), team: r.team.to_string(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, with_team: false, harness: r.harness, waiting: r.waiting, state: r.state.into(), subagents: r.subagents, doing: r.doing, held: r.held, terminal: r.terminal, ends: r.ends, stops: r.stops, model: r.model, effort: r.effort, reaches: r.reach == airband_core::radio::Reach::Reaches, take_over: r.reach == airband_core::radio::Reach::NoWayIn { take_over: true } || (r.reach == airband_core::radio::Reach::Reaches && r.takes_over == Some(true)), commands: r.commands, tasks: r.tasks.into_iter().map(|t| crate::AgentTask { title: t.title, status: t.status.into() }).collect(), taking_over: r.taking_over, gives_back: r.gives_back == Some(true), settings: r.settings, archived: r.archived, hidden: r.hidden, renames: r.renames == Some(true), team_key: r.team_key, folder_key: r.folder_key };
             agent.call(r.callsign);
             agent
         }).collect(),
@@ -344,6 +344,8 @@ pub struct ChatAgent {
     pub number: String,
     /// That part is a name he gave the session, not a number his computer handed out.
     pub named: bool,
+    /// He gave that name with its team's in front, so it is shown whole ([`airband_core::routing::Callsign::with_team`]).
+    pub with_team: bool,
     /// That part as his computer keeps it (a number as its word), for telling his other computers which names
     /// are taken.
     pub number_kept: String,

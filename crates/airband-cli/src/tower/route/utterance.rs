@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn say_more_with_several_agents_named_asks_which_and_never_takes_the_first() {
-        let one = |id: &str| Session::new(airband_core::agent::Agent { id: id.into(), ..crate::adapters::agent_with("", "t") }, airband_core::routing::Callsign { project: "shop".into(), number: id.into(), named: false }, TeamId::new("/shop"));
+        let one = |id: &str| Session::new(airband_core::agent::Agent { id: id.into(), ..crate::adapters::agent_with("", "t") }, airband_core::routing::Callsign { project: "shop".into(), number: id.into(), named: false, with_team: false }, TeamId::new("/shop"));
         assert!(one_named(&[]).is_err());
         assert_eq!(one_named(&[one("a")]).map(|s| s.agent.id.clone()), Ok("a".into()));
         assert!(one_named(&[one("a"), one("b")]).is_err());
