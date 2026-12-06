@@ -1076,7 +1076,8 @@ mod tests {
         };
         let airband_1 = airband_core::radio::Other { id: "a1".into(), callsign: "airband 1".into(), group: "airband".into(), team: airband_core::ids::TeamId::new("/mini/airband"), badge: "A1".into(), said: QUESTION.into(), ago: 30 };
         let line = airband_core::radio::RecentLine { agent: Some("a1".into()), his: false, to: Vec::new(), said: QUESTION.into(), ago: 30 };
-        let agents = [("a2", "/x/airband"), ("b", "/x/shop"), ("c", "/x/shop")];
+        // pc bb airband 2, here as "windows one", told apart from airband 1 by its letters as on his phone
+        let agents = [("a2", "/x/windows"), ("b", "/x/shop"), ("c", "/x/shop")];
         let unsure = r#"{"to":[],"all":false,"sure":false,"outright":false,"not_for_marked":false,"new":null}"#;
         let said = airband_core::radio::Utterance { text: "No".into(), id: "u1".into(), others: vec![airband_1.clone()], began_after: Some(airband_core::radio::BeganAfter { message: "q1".into(), agent: "a1".into() }), recent: vec![line], ..Default::default() };
         let (reply, reached, question) = routed("route-box", unsure, &agents, setup, said).await;
