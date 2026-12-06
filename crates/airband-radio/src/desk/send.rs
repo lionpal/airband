@@ -60,7 +60,7 @@ impl Desk {
         let radio = self.owner(&message_id)?;
         let text = {
             let mut state = self.shared.state.lock().unwrap();
-            state.unpick(&message_id);
+            state.answered_picked(&message_id);
             match &tapped {
                 Tapped::Option { index } => state.message(&message_id).and_then(|(_, m)| m.options.get(*index as usize).cloned()),
                 Tapped::Allow | Tapped::Deny | Tapped::YourCall => Some(tapped.words()),
@@ -82,7 +82,7 @@ impl Desk {
         let radio = self.owner(&message_id)?;
         let text = {
             let mut state = self.shared.state.lock().unwrap();
-            state.unpick(&message_id);
+            state.answered_picked(&message_id);
             state.message(&message_id).and_then(|(_, m)| several_words(&m.options, &picks))
         };
         if let Some((text, picks)) = text {
@@ -98,7 +98,7 @@ impl Desk {
         {
             let mut state = self.shared.state.lock().unwrap();
             state.answered.insert(message_id.clone());
-            state.unpick(&message_id);
+            state.answered_picked(&message_id);
             // the files that have arrived on that computer leave with his answer: they leave the tray too
             if let Some(there) = state.owner(&message_id).map(|s| s.id()) {
                 state.files_went(&there, &[]);
@@ -147,21 +147,33 @@ impl Desk {
     pub fn send(&self, text: String, re: Option<String>, room: Option<String>, agent: Option<String>) -> Option<String> {
         let to = {
             let state = self.shared.state.lock().unwrap();
-            let picked = re.clone().or_else(|| state.picked.clone());
-            agent.clone().or_else(|| picked.and_then(|m| state.message(&m).and_then(|(_, m)| m.agent.clone())))
+            match &re {
+                Some(m) => state.message(m).and_then(|(_, m)| m.agent.clone()).or(agent.clone()),
+                None => state.picked_agent().or(agent.clone()),
+            }
         };
         if super::slash::held_back(&self.shared, &text, to.as_deref()) {
             return Some(text);
         }
-        let (re, began) = {
+        // the message he picked stays picked: these words answer it, or go to its agent when it is answered
+        let (re, agent, used, began) = {
             let mut state = self.shared.state.lock().unwrap();
-            (re.or_else(|| state.take_picked()), state.take_began())
+            let used = state.pick_used;
+            let (re, agent) = match re {
+                Some(re) => (Some(re), agent),
+                None => {
+                    let aim = state.aim_picked();
+                    (aim.re, aim.agent.or(agent))
+                }
+            };
+            (re, agent, used, state.take_began())
         };
         let back = deliver_his(&self.shared, text, re, room, agent, None, began.as_ref().and_then(|b| b.last_to_him.clone()));
-        // put back in the box: still begun when it was
+        // put back in the box: still begun when it was, and the message he picked still to be answered
         if back.is_some() {
             let mut state = self.shared.state.lock().unwrap();
             state.began = state.began.take().or(began);
+            state.pick_used = used;
         }
         back
     }
@@ -185,7 +197,13 @@ impl Desk {
     /// Send a quick message: the feed shows `label`, the agent gets `text`. Who it is for is worked out as for
     /// anything he types.
     pub fn quick(&self, label: String, text: String, re: Option<String>, room: Option<String>, agent: Option<String>) {
-        let re = re.or_else(|| self.shared.state.lock().unwrap().take_picked());
+        let (re, agent) = match re {
+            Some(re) => (Some(re), agent),
+            None => {
+                let aim = self.shared.state.lock().unwrap().aim_picked();
+                (aim.re, aim.agent.or(agent))
+            }
+        };
         // a button he can tap again: nothing of his to put back
         let _back = self.deliver(text, Some(label), re, room, agent);
     }

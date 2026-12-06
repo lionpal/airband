@@ -25,8 +25,9 @@ extension RadioModel {
         ask("The agent did not start.", { try self.desk.newTeam(computer: computer, name: name, folder: folder, make: make, tool: tool) }, then: done)
     }
 
-    /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it, and lets
-    /// go of it once it is answered, sent to or no longer in view.
+    /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it through his
+    /// sends, so he can send its agent several in a row, until he taps it off, picks another, looks elsewhere or
+    /// its agent ends or is put away.
     func pick(_ message: String?) {
         desk.pick(message: message)
         refresh()

@@ -375,8 +375,11 @@ pub(crate) struct State {
     paste: paste::KeptPaste,
     /// The box he types in, as far as the commands it can offer go.
     slash: slash::Slash,
-    /// The message he picked to answer, by id ([`Desk::pick`]).
+    /// The message he picked to answer, by id ([`Desk::pick`]). It stays picked after he sends, until he lets go
+    /// of it.
     picked: Option<String>,
+    /// His words have gone to the message he picked already: what he sends next goes to its agent.
+    pick_used: bool,
     /// When he began the words in the box he types in, and the agent's message to him that was the newest then
     /// ([`began`]). Nothing while the box is empty.
     began: Option<Began>,
@@ -457,6 +460,7 @@ impl State {
         {
             self.focus.agent = None;
         }
+        self.keep_picked();
     }
     /// Every computer's radio, in the computers' order.
     fn radios(&self) -> Vec<Arc<Radio>> {
