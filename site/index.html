@@ -78,7 +78,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .foot { margin-top: 64px; font-size: 13px; line-height: 1.6; color: var(--dim); }
 
 /* ---- the scene ---- */
-.stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); grid-template-areas: "a p" "b p" "c p" "d p" "e p" "f p"; gap: 8px 16px; align-items: start; min-width: 0; }
+.stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); grid-template-areas: "ga p" "a p" "b p" "c p" "gb p" "d p" "e p" "f p"; gap: 8px 16px; align-items: start; min-width: 0; }
 .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .wires path { fill: none; stroke: var(--dim); stroke-width: 1.5; stroke-dasharray: 2 7; stroke-linecap: round; opacity: 0.55; transition: stroke 0.25s, opacity 0.25s; }
 .wires path.live { stroke: var(--ink); opacity: 0.9; }
@@ -86,6 +86,12 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 
 .term { position: relative; min-width: 0; border-radius: 10px; background: var(--term); border: 1px solid #232526; display: flex; flex-direction: column; overflow: hidden; transition: border-color 0.3s; }
 .term.waiting { border-color: var(--ask); }
+/* which computer each terminal is on: a light box around its terminals, named, with the icon the phone shows for it */
+.comp { display: flex; align-items: center; gap: 5px; height: 14px; padding-left: 3px; font: 600 10px var(--mono); color: var(--soft); white-space: nowrap; min-width: 0; }
+.comp svg, small .on svg { flex: none; }
+.compbox { grid-column: 1; align-self: stretch; margin: -3px -6px -3px; border: 1px solid #2A2C2E; border-radius: 14px; background: rgba(255, 255, 255, 0.018); pointer-events: none; }
+small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
+.me small .on { margin-left: 4px; vertical-align: -2px; }
 /* a place for the next one */
 .term.empty { background: transparent; border-style: dashed; border-color: #2E3032; }
 .term.empty header, .term.empty .lines { visibility: hidden; }
@@ -503,7 +509,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
     <li><b>Like air traffic control radio.</b><span>Every agent is on one channel and speaks up when it needs you.</span></li>
   </ul>
   </div>
-  <div class="stage" id="stage" role="img" aria-label="Five terminals, each with a Claude working on a project, around a phone, and one empty place. Saying what you want starts a new Claude in the empty place. When one of them needs a decision, its long message arrives on the phone as one sentence with the answers as buttons. A tap or a spoken reply goes back to the terminal that asked, and it carries on.">
+  <div class="stage" id="stage" role="img" aria-label="Five terminals on two computers, a MacBook Pro and a Mac mini, each with a Claude working on a project, beside one phone, and one empty place. Saying what you want starts a new Claude in the empty place. When one of them needs a decision, its long message arrives on the phone as one sentence with the answers as buttons. A tap or a spoken reply goes back to the terminal that asked, and it carries on.">
     <svg class="wires" id="wires" aria-hidden="true"></svg>
     <div class="phonewrap" id="pw">
     <div class="phone" id="phone">
@@ -785,6 +791,23 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
       say: "Two part page layouts are built. Ship A or B?", options: ["A", "B"], rec: -1, shot: true },
   };
 
+  // ---- the computers the terminals are on: his laptop and the one left running at home ----
+  const ICON = (inner, side) => '<svg width="' + side + '" height="' + side + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + "</svg>";
+  const COMPUTERS = {
+    ga: { name: "MacBook Pro", rows: "1 / 5", icon: '<path d="M4.5 4.5l4 3a8 8 0 0 1 7 0l4-3v8a7.5 7.5 0 0 1-15 0z"/><path d="M9.5 12.5h.01M14.5 12.5h.01M10.5 16c1 .8 2 .8 3 0"/>' },
+    gb: { name: "Mac mini", rows: "5 / 9", icon: '<rect x="3" y="8.5" width="18" height="7.5" rx="2.2"/><path d="M7 12.5h.01"/>' },
+  };
+  const computerOf = (a) => COMPUTERS["abc".includes(a.area) ? "ga" : "gb"];
+  const ON = (a) => '<span class="on">' + ICON(computerOf(a).icon, 13) + "</span>";
+  for (const [area, c] of Object.entries(COMPUTERS)) {
+    const box = document.createElement("div");
+    box.className = "compbox"; box.style.gridRow = c.rows;
+    const label = document.createElement("div");
+    label.className = "comp"; label.style.gridArea = area;
+    label.innerHTML = ICON(c.icon, 13) + "<span>" + c.name + "</span>";
+    stage.insertBefore(box, $("pw")); stage.insertBefore(label, $("pw"));
+  }
+
   // ---- build the terminals ----
   for (const a of agents) {
     const el = document.createElement("div");
@@ -887,11 +910,11 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
   const PIC = '<div class="pics">' + SHOTS.join("") + "</div>";
   // a link an agent wrote, as a button: an artifact, a pull request, a preview
   const LINK = (label) => '<div class="link">' + label + '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></div>';
-  const row = (a, text, step, quiet, pic, link) => post("r" + (step ? " step" : ""), "<small>" + badge(a.name) + a.short + EQ + "</small><p>" + words(text) + "</p>" + (pic ? PIC : "") + (link ? LINK(link) : ""), quiet);
-  const mine = (text, to) => { const a = to && agents.find((x) => x.short === to); return post("me", (to ? "<small>to " + (a ? badge(a.name) : "") + to + "</small>" : "") + "<p>" + text + "</p>"); };
+  const row = (a, text, step, quiet, pic, link) => post("r" + (step ? " step" : ""), "<small>" + badge(a.name) + a.short + ON(a) + EQ + "</small><p>" + words(text) + "</p>" + (pic ? PIC : "") + (link ? LINK(link) : ""), quiet);
+  const mine = (text, to) => { const a = to && agents.find((x) => x.short === to); return post("me", (to ? "<small>to " + (a ? badge(a.name) : "") + to + (a ? ON(a) : "") + "</small>" : "") + "<p>" + text + "</p>"); };
   function card(a) {
     const q = asks[a.id];
-    a.card = post("q", "<small>" + badge(a.name) + a.short + EQ + "</small>" + (q.shot ? '<div class="shots"><div class="shot"></div><div class="shot b"></div></div>' : "") + "<p>" + words(q.say) + '</p><div class="answers">' +
+    a.card = post("q", "<small>" + badge(a.name) + a.short + ON(a) + EQ + "</small>" + (q.shot ? '<div class="shots"><div class="shot"></div><div class="shot b"></div></div>' : "") + "<p>" + words(q.say) + '</p><div class="answers">' +
       q.options.map((o, i) => '<div class="a' + (i === q.rec ? " rec" : "") + '">' + o + "</div>").join("") + '<div class="a yolo">YO<br>LO</div></div>');
     counts();
     return a.card;
@@ -936,7 +959,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
     phone.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
     phone.style.marginLeft = (room - 306 * scale) / 2 + "px";
     pw.style.height = 664 * scale + "px";
-    agents.forEach((a) => { a.el.style.height = (664 * scale - 5 * 8) / 6 + "px"; });
+    agents.forEach((a) => { a.el.style.height = (664 * scale - 7 * 8 - 2 * 14) / 6 + "px"; });
   }
   function layout() {
     fit();
