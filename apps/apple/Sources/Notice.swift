@@ -21,8 +21,8 @@ struct Notice: Equatable, Identifiable {
     static func warning(_ text: String) -> Notice { Notice(text: text, level: .warning) }
     static func error(_ text: String) -> Notice { Notice(text: text, level: .error) }
 
-    /// The colour its words are drawn in: red only for a failure.
-    var colour: Color {
+    /// The color its words are drawn in: red only for a failure.
+    var color: Color {
         switch level {
         case .error: .red
         case .warning: .orange
@@ -48,7 +48,7 @@ struct NoticeText: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             if notice.level == .done { Image(systemName: "checkmark").font(font.weight(.semibold)).foregroundStyle(Palette.signal) }
-            Text(notice.text).font(font).foregroundStyle(notice.colour)
+            Text(notice.text).font(font).foregroundStyle(notice.color)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(notice.spoken)
