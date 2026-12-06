@@ -225,7 +225,8 @@ fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>, began: Op
     let quiet: Vec<(Session, Option<Entry>)> = all
         .iter()
         .filter(|s| !spoken.iter().any(|(have, _)| have.agent.id == s.agent.id))
-        .map(|s| (s.clone(), inner.last_said(&s.agent.id).cloned()))
+        // each by the last thing it said to him: never its answer to another computer's agent
+        .map(|s| (s.clone(), inner.log.iter().rev().find(|e| e.worth_from(&s.agent.id) && !between_agents(e)).cloned()))
         .collect();
     // when each last did anything: an agent idle for days is seldom the one his words are for
     let mut active: HashMap<String, u64> = HashMap::new();

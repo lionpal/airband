@@ -97,10 +97,18 @@ private struct ComputerAccountsSections: View {
     /// The account he tapped, with its tool's name, while he confirms the switch.
     @State private var asking: (row: AccountRow, tool: String)?
 
+    /// A tool's accounts, the one in use first. Apart from the view: inline, the expression took the compiler on
+    /// CI's runner too long to check.
+    private func inUseFirst(_ rows: [AccountRow]) -> [AccountRow] {
+        let live: [AccountRow] = rows.filter { $0.entry.live }
+        let rest: [AccountRow] = rows.filter { !$0.entry.live }
+        return live + rest
+    }
+
     var body: some View {
         ForEach(computer.tools, id: \.harness) { tool in
             Section {
-                ForEach(tool.rows.filter { $0.entry.live } + tool.rows.filter { !$0.entry.live }, id: \.key) { r in
+                ForEach(inUseFirst(tool.rows), id: \.key) { (r: AccountRow) in
                     Button { asking = (r, tool.name) } label: { AccountRowView(r: r) }
                         .buttonStyle(.plain).allowsHitTesting(!r.entry.live && model.switching == nil) // not disabled: that would fade the one in use
                         .accessibilityLabel(r.entry.live ? "\(r.shown), in use" : "Switch to \(r.shown)")

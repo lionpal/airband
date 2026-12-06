@@ -427,7 +427,7 @@ final class ComposerUITests: DemoTestCase {
     /// The demo's Settings list has no Accounts row (it is for a paired computer): the page is opened as that row
     /// would open it, by its development switch.
     func testAccountsOffersTheCommandToAdd() throws {
-        launch(["-airband.devAccounts", "YES"])
+        launch(["-airband.devAccounts", "1"])
         XCTAssert(app.navigationBars["Accounts"].waitForExistence(timeout: 10), "the Accounts page did not open")
         XCTAssert(app.buttons["Copy airband accounts add"].waitForExistence(timeout: 15), "the Accounts page has no row to copy `airband accounts add`")
     }
