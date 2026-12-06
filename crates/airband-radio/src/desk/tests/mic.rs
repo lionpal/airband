@@ -974,7 +974,7 @@ fn the_bubble_over_the_box_names_who_his_words_go_to_when_that_is_settled() {
     looked(&desk, None, None);
     desk.pick(Some("q1".into()));
     let to = desk.view().composer.send_to.expect("the writer of the message he picked is not named over the box");
-    assert_eq!(to, DeskSendTo { badge: Some(badge_of(&desk, "shop two")), colour: team(&desk).colour, name: "shop two".into(), undo: Some("tap here to undo".into()) });
+    assert_eq!(to, DeskSendTo { badge: Some(badge_of(&desk, "shop two")), colour: team(&desk).colour, name: "shop two".into(), undo: Some("tap to deselect".into()) });
     // let go of it: no bubble again
     desk.pick(None);
     assert_eq!(desk.view().composer.send_to, None);
