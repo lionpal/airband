@@ -20,7 +20,7 @@ fn the_message_he_picked_names_where_his_words_go_until_they_are_sent_or_he_look
     desk.pick(Some("q1".into()));
     let picked = composer();
     assert_eq!((picked.picked.as_deref(), picked.agent.as_deref(), picked.to.as_deref()), (Some("q1"), Some("shop two"), Some("shop two")));
-    assert_eq!((picked.placeholder.as_str(), picked.line.as_deref(), picked.shows_to), ("reply to shop two", Some("to shop two \u{b7} tap here to undo"), true));
+    assert_eq!((picked.placeholder.as_str(), picked.line.as_deref(), picked.shows_to), ("reply to shop two", Some("to shop two \u{b7} tap to deselect"), true));
     desk.pick(None);
     assert_eq!(composer().picked, None);
     // looking elsewhere lets go of it

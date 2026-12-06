@@ -5,7 +5,7 @@ use crate::choices::{ReadyStep, Readying};
 #[test]
 fn the_line_above_the_buttons_is_who_he_answers_then_what_the_radio_does_then_how_far_listening_has_got() {
     let readying = Readying { step: ReadyStep::Preparing { done: 1, of: 3 }, done: 0.5, step_ends: 0.6, line: "Getting listening ready \u{b7} 50%".into(), talking: String::new() };
-    assert_eq!(voice_line(Some("to shop one \u{b7} tap here to undo".into()), RadioStatus::Listening, Some(readying.clone())).as_deref(), Some("to shop one \u{b7} tap here to undo"));
+    assert_eq!(voice_line(Some("to shop one \u{b7} tap to deselect".into()), RadioStatus::Listening, Some(readying.clone())).as_deref(), Some("to shop one \u{b7} tap to deselect"));
     assert_eq!(voice_line(None, RadioStatus::Listening, None).as_deref(), Some("listening \u{b7} tap to send"));
     assert_eq!(voice_line(None, RadioStatus::Sending, None).as_deref(), Some("sending"));
     assert_eq!(voice_line(None, RadioStatus::Speaking { agent: Some("a".into()), callsign: Some("shop one".into()) }, None).as_deref(), Some("shop one"));

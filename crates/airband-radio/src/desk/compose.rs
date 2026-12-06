@@ -67,7 +67,7 @@ pub struct DeskSendTo {
 }
 
 /// What a tap on who his words go to does while a message is picked.
-const UNDO: &str = "tap here to undo";
+const UNDO: &str = "tap to deselect";
 
 /// The hint while he talks to nobody in particular ([`DeskComposer::hint`]).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
