@@ -170,7 +170,9 @@ impl LinkError {
             LinkError::Refused(Refusal::NotNow { reason }) => format!("your computer could not do it just now: {reason}"),
             LinkError::Refused(Refusal::TooBig) => "it is more than your computer takes in one message".into(),
             LinkError::Refused(Refusal::Gone) => "your computer no longer has what it names".into(),
-            LinkError::Refused(Refusal::NotAllowed) => format!("your computer does not let {this} do that"),
+            // a tower from before the words gave none
+            LinkError::Refused(Refusal::NotAllowed { reason }) if reason.is_empty() => format!("your computer does not let {this} do that"),
+            LinkError::Refused(Refusal::NotAllowed { reason }) => format!("your computer does not let {this} do that: {reason}"),
             LinkError::Refused(Refusal::NotPaired) => format!("your computer no longer knows {this}; pair it again"),
             // trouble of its own, which may pass: not a no
             LinkError::Trouble(status @ 500..=599) => format!("your computer ran into trouble with it ({status})"),

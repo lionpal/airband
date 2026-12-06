@@ -20,7 +20,7 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
             log(format!("giving sessions to his other computers turned {} from his phone", if on { "on" } else { "off" }));
         }
         // off, as it is until he turns it on: not introduced to anything
-        Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Refusal::NotAllowed)),
+        Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Shut::PeersOff.refusal())),
         Change::Introduce(intro) => {
             let pair = airband_core::peer::pair_of(&intro.secret).ok_or_else(|| bad("a pair's secret is 64 hex characters"))?;
             let name = intro.name.trim().to_string();

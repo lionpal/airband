@@ -61,12 +61,12 @@ async fn a_peer_reaches_no_radio_route_and_no_route_but_its_own() {
     // every route a radio has: utterances, cards' answers, settings, starting agents, taking over, accounts
     for (name, method, path) in radio_at::ALL {
         let (status, body) = inbound::answer(&app, &pair(), &call(*method, path, Value::Null)).await;
-        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed), "{name}");
-        assert_eq!(status, Refusal::NotAllowed.status(), "{name}");
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(crate::tower::Shut::NotForPeers.refusal()), "{name}");
+        assert_eq!(status, 403, "{name}");
     }
     for (method, path) in [(Method::Get, "/v1/peer/a2a"), (Method::Post, "/v1/peer/cards"), (Method::Post, "/v1/agent/send"), (Method::Post, "/v1/agent/report"), (Method::Get, "/v1/status")] {
         let (_, body) = inbound::answer(&app, &pair(), &call(method, path, Value::Null)).await;
-        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed), "{path}");
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(crate::tower::Shut::NotForPeers.refusal()), "{path}");
     }
 }
 
@@ -143,7 +143,7 @@ async fn off_by_default_nothing_is_answered_or_introduced() {
     assert!(!app.cfg().peers_on);
     for c in [send("shop", 1, WORDS, "th"), call(Method::Get, "/v1/peer/cards", Value::Null)] {
         let (_, body) = inbound::answer(&app, &pair(), &c).await;
-        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed));
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(crate::tower::Shut::PeersOff.refusal()));
     }
     assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
     assert!(crate::lock::held(&ways.0).is_empty());
@@ -151,7 +151,7 @@ async fn off_by_default_nothing_is_answered_or_introduced() {
     let router = crate::tower::http::router(app.clone());
     let intro = serde_json::json!({ "change": "introduce", "secret": "ab".repeat(32), "side": "b", "name": "linux" });
     let introduce = |body: serde_json::Value| radio_post(router.clone(), body);
-    assert_eq!(introduce(intro.clone()).await, Refusal::NotAllowed.status());
+    assert_eq!(introduce(intro.clone()).await, 403);
     assert_eq!(introduce(serde_json::json!({ "change": "switch", "on": true })).await, 200);
     assert!(app.cfg().peers_on);
     assert_eq!(introduce(intro).await, 200);
@@ -180,7 +180,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     assert!(told.ends_with(crate::teammates::OFF), "{told}");
     // and nothing more comes in or goes out
     let (_, body) = inbound::answer(&app, &pair(), &send("shop", 1, WORDS, "th3")).await;
-    assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed));
+    assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(crate::tower::Shut::PeersOff.refusal()));
     assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
 }
 

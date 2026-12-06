@@ -89,7 +89,7 @@ where
 impl<S: Send + Sync> FromRequestParts<S> for RadioId {
     type Rejection = Response;
     async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> Result<Self, Response> {
-        parts.extensions.get::<RadioId>().cloned().ok_or_else(|| No(Refusal::NotAllowed).into_response())
+        parts.extensions.get::<RadioId>().cloned().ok_or_else(|| No(Shut::NoRadioNamed.refusal()).into_response())
     }
 }
 
@@ -623,7 +623,7 @@ pub(super) mod tests {
         let res = router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status().as_u16(), 403);
         let body: Refusal = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
-        assert_eq!(body, Refusal::NotAllowed);
+        assert_eq!(body, Shut::NoRadioNamed.refusal(), "it says why");
     }
 
     /// A token left empty in the settings opens nothing: no header, and an empty one, are no token.

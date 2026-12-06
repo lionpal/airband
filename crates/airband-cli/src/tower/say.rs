@@ -129,6 +129,50 @@ impl Say<'_> {
     }
 }
 
+/// Why the tower does not allow something, said after "your computer does not let this phone do that: " on his
+/// radio (`airband-radio`'s `LinkError`), so in lower case and with no stop, and in the log line that says it
+/// was refused. Never a bare "not allowed": he cannot do anything about a no that does not say why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shut {
+    /// A route kept per radio, asked by a caller that names none: the tower's own token, without the radio header.
+    NoRadioNamed,
+    /// Adding or removing a client, asked other than sealed with a paired client's key.
+    ClientsSealedOnly,
+    /// Asked with a channel no pairing on this computer has (one unpaired while the request was on its way).
+    NotAClient,
+    /// Introducing his computers to each other, with that turned off here.
+    PeersOff,
+    /// Another computer of his asked for something other than what computers ask of each other.
+    NotForPeers,
+    /// Another computer's request, kept by the relay while this one was away: a computer waits for its answer.
+    NotKeptForPeers,
+    /// A paired radio's sealed request for a route that is not a radio's.
+    NotARadioRoute,
+    /// A request at an address on a network that is not a paired radio's sealed one.
+    SealedOnlyHere,
+}
+
+impl Shut {
+    /// The words.
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Shut::NoRadioNamed => "the request did not say which phone or computer it is from",
+            Shut::ClientsSealedOnly => "devices are added and disconnected only from a device paired with this computer",
+            Shut::NotAClient => "this computer is no longer paired with the device that asked",
+            Shut::PeersOff => "linking your computers is turned off on this one",
+            Shut::NotForPeers => "another of your computers can only send messages to agents here, and move sessions when you let it",
+            Shut::NotKeptForPeers => "another computer's request is never kept for later",
+            Shut::NotARadioRoute => "that is only for airband on this computer",
+            Shut::SealedOnlyHere => "on this network airband takes only a paired device's sealed requests",
+        }
+    }
+
+    /// Refused with these words.
+    pub(crate) fn refusal(self) -> airband_core::radio::wire::Refusal {
+        airband_core::radio::wire::Refusal::not_allowed(self.said())
+    }
+}
+
 /// How the line of a request for leave ends: asking while it waits, and how it ended once it is over.
 fn leave_ending(ended: Option<permit::RequestEnded>) -> &'static str {
     use permit::RequestEnded;
