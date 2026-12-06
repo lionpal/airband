@@ -126,6 +126,12 @@ struct ServiceEntry: View {
             if typing { reveal(choice.id) }
         }
         #endif
+        #if os(macOS)
+        // no keyboard rises on a Mac to bring it up: the card opening does. Return in its fields is "Use it"
+        .onAppear { DispatchQueue.main.async { reveal(choice.id) } }
+        .onSubmit { if ready { tryIt() } }
+        .preference(key: FieldFocused.self, value: typing)
+        #endif
         // what came of trying the key is under the button: bring it into view once it is laid out
         .onChange(of: wrong) { _, now in
             if now != nil { DispatchQueue.main.async { reveal(choice.id) } }
@@ -154,6 +160,12 @@ struct ServiceEntry: View {
             if problem == nil { key = ""; replacing = false }
         }
     }
+}
+
+/// A field among the choices has the keys: the first run's Return is then the field's.
+struct FieldFocused: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 /// Bring the card with this id to the top of the scrolling area it is in. Whatever scrolls the choosers

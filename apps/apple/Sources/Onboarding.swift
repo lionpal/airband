@@ -21,6 +21,12 @@ struct OnboardingView: View {
     /// A Mac shows the code for his phone to scan, in place of the first run's screens (`haveComputer`). Opened by
     /// `-airband.devJoin joiner-showing` too, for a screenshot.
     @State private var joining = Dev.text("devJoin") == "joiner-showing"
+    #if os(macOS)
+    /// A field on the page has the keys: Return is the field's, not Continue's.
+    @State private var editing = false
+    /// The address was copied a moment ago.
+    @State private var copied = false
+    #endif
 
     /// Where he is, as the core says: nothing until it has opened the first run.
     private var run: FirstRun? { model.settings?.firstRun }
@@ -39,8 +45,15 @@ struct OnboardingView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         #endif
+        #if os(macOS)
+        .onPreferenceChange(FieldFocused.self) { editing = $0 }
+        #endif
         .padding(.horizontal, 24).padding(.bottom, 16)
         .frame(maxWidth: 560).frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
+        // a sheet over the window: as big as Settings', which it would otherwise squeeze to its content
+        .frame(minWidth: 540, idealWidth: 600, minHeight: 640, idealHeight: 720)
+        #endif
         .darkPage()
         .interactiveDismissDisabled()
         .fullScreenCover(isPresented: $scanning) { ScanSheet().environmentObject(model) }
@@ -102,6 +115,10 @@ struct OnboardingView: View {
                 .background(run.canGo ? Palette.ink : Palette.dim, in: RoundedRectangle(cornerRadius: 18))
             }
             .buttonStyle(.plain).disabled(!run.canGo)
+            #if os(macOS)
+            // Return goes on, unless a field has it; on the last screen the link is pasted as anywhere: ⌘V
+            .keyboardShortcut(run.go == .scan ? KeyboardShortcut("v") : editing ? nil : KeyboardShortcut.defaultAction)
+            #endif
             // he has airband on another device already: it adds this one, with no setup here
             if run.at == 0 {
                 Button {
@@ -117,7 +134,12 @@ struct OnboardingView: View {
                 .buttonStyle(.plain).padding(.top, 10)
             }
             HStack {
-                if run.back { Button("Back") { withAnimation(.snappy(duration: 0.2)) { model.desk.firstRunBack(); model.refresh() } } }
+                if run.back {
+                    Button("Back") { withAnimation(.snappy(duration: 0.2)) { model.desk.firstRunBack(); model.refresh() } }
+                    #if os(macOS)
+                    .keyboardShortcut("[")
+                    #endif
+                }
                 Spacer()
                 // on a Mac the big button pastes it already
                 #if os(iOS)
@@ -155,7 +177,11 @@ struct OnboardingView: View {
                 // this may be that computer: open it here, or copy it for another
                 HStack(spacing: 10) {
                     Link(destination: URL(string: "https://airband.dev")!) { tile("Open airband.dev") }.buttonStyle(.plain)
-                    Button { UIPasteboard.general.string = "https://airband.dev" } label: { tile("Copy") }.buttonStyle(.plain)
+                    Button {
+                        UIPasteboard.general.string = "https://airband.dev"
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    } label: { tile(copied ? said.copied : "Copy") }.buttonStyle(.plain)
                 }
                 #endif
             }
@@ -165,6 +191,7 @@ struct OnboardingView: View {
             Text("It shows how to install airband on that computer, then a code to scan.").font(.system(size: 15)).foregroundStyle(Palette.soft)
             #else
             Text("It shows how to install airband on that computer, then a link to paste here.").font(.system(size: 15)).foregroundStyle(Palette.soft)
+            if let here = said.computerHere { Text(here).font(.system(size: 15)).foregroundStyle(Palette.soft) }
             #endif
             #if os(macOS)
             // beside the link to paste: the code his phone scans, for one who has airband there already
@@ -177,6 +204,10 @@ struct OnboardingView: View {
                 .font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
         }
     }
+    #if os(macOS)
+    /// The core's words for this kind of device.
+    private var said: SettingsWords { settingsWords(kind: .here) }
+    #endif
     private func tile(_ text: String) -> some View {
         Text(text).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink).frame(maxWidth: .infinity, minHeight: 44).background(Palette.raised, in: RoundedRectangle(cornerRadius: 12))
     }
@@ -190,7 +221,8 @@ struct OnboardingView: View {
             #if os(iOS)
             scanning = true
             #else
-            wrong = model.pairPasted()
+            // nothing to paste yet: the sheet that says how to get the link
+            if UIPasteboard.general.hasStrings { wrong = model.pairPasted() } else { scanning = true }
             #endif
         case .nothing: break
         }

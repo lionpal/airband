@@ -15,6 +15,10 @@ pub(super) struct Item {
     /// It is the first thing the agent said after his words reached it: its answer to them
     /// ([`Inner::answers_him`]), told from the log's order. It is never routine.
     pub(super) answers: bool,
+    /// It is a message between agents on two of his computers (`Entry::peer`): for him to follow in passing,
+    /// never to answer, so it is only ever summed up as a note (`Kind::Fyi`), and as written it is marked as
+    /// read by no model (`Kind::Unjudged`), never as the note its line was recorded as.
+    pub(super) peer: bool,
 }
 /// What a message of his is shown as coming from. Only a label: whether a message is his is `Entry::his`.
 pub(super) const HIM: &str = "you";
@@ -42,6 +46,10 @@ pub(super) struct Entry {
     /// short version, from what it knows (the model's own verdict, or a cut it made), never by comparing words.
     #[serde(default)]
     pub(super) more: bool,
+    /// The model that read it chose to give him all of it as written rather than a summary (`Judged::whole`):
+    /// his phone opens it whole.
+    #[serde(default)]
+    pub(super) whole: bool,
     pub(super) full: String,
     pub(super) detail: Option<String>,
     /// Answers he can give with one tap, when the judge found some.
@@ -226,7 +234,7 @@ impl Inner {
 
     /// What the judge reads of a line.
     pub(super) fn item(&self, e: &Entry) -> Item {
-        Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), answers: self.answers_him(&e.id), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone() }
+        Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), answers: self.answers_him(&e.id), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer: e.peer.is_some() }
     }
     /// The agent has taken in what was delivered under `receipt`: the lines that delivery carried are marked read,
     /// and a tool that had yet to say whether it lets it in has.
@@ -339,6 +347,7 @@ impl Inner {
             e.kind = Some(kind);
             e.short = Some(airband_core::redact::redact(&j.say));
             e.more = j.cut;
+            e.whole = j.whole;
             e.options = j.options.clone();
             e.recommended = j.recommended;
             e.read = j.read.clone();
@@ -367,7 +376,7 @@ impl Inner {
     /// choosing where new work goes. Nothing for a folder with no team yet.
     pub(super) fn lately(&self, folder: &str) -> Vec<String> {
         let Some(id) = self.team_at(folder) else { return Vec::new() };
-        self.log.iter().rev().filter(|e| e.team.as_ref() == Some(&id) && !e.his && e.kind != Some(Kind::Fyi)).take(2).map(Entry::line).collect()
+        self.log.iter().rev().filter(|e| e.team.as_ref() == Some(&id) && !e.his && e.peer.is_none() && e.kind != Some(Kind::Fyi)).take(2).map(Entry::line).collect()
     }
     /// A logged line as a radio sees it. The sender's name is what it is called now, if it is still here.
     pub(super) fn message(&self, e: &Entry) -> Message {
@@ -422,6 +431,7 @@ impl Inner {
             note: e.note,
             news: super::push::news(e),
             peer: e.peer.clone(),
+            whole: e.whole,
         }
     }
     /// Does this line belong in one team's view (`team`), or one agent's (`agent`, its id)? With neither, every

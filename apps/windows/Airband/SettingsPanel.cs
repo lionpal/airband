@@ -230,10 +230,10 @@ sealed partial class SettingsPanel : Grid
             }
         }
 
-        if (SettingsKit.Contact(s?.Contact) is { } contact)
+        if (s?.Contact is { } ways)
         {
-            body.Children.Add(new Border { Height = 12 });
-            body.Children.Add(contact);
+            body.Children.Add(SettingsKit.Heading(Radio.Said.Support));
+            body.Children.Add(SettingsKit.Support(ways));
         }
 
         body.Children.Add(SettingsKit.Heading(Radio.Said.About));
@@ -283,8 +283,12 @@ sealed partial class SettingsPanel : Grid
             var picture = new DropDownButton { Content = new FontIcon { Glyph = SettingsKit.Glyph(c.Picture), FontSize = 16 } };
             AutomationProperties.SetName(picture, $"{Radio.Said.Picture}, {c.Name}");
             var menu = new MenuFlyout();
+            var fun = false;
             foreach (var p in pictures)
             {
+                // the computers, then a line, then the fun ones
+                if (p.Fun && !fun) menu.Items.Add(new MenuFlyoutSeparator());
+                fun = p.Fun;
                 var item = new ToggleMenuFlyoutItem { Text = p.Name, Icon = new FontIcon { Glyph = SettingsKit.Glyph(p.Picture) }, IsChecked = p.Picture == c.Picture };
                 item.Click += (_, _) => radio.SetPicture(c.Id, p.Picture);
                 menu.Items.Add(item);

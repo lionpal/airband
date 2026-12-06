@@ -16,6 +16,8 @@ pub(super) enum Say<'a> {
     BackInTerminal,
     /// He is asked who his words are for, among these.
     WhoFor(&'a [String]),
+    /// His words read as for this many agents, which he did not call on together: all of them, or which one.
+    WhoForAll(usize),
     /// There is no line he last heard to say again, or more of.
     NothingToRepeat,
     /// No model could read his answer just now, and what it answers still waits.
@@ -87,6 +89,7 @@ impl Say<'_> {
             Say::NoLongerHeld => "airband is no longer running this agent.".into(),
             Say::BackInTerminal => "Back in your terminal.".into(),
             Say::WhoFor(names) => airband_core::radio::rules::who_for(names),
+            Say::WhoForAll(count) => airband_core::radio::rules::who_for_all(count),
             Say::NothingToRepeat => "Nothing to repeat yet.".into(),
             Say::Unread(waiting) => match waiting {
                 Waiting::Project => "That could not be read just now, so the idea is still waiting. Say the project again.".into(),

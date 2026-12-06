@@ -32,7 +32,42 @@ pub struct DeskComposer {
     /// when his words go to nobody in particular. Nothing when they are for someone already: a message he
     /// picked or answers, the agent he is looking at, or a picture's.
     pub hint: Option<DeskMicHint>,
+    /// Who what he types goes to, for the bubble above the box while he types ("to [badge] name"): one agent
+    /// (the writer of the message he picked, or the one he is looking at) or the team he is looking at. Nothing
+    /// when that is nobody in particular: no bubble.
+    pub send_to: Option<DeskSendTo>,
+    /// Words he said and then moved to the keyboard, made out: the app adds them to the box and says so
+    /// ([`Desk::in_box`]). Nothing otherwise.
+    pub into_box: Option<DeskIntoBox>,
+    /// He moved what he was saying to the keyboard and its words are still being made out: they come to the
+    /// box ([`DeskComposer::into_box`]) once they are.
+    pub into_box_waiting: bool,
 }
+
+/// Words for the box he types in ([`DeskComposer::into_box`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskIntoBox {
+    /// The turn at the microphone they were said in: what [`Desk::in_box`] takes.
+    pub turn: u64,
+    pub text: String,
+}
+
+/// Who his typed words go to ([`DeskComposer::send_to`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskSendTo {
+    /// The agent's two characters; nothing for a team.
+    pub badge: Option<String>,
+    /// Its team's place in the host's list of team colours.
+    pub colour: Option<u8>,
+    /// What it is called: "to <name>" above the box, "Send to <name>" for VoiceOver.
+    pub name: String,
+    /// What a tap on the bubble does, in words, when it does something: lets go of the message he picked.
+    /// Nothing when he is looking at an agent or a team: there is nothing to undo.
+    pub undo: Option<String>,
+}
+
+/// What a tap on who his words go to does while a message is picked.
+const UNDO: &str = "tap here to undo";
 
 /// The hint while he talks to nobody in particular ([`DeskComposer::hint`]).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -76,13 +111,27 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
         Some(m) => (m.agent.clone().filter(|a| !a.is_empty()), Some(m.from.clone())),
         None => (looking.map(|a| a.id.clone()), looking.map(|a| a.callsign.clone())),
     };
+    let team = state.focus.room.as_ref().and_then(|r| rooms.iter().find(|x| x.id == *r));
     let placeholder = match (&to, picked) {
         (Some(to), Some(_)) => format!("reply to {to}"),
         (Some(to), None) => format!("message {to}"),
-        (None, _) => match state.focus.room.as_ref().and_then(|r| rooms.iter().find(|x| x.id == *r)) {
+        (None, _) => match team {
             Some(room) => format!("message {}", room.name),
             None => "say anything".into(),
         },
+    };
+    // above the box: the agent, with its badge on its team's colour, or the team he is looking at; a tap lets go
+    // of a message he picked
+    let undo = picked.map(|_| UNDO.to_string());
+    let send_to = match (&agent, &to) {
+        (Some(id), Some(name)) => {
+            let found = rooms.iter().find_map(|r| r.members.iter().find(|m| m.id == *id).map(|m| (m.badge.clone(), r.colour)));
+            let (badge, colour) = found.or_else(|| picked.filter(|m| !m.badge.is_empty()).map(|m| (m.badge.clone(), m.colour))).map_or((None, None), |(b, c)| (Some(b), c));
+            Some(DeskSendTo { badge, colour, name: name.clone(), undo })
+        }
+        (None, None) => team.map(|r| DeskSendTo { badge: None, colour: r.colour, name: r.name.clone(), undo: None }),
+        // a message he picked whose writer is nobody in particular
+        _ => None,
     };
     let shown = state.mic_shown();
     let open = shown == MicState::Open;
@@ -92,7 +141,7 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
         (true, _, Some(to)) => Some(format!("to {to} \u{b7} tap to send")),
         (true, _, None) => Some("listening \u{b7} tap to send".into()),
         // a tap on the line lets go of the message he picked
-        (false, true, Some(to)) => Some(format!("to {to} \u{b7} tap here to undo")),
+        (false, true, Some(to)) => Some(format!("to {to} \u{b7} {UNDO}")),
         _ => None,
     };
     let commands_title = agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map_or_else(|| super::slash::title_for(None), |a| super::slash::title_for(Some(&a.harness)));
@@ -100,5 +149,5 @@ pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], l
     // picture's agent)
     let aimed = picked.is_some() || looking.is_some() || (state.turn_aimed && shown != MicState::Shut);
     let hint = (!aimed).then(|| DeskMicHint { example: listed.iter().filter(|r| state.focus.room.as_ref().is_none_or(|x| r.id == *x)).flat_map(|r| r.members.first()).next().map(|m| m.callsign.clone()) });
-    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered(), hint }
+    DeskComposer { picked: picked.map(|m| m.id.clone()), shows_to: (open || picked.is_some()) && to.is_some(), agent, to, placeholder, line, commands_title, pasted: state.pasted(), paste: state.paste_offered(), hint, send_to, into_box: state.into_box.as_ref().map(|b| DeskIntoBox { turn: b.turn, text: b.text.clone() }), into_box_waiting: state.to_keyboard.is_some() }
 }

@@ -97,11 +97,13 @@ pub(crate) enum Shape {
 /// What a tool runs a hook's command in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Shell {
-    /// Its usual shell: `sh` on a Mac and on Linux, which runs a program named in double quotes.
+    /// Its usual shell, which runs a program named in double quotes: `sh` on a Mac and on Linux, `cmd.exe` or
+    /// Git Bash on Windows.
     Own,
-    /// PowerShell, which the tool is told to use (`"shell": "powershell"`): for a tool whose usual shell on
-    /// Windows is not always there.
-    PowerShell,
+    /// None: the tool starts the program itself, with its arguments listed (`"args"`). For a tool whose usual
+    /// shell on Windows is not always there (Claude Code falls back to PowerShell, which does not run a program
+    /// named in quotes), and so that no shell is started for each hook.
+    Direct,
 }
 
 /// A tool's hooks file, and what of ours goes in it.
@@ -132,16 +134,18 @@ impl File {
     /// The command a hook of ours runs: this program, as `hook <name>`, with the mark that says airband put it
     /// there. The mark is what knows it again, wherever the program is installed and whatever it is called.
     fn command(&self, exe: &Path) -> String {
-        match self.shell {
-            Shell::Own => format!("\"{}\" hook {} {OURS}", exe.display(), self.name),
-            // PowerShell runs a program named in quotes only after `&`; a quote in a single-quoted name is doubled
-            Shell::PowerShell => format!("& '{}' hook {} {OURS}", exe.display().to_string().replace('\'', "''"), self.name),
-        }
+        format!("\"{}\" {}", exe.display(), self.args().join(" "))
     }
-    /// A hook of ours: one carrying our mark. Every airband since 0.7.0 has written it; a hook from before it
-    /// is not known again, and is taken out by hand.
+    fn args(&self) -> [&'static str; 3] {
+        ["hook", self.name, OURS]
+    }
+    /// A hook of ours: one carrying our mark, after its program in the command or as its listed arguments.
+    /// Every airband since 0.7.0 has written it; a hook from before it is not known again, and is taken out by
+    /// hand. What ran it is not looked at, so one written for PowerShell (`& '<program>' hook …` with
+    /// `"shell": "powershell"`) is ours too, and is replaced when ours are put in again.
     fn is_ours(&self, hook: &Value) -> bool {
-        hook["command"].as_str().is_some_and(|command| command.trim_end().ends_with(&format!(" hook {} {OURS}", self.name)))
+        hook["command"].as_str().is_some_and(|command| command.trim_end().ends_with(&format!(" {}", self.args().join(" "))))
+            || hook["args"].as_array().is_some_and(|args| args.iter().map(Value::as_str).eq(self.args().map(Some)))
     }
     /// Take our hooks out, leaving everyone else's exactly as they were.
     pub(super) fn strip(&self, file: &mut Value) {
@@ -181,11 +185,10 @@ impl File {
     }
     /// One command of ours, as a hooks file of this tool's holds it.
     fn ours(&self, exe: &Path, on: &On) -> Value {
-        let mut command = json!({ "type": "command", "command": self.command(exe), "timeout": on.timeout });
-        if self.shell == Shell::PowerShell {
-            command["shell"] = "powershell".into();
+        match self.shell {
+            Shell::Own => json!({ "type": "command", "command": self.command(exe), "timeout": on.timeout }),
+            Shell::Direct => json!({ "type": "command", "command": exe, "args": self.args(), "timeout": on.timeout }),
         }
-        command
     }
     /// Put our hooks in, replacing any from an earlier install and leaving everyone else's as they were.
     /// Returns whether the file changed: a tool that asks him to trust its hooks asks again only then.
@@ -305,13 +308,52 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_run_in_powershell_names_the_program_after_an_ampersand_and_is_known_again_as_ours() {
-        let f = File { shell: Shell::PowerShell, ..file(Path::new("/nowhere")) };
-        let exe = Path::new(r"C:\Users\o'neil\.airband\bin\airband.exe");
+    fn a_hook_started_with_no_shell_names_the_program_alone_and_its_arguments_apart_and_is_known_again_as_ours() {
+        let f = File { shell: Shell::Direct, ..file(Path::new("/nowhere")) };
+        // a space and a quote in the path are nothing to a program started with no shell
+        let exe = Path::new(r"C:\Users\Jo O'Neil\.airband\bin\airband.exe");
         let hook = f.ours(exe, &EVENTS[0]);
-        assert_eq!(hook["command"], r"& 'C:\Users\o''neil\.airband\bin\airband.exe' hook some-tool --put-there-by-airband");
-        assert_eq!(hook["shell"], "powershell");
+        assert_eq!(hook, json!({ "type": "command", "command": r"C:\Users\Jo O'Neil\.airband\bin\airband.exe", "args": ["hook", "some-tool", "--put-there-by-airband"], "timeout": 5 }));
         assert!(f.is_ours(&hook));
+        // the same arguments for another tool, or with more after them, are not ours
+        assert!(!f.is_ours(&json!({ "command": "x.exe", "args": ["hook", "other-tool", "--put-there-by-airband"] })));
+        assert!(!f.is_ours(&json!({ "command": "x.exe", "args": ["hook", "some-tool", "--put-there-by-airband", "more"] })));
+    }
+
+    #[test]
+    fn a_program_whose_path_has_a_space_is_named_in_double_quotes_for_a_shell() {
+        let f = file(Path::new("/nowhere"));
+        let hook = f.ours(Path::new("C:/Program Files/airband/airband.exe"), &EVENTS[0]);
+        assert_eq!(hook["command"], r#""C:/Program Files/airband/airband.exe" hook some-tool --put-there-by-airband"#);
+        assert!(hook.get("args").is_none() && f.is_ours(&hook));
+    }
+
+    #[test]
+    fn hooks_an_earlier_airband_wrote_for_powershell_or_a_shell_are_replaced_by_ones_with_no_shell() {
+        let dir = std::env::temp_dir().join(format!("airband-hooks-{}", crate::config::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = File { shell: Shell::Direct, ..file(&dir) };
+        let powershell = json!({ "type": "command", "command": r"& 'C:\Users\o''neil\.airband\bin\airband.exe' hook some-tool --put-there-by-airband", "timeout": 5, "shell": "powershell" });
+        let shell = json!({ "type": "command", "command": r#""C:\Users\o'neil\.airband\bin\airband.exe" hook some-tool --put-there-by-airband"#, "timeout": 5 });
+        let his = json!({ "type": "command", "command": "& 'C:\\tools\\ding.ps1'", "shell": "powershell" });
+        std::fs::write(&f.path, json!({ "hooks": {
+            "Stop": [{ "hooks": [powershell] }, { "hooks": [his.clone()] }],
+            "PostToolUse": [{ "matcher": "Read", "hooks": [shell] }]
+        } }).to_string()).unwrap();
+        let exe = Path::new(r"C:\Users\o'neil\.airband\bin\airband.exe");
+        assert!(f.install(exe).unwrap());
+        assert!(!f.install(exe).unwrap());
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&f.path).unwrap()).unwrap();
+        let ours = |event: &str| now["hooks"][event].as_array().unwrap().iter().flat_map(|g| g["hooks"].as_array().unwrap()).filter(|h| f.is_ours(h)).cloned().collect::<Vec<_>>();
+        assert_eq!(ours("Stop"), [f.ours(exe, &EVENTS[0])]);
+        assert_eq!(ours("PostToolUse"), [f.ours(exe, &EVENTS[1])]);
+        assert!(ours("Stop")[0].get("shell").is_none());
+        // his own PowerShell hook stays, as it was
+        assert_eq!(now["hooks"]["Stop"][0]["hooks"][0], his);
+        f.uninstall().unwrap();
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(&f.path).unwrap()).unwrap();
+        assert_eq!(after, json!({ "hooks": { "Stop": [{ "hooks": [his] }] } }));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

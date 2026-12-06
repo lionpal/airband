@@ -80,7 +80,7 @@ fn a_team_is_a_folder_and_two_folders_that_read_alike_are_two_teams_called_apart
 
 #[test]
 fn a_folder_whose_name_another_computer_has_takes_this_computers_name_in_front() {
-    let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false };
+    let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false, with_team: false };
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     // told first: a new folder's team keeps off the name
     inner.taken_elsewhere(&[theirs("shop")], &[]);
@@ -101,7 +101,7 @@ fn a_folder_whose_name_another_computer_has_takes_this_computers_name_in_front()
 
 #[test]
 fn a_team_whose_every_name_is_taken_keeps_none_that_clashes() {
-    let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false };
+    let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false, with_team: false };
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     joins(&mut inner, &agent("a", "/x/shop", None));
     let shop = inner.team_at("/x/shop").unwrap();
@@ -167,7 +167,7 @@ fn a_renamed_team_keeps_its_lines_its_folder_and_its_id() {
     // renamed by the tower (another computer has the name): the id, and so the phone's room and colour, stay
     joins(&mut inner, &agent("b", "/x/garden", None));
     let garden = inner.team_at("/x/garden").unwrap();
-    let theirs = Callsign { project: "garden".into(), number: "one".into(), named: false };
+    let theirs = Callsign { project: "garden".into(), number: "one".into(), named: false, with_team: false };
     assert!(inner.taken_elsewhere(&[theirs], &[]));
     let b = inner.find("b").unwrap();
     assert_eq!((b.team.as_str(), b.callsign.project.as_str()), (garden.as_str(), "laptop garden"));
@@ -447,7 +447,7 @@ fn every_way_out_of_the_reading_queue_is_written_down_with_its_reason() {
     joins(&mut inner, &agent("b", "/x/backoffice", None));
     // routine: the judge found nothing for his ears
     let routine = queued(&mut inner, "a", Kind::Report, "Still going.");
-    inner.fill(&routine, &judge::Judged { kind: Kind::Fyi, say: "Still going.".into(), cut: false, options: Vec::new(), recommended: None, read: None, background: false, own_session: false });
+    inner.fill(&routine, &judge::Judged { kind: Kind::Fyi, say: "Still going.".into(), cut: false, options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole: false });
     assert_eq!(aloud(&inner, &routine), dropped(Dropped::Routine));
     // dismissed, and a request for leave that is over
     let leave = asks_leave(&mut inner, "a", "p1", "run `make`");
@@ -586,7 +586,7 @@ fn a_radio_that_only_reads_and_types_keeps_who_it_was_talking_to() {
 
 fn kept_session(id: &str, cwd: Option<&str>, project: &str) -> Session {
     // kept in a team that is no longer there
-    Session::new(Agent { cwd: cwd.map(String::from), ..agent(id, "", None) }, Callsign { project: project.into(), number: "one".into(), named: false }, TeamId::new(format!("/gone/{project}")))
+    Session::new(Agent { cwd: cwd.map(String::from), ..agent(id, "", None) }, Callsign { project: project.into(), number: "one".into(), named: false, with_team: false }, TeamId::new(format!("/gone/{project}")))
 }
 
 #[test]
@@ -623,7 +623,7 @@ fn an_agent_started_under_a_name_comes_back_to_its_team_after_he_renames_it() {
 
 #[test]
 fn a_name_an_agent_is_started_under_keeps_team_names_distinct_and_short() {
-    let mut inner = Inner { here: "Laptop".into(), elsewhere: vec![Callsign { project: "garden".into(), number: "one".into(), named: false }], ..Inner::default() };
+    let mut inner = Inner { here: "Laptop".into(), elsewhere: vec![Callsign { project: "garden".into(), number: "one".into(), named: false, with_team: false }], ..Inner::default() };
     let mut a = agent("a", "/x/shop", None);
     a.name = Some("garden".into());
     let _ = inner.check_in(&a);
@@ -638,7 +638,7 @@ fn a_name_an_agent_is_started_under_keeps_team_names_distinct_and_short() {
 fn a_clash_with_another_computer_that_no_name_settles_is_not_said_to_be_a_rename() {
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     let shop = inner.folder_team("/shop").unwrap();
-    let theirs = |t: &str| Callsign { project: t.into(), number: "nine".into(), named: false };
+    let theirs = |t: &str| Callsign { project: t.into(), number: "nine".into(), named: false, with_team: false };
     assert!(!inner.taken_elsewhere(&[theirs("shop"), theirs("laptop shop")], &[]));
     assert_eq!(inner.team_name(&shop), Some("shop"));
 }
@@ -671,7 +671,7 @@ fn a_start_keeps_the_name_the_tower_gave_a_configured_team_to_stay_distinct() {
     let listed: BTreeMap<String, String> = [("shop".to_string(), "/x/shop".to_string())].into();
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     inner.configure_teams(&listed);
-    assert!(inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "one".into(), named: false }], &[]));
+    assert!(inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "one".into(), named: false, with_team: false }], &[]));
     assert_eq!(inner.team_name(&TeamId::new(real("/x/shop"))), Some("laptop shop"));
     // the next start knows nothing of the other computer yet: the name it was given stays
     let mut next = Inner { here: "Laptop".into(), teams: inner.teams.clone(), ..Inner::default() };
@@ -752,7 +752,7 @@ fn whether_there_is_more_to_read_is_the_verdict_kept_on_the_line_never_a_compari
     let mut inner = Inner::default();
     joins(&mut inner, &agent("a", "/x/shop", None));
     let id = queued(&mut inner, "a", Kind::Report, "Refunds sent. All forty of them, each checked against the order.");
-    let verdict = |say: &str, cut: bool| judge::Judged { kind: Kind::Report, say: say.into(), cut, options: Vec::new(), recommended: None, read: None, background: false, own_session: false };
+    let verdict = |say: &str, cut: bool| judge::Judged { kind: Kind::Report, say: say.into(), cut, options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole: false };
     // the model cut it down, though its line reads like the start of the message
     inner.fill(&id, &verdict("Refunds sent.", true));
     let e = inner.log.iter().find(|e| e.id == id).unwrap().clone();
@@ -788,7 +788,7 @@ fn of_two_free_radios_the_one_he_showed_was_there_last_takes_it_never_the_first_
 
 /// What the model reading a line made of it, as nothing worth his attention.
 fn routine(say: &str) -> judge::Judged {
-    judge::Judged { kind: Kind::Fyi, say: say.into(), cut: false, options: Vec::new(), recommended: None, read: None, background: true, own_session: false }
+    judge::Judged { kind: Kind::Fyi, say: say.into(), cut: false, options: Vec::new(), recommended: None, read: None, background: true, own_session: false, whole: false }
 }
 /// He said something to this agent from a radio, and it went.
 fn he_says(inner: &mut Inner, agent_id: &str, text: &str) -> String {

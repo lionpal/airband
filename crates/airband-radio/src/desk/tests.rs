@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 pub(super) fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None, writer: ChatWho::default(), reader: None, starts: if needs { Fold::Open } else { Fold::Folded } }
 }
 pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -44,7 +44,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         failing_since: None,
         reading: None,
         reads_failed: None,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -589,7 +589,7 @@ fn unplaced_words_he_places_keep_the_files_they_took() {
     let mut state = two();
     let mut message = Outgoing::new("u1".into(), "look at this".into(), None, None, None, vec!["f1".into()], Vec::new());
     message.label = None;
-    state.asking = Some(Asking { message, guesses: Vec::new(), at: state.computers[0].id() });
+    state.asking = Some(Asking { message, guesses: Vec::new(), all: false, at: state.computers[0].id() });
     let agent = state.computers[0].agents[0].id.clone();
     let desk = desk_of(state);
     desk.choose(agent);
@@ -952,7 +952,7 @@ fn a_button_a_poke_or_words_sent_on_leave_his_files_and_his_question_for_his_own
 fn unplaced_words_he_places_still_answer_what_they_answered() {
     let mut state = two();
     let message = Outgoing { answers: Some("q7".into()), ..Outgoing::new("u1".into(), "yes do it".into(), None, None, None, Vec::new(), Vec::new()) };
-    state.asking = Some(Asking { message, guesses: Vec::new(), at: state.computers[0].id() });
+    state.asking = Some(Asking { message, guesses: Vec::new(), all: false, at: state.computers[0].id() });
     let agent = state.computers[0].agents[0].id.clone();
     let radio = state.computers[0].radio.clone();
     let desk = desk_of(state);
@@ -1210,7 +1210,9 @@ fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
 mod agent_words;
 mod attach_words;
 mod alerts;
+mod began;
 mod bound;
+mod client_release;
 mod composer_words;
 mod computer_move;
 mod demo;
@@ -1218,6 +1220,7 @@ mod desktop;
 mod desktop_sound;
 mod device_words;
 mod fake;
+mod heads;
 mod feed;
 mod host_decides;
 mod intents;
@@ -1385,7 +1388,7 @@ fn words_said_aloud_go_once_under_their_recordings_id_and_trying_again_never_sen
     let rec = takes.begin(Aim::default());
     let id = rec.id.clone();
     let Listened::Said { text, take } = takes.ended(rec, Got::Words(Some("ship it".into()))) else { panic!() };
-    assert_eq!(deliver(&desk.shared, text, None, None, None, None, take, None), None);
+    assert_eq!(deliver(&desk.shared, text, None, None, None, None, take, None, None), None);
     assert_eq!(radio.unsent().iter().map(|o| (o.id.clone(), o.text.clone())).collect::<Vec<_>>(), [(id.clone(), "ship it".to_string())]);
     assert_eq!(stage(&id), Some(Stage::Sent { text: "ship it".into() }));
     // on its way, it shows as his message; there is nothing else to show for it
@@ -1519,7 +1522,7 @@ fn words_an_agent_did_not_get_stay_where_he_sent_them_with_why_and_the_take_over
     assert_eq!(now.len(), 1);
     assert!(now[0].id != id && now[0].undelivered.is_none() && now[0].to == ["shop two"] && now[0].text == "ship it");
     // let go only when he says so
-    radio.store.change(|s| s.outbox[0].undelivered = Some(crate::NotDelivered::WhoFor { guesses: Vec::new(), question: None }));
+    radio.store.change(|s| s.outbox[0].undelivered = Some(crate::NotDelivered::WhoFor { guesses: Vec::new(), question: None, all: false }));
     let again = radio.unsent()[0].id.clone();
     assert_eq!(desk.discard_unsent(again), Some("ship it".into()));
     assert!(radio.unsent().is_empty());
@@ -1556,7 +1559,7 @@ fn he_is_offered_every_agent_for_words_that_reached_none_the_guesses_then_the_te
         state.focus.room = Some(site);
     }
     let host = ComputerHost { shared: desk.shared.clone(), station: at };
-    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop 3".into()], question: None }), ..Outgoing::of("ship it".into()) };
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop 3".into()], question: None, all: false }), ..Outgoing::of("ship it".into()) };
     radio.store.change(|s| s.outbox.push(unplaced.clone()));
     host.unplaced(unplaced, None, vec!["shop 3".into()]);
     let choices: Vec<String> = desk.view().asking.unwrap().choices.into_iter().map(|c| c.id).collect();
@@ -1574,7 +1577,7 @@ fn words_waiting_to_be_told_who_they_are_for_stay_when_he_says_something_else() 
     desk.shared.state.lock().unwrap().computers.push(mini);
     let host = ComputerHost { shared: desk.shared.clone(), station: at };
     // the tower could not tell: the outbox keeps it as not delivered, and he is asked
-    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop two".into()], question: None }), ..Outgoing::of("ship it".into()) };
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: vec!["shop two".into()], question: None, all: false }), ..Outgoing::of("ship it".into()) };
     radio.store.change(|s| s.outbox.push(unplaced.clone()));
     host.unplaced(unplaced.clone(), None, vec!["shop two".into()]);
     assert!(desk.view().asking.is_some());
@@ -1592,6 +1595,40 @@ fn words_waiting_to_be_told_who_they_are_for_stay_when_he_says_something_else() 
     let now = radio.unsent();
     assert_eq!(now.len(), 1);
     assert!(now[0].id != unplaced.id && now[0].to == ["shop two"] && now[0].text == "ship it");
+}
+
+/// Words his computer held because it read them as for several agents he did not call on together: he is
+/// offered "Send to all" with how many, and it sends them to every one of them together. Words it simply could
+/// not place offer no such thing.
+#[test]
+fn words_held_as_for_several_agents_can_go_to_all_of_them_at_once() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let mini = station("mini", 1, &[("shop two", "shop"), ("shop three", "shop"), ("garden one", "garden")], Vec::new());
+    let (radio, at) = (mini.radio.clone(), mini.id());
+    desk.shared.state.lock().unwrap().computers.push(mini);
+    let host = ComputerHost { shared: desk.shared.clone(), station: at };
+    let group = vec!["shop two".to_string(), "shop three".to_string()];
+    let held = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: group.clone(), question: Some("q1".into()), all: true }), ..Outgoing::of("ship it".into()) };
+    radio.store.change(|s| s.outbox.push(held.clone()));
+    host.unplaced(held.clone(), None, group.clone());
+    let asking = desk.view().asking.expect("he is asked");
+    assert_eq!((asking.all, asking.choices[0].id.as_str(), asking.choices[1].id.as_str()), (2, "shop two", "shop three"));
+    // put off and picked again from the chat, the offer is still there
+    desk.drop_ask();
+    desk.pick_for(held.id.clone());
+    assert_eq!(desk.view().asking.map(|a| a.all), Some(2));
+    desk.choose_all();
+    assert!(desk.view().asking.is_none());
+    let now = radio.unsent();
+    assert_eq!(now.len(), 1);
+    assert!(now[0].id != held.id && now[0].to == group && now[0].text == "ship it", "{:?}", now[0].to);
+    // words it could not place offer one agent at a time, and "Send to all" sends nothing
+    let unplaced = Outgoing { undelivered: Some(crate::NotDelivered::WhoFor { guesses: group.clone(), question: None, all: false }), ..Outgoing::of("leave it".into()) };
+    radio.store.change(|s| s.outbox.push(unplaced.clone()));
+    host.unplaced(unplaced.clone(), None, group);
+    assert_eq!(desk.view().asking.map(|a| a.all), Some(0));
+    desk.choose_all();
+    assert!(desk.view().asking.is_some(), "nothing went");
 }
 
 /// A microphone held open until the test lets go, which says each status it is given.
@@ -2435,7 +2472,7 @@ fn several_answers_he_marked_go_together_by_their_places_with_their_words_shown(
 /// the way stay out of the chat.
 #[test]
 fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conversation() {
-    let peer = |agents: &[&str]| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect() });
+    let peer = |agents: &[&str]| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect(), writer: None });
     let line = |id: &str, seq: u64, agents: &[&str]| ChatMessage { agent: None, fyi: true, peer: peer(agents), ..msg(id, seq, "mini · shop one → win · web one", "shop", false) };
     let note = ChatMessage { fyi: true, ..msg("f1", 4, "shop one", "shop", false) };
     let state = State {
@@ -2457,6 +2494,41 @@ fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conv
     assert_eq!(desk.view().thread.map(|t| t.id), Some("th".into()));
     desk.close_thread();
     assert_eq!(desk.view().thread, None);
+}
+
+/// What he types as the answer to a line an agent on one computer wrote to an agent on another goes to its
+/// writer, on the computer that has it, by id: the other computer has no such agent to place it with.
+#[test]
+fn his_answer_to_a_line_between_computers_goes_to_the_agent_that_wrote_it_on_its_own_computer() {
+    let line = |agent: &str, writer: Option<&str>| ChatMessage { agent: None, fyi: true, peer: Some(ChatPeer { thread: "th".into(), agents: vec![agent.into()], writer: writer.map(Into::into) }), ..msg("ask", 1, "win · web one → mini · shop one", "shop", false) };
+    let state = State {
+        computers: vec![station("mini", 1, &[("shop one", "shop")], vec![line("shop one", None)]), station("win", 2, &[("web one", "web")], vec![line("web one", Some("web one"))])],
+        ..State::default()
+    };
+    let desk = desk_of(state);
+    assert_eq!(desk.send("Use the other branch".into(), Some("ask".into()), None, None), None);
+    let state = desk.shared.state.lock().unwrap();
+    let unsent = |i: usize| state.computers[i].radio.unsent().into_iter().map(|o| (o.text, o.to, o.re)).collect::<Vec<_>>();
+    assert_eq!(unsent(0), []);
+    assert_eq!(unsent(1), [("Use the other branch".to_string(), vec!["web one".to_string()], None)]);
+}
+
+/// Of the two copies of a message between agents, the one a model summed up is the one shown, whichever
+/// computer has it and whichever came first; with neither summed up, the first.
+#[test]
+fn a_message_between_computers_shows_the_copy_a_model_summed_up() {
+    let peer = |agents: &[&str]| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect(), writer: None });
+    let line = |text: &str, agents: &[&str], as_written: bool| ChatMessage { agent: None, fyi: true, peer: peer(agents), text: text.into(), long: !as_written, marks: if as_written { vec![LineMark::Unjudged] } else { Vec::new() }, ..msg("ask", 1, "mini · shop one → win · web one", "shop", false) };
+    for (mini_written, win_written, shown) in [(true, false, "summed up on win"), (false, true, "summed up on mini"), (true, true, "as written on mini")] {
+        let mini = line(if mini_written { "as written on mini" } else { "summed up on mini" }, &["shop one"], mini_written);
+        let win = line(if win_written { "as written on win" } else { "summed up on win" }, &["web one"], win_written);
+        let state = State { computers: vec![station("mini", 1, &[("shop one", "shop")], vec![mini]), station("win", 2, &[("web one", "web")], vec![win])], ..State::default() };
+        let everyone = looked(&desk_of(state), None, None);
+        let texts: Vec<&str> = everyone.feed.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, [shown]);
+        // still in the chat of the agent on each computer
+        assert_eq!(everyone.feed[0].peer.as_ref().map(|p| p.agents.len()), Some(2));
+    }
 }
 
 /// The icon badge counts the agents waiting on him on each computer that has answered: not working ones, not

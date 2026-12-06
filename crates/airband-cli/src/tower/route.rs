@@ -36,6 +36,9 @@ pub(super) enum Routed {
     Sure(Vec<Session>),
     /// Nobody to choose from, or the choice could not be made: ask him, between these, likeliest first.
     Ask(Vec<Session>),
+    /// Read as for all of these, which he did not call on together outright: held, and he is asked whether
+    /// they go to all of them or to which one. Likeliest first.
+    Group(Vec<Session>),
     /// It is not for anyone running: he wants a new agent started.
     New(Idea),
     /// It is for an agent on another of his computers.

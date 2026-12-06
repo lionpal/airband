@@ -12,6 +12,10 @@
 # `git config core.hooksPath .githooks`). CI on GitHub runs on every push too: every system the tower is meant
 # for, the phone build, and the end-to-end suites that need no model.
 set -e
+# Run by `git push` in a linked worktree, git hands its hook the repository by name (GIT_DIR and its kin), and
+# every git a test starts would then act on this repository and not on the test's own: one `git init --bare` in
+# a test made the real one bare. The tests get none of it.
+unset $(git rev-parse --local-env-vars 2>/dev/null) 2>/dev/null || true
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 # the linter first: a warning from it fails the check

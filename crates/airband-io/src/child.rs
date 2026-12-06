@@ -42,7 +42,24 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     {
         command.env("PATH", path);
     }
+    #[cfg(windows)]
+    if !has_console() {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
     command
+}
+
+/// Whether this process has a console, shown or not (Windows). A program for the console started by one that
+/// has none is given a new console of its own, and its window pops up on his screen: so it is started with a
+/// console that has no window. One started by a process with a console shares that console, a hidden one too
+/// (the tower's, an agent's holder's), and is left to: a console of its own would cost a console host apiece,
+/// and a program he runs in his terminal (a sign-in) is to be seen there. A caller that sets flags of its own
+/// (`creation_flags`) says all of them.
+#[cfg(windows)]
+fn has_console() -> bool {
+    // SAFETY: asks only, and answers 0 when this process has no console
+    unsafe { windows_sys::Win32::System::Console::GetConsoleCP() != 0 }
 }
 
 /// Whether every program this process starts is given the PATH the system has now (Windows): the tower runs
@@ -231,5 +248,32 @@ mod tests {
             })
             .count();
         println!("sockets={sockets}");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+
+    /// Run by the test below as the program it starts: says whether it has a console.
+    const REPORT: &str = "AIRBAND_TEST_REPORT_CONSOLE";
+
+    #[test]
+    fn a_process_knows_whether_it_has_a_console_so_what_it_starts_never_pops_a_window() {
+        if std::env::var_os(REPORT).is_some() {
+            return println!("console={}", has_console());
+        }
+        let name = format!("{}::a_process_knows_whether_it_has_a_console_so_what_it_starts_never_pops_a_window", module_path!().split_once("::").unwrap().1);
+        let said = |flags: u32| {
+            let out = command(std::env::current_exe().unwrap()).args(["--exact", &name, "--test-threads=1", "--nocapture", "-q"]).env(REPORT, "1").creation_flags(flags).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.strip_prefix("console=").map(String::from)).expect("the program said whether it has a console")
+        };
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, DETACHED_PROCESS};
+        // started with no console at all, as a program with a window of its own starts one: what it starts is
+        // given a console with no window
+        assert_eq!(said(DETACHED_PROCESS), "false");
+        // started with a console that has no window, as the tower is: what it starts shares that console
+        assert_eq!(said(CREATE_NO_WINDOW), "true");
     }
 }

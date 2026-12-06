@@ -232,6 +232,8 @@ with Suite("peers-e2e") as s:
         s.check("the message and its answer are a line in each computer's chat, under one id", {on_win["line"], on_win["reply_line"]} <= lines, (on_win, lines))
         asked_line = next((m for m in mac.messages() if m["id"] == on_win["line"]), {})
         s.check("the line says which conversation it is, and which agent here asked", asked_line.get("peer", {}).get("thread") == on_win["thread"] and asked_line["peer"].get("agent") == "m1", asked_line)
+        # no model reads here: it is shown as written, marked so, and folded as any such line is; still nobody's to hear
+        s.check("the line is the message as written, marked as read by no model, and wakes nobody", asked_line.get("kind") == "unjudged" and not asked_line.get("news") and not asked_line.get("long"), asked_line)
         answer_line = next((m for m in win.messages() if m["id"] == on_win["reply_line"]), {})
         s.check("the answer there is the agent's own, which its chat already has", answer_line.get("peer", {}).get("own_answer") is True, answer_line)
         for tower in (mac, win):

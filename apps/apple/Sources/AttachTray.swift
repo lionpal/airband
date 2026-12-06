@@ -14,6 +14,8 @@ struct Tray: View {
     /// the one send button is the microphone's or the text box's and takes the files along.
     var sends = true
     @State private var trimming: TrayItem?
+    /// The photo he opened full screen, to draw on.
+    @State private var viewing: TrayItem?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -23,19 +25,26 @@ struct Tray: View {
                         TrayEntry(item: item, upload: model.view.uploads.first { $0.id == item.attachment })
                             .transition(.scale(scale: 0.6).combined(with: .opacity))
                             // one not downloaded is tried again; one that did not go says why; a video opens to
-                            // be watched and trimmed
+                            // be watched and trimmed, a photo to be seen full screen and drawn on (drawn on, one
+                            // that did not go is given its way again)
                             .onTapGesture {
                                 if item.retries { return model.getAgain(item) }
                                 if let why = item.why ?? model.view.uploads.first(where: { $0.id == item.attachment })?.why { model.problem = why }
-                                if item.source != nil { trimming = item }
+                                if item.source != nil { trimming = item } else if item.photo != nil { viewing = item }
                             }
-                            .accessibilityAddTraits(item.source != nil || item.retries ? .isButton : [])
-                            .accessibilityHint(item.retries ? "Try again" : item.source != nil ? "Watch and trim" : "")
+                            .accessibilityAddTraits(item.source != nil || item.photo != nil || item.retries ? .isButton : [])
+                            .accessibilityHint(item.retries ? "Try again" : item.source != nil ? "Watch and trim" : item.photo != nil ? "Opens it" : "")
                     }
                 }
                 .padding(.leading, 16).padding(.vertical, 8)
             }
             .scrollClipDisabled()
+            .fullScreenCover(item: $viewing) { item in
+                if let photo = item.photo {
+                    MarkupScreen(path: photo.path, close: { viewing = nil }) { drawn in model.markUp(item, with: drawn) }
+                        .environmentObject(model)
+                }
+            }
             // send them with nothing said: "look at this"
             if sends {
                 Button { model.send("") } label: {
@@ -176,6 +185,7 @@ private struct TrayThumb: View {
         .overlay(alignment: .topTrailing) { TrayRemove(item: item) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(item.video ? "Video" : "Photo")
+        .accessibilityIdentifier("tray picture")
         .accessibilityValue(item.retries ? item.why ?? "" : failed ? "did not send" : ready ? "ready" : "sending")
     }
 }

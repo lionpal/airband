@@ -98,3 +98,85 @@ fn a_colour_kept_for_a_team_no_computer_has_is_let_go_and_the_rest_stay() {
     assert_eq!(again.of("mini/garden"), None, "a gone team keeps its colour on disk");
     assert_eq!((again.of("mini/shop"), again.of("laptop/shop")), (colours.of("mini/shop"), colours.of("laptop/shop")));
 }
+
+/// Every picture, written and read back, is itself.
+#[test]
+fn every_computer_picture_reads_back_as_itself() {
+    use ComputerPicture::*;
+    for picture in [Laptop, Mini, Studio, Imac, Pro, Plain, Pc, Server, Chip, Tower, Cat, Alien, Paw, Game, Flame, Bolt, Star, Leaf] {
+        let text = serde_json::to_string(&picture).unwrap();
+        assert_eq!(serde_json::from_str::<ComputerPicture>(&text).unwrap(), picture, "{text}");
+    }
+}
+
+/// A picture from a newer build reads as a plain computer, and the rest of `read.json` with it.
+#[test]
+fn a_computer_picture_this_build_does_not_know_reads_as_plain() {
+    assert_eq!(serde_json::from_str::<ComputerPicture>(r#""spaceship""#).unwrap(), ComputerPicture::Plain);
+    let marks: Marks = serde_json::from_str(r#"{"since":1,"upto":{"a":2},"pictures":{"c1":"spaceship","c2":"laptop"}}"#).unwrap();
+    assert_eq!(marks.upto.get("a"), Some(&2));
+    assert_eq!(marks.picture("c1"), Some(ComputerPicture::Plain));
+    assert_eq!(marks.picture("c2"), Some(ComputerPicture::Laptop));
+}
+
+/// What a build from before the fun pictures reads `read.json` as: every field it has, the same, and its
+/// pictures only of the nine it knows.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OlderPicture {
+    Laptop,
+    Mini,
+    Studio,
+    Imac,
+    Pro,
+    Plain,
+    Pc,
+    Server,
+    Chip,
+}
+#[derive(serde::Deserialize)]
+struct OlderMarks {
+    #[allow(dead_code)]
+    since: u64,
+    #[allow(dead_code)]
+    upto: HashMap<String, u64>,
+    #[serde(default)]
+    pictures: BTreeMap<String, OlderPicture>,
+}
+
+/// A fun picture is kept so the app put back to a build from before them still reads the file, and draws that
+/// computer plain; this build reads it as he picked it, and a pick an older build knows clears it.
+#[test]
+fn a_new_computer_picture_leaves_read_json_readable_by_an_older_build() {
+    let mut marks = Marks::default();
+    marks.set_picture("c1".into(), ComputerPicture::Cat);
+    marks.set_picture("c2".into(), ComputerPicture::Tower);
+    marks.set_picture("c3".into(), ComputerPicture::Server);
+    let text = serde_json::to_string(&marks).unwrap();
+    let older: OlderMarks = serde_json::from_str(&text).expect("an older build reads it");
+    assert!(matches!(older.pictures.get("c1"), Some(OlderPicture::Plain)));
+    assert!(matches!(older.pictures.get("c2"), Some(OlderPicture::Plain)));
+    assert!(matches!(older.pictures.get("c3"), Some(OlderPicture::Server)));
+    let back: Marks = serde_json::from_str(&text).unwrap();
+    assert_eq!([back.picture("c1"), back.picture("c2"), back.picture("c3")], [Some(ComputerPicture::Cat), Some(ComputerPicture::Tower), Some(ComputerPicture::Server)]);
+    // back to a picture every build knows: nothing is left over it
+    marks.set_picture("c1".into(), ComputerPicture::Laptop);
+    assert_eq!(marks.picture("c1"), Some(ComputerPicture::Laptop));
+    assert!(!serde_json::to_string(&marks).unwrap().contains("cat"));
+    // with no fun pictures the file is as an older build wrote it
+    assert!(!serde_json::to_string(&Marks::default()).unwrap().contains("newer_pictures"));
+}
+
+/// A pick made while the file was being saved is kept over the file's, whichever kind each is.
+#[test]
+fn a_computer_picture_picked_since_is_kept_over_the_files() {
+    use crate::kept::Rejoin;
+    let mut file = Marks::default();
+    file.set_picture("c1".into(), ComputerPicture::Cat);
+    file.set_picture("c2".into(), ComputerPicture::Laptop);
+    let mut since = Marks::default();
+    since.set_picture("c1".into(), ComputerPicture::Mini);
+    since.set_picture("c2".into(), ComputerPicture::Alien);
+    file.rejoin(since);
+    assert_eq!([file.picture("c1"), file.picture("c2")], [Some(ComputerPicture::Mini), Some(ComputerPicture::Alien)]);
+}

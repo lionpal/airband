@@ -1,5 +1,6 @@
 // Writing to the person who makes airband, from the end of every list he picks from and from Settings. Who
-// and what the message starts with are the core's; this opens a new text message with them.
+// and what the message starts with are the core's; this opens a new text message with them. (Settings also
+// offers WhatsApp beside it: `SupportRow`.)
 //
 // The system's message sheet comes from MessageUI, which is loaded only once a row that opens it is on screen
 // (`Texts`). Linked with the app, it was loaded with everything it needs at every launch, before any of the
@@ -12,14 +13,15 @@ import UIKit
 /// ends, or nothing when this build names no one.
 struct ContactRow: View {
     let note: ContactNote?
-    /// Drawn as a row of a Settings list, not as a link under a list of cards.
-    var plain = false
+    /// Drawn as one of the buttons under Support in Settings, as wide as the one beside it (`SupportRow`), not as
+    /// a link under a list of cards.
+    var wide = false
     @State private var writing: ContactNote?
 
     var body: some View {
         if let note {
-            Button(note.label) { open(note) }
-                .modifier(Look(plain: plain))
+            Button { open(note) } label: { ContactLabel(text: note.label, wide: wide) }
+                .modifier(Look(wide: wide))
                 // ready before he taps: loading it takes a moment
                 .onAppear { DispatchQueue.global(qos: .utility).async { _ = Texts.sheet } }
                 .sheet(isPresented: Binding(get: { writing != nil }, set: { if !$0 { writing = nil } })) {
@@ -42,9 +44,9 @@ struct ContactRow: View {
     }
 
     private struct Look: ViewModifier {
-        let plain: Bool
+        let wide: Bool
         func body(content: Content) -> some View {
-            if plain {
+            if wide {
                 content
             } else {
                 content.font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.quiet).buttonStyle(.plain)

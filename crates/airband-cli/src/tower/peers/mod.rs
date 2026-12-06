@@ -13,7 +13,7 @@
 use super::*;
 use airband_core::peer::{self, Limits, Note, Refused, Teammate, Waiting, a2a};
 use a2a::TaskState;
-use airband_core::radio::PeerLine;
+use airband_core::radio::{PeerEnd, PeerLine};
 
 mod cards;
 pub(super) mod inbound;
@@ -183,17 +183,33 @@ fn here_name(inner: &Inner, agent: &str) -> Option<String> {
 
 /// A quiet line in the chat for a message between computers: under its A2A id, in the team it is about, read by
 /// nobody aloud and waking nobody, and carrying its conversation, so his phone opens all of it from there.
-fn line(inner: &mut access::Changing<'_>, id: &str, from: String, team: Option<TeamId>, words: &str, peer: PeerLine) {
+fn line(inner: &mut access::Changing<'_>, id: &str, team: Option<TeamId>, words: &str, peer: PeerLine) {
     if inner.entry(id).is_some() {
         return;
     }
+    // who it is from and to, in words, for what is said of it rather than drawn
+    let from = match (&peer.writer, &peer.reader) {
+        (Some(writer), Some(reader)) => PeerLine::said(writer, reader),
+        _ => String::new(),
+    };
     inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), peer: Some(peer), ..Entry::default() });
     inner.tell();
 }
 
-/// What a line of a conversation carries: the conversation, and the agent here it is about.
-fn peer_line(thread: &str, agent: Option<&str>, own_answer: bool) -> PeerLine {
-    PeerLine { thread: thread.into(), agent: agent.map(Into::into), own_answer }
+/// What a line of a conversation carries: the conversation, the agent here it is about, and who wrote it to whom.
+fn peer_line(thread: &str, agent: Option<&str>, own_answer: bool, writer: PeerEnd, reader: PeerEnd) -> PeerLine {
+    PeerLine { thread: thread.into(), agent: agent.map(Into::into), own_answer, wrote: false, writer: Some(writer), reader: Some(reader) }
+}
+
+/// An agent here, as one end of a line: this computer, what the agent is called, and its id once there is one.
+fn here_end(station: &str, name: &str, agent: Option<&str>) -> PeerEnd {
+    PeerEnd { computer: station.into(), agent: name.into(), id: agent.map(Into::into), here: true }
+}
+
+/// An agent on the other computer, as one end of a line: that computer's name, what the agent is called there,
+/// and its id there when this computer was told it.
+fn there_end(computer: &str, name: &str, agent: Option<&str>) -> PeerEnd {
+    PeerEnd { computer: computer.into(), agent: name.into(), id: agent.map(Into::into), here: false }
 }
 
 /// How a delivery to an agent here went.
@@ -362,7 +378,7 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
         if let Some(reply) = reply {
             let mut inner = app.change();
             let (name, team) = (here_name(&inner, agent).unwrap_or_default(), inner.find(agent).map(|s| s.team.clone()));
-            line(&mut inner, &reply.message_id, format!("{station} · {name} → {} · {}", from.computer, from.callsign), team, &reply.words(), peer_line(&thread, Some(agent), true));
+            line(&mut inner, &reply.message_id, team, &reply.words(), peer_line(&thread, Some(agent), true, here_end(&station, &name, Some(agent)), there_end(&from.computer, &from.callsign, Some(&from.agent))));
         }
     }
     let next = app.peers.with(|st| st.waiting.iter().position(|p| p.agent == agent).map(|at| st.waiting.remove(at)));

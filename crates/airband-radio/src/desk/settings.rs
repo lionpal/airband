@@ -5,7 +5,7 @@
 //! While something is being fetched or got ready, the desk watches how far it has got and tells the host each
 //! time that changes ([`watch_work`]): a screen never asks again on a timer of its own.
 use super::*;
-use crate::choices::{Choice, ContactFrom, ContactNote, DownloadAsk, SummaryTool};
+use crate::choices::{Choice, ContactFrom, ContactNote, ContactWays, DownloadAsk, SummaryTool};
 
 /// How long a newer catalogue is not asked for again once it has been: opening Settings again a moment later
 /// asks nothing.
@@ -36,9 +36,10 @@ pub struct DeskSettings {
     pub tools: Vec<String>,
     /// Whose sign-in writes his summaries, and whether he is to be asked which.
     pub summary_tool: SummaryTool,
-    /// A text to the person who makes airband, for the end of the list of coding tools, and for Settings.
+    /// A text to the person who makes airband, for the end of the list of coding tools.
     pub tools_contact: Option<ContactNote>,
-    pub contact: Option<ContactNote>,
+    /// The ways to write to him from Settings, under Support: a text, and WhatsApp where he has it.
+    pub contact: Option<ContactWays>,
     /// What the first run asks once before it downloads anything: the models chosen for this phone that are not
     /// on it. Nothing when there are none.
     pub downloads: Option<DownloadAsk>,
@@ -229,7 +230,7 @@ impl Desk {
             tools,
             summary_tool: self.summary_tool(),
             tools_contact: crate::choices::contact_note(ContactFrom::Tools),
-            contact: crate::choices::contact_note(ContactFrom::Settings),
+            contact: crate::choices::contact_ways(),
             downloads: self.downloads_wanted(),
             brief: self.summary_brief(),
             peers: self.peers_on(),

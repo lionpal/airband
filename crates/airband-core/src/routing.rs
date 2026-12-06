@@ -23,6 +23,12 @@ pub struct Callsign {
     /// where the callsign is made; never worked out from how it reads.
     #[serde(default)]
     pub named: bool,
+    /// He gave the name with its team's name in front ("ff pc" in ff), and it is shown so, whole: never by what
+    /// follows the team's name alone ("pc"). `number` still holds only what follows, so the callsign reads
+    /// "ff pc" once. Set where the name he typed is read ([`Callsign::given`]); never worked out from how it
+    /// reads. New within `airband.radio/9`, left out while false: a reader without it sees a name of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_team: bool,
 }
 
 /// Two callsigns are the same when they read the same: no two agents are called alike, however each came by
@@ -53,12 +59,14 @@ impl Callsign {
         let leads: Vec<String> = std::iter::once(project.clone()).chain(team_names(folder).into_iter().map(TeamName::into_string)).map(|l| l.replace(' ', "")).collect();
         let lead = (1..=words.len()).rev().find(|&n| leads.contains(&words[..n].concat())).unwrap_or(0);
         let rest: Vec<String> = words[lead..].iter().take(4).map(|w| number_word(w)).collect();
-        (!rest.is_empty()).then(|| Callsign { project, number: rest.join(" "), named: true })
+        (!rest.is_empty()).then(|| Callsign { project, number: rest.join(" "), named: true, with_team: false })
     }
     /// The callsign a name he typed for an agent gives it, in its team: what follows the team's name. Typed with
     /// the team's name in front ("shop refunds" in shop) or without ("refunds"), it is shop refunds; the team's
-    /// name alone names it that ("shop", shown once). A number alone is a number ("4" is shop four). The one
-    /// check every name he types for an agent goes through; `Err` says what a name must be.
+    /// name alone names it that ("shop", shown once). With the team's name in front it is shown as he typed it,
+    /// whole ([`Callsign::with_team`]); without, by his name alone where that tells it apart. A number alone is a
+    /// number ("4" is shop four). The one check every name he types for an agent goes through; `Err` says what a
+    /// name must be.
     pub fn given(team: &str, typed: &str) -> Result<Callsign, String> {
         let typed = norm(typed);
         let words: Vec<&str> = typed.split(' ').filter(|w| !w.is_empty()).collect();
@@ -69,7 +77,7 @@ impl Callsign {
             return Err(format!("An agent\u{2019}s name is letters and numbers, {AGENT_NAME_MOST} at most."));
         }
         let named = figure(&number).is_none();
-        Ok(Callsign { project: team.to_string(), number, named })
+        Ok(Callsign { project: team.to_string(), number, named, with_team: named && skip > 0 })
     }
     /// As a screen shows it: a number as a figure ("shop 3"), a name he gave as he gave it ("warehouse
     /// removals").
@@ -110,7 +118,7 @@ impl Callsign {
         if project.is_empty() {
             return None;
         }
-        let named = Callsign { project: project.clone(), number: self.number.clone(), named: true };
+        let named = Callsign { project: project.clone(), number: self.number.clone(), named: true, with_team: self.with_team };
         Some(if self.named && !live.contains(&named) { named } else { Callsign::next_in(&project, live) })
     }
     /// The next free callsign in this team: its name plus the lowest unused number.
@@ -120,7 +128,7 @@ impl Callsign {
         loop {
             let number = number_name(n);
             if !live.iter().any(|c| c.project == project && c.number == number) {
-                return Callsign { project, number, named: false };
+                return Callsign { project, number, named: false, with_team: false };
             }
             n += 1;
         }
@@ -151,7 +159,8 @@ fn badge_of(shown: &str) -> String {
 }
 
 /// What each of these agents (every agent he can see, on every computer) is called, in the same order. An agent
-/// with a name of its own goes by that name alone ("airband" for "companies airband airband"), and by its whole
+/// with a name of its own goes by that name alone ("airband" for "companies airband airband"), unless he gave it
+/// with its team's name in front ("ff pc": shown so, [`Callsign::with_team`]), and by its whole
 /// callsign only when the name alone would not tell it apart: another agent has the same name of its own, or the
 /// name is another team's whole name. One whose name is its team's name says it once ("mcat", never "mcat mcat").
 /// A numbered agent keeps its team's name: a number alone is no name. Worked out from the callsigns alone; the
@@ -163,6 +172,10 @@ pub fn short_names(all: &[Callsign]) -> Vec<Called> {
             let whole = c.whole();
             // a number is no name of its own, even one its tool gave it ("orders two")
             if !c.named || figure(&c.number).is_some() {
+                return whole;
+            }
+            // he gave it with its team's name in front: as he gave it
+            if c.with_team {
                 return whole;
             }
             let own = Called { shown: c.number.clone(), said: c.number.clone(), badge: badge_of(&c.number) };
@@ -190,7 +203,7 @@ impl Names {
     }
     /// Were these the callsigns it was worked out from, in this order? Their names of their own too.
     pub fn of_these(&self, all: &[Callsign]) -> bool {
-        self.of.len() == all.len() && self.of.iter().zip(all).all(|((c, _), d)| c == d && c.named == d.named)
+        self.of.len() == all.len() && self.of.iter().zip(all).all(|((c, _), d)| c == d && c.named == d.named && c.with_team == d.with_team)
     }
     /// What this one is called; its whole callsign when it is not one of them.
     pub fn called(&self, c: &Callsign) -> Called {
@@ -286,9 +299,61 @@ mod tests {
         assert!(given("shop", &"a".repeat(AGENT_NAME_MOST)).is_ok());
     }
 
+    /// He named an agent in team ff "ff pc" and saw it everywhere as "pc", badge P: a name he typed with its
+    /// team's in front is shown as he typed it.
+    #[test]
+    fn a_name_he_gives_with_its_team_in_front_is_shown_as_he_gave_it() {
+        let called = |all: &[Callsign]| short_names(all).into_iter().map(|n| (n.shown, n.said, n.badge)).collect::<Vec<_>>();
+        let three = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        let pc = Callsign::given("ff", "FF PC").unwrap();
+        assert!(pc.named && pc.with_team);
+        // the whole callsign says the team once
+        assert_eq!((pc.text(), pc.shown(), pc.badge()), ("ff pc".to_string(), "ff pc".to_string(), "FP".to_string()));
+        assert_eq!(called(&[pc.clone(), Callsign::next_in("ff", std::slice::from_ref(&pc))]), [three("ff pc", "ff pc", "FP"), three("ff 1", "ff one", "F1")]);
+        // typed without the team's name: his name alone, as before
+        let removals = Callsign::given("warehouse", "removals").unwrap();
+        assert!(!removals.with_team);
+        assert_eq!(called(std::slice::from_ref(&removals)), [three("removals", "removals", "R")]);
+        // typed with it: whole
+        let whole = Callsign::given("warehouse", "warehouse removals").unwrap();
+        assert!(whole.with_team && whole == removals);
+        assert_eq!(called(std::slice::from_ref(&whole)), [three("warehouse removals", "warehouse removals", "WR")]);
+        assert_eq!(Callsign::given("companies airband", "companies airband login fix").map(|c| c.with_team), Ok(true));
+        // a number typed with the team's name is a number, and a tool's title is shortened as before
+        assert_eq!(Callsign::given("shop", "shop 4").map(|c| (c.named, c.with_team)), Ok((false, false)));
+        let titled = Callsign::titled("companies airband", "/c/companies/airband", "companies airband airband").unwrap();
+        assert!(!titled.with_team);
+        assert_eq!(called(&[titled])[0].0, "airband");
+        // kept apart by the roster's memory: the same callsign shown short and shown whole are not one roster
+        let names = Names::new(std::slice::from_ref(&whole));
+        assert!(!names.of_these(std::slice::from_ref(&removals)) && names.of_these(std::slice::from_ref(&whole)));
+        // it goes with the name to another team
+        assert!(pc.moved_to("gg", &[]).is_some_and(|c| c.with_team && c.shown() == "gg pc"));
+        // on the wire: left out while false, and a record from before it is a name of its own, shown short
+        assert!(!serde_json::to_string(&removals).unwrap().contains("with_team"));
+        assert!(serde_json::to_string(&pc).unwrap().contains(r#""with_team":true"#));
+        let old: Callsign = serde_json::from_str(r#"{"project":"ff","number":"pc","named":true}"#).unwrap();
+        assert!(!old.with_team);
+        assert_eq!(called(&[old]), [three("pc", "pc", "P")]);
+    }
+
+    #[test]
+    fn a_name_he_gave_with_its_team_in_front_is_found_by_it_whole_and_by_his_name() {
+        let pc = Callsign::given("ff", "ff pc").unwrap();
+        let live = [pc.clone(), Callsign::next_in("ff", std::slice::from_ref(&pc)), Callsign::given("shop", "1").unwrap()];
+        assert_eq!(parse_utterance("@ffpc stop", &live).to, vec![0]);
+        assert_eq!(parse_utterance("@ff-pc stop", &live).to, vec![0]);
+        assert_eq!(parse_utterance("@pc stop", &live).to, vec![0]);
+        assert_eq!(parse_utterance("@ff stop", &live).to, vec![0, 1]);
+        let shown = short_names(&live);
+        let listed: Vec<Listed> = live.iter().zip(&shown).enumerate().map(|(i, (c, n))| Listed { id: i.to_string(), team: c.project.clone(), shown: n.shown.clone(), callsign: c.clone() }).collect();
+        assert_eq!(agent_called(&listed, "ff pc"), Found::One("0".to_string()));
+        assert_eq!(agent_called(&listed, "ff 1"), Found::One("1".to_string()));
+    }
+
     #[test]
     fn an_agent_goes_by_its_own_name_alone_unless_that_would_not_tell_it_apart() {
-        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named };
+        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named, with_team: false };
         let shown = |all: &[Callsign]| short_names(all).into_iter().map(|n| n.shown).collect::<Vec<_>>();
         // a name of its own nobody else has: that alone
         assert_eq!(shown(&[c("companies airband", "airband", true), c("companies airband", "two", false)]), ["airband", "companies airband 2"]);
@@ -335,15 +400,15 @@ mod tests {
         let on = team_on("Samantha's MacBook Pro", &long[0]);
         assert!(TeamName::new(on.as_str()).as_ref() == Ok(&on), "{on}");
         assert_eq!(team_on("Samantha's MacBook Pro", &tn("shop")), "samanthas macbook shop");
-        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named };
+        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named, with_team: false };
         assert_eq!((c("shop", "three", false).shown(), c("warehouse", "removals", true).shown(), c("shop", "13", false).shown()), ("shop 3".to_string(), "warehouse removals".to_string(), "shop 13".to_string()));
     }
 
     #[test]
     fn a_session_takes_the_name_he_gave_it() {
-        let c = |p: &str, n: &str| Callsign { project: p.into(), number: n.into(), named: !WORDS.contains(&n) };
+        let c = |p: &str, n: &str| Callsign { project: p.into(), number: n.into(), named: !WORDS.contains(&n), with_team: false };
         // a name he gave is one whatever it reads like: "shop 2" is his name for it, not the tower's number
-        let t = |p: &str, n: &str| Callsign { project: p.into(), number: n.into(), named: true };
+        let t = |p: &str, n: &str| Callsign { project: p.into(), number: n.into(), named: true, with_team: false };
         assert_eq!(Callsign::titled("shop", "/x/shop", "shop 2"), Some(t("shop", "two")));
         assert_eq!(Callsign::titled("warehouse", "/x/warehouse", "warehouse removals"), Some(t("warehouse", "removals")));
         assert_eq!(Callsign::titled("backoffice", "/x/backoffice", "Back Office: login fix"), Some(t("backoffice", "login fix")));
@@ -364,7 +429,7 @@ mod tests {
     use super::*;
 
     fn live() -> Vec<Callsign> {
-        [("shop", "one"), ("shop", "two"), ("backoffice", "one")].iter().map(|(p, n)| Callsign { project: p.to_string(), number: n.to_string(), named: false }).collect()
+        [("shop", "one"), ("shop", "two"), ("backoffice", "one")].iter().map(|(p, n)| Callsign { project: p.to_string(), number: n.to_string(), named: false, with_team: false }).collect()
     }
     fn p(t: &str) -> (Option<usize>, String) {
         let u = parse_utterance(t, &live());
@@ -415,7 +480,7 @@ mod tests {
     /// The badge is worked out from the name as shown, by one rule for a short name and a whole one.
     #[test]
     fn the_badge_follows_the_name_as_shown() {
-        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named };
+        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named, with_team: false };
         let badges = |all: &[Callsign]| short_names(all).into_iter().map(|n| (n.shown, n.badge)).collect::<Vec<_>>();
         let pair = |shown: &str, badge: &str| (shown.to_string(), badge.to_string());
         // shown by its own name: the badge of that name, never of the whole callsign
@@ -443,7 +508,7 @@ mod tests {
 
     #[test]
     fn a_badge_is_the_team_and_the_number_or_name() {
-        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named };
+        let c = |project: &str, number: &str, named: bool| Callsign { project: project.into(), number: number.into(), named, with_team: false };
         assert_eq!(c("shop", "three", false).badge(), "S3");
         assert_eq!(c("catalog", "part page", true).badge(), "CP");
         assert_eq!(c("backoffice", "f1", true).badge(), "BF");
@@ -456,7 +521,7 @@ mod tests {
     #[test]
     fn a_name_finds_one_team_or_agent_by_its_id_and_never_picks_between_two_called_alike() {
         let listed = |id: &str, team: &str, project: &str, number: &str| {
-            let callsign = Callsign { project: project.into(), number: number.into(), named: false };
+            let callsign = Callsign { project: project.into(), number: number.into(), named: false, with_team: false };
             Listed { id: id.into(), team: team.into(), shown: callsign.shown(), callsign }
         };
         let agents = [listed("a", "/w/shop", "shop", "one"), listed("b", "/w/garden", "garden", "one"), listed("c", "/w/garden", "garden", "two")];

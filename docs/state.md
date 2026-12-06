@@ -64,7 +64,7 @@ could call it by". The summaries run on the computer itself (`local.rs`) still s
 and unpack it with `/usr/bin/tar`, so they do not work on Windows yet. The rest was written from Windows' own
 documentation and from Claude Code's Windows build, and not yet run on a Windows computer with a real tool:
 
-- `site/install.ps1` (`irm https://airband.dev/install.ps1 | iex`) downloads the release's zip, checks it, puts
+- `site/install.ps1` (`irm https://airband.dev/install.ps1 | iex`) downloads the release's zip, checks it against the release's signed list of files (docs/release-signing.md), puts
   `%USERPROFILE%\.airband\bin` on his PATH and runs `airband start`.
 - At sign-in Windows' task scheduler starts `airbandw.exe` (`launcher.rs`), which runs `airband run` with no
   window, its output to `airband.log`, again two seconds after it stops with an error, and in a job that ends the
@@ -83,7 +83,13 @@ documentation and from Claude Code's Windows build, and not yet run on a Windows
   token and the tower's start time). It takes the file away when it stops, and the next tower takes away any one
   left by a tower that was ended outright (the list is `claude-keys.json` in airband's folder). This is the one
   file airband writes in Claude Code's folder while it runs; he agreed to it.
-- Claude Code runs airband's hooks in PowerShell (`"shell": "powershell"`, `& '…\airband.exe' hook …`).
+- Claude Code (2.1.139 and later) starts airband's hooks itself, with no shell (`"command": "…\airband.exe"`,
+  `"args": ["hook", "claude-code", "--put-there-by-airband"]`): its shell there is Git Bash, or PowerShell where
+  Git Bash is not installed, which does not run a program named in quotes. An older Claude Code, or one whose
+  version cannot be read, is given `"…\airband.exe" hook …` for its shell. Hooks an earlier airband wrote for
+  PowerShell are replaced. Codex and Antigravity CLI run hooks in `cmd.exe`, which runs `"…\airband.exe" hook …`.
+- A program airband starts from a process with no console at all (not a hidden one) is started with a console
+  that has no window (`airband_io::child::command`), so none pops up.
 - Codex's server listens on a socket file there too, which the tower reaches the same way as on unix
   (`uds_windows`). Codex's server answers only a program that is not run as administrator, as the task runs it.
 - Switching Claude accounts on Linux and Windows swaps Claude Code's login file (`.credentials.json` in its folder,

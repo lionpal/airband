@@ -39,7 +39,7 @@ final class PhoneEndToEndTests: XCTestCase {
         XCTAssertEqual(shown.name, pairing.name)
         XCTAssertEqual(shown.shape, pairing.shape)
         XCTAssertEqual(shown.picture, pairing.picture)
-        XCTAssertNotNil(UIImage(systemName: RadioModel.symbol(shown.picture)))
+        XCTAssertNotNil(RadioModel.glyph(shown.picture).uiImage)
 
         let agent = try phone.agentOnline()
         let computer = try XCTUnwrap(phone.desk.view().stations.first)

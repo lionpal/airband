@@ -37,6 +37,7 @@ pub mod providers;
 pub mod radio;
 pub mod redact;
 pub mod relay;
+pub mod release;
 pub mod routing;
 pub mod schema;
 pub mod settings;

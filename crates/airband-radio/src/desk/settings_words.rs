@@ -53,16 +53,18 @@ pub fn choice_question(job: ChoiceJob, name: String, megabytes: Option<u32>) -> 
 pub struct PictureChoice {
     pub picture: ComputerPicture,
     pub name: String,
+    /// One of the fun ones, listed after the computers.
+    pub fun: bool,
 }
 
-/// Every picture a computer can have, in the order the picker shows them.
+/// Every picture a computer can have, in the order the picker shows them: computers, then fun ones.
 #[uniffi::export]
 pub fn computer_pictures() -> Vec<PictureChoice> {
     use ComputerPicture::*;
-    [(Laptop, "Laptop"), (Mini, "Mac mini"), (Studio, "Mac Studio"), (Imac, "iMac"), (Pro, "Mac Pro"), (Plain, "Display"), (Pc, "PC"), (Server, "Server"), (Chip, "Chip")]
-        .into_iter()
-        .map(|(picture, name)| PictureChoice { picture, name: name.into() })
-        .collect()
+    let computers = [(Laptop, "Laptop"), (Mini, "Mac mini"), (Studio, "Mac Studio"), (Imac, "iMac"), (Pro, "Mac Pro"), (Tower, "PC tower"), (Pc, "PC"), (Plain, "Display"), (Server, "Server"), (Chip, "Chip")];
+    let fun = [(Cat, "Cat"), (Alien, "Alien"), (Paw, "Paw"), (Game, "Game controller"), (Flame, "Flame"), (Bolt, "Bolt"), (Star, "Star"), (Leaf, "Leaf")];
+    let computers = computers.into_iter().map(|(picture, name)| PictureChoice { picture, name: name.into(), fun: false });
+    computers.chain(fun.into_iter().map(|(picture, name)| PictureChoice { picture, name: name.into(), fun: true })).collect()
 }
 
 /// How much of an allowance is used, as its bar is coloured.
@@ -164,6 +166,8 @@ pub struct SettingsWords {
     pub acknowledgments: String,
     /// The heading over those three.
     pub about: String,
+    /// The heading over the ways to write to the person who makes airband.
+    pub support: String,
     /// Windows, or the Mac, keeps this app's notifications off: the way to its own settings for them.
     pub notifications_off: String,
     pub system_settings: String,
@@ -197,6 +201,9 @@ pub struct SettingsWords {
     pub open_site: String,
     pub copy_site: String,
     pub computer_then: String,
+    /// On a computer, the one his agents work on may be this one: the line for that. Nothing on a phone, which
+    /// never is.
+    pub computer_here: Option<String>,
     /// The accounts page.
     pub in_use: String,
     pub switch_to: String,
@@ -258,6 +265,7 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         terms_at: "https://airband.dev/terms".into(),
         acknowledgments: "Acknowledgments".into(),
         about: "About".into(),
+        support: "Support".into(),
         notifications_off: "Turn on notifications".into(),
         system_settings: "Open notification settings".into(),
         close: "Close".into(),
@@ -285,6 +293,7 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         open_site: "Open it here".into(),
         copy_site: "Copy the address".into(),
         computer_then: "It shows how to install airband on that computer, then a link to paste here.".into(),
+        computer_here: (kind != DeviceKind::Phone).then(|| format!("If that\u{2019}s {}, open it here.", kind.this())),
         in_use: "In use".into(),
         switch_to: "Switch to".into(),
         checking: "Checking\u{2026}".into(),
@@ -299,5 +308,17 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         record_note: format!("Failed requests and sends, with times. None of your messages are in it, and it stays on {}.", kind.this()),
         this_device: kind.this_capital().into(),
         relay: "The relay".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_computer_is_told_its_agents_may_work_on_it() {
+        assert_eq!(settings_words(DeviceKind::Phone).computer_here, None);
+        assert_eq!(settings_words(DeviceKind::Mac).computer_here.as_deref(), Some("If that\u{2019}s this Mac, open it here."));
+        assert_eq!(settings_words(DeviceKind::Pc).computer_here.as_deref(), Some("If that\u{2019}s this PC, open it here."));
     }
 }

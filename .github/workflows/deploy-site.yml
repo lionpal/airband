@@ -19,6 +19,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      # An install script that holds a release key refuses a release no key signed: it goes out only once the
+      # releases it installs are signed with that key (scripts/sign-release.sh). Before a key, this passes.
+      - name: Check the releases the install scripts install are signed with the key they pin
+        run: |
+          scripts/check-signed.sh tower latest --list-only
+          scripts/check-signed.sh client latest --list-only
       - uses: aws-actions/configure-aws-credentials@v4
         with: { role-to-assume: '${{ vars.AWS_DEPLOY_ROLE_ARN }}', aws-region: us-east-1 }
       - name: Deploy

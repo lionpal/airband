@@ -496,6 +496,9 @@ pub struct DeskAsk {
     pub text: String,
     /// Who it could be for: the tower's guesses first, then everyone else he can see.
     pub choices: Vec<DeskChoice>,
+    /// How many agents "Send to all" sends it to ([`Desk::choose_all`]): every one his computer read it as for.
+    /// 0 when it offered no such choice.
+    pub all: u32,
 }
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskChoice {
@@ -636,7 +639,8 @@ pub struct DeskComputer {
     pub picture: ComputerPicture,
 }
 
-/// A picture a computer is drawn with: one for each shape, a plain computer, and a few more he can pick.
+/// A picture a computer is drawn with: one for each shape, a plain computer, a few more computers, and a few
+/// fun ones he can pick. A name this build does not know (from a newer one) reads as a plain computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum ComputerPicture {
@@ -645,13 +649,30 @@ pub enum ComputerPicture {
     Studio,
     Imac,
     Pro,
-    Plain,
     Pc,
     Server,
     Chip,
+    /// An upright PC case.
+    Tower,
+    Cat,
+    Alien,
+    Paw,
+    Game,
+    Flame,
+    Bolt,
+    Star,
+    Leaf,
+    /// Also what a picture this build does not know reads as: serde has that only for the last.
+    #[serde(other)]
+    Plain,
 }
 
 impl ComputerPicture {
+    /// Whether a build from before 2026-12 reads it: those know only the first nine, and fail on any other.
+    pub(crate) fn read_by_older(self) -> bool {
+        use ComputerPicture::*;
+        matches!(self, Laptop | Mini | Studio | Imac | Pro | Plain | Pc | Server | Chip)
+    }
     /// The picture of a shape; a shape not known is a plain computer.
     pub(crate) fn of(shape: MachineShape) -> ComputerPicture {
         match shape {

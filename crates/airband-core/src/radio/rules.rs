@@ -26,6 +26,11 @@ pub fn who_for<S: AsRef<str>>(names: &[S]) -> String {
     format!("Who is that for? {}.", either(names))
 }
 
+/// What he is asked when his words read as for several agents he did not call on together: all of them, or one.
+pub fn who_for_all(count: usize) -> String {
+    format!("Send to all {count}, or which one?")
+}
+
 /// His answer to a request for leave, taken: allowed or refused.
 pub fn answered(allow: bool) -> &'static str {
     if allow { "Allowed." } else { "Refused." }
