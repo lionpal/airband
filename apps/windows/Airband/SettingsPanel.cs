@@ -219,10 +219,10 @@ sealed partial class SettingsPanel : Grid
             }
         }
 
-        if (SettingsKit.Contact(s?.Contact) is { } contact)
+        if (s?.Contact is { } ways)
         {
-            body.Children.Add(new Border { Height = 12 });
-            body.Children.Add(contact);
+            body.Children.Add(SettingsKit.Heading(Radio.Said.Support));
+            body.Children.Add(SettingsKit.Support(ways));
         }
 
         body.Children.Add(SettingsKit.Heading(Radio.Said.About));

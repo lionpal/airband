@@ -136,8 +136,12 @@ struct SetupView: View {
                         }
                     }
                 }
-                Section {
-                    ContactRow(note: model.settings?.contact, plain: true)
+                if let ways = model.settings?.contact {
+                    Section {
+                        SupportRow(ways: ways)
+                    } header: {
+                        Text("Support")
+                    }
                 }
                 Section {
                     Link("Privacy policy", destination: URL(string: "https://airband.dev/privacy")!)
@@ -175,5 +179,37 @@ extension SetupView {
     /// One row of the settings list: what it is, and what is chosen for it now.
     func row(_ title: String, _ now: String) -> some View {
         HStack { Text(title); Spacer(); Text(now).foregroundStyle(.secondary).lineLimit(1) }
+    }
+}
+
+/// Under Support in Settings: a text to the person who makes airband, and WhatsApp where the catalogue gives him a
+/// number for it, side by side and as wide as each other. The WhatsApp link opens WhatsApp where it is installed,
+/// its web page where not.
+struct SupportRow: View {
+    let ways: ContactWays
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ContactRow(note: ways.text, wide: true)
+            if let whatsapp = ways.whatsapp, let url = URL(string: whatsapp.url) {
+                Link(destination: url) { ContactLabel(text: whatsapp.label, wide: true) }
+            }
+        }
+        // each its own button: a row of a Settings list otherwise takes a tap anywhere on it for every button in it
+        .buttonStyle(.bordered)
+    }
+}
+
+/// What a button to write to him says: across the whole of its half of the row when `wide`.
+struct ContactLabel: View {
+    let text: String
+    let wide: Bool
+
+    var body: some View {
+        if wide {
+            Text(text).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+        } else {
+            Text(text)
+        }
     }
 }
