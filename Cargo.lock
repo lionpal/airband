@@ -78,6 +78,7 @@ version = "0.9.27"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
+ "curve25519-dalek",
  "ed25519-dalek",
  "getrandom 0.3.4",
  "hkdf",
@@ -113,6 +114,7 @@ dependencies = [
  "image",
  "ort",
  "ptts",
+ "qrcode",
  "rustls",
  "serde",
  "serde_json",

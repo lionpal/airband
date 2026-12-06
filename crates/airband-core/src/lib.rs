@@ -28,6 +28,7 @@ pub mod encode;
 pub mod facts;
 pub mod identity;
 pub mod ids;
+pub mod join;
 pub mod links;
 pub mod pairing;
 pub mod peer;

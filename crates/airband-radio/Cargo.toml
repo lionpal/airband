@@ -22,6 +22,8 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 url = "2"
+# the code a new client is added with, drawn as a QR by every host the same (desk/joining.rs)
+qrcode = { version = "0.14", default-features = false }
 # a photo he attaches, shrunk to send: JPEG and PNG only (HEIC is read by the host), no threads of its own
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # a voice made on the phone itself: the program is here, its model is fetched when he asks for it

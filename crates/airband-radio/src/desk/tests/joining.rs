@@ -1,0 +1,246 @@
+//! A new client added from one he already has, end to end in the core: two desks, a meeting standing in for the
+//! relay's, and stand-in towers that make pairings as the real one does (`clients/add`: a new secret, its link
+//! sealed to the joiner's key under the computer's name). Both flows, the check code, the owner check, a second
+//! hello, a pasted code of a device to add, and the list of clients with Disconnect.
+use super::fake::FakeTower;
+use super::*;
+use airband_core::join::{ClientAdded, Clients, Client, ClientKind, Role};
+use airband_core::radio::Feed;
+use airband_core::radio::wire::{Done, Refusal, at};
+use std::sync::Condvar;
+
+/// A meeting place in memory, as the relay keeps one.
+#[derive(Default)]
+struct Rooms {
+    rooms: Mutex<HashMap<String, Vec<String>>>,
+    said: Condvar,
+}
+
+impl crate::desk::joining::Meet for Rooms {
+    fn open(&self, _: &str, meeting: &str, _: u64) -> Result<(), String> {
+        let mut rooms = self.rooms.lock().unwrap();
+        if rooms.contains_key(meeting) {
+            return Err("open already".into());
+        }
+        rooms.insert(meeting.into(), Vec::new());
+        Ok(())
+    }
+    fn speak(&self, _: &str, meeting: &str, said: &str) -> Result<(), String> {
+        let mut rooms = self.rooms.lock().unwrap();
+        rooms.get_mut(meeting).ok_or("The code ran out. Show a new one.")?.push(said.into());
+        self.said.notify_all();
+        Ok(())
+    }
+    fn listen(&self, _: &str, meeting: &str, after: u32) -> Result<Vec<String>, String> {
+        let rooms = self.rooms.lock().unwrap();
+        let (rooms, _) = self.said.wait_timeout_while(rooms, Duration::from_millis(200), |r| r.get(meeting).is_some_and(|m| m.len() <= after as usize)).unwrap();
+        let room = rooms.get(meeting).ok_or("The code ran out. Show a new one.")?;
+        Ok(room.iter().skip(after as usize).cloned().collect())
+    }
+}
+
+fn link_to(name: &str, secret: &str) -> String {
+    airband_core::pairing::Pairing::Relay { relay: "https://relay.example".into(), secret: secret.into() }.link(name, "").unwrap()
+}
+
+/// A computer called `name` that makes a pairing for each new client, as the real tower does.
+fn tower(name: &'static str) -> Arc<FakeTower> {
+    let t = Arc::new(FakeTower::default());
+    t.answers::<at::Feed>(&Feed { station: name.into(), ..Feed::default() });
+    t.makes::<at::AddClient>(move |ask| {
+        let key: [u8; 32] = airband_core::encode::unbase64_url(&ask.key).and_then(|k| k.try_into().ok()).ok_or(Refusal::BadAsk { reason: "key".into() })?;
+        let link = link_to(name, &airband_core::relay::new_secret());
+        let sealed = airband_core::join::seal_to(&key, name, link.as_bytes()).unwrap();
+        Ok(ClientAdded { name: ask.name.clone(), computer: name.into(), sealed: airband_core::encode::base64_url(&sealed) })
+    });
+    t
+}
+
+fn temp(what: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("airband-joining-{what}-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.to_string_lossy().into_owned()
+}
+
+/// A desk paired with these computers (by link), meeting at `rooms`; every computer it pairs with later is a
+/// stand-in that says its name.
+fn desk(what: &str, rooms: &Arc<Rooms>, towers: Vec<(String, Arc<FakeTower>)>) -> Desk {
+    let links: Vec<String> = towers.iter().map(|(l, _)| l.clone()).collect();
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let desk = Desk::through(&temp(what), host, move |l| {
+        towers.iter().find(|(k, _)| k == l).map(|(_, t)| t.clone()).unwrap_or_else(|| {
+            let t = Arc::new(FakeTower::default());
+            t.answers::<at::Feed>(&Feed { station: airband_core::pairing::Pairing::computer(l).unwrap_or_default(), ..Feed::default() });
+            t
+        })
+    });
+    let meet: Arc<dyn crate::desk::joining::Meet> = rooms.clone();
+    assert!(desk.shared.meet.set(meet).is_ok());
+    desk.links_read(KeptLinks::Found { links });
+    desk
+}
+
+/// Wait until the adding on `desk` is as `ready` wants it.
+fn until(desk: &Desk, ready: impl Fn(&JoinView) -> bool) -> JoinView {
+    for _ in 0..500 {
+        if let Some(v) = desk.join_view()
+            && ready(&v)
+        {
+            return v;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never came: {:?}", desk.join_view());
+}
+
+fn names(links: &[String]) -> Vec<String> {
+    let mut n: Vec<String> = links.iter().map(|l| airband_core::pairing::Pairing::computer(l).unwrap()).collect();
+    n.sort();
+    n
+}
+
+#[test]
+fn a_new_phone_is_invited_from_a_pc_and_paired_with_every_computer_after_he_checks_the_code_there() {
+    let rooms = Arc::new(Rooms::default());
+    let (studio, linux) = (tower("studio"), tower("linux"));
+    let pc = desk("invite-pc", &rooms, vec![(link_to("studio", &"a".repeat(64)), studio.clone()), (link_to("linux", &"b".repeat(64)), linux.clone())]);
+    let phone = desk("invite-phone", &rooms, Vec::new());
+    let shown = pc.join_show(Role::Inviter);
+    assert_eq!(shown.stage, JoinStage::Showing);
+    let link = shown.link.clone().expect("an invitation can be copied");
+    assert!(shown.qr.is_some() && shown.copy.is_some());
+    // the new phone has no camera here: it pastes the invitation
+    assert_eq!(phone.pair(link).told, None);
+    let asked = until(&pc, |v| v.stage == JoinStage::Asking);
+    let checking = until(&phone, |v| v.stage == JoinStage::Checking);
+    // the same code on both, and his yes on the inviter needs its owner's unlock
+    assert!(asked.code.is_some());
+    assert_eq!(asked.code, checking.code);
+    assert!(asked.owner && asked.yes.is_some() && asked.title.contains("Add"));
+    assert!(asked.body.contains("studio") && asked.body.contains("linux"), "{}", asked.body);
+    // nothing is asked of any computer before he says yes there
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(studio.asked_on::<at::AddClient>() + linux.asked_on::<at::AddClient>(), 0);
+    pc.join_yes();
+    let keep = until(&phone, |v| v.keep);
+    assert_eq!(keep.stage, JoinStage::Working);
+    let kept = phone.join_keep();
+    assert_eq!(names(&kept.keep.unwrap()), ["linux", "studio"]);
+    // asked once is kept once
+    assert_eq!(phone.join_keep().keep, None);
+    let done = until(&pc, |v| v.stage == JoinStage::Done);
+    assert!(done.computers.iter().all(|c| c.added), "{:?}", done.computers);
+    let phone_done = until(&phone, |v| v.stage == JoinStage::Done);
+    assert!(phone_done.title.contains("studio") && phone_done.title.contains("linux"));
+    // the inviter carried the pairings and holds none of them
+    assert!(pc.shared.joining.lock().unwrap().as_ref().unwrap().links_held().is_empty());
+    // each computer was asked once, for the phone's one-time key, by its kind
+    for t in [&studio, &linux] {
+        let bodies = t.bodies.lock().unwrap();
+        let add: Vec<_> = bodies.iter().filter(|(p, _)| p.ends_with("/clients/add")).collect();
+        assert_eq!(add.len(), 1);
+        assert_eq!(add[0].1["kind"], "phone");
+    }
+    pc.stop();
+    phone.stop();
+}
+
+#[test]
+fn a_pc_scanned_by_his_phone_is_paired_only_once_he_says_both_the_code_matches_and_add_it() {
+    let rooms = Arc::new(Rooms::default());
+    let studio = tower("studio");
+    let phone = desk("join-phone", &rooms, vec![(link_to("studio", &"c".repeat(64)), studio.clone())]);
+    let pc = desk("join-pc", &rooms, Vec::new());
+    let shown = pc.join_show(Role::Joiner);
+    // a code shown by a device to add is scanned, never copied
+    assert!(shown.link.is_none() && shown.copy.is_none() && shown.qr.is_some());
+    let code = pc.shared.joining.lock().unwrap().as_ref().unwrap().code_link();
+    // pasted, it is refused: a link sent from far away would have him check a stranger's code
+    assert_eq!(phone.pair(code.clone()).told.as_deref(), Some(crate::desk::joining::SCAN_IT));
+    assert!(phone.join_view().is_none());
+    let asked = phone.join_scan(code);
+    assert_eq!(asked.stage, JoinStage::Asking, "{asked:?}");
+    assert!(asked.owner && asked.body.contains("Only add a device in front of you"));
+    let matches = until(&pc, |v| v.stage == JoinStage::Asking);
+    assert_eq!(matches.yes.as_deref(), Some("It matches"));
+    assert!(!matches.owner);
+    assert_eq!(matches.code, asked.code);
+    // his yes on the phone alone asks nothing: the code is compared on the PC
+    phone.join_yes();
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(studio.asked_on::<at::AddClient>(), 0);
+    pc.join_yes();
+    until(&pc, |v| v.keep);
+    assert_eq!(names(&pc.join_keep().keep.unwrap()), ["studio"]);
+    until(&phone, |v| v.stage == JoinStage::Done);
+    assert_eq!(studio.asked_on::<at::AddClient>(), 1);
+    pc.stop();
+    phone.stop();
+}
+
+#[test]
+fn a_second_hello_ends_the_meeting_and_nothing_is_paired() {
+    let rooms = Arc::new(Rooms::default());
+    let studio = tower("studio");
+    let pc = desk("second-pc", &rooms, Vec::new());
+    let phone = desk("second-phone", &rooms, vec![(link_to("studio", &"d".repeat(64)), studio.clone())]);
+    let stranger = desk("second-stranger", &rooms, vec![(link_to("studio", &"e".repeat(64)), tower("studio"))]);
+    pc.join_show(Role::Joiner);
+    let code = pc.shared.joining.lock().unwrap().as_ref().unwrap().code_link();
+    stranger.join_scan(code.clone());
+    until(&pc, |v| v.stage == JoinStage::Asking);
+    phone.join_scan(code);
+    let failed = until(&pc, |v| v.stage == JoinStage::Failed);
+    assert!(failed.body.contains("Someone else used this code"), "{}", failed.body);
+    phone.join_yes();
+    stranger.join_yes();
+    until(&phone, |v| v.stage == JoinStage::Failed);
+    assert_eq!(studio.asked_on::<at::AddClient>(), 0);
+    for d in [pc, phone, stranger] {
+        d.stop();
+    }
+}
+
+#[test]
+fn a_code_that_ran_out_or_is_not_whole_opens_nothing() {
+    let rooms = Arc::new(Rooms::default());
+    let phone = desk("old-phone", &rooms, vec![(link_to("studio", &"f".repeat(64)), tower("studio"))]);
+    let old = airband_core::join::Code { role: Role::Inviter, key: airband_core::join::OneTime::new().public(), relay: "https://relay.example".into(), name: "PC".into(), kind: ClientKind::Pc, until: 1 }.link();
+    assert!(phone.pair(old).told.unwrap().contains("ran out"));
+    assert!(phone.pair("airband://join?schema=airband.join%2F1&as=inviter".into()).told.is_some());
+    // an inviter with no computer of his has nothing to add a device to
+    let alone = desk("old-alone", &rooms, Vec::new());
+    assert_eq!(alone.join_show(Role::Inviter).stage, JoinStage::Failed);
+    phone.stop();
+    alone.stop();
+}
+
+#[test]
+fn his_clients_are_one_row_each_across_his_computers_and_disconnect_removes_exactly_its_pairings() {
+    let rooms = Arc::new(Rooms::default());
+    let (studio, linux) = (tower("studio"), tower("linux"));
+    let client = |id: &str, name: &str, kind, device: Option<&str>, you| Client { id: id.into(), name: name.into(), kind: Some(kind), device: device.map(String::from), seen: Some(1), you, ..Client::default() };
+    studio.answers::<at::Clients>(&Clients { clients: vec![client("s1", "PC", ClientKind::Pc, Some("dev-pc"), true), client("s2", "phone", ClientKind::Phone, Some("dev-phone"), false)] });
+    linux.answers::<at::Clients>(&Clients { clients: vec![client("l1", "PC", ClientKind::Pc, Some("dev-pc"), true), client("l2", "iPhone", ClientKind::Phone, Some("dev-phone"), false), client("l3", "pad", ClientKind::Other, None, false)] });
+    studio.answers::<at::RemoveClient>(&Done {});
+    linux.answers::<at::RemoveClient>(&Done {});
+    let pc = desk("clients-pc", &rooms, vec![(link_to("studio", &"1".repeat(64)), studio.clone()), (link_to("linux", &"2".repeat(64)), linux.clone())]);
+    let view = pc.clients();
+    let rows: Vec<(&str, &str, bool)> = view.rows.iter().map(|r| (r.name.as_str(), r.computers.as_str(), r.you)).collect();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows[0].2 && rows[0].0.starts_with("PC"), "this device first: {rows:?}");
+    let phone = view.rows.iter().find(|r| r.icon == "phone").unwrap();
+    assert!(phone.computers.contains("studio") && phone.computers.contains("linux"));
+    let ask = phone.disconnect.clone().unwrap();
+    assert!(ask.owner);
+    assert!(ask.message.contains("notifications"), "the only phone: {}", ask.message);
+    assert!(view.rows[0].disconnect.is_none(), "this device forgets its computers instead");
+    let said = pc.disconnect_client(phone.id.clone());
+    assert!(said.contains("disconnected"), "{said}");
+    // each computer was asked to remove its own pairing of that row, and nothing else
+    let removed = |t: &FakeTower| t.bodies.lock().unwrap().iter().filter(|(p, _)| p.ends_with("/clients/remove")).map(|(_, b)| b["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(removed(&studio), ["s2"]);
+    assert_eq!(removed(&linux), ["l2"]);
+    assert!(pc.disconnect_client(phone.id.clone()).contains("out of date"));
+    pc.stop();
+}
