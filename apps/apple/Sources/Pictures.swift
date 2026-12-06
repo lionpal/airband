@@ -238,6 +238,11 @@ struct PictureViewer: View {
         // on a Mac, Escape closes it
         .closesOnEscape { dismiss() }
         .preferredColorScheme(.dark)
+        #if os(macOS)
+        // a sheet over the window, which would otherwise shrink to the picture's least size: as big as the drawing
+        // screen the pen turns it into, so it does not jump when he draws
+        .frame(minWidth: 720, minHeight: 560)
+        #endif
     }
 
     /// The pictures, between the bars and inside them only.

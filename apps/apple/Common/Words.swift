@@ -12,6 +12,12 @@ enum Words {
     static let pasteLink = "Paste link"
     #endif
     static let tryDemo = "Try the demo"
+    /// What he does to a button: a finger's tap on the phone, a click on a Mac. At the start of a sentence.
+    #if os(iOS)
+    static let tap = "Tap"
+    #else
+    static let tap = "Click"
+    #endif
     static let connecting = "Connecting"
     static let recordingUnplayable = "That recording could not be played."
     static let sampleUnplayable = "The sample could not be played."

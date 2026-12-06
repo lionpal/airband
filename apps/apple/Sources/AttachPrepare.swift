@@ -114,9 +114,13 @@ enum Prepare {
     struct Unmade: Error {
         let why: String
         static let notSmaller = "This video could not be made small enough to send."
+        #if os(iOS)
         static let unread = "This could not be read on the phone."
-        static let notDownloaded = "This could not be downloaded from iCloud. Tap to try again."
-        static let notOpened = "This could not be opened. Tap to try again."
+        #else
+        static let unread = "This could not be read on this Mac."
+        #endif
+        static let notDownloaded = "This could not be downloaded from iCloud. \(Words.tap) to try again."
+        static let notOpened = "This could not be opened. \(Words.tap) to try again."
     }
 
     /// A file he picked from Files (or, on a Mac, an open panel), copied into a folder of the app's own so it can
