@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 pub(super) fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None, starts: if needs { Fold::Open } else { Fold::Folded } }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None, writer: ChatWho::default(), reader: None, starts: if needs { Fold::Open } else { Fold::Folded } }
 }
 pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -1219,6 +1219,7 @@ mod desktop;
 mod desktop_sound;
 mod device_words;
 mod fake;
+mod heads;
 mod feed;
 mod host_decides;
 mod intents;

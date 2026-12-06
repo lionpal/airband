@@ -305,7 +305,7 @@ mod tests {
         let (app, keys) = waking(name);
         {
             let mut inner = app.change();
-            let peer = airband_core::radio::PeerLine { thread: "th1".into(), agent: Some("a".into()), own_answer: false, wrote: false };
+            let peer = airband_core::radio::PeerLine { thread: "th1".into(), agent: Some("a".into()), own_answer: false, wrote: false, writer: None, reader: None };
             inner.record(Entry { id: "p1".into(), from: "windows · site → mac · shop".into(), kind: Some(Kind::Fyi), full: BETWEEN.into(), peer: Some(peer), ..Entry::default() });
         }
         (app, keys)

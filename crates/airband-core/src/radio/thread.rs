@@ -20,6 +20,36 @@ pub struct PeerLine {
     /// Nothing from a computer whose airband is older.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrote: bool,
+    /// The agent that wrote it, as typed parts: what a client draws the line's header from, never from `from`'s
+    /// words. Nothing from a computer whose airband is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<PeerEnd>,
+    /// The agent it was written to, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader: Option<PeerEnd>,
+}
+
+/// One end of a message between agents: the agent, and the computer it is on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerEnd {
+    /// The computer it is on, as the computer that made the line calls it.
+    pub computer: String,
+    /// What the agent is called there.
+    pub agent: String,
+    /// The agent's id on its own computer, when the computer that made the line knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<crate::ids::AgentId>,
+    /// It is on the computer that made the line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub here: bool,
+}
+
+impl PeerLine {
+    /// Who it is from and to, in words: what a line's `from` says, for a notification or a screen reader. The
+    /// one place these words are made; a client draws its header from [`Self::writer`] and [`Self::reader`].
+    pub fn said(writer: &PeerEnd, reader: &PeerEnd) -> String {
+        format!("{} · {} → {} · {}", writer.computer, writer.agent, reader.computer, reader.agent)
+    }
 }
 
 /// `GET thread/{id}`: every message of one conversation this computer was part of, in the order they were

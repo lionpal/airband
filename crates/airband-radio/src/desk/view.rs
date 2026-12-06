@@ -643,6 +643,8 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         news: false,
         sending: true,
         peer: None,
+        writer: ChatWho::default(),
+        reader: None,
         starts: Fold::Folded,
     }
 }

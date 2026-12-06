@@ -46,6 +46,57 @@ struct AgentMarks: View {
         .accessibilityElement().accessibilityLabel([agent.toolName, agent.station.map(model.computerName) ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
+/// The header of a line, one way everywhere: who wrote it, and for a message between agents an arrow and who
+/// it was written to. Each agent is its badge, its name, and its computer's picture when he has several. A
+/// long name is cut short on its one line; the badges and pictures always show.
+struct LineHead: View {
+    @EnvironmentObject var model: RadioModel
+    let m: ChatMessage
+    var size: CGFloat = 13
+    var weight: Font.Weight = .semibold
+    var colour: Color = Palette.quiet
+    var badge: CGFloat = 20
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Who(who: m.writer, size: size, weight: weight, colour: colour, badge: badge)
+            if let reader = m.reader {
+                Image(systemName: "arrow.right").font(.system(size: size * 0.8, weight: .semibold)).foregroundStyle(Palette.dim)
+                    .accessibilityHidden(true)
+                Who(who: reader, size: size, weight: weight, colour: colour, badge: badge)
+            }
+        }
+        .lineLimit(1)
+    }
+
+    /// The header as it is read out: each agent by name and its computer when one is shown.
+    static func spoken(_ m: ChatMessage, _ model: RadioModel) -> String {
+        let one = { (who: ChatWho) in who.computer.map { "\(who.name) on \(model.computerName($0))" } ?? who.name }
+        return m.reader.map { "\(one(m.writer)) to \(one($0))" } ?? one(m.writer)
+    }
+
+    /// One agent in a header.
+    private struct Who: View {
+        @EnvironmentObject var model: RadioModel
+        let who: ChatWho
+        let size: CGFloat
+        let weight: Font.Weight
+        let colour: Color
+        let badge: CGFloat
+
+        var body: some View {
+            HStack(spacing: 5) {
+                if !who.badge.isEmpty { Badge(text: who.badge, colour: who.colour, size: badge).fixedSize() }
+                Text(who.name).font(.system(size: size, weight: weight)).foregroundStyle(colour).truncationMode(.tail)
+                // the core names its computer only when he has several
+                if let computer = who.computer {
+                    model.icon(of: computer).image.font(.system(size: size - 1, weight: .medium)).foregroundStyle(Palette.quiet).fixedSize()
+                        .accessibilityLabel(model.computerName(computer))
+                }
+            }
+        }
+    }
+}
 /// An agent he pinned, in the row of teams: its badge the height of the row, with the dot for what it is doing on
 /// its corner.
 struct PinnedAgent: View {
