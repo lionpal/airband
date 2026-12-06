@@ -169,7 +169,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     turned_off(&app);
     assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
@@ -364,7 +364,7 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
         let mut inner = app.change();
         line(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)));
     }
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
     // and a conversation of its own, which is not in it
     sent_task(&app, send("shop", 1, "elsewhere", "th2")).await;
 
@@ -387,9 +387,13 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     let asked = peer_of(thread.turns[0].id.as_str()).unwrap();
     assert_eq!((asked.thread.as_str(), asked.agent.as_ref().map(|a| a.as_str()), asked.own_answer), ("th1", Some("a1"), false));
     assert!(peer_of(thread.turns[1].id.as_str()).unwrap().own_answer);
-    // and who wrote it to whom, as typed ends: the agent there by the id it sent, the agent here by its own
-    let a1 = here_name(&app.read(), "a1").unwrap();
-    let (there, here) = (there_end("windows", "airband one", Some("w1")), here_end("mac", &a1, Some("a1")));
+    // and who wrote it to whom, as typed ends: the agent there by the id it sent, the agent here by its own, in
+    // the badge it is drawn in
+    let (a1, badge) = {
+        let inner = app.read();
+        (here_name(&inner, "a1").unwrap(), inner.find("a1").map(|s| inner.called(s).badge))
+    };
+    let (there, here) = (there_end("windows", "airband one", Some("w1")), PeerEnd { badge, ..here_end("mac", &a1, Some("a1")) });
     assert_eq!((asked.writer.as_ref(), asked.reader.as_ref()), (Some(&there), Some(&here)), "asked from there");
     let answered = peer_of(thread.turns[1].id.as_str()).unwrap();
     assert_eq!((answered.writer.as_ref(), answered.reader.as_ref()), (Some(&here), Some(&there)), "answered from here");
@@ -487,6 +491,38 @@ async fn a_message_to_an_agent_here_is_delivered_here_and_its_answer_comes_back(
     assert_eq!((t.note.refused, t.to.computer.as_str()), (None, "mac"));
     let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{one}")).unwrap(), "me").await;
     assert_eq!(t.note.refused, Some(Refused::NoSuchAgent { names: vec![format!("mac/{two}")] }));
+}
+
+/// A message between two agents on this computer names both ends by id, the one written to as well as the
+/// one that wrote, on the asking line and on its answer: a radio draws each end's badge from its id.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_between_agents_here_names_both_ends_by_id() {
+    let (app, ways) = tower_linked("own-ends", "mac", "pc-ad", "a");
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    let two = here_name(&app.read(), "a2").unwrap();
+    let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{two}")).unwrap(), WORDS).await;
+    let ends = |id: &str| {
+        let inner = app.read();
+        let p = inner.entry(id).and_then(|e| inner.message(e).peer).unwrap();
+        (p.writer.and_then(|w| w.id).map(|a| a.into_string()), p.reader.and_then(|r| r.id).map(|a| a.into_string()))
+    };
+    let asked = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
+    assert_eq!(ends(&asked), (Some("a1".into()), Some("a2".into())), "the asking line names the agent it went to by id");
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_ended(&app, "a2", TurnEnd::Said("Tests pass".into()));
+    until(|| thread(&app, &t.thread).is_some_and(|th| th.turns.len() == 2)).await;
+    let answer = thread(&app, &t.thread).unwrap().turns[1].id.as_str().to_string();
+    assert_eq!(ends(&answer), (Some("a2".into()), Some("a1".into())), "its answer names the agent that wrote it by id");
+    // and each end here carries the badge it is drawn in now, for once it has ended
+    let badges = {
+        let inner = app.read();
+        let p = inner.entry(&asked).and_then(|e| inner.message(e).peer).unwrap();
+        let badge = |id: &str| inner.find(id).map(|s| inner.called(s).badge);
+        ((p.writer.unwrap().badge, p.reader.unwrap().badge), (badge("a1"), badge("a2")))
+    };
+    assert!(badges.0.0.as_deref().is_some_and(|b| !b.is_empty()), "{badges:?}");
+    assert_eq!(badges.0, badges.1);
 }
 
 /// A name more than one agent answers to, here and on another computer, sends nothing: the agent is told who it

@@ -125,7 +125,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     let refused = |refused: Refused, to: &Address, toward: Option<&Toward>| -> TaskView {
         let id = airband_core::encode::uuid_v4();
         log(format!("a message for another agent was not sent ({}, hop {hop})", ended_why(TaskState::Rejected, Some(&refused))));
-        let t = Outbound { pair: toward.map(Toward::pair).unwrap_or_default(), to: to.clone(), thread: thread.clone(), asker: asker.as_ref().map(|a| a.0.clone()).unwrap_or_default(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, rev: 0 };
+        let t = Outbound { pair: toward.map(Toward::pair).unwrap_or_default(), to: to.clone(), to_id: None, thread: thread.clone(), asker: asker.as_ref().map(|a| a.0.clone()).unwrap_or_default(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, rev: 0 };
         let view = view_of(&id, &t);
         app.peers.with(|st| st.outbound.insert(id, t));
         view
@@ -135,10 +135,10 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
         return refused(Refused::Off, &ask.to, None);
     }
     let station = config::station(&cfg);
-    let toward = match where_to(app, &cfg, &station, &asker_id, &ask).await {
-        Ok((toward, to)) => {
+    let (toward, to_id) = match where_to(app, &cfg, &station, &asker_id, &ask).await {
+        Ok((toward, to, to_id)) => {
             ask.to = to;
-            toward
+            (toward, to_id)
         }
         Err((no, here)) => return refused(no, &ask.to, here.then_some(&Toward::Here)),
     };
@@ -156,7 +156,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     let message_id = message.message_id.clone();
     let write_line = |app: &App| {
         let mut inner = app.change();
-        let reader = if matches!(toward, Toward::Here) { here_end(&station, &ask.to.agent, None) } else { there_end(&ask.to.computer, &ask.to.agent, None) };
+        let reader = if matches!(toward, Toward::Here) { here_end(&station, &ask.to.agent, to_id.as_deref()) } else { there_end(&ask.to.computer, &ask.to.agent, to_id.as_deref()) };
         line(&mut inner, &message_id, Some(team.clone()), &ask.text, PeerLine { wrote: true, ..peer_line(&thread, Some(&asker_id), false, here_end(&station, &callsign, Some(&asker_id)), reader) });
     };
     // to an agent here, the line in his chat is the asking agent's, written before the other has it: one line,
@@ -179,7 +179,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     // the names a refusal offers are named as list_agents names them, on the computer that has them
     note.refused = note.refused.map(|r| at_computer(r, &ask.to.computer));
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}): {:?}", tag(&toward.pair()), short_id(&asker_id), short_id(&task.id), ask.text.chars().count(), task.status.state));
-    let t = Outbound { pair: toward.pair(), to: ask.to.clone(), thread, asker: asker_id, line: Some(message_id), state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 };
+    let t = Outbound { pair: toward.pair(), to: ask.to.clone(), to_id: to_id.clone(), thread, asker: asker_id, line: Some(message_id), state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 };
     let view = view_of(&task.id, &t);
     let ended = t.state.ended();
     app.peers.with(|st| st.outbound.insert(task.id.clone(), t));
@@ -207,7 +207,9 @@ fn at_computer(refused: Refused, computer: &str) -> Refused {
 /// refusal names who it could be, as `<computer>/<agent>`, and the agent asks him which. By the tower's typed
 /// lookup of callsigns and team names (as [`inbound::find`] does it), never guessed. A refusal says whether it
 /// was this computer's.
-async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &str, ask: &Send) -> Result<(Toward, Address), (Refused, bool)> {
+/// Where a message goes, the agent it is for as `<computer>/<agent>`, and that agent's id on its computer when it
+/// was found by it (an agent here, or one another computer's cards list).
+async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &str, ask: &Send) -> Result<(Toward, Address, Option<String>), (Refused, bool)> {
     let anywhere = ask.to.anywhere_at_all();
     let named = |name: &str| anywhere || name.eq_ignore_ascii_case(ask.to.computer.trim());
     let here = named(station);
@@ -217,15 +219,15 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
     match (here, peers.as_slice()) {
         (false, []) => Err((Refused::NoSuchComputer { names: std::iter::once(station.to_string()).chain(cfg.peers.iter().map(|p| p.name.clone())).collect() }, false)),
         // another computer, named: it finds the agent itself, or the team to start one in
-        (false, [one]) if !anywhere => Ok((Toward::Peer((*one).clone()), ask.to.clone())),
+        (false, [one]) if !anywhere => Ok((Toward::Peer((*one).clone()), ask.to.clone(), None)),
         // agents here are reached here: never a start, which is his other computers' to ask for
         (true, []) if !anywhere => {
             let (found, others) = here_called(&app.read(), &agent, asker);
             match found.as_slice() {
                 _ if ask.start => Err((Refused::NoSuchComputer { names: cfg.peers.iter().map(|p| p.name.clone()).collect() }, false)),
-                [one] => Ok((Toward::Here, address(station, one.clone()))),
+                [(id, one)] => Ok((Toward::Here, address(station, one.clone()), Some(id.clone()))),
                 [] => Err((Refused::NoSuchAgent { names: others.into_iter().map(|a| address(station, a).to_string()).collect() }, true)),
-                several => Err((Refused::Several { names: several.iter().map(|a| address(station, a.clone()).to_string()).collect() }, true)),
+                several => Err((Refused::Several { names: several.iter().map(|(_, a)| address(station, a.clone()).to_string()).collect() }, true)),
             }
         }
         // no computer named, or more than one of that name: each one's agents of that name
@@ -233,23 +235,23 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
             if ask.start {
                 return Err((Refused::NoSuchComputer { names: cfg.peers.iter().map(|p| p.name.clone()).collect() }, false));
             }
-            let mut found: Vec<(Toward, Address)> = Vec::new();
+            let mut found: Vec<(Toward, Address, Option<String>)> = Vec::new();
             let mut everyone: Vec<String> = Vec::new();
             if here {
                 let (here_found, others) = here_called(&app.read(), &agent, asker);
-                found.extend(here_found.into_iter().map(|a| (Toward::Here, address(station, a))));
+                found.extend(here_found.into_iter().map(|(id, a)| (Toward::Here, address(station, a), Some(id))));
                 everyone.extend(others.into_iter().map(|a| address(station, a).to_string()));
             }
             for p in peers {
                 let Some(cards) = cards_of(app, p).await else { continue };
                 let (there, all) = called(&cards, &agent);
-                found.extend(there.into_iter().map(|a| (Toward::Peer(p.clone()), address(&p.name, a))));
+                found.extend(there.into_iter().map(|(id, a)| (Toward::Peer(p.clone()), address(&p.name, a), Some(id))));
                 everyone.extend(all.into_iter().map(|a| address(&p.name, a).to_string()));
             }
             match found.len() {
                 1 => Ok(found.remove(0)),
                 0 => Err((Refused::NoSuchAgent { names: everyone }, false)),
-                _ => Err((Refused::Several { names: found.iter().map(|(_, a)| a.to_string()).collect() }, false)),
+                _ => Err((Refused::Several { names: found.iter().map(|(_, a, _)| a.to_string()).collect() }, false)),
             }
         }
     }
@@ -257,26 +259,28 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
 
 /// The agents here that `named` (lowercase) finds, but the one asking, by callsign: those it names, or else those
 /// of the team it names (by their callsigns or the team's name). And every agent here but the one asking.
-fn here_called(inner: &Inner, named: &str, asker: &str) -> (Vec<String>, Vec<String>) {
+fn here_called(inner: &Inner, named: &str, asker: &str) -> (Vec<(String, String)>, Vec<String>) {
     let others: Vec<&Session> = inner.sessions.iter().filter(|s| s.agent.id != asker).collect();
     let all = others.iter().map(|s| s.callsign.text()).collect();
-    let by_name: Vec<String> = others.iter().filter(|s| inner.called(s).shown == named || s.callsign.text() == named).map(|s| s.callsign.text()).collect();
+    let found = |s: &&Session| (s.agent.id.clone(), s.callsign.text());
+    let by_name: Vec<(String, String)> = others.iter().filter(|s| inner.called(s).shown == named || s.callsign.text() == named).map(found).collect();
     if !by_name.is_empty() {
         return (by_name, all);
     }
     let in_team = |s: &&&Session| s.callsign.project == named || inner.team_name(&s.team).is_some_and(|t| t.to_lowercase() == named);
-    (others.iter().filter(in_team).map(|s| s.callsign.text()).collect(), all)
+    (others.iter().filter(in_team).map(found).collect(), all)
 }
 
 /// The agents on another computer that `named` (lowercase) finds, as its cards say, by callsign: those it names,
 /// or else those of the team it names. And all of them.
-fn called(cards: &[peer::Card], named: &str) -> (Vec<String>, Vec<String>) {
+fn called(cards: &[peer::Card], named: &str) -> (Vec<(String, String)>, Vec<String>) {
     let all = cards.iter().map(|c| c.callsign.clone()).collect();
-    let by_name: Vec<String> = cards.iter().filter(|c| c.callsign.to_lowercase() == named).map(|c| c.callsign.clone()).collect();
+    let found = |c: &peer::Card| (c.agent.clone(), c.callsign.clone());
+    let by_name: Vec<(String, String)> = cards.iter().filter(|c| c.callsign.to_lowercase() == named).map(found).collect();
     if !by_name.is_empty() {
         return (by_name, all);
     }
-    (cards.iter().filter(|c| c.team.to_lowercase() == named).map(|c| c.callsign.clone()).collect(), all)
+    (cards.iter().filter(|c| c.team.to_lowercase() == named).map(found).collect(), all)
 }
 
 /// Another computer's agents, as its cards say, or nothing when it does not answer.
@@ -340,13 +344,14 @@ fn taken(app: &App, id: &str, task: a2a::Task) -> bool {
 /// A task ended: its answer is a line in the chat here too, and, unless the agent that asked read it already,
 /// it is delivered to that agent, as from another agent. That delivery sends nothing by itself.
 pub(super) async fn finish(app: &Arc<App>, id: &str) {
-    let Some((t_state, reply, reply_line, asker, to, turn, told, pair, refused)) = app.peers.look(|st| st.outbound.get(id).map(|t| (t.state, t.reply.clone(), t.reply_line.clone(), t.asker.clone(), t.to.clone(), Turn::back(t.note.hop, &t.thread), t.told || t.waiters > 0, t.pair.clone(), t.note.refused.clone()))) else { return };
+    let Some((t_state, reply, reply_line, asker, (to, to_id), turn, told, pair, refused)) = app.peers.look(|st| st.outbound.get(id).map(|t| (t.state, t.reply.clone(), t.reply_line.clone(), t.asker.clone(), (t.to.clone(), t.to_id.clone()), Turn::back(t.note.hop, &t.thread), t.told || t.waiters > 0, t.pair.clone(), t.note.refused.clone()))) else { return };
     log(format!("{}: task {} ended {t_state:?}", tag(&pair), short_id(id)));
     let station = config::station(&app.cfg());
     if let (Some(reply), Some(reply_line)) = (&reply, &reply_line) {
         let mut inner = app.change();
         let (name, team) = (here_name(&inner, &asker).unwrap_or_default(), inner.find(&asker).map(|s| s.team.clone()));
-        line(&mut inner, reply_line, team, reply, peer_line(&turn.thread, Some(&asker), false, there_end(&to.computer, &to.agent, None), here_end(&station, &name, Some(&asker))));
+        let writer = if pair == HERE { here_end(&station, &to.agent, to_id.as_deref()) } else { there_end(&to.computer, &to.agent, to_id.as_deref()) };
+        line(&mut inner, reply_line, team, reply, peer_line(&turn.thread, Some(&asker), false, writer, here_end(&station, &name, Some(&asker))));
     }
     if told {
         return;

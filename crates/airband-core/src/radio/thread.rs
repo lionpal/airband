@@ -42,6 +42,13 @@ pub struct PeerEnd {
     /// It is on the computer that made the line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub here: bool,
+    /// Its two characters, as that computer drew it when it made the line: what a client shows for an agent
+    /// none of his computers has any more. Nothing for an agent on another computer, or from an older airband.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    /// The colour he chose for its team, as `team_colour` in the roster then, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<u8>,
 }
 
 impl PeerLine {
