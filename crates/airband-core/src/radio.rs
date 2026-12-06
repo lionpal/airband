@@ -144,8 +144,9 @@ pub struct Utterance {
     /// replied to. With it the tower need not work out who it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub re: Option<crate::ids::MessageId>,
-    /// The team whose room he was looking at when he said it, by the team's id. With it, and no tag or `re`, the
-    /// tower chooses only among that team's agents. Left out, it chooses among all of them.
+    /// The team whose room he was looking at when he said it, by the team's id. With it, and no tag, the tower
+    /// chooses only among that team's agents (with `re`, when the agent that wrote that message has gone). Left
+    /// out, it chooses among all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<crate::ids::TeamId>,
     /// When this is a quick message: the two words on the button he tapped. `text` is then the whole

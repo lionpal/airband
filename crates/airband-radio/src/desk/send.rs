@@ -341,6 +341,9 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // that only start with an @ ("@home is broken") address nobody
         let tagging = tagged_on(&state, &text);
         let tagged = !tagging.is_empty();
+        // the room as it is now: words said in it before its team was keyed (a take, a notification) name it
+        // as it was then
+        let room = room.map(|r| state.room_now(&r).unwrap_or(r));
         let re = re.filter(|_| !tagged);
         // a message he picked that an agent on one computer wrote to an agent on another: his answer is for its
         // writer, addressed to it by id on the computer that has it. Either computer's copy of the line may be the
@@ -369,8 +372,11 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // Files he attached are already on one computer. Words with no address go there with them. Words he
         // addressed (a tag, a message he picked, the agent he is looking at) go where they are addressed, and
         // if that is another computer the files are sent there first: the words wait for them.
+        // Words said in a room are for its agents: they go to a computer that has some, and when the files are
+        // on one that has none, the files are sent there first, as for words addressed.
+        let in_room = |at: &StationId| room.as_ref().is_none_or(|r| state.computer(at).is_some_and(|c| c.agents.iter().any(|a| a.room == *r)));
         let pick = match files_at(&state) {
-            Some(at) if at != wanted && (tagged || aimed || re.is_some()) => wanted,
+            Some(at) if at != wanted && (tagged || aimed || re.is_some() || !in_room(&at)) => wanted,
             Some(at) => at,
             None => wanted,
         };
@@ -386,12 +392,14 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
             (Some(id), true) => vec![id.clone()],
             _ => Vec::new(),
         };
-        // the room's team on that computer, by its id
-        let scope = room.as_ref().filter(|_| re.is_none() && agent.is_none() && !tagged).and_then(|r| computer.agents.iter().find(|a| a.room == *r)).map(|a| a.team.clone());
+        // the room's team on that computer, by its id: its tower then chooses only among that team's agents (and
+        // a message he answers, when its agent has gone, is read against them too). A tag leaves the room.
+        let scope = room.as_ref().filter(|_| !aimed && !tagged).and_then(|r| computer.agents.iter().find(|a| a.room == *r)).map(|a| a.team.clone());
         // when the tower has to work out who it is for, it is told who else is on his screen
         let others = if tagged || aimed || re.is_some() || state.computers.len() < 2 { Vec::new() } else { others(&state, &pick, room.as_deref()) };
-        // and whose message to him was the newest when he began: nothing when it is addressed already
-        let began_after = began.filter(|_| !tagged && re.is_none() && agent.is_none());
+        // and whose message to him was the newest when he began: nothing when it is addressed already, or when that
+        // agent is not in the room he said them in
+        let began_after = began.filter(|_| !tagged && re.is_none() && agent.is_none()).filter(|b| room.as_ref().is_none_or(|r| state.everyone().iter().any(|a| a.id == b.agent && a.room == *r)));
         // Everything in the tray is this message's from now on, and the tray is empty: what is still being made
         // ready or on its way goes on for this message alone, and the words wait for it. They go once each of
         // their files has got there, and after any words he sent before them to the same computer.
@@ -522,11 +530,18 @@ pub(super) fn pick_station(state: &State, text: &str, re: Option<&str>, room: Op
     if let Some(s) = agent.and_then(|id| state.with_agent(id)) {
         return Some(s.id());
     }
-    // the room he is looking at, when only one computer has agents in it
+    // the room he is looking at: a computer that has agents in it, for its tower to choose among them. With the
+    // room on several, his main computer when it is one of them, else the first of them in his list; with none
+    // chosen he is asked first, as below
     if let Some(r) = room {
-        let mut with = state.computers.iter().filter(|s| s.agents.iter().any(|a| a.room == r)).map(Computer::id);
-        if let (Some(only), None) = (with.next(), with.next()) {
-            return Some(only);
+        let with: Vec<StationId> = state.computers.iter().filter(|s| s.agents.iter().any(|a| a.room == r)).map(Computer::id).collect();
+        match with.as_slice() {
+            [] => {}
+            [only] => return Some(only.clone()),
+            several => {
+                let main = state.main()?.id();
+                return Some(if several.contains(&main) { main } else { several[0].clone() });
+            }
         }
     }
     // Nothing says: his main computer, which works out who it is for and passes it on. With several computers

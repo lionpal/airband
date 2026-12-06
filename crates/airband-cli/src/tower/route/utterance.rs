@@ -264,8 +264,10 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         if let [one] = named.as_slice() {
             inner.call(radio).focus = Some(one.agent.id.clone());
         }
-        let names = inner.sessions.iter().map(|s| inner.called(s).said).collect::<Vec<_>>();
-        let everyone = inner.sessions.iter().map(|s| s.agent.id.clone()).collect::<Vec<_>>();
+        // everyone he could be asked among: in the room he said it in, only its agents
+        let room = said.scope.as_deref();
+        let names = inner.sessions.iter().filter(|s| s.in_room(room)).map(|s| inner.called(s).said).collect::<Vec<_>>();
+        let everyone = inner.sessions.iter().filter(|s| s.in_room(room)).map(|s| s.agent.id.clone()).collect::<Vec<_>>();
         // only words that answer "Who is that for?" by its id read what it holds; it is let go once settled
         let held = inner.call(radio).asked_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str));
         // a question it answers that holds nothing now, and why
@@ -872,6 +874,89 @@ mod tests {
         let reply = reply.expect("he is told");
         assert_eq!(reply.question.as_ref().map(airband_core::ids::QuestionId::as_str), Some("q1"), "{}", reply.say);
         assert_eq!(app.change().call("radio").unplaced_for(Some("q1")), Some(Unplaced { question: QuestionId::new("q1"), idea }));
+    }
+
+    /// Agents a and b in the shop team, c and d in garden, with ways in. b wrote him, then c (garden) did, and he
+    /// began his words after c's. He says them in the shop's room (the utterance's scope), and a routing model
+    /// answers `answer` (none: no model at all). What he was answered, what reached whom, and the question put.
+    #[cfg(unix)]
+    async fn in_the_shops_room(name: &str, answer: Option<&str>) -> (Reply, Vec<(String, String)>, String) {
+        let asked = std::env::temp_dir().join(format!("airband-{name}-{}.txt", crate::config::random_hex(6)));
+        let reader = match answer {
+            Some(answer) => serde_json::json!({ "summarizer": { "kind": "command", "offer": "own", "argv": ["sh", "-c", format!("cat > '{}'; echo '{answer}'", asked.display())] } }),
+            None => serde_json::json!({}),
+        };
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on(name, reader, Arc::new(crate::tower::edges::procs::SystemProcs), Some(ways.clone()));
+        let shop = {
+            let mut inner = app.change();
+            for (id, folder) in [("a", "/x/shop"), ("b", "/x/shop"), ("c", "/x/garden"), ("d", "/x/garden")] {
+                let a = airband_core::agent::Agent { cwd: Some(folder.into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+                inner.check_in(&a).unwrap();
+            }
+            for (id, by, said) in [("m-b", "b", "The refund page is ready. Ship it?"), ("m-c", "c", "Biking route imported.")] {
+                let s = inner.find(by).unwrap().clone();
+                inner.record(Entry::said(id.into(), &s, Some(Kind::Report), said.into()));
+            }
+            inner.find("a").unwrap().team.clone()
+        };
+        assert_ne!(Some(&shop), app.read().find("c").map(|s| &s.team), "two teams");
+        let began_after = Some(airband_core::radio::BeganAfter { message: "m-c".into(), agent: "c".into() });
+        let said = airband_core::radio::Utterance { text: "yes go ahead".into(), id: "u1".into(), scope: Some(shop), began_after, ..Default::default() };
+        let reply = on_utterance(&app, "radio", "yes go ahead", &said).await;
+        let reached = ways.0.lock().unwrap().clone();
+        let question = std::fs::read_to_string(&asked).unwrap_or_default();
+        let _ = std::fs::remove_file(&asked);
+        (reply, reached, question)
+    }
+
+    /// In a team's room, everything his words are read against is that team's: the model is shown its agents
+    /// alone, and nobody outside it is marked as the one he began after, even when another team's agent wrote
+    /// him last.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn in_a_teams_room_the_model_is_shown_that_teams_agents_alone() {
+        let answer = r#"{"to":[1],"all":false,"sure":true,"outright":false,"not_for_marked":false,"new":null}"#;
+        let (reply, _, question) = in_the_shops_room("scope-prompt", Some(answer)).await;
+        let listed: Vec<&str> = question.lines().filter(|l| l.chars().next().is_some_and(|c| c.is_ascii_digit())).collect();
+        assert_eq!(listed.len(), 2, "{question}");
+        assert!(listed.iter().all(|l| l.contains("shop") && !l.contains("garden") && !l.contains("Biking")), "{listed:?}");
+        assert!(listed[0].ends_with(": The refund page is ready. Ship it?"), "{listed:?}");
+        assert!(!question.contains("wrote to the user last before the user began this message"), "an agent of another team was marked");
+        assert_eq!(sent_to(&reply), Some(vec!["b".to_string()]), "{}", reply.say);
+    }
+
+    /// In a team's room, every choice he is offered and every choice made for him is of that team: with no model,
+    /// when the model is unsure (and the agent he began after is another team's), when it reads his words as for
+    /// all of them, and when it names a number past the list.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn in_a_teams_room_he_is_offered_and_sent_to_that_teams_agents_alone() {
+        let ids = |of: &[&str]| of.iter().map(|&id| airband_core::ids::AgentId::from(id)).collect::<Vec<_>>();
+        // no model: he is asked, among the shop's agents
+        let (reply, reached, _) = in_the_shops_room("scope-no-model", None).await;
+        assert!(reached.is_empty() && reply.question.is_some(), "{}", reply.say);
+        assert_eq!(reply.ask, ids(&["a", "b"]));
+        // unsure, pointing nowhere: nothing leans to the garden agent he began after; he is asked among the shop's
+        let unsure = r#"{"to":[],"all":false,"sure":false,"outright":false,"not_for_marked":false,"new":null}"#;
+        let (reply, reached, _) = in_the_shops_room("scope-unsure", Some(unsure)).await;
+        assert!(reached.is_empty() && reply.question.is_some(), "{}", reply.say);
+        assert_eq!(reply.ask, ids(&["b", "a"]));
+        // everyone: everyone in the room, held to check
+        let all = r#"{"to":[],"all":true,"sure":true,"outright":false,"not_for_marked":false,"new":null}"#;
+        let (reply, reached, _) = in_the_shops_room("scope-all", Some(all)).await;
+        assert!(reached.is_empty() && reply.ask_all, "{}", reply.say);
+        assert_eq!(reply.ask, ids(&["b", "a"]));
+        // said outright: they go, to the room's agents alone
+        let outright = r#"{"to":[],"all":true,"sure":true,"outright":true,"not_for_marked":false,"new":null}"#;
+        let (reply, reached, _) = in_the_shops_room("scope-outright", Some(outright)).await;
+        assert_eq!(sent_to(&reply), Some(vec!["a".to_string(), "b".to_string()]), "{}", reply.say);
+        assert_eq!(reached.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        // a number past the list is nobody: he is asked among the shop's
+        let past = r#"{"to":[3],"all":false,"sure":true,"outright":false,"not_for_marked":false,"new":null}"#;
+        let (reply, reached, _) = in_the_shops_room("scope-past", Some(past)).await;
+        assert!(reached.is_empty(), "{reached:?}");
+        assert_eq!(reply.ask, ids(&["b", "a"]));
     }
 
     #[tokio::test]
