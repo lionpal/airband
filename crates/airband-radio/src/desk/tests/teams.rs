@@ -127,7 +127,7 @@ fn a_team_he_renames_and_an_agent_he_moves_are_told_to_every_computer_and_one_aw
     assert_eq!(desk.rename_team(shop_room.clone(), "storefront".into()).unwrap(), "storefront");
     // an agent moved into the project's team its own computer has: moved there at once, and where it went is
     // told to every computer, for the agents opened in its folder
-    laptop.answers::<at::Team>(&Moved { callsign: airband_core::routing::Callsign { project: "storefront".into(), number: "a2".into(), named: true }, team: airband_core::ids::TeamId::new("/Users/him/shop"), team_key: Some(shop()) });
+    laptop.answers::<at::Team>(&Moved { callsign: airband_core::routing::Callsign { project: "storefront".into(), number: "a2".into(), named: true, with_team: false }, team: airband_core::ids::TeamId::new("/Users/him/shop"), team_key: Some(shop()) });
     desk.move_agent("a2".into(), DeskTeamPick::Room { room: shop_room.clone() }).unwrap();
     assert!(until(|| told(&laptop).is_some_and(|c| c.moves.len() == 1 && c.name_of(&shop()) == Some("storefront"))), "the laptop was told both");
     let to_laptop = told(&laptop).unwrap();

@@ -347,7 +347,7 @@ mod tests {
     }
 
     fn named(id: &str, team: &str, project: &str, number: &str) -> Listed {
-        let callsign = airband_core::routing::Callsign { project: project.into(), number: number.into(), named: false };
+        let callsign = airband_core::routing::Callsign { project: project.into(), number: number.into(), named: false, with_team: false };
         Listed { id: id.into(), team: team.into(), shown: callsign.shown(), callsign }
     }
 

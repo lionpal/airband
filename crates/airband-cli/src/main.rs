@@ -15,6 +15,7 @@ mod platform;
 mod programs;
 mod projects;
 mod providers;
+mod release;
 mod teammates;
 mod mcp;
 mod terminal;
@@ -165,6 +166,7 @@ enum Command {
     Report,
     Hold,
     Catalog,
+    Release,
     Triage,
     Progress,
     Version,
@@ -217,6 +219,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Quick, names: &["quick"], usage: "quick [add | remove]", does: "the quick messages a phone offers", catalogue: Catalogue::Kept },
     Listed { command: Command::Accounts, names: &["accounts"], usage: "accounts", does: "the logins of a coding tool, and which one its agents run under", catalogue: Catalogue::Kept },
     Listed { command: Command::Catalog, names: &["catalog"], usage: "catalog ...", does: "the catalogue built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Release, names: &["release"], usage: "release ...", does: "the signed list of a release's files: list, sign, key, check (scripts/sign-release.sh)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Radio, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies (it makes no sound: voice is the phone's)", catalogue: Catalogue::Kept },
     Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once] [--json]", does: "the chat in this terminal: every message, cut to a line or two (`--json`: one message a line, as data)", catalogue: Catalogue::Kept },
     Listed { command: Command::Send, names: &["send"], usage: "send \"@shop2 ...\" [--keep-trying [--json]]", does: "say something; @group and @all work too (`--keep-trying --json`: what came of it, as data)", catalogue: Catalogue::Kept },
@@ -296,6 +299,7 @@ fn main() {
         Command::Projects => cfg().and_then(|cfg| projects::command(cfg, rest)),
         Command::Keys => setup::keys(rest),
         Command::Catalog => catalog::command(rest),
+        Command::Release => release::command(rest),
         Command::Setup => words("setup", rest, &[], &["--no-start", install::START_FLAGS[0], install::START_FLAGS[1]]).and_then(|w| install::start_flag(&w).and_then(|at_login| cfg().and_then(|cfg| setup::setup(cfg, !w.is_on("no-start"), at_login)))),
         Command::Model => cfg().and_then(|cfg| commands::model(cfg, rest)),
         Command::Radio => cfg().and_then(|cfg| terminal::run(&cfg, rest)),

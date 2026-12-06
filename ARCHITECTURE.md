@@ -106,12 +106,22 @@ A key is kept once in `keys` in `~/.airband/config.json`, under its provider's i
 is read with its provider's key and never writes it. `airband keys` lists keys by name and use and never shows one.
 
 No secret is written in that file. Each is a `config::Secret`, which is written only sealed: as the name it is
-kept under (`{"kept": "<name>"}`), with the secret itself kept encrypted (`vault.rs`), in one of two stores behind the same three calls (`get`, `put`, `settle`):
+kept under (`{"kept": "<name>"}`), with the secret itself kept encrypted (`vault.rs`), in one of two stores behind the same calls (`get`, `put`, `settle`, `strengthen`):
 
 | Store | Used by | Encrypted with |
 |---|---|---|
 | The login keychain, one item | a build signed with a developer certificate (`scripts/sign-mac.sh`) on a Mac | his login password, by the system. Read without a prompt only by the same signed program |
-| `~/.airband/keys.sealed` | everything else: Linux, Windows, an unsigned build. A signed build whose keychain will not take the keys says so and keeps nothing; a machine with no id of its own keeps nothing either | ChaCha20-Poly1305, with a key made from the machine's own id and a salt beside the file. A copy on another machine or in a backup opens nothing; a program running as him on this machine can still read it |
+| `~/.airband/keys.sealed`, under his own | Windows; Linux where the session's bus has a login keyring (the Secret Service) unlocked | Inside the machine's seal (below), the keys sealed again (`vault/held.rs`): on Windows by the Data Protection API for him alone, which opens them only in a session he signed in to with his password, PIN or face (at the computer, over Remote Desktop, the task that starts airband at sign-in; not SSH signed in with a key, nor a service); on Linux with ChaCha20-Poly1305 and a key kept in his login keyring, given only while it is unlocked. Version 2 of the keys (`airband.kept.keys/2`) |
+| `~/.airband/keys.sealed`, the weaker form | a Linux server with no keyring, an unsigned build on a Mac, and Windows until the tower first starts there (below). A signed build whose keychain will not take the keys says so and keeps nothing; a machine with no id of its own keeps nothing either | ChaCha20-Poly1305, with a key made from the machine's own id and a salt beside the file. A copy on another machine opens nothing; but the id is no secret, so anyone with a copy of the folder and the id can, and so can any program running as him. `airband keys`, `airband status`, setup and the tower's log say so, and why |
+
+Keys sealed by the id alone (by an airband from before, or where nothing of his own was there) are sealed again
+under his own when the tower starts where it can (`vault::strengthen`), and by any change of them made there:
+written beside the file, read back, and only then put in its place, so a step that fails leaves the file as it
+was. The saved Claude Code logins (`logins.sealed`, `vault::seal_apart`) are sealed again the same way. Once under
+his own, the keys are never sealed by the id alone again: where it will not open them, what needs them says why
+and what to do, and the tower on Linux waits for the keyring to be unlocked rather than stopping. An airband that
+reads the keys only up to version 1 sees version 2 as newer: it neither reads them nor writes over them, and says
+to run the newer airband. (One from before keys had versions would take the file for damaged.)
 
 The loopback token, which hooks and commands on this computer show the tower, always stays in the settings
 file: it opens nothing from outside, and a shell over SSH cannot read the keychain.
