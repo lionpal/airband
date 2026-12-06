@@ -610,6 +610,17 @@ pub enum TakingOver {
     Failed { why: TakeOverFailed },
 }
 
+/// The answer to `POST takeover`. A computer answers as soon as the take-over is under way: ending a terminal
+/// session and carrying it on takes longer than a radio waits for an answer, so what came of it is said on the
+/// roster ([`TakingOver`]). Read as `Done` by a radio from before this, and from a computer from before it as
+/// `under_way: false`, which was an answer given once it was done.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakeOverAnswer {
+    /// It is under way, and the roster says how it ends.
+    #[serde(default)]
+    pub under_way: bool,
+}
+
 /// Why an agent was not taken over.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

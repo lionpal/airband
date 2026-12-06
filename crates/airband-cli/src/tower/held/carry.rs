@@ -155,83 +155,160 @@ pub(in crate::tower) fn carried_as(launchers: &BTreeMap<String, config::Launcher
     Ok(Carried { model: one(Setting::Model, &ran.model)?, effort: one(Setting::Effort, &ran.effort)?, mode: one(Setting::Mode, &ran.mode)? })
 }
 
-/// Take over an agent he started in a terminal of his own, as he asked from a radio: while it is under way the
-/// roster says so, and what came of it is said there too ([`airband_core::radio::TakingOver`]): gone once it
-/// is done (the agent is held, and the chat says it is on airband now), or why it failed.
-pub(in crate::tower) async fn take_over(app: &Arc<App>, id: &str) -> Result<(), TakeOverFailed> {
-    {
-        let mut inner = app.change();
-        inner.taking_over.insert(id.to_string(), TakingOver::Taking);
-        inner.tell();
-    }
-    let done = take_over_now(app, id).await;
+/// Take over an agent he started in a terminal of his own, as he asked from a radio. What can be told at once
+/// is: a take-over that cannot happen is Err, with why, and the roster says it too. One that can is under way
+/// when this returns, and the rest (ending its terminal session, starting it here) goes on by itself: that takes
+/// seconds, longer than a radio waits for an answer, so what came of it is said only on the roster
+/// ([`airband_core::radio::TakingOver`]): gone once it is done (the agent is held, and the chat says it is on
+/// airband now), or why it failed. Asked again while one is under way, it is still under way.
+pub(in crate::tower) fn take_over(app: &Arc<App>, id: &str) -> Result<(), TakeOverFailed> {
+    take_over_by(app, id, Arc::new(Here))
+}
+
+/// [`take_over`], with what it reads and starts on this computer coming from `carrier`.
+pub(super) fn take_over_by(app: &Arc<App>, id: &str, carrier: Arc<dyn Carrier>) -> Result<(), TakeOverFailed> {
+    let cfg = app.cfg();
     let mut inner = app.change();
-    match &done {
+    if inner.taking_over.get(id) == Some(&TakingOver::Taking) {
+        return Ok(());
+    }
+    let plan = match checked(&inner, &cfg, id) {
+        Ok(plan) => plan,
+        Err(why) => {
+            log(format!("did not take over {}: {}", short_id(id), why.said()));
+            inner.taking_over.insert(id.to_string(), TakingOver::Failed { why: why.clone() });
+            inner.tell();
+            return Err(why);
+        }
+    };
+    // said to every radio before anything is ended: from his tap on, the agent says it is being taken over
+    inner.taking_over.insert(id.to_string(), TakingOver::Taking);
+    inner.tell();
+    drop(inner);
+    log(format!("taking over {}", short_id(id)));
+    let app = app.clone();
+    tokio::spawn(async move {
+        let done = carry_over(&app, &plan, carrier).await;
+        said_how_it_ended(&app, &plan.session.agent.id, &done);
+    });
+    Ok(())
+}
+
+/// What came of a take-over, on the roster and in the log.
+pub(super) fn said_how_it_ended(app: &Arc<App>, id: &str, done: &Result<(), TakeOverFailed>) {
+    let mut inner = app.change();
+    match done {
         Ok(()) => {
+            log(format!("took over {}", short_id(id)));
             inner.taking_over.remove(id);
             if let Some(s) = inner.find(id).cloned() {
                 inner.record(Entry { short: Some(ON_AIRBAND.into()), ..Entry::said(config::random_hex(8), &s, Some(Kind::Fyi), ON_AIRBAND.into()) });
             }
         }
         Err(why) => {
+            log(format!("could not take over {}: {}", short_id(id), why.said()));
             inner.taking_over.insert(id.to_string(), TakingOver::Failed { why: why.clone() });
         }
     }
     inner.tell();
-    done
 }
 
 /// The line the chat gets from an agent once it has been taken over.
-const ON_AIRBAND: &str = "On airband now.";
+pub(super) const ON_AIRBAND: &str = "On airband now.";
 
-/// End the process of an agent he started in a terminal of his own and carry the same session on in one the
-/// tower holds. Only for an agent whose process the tower knows, so that two never run one session.
-async fn take_over_now(app: &Arc<App>, id: &str) -> Result<(), TakeOverFailed> {
-    let (session, launcher) = {
-        let inner = app.read();
-        let s = inner.find(id).cloned().ok_or(TakeOverFailed::NotRunning)?;
-        // carried on by a launcher that runs this agent's own harness: never one tool's session under another
-        let launcher = holder_for(&app.cfg(), &s.agent.harness);
-        (s, launcher)
-    };
+/// How long the process of an agent being taken over is given to end once asked. Past that it is said not to
+/// have ended, and is left running in its terminal: a take-over never hangs on one that will not go.
+const TAKEN_OVER_ENDS_WITHIN: Duration = Duration::from_secs(20);
+/// How long its tool is given to say what a session being taken over runs with.
+const RAN_READ_WITHIN: Duration = Duration::from_secs(30);
+
+/// What a take-over reads and starts on this computer: apart, so a test can stand in for both.
+pub(super) trait Carrier: Send + Sync + 'static {
+    /// What its session runs with, as its tool's records say. May ask the tool: called off the runtime.
+    fn ran(&self, agent: &Agent) -> crate::adapters::Ran;
+    /// Start `kept` in a holder of the tower's, carrying its session on.
+    fn start<'a>(&'a self, app: &'a Arc<App>, kept: &'a Kept) -> edges::Boxed<'a, Result<Started, NotStarted>>;
+}
+
+/// This computer's own: its tool's records, and a holder started here.
+struct Here;
+
+impl Carrier for Here {
+    fn ran(&self, agent: &Agent) -> crate::adapters::Ran {
+        crate::adapters::ran(agent)
+    }
+    fn start<'a>(&'a self, app: &'a Arc<App>, kept: &'a Kept) -> edges::Boxed<'a, Result<Started, NotStarted>> {
+        Box::pin(spawn(app, kept, false))
+    }
+}
+
+/// A take-over that can go ahead, as it was found when he asked.
+pub(super) struct Plan {
+    session: Session,
+    launcher: String,
+    cwd: String,
+    pid: u32,
+}
+
+/// Whether an agent can be taken over as things are now: everything that can be told at once, before anything is
+/// read or ended. Only for an agent whose process the tower knows, so that two never run one session.
+pub(super) fn checked(inner: &Inner, cfg: &config::Config, id: &str) -> Result<Plan, TakeOverFailed> {
+    let session = inner.find(id).cloned().ok_or(TakeOverFailed::NotRunning)?;
     if session.agent.deliver == Some(Deliver::Held) {
         return Err(TakeOverFailed::AlreadyHeld);
     }
-    let launcher = match launcher {
+    // carried on by a launcher that runs this agent's own harness: never one tool's session under another
+    let launcher = match holder_for(cfg, &session.agent.harness) {
         launch::Starts::This(launcher) => launcher.to_string(),
         launch::Starts::Nobody => return Err(TakeOverFailed::NoLauncher { tool: session.agent.harness.clone() }),
         // the take-over is a button, which carries no answer back: he is told the names to choose between
         launch::Starts::Which(several) => {
-            let named: Vec<String> = launch::sayable(&app.cfg(), &several).into_iter().map(|(_, n)| n).collect();
+            let named: Vec<String> = launch::sayable(cfg, &several).into_iter().map(|(_, n)| n).collect();
             return Err(TakeOverFailed::SeveralLaunchers { launchers: named });
         }
     };
     let cwd = session.agent.cwd.clone().ok_or(TakeOverFailed::NoFolder)?;
     let pid = session.agent.pid.ok_or(TakeOverFailed::NoProcess)?;
-    if !session.waiting {
+    // between turns, or stopped to ask him something: either is a place to stop it. Asking is what take over and
+    // answer is for, and his answer is given once it is carried on. One stopped at its keyboard to ask leave for
+    // a tool call is still in its turn, so asking is its question being open, not its turn being over. Only one
+    // in the middle of its work is not ended under it.
+    let asking = inner.last_said(id).is_some_and(|e| e.kind == Some(Kind::NeedsYou) && inner.open_ids().contains(&e.id));
+    if !session.waiting && !asking {
         return Err(TakeOverFailed::Busy);
     }
-    // carried on as he ran it, or not at all: nothing is ended before that is known. What it ran with is read
-    // from its tool's own records, which may mean asking the tool
-    let agent = session.agent.clone();
-    let ran = tokio::task::spawn_blocking(move || crate::adapters::ran(&agent)).await.map_err(|_| TakeOverFailed::NotInMode { why: "airband could not read what it runs with.".into() })?;
-    let carried = carried_as(&app.cfg().launchers, &launcher, &ran).map_err(|why| TakeOverFailed::NotInMode { why: why.said() })?;
     // nothing is ended that the tower could not then hold: a team must be there for it before its terminal
     // session goes
-    if !a_team_can_hold(&app.read(), &cwd) {
+    if !a_team_can_hold(inner, &cwd) {
         return Err(TakeOverFailed::NoTeam);
     }
+    Ok(Plan { session, launcher, cwd, pid })
+}
+
+/// End the process of an agent he started in a terminal of his own and carry the same session on in one the
+/// tower holds.
+pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Carrier>) -> Result<(), TakeOverFailed> {
+    let Plan { session, launcher, cwd, pid } = plan;
+    let id = session.agent.id.as_str();
+    // carried on as he ran it, or not at all: nothing is ended before that is known. What it ran with is read
+    // from its tool's own records, which may mean asking the tool
+    // from its tool's own records, which may mean asking the tool: bounded, so a tool that never answers leaves
+    // it in its terminal, said, and never a take-over under way for ever
+    let (reader, agent) = (carrier.clone(), session.agent.clone());
+    let unread = || TakeOverFailed::NotInMode { why: "airband could not read what it runs with.".into() };
+    let ran = tokio::time::timeout(RAN_READ_WITHIN, tokio::task::spawn_blocking(move || reader.ran(&agent))).await.map_err(|_| unread())?.map_err(|_| unread())?;
+    let carried = carried_as(&app.cfg().launchers, launcher, &ran).map_err(|why| TakeOverFailed::NotInMode { why: why.said() })?;
     // ending it signs it off: written down first is the team it goes back to, by whoever put it there
     app.change().put(id, &session.team, session.moved.unwrap_or(Mover::Tower));
     // ask it to end, and wait for it to be gone: two processes must never run one session, so the one the
     // tower holds can only start once this one has ended
-    if edges::procs::end_and_wait(&*app.procs, pid).await.is_err() {
+    if edges::procs::end_and_wait_within(&*app.procs, *pid, TAKEN_OVER_ENDS_WITHIN).await.is_err() {
         return Err(TakeOverFailed::DidNotEnd);
     }
     // kept with it, so it is carried on with the same each time, after a restart too
-    let mut kept = Kept { id: id.to_string(), cwd, launcher, model: carried.model, effort: carried.effort, session: Some(id.to_string()), mode: carried.mode, back: None };
+    let mut kept = Kept { id: id.to_string(), cwd: cwd.clone(), launcher: launcher.clone(), model: carried.model, effort: carried.effort, session: Some(id.to_string()), mode: carried.mode, back: None };
     // ending it signed it off; it reports in again from the new process, under the same id
-    let started = spawn(app, &kept, false).await.map_err(|e| TakeOverFailed::NotCarriedOn { why: e.to_string() })?;
+    let started = carrier.start(app, &kept).await.map_err(|e| TakeOverFailed::NotCarriedOn { why: e.to_string() })?;
     kept.session = started.session.or(kept.session);
     let taken = {
         let mut inner = app.change();
@@ -261,7 +338,6 @@ async fn take_over_now(app: &Arc<App>, id: &str) -> Result<(), TakeOverFailed> {
         end(app, id).await;
         return Err(TakeOverFailed::Stopped);
     }
-    log(format!("took over {}", short_id(id)));
     Ok(())
 }
 
