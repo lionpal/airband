@@ -11,6 +11,32 @@ pub enum LineMark {
     NotRead { why: airband_core::radio::NotRead },
 }
 
+/// How a line is first drawn, before he opens or folds it himself: decided here from what is typed of it, and
+/// never from its words. His own tap on a line wins, and is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Fold {
+    /// All of it, laid out as the agent wrote it.
+    Open,
+    /// Its line: the summary, or the opening of what it says, with all of it a tap away.
+    Folded,
+}
+
+impl Fold {
+    /// How a line starts. A message between agents is for him to follow in passing: folded. A question still
+    /// waiting on him is open; one settled (answered, let go, a request for leave that is over) folds. A note
+    /// on the way is folded. One the model that read it chose to give him whole, rather than a summary, is
+    /// open. Everything else starts as its line, as it always did.
+    pub(crate) fn of(peer: bool, needs_you: bool, open: bool, fyi: bool, whole: bool) -> Fold {
+        match () {
+            _ if peer => Fold::Folded,
+            _ if needs_you => if open { Fold::Open } else { Fold::Folded },
+            _ if fyi => Fold::Folded,
+            _ if whole => Fold::Open,
+            _ => Fold::Folded,
+        }
+    }
+}
+
 /// What a mark says, in a sentence for him: shown when he asks.
 #[uniffi::export]
 pub fn mark_words(mark: LineMark) -> String {
@@ -48,7 +74,9 @@ impl ChatAgent {
 }
 
 pub(crate) fn chat(m: airband_core::radio::Message) -> ChatMessage {
-    ChatMessage { seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi: m.kind == Some(Kind::Fyi) || (m.delivery == airband_core::radio::Delivery::Cancelled), stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, multiple: m.multiple, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None, id: f.id }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer) }
+    let fyi = m.kind == Some(Kind::Fyi) || m.peer.is_some() || (m.delivery == airband_core::radio::Delivery::Cancelled);
+    let starts = Fold::of(m.peer.is_some(), m.kind == Some(Kind::NeedsYou), m.open, fyi, m.whole);
+    ChatMessage { starts, seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, multiple: m.multiple, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None, id: f.id }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer) }
 }
 
 pub(crate) fn chat_feed(feed: Feed) -> ChatFeed {
@@ -93,7 +121,7 @@ pub struct ChatMessage {
     pub to_agents: Vec<String>,
     /// The agent is stopped until he answers or acts.
     pub needs_you: bool,
-    /// Not worth his attention: show it dimmed or folded away.
+    /// Not worth his attention: show it dimmed or folded away. Every message between agents is ([`Self::peer`]).
     pub fyi: bool,
     /// The agent stopped here without finishing or asking: it needs a poke.
     pub stalled: bool,
@@ -160,6 +188,16 @@ pub struct ChatMessage {
     /// It is a message between agents on two of his computers: tapping it opens their whole conversation
     /// ([`Desk::open_thread`]). Nothing for any other line.
     pub peer: Option<ChatPeer>,
+    /// How it is first drawn ([`Fold::of`]). A question's follows whether it is still open.
+    pub starts: Fold,
+}
+
+impl ChatMessage {
+    /// The same line, open (waiting on him) or not as the desk now knows it, starting as that makes it.
+    pub(crate) fn opened(self, open: bool) -> ChatMessage {
+        let starts = if self.needs_you && self.peer.is_none() { Fold::of(false, true, open, self.fyi, false) } else { self.starts };
+        ChatMessage { open, starts, ..self }
+    }
 }
 
 /// What a line that is a message between agents on two computers says of it.
@@ -373,5 +411,46 @@ mod tests {
         m.kind = Some(Kind::Report);
         m.not_read = None;
         assert!(chat(m).marks.is_empty());
+    }
+
+    /// A message between agents is a note however it was summed up: one no model read carries the mark of it,
+    /// and is a note all the same.
+    #[test]
+    fn a_message_between_agents_is_a_note_with_or_without_a_summary() {
+        let line = |kind: &str| -> airband_core::radio::Message { serde_json::from_value(serde_json::json!({ "seq": 1, "id": "m1", "at": 1, "from": "windows · site → mac · shop", "group": "shop", "kind": kind, "text": "words", "peer": { "thread": "th1", "agent": "a1" } })).unwrap() };
+        let summed = chat(line("fyi"));
+        assert!(summed.fyi && summed.marks.is_empty());
+        let as_written = chat(line("unjudged"));
+        assert!(as_written.fyi && !as_written.needs_you);
+        assert_eq!(as_written.marks, [LineMark::Unjudged]);
+    }
+
+    /// How a line starts is told from its typed facts alone: the same words start each way.
+    #[test]
+    fn how_a_line_starts_is_told_from_what_is_typed_of_it() {
+        let line = |more: serde_json::Value| -> ChatMessage {
+            let mut m = serde_json::json!({ "seq": 1, "id": "m1", "at": 1, "from": "shop 1", "group": "shop", "text": "words", "long": true });
+            m.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            chat(serde_json::from_value(m).unwrap())
+        };
+        use serde_json::json;
+        // the model chose to give him all of it: open
+        assert_eq!(line(json!({ "kind": "report", "whole": true })).starts, Fold::Open);
+        // a summary, or none made: its line, as before
+        assert_eq!(line(json!({ "kind": "report" })).starts, Fold::Folded);
+        assert_eq!(line(json!({ "kind": "unjudged" })).starts, Fold::Folded);
+        // between agents: folded, whatever the model chose
+        assert_eq!(line(json!({ "kind": "fyi", "whole": true, "peer": { "thread": "th1" } })).starts, Fold::Folded);
+        assert_eq!(line(json!({ "kind": "unjudged", "peer": { "thread": "th1" } })).starts, Fold::Folded);
+        // a note on the way: folded
+        assert_eq!(line(json!({ "kind": "fyi", "whole": true })).starts, Fold::Folded);
+        // a question waiting on him is open; answered, or a request for leave that is over, it folds
+        let asking = line(json!({ "kind": "needs-you", "open": true, "permission": true }));
+        assert_eq!(asking.starts, Fold::Open);
+        assert_eq!(line(json!({ "kind": "needs-you", "whole": true })).starts, Fold::Folded);
+        assert_eq!(asking.clone().opened(false).starts, Fold::Folded, "answered on the phone: it folds");
+        assert_eq!(asking.opened(true).starts, Fold::Open);
+        // whether a line other than a question waits on him changes nothing
+        assert_eq!(line(json!({ "kind": "report", "whole": true })).opened(false).starts, Fold::Open);
     }
 }

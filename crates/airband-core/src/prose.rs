@@ -407,6 +407,18 @@ pub fn plain(text: &str) -> String {
     out.join(" ")
 }
 
+/// Whether [`plain`] keeps everything a reader sees in `text`: it is one paragraph (or nothing) of words with
+/// no marks, so its line in the chat is all of it. Anything else (paragraphs, a list, a heading, code, a link,
+/// bold) is drawn from its blocks only from the text itself, so there is more to show than its plain line.
+pub fn plain_is_whole(text: &str) -> bool {
+    let unmarked = |s: &ProseSpan| !(s.strong || s.emphasis || s.strike || s.code || s.link.is_some());
+    match blocks(text).as_slice() {
+        [] => true,
+        [ProseBlock::Paragraph { spans }] => spans.iter().all(unmarked),
+        _ => false,
+    }
+}
+
 /// Some words as a sentence of what is said, on one line.
 fn sentence(words: String, out: &mut Vec<String>, stop: bool) {
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -586,5 +598,13 @@ mod tests {
         assert_eq!(opening("One. Two? Three. Four."), "One. Two?");
         // shown short, an agent's words are its own: nothing is added to them
         assert_eq!(super::plain("the shelves are **stocked**"), "the shelves are stocked");
+    }
+
+    #[test]
+    fn its_plain_line_is_all_of_it_only_for_one_unmarked_paragraph() {
+        assert!(plain_is_whole("") && plain_is_whole("The shelves are stocked.\nAll of them."));
+        for more in ["One.\n\nTwo.", "Waiting:\n- ending the test agent\n- unpairing", "# Done", "the shelves are **stocked**", "run `make`", "see [the doc](https://x.y/z)", "```\nmake\n```"] {
+            assert!(!plain_is_whole(more), "{more}");
+        }
     }
 }

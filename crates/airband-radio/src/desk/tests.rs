@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 pub(super) fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None, starts: if needs { Fold::Open } else { Fold::Folded } }
 }
 pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -2441,6 +2441,24 @@ fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conv
     assert_eq!(desk.view().thread.map(|t| t.id), Some("th".into()));
     desk.close_thread();
     assert_eq!(desk.view().thread, None);
+}
+
+/// Of the two copies of a message between agents, the one a model summed up is the one shown, whichever
+/// computer has it and whichever came first; with neither summed up, the first.
+#[test]
+fn a_message_between_computers_shows_the_copy_a_model_summed_up() {
+    let peer = |agents: &[&str]| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect() });
+    let line = |text: &str, agents: &[&str], as_written: bool| ChatMessage { agent: None, fyi: true, peer: peer(agents), text: text.into(), long: !as_written, marks: if as_written { vec![LineMark::Unjudged] } else { Vec::new() }, ..msg("ask", 1, "mini · shop one → win · web one", "shop", false) };
+    for (mini_written, win_written, shown) in [(true, false, "summed up on win"), (false, true, "summed up on mini"), (true, true, "as written on mini")] {
+        let mini = line(if mini_written { "as written on mini" } else { "summed up on mini" }, &["shop one"], mini_written);
+        let win = line(if win_written { "as written on win" } else { "summed up on win" }, &["web one"], win_written);
+        let state = State { computers: vec![station("mini", 1, &[("shop one", "shop")], vec![mini]), station("win", 2, &[("web one", "web")], vec![win])], ..State::default() };
+        let everyone = looked(&desk_of(state), None, None);
+        let texts: Vec<&str> = everyone.feed.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, [shown]);
+        // still in the chat of the agent on each computer
+        assert_eq!(everyone.feed[0].peer.as_ref().map(|p| p.agents.len()), Some(2));
+    }
 }
 
 /// The icon badge counts the agents waiting on him on each computer that has answered: not working ones, not

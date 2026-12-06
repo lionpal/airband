@@ -573,9 +573,21 @@ impl State {
             agents.extend(p.agents.iter().filter(|a| !agents.contains(a)).cloned().collect::<Vec<_>>());
         }
         // one computer paired by two links (one through the relay, one straight to it) is still one computer:
-        // each of its messages is shown once
-        let mut seen = HashSet::new();
-        all.retain(|m| seen.insert(m.id.clone()));
+        // each of its messages is shown once. Of a message between agents, the copy a model summed up is the
+        // one shown, over a copy the other computer has as written.
+        let as_written = |m: &ChatMessage| m.marks.contains(&LineMark::Unjudged);
+        let mut shown: HashMap<String, usize> = HashMap::new();
+        for (at, m) in all.iter().enumerate() {
+            let kept = shown.entry(m.id.clone()).or_insert(at);
+            if as_written(&all[*kept]) && !as_written(m) {
+                *kept = at;
+            }
+        }
+        let mut at = 0;
+        all.retain(|m| {
+            at += 1;
+            shown.get(&m.id) == Some(&(at - 1))
+        });
         for m in &mut all {
             if let (Some(p), Some(agents)) = (m.peer.as_mut(), peers.remove(&m.id)) {
                 p.agents = agents;
